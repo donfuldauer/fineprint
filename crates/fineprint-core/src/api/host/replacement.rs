@@ -17,6 +17,9 @@ use fineprint_dsl::ability::{
 use fineprint_dsl::expr::{ObjectSelectorAST, PlayerGroup, ReferenceAST};
 use std::collections::BTreeSet;
 
+mod sba;
+pub(super) use sba::LiveRedirects;
+
 #[derive(Clone)]
 struct Rule {
     source: ObjectId,
@@ -234,6 +237,56 @@ fn select<'a>(
     Ok(Some((r, accepted)))
 }
 
+/// The abilities that the keywords among `abilities` with an entry replacement stand for
+/// (CR 614.1c, 702.43a).
+fn entry_keyword_abilities(abilities: &[AbilityAST]) -> Vec<AbilityAST> {
+    let mut expanded = vec![];
+    for a in abilities {
+        if let AbilityAST::Keyword(k) = a
+            && matches!(
+                k.keyword.as_str(),
+                "MODULAR"
+                    | "FADING"
+                    | "VANISHING"
+                    | "GRAFT"
+                    | "BLOODTHIRST"
+                    | "SUNBURST"
+                    | "UNLEASH"
+                    | "AMPLIFY"
+                    | "DEVOUR"
+                    | "TRIBUTE"
+                    | "RIOT"
+                    | "RAVENOUS"
+                    | "READ_AHEAD"
+                    | "REMADE"
+                    | "DAYBOUND_AND_NIGHTBOUND"
+            )
+            && let Ok(e) = crate::keywords::KeywordRegistry::with_all().expand(k)
+        {
+            expanded.extend(e.abilities);
+        }
+    }
+    expanded
+}
+
+/// The replacements among `abilities` of `source` that modify how that permanent itself enters
+/// (CR 614.1c, 614.12), those its keywords stand for included.
+fn own_entry_rules(source: ObjectId, controller: PlayerId, abilities: &[AbilityAST]) -> Vec<Rule> {
+    abilities
+        .iter()
+        .chain(&entry_keyword_abilities(abilities))
+        .filter_map(|a| match a {
+            AbilityAST::Replacement(a) if a.matcher.event == EventKind::Enters => Some(Rule {
+                source,
+                controller,
+                ability: a.clone(),
+            }),
+            _ => None,
+        })
+        .filter(Rule::self_only)
+        .collect()
+}
+
 #[derive(Clone, Debug, Default)]
 pub(super) struct Entry {
     pub(super) controller: Option<PlayerId>,
@@ -244,9 +297,62 @@ pub(super) struct Entry {
     values: Vec<(String, String)>,
     counters: Vec<(String, i64)>,
     counts: BTreeMap<String, i64>,
-    /// For a created token, the card types among its copiable values: only these give it
-    /// intrinsic counters. `None` for a card, whose evaluated types decide alone.
-    copiable_types: Option<BTreeSet<String>>,
+    /// It enters tapped (CR 110.5b, 614.1d).
+    tapped: bool,
+    /// It is a created token: only a card type among its copiable values gives it intrinsic
+    /// counters. For a card, the evaluated types decide alone.
+    token: bool,
+}
+
+impl Entry {
+    /// Whether no replacement changed how the object enters.
+    fn is_unchanged(&self) -> bool {
+        self.controller.is_none()
+            && self.loyalty_reduction == 0
+            && self.copy.is_none()
+            && !self.transformed
+            && !self.tapped
+            && self.values.is_empty()
+            && self.counters.is_empty()
+            && self.counts.is_empty()
+    }
+}
+
+/// An entry whose plan is being made (CR 616.1).
+struct Planning {
+    object: ObjectId,
+    /// Who it would enter under, by the replacements applied so far.
+    controller: PlayerId,
+    rules: Vec<Rule>,
+    /// The rules that had their one opportunity (CR 614.5).
+    used: BTreeSet<(ObjectId, String)>,
+    plan: Entry,
+}
+
+impl Planning {
+    fn new(object: ObjectId, controller: PlayerId, rules: Vec<Rule>, token: bool) -> Planning {
+        Planning {
+            object,
+            controller,
+            rules,
+            used: BTreeSet::new(),
+            plan: Entry {
+                token,
+                ..Entry::default()
+            },
+        }
+    }
+}
+
+/// How far [`World::advance_entry`] goes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Advance {
+    /// To the end of the plan.
+    Finish,
+    /// While an effect that changes who controls the entrant can apply (CR 616.1b).
+    SettleControl,
+    /// To the end of the plan, or until the entrant would enter under another player.
+    WhileController,
 }
 
 impl World {
@@ -558,31 +664,7 @@ impl World {
             // ordered replacement pass as an explicitly authored one.
             let mut extra = vec![];
             if event == EventKind::Enters && Some(source) == entrant {
-                for a in &face.abilities {
-                    if let AbilityAST::Keyword(k) = a
-                        && matches!(
-                            k.keyword.as_str(),
-                            "MODULAR"
-                                | "FADING"
-                                | "VANISHING"
-                                | "GRAFT"
-                                | "BLOODTHIRST"
-                                | "SUNBURST"
-                                | "UNLEASH"
-                                | "AMPLIFY"
-                                | "DEVOUR"
-                                | "TRIBUTE"
-                                | "RIOT"
-                                | "RAVENOUS"
-                                | "READ_AHEAD"
-                                | "REMADE"
-                                | "DAYBOUND_AND_NIGHTBOUND"
-                        )
-                        && let Ok(e) = crate::keywords::KeywordRegistry::with_all().expand(k)
-                    {
-                        extra.extend(e.abilities);
-                    }
-                }
+                extra = entry_keyword_abilities(&face.abilities);
             }
             if event == EventKind::ZoneChange {
                 extra.extend(self.unearthed_replacement(source));
@@ -635,6 +717,49 @@ impl World {
         rules
     }
 
+    fn marked_leader(&self, id: ObjectId) -> bool {
+        self.permanents
+            .get(id)
+            .is_some_and(|p| p.designation("leader").is_some())
+    }
+
+    /// Whether the zone-change ability `r` functions for a move out of a zone of kind `from`,
+    /// whatever its destination. `spell` is the moving object where it can be a spell.
+    fn zone_rule_runs(&self, r: &Rule, spell: Option<ObjectId>, from: ZoneKind) -> bool {
+        if let Some(Field::Zone(zone)) = r.filter("from")
+            && crate::effects::zone_kind(*zone) != Some(from)
+        {
+            return false;
+        }
+        let runs = match r.ability.replace_with.as_slice() {
+            [ReplacementOp::Skip] => self
+                .play
+                .injected_replacements
+                .iter()
+                .any(|(s, _, a)| *s == r.source && a == &r.ability),
+            [ReplacementOp::Instead { instructions }] => {
+                instructions.iter().all(super::instructions::supported)
+                    && self.rule_condition_holds(r)
+            }
+            _ => matches!(r.field("to"), Some(Field::Zone(_))),
+        };
+        if !runs {
+            return false;
+        }
+        // CR 608.2n. Only the last step of a spell that resolved.
+        if let Some(Field::Bool(resolving)) = r.filter("resolving")
+            && *resolving != (spell.is_some() && self.play.hooks.resolved_spell == spell)
+        {
+            return false;
+        }
+        if let Some(Field::Zone(zone)) = r.filter("castFrom") {
+            let cast =
+                |id| crate::effects::zone_kind(*zone).is_some_and(|z| self.spell_cast_from(id, z));
+            return spell.is_some_and(cast);
+        }
+        true
+    }
+
     // CR 614.5, CR 614.6, CR 903.9b. Only the destination reset by a
     // competing replacement may be offered again after a decline.
     fn redirect(
@@ -670,38 +795,10 @@ impl World {
                 .iter()
                 .filter(|r| {
                     let key = (r.source, &r.ability.base.ability_id);
-                    if used.contains(&key) || declined.contains(&key) || !r.matches(self, id) {
-                        return false;
-                    }
-                    if let Some(Field::Zone(from)) = r.filter("from")
-                        && crate::effects::zone_kind(*from) != Some(object.zone.kind())
-                    {
-                        return false;
-                    }
-                    let runs = match r.ability.replace_with.as_slice() {
-                        [ReplacementOp::Skip] => self
-                            .play
-                            .injected_replacements
-                            .iter()
-                            .any(|(s, _, a)| *s == r.source && a == &r.ability),
-                        [ReplacementOp::Instead { instructions }] => {
-                            instructions.iter().all(super::instructions::supported)
-                                && self.rule_condition_holds(r)
-                        }
-                        _ => matches!(r.field("to"), Some(Field::Zone(_))),
-                    };
-                    if !runs {
-                        return false;
-                    }
-                    // CR 608.2n. Only the last step of a spell that resolved.
-                    if let Some(Field::Bool(resolving)) = r.filter("resolving")
-                        && *resolving != (self.play.hooks.resolved_spell == Some(id))
-                    {
-                        return false;
-                    }
-                    if let Some(Field::Zone(from)) = r.filter("castFrom")
-                        && !crate::effects::zone_kind(*from)
-                            .is_some_and(|zone| self.spell_cast_from(id, zone))
+                    if used.contains(&key)
+                        || declined.contains(&key)
+                        || !r.matches(self, id)
+                        || !self.zone_rule_runs(r, Some(id), object.zone.kind())
                     {
                         return false;
                     }
@@ -709,10 +806,7 @@ impl World {
                         Some(Field::Zone(to)) => crate::effects::zone_kind(*to) == Some(request.to),
                         Some(Field::Name(n)) if n == "HAND_OR_LIBRARY" => {
                             matches!(request.to, ZoneKind::Hand | ZoneKind::Library)
-                                && self
-                                    .permanents
-                                    .get(id)
-                                    .is_some_and(|p| p.designation("leader").is_some())
+                                && self.marked_leader(id)
                         }
                         None | Some(Field::Any) => true,
                         _ => false,
@@ -925,6 +1019,36 @@ impl World {
         Ok(())
     }
 
+    /// Whether something replaces the destruction `event`, proposed for `instance`, so that the
+    /// live zone-change abilities must not be applied to the move it contains.
+    fn destruction_replaced(
+        &self,
+        event: &GameEvent,
+        instance: &EventInstance,
+    ) -> Result<bool, Interrupt> {
+        if !matches!(
+            event,
+            GameEvent::ZoneChange {
+                cause: ZoneChangeCause::Destroy,
+                ..
+            }
+        ) || self.rules_for(EventKind::ZoneChange).is_empty()
+        {
+            return Ok(false);
+        }
+        let mut registry = self.replacements.clone();
+        self.destruction_effects(&mut registry)?;
+        if registry.is_empty() {
+            return Ok(false);
+        }
+        // "Can't be regenerated" marks the shields as applied (CR 614.5, 701.19c).
+        let proposed =
+            EventInstance::new(event.clone()).with_applied(instance.applied_effects().clone());
+        Ok(self.clone().with_context(|ctx| {
+            crate::replacement::destruction_is_replaced(ctx, &mut registry, &proposed)
+        }))
+    }
+
     // CR 614.6 and CR 616.1. Rewrite proposed events before the common
     // prevention and replacement bus snapshots simultaneous departures.
     pub(super) fn apply_live_replacements(
@@ -967,7 +1091,11 @@ impl World {
                 other => vec![other.clone()],
             };
             for mut e in proposed {
+                let saved = self.destruction_replaced(&e, instance)?;
                 match &mut e {
+                    // CR 616.1g, 701.8a. The move is contained in the destruction, which the bus
+                    // replaces, so nothing applies to the move.
+                    GameEvent::ZoneChange { .. } if saved => {}
                     GameEvent::ZoneChange {
                         object,
                         request,
@@ -1021,6 +1149,8 @@ impl World {
 
     // CR 702.38a, CR 702.82a. Resolve the choice against this entrant's
     // proposed controller. Only actual sacrifices count toward devour.
+    // CR 614.13a. For a created token, `view` is the projection it is planned in and its id
+    // there: nothing that enters or leaves together with the token can be chosen.
     fn entry_choice(
         &mut self,
         c: &mut ChoiceContext<'_>,
@@ -1028,6 +1158,7 @@ impl World {
         controller: PlayerId,
         choice: &fineprint_dsl::choice::ChoiceSpec,
         sacrifice: bool,
+        view: Option<(&World, ObjectId)>,
     ) -> Result<i64, Interrupt> {
         use crate::interp::InterpEnv;
         let Some(fineprint_dsl::choice::ChoiceCandidates::Selector(selector)) = &choice.candidates
@@ -1035,15 +1166,21 @@ impl World {
             return Err(unsupported("missing entry choice selector"));
         };
         let ctx = environment::context(controller, object);
-        let mut candidates = crate::interp::select_objects(self, &ctx, selector)
+        let (world, entrant) = view.unwrap_or((&*self, object));
+        let seen = environment::context(controller, entrant);
+        let mut candidates = crate::interp::select_objects(world, &seen, selector)
             .map_err(|e| failure(format!("entry candidates: {e:?}")))?
             .items;
+        if view.is_some() {
+            let card = |w: &World, id| w.zones.object(id).map(|o| o.card);
+            candidates.retain(|&id| id != entrant && card(self, id) == card(world, id));
+        }
         if !sacrifice {
-            let entrant = self
-                .object(object)
+            let entrant = world
+                .object(entrant)
                 .ok_or_else(|| failure("missing entrant".into()))?;
             candidates.retain(|id| {
-                self.object(*id).is_some_and(|candidate| {
+                world.object(*id).is_some_and(|candidate| {
                     self.vocabulary.subtypes_of("Creature").any(|ty| {
                         entrant.characteristics.subtypes.contains(ty)
                             && candidate.characteristics.subtypes.contains(ty)
@@ -1148,18 +1285,118 @@ impl World {
         }
     }
 
-    // CR 614.12 and CR 616.1b–g. Recompute eligibility after each
-    // replacement using the projected controller and copiable values.
+    /// How the card or spell `object` enters under `controller`, planned before it moves.
     pub(super) fn plan_entry(
         &mut self,
         c: &mut ChoiceContext<'_>,
         object: ObjectId,
-        mut controller: PlayerId,
+        controller: PlayerId,
     ) -> Result<Entry, Interrupt> {
-        let mut rules = self.rules_for_entrant(EventKind::Enters, Some(object), false);
-        let mut plan = Entry::default();
-        let mut used = BTreeSet::new();
-        loop {
+        let rules = self.rules_for_entrant(EventKind::Enters, Some(object), false);
+        let entry = Planning::new(object, controller, rules, false);
+        Ok(self.advance_entry(c, entry, None, Advance::Finish)?.0.plan)
+    }
+
+    /// CR 614.12. The world as it would be with `object` on the battlefield under `controller`
+    /// and `plan` applied so far, and the id of `object` there. The original residency remains
+    /// intact for explicit "from" checks. A created token is projected into `base`.
+    fn project_entry(
+        &self,
+        object: ObjectId,
+        event: &GameEvent,
+        controller: PlayerId,
+        plan: &Entry,
+        base: Option<&World>,
+    ) -> Result<(World, ObjectId), Interrupt> {
+        let record = self
+            .zones
+            .object(object)
+            .ok_or_else(|| failure("missing entrant".into()))?;
+        let card = record.card;
+        let mut projected = base.unwrap_or(self).clone();
+        let event = match base {
+            Some(_) => GameEvent::CreateToken {
+                owner: record.owner,
+                card,
+                controller: Some(controller),
+            },
+            None => event.clone(),
+        };
+        projected
+            .with_context(|ctx| ctx.execute(EventInstance::new(event)))
+            .map_err(|e| failure(e.to_string()))?;
+        let entrant = projected
+            .zones
+            .object_of_card(card)
+            .ok_or_else(|| failure("missing entry projection".into()))?;
+        if base.is_some() {
+            projected.finish_token_copies()?;
+        } else if self.play.back_faces.contains(&object) || self.play.play_back == Some(object) {
+            projected.play.back_faces.insert(entrant);
+            projected.show_back(entrant)?;
+        }
+        if plan.transformed {
+            projected
+                .permanents
+                .get_mut(entrant)
+                .map_err(|e| failure(e.to_string()))?
+                .transformed = true;
+        }
+        if plan.tapped {
+            projected
+                .permanents
+                .set_tapped(entrant, true)
+                .map_err(|e| failure(e.to_string()))?;
+        }
+        if let Some((_, values)) = &plan.copy {
+            projected.install_entry_copy(entrant, values)?;
+        }
+        projected.game =
+            crate::layers::statics::rebuild(&Board::of(&projected).static_inputs(), false)
+                .map_err(|e| unsupported(&e))?;
+        Ok((projected, entrant))
+    }
+
+    // CR 614.12 and CR 616.1b–g. Recompute eligibility after each
+    // replacement using the projected controller and copiable values.
+    //
+    // A created token is already on the battlefield. `base` is then the world it is planned
+    // against: the one before its batch, without the token or anything that enters with it.
+    //
+    // The result says whether the plan is complete.
+    fn advance_entry(
+        &mut self,
+        c: &mut ChoiceContext<'_>,
+        entry: Planning,
+        mut base: Option<&mut World>,
+        until: Advance,
+    ) -> Result<(Planning, bool), Interrupt> {
+        let Planning {
+            object,
+            mut controller,
+            mut rules,
+            mut used,
+            mut plan,
+        } = entry;
+        let first = controller;
+        let stops = |pool: &[&Rule]| {
+            until == Advance::SettleControl && pool.iter().all(|r| r.tier() != Tier::ControlEtb)
+        };
+        // CR 702.145b, 712.11a. Only a double-faced card enters transformed: no token does,
+        // nor a copy of a spell, which becomes one (CR 111.6, 608.3f).
+        let turns = self.zones.object(object).is_some_and(|o| {
+            let markers = self.events.markers();
+            !markers.is_token(o.card)
+                && !markers.is_spell_copy(o.card)
+                && self
+                    .defs
+                    .get(&o.card)
+                    .is_some_and(|d| d.layout == fineprint_dsl::card::LayoutBehavior::DfcNonmodal)
+        });
+        let done = loop {
+            if until == Advance::WhileController && controller != first {
+                break false;
+            }
             let template = plan.copy.as_ref().map_or(object, |(source, _)| *source);
             let event = GameEvent::ZoneChange {
                 object,
@@ -1169,94 +1406,37 @@ impl World {
                 },
                 cause: ZoneChangeCause::Other,
             };
-            if rules.is_empty() {
-                break;
-            }
-            // CR 614.12. Apply the proposed move on a private snapshot. The
-            // original residency remains intact for explicit "from" checks.
-            let mut projected = self.clone();
-            let card = self
-                .zones
-                .object(object)
-                .ok_or_else(|| failure("missing entrant".into()))?
-                .card;
-            projected
-                .with_context(|ctx| ctx.execute(EventInstance::new(event.clone())))
-                .map_err(|e| failure(e.to_string()))?;
-            let entrant = projected
-                .zones
-                .object_of_card(card)
-                .ok_or_else(|| failure("missing entry projection".into()))?;
-            if self.play.back_faces.contains(&object) || self.play.play_back == Some(object) {
-                projected.play.back_faces.insert(entrant);
-                projected.show_back(entrant)?;
-            }
-            if plan.transformed {
-                projected
-                    .permanents
-                    .get_mut(entrant)
-                    .map_err(|e| failure(e.to_string()))?
-                    .transformed = true;
-            }
-            if let Some((_, values)) = &plan.copy {
-                projected.install_entry_copy(entrant, values)?;
-            }
-            projected.game =
-                crate::layers::statics::rebuild(&Board::of(&projected).static_inputs(), false)
-                    .map_err(|e| unsupported(&e))?;
-            let pool = rules
+            // What needs no projection comes first, so that an entry nothing can modify
+            // costs no snapshot.
+            let sources = base.as_deref().unwrap_or(&*self);
+            let mut pool: Vec<_> = rules
                 .iter()
                 .filter(|r| {
                     if used.contains(&(r.source, r.ability.base.ability_id.clone())) {
                         return false;
                     }
-                    // CR 702.145b, 712.11a. Only a double-faced card enters transformed.
-                    if r.transforms()
-                        && (plan.transformed
-                            || self.defs.get(&card).is_none_or(|d| {
-                                d.layout != fineprint_dsl::card::LayoutBehavior::DfcNonmodal
-                            }))
-                    {
+                    if r.transforms() && (plan.transformed || !turns) {
                         return false;
                     }
                     if r.self_only() {
                         if template != r.source {
                             return false;
                         }
-                    } else if self.permanents.get(r.source).is_none()
-                        || !r.matches(&projected, entrant)
-                    {
+                    } else if sources.permanents.get(r.source).is_none() {
                         return false;
                     }
-                    if let Some(pred) = &r.ability.base.condition {
-                        let source = if r.self_only() { entrant } else { r.source };
-                        let ctx = environment::context(
-                            if r.self_only() {
-                                controller
-                            } else {
-                                r.controller
-                            },
-                            source,
-                        );
-                        if !crate::interp::InterpEnv::object(&projected, source).is_some_and(|o| {
-                            crate::interp::eval_predicate_object(&projected, &ctx, pred, &o)
-                                .unwrap_or(false)
-                        }) {
-                            return false;
+                    match r.filter("from") {
+                        None | Some(Field::Any) => {}
+                        // CR 111.1, 701.7a. A created token comes from no zone.
+                        Some(_) if plan.token => return false,
+                        Some(Field::Zone(z)) => {
+                            if self.zones.object(object).map(|o| o.zone.kind())
+                                != crate::effects::zone_kind(*z)
+                            {
+                                return false;
+                            }
                         }
-                    }
-                    if let Some(Field::Zone(z)) = r.filter("from")
-                        && self.zones.object(object).map(|o| o.zone.kind())
-                            != crate::effects::zone_kind(*z)
-                    {
-                        return false;
-                    }
-                    if let Some(Field::Bool(creature)) = r.filter("asCreature")
-                        && crate::interp::InterpEnv::object(&projected, entrant).is_none_or(|o| {
-                            o.characteristics.card_types.contains("Creature") != *creature
-                        })
-                    {
-                        return false;
+                        Some(_) => {}
                     }
                     match r.filter("controller") {
                         Some(Field::Name(n)) if n == "OPPONENT" => controller != r.controller,
@@ -1266,9 +1446,48 @@ impl World {
                     }
                 })
                 .collect();
+            if pool.is_empty() {
+                break true;
+            }
+            if stops(&pool) {
+                break false;
+            }
+            let (projected, entrant) =
+                self.project_entry(object, &event, controller, &plan, base.as_deref())?;
+            pool.retain(|r| {
+                if !r.self_only() && !r.matches(&projected, entrant) {
+                    return false;
+                }
+                if let Some(pred) = &r.ability.base.condition {
+                    let (player, source) = if r.self_only() {
+                        (controller, entrant)
+                    } else {
+                        (r.controller, r.source)
+                    };
+                    let ctx = environment::context(player, source);
+                    if !crate::interp::InterpEnv::object(&projected, source).is_some_and(|o| {
+                        crate::interp::eval_predicate_object(&projected, &ctx, pred, &o)
+                            .unwrap_or(false)
+                    }) {
+                        return false;
+                    }
+                }
+                if let Some(Field::Bool(creature)) = r.filter("asCreature")
+                    && crate::interp::InterpEnv::object(&projected, entrant).is_none_or(|o| {
+                        o.characteristics.card_types.contains("Creature") != *creature
+                    })
+                {
+                    return false;
+                }
+                true
+            });
+            if stops(&pool) {
+                break false;
+            }
             let Some((rule, accepted)) = select(self, c, controller, &event, pool)? else {
-                break;
+                break true;
             };
+            let rule = rule.clone();
             used.insert((rule.source, rule.ability.base.ability_id.clone()));
             if accepted && rule.transforms() {
                 // CR 614.12, 616.1f. The back face's own abilities apply from here on.
@@ -1290,7 +1509,13 @@ impl World {
                         if matches!(store.as_str(), "amplify.revealed" | "devour.devoured") =>
                     {
                         let sacrifice = matches!(rule.field("sacrifice"),Some(Field::Name(key)) if key == store);
-                        let n = self.entry_choice(c, object, controller, choice, sacrifice)?;
+                        let held = self.permanents.ids();
+                        let view = plan.token.then_some((&projected, entrant));
+                        let n =
+                            self.entry_choice(c, object, controller, choice, sacrifice, view)?;
+                        if let Some(base) = base.as_deref_mut() {
+                            base.mirror_departures(self, &held)?;
+                        }
                         chosen.insert(store, n);
                         *plan.counts.entry(store.clone()).or_default() += n;
                     }
@@ -1299,15 +1524,35 @@ impl World {
                             controller = rule.controller;
                             plan.controller = Some(controller);
                         }
+                        if matches!(set.get("tapped"), Some(Field::Bool(true))) {
+                            plan.tapped = true;
+                        }
                         if matches!(set.get("copyFrom"),Some(Field::Name(n)) if n=="SOURCE") {
-                            let board = Board::of(self);
-                            let env = GameEnvironment::new(&self.game, &board);
+                            let world = match base.as_deref() {
+                                Some(base) if rule.source != object => base,
+                                _ => &*self,
+                            };
+                            let board = Board::of(world);
+                            let env = GameEnvironment::new(&world.game, &board);
                             let values = crate::layers::copiable_values(
-                                self.game.effects(),
+                                world.game.effects(),
                                 &env,
                                 rule.source,
                             )
                             .map_err(|e| failure(e.to_string()))?;
+                            // CR 616.1f, 707.5. The copied entry abilities apply from here on,
+                            // as the copiable values have them.
+                            rules.retain(|r| !r.self_only() || r.source != rule.source);
+                            rules.extend(
+                                own_entry_rules(
+                                    rule.source,
+                                    controller,
+                                    &values.characteristics.abilities,
+                                )
+                                .into_iter()
+                                // CR 702.145b reads the card of the entrant itself.
+                                .filter(|r| !r.transforms()),
+                            );
                             plan.copy = Some((rule.source, values));
                         }
                         if let (Some(Field::Name(kind)), Some(Field::Name(from))) =
@@ -1384,8 +1629,15 @@ impl World {
                     _ => return Err(unsupported("unsupported entry replacement")),
                 }
             }
-        }
-        Ok(plan)
+        };
+        let entry = Planning {
+            object,
+            controller,
+            rules,
+            used,
+            plan,
+        };
+        Ok((entry, done))
     }
 
     /// CR 707.2, 707.5. Gives the entrant `id` the copiable `values` of what it copies, as a
@@ -1420,30 +1672,122 @@ impl World {
         Ok(())
     }
 
-    /// CR 111.3, 306.5b, 310.4b, 310.9a, 707.2. The created tokens of `report` still on the
-    /// battlefield that enter with intrinsic counters or need a battle protector, in creation
-    /// order, each with the plan [`World::complete_entry`] takes.
+    /// Repeats in this planning world the departures of the permanents `held` that have left the
+    /// live world, so that no later token of the batch sees or uses them (CR 614.13a).
+    fn mirror_departures(&mut self, live: &World, held: &[ObjectId]) -> Result<(), Interrupt> {
+        for &object in held {
+            if live.permanents.get(object).is_some() || self.permanents.get(object).is_none() {
+                continue;
+            }
+            let Some(record) = self.zones.object(object) else {
+                continue;
+            };
+            let to = live
+                .zones
+                .object_of_card(record.card)
+                .and_then(|id| live.zones.object(id))
+                .map_or(ZoneKind::Graveyard, |o| o.zone.kind());
+            let event = GameEvent::ZoneChange {
+                object,
+                request: MoveRequest::new(to),
+                cause: ZoneChangeCause::Sacrifice,
+            };
+            self.with_context(|ctx| ctx.execute(EventInstance::new(event)))
+                .map_err(|e| failure(e.to_string()))?;
+        }
+        Ok(())
+    }
+
+    /// CR 614.12, 614.12a, 616.1g, 701.7b, 707.5, 707.6. How each token created by `report`
+    /// enters, now that the replacements of its creation have applied. First the effects that change
+    /// control settle under whom each token enters (CR 616.1b). The other choices are made in
+    /// APNAP order of those players, in creation order within a player (CR 101.4). Each token is
+    /// planned against `before`, the world without anything of the batch. Tokens a replacement put under
+    /// another player's control are under it when this returns.
+    ///
+    /// The result is in creation order and has only the tokens that [`World::complete_entry`]
+    /// has something to do for.
     pub(super) fn token_entries(
-        &self,
-        report: &crate::replacement::BusReport,
+        &mut self,
+        c: &mut ChoiceContext<'_>,
+        before: &World,
+        created: Vec<ObjectId>,
     ) -> Result<Vec<(ObjectId, Entry)>, Interrupt> {
-        let created: Vec<_> = report
-            .executed
-            .iter()
-            .flat_map(|b| &b.events)
-            .filter_map(|e| match e.outcome {
-                crate::events::Outcome::TokenCreated { object } => Some(object),
-                _ => None,
-            })
-            .collect();
         if created.is_empty() {
             return Ok(vec![]);
         }
+        let mut shared = before.rules_for(EventKind::Enters);
+        shared.retain(|r| !r.self_only());
+        let mut order = self.game.turn_order().to_vec();
+        if let Some(i) = order
+            .iter()
+            .position(|p| Some(*p) == self.game.turn().active_player())
+        {
+            order.rotate_left(i);
+        }
+        let rank = |p: PlayerId| order.iter().position(|&q| q == p).unwrap_or(order.len());
+        // In creation order, with the position in it.
+        let mut waiting = Vec::new();
+        for (i, &id) in created.iter().enumerate() {
+            let Some(controller) = self.permanents.get(id).map(|p| p.controller()) else {
+                continue;
+            };
+            let mut rules = self
+                .face(id)
+                .map_or_else(Vec::new, |f| own_entry_rules(id, controller, &f.abilities));
+            rules.extend(shared.iter().cloned());
+            if !rules.is_empty() {
+                waiting.push((i, Planning::new(id, controller, rules, true)));
+            }
+        }
+        let mut plans = BTreeMap::new();
+        if !waiting.is_empty() {
+            let mut base = before.clone();
+            waiting.sort_by_key(|(i, e)| (rank(e.controller), *i));
+            let mut settled = Vec::new();
+            for (i, entry) in waiting {
+                let (entry, _) =
+                    self.advance_entry(c, entry, Some(&mut base), Advance::SettleControl)?;
+                settled.push((i, entry));
+            }
+            // CR 616.1f. A later replacement can still make a control effect applicable. The
+            // rest of that plan then takes its place among those of the new controller.
+            while let Some(next) =
+                (0..settled.len()).min_by_key(|&n| (rank(settled[n].1.controller), settled[n].0))
+            {
+                let (i, entry) = settled.remove(next);
+                let (entry, done) =
+                    self.advance_entry(c, entry, Some(&mut base), Advance::WhileController)?;
+                if !done {
+                    settled.push((i, entry));
+                } else if !entry.plan.is_unchanged() {
+                    plans.insert(entry.object, entry.plan);
+                }
+            }
+        }
+        // CR 111.2, 616.1b. It enters under that player's control; its owner stays the same.
+        let turn = self.game.turn().turn_number();
+        for (&id, plan) in &plans {
+            if let Some(player) = plan.controller
+                && self.permanents.get(id).is_some()
+            {
+                self.zones
+                    .set_controller(id, player)
+                    .map_err(|e| failure(e.to_string()))?;
+                self.permanents
+                    .set_controller(id, player, turn)
+                    .map_err(|e| failure(e.to_string()))?;
+            }
+        }
+        // CR 111.3, 306.5b, 310.4b, 310.9a, 707.2. A token that nothing modified still enters
+        // with its intrinsic counters or needs a battle protector.
         let values = self.evaluated_permanents(&created);
-        let board = Board::of(self);
-        let env = GameEnvironment::new(&self.game, &board);
         let mut entries = Vec::new();
         for id in created {
+            if let Some(plan) = plans.remove(&id) {
+                entries.push((id, plan));
+                continue;
+            }
             let Some(live) = values.get(&id) else {
                 continue;
             };
@@ -1453,19 +1797,30 @@ impl World {
                 continue;
             }
             // CR 707.2. A type that another continuous effect adds is not copiable.
-            let own = crate::layers::copiable_values(self.game.effects(), &env, id)
-                .map_err(|e| failure(e.to_string()))?
-                .characteristics;
-            let loyal = own.card_types.contains("Luminary") && own.loyalty.is_some_and(|n| n > 0);
-            if battle || loyal {
+            let own = self.copiable_characteristics(id)?;
+            if battle || own.card_types.contains("Luminary") && own.loyalty.is_some_and(|n| n > 0) {
                 let plan = Entry {
-                    copiable_types: Some(own.card_types),
+                    token: true,
                     ..Entry::default()
                 };
                 entries.push((id, plan));
             }
         }
         Ok(entries)
+    }
+
+    /// The characteristics of `id` after layer 1 (CR 707.2).
+    fn copiable_characteristics(
+        &self,
+        id: ObjectId,
+    ) -> Result<crate::objects::Characteristics, Interrupt> {
+        let board = Board::of(self);
+        let env = GameEnvironment::new(&self.game, &board);
+        Ok(
+            crate::layers::copiable_values(self.game.effects(), &env, id)
+                .map_err(|e| failure(e.to_string()))?
+                .characteristics,
+        )
     }
 
     pub(super) fn complete_entry(
@@ -1481,9 +1836,18 @@ impl World {
                 .map_err(|e| failure(e.to_string()))?
                 .transformed = true;
         }
+        if plan.tapped {
+            // CR 110.5b, 603.2e. It enters tapped; it does not become tapped, so no Tap event.
+            self.permanents
+                .set_tapped(id, true)
+                .map_err(|e| failure(e.to_string()))?;
+        }
         if let Some((copied, values)) = plan.copy {
             self.install_entry_copy(id, &values)?;
-            self.execute_one(GameEvent::BecomeCopy { object: id, copied })?;
+            // CR 707.2. The original can have left in the same batch; its values stay.
+            if self.zones.object(copied).is_some() {
+                self.execute_one(GameEvent::BecomeCopy { object: id, copied })?;
+            }
         }
         for (key, value) in plan.values {
             self.memories
@@ -1528,9 +1892,17 @@ impl World {
         // CR 306.5b, CR 310.4b, CR 614.12. The resulting face (including
         // any as-enters copy) supplies printed values, not current counters.
         let mut counters = plan.counters;
-        let own = |t: &str| plan.copiable_types.as_ref().is_none_or(|s| s.contains(t));
         if let Some(view) = crate::interp::InterpEnv::object(self, id) {
             let face = view.characteristics;
+            let numbered = ["Luminary", "Battle"]
+                .iter()
+                .any(|t| face.card_types.contains(*t));
+            let copiable = if plan.token && numbered {
+                Some(self.copiable_characteristics(id)?.card_types)
+            } else {
+                None
+            };
+            let own = |t: &str| copiable.as_ref().is_none_or(|s| s.contains(t));
             if face.card_types.contains("Luminary")
                 && own("Luminary")
                 && let Some(n) = face.loyalty

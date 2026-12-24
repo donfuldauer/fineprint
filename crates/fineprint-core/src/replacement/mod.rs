@@ -81,6 +81,7 @@ mod types;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use bus::destruction_is_replaced;
 pub use bus::{
     BusReport, MAX_BUS_EVENTS, MAX_CHILD_DEPTH, MAX_REPEATS, ProviderRefresh, process_batch,
     process_batch_refreshing, process_event, process_event_refreshing,
@@ -90,6 +91,7 @@ pub use etb::{
     EtbEffects, EtbEntry, EtbError, EtbOption, EtbResolved, EtbScope, ProjectedPermanent,
     applicable, project, resolve_entering,
 };
+pub(crate) use types::Redirect;
 pub use types::{
     Action, AmountOp, BusError, BusEventKind, BusInterrupt, EventMatcher, Modification,
     ReplacementEffect, ReplacementRegistry, Shield, Tier, tier_from_ability,

@@ -5,9 +5,10 @@
 //! Resolve a single pre-paid spell in an isolated copy of a scenario. Both generated
 //! smoke tests and client tests share the same script, targets and resolver as live play.
 use super::resolve::Announce;
+use super::undefined_x::{MAX_CHOSEN_X, UNDEFINED_X_RULE};
 use super::*;
 use crate::casting::{ActivateState, CastKind, CastRequest, Proposal};
-use crate::choice::{ChoiceSession, ChoiceTarget, Status};
+use crate::choice::{ChoiceResponse, ChoiceSession, ChoiceTarget, ChoiceValue, Status};
 use crate::resolve::{EntryKind, ResolveOutcome, StackEntry};
 use crate::support::smoke::Wanted;
 
@@ -79,15 +80,48 @@ impl SpellTrial {
             game_over: None,
         };
         world.trial_supplements(card)?;
-        // CR 601.2b, 107.3a. An effect does something with X = 1; a target may need X = 0.
-        let mut ready = world.clone();
-        match ready.prepare_trial(control, face_index, 1) {
-            Ok(()) => world = ready,
-            Err(error) => world
-                .prepare_trial(control, face_index, 0)
-                .map_err(|_| error)?,
-        }
         world.play.inline_subgames = true;
+        let prepared = |x| {
+            let mut ready = world.clone();
+            ready
+                .prepare_trial(control, face_index, x)
+                .map(|undefined| (ready, undefined))
+        };
+        // CR 601.2b, 107.3a. An effect does something with X = 1; a target may need X = 0.
+        let (ready, announced) = prepared(1).or_else(|error| {
+            prepared(0)
+                .or_else(|_| {
+                    prepared(MAX_CHOSEN_X)
+                        .and_then(|(w, free)| free.then_some((w, free)).ok_or(String::new()))
+                })
+                .map_err(|_| error)
+        })?;
+        let (state, asked) = Self::run_trial(ready, &mut 1)?;
+        // CR 107.3f. A live match has to be able to carry out every X that a player can choose.
+        if (announced || asked)
+            && let Ok((ready, _)) = prepared(MAX_CHOSEN_X)
+        {
+            let mut x = MAX_CHOSEN_X;
+            let result = Self::run_trial(ready, &mut x);
+            result.map_err(|e| format!("with X = {x}: {e}"))?;
+        }
+        Ok(Self {
+            game: state.game.clone(),
+            zones: state.zones.clone(),
+            ids: state.ids.clone(),
+            permanents: state.permanents.clone(),
+            memories: state.memories.clone(),
+            lki: state.lki.clone(),
+            events: state.events.clone(),
+            replacements: state.replacements.clone(),
+            defs: Arc::clone(&state.defs),
+        })
+    }
+
+    /// Resolves the prepared spell, and whether that asked for an X, which is `x` then, or the
+    /// nearest value that is offered.
+    fn run_trial(world: World, x: &mut u64) -> Result<(World, bool), String> {
+        let mut asked = false;
         // Each choice replay needs its own turn plan, just as in live resolution.
         let mut session = ChoiceSession::start(world, |world, choices| {
             let active = world
@@ -120,9 +154,18 @@ impl SpellTrial {
             let Some(request) = session.pending() else {
                 break;
             };
-            session
-                .submit_default(request.request_id)
-                .map_err(|e| e.to_string())?;
+            let id = request.request_id;
+            // The other questions about a number keep their default.
+            let answer = if request.reason.cr == UNDEFINED_X_RULE {
+                asked = true;
+                *x = (*x).max(request.min).min(request.max);
+                ChoiceResponse::SubmitChoiceValue {
+                    value: ChoiceValue::Number(*x as i64),
+                }
+            } else {
+                request.default_on_timeout.clone()
+            };
+            session.submit(id, answer).map_err(|e| e.to_string())?;
         }
         let Status::Done {
             state,
@@ -137,17 +180,7 @@ impl SpellTrial {
         if !state.zones.is_empty(ZoneId::Stack) {
             return Err("trial spell remained on stack".into());
         }
-        Ok(Self {
-            game: state.game.clone(),
-            zones: state.zones.clone(),
-            ids: state.ids.clone(),
-            permanents: state.permanents.clone(),
-            memories: state.memories.clone(),
-            lki: state.lki.clone(),
-            events: state.events.clone(),
-            replacements: state.replacements.clone(),
-            defs: Arc::clone(&state.defs),
-        })
+        Ok((state.clone(), asked))
     }
 }
 
@@ -242,8 +275,8 @@ impl World {
     }
 
     /// Announces the trial's spell with X = `x`, if one of its costs has an X, and with targets
-    /// that are legal then.
-    fn prepare_trial(&mut self, control: bool, face_index: u32, x: u64) -> Result<(), String> {
+    /// that are legal then. Returns whether no cost has that X (CR 107.3f).
+    fn prepare_trial(&mut self, control: bool, face_index: u32, x: u64) -> Result<bool, String> {
         let [id] = self.zones.contents(ZoneId::Stack)[..] else {
             return Err("expected one spell".into());
         };
@@ -356,6 +389,7 @@ impl World {
         // Its targets, its effect and the check on resolution (CR 608.2b) all use that X.
         let x = self.announced_x(&req, &modes, any_x);
         ctx.x = value(x);
+        let undefined = self.announces_undefined_x(&req, &modes);
         let mut script = script.select(&modes);
         let mut targets = Vec::new();
         for slot in &script.slots {
@@ -390,7 +424,8 @@ impl World {
             self.play.proposals.insert(id, proposal);
         }
         self.bind(id, script, &targets)
-            .map_err(|e| format!("trial binding failed: {e:?}"))
+            .map_err(|e| format!("trial binding failed: {e:?}"))?;
+        Ok(undefined)
     }
 }
 

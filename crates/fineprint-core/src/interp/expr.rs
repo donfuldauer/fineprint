@@ -300,7 +300,7 @@ fn sat_sum(values: impl IntoIterator<Item = i64>) -> i64 {
 ///
 /// [`InterpError::MissingX`] for `X` without a value; [`InterpError::DivisionByZero`] for a
 /// division by zero; [`InterpError::UnboundVariable`] and [`InterpError::UnknownTextToken`]
-/// from references and words.
+/// from references and words. The first two only where [`InterpEnv::undetermined`] is `None`.
 pub fn eval_value(
     env: &dyn InterpEnv,
     ctx: &EvalContext,
@@ -308,7 +308,10 @@ pub fn eval_value(
 ) -> Result<i64, InterpError> {
     match v {
         ValueExpressionAST::Literal(n) => Ok(*n),
-        ValueExpressionAST::X => ctx.x.ok_or(InterpError::MissingX),
+        ValueExpressionAST::X => ctx
+            .x
+            .or_else(|| env.undetermined())
+            .ok_or(InterpError::MissingX),
         ValueExpressionAST::Count(sel) => Ok(len_i64(select_objects(env, ctx, sel)?.items.len())),
         ValueExpressionAST::Attr { reference, attr } => {
             let items = information_sources(env, ctx, reference)?;
@@ -356,7 +359,7 @@ pub fn eval_value(
         ValueExpressionAST::Math { op, lhs, rhs } => {
             let l = eval_value(env, ctx, lhs)?;
             let r = eval_value(env, ctx, rhs)?;
-            math(*op, l, r)
+            math(*op, l, r).or_else(|e| env.undetermined().ok_or(e))
         }
         ValueExpressionAST::Distinct { attr, selector } => {
             // The same lookup policy as ATTR: a SOURCE_LKI selector reads the captured view of
@@ -403,6 +406,25 @@ pub fn eval_value(
                 _ => 0,
             })),
     }
+}
+
+/// The value of an expression of literals, X = `x` and operators alone, as [`eval_value`] gives it
+/// in a match, where a division by zero is 0 (CR 107.2). `None` if it reads anything else or is
+/// nested deeper than any document can be (R12).
+pub(crate) fn eval_of_x(v: &ValueExpressionAST, x: i64) -> Option<i64> {
+    fn eval(v: &ValueExpressionAST, x: i64, depth: usize) -> Option<i64> {
+        match v {
+            ValueExpressionAST::Literal(n) => Some(*n),
+            ValueExpressionAST::X => Some(x),
+            ValueExpressionAST::Math { op, lhs, rhs } => {
+                let depth = depth.checked_sub(1)?;
+                let (l, r) = (eval(lhs, x, depth)?, eval(rhs, x, depth)?);
+                Some(math(*op, l, r).unwrap_or(0))
+            }
+            _ => None,
+        }
+    }
+    eval(v, x, fineprint_dsl::canonical::MAX_DEPTH)
 }
 
 /// The source's captured last known information, falling back to its current information when

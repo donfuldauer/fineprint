@@ -35,6 +35,9 @@ pub(super) struct Hooks {
     pub(super) resolved_spell: Option<ObjectId>,
     pub(super) revealed_on_draw: std::collections::BTreeSet<ObjectId>,
     pub(super) current: Option<EvalContext>,
+    // The X chosen for the object that is resolving (CR 107.3f). Empty between two decisions, so
+    // it is never encoded or hashed.
+    pub(super) resolving_x: Option<super::undefined_x::ResolvingX>,
     pub(super) flow: super::flow::Flow,
     // Lore counters of entered Sagas, waiting for the caller that holds the choices.
     pub(super) entry_lore: Vec<GameEvent>,
@@ -200,6 +203,7 @@ impl World {
         let mut local = ctx.clone();
         local.bindings.insert(interp::CARRYING_OUT.into(), vec![]);
         self.install_links(&mut local);
+        self.determine_x(choices, &mut local, i)?;
         let old = self.play.hooks.current.replace(local.clone());
         let installed = |w: &World| {
             let effects = w.game.effects();
@@ -1030,21 +1034,7 @@ impl EffectHost for World {
                 BusInterrupt::Pending(r) => Interrupt::Pending(r),
                 BusInterrupt::Error(e) => failure(format!("replacement: {e}")),
             })?;
-        if self
-            .format
-            .leader
-            .as_ref()
-            .is_some_and(|c| c.remove_perpetual_on_command_zone)
-        {
-            for executed in report.executed.iter().flat_map(|b| &b.events) {
-                if let crate::events::Outcome::ZoneChange(m) = executed.outcome
-                    && m.to == ZoneId::Command
-                    && self.is_leader(m.new)
-                {
-                    self.digital_clear(choices, m.new)?;
-                }
-            }
-        }
+        self.clear_returned_leaders(choices, &report.executed)?;
         registry.command_choices.clear();
         registry.declined_returns.clear();
         if !self.play.command.leaders.is_empty() {
@@ -1093,13 +1083,22 @@ impl EffectHost for World {
         self.ninja_entry(&before)?;
         self.finish_token_copies()?;
         self.apply_damage_results(&before, choices)?;
-        // CR 603.6a, 603.6d. Tokens get their intrinsic counters and protector as part of the
-        // same entry as the planned cards, before anything observes it.
-        let tokens = self.token_entries(&report)?;
-        if entries.is_empty() && tokens.is_empty() {
+        // CR 603.6a, 603.6d, 614.12. Tokens are planned once they exist and complete the same
+        // entry as the planned cards, before anything observes it.
+        let created: Vec<_> = report
+            .executed
+            .iter()
+            .flat_map(|b| &b.events)
+            .filter_map(|e| match e.outcome {
+                crate::events::Outcome::TokenCreated { object } => Some(object),
+                _ => None,
+            })
+            .collect();
+        if entries.is_empty() && created.is_empty() {
             self.observe_batches(&before)?;
         } else {
             self.assemble_entry(&before, |w| {
+                let tokens = w.token_entries(choices, &before, created)?;
                 for (card, plan) in entries {
                     if let Some(id) = w.zones.object_of_card(card)
                         && w.permanents.get(id).is_some()
@@ -1221,7 +1220,11 @@ impl EffectHost for World {
             super::symbols::labels(items, false),
             "CR 118.12a",
         )?;
-        let extra = super::symbols::bases(items.to_vec(), None, &mut answers.iter());
+        let extra = super::symbols::bases(
+            items.to_vec(),
+            self.payment_x().and_then(|x| u64::try_from(x).ok()),
+            &mut answers.iter(),
+        );
         let cost = determine_total_cost(
             &CostBasis::free(vec![]),
             &extra,

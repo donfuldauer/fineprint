@@ -65,6 +65,7 @@ mod types;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use perform::{PassReplacements, perform_all_replaced};
 pub use perform::{
     PostBatchLayers, PostBatchState, check, perform_all, perform_all_post_batch,
     perform_all_relayered,

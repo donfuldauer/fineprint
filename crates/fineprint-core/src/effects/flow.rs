@@ -32,7 +32,7 @@ use crate::choice::{
 use crate::interp::{EvalContext, Referent, eval_predicate_player};
 
 /// The largest REPEAT count (R3: bounded work); a larger count is refused, not truncated.
-const MAX_REPEAT: i64 = 4096;
+pub(crate) const MAX_REPEAT: i64 = 4096;
 
 /// The variable FOR_EACH binds when the instruction names none.
 const DEFAULT_BIND: &str = "$it";

@@ -9,7 +9,7 @@ use core::fmt;
 use std::collections::BTreeMap;
 
 use fineprint_base::encode::{CanonicalEncode, put_variant};
-use fineprint_base::ids::{EffectId, ObjectId, PlayerId};
+use fineprint_base::ids::{CardId, EffectId, ObjectId, PlayerId};
 use fineprint_dsl::ability::TierHint;
 
 use crate::choice::{ChoiceError, Interrupt, PendingChoiceRequest};
@@ -667,7 +667,23 @@ pub struct ReplacementRegistry {
     pub(crate) command_choices: BTreeMap<ObjectId, (PlayerId, bool)>,
     // Transient filter for effects installed on a single proposed damage batch.
     pub(crate) damage_sources: BTreeMap<EffectId, std::collections::BTreeSet<ObjectId>>,
+    // Transient zone-change abilities offered on one state-based-action batch.
+    pub(crate) redirects: BTreeMap<EffectId, Redirect>,
+    // Leaders among the components of a merged permanent, asked one by one when it leaves.
+    // The flag extends the offer to the graveyard and exile, as in `command_choices`.
+    pub(crate) component_choices: BTreeMap<ObjectId, (Vec<(CardId, PlayerId)>, bool)>,
     effects: BTreeMap<EffectId, ReplacementEffect>,
+}
+
+/// What the bus needs to know of a live zone-change ability besides its effect.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Redirect {
+    /// The object that has the ability.
+    pub(crate) source: ObjectId,
+    /// The question of an optional ability, which its chooser may decline.
+    pub(crate) optional: Option<String>,
+    /// CR 903.9b: a declined offer is made again once the destination has changed.
+    pub(crate) reoffer: bool,
 }
 
 impl ReplacementRegistry {
@@ -698,6 +714,7 @@ impl ReplacementRegistry {
     /// Removes and returns the effect `id`, if registered.
     pub fn remove(&mut self, id: EffectId) -> Option<ReplacementEffect> {
         self.damage_sources.remove(&id);
+        self.redirects.remove(&id);
         self.effects.remove(&id)
     }
 

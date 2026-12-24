@@ -360,11 +360,18 @@ impl RandomLegal {
         let mut pending = engine
             .get_pending_choice(session)
             .map_err(PlayError::Engine)?;
+        let mut refused = None;
         for _ in 0..budget {
             let q = pending.as_ref().ok_or(PlayError::NoDecision)?;
-            let response = self
-                .answer(q)
-                .ok_or(PlayError::Unanswerable(q.request_id.get()))?;
+            // Few numbers of a range can be legal, for example an X that a target has to match.
+            let response = if refused == Some(q.request_id)
+                && matches!(q.payload, P::ChooseOptionOrValue { .. })
+            {
+                q.default_on_timeout.clone()
+            } else {
+                self.answer(q)
+                    .ok_or(PlayError::Unanswerable(q.request_id.get()))?
+            };
             let action = PlayerAction::Respond {
                 request_id: q.request_id,
                 response,
@@ -379,7 +386,7 @@ impl RandomLegal {
                 Err(ApiError::IllegalResponse(reason))
                     if !reason.starts_with(fineprint_core::api::UNSUPPORTED) =>
                 {
-                    continue;
+                    refused = Some(q.request_id);
                 }
                 Err(e) => return Err(PlayError::Engine(e)),
             }
@@ -387,3 +394,6 @@ impl RandomLegal {
         Err(PlayError::BudgetExceeded)
     }
 }
+
+#[cfg(test)]
+mod undefined_x_tests;
