@@ -99,6 +99,20 @@ pub struct DelayedTriggers {
     next: u64,
 }
 
+/// A registered delayed triggered ability as stored, without its registration number
+/// (REQ-LOOP-001, REQ-EVENT-002).
+pub(crate) struct DelayedEntry<'a> {
+    pub(crate) source: ObjectId,
+    pub(crate) controller: PlayerId,
+    /// With its intervening "if" and its limit.
+    pub(crate) ability: &'a TriggeredAbilityAST,
+    pub(crate) captured: &'a BTreeMap<String, EventField>,
+    /// It has no stated duration, so it triggers only once (CR 603.7b).
+    pub(crate) one_shot: bool,
+    /// The triggerings counted for its limit, this turn and this game.
+    pub(crate) uses: (u32, u32),
+}
+
 fineprint_base::impl_canonical_struct!(LimitCounts {
     turn,
     this_turn,
@@ -187,6 +201,25 @@ impl DelayedTriggers {
             .iter()
             .map(|(&id, d)| registration(id, d, false))
             .collect()
+    }
+
+    /// The stored abilities in registration order, with the uses counted as of turn `turn`.
+    pub(crate) fn entries(&self, turn: u64) -> impl Iterator<Item = DelayedEntry<'_>> {
+        self.entries.values().map(move |d| DelayedEntry {
+            source: d.source,
+            controller: d.controller,
+            ability: &d.ability,
+            captured: &d.captured,
+            one_shot: d.one_shot,
+            uses: (
+                if d.counts.turn == Some(turn) {
+                    d.counts.this_turn
+                } else {
+                    0
+                },
+                d.counts.this_game,
+            ),
+        })
     }
 
     /// The registered delayed trigger a `(source, ability id)` pair names, if any.

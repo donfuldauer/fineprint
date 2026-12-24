@@ -1175,6 +1175,21 @@ fn combat_event(kind: EventKind, id: ObjectId) -> TriggerEvent {
 }
 
 impl Combat {
+    /// Whether the first of two combat damage steps has begun and the second has not (CR 510.4).
+    /// In every other case the current step tells whether damage was dealt.
+    pub(super) fn damage_begun(&self) -> bool {
+        self.first.is_some()
+    }
+
+    /// Sets or clears the damage steps marker for a test (CR 510.4).
+    #[cfg(test)]
+    pub(super) fn set_damage_begun(&mut self, begun: bool) {
+        self.first = begun.then(|| DamageStart {
+            two_steps: true,
+            first_or_double_at_start: BTreeSet::new(),
+        });
+    }
+
     pub(super) fn encode(&self, permanents: &crate::permanent::Permanents, out: &mut Vec<u8>) {
         use fineprint_base::encode::CanonicalEncode;
         self.active.encode_canonical(out);
