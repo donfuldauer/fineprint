@@ -2967,3 +2967,47 @@ fn req_layer_005_scoped_reads_preserve_dependencies_and_attachments() {
     env.env.bases.remove(&o(3));
     assert_eq!(check(&env, &effects).1, Some((1, 2)));
 }
+
+/// REQ-ING-007, REQ-ING-008: the one function that builds a granted keyword returns the ability with
+/// its parameters, or a reason that says "keyword". Whatever it returns can be serialized.
+#[test]
+fn req_ing_007_granted_keyword_is_built_or_refused() {
+    use super::statics::granted_keyword;
+    use serde_json::json;
+    let build = |members: serde_json::Value| {
+        granted_keyword(&serde_json::from_value(members).expect("an object"))
+    };
+    for (members, name) in [
+        (json!({"keyword":"FLYING"}), "FLYING"),
+        (json!({"keyword":"X2_Y"}), "X2_Y"),
+        (json!({"keyword":"WARD","params":{"n":2}}), "WARD"),
+        (json!({"keyword":"WARD","params":{}}), "WARD"),
+    ] {
+        let k = build(members.clone()).expect("granted");
+        assert_eq!(k.keyword, name);
+        assert_eq!(k.base.ability_id, format!("grant.{name}"));
+        let written = serde_json::to_value(&k).expect("serialized");
+        assert_eq!(written.get("params"), members.get("params"));
+    }
+    for members in [
+        json!({}),
+        json!({"keyword":null}),
+        json!({"keyword":1}),
+        json!({"keyword":""}),
+        json!({"keyword":"1st"}),
+        json!({"keyword":"double-strike"}),
+        json!({"keyword":"flying"}),
+        json!({"keyword":"\u{c9}LAN"}),
+        json!({"keyword":"FLYING\u{ffff}"}),
+        json!({"keyword":"WARD","params":null}),
+        json!({"keyword":"WARD","params":[]}),
+        json!({"keyword":"WARD","params":{"":1}}),
+        json!({"keyword":"WARD","params":{"n":null}}),
+        json!({"keyword":"WARD","params":{"n":1.5}}),
+        json!({"keyword":"WARD","params":{"n":u64::MAX}}),
+        json!({"keyword":"FLYING","other":1}),
+    ] {
+        let why = build(members.clone()).expect_err("refused");
+        assert!(why.contains("keyword"), "{members}: {why}");
+    }
+}

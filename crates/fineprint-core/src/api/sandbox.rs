@@ -17,6 +17,9 @@ impl RulesEngine {
         request: &SandboxRequest,
     ) -> Result<StepResult, ApiError> {
         let json = serde_json::to_string(request).map_err(rejected)?;
+        // REQ-NFR-006, R12. A save and a replay read the command back from this text, which has
+        // limits of its own, such as the nesting of a node.
+        serde_json::from_str::<SandboxRequest>(&json).map_err(rejected)?;
         let s = self.sessions.get_mut(&id).ok_or(ApiError::UnknownSession)?;
         let cards = Arc::clone(&s.origin.cards);
         let mut late = Vec::new();
