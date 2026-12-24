@@ -458,6 +458,8 @@ fn req_event_001_a_state_based_action_with_a_bad_instruction() {
                 json!([damage(of_type("Creature"), lit(2)), gain(10)]),
             ),
         ]);
+        // A permanent has to stay for the unknown token to be compared with.
+        field(&mut l.t, FILLER);
         l.play(BEAR);
         l.play(THING);
         l.play("test.bolt");

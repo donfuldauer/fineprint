@@ -23,7 +23,7 @@ struct Case {
     faults: (usize, usize),
     life: i64,
 }
-/// "Gain 1 life, `wrong`, draw a card, you may gain 10 life, `wrong`, gain 2 life."
+/// "When this enters, gain 1 life, `wrong`, draw a card, you may gain 10 life, `wrong`, gain 2 life."
 fn case(wrong: &Value, faults: (usize, usize), life: i64) -> Case {
     let effect = json!([
         gain(1),
@@ -35,7 +35,7 @@ fn case(wrong: &Value, faults: (usize, usize), life: i64) -> Case {
     ]);
     Case {
         cards: vec![
-            ritual(THING, effect),
+            thing(json!([enters(effect)])),
             card(TOP, "Artifact", &[], "{99}", json!([])),
         ],
         faults,
@@ -51,6 +51,7 @@ fn cases() -> Vec<(String, Case)> {
             case(&gains(unbound()), (1, 0), 33),
         ),
         (
+            // Refused by registration, let in by a warning.
             "unknown exception".to_owned(),
             case(
                 &json!({"op": "CREATE_COPY_TOKEN", "of": artifacts(), "except": {"nonsense": 1}}),
@@ -74,7 +75,7 @@ fn asked(c: &Case) -> Live {
     field(&mut l.t, FILLER);
     l.begin(THING);
     on_top(&mut l.t, TOP);
-    for _ in 0..2 {
+    for _ in 0..4 {
         if !has_priority(&l.t) {
             break;
         }
@@ -89,7 +90,7 @@ fn accept(l: &mut Live, c: &Case, before: (usize, usize)) {
     l.resolve();
     let seen = l.counted();
     assert_eq!((seen.0 + before.0, seen.1 + before.1), c.faults);
-    assert_eq!((l.t.life(1), l.t.count("graveyards", THING)), (c.life, 1));
+    assert_eq!((l.t.life(1), l.t.count("battlefield", THING)), (c.life, 1));
     assert_eq!(l.t.count("hands", TOP), 1, "the drawn card stays");
 }
 #[track_caller]
@@ -157,7 +158,12 @@ fn req_api_004_a_fork_across_a_fault() {
 /// drift, whole, and up to every single answer.
 #[test]
 fn req_api_005_a_replay_across_a_fault() {
-    each_case(cases(), |c| {
+    // The log records the hash of a definition as registered, support status included. For a refused
+    // one that is not the hash of the definition handed to the load, fault or no fault.
+    let mut all = cases();
+    all.retain(|(_, c)| register(&c.cards).1.is_empty());
+    assert_eq!(all.len(), 3);
+    each_case(all, |c| {
         let mut l = asked(&c);
         accept(&mut l, &c, (0, 0));
         let log = l.t.engine.export_replay_log(l.t.session).unwrap();

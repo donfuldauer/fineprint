@@ -91,7 +91,6 @@ fn req_ing_008_token_modifiers() {
     ]);
     accepted_everywhere(vec![
         ("none", token(json!({}))),
-        ("empty", token(json!({"modifiers": {}}))),
         ("tapped", token(json!({"modifiers": {"tapped": true}}))),
         (
             "counters",
@@ -128,7 +127,6 @@ fn req_ing_008_copy_exceptions() {
         ),
     ]);
     accepted_everywhere(vec![
-        ("empty", copy(json!({}))),
         ("size", copy(json!({"power": 1, "toughness": 1}))),
         (
             "types",

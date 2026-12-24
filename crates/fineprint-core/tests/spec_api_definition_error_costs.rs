@@ -214,24 +214,58 @@ fn req_cast_001_a_wasteful_choice_reverses_the_casting() {
     assert_reversed(&mut l, &before);
 }
 
-/// REQ-CAST-001, CR 601.2h, 734.1: one creature is tapped for one cost and sacrificed for another.
-/// Whether it can pay both depends on the order of payment, which the brief does not settle, so
-/// the test only demands all or nothing: cast with both costs paid, or reversed as a whole.
+/// REQ-CAST-001, CR 601.2b, 601.2f, 601.2h, 701.21a, 701.26a, 702.48a, 702.194a: one creature pays
+/// for teamwork and for offering. Tapping needs an untapped permanent and sacrificing does not, so
+/// it is tapped first and then sacrificed, whatever the printed order and the order of the
+/// announcement. Its mana cost reduces the total from {3} to the {1} in the pool. No question asks
+/// for the order of payment, so the order that can't be paid can't be chosen.
 #[test]
 fn req_cast_001_one_creature_for_two_kinds_of_cost() {
+    const BODY: &str = "test.body";
     for options in [
-        vec![offering("k"), teamwork("l", 2)],
-        vec![teamwork("l", 2), offering("k")],
+        [offering("k"), teamwork("l", 2)],
+        [teamwork("l", 2), offering("k")],
     ] {
-        let (mut l, it) = table(sorcery_with("{0}", &options), 1);
-        let before = picture(&l);
-        overreach(&mut l, it, 2, false);
-        if stack(&l.t) == 0 {
-            assert_reversed(&mut l, &before);
-        } else {
+        for additional in [vec![0, 1], vec![1, 0]] {
+            let body = card(BODY, "Creature", &[], "{2}", json!([]));
+            let mut l = open(&[watcher(), body, sorcery_with("{3}", &options)]);
+            field(&mut l.t, WATCHER);
+            field(&mut l.t, BODY);
+            pool(&mut l.t, units(1, &[]));
+            let it = in_hand(&mut l.t, SORCERY);
+            l.take(it);
+            costs_offered(&l, 2);
+            l.send(R::ConfigureCosts {
+                alternative: None,
+                additional: additional.clone(),
+                x: None,
+                symbol_options: vec![],
+                harmonize: None,
+            });
+            let mut paid = vec![];
+            for _ in 0..8 {
+                if has_priority(&l.t) {
+                    break;
+                }
+                let a = reply(&l.t.request(), true);
+                for e in l.send(a).domain_events {
+                    let e = json!(e);
+                    if e["type"] == "TappedChangedEvent" {
+                        assert_eq!(e["tapped"], true);
+                        paid.push("tapped");
+                    } else if e["from"] == "BATTLEFIELD" && e["to"] == "GRAVEYARD" {
+                        paid.push("sacrificed");
+                    }
+                }
+            }
+            let case = format!("{options:?}, {additional:?}");
+            assert_eq!(paid, ["tapped", "sacrificed"], "{case}");
+            assert_eq!(l.t.count("graveyards", BODY), 1, "{case}");
+            // The spell and the trigger of the watcher.
+            assert_eq!((stack(&l.t), mana_left(&l.t)), (2, 0), "{case}");
             l.resolve();
-            assert_eq!((l.t.life(1), l.counted()), (121, (0, 0)));
-            assert_eq!(l.t.count("graveyards", BEARS[0]), 1);
+            assert_eq!((l.t.life(1), l.counted()), (121, (0, 0)), "{case}");
+            assert_eq!(l.t.count("graveyards", SORCERY), 1, "{case}");
             l.goes_on();
         }
     }
