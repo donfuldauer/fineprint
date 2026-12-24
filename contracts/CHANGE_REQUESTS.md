@@ -1977,3 +1977,40 @@ Consumers affected: trusted replay verification. A `matchHashesV1` stream
 recorded while one of these parts was written no longer matches; record it
 again. Client hashes, views and saves are unaffected. The golden corpus is
 regenerated on every run, so no committed hash changes.
+
+## CR-096 — Keyword choices, links and reveals in the trusted match checkpoint
+Requested by: #382   Kind: additive   Status: open
+
+Change: extend the V1 transactional digest of CR-075 in the style of CR-085 and
+CR-091. Each part below is written only when it is not empty, as literal bytes
+followed by its canonical encoding, so the bytes of a state without any of them
+are unchanged. Maps, lists and strings use their canonical encoding.
+
+At the end of the play encoding, after `trigger-x`, in this order:
+- `awaken-chosen`: the map from spell on the stack to the id of the awaken
+  ability whose cost it was cast for, only for a spell that has several
+  (CR 118.9a, 702.113b).
+- `craft-costs`: count (canonical u64), then per craft ability on the stack
+  that names a link, in id order, the stack object, the link names and the
+  cards exiled to pay for it (CR 702.167c).
+- `craft-links`: the map from crafted permanent to link name to those cards.
+- `haunt-links`: the map from haunting card in exile to link name to the
+  object it haunts (CR 702.55b).
+
+At the end of the knowledge encoding:
+- `revealed-until`: count, then per card in a hand that stays revealed for a
+  time, in id order, the card, its object in that hand, the number of reasons
+  that still last and per reason its tag: 0 until the upkeep step ends
+  (CR 702.57b), 1 until its triggered ability is put on the stack (CR 701.20a),
+  or 2 and a stack object until that ability leaves the stack (CR 702.49b,
+  702.94b).
+
+`linked-names` of CR-091 is a different store: what an effect remembered with
+`REMEMBER ... into LINKED`. Neither part repeats the other.
+
+Why: REQ-NFR-006, REQ-CORE-006 and REQ-API-005. Two states that differ only in
+one of these parts play out differently, or show players different cards.
+
+Consumers affected: trusted replay verification. A `matchHashesV1` stream
+recorded while one of these parts was written no longer matches; record it
+again. Client hashes, views and saves are unaffected.

@@ -69,7 +69,7 @@ impl Rule {
         let EventSubject::Object(sel) = &self.ability.matcher.affected else {
             return false;
         };
-        let ctx = environment::context(self.controller, self.source);
+        let ctx = w.linked_context(self.controller, self.source);
         // CR 614.12. A replacement's affected subject is bound by the
         // event, including an entrant currently on the stack. Only an
         // explicit zone filter restricts the proposed object's residency.
@@ -436,7 +436,7 @@ impl World {
     /// Whether the condition of `rule` holds for its source now.
     fn rule_condition_holds(&self, rule: &Rule) -> bool {
         rule.ability.base.condition.as_ref().is_none_or(|pred| {
-            let ctx = environment::context(rule.controller, rule.source);
+            let ctx = self.linked_context(rule.controller, rule.source);
             crate::interp::InterpEnv::object(self, rule.source).is_some_and(|o| {
                 crate::interp::eval_predicate_object(self, &ctx, pred, &o).unwrap_or(false)
             })
@@ -540,7 +540,7 @@ impl World {
             {
                 continue;
             }
-            let ctx = environment::context(rule.controller, rule.source);
+            let ctx = self.linked_context(rule.controller, rule.source);
             let mut healed = vec![];
             let mut events = vec![];
             let mut known = true;
@@ -1165,9 +1165,9 @@ impl World {
         else {
             return Err(unsupported("missing entry choice selector"));
         };
-        let ctx = environment::context(controller, object);
+        let ctx = self.linked_context(controller, object);
         let (world, entrant) = view.unwrap_or((&*self, object));
-        let seen = environment::context(controller, entrant);
+        let seen = world.linked_context(controller, entrant);
         let mut candidates = crate::interp::select_objects(world, &seen, selector)
             .map_err(|e| failure(format!("entry candidates: {e:?}")))?
             .items;
@@ -1464,7 +1464,7 @@ impl World {
                     } else {
                         (r.controller, r.source)
                     };
-                    let ctx = environment::context(player, source);
+                    let ctx = projected.linked_context(player, source);
                     if !crate::interp::InterpEnv::object(&projected, source).is_some_and(|o| {
                         crate::interp::eval_predicate_object(&projected, &ctx, pred, &o)
                             .unwrap_or(false)
