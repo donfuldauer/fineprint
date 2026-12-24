@@ -123,6 +123,51 @@ impl World {
             })
             .collect()
     }
+    /// The leaders among the components of each merged permanent, with whether they can also
+    /// return from the graveyard and exile (SpellLeader 906.10).
+    pub(super) fn component_choices(&self) -> BTreeMap<ObjectId, (Vec<(CardId, PlayerId)>, bool)> {
+        let leaders = &self.play.command.leaders;
+        if leaders.is_empty() {
+            return BTreeMap::new();
+        }
+        let extended = community::active(&self.format);
+        self.permanents
+            .ids()
+            .into_iter()
+            .filter_map(|id| {
+                let parts = self.parts(id);
+                let found: Vec<_> = parts
+                    .iter()
+                    .filter_map(|card| Some((*card, *leaders.get(card)?)))
+                    .collect();
+                (parts.len() > 1 && !found.is_empty()).then_some((id, (found, extended)))
+            })
+            .collect()
+    }
+    /// Offers to clear the perpetual changes of each leader that `executed` put into the command
+    /// zone, in a format that has them.
+    pub(super) fn clear_returned_leaders(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        executed: &[crate::events::ExecutedBatch],
+    ) -> Result<(), Interrupt> {
+        if self
+            .format
+            .leader
+            .as_ref()
+            .is_some_and(|c| c.remove_perpetual_on_command_zone)
+        {
+            for event in executed.iter().flat_map(|b| &b.events) {
+                if let crate::events::Outcome::ZoneChange(m) = event.outcome
+                    && m.to == ZoneId::Command
+                    && self.is_leader(m.new)
+                {
+                    self.digital_clear(choices, m.new)?;
+                }
+            }
+        }
+        Ok(())
+    }
     pub(super) fn command_redirect(
         &self,
         c: &mut ChoiceContext<'_>,
