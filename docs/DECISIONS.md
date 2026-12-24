@@ -17822,3 +17822,43 @@ host changes for one caller).
 **Rationale:** CR 111.3, 306.5b, 310.4b, 310.9a, 310.12a, 603.6a, 603.6d, 614.16, 707.2, 707.6, 707.8a and 707.9b. Before, only `ZoneChange` events had an entry plan, so a token battle had defense 0 and left at the next state-based action check.
 
 **Alternatives:** adding the counters in the token instructions (after the entering triggers were detected, and missed for tokens from other emitters); a counters field on `GameEvent::CreateToken` (changes the event encoding, and the protector needs a choice anyway); limiting cards to copiable types too (changes existing behaviour outside this issue).
+
+## #408 — Replacements of state-based moves join the one batch
+
+**Decision:** the live host offers its zone-change abilities on a state-based-action pass as effects of the replacement bus, not by rewriting the events first as `emit` does.
+
+- They are registered between planning the pass and its one `process_batch` call, only if the pass moves an object, and removed right after. Abilities and subjects are read from the state before the pass, so an ability of a permanent that leaves in the same event still applies (CR 604.2, 614.4).
+- The bus then gives what an effect gets: the chooser, the tiers, APNAP order and ascending ids, one opportunity per event (CR 616.1, 614.5), optional abilities that can be declined, the leader's return (CR 903.9b), also for each component of a merged permanent, and the restored state while a choice is open.
+- A counter-based or other registered effect, such as a finality counter, now competes with these abilities and its order is chosen. The effect path still applies the live abilities first.
+- A replaced action counts as performed, so the check repeats. A replacement that changes nothing ends in the existing loop detection as a draw (CR 104.4b).
+
+**Rationale:** CR 704.3 and 704.8: all state-based actions of a check are one event with last known information from before it. Rewriting before the batch runs an "instead" body as an earlier event, outside the restore of `perform_all`.
+
+**Alternatives:** calling `redirect` for each move before the pass (an "instead" move would be an event of its own, and creatures leaving together would not see each other); a second batch for redirected moves (same defect).
+
+## #408 — A destruction replacement precedes a replacement of the move
+
+**Decision:** while an effect that replaces a destruction applies to a lethal-damage or deathtouch event (regeneration, umbra armor), abilities that replace the move into the graveyard can't be chosen. The permanent survives, and nothing of an "instead" body happens.
+
+**Rationale:** CR 616.1g, 701.8a: the move is contained in the destruction.
+
+**Alternatives:** offering both and letting the order decide (the permanent survives in either order, but the extra actions of an "instead" body would depend on it).
+
+**DESTROY effects:** the same holds. `emit` applies the live abilities before the bus, so it first asks the bus's own matching whether an effect replaces that destruction, and if so leaves the event to the bus: no redirect, no "instead" body, no question about them.
+
+- Each destroyed object is judged on its own. "Can't be regenerated", a used shield, another object's shield and a move that is not a destruction keep the redirect.
+- An effect with limited uses that names no object keeps no redirect away, because only the bus decides which of several objects it covers.
+- The regeneration shield matches the destruction whatever its destination. Only the matching in the bus had to learn that, so stored shields and hashes are the same.
+
+## #408 — Extra actions of an "instead" body
+
+**Decision:** for a state-based action, the MOVE instructions of an "instead" body join the batch, and its other instructions follow the batch in printed order, once for each application. This holds for draws (CR 121.7) and for every other action.
+
+- They run after the event was observed and after players who lost have left, in the order the abilities were applied. If the game is over, or their controller has lost, they don't happen.
+- A MOVE joins if it needs no choice, does not put the object onto the battlefield, and either moves the ability's own source or has no waiting instruction before it. Any other MOVE follows too; until then the object stays where it is.
+- An instruction printed before the move of the source reads the source as it last existed (CR 608.2h), one printed after it finds the new object in a public zone (CR 400.7j).
+- A choice in these instructions leaves the whole pass undone while it is open.
+
+**Rationale:** CR 121.7 for draws; the CR has no timing rule for other actions, and one rule for all keeps printed order among them. The move itself must be in the one event (CR 704.3).
+
+**Alternatives:** running the body before the batch, as for an effect (the move leaves the event); putting tokens, counters and life changes into the batch (they would happen before a draw printed first, and each kind needs its own translation).

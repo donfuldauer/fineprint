@@ -17,6 +17,9 @@ use fineprint_dsl::ability::{
 use fineprint_dsl::expr::{ObjectSelectorAST, PlayerGroup, ReferenceAST};
 use std::collections::BTreeSet;
 
+mod sba;
+pub(super) use sba::LiveRedirects;
+
 #[derive(Clone)]
 struct Rule {
     source: ObjectId,
@@ -632,6 +635,49 @@ impl World {
         rules
     }
 
+    fn marked_leader(&self, id: ObjectId) -> bool {
+        self.permanents
+            .get(id)
+            .is_some_and(|p| p.designation("leader").is_some())
+    }
+
+    /// Whether the zone-change ability `r` functions for a move out of a zone of kind `from`,
+    /// whatever its destination. `spell` is the moving object where it can be a spell.
+    fn zone_rule_runs(&self, r: &Rule, spell: Option<ObjectId>, from: ZoneKind) -> bool {
+        if let Some(Field::Zone(zone)) = r.filter("from")
+            && crate::effects::zone_kind(*zone) != Some(from)
+        {
+            return false;
+        }
+        let runs = match r.ability.replace_with.as_slice() {
+            [ReplacementOp::Skip] => self
+                .play
+                .injected_replacements
+                .iter()
+                .any(|(s, _, a)| *s == r.source && a == &r.ability),
+            [ReplacementOp::Instead { instructions }] => {
+                instructions.iter().all(super::instructions::supported)
+                    && self.rule_condition_holds(r)
+            }
+            _ => matches!(r.field("to"), Some(Field::Zone(_))),
+        };
+        if !runs {
+            return false;
+        }
+        // CR 608.2n. Only the last step of a spell that resolved.
+        if let Some(Field::Bool(resolving)) = r.filter("resolving")
+            && *resolving != (spell.is_some() && self.play.hooks.resolved_spell == spell)
+        {
+            return false;
+        }
+        if let Some(Field::Zone(zone)) = r.filter("castFrom") {
+            let cast =
+                |id| crate::effects::zone_kind(*zone).is_some_and(|z| self.spell_cast_from(id, z));
+            return spell.is_some_and(cast);
+        }
+        true
+    }
+
     // CR 614.5, CR 614.6, CR 903.9b. Only the destination reset by a
     // competing replacement may be offered again after a decline.
     fn redirect(
@@ -667,38 +713,10 @@ impl World {
                 .iter()
                 .filter(|r| {
                     let key = (r.source, &r.ability.base.ability_id);
-                    if used.contains(&key) || declined.contains(&key) || !r.matches(self, id) {
-                        return false;
-                    }
-                    if let Some(Field::Zone(from)) = r.filter("from")
-                        && crate::effects::zone_kind(*from) != Some(object.zone.kind())
-                    {
-                        return false;
-                    }
-                    let runs = match r.ability.replace_with.as_slice() {
-                        [ReplacementOp::Skip] => self
-                            .play
-                            .injected_replacements
-                            .iter()
-                            .any(|(s, _, a)| *s == r.source && a == &r.ability),
-                        [ReplacementOp::Instead { instructions }] => {
-                            instructions.iter().all(super::instructions::supported)
-                                && self.rule_condition_holds(r)
-                        }
-                        _ => matches!(r.field("to"), Some(Field::Zone(_))),
-                    };
-                    if !runs {
-                        return false;
-                    }
-                    // CR 608.2n. Only the last step of a spell that resolved.
-                    if let Some(Field::Bool(resolving)) = r.filter("resolving")
-                        && *resolving != (self.play.hooks.resolved_spell == Some(id))
-                    {
-                        return false;
-                    }
-                    if let Some(Field::Zone(from)) = r.filter("castFrom")
-                        && !crate::effects::zone_kind(*from)
-                            .is_some_and(|zone| self.spell_cast_from(id, zone))
+                    if used.contains(&key)
+                        || declined.contains(&key)
+                        || !r.matches(self, id)
+                        || !self.zone_rule_runs(r, Some(id), object.zone.kind())
                     {
                         return false;
                     }
@@ -706,10 +724,7 @@ impl World {
                         Some(Field::Zone(to)) => crate::effects::zone_kind(*to) == Some(request.to),
                         Some(Field::Name(n)) if n == "HAND_OR_LIBRARY" => {
                             matches!(request.to, ZoneKind::Hand | ZoneKind::Library)
-                                && self
-                                    .permanents
-                                    .get(id)
-                                    .is_some_and(|p| p.designation("leader").is_some())
+                                && self.marked_leader(id)
                         }
                         None | Some(Field::Any) => true,
                         _ => false,
@@ -922,6 +937,36 @@ impl World {
         Ok(())
     }
 
+    /// Whether something replaces the destruction `event`, proposed for `instance`, so that the
+    /// live zone-change abilities must not be applied to the move it contains.
+    fn destruction_replaced(
+        &self,
+        event: &GameEvent,
+        instance: &EventInstance,
+    ) -> Result<bool, Interrupt> {
+        if !matches!(
+            event,
+            GameEvent::ZoneChange {
+                cause: ZoneChangeCause::Destroy,
+                ..
+            }
+        ) || self.rules_for(EventKind::ZoneChange).is_empty()
+        {
+            return Ok(false);
+        }
+        let mut registry = self.replacements.clone();
+        self.destruction_effects(&mut registry)?;
+        if registry.is_empty() {
+            return Ok(false);
+        }
+        // "Can't be regenerated" marks the shields as applied (CR 614.5, 701.19c).
+        let proposed =
+            EventInstance::new(event.clone()).with_applied(instance.applied_effects().clone());
+        Ok(self.clone().with_context(|ctx| {
+            crate::replacement::destruction_is_replaced(ctx, &mut registry, &proposed)
+        }))
+    }
+
     // CR 614.6 and CR 616.1. Rewrite proposed events before the common
     // prevention and replacement bus snapshots simultaneous departures.
     pub(super) fn apply_live_replacements(
@@ -964,7 +1009,11 @@ impl World {
                 other => vec![other.clone()],
             };
             for mut e in proposed {
+                let saved = self.destruction_replaced(&e, instance)?;
                 match &mut e {
+                    // CR 616.1g, 701.8a. The move is contained in the destruction, which the bus
+                    // replaces, so nothing applies to the move.
+                    GameEvent::ZoneChange { .. } if saved => {}
                     GameEvent::ZoneChange {
                         object,
                         request,

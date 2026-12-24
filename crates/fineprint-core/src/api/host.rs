@@ -88,13 +88,15 @@ use crate::layouts::{LayoutQuery, LayoutStatus, base_characteristics};
 use crate::memory::{LkiRecord, LkiStore, MemoryTable};
 use crate::permanent::{AttachTarget, Permanent, Permanents};
 use crate::replacement::{BusInterrupt, ReplacementRegistry};
-use crate::sba::{LOST_THE_GAME, SbaEnvironment, SbaOutcome, SbaRegistry, StoredSbaEnvironment};
+use crate::sba::{
+    LOST_THE_GAME, SbaEnvironment, SbaOutcome, SbaRegistry, StoredSbaEnvironment,
+    perform_all_replaced,
+};
 use crate::state::{GameEnvironment, GameState, ObjectWorld};
 use crate::triggers::TriggerPlacement;
 use crate::turn::{
-    ExpiryPoint, FollowUpId, GameStartHost, HeartbeatHost, SbaStage, StartOptions,
-    TurnBasedRegistry, TurnHost, TurnScheduler, TurnState, UntapOptions, run_planned_turn,
-    sba_pass_post_batch,
+    ExpiryPoint, FollowUpId, GameStartHost, HeartbeatHost, StartOptions, TurnBasedRegistry,
+    TurnHost, TurnScheduler, TurnState, UntapOptions, run_planned_turn,
 };
 use crate::txn::Transactional;
 use crate::view::OmniscientEvent as Domain;
@@ -983,7 +985,7 @@ impl HeartbeatHost for World {
         self.play.loop_paused || self.game_over.is_some() || self.has_lost(player)
     }
 
-    /// One real state-based-action pass through [`sba_pass_post_batch`], then the game-end
+    /// One real state-based-action pass through [`perform_all_replaced`], then the game-end
     /// check. Nothing once the game is over.
     fn sba_pass(&mut self, choices: &mut ChoiceContext<'_>) -> Result<SbaOutcome, BusInterrupt> {
         if self.game_over.is_some() {
@@ -1101,6 +1103,8 @@ impl HeartbeatHost for World {
         } else {
             vec![]
         };
+        // CR 614.1, 614.4. The live zone-change abilities, as they were before the pass.
+        let mut live = replacement::LiveRedirects::new(&snap);
         let out = {
             let mut ctx = EventContext {
                 game: &mut self.game,
@@ -1112,19 +1116,19 @@ impl HeartbeatHost for World {
                 events: &mut self.events,
                 provider: &provider,
             };
-            sba_pass_post_batch(
-                SbaStage {
-                    registry: &registry,
-                    ctx: &mut ctx,
-                    replacements: &mut self.replacements,
-                    effects: &effects,
-                    layer_env: &env,
-                    env: &mut self.sba_env,
-                    post_batch: &mut post,
-                },
+            perform_all_replaced(
+                &registry,
+                &mut ctx,
+                &mut self.replacements,
+                &effects,
+                &env,
+                &mut self.sba_env,
                 choices,
+                &mut post,
+                &mut live,
             )
         };
+        let followups = live.followups;
         self.replacements.command_choices.clear();
         // An applied effect used itself up; the others last for this pass only.
         for (id, healed) in destruction {
@@ -1202,8 +1206,19 @@ impl HeartbeatHost for World {
             }
             self.check_game_over();
         }
-        if out.is_ok() && self.play.error.is_none() {
+        if let Ok(result) = &out
+            && self.play.error.is_none()
+        {
             self.return_exiled(choices)?;
+            let followed = self
+                .clear_returned_leaders(choices, &result.executed)
+                .and_then(|()| self.finish_instead(choices, followups));
+            if let Err(e) = followed {
+                // REQ-API-001. The pass is one procedure: none of it stays while a choice of
+                // what follows the event is open.
+                *self = snap.clone();
+                return Err(e.into());
+            }
         }
         out
     }

@@ -977,21 +977,7 @@ impl EffectHost for World {
                 BusInterrupt::Pending(r) => Interrupt::Pending(r),
                 BusInterrupt::Error(e) => failure(format!("replacement: {e}")),
             })?;
-        if self
-            .format
-            .leader
-            .as_ref()
-            .is_some_and(|c| c.remove_perpetual_on_command_zone)
-        {
-            for executed in report.executed.iter().flat_map(|b| &b.events) {
-                if let crate::events::Outcome::ZoneChange(m) = executed.outcome
-                    && m.to == ZoneId::Command
-                    && self.is_leader(m.new)
-                {
-                    self.digital_clear(choices, m.new)?;
-                }
-            }
-        }
+        self.clear_returned_leaders(choices, &report.executed)?;
         registry.command_choices.clear();
         registry.declined_returns.clear();
         if !self.play.command.leaders.is_empty() {
