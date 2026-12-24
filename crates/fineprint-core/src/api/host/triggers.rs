@@ -11,7 +11,7 @@ use crate::interp::{self, EvalContext, InterpEnv, Referent};
 use crate::resolve::{EntryKind, StackEntry};
 use crate::triggers::*;
 use fineprint_dsl::ability::{AbilityAST, StepId, Trigger, TriggeredAbilityAST};
-use fineprint_dsl::expr::{PlayerGroup, PlayerSelectorAST, PredicateAST};
+use fineprint_dsl::expr::{PlayerGroup, PlayerSelectorAST, PredicateAST, ReferenceAST};
 
 /// The binding of the player `THAT_PLAYER` names in a beginning-of-step ability.
 const STEP_PLAYER: &str = "$stepPlayer";
@@ -72,11 +72,12 @@ pub(super) fn bind_fields(ctx: &mut EvalContext, fields: &BTreeMap<String, Event
         };
         ctx.bindings.insert(k.clone(), vec![item]);
     }
-    // CR 603.7c. A delayed trigger that captured several objects stores the later ones
+    // CR 603.7c. A delayed trigger that captured several objects or players stores the later ones
     // under `name#1`, `name#2` and so on. The variable names all of them.
     for name in fields.keys() {
         let mut later = (1u64..).map_while(|k| match fields.get(&format!("{name}#{k}")) {
             Some(EventField::Object(o)) => Some(Referent::Object(*o)),
+            Some(EventField::Player(p)) => Some(Referent::Player(*p)),
             _ => None,
         });
         if let Some(first) = later.next()
@@ -375,6 +376,19 @@ impl TriggerEnv for Views<'_> {
             &PlayerSelectorAST::Players(*g),
         )
         .is_ok_and(|s| s.items.contains(&p))
+    }
+    // CR 603.2, 109.5.
+    fn player_reference_matches(
+        &self,
+        v: StateView,
+        r: &TriggerRegistration,
+        p: PlayerId,
+        reference: &ReferenceAST,
+    ) -> bool {
+        let w = self.at(v);
+        let selector = PlayerSelectorAST::Ref(reference.clone());
+        interp::resolve_players(w, &matcher_context(w, r), &selector)
+            .is_ok_and(|s| s.items.contains(&p))
     }
     fn predicate_holds(
         &self,

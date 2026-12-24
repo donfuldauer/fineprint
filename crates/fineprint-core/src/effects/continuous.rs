@@ -512,9 +512,10 @@ fn delayed_ability(trigger: &Trigger, effect: &[Instruction]) -> TriggeredAbilit
 }
 
 /// CREATE_DELAYED_TRIGGER (CR 603.7, 603.7a, 603.7b, 603.7c, 603.7d, 603.7e): the captured
-/// objects are fixed now, by their current ids, and never re-resolved (CR 603.7c, CR 400.7).
-/// Capture naming: the first object under `name`, the k-th (k >= 1) under `name#k`
-/// (DECISIONS "#63 FP-061 - Delayed-trigger capture naming").
+/// objects and players are fixed now, objects by their current ids, and never re-resolved
+/// (CR 603.7c, CR 400.7). Capture naming: the first one under `name`, the k-th (k >= 1) under
+/// `name#k`, players after objects and by ascending id (DECISIONS "#63 FP-061 - Delayed-trigger
+/// capture naming" and "#407").
 fn create_delayed<H: ContinuousHost>(
     host: &mut H,
     ctx: &EvalContext,
@@ -531,6 +532,7 @@ fn create_delayed<H: ContinuousHost>(
     for (name, sel) in captures.into_iter().flatten() {
         let mut objects = objects_of(host, ctx, sel)?;
         objects.sort_unstable();
+        let mut players = BTreeSet::new();
         // CR 603.7c, CR 608.2h: an object that has gone stays the one referred to, for its last
         // known information. Those that are still there come first.
         if let ObjectSelectorAST::Ref(r) = sel {
@@ -544,14 +546,20 @@ fn create_delayed<H: ContinuousHost>(
                 })
                 .collect();
             objects.extend(gone);
+            players.extend(named.items.into_iter().filter_map(|r| match r {
+                Referent::Player(p) => Some(p),
+                Referent::Object(_) => None,
+            }));
         }
-        for (k, object) in objects.into_iter().enumerate() {
+        let objects = objects.into_iter().map(EventField::Object);
+        let players = players.into_iter().map(EventField::Player);
+        for (k, value) in objects.chain(players).enumerate() {
             let key = if k == 0 {
                 name.clone()
             } else {
                 format!("{name}#{k}")
             };
-            captured.insert(key, EventField::Object(object));
+            captured.insert(key, value);
         }
     }
     let ability = delayed_ability(trigger, effect);

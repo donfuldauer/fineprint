@@ -135,6 +135,102 @@ impl TriggerEvent {
     }
 }
 
+/// How the occurrences of an [`EventKind`] carry a subject player
+/// ([`TriggerEvent::subject_player`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PlayerSubject {
+    /// Whenever the player is there, it is the one who acted or was affected, so a reference
+    /// subject can name it.
+    Named,
+    /// The player belongs to another kind of the same occurrence, such as the creator of a token
+    /// that enters. Only a player group matches it.
+    Incidental,
+    /// No occurrence has a player.
+    Never,
+}
+
+/// What an event subject of one [`EventKind`] can match.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SubjectShape {
+    /// The subject player.
+    pub(crate) player: PlayerSubject,
+    /// False if no occurrence has a subject object.
+    pub(crate) object: bool,
+}
+
+/// The one table of what the occurrences of `kind` have as their subject (REQ-EVENT-002,
+/// REQ-DSL-006, CR 603.2). It describes every place that builds a [`TriggerEvent`], here and in
+/// the live host; a new one has to agree with it.
+pub(crate) fn subject_shape(kind: EventKind) -> SubjectShape {
+    use EventKind as K;
+    let (player, object) = match kind {
+        // CR 121.1, 701.9a, 701.17a, 701.21a: who drew, discarded, milled or sacrificed.
+        K::Drawn | K::Discarded | K::Milled | K::Sacrificed => (PlayerSubject::Named, true),
+        // CR 111.2: the creator of the token.
+        K::TokenCreated => (PlayerSubject::Named, true),
+        // CR 112.2: who cast the spell or activated the ability, or controlled the ability that
+        // resolved.
+        K::Cast | K::Activated | K::Resolved => (PlayerSubject::Named, true),
+        // CR 119.3, 120.3a: who lost the life. The object is the source of the damage, if any
+        // (CR 120.1).
+        K::LifeLost => (PlayerSubject::Named, true),
+        // CR 119.3, 119.9: who gained the life. The event does not say from what.
+        K::LifeGained => (PlayerSubject::Named, false),
+        // The player who got or lost the counters. Counters on an object have no player.
+        K::CountersPut | K::CountersRemoved => (PlayerSubject::Named, true),
+        // The new controller.
+        K::ControlChanged => (PlayerSubject::Named, true),
+        // The player who has the designation or did what it stands for. One that only an object
+        // has, and day or night, has no player.
+        K::DesignationGained => (PlayerSubject::Named, true),
+        // The player who did it, or who controls the creature that did.
+        K::Explore | K::Blight | K::Mutated | K::RolledDie | K::Traveled => {
+            (PlayerSubject::Named, true)
+        }
+        K::Scry | K::Surveil | K::Venture | K::Waterbend => (PlayerSubject::Named, false),
+        // Other kinds of a draw, discard, mill or sacrifice, or of the creation of a token.
+        K::ZoneChange
+        | K::Enters
+        | K::Dies
+        | K::LeavesBattlefield
+        | K::PutIntoGraveyard
+        | K::Exiled
+        | K::ReturnedToHand => (PlayerSubject::Incidental, true),
+        // The subject of damage is its source (CR 120.1); a damaged player is the field
+        // `recipient`.
+        K::DamageDealt
+        | K::LeavesGraveyard
+        | K::Destroyed
+        | K::Countered
+        | K::BecameTarget
+        | K::Attacks
+        | K::AttacksAlone
+        | K::Blocks
+        | K::BecomesBlocked
+        | K::AttackerUnblocked
+        | K::Tapped
+        | K::Untapped
+        | K::Transformed
+        | K::Converted
+        | K::TurnedFaceUp
+        | K::PhasedOut
+        | K::PhasedIn
+        | K::Attached
+        | K::Unattached => (PlayerSubject::Never, true),
+        // Nothing builds these occurrences yet, so whether they will have an object is open.
+        K::Cycled
+        | K::Copied
+        | K::Triggered
+        | K::DamageDealtBatch
+        | K::SearchedLibrary
+        | K::Shuffled
+        | K::FlippedCoin
+        | K::PlayerLost
+        | K::SpecialActionTaken => (PlayerSubject::Never, true),
+    };
+    SubjectShape { player, object }
+}
+
 /// The DSL zone of an engine zone kind.
 fn dsl_zone(kind: ZoneKind) -> Zone {
     match kind {
