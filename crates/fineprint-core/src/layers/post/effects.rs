@@ -7,11 +7,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use fineprint_base::encode::{CanonicalEncode, put_variant};
 use fineprint_base::ids::{EffectId, ObjectId, PlayerId, Timestamp};
 use fineprint_dsl::ability::{Modification, RuleModification};
 use fineprint_dsl::expr::PlayerSelectorAST;
 
-use crate::layers::{EffectOrigin, LayerError};
+use crate::layers::{EffectOrigin, LayerError, put_typed};
 
 /// The players an effect after the layers applies to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,6 +23,22 @@ pub enum PlayerAffected {
     /// A selector matched against every player each time a pass runs
     /// ([`PostLayerEnvironment::matches_player`]).
     Selector(PlayerSelectorAST),
+}
+
+impl CanonicalEncode for PlayerAffected {
+    /// `Fixed` 0 + the set, or `Selector` 1 + the selector (DSL value).
+    fn encode_canonical(&self, out: &mut Vec<u8>) {
+        match self {
+            PlayerAffected::Fixed(set) => {
+                put_variant(out, 0);
+                set.encode_canonical(out);
+            }
+            PlayerAffected::Selector(selector) => {
+                put_variant(out, 1);
+                put_typed(out, selector);
+            }
+        }
+    }
 }
 
 /// A continuous effect that affects players, applied in pass A (CR 613.10).
@@ -41,6 +58,18 @@ pub struct PlayerPassEffect {
     pub modification: Modification,
 }
 
+impl CanonicalEncode for PlayerPassEffect {
+    /// Source, controller, timestamp, origin, affected players, modification (DSL value).
+    fn encode_canonical(&self, out: &mut Vec<u8>) {
+        self.source.encode_canonical(out);
+        self.controller.encode_canonical(out);
+        self.timestamp.encode_canonical(out);
+        self.origin.encode_canonical(out);
+        self.affected.encode_canonical(out);
+        put_typed(out, &self.modification);
+    }
+}
+
 /// A continuous effect that modifies the rules of the game, applied in pass B (CR 613.11).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RuleEffect {
@@ -57,6 +86,19 @@ pub struct RuleEffect {
     pub players: PlayerAffected,
     /// The rule modification.
     pub modification: RuleModification,
+}
+
+impl CanonicalEncode for RuleEffect {
+    /// Source, controller, timestamp, origin, players, modification (DSL value). Parameters
+    /// that the engine added while the effect resolved (CR 611.2c) are written as they are.
+    fn encode_canonical(&self, out: &mut Vec<u8>) {
+        self.source.encode_canonical(out);
+        self.controller.encode_canonical(out);
+        self.timestamp.encode_canonical(out);
+        self.origin.encode_canonical(out);
+        self.players.encode_canonical(out);
+        put_typed(out, &self.modification);
+    }
 }
 
 /// Every effect applied after the layers, keyed by [`EffectId`]: player effects (pass A) and

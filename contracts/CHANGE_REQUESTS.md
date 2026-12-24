@@ -1911,3 +1911,69 @@ Consumers affected: Rust code that builds an EventMatcher literal adds
 `batch_by: None`. There is no JSON schema, binding or TypeScript/.NET mirror of
 EventMatcher. By the owner's decision this lands with #381, not in a separate
 contract pull request.
+
+## CR-091 — Resolved effects and the rest of the turn in the trusted match checkpoint
+Requested by: #391   Kind: additive   Status: open
+
+Change: extend the V1 transactional digest of CR-075 in the style of CR-085.
+Each part below is written only when its condition holds, as literal bytes
+followed by its canonical encoding, so the bytes of a state without any of them
+are unchanged. The counts named below are canonical u64; sets, lists and maps
+inside a value use their canonical encoding. DSL values use their canonical
+JSON bytes, tagged as in the layer encoding.
+
+At the end of the play encoding, after `delayed-triggers`, in this order, each
+written when there is at least one entry:
+- `player-effects`: count, then per resolved effect on players (CR 613.10) in
+  id order its effect id, source, controller, timestamp, origin, affected
+  players and modification (DSL value).
+- `rule-effects`: count, then per resolved effect on the rules (CR 613.11) in
+  id order its effect id, source, controller, timestamp, origin, players and
+  modification (DSL value). The parameters that the engine stores while the
+  effect resolves (`fixed:references`, `bound:*`, `boundPlayers:*`) are written
+  as they are.
+- `live-player-selectors`: count, then per effect in id order its effect id,
+  the player selector it still reads (DSL value) and the evaluation context it
+  resolved in, as in CR-085.
+- `base-controllers`: count, then per permanent in id order the object and the
+  player who controls it without the resolved control effects.
+- `control-effects`: count, then per effect in id order its effect id and the
+  object whose control it changes (CR 611.2a).
+- `linked-names`: count of all names, then per object in id order and per name
+  in ascending order the object, the name and the link id (CR 607.1).
+- `trigger-x`: count, then per triggered ability on the stack, bottom first,
+  whose X was determined as it was put there (CR 107.3f, 603.3d) and is not 0,
+  the stack object and X (i64). An X of 0 is not written: an undetermined
+  number is 0 as well, so the two play alike.
+
+After the play encoding, after `skip-follow-ups`, in this order:
+- `turn-plan`: written while a phase or step that an effect added to the
+  current turn (CR 500.8, 500.9, 500.10) is still to come. A step of an added
+  phase counts as added; the first-strike combat damage step does not. It holds
+  the rest of the turn: the number of phases, then per phase in turn order the
+  phase, whether it has begun, whether skips apply to it, the number of its
+  steps still to come, and per step the step (none for a main phase) and
+  whether skips apply to it. A step that has begun has left the plan.
+- `first-draw-skip`: the value true, written when the skip of the first draw
+  step (CR 103.8a) was used this turn and a draw step is still to come in it.
+
+Tags: affected players are 0 for a fixed set or 1 for a selector; the origin
+uses the tags of the layer encoding; the context uses the tags of CR-085.
+
+Not added, because they follow from data already hashed (#391, decision 7): the
+previous active player (the event log) and the set of players who passed (the
+pass count, which the player with priority and the hashed traces of the last
+action determine; the count itself is not a field of the digest). Not added,
+because they live only within one resolution: the instruction count, the
+resolving flag, the life lost this way and the position in the event log at
+which the effect began.
+
+Why: REQ-NFR-006, REQ-CORE-006 and REQ-API-005. Two states that differ only in
+one of these parts play out differently, but had equal checkpoints: after "you
+can't gain life" and "opponents can't gain life", for example, the later life
+totals differ.
+
+Consumers affected: trusted replay verification. A `matchHashesV1` stream
+recorded while one of these parts was written no longer matches; record it
+again. Client hashes, views and saves are unaffected. The golden corpus is
+regenerated on every run, so no committed hash changes.

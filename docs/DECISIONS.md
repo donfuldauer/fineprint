@@ -18054,3 +18054,30 @@ Building without running, without debug info: 167 s at opt-level 0, 576 s at opt
 **Rationale:** CR 121.7 for draws; the CR has no timing rule for other actions, and one rule for all keeps printed order among them. The move itself must be in the one event (CR 704.3).
 
 **Alternatives:** running the body before the batch, as for an effect (the move leaves the event); putting tokens, counters and life changes into the batch (they would happen before a draw printed first, and each kind needs its own translation).
+
+## #391 — Resolved effects and the rest of the turn in the match checkpoint
+
+**Decision:** the trusted match checkpoint gains the parts of CR-091, each written only when it is not empty. Choices the issue left open:
+
+- The rest of the turn is written whole, and only while something an effect added is still to come. An added phase carries one flag for all its steps, so relabelling the main phases cannot lose it. The end of an added phase without steps left adds nothing.
+- The flag itself is not written: it decides whether the plan is written, not how the turn goes on.
+- The X of a triggered ability on the stack is written only if it is not 0. A missing X counts as 0, so both states play alike.
+- An object whose list of link names is empty writes nothing.
+
+**Rationale:** REQ-NFR-006, REQ-CORE-006. States that play on differently need different checkpoints, and all other states keep their hash.
+
+**Alternatives:** writing only the added phases and steps (their place among the normal ones would be lost); always writing the plan (every recorded stream would change).
+
+## #391 — The event-log position is a counter within one resolution
+
+**Decision:** `Flow::effect_start`, the position in the event log at which the current effect began, stays out of the checkpoint, like the instruction count, the resolving flag and the life lost this way.
+
+**Rationale:** no world of which a checkpoint is taken has a position.
+
+- Stack resolution: the instructions run on a clone that is dropped when a choice is open, and `resolve_host_top` clears the position on every outcome.
+- An "instead" body, inside or outside a resolution, a payment or a state-based action: `run_instead` restores the outer position on every outcome. Outside a resolution that is none.
+- Subgames: `start_subgame` does record a world in the middle of a resolution. The session finds its `child_seed` and starts the child game before the call returns, so the checkpoint is that of the child, whose world is new. If the child cannot start, the call is undone.
+
+The resolution runs again from its beginning after each answer and finds the same position, because the event log before it is hashed. Unit tests cover a waiting resolution and a waiting "instead" body.
+
+**Alternatives:** hashing the position (it would always be absent).
