@@ -687,7 +687,8 @@ fn req_ing_008_match_with_a_refused_grant_can_be_saved() {
             let (mut e, id, ended) = play(&[d], 40, |e, id| {
                 note_faults(e, id, &mut seen);
                 e.get_player_view(id, Viewer::Player(P1)).expect("view");
-                e.serialize_state(id).expect("saved");
+                let saved = e.serialize_state(id).expect("saved");
+                e.deserialize_state(&saved).expect("restored");
             });
             assert_eq!(ended, None, "{ability}");
             assert_eq!(save(&mut e, id), Ok(()), "{ability}");
