@@ -179,7 +179,8 @@ fn req_api_005_a_replay_across_a_fault() {
         };
         let mut whole = load(None);
         assert_same(&whole, &l);
-        for up_to in log.actions.len().saturating_sub(6)..log.actions.len() {
+        assert!(log.actions.len() > 6);
+        for up_to in log.actions.len() - 6..log.actions.len() {
             load(Some(up_to));
         }
         whole.goes_on();
