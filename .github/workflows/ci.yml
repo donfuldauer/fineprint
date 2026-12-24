@@ -21,7 +21,8 @@
 #   fails, closes it when every job succeeds, and otherwise leaves it as it is. When jobs only
 #   got no runner, workflow rerun-main.yml re-runs them.
 # Caches are restored on every run but saved only on non-PR runs (a PR's cache is visible only to
-# that PR, and saving the Windows target took up to 19 minutes).
+# that PR). Job `test` caches only the cargo registry and git db, not target/ (docs/DECISIONS.md
+# "#414 — A faster test job"); the other jobs also cache target/.
 # Third-party actions: actions/checkout, actions/cache (with its restore and save sub-actions) and
 # actions/upload-artifact only, all first-party, pinned to exact version tags (checkout v4.2.2,
 # cache v4.2.0, upload-artifact v4.6.2).
@@ -262,8 +263,16 @@ jobs:
     name: test (${{ matrix.os }})
     needs: changes
     runs-on: ${{ matrix.os }}
-    # A cold-cache Windows build exceeds 30 minutes, and a cancelled job never saves its cache.
-    timeout-minutes: 60
+    # Unoptimised suite runs took up to 56 minutes under coverage and 61 on Windows
+    # (docs/DECISIONS.md "#414 — CI job limits"). target/ is not cached, so every run compiles
+    # the dependencies and the workspace.
+    timeout-minutes: 90
+    # Overrides the workflow's line-tables-only for this job only (other jobs would rebuild their
+    # cached target/ on every run: a cache saved under an existing key is not replaced). Debug info
+    # was about 85 of the 115 MB of each of some 510 test binaries. Panic messages keep file and
+    # line without it; only backtraces lose them, and CI never enables backtraces.
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
     strategy:
       fail-fast: false
       matrix:
@@ -311,7 +320,7 @@ jobs:
           rustup show active-toolchain || rustup toolchain install
           rustc --version
           cargo --version
-      - name: Restore cargo registry and target
+      - name: Restore cargo registry (not target)
         if: steps.gate.outputs.run == 'true'
         uses: actions/cache/restore@v4.2.0
         with:
@@ -319,12 +328,16 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-            target
           key: ${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cache }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cache }}-
+      # Test time is mostly engine CPU time, so the two suite steps build with opt-level 1; debug
+      # assertions and overflow checks stay on. Not set for the doc-test and floor steps, which
+      # would recompile more than they run (docs/DECISIONS.md "#414 — A faster test job").
       - name: cargo test
         if: steps.gate.outputs.run == 'true' && !matrix.coverage
+        env:
+          CARGO_PROFILE_DEV_OPT_LEVEL: "1"
         run: cargo test --workspace --locked
       # cargo-llvm-cov 0.9.1: newest release at the time of writing; its minimum Rust is 1.87,
       # below the pinned 1.97.0. Bump deliberately (docs/DECISIONS.md FP-003).
@@ -343,6 +356,8 @@ jobs:
         run: cargo install cargo-llvm-cov --locked --version 0.9.1
       - name: cargo test under coverage (measure line coverage)
         if: steps.gate.outputs.run == 'true' && matrix.coverage
+        env:
+          CARGO_PROFILE_DEV_OPT_LEVEL: "1"
         run: >-
           cargo llvm-cov --workspace --locked --all-targets
           --no-default-ignore-filename-regex
@@ -355,7 +370,7 @@ jobs:
       - name: Check per-crate coverage floors
         if: steps.gate.outputs.run == 'true' && matrix.coverage
         run: cargo xtask coverage --input target/llvm-cov-summary.json
-      - name: Save cargo registry and target (not on pull requests)
+      - name: Save cargo registry, not target (not on pull requests)
         if: steps.gate.outputs.run == 'true' && github.event_name != 'pull_request'
         uses: actions/cache/save@v4.2.0
         with:
@@ -363,7 +378,6 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-            target
           key: ${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cache }}-${{ hashFiles('Cargo.lock') }}
 
   pzl:
@@ -685,7 +699,7 @@ jobs:
     name: golden-native (${{ matrix.os }})
     needs: golden-corpus
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 35
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
