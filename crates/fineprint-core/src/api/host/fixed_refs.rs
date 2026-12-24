@@ -171,8 +171,9 @@ impl Fixing<'_> {
                 }
             },
         };
-        // A number that can't be read now (X where there is none) can't be read later either, and
-        // its predicate then matches nothing.
+        // CR 107.2. An X that nothing defines is 0 and is fixed as 0 (docs/DECISIONS.md "#394 — X
+        // that no cost announces"). A number whose evaluation fails for another reason, such as an
+        // unbound variable, stays as written, and its predicate matches nothing.
         if fixed && let Ok(n) = eval_value(self.world, self.ctx, v) {
             *v = ValueExpressionAST::Literal(n.clamp(-MAX_LITERAL, MAX_LITERAL));
         }

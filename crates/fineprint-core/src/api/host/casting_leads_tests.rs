@@ -222,14 +222,14 @@ fn req_cast_001_ability_with_a_target_that_depends_on_x() {
     assert!(w.permanents.get(victim).is_none());
 }
 
-/// REQ-CAST-001, REQ-API-002; CR 107.3b, 601.2b: without paying the mana cost X is only 0, and a
-/// spell without an {X} announces none.
+/// REQ-CAST-001, REQ-API-002; CR 107.3b, 107.3f, 601.2b: without paying the mana cost X is only 0
+/// for a spell with an {X} in it, and any number for a spell without one.
 #[test]
 fn req_cast_001_x_is_zero_when_the_mana_cost_is_not_paid() {
-    for (cmp, cost, offered) in [
-        ("GE", "{X}", true),
-        ("LE", "{X}", false),
-        ("GE", "{1}", false),
+    for (cmp, cost, offered, range) in [
+        ("GE", "{X}", true, (0, 0)),
+        ("LE", "{X}", false, (0, 0)),
+        ("GE", "{1}", true, (0, 255)),
     ] {
         let (mut w, own) = world(1, 1);
         become_card(&mut w, own, "Artifact", "{0}", json!([]));
@@ -240,7 +240,7 @@ fn req_cast_001_x_is_zero_when_the_mana_cost_is_not_paid() {
         put(&mut w, P2, ZoneKind::Battlefield);
         main_phase(&mut w);
         add_mana(&mut w, 5);
-        assert_eq!(!casts(&w, P1, object).is_empty(), cost == "{X}");
+        assert_eq!(casts(&w, P1, object), ["NORMAL"]);
         let session = ChoiceSession::start(w, move |w: &mut World, c: &mut ChoiceContext<'_>| {
             w.cast_nested(c, P1, object, Some(vec![]))
         })
@@ -259,7 +259,7 @@ fn req_cast_001_x_is_zero_when_the_mana_cost_is_not_paid() {
             panic!("not finished")
         };
         assert_eq!(state.play.stack.len(), usize::from(offered), "{cmp} {cost}");
-        assert!(ranges.iter().all(|r| *r == Some((0, 0))), "{ranges:?}");
+        assert!(ranges.iter().all(|r| *r == Some(range)), "{ranges:?}");
     }
 }
 

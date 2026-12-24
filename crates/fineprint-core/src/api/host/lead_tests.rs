@@ -1042,7 +1042,8 @@ fn req_dsl_010_every_nested_place_is_fixed() {
         (compare(life(&player)), compare(number(0)), 0),
         (compare(cast(&player)), compare(number(0)), 0),
         (compare(life(&group)), compare(life(&group)), 0),
-        (compare(json!("X")), compare(json!("X")), 0),
+        // CR 107.2. Nothing defines this X.
+        (compare(json!("X")), compare(number(0)), 0),
         (
             compare(count(&controlled(&player))),
             compare(count(&controlled(&link(0)))),

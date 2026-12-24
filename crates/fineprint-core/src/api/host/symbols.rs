@@ -58,6 +58,11 @@ fn is_x(symbol: ManaSymbol) -> bool {
     symbol == ManaSymbol::Variable(Variable::X)
 }
 
+/// Whether this mana cost has an {X}.
+pub(super) fn mana_has_x(mana: &fineprint_dsl::mana::ManaCostDSL) -> bool {
+    mana.symbols().iter().copied().any(is_x)
+}
+
 /// Whether an {X} in these costs has to be announced (CR 107.3a).
 pub(super) fn has_x(nodes: &[CostAST]) -> bool {
     symbols(nodes).any(is_x)
@@ -426,6 +431,16 @@ impl World {
     }
 
     pub(super) fn announced_spec(&self, req: &CastRequest, modes: &[u32]) -> CostSpec {
+        let mut spec = self.cost_announcement(req, modes);
+        // CR 107.3f, 601.2b. No cost has the X that the targets or the division need.
+        if spec.x_range.is_none() && self.needs_announced_x(req, modes) {
+            spec.x_range = Some((0, self.greatest_announced_x(req, modes)));
+        }
+        spec
+    }
+
+    /// The announcement of the costs alone, with the X that one of them has.
+    pub(super) fn cost_announcement(&self, req: &CastRequest, modes: &[u32]) -> CostSpec {
         if super::resolve::face_down_cast(req).is_some() {
             return CostSpec::default();
         }
