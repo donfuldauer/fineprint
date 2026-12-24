@@ -59,7 +59,7 @@ impl World {
             .filter(|&source| source == id)
             .and_then(|_| self.play.hooks.storm.get(&id))
     }
-    fn copy_entry(&self, id: ObjectId) -> Option<&crate::resolve::StackEntry> {
+    pub(super) fn copy_entry(&self, id: ObjectId) -> Option<&crate::resolve::StackEntry> {
         self.play
             .stack
             .iter()
@@ -598,6 +598,10 @@ impl World {
                 .map_err(|e| failure(e.to_string()))?
                 .items
         };
+        if matches!(i, Instruction::CopySpellOrAbility { .. }) {
+            let copied = ids.iter().filter(|&&id| self.copy_entry(id).is_some());
+            self.reserve_objects(copied.count())?;
+        }
         for id in ids {
             match i {
                 Instruction::CopySpellOrAbility { new_targets, .. } => {
@@ -712,6 +716,10 @@ impl World {
                     .items
             }
         };
+        let there = originals
+            .iter()
+            .filter(|&&id| self.zones.object(id).is_some());
+        self.reserve_objects(there.count())?;
         for original in originals {
             let Some(o) = self.zones.object(original) else {
                 continue;

@@ -21,7 +21,7 @@ use fineprint_dsl::expr::{
 };
 
 use super::continuous_tests::{CHost, gain, nobody, sctx, truth};
-use super::zones_tests::{all_players, controller, err_text, lit, objs, other, p};
+use super::zones_tests::{all_players, controller, err_text, limit_text, lit, objs, other, p};
 use super::*;
 use crate::choice::{
     ChoiceContext, ChoiceError, ChoicePayload, ChoiceResponse, ChoiceSession, ChoiceType,
@@ -374,7 +374,7 @@ fn if_errors_propagate() {
             otherwise: None,
         },
     );
-    assert_eq!(err_text(r), "REPEAT count 5000 is above the limit 4096");
+    assert_eq!(limit_text(r), "REPEAT count 5000 is above the limit 4096");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -506,7 +506,7 @@ fn repeat_counts_and_limit() {
     r.unwrap();
     assert_eq!(mark_count(&out), 8192);
     let (out, r) = fdirect(&h, &c, &rep(4097));
-    assert_eq!(err_text(r), "REPEAT count 4097 is above the limit 4096");
+    assert_eq!(limit_text(r), "REPEAT count 4097 is above the limit 4096");
     assert!(out.nested.is_empty());
 }
 
@@ -552,7 +552,10 @@ fn repeat_while_bounds() {
     r.unwrap();
     assert_eq!(out.life(1), start + 5);
     let (out, r) = fdirect(&h, &c, &repeat_while(life_below(start + 5), 4));
-    assert_eq!(err_text(r), "engine fault: REPEAT_WHILE exceeded maxIter 4");
+    assert_eq!(
+        limit_text(r),
+        "engine fault: REPEAT_WHILE exceeded maxIter 4"
+    );
     assert_eq!(out.life(1), start + 4);
     let (out, r) = fdirect(&h, &c, &repeat_while(truth(false), 1));
     r.unwrap();

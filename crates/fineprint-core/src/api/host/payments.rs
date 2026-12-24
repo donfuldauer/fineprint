@@ -1401,6 +1401,9 @@ impl World {
 }
 
 impl PayState for World {
+    fn note_work_limit(&mut self, limit: &crate::choice::WorkLimit) {
+        self.report_limit(limit);
+    }
     fn mana_pool(&self, p: PlayerId) -> &ManaPool {
         self.play.pools.get(&p).unwrap_or(&self.play.empty)
     }

@@ -501,6 +501,66 @@ pub fn settle_before_priority<H: HeartbeatHost + ?Sized>(
     settle_for(host, choices, None)
 }
 
+/// What the loop detector says about the position before a check of state-based actions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Observed {
+    /// Go on with the check.
+    Continue,
+    /// Some players left the game through a loop of theirs: observe again.
+    Restart,
+    /// The game is drawn or the match pauses.
+    Halted,
+    /// The host has no loop detector, because the game is over or it plays no live match.
+    NoDetector,
+}
+
+/// Shows the present position to the loop detector (REQ-LOOP-001; CR 104.4b), as if `intended`
+/// had priority, and applies its verdict.
+pub(super) fn observe_loop<H: HeartbeatHost + ?Sized>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    intended: Option<PlayerId>,
+) -> Result<Observed, Interrupt> {
+    use crate::loops::{LoopDetector, LoopVerdict};
+    let Some(config) = host.loop_config() else {
+        return Ok(Observed::NoDetector);
+    };
+    let detector = choices
+        .loops
+        .get_or_insert_with(|| LoopDetector::new(config));
+    detector.set_objects(host.loop_objects());
+    let components = host.loop_components();
+    // The previous passer is not the next holder. Normalize on
+    // a snapshot so nobody gains priority during settlement.
+    let projection;
+    let game = if intended.is_some() && host.game().turn().priority_player() != intended {
+        let mut g = host.game().clone();
+        g.set_priority_player(intended)
+            .map_err(|e| procedure_error(e.to_string()))?;
+        projection = g;
+        &projection
+    } else {
+        host.game()
+    };
+    let verdict = detector
+        .observe(game, &components)
+        .map_err(|e| procedure_error(e.to_string()))?;
+    if verdict == LoopVerdict::Continue {
+        return Ok(Observed::Continue);
+    }
+    let remaining = players_in_game(host);
+    host.loop_halt(verdict);
+    // CR 801.16. The mandatory loop may involve only a
+    // subset of seats. Restart settlement after their exit.
+    let survivors = players_in_game(host);
+    if survivors > 1 && survivors < remaining {
+        detector.reset();
+        return Ok(Observed::Restart);
+    }
+    choices.loop_halted = true;
+    Ok(Observed::Halted)
+}
+
 fn settle_for<H: HeartbeatHost + ?Sized>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
@@ -515,44 +575,11 @@ fn settle_for<H: HeartbeatHost + ?Sized>(
             if choices.loop_halted {
                 return Ok(report);
             }
-            if let Some(config) = host.loop_config() {
-                use crate::loops::{LoopDetector, LoopVerdict};
-                let detector = choices
-                    .loops
-                    .get_or_insert_with(|| LoopDetector::new(config));
-                detector.set_objects(host.loop_objects());
-                let components = host.loop_components();
-                // The previous passer is not the next holder. Normalize on
-                // a snapshot so nobody gains priority during settlement.
-                let projection;
-                let game = if intended.is_some() && host.game().turn().priority_player() != intended
-                {
-                    let mut g = host.game().clone();
-                    g.set_priority_player(intended)
-                        .map_err(|e| procedure_error(e.to_string()))?;
-                    projection = g;
-                    &projection
-                } else {
-                    host.game()
-                };
-                let verdict = detector
-                    .observe(game, &components)
-                    .map_err(|e| procedure_error(e.to_string()))?;
-                if verdict != LoopVerdict::Continue {
-                    let remaining = players_in_game(host);
-                    host.loop_halt(verdict);
-                    // CR 801.16. The mandatory loop may involve only a
-                    // subset of seats. Restart settlement after their exit.
-                    let survivors = players_in_game(host);
-                    if survivors > 1 && survivors < remaining {
-                        detector.reset();
-                        continue;
-                    }
-                    choices.loop_halted = true;
-                    return Ok(report);
-                }
-            } else {
-                tick(&mut iterations)?;
+            match observe_loop(host, choices, intended)? {
+                Observed::Continue => {}
+                Observed::Restart => continue,
+                Observed::Halted => return Ok(report),
+                Observed::NoDetector => tick(&mut iterations)?,
             }
             let outcome = host.sba_pass(choices).map_err(Interrupt::from)?;
             report.sba_passes += 1;

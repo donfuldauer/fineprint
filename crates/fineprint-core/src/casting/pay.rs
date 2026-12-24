@@ -144,6 +144,10 @@ pub struct ManaActivation {
 /// operations only the game state knows. It is card-agnostic: the procedure never branches on a
 /// card id or name (R4).
 pub trait PayState: crate::txn::Transactional {
+    /// A payment exceeded `limit`, so the action was reversed (CR 734.1). Called on the restored
+    /// state, which a live match reports it from.
+    fn note_work_limit(&mut self, _limit: &crate::choice::WorkLimit) {}
+
     /// `player`'s mana pool (CR 106.4).
     fn mana_pool(&self, player: PlayerId) -> &ManaPool;
 
@@ -358,6 +362,9 @@ pub enum PayStopReason {
     /// The player cancelled the cast (`CANCEL_AND_ROLLBACK`, CR 734.1). A cancel after an
     /// activating round of the window keeps the durable activations (contract CR-017).
     Cancelled,
+    /// A payment exceeded a work limit of the engine (contract CR-094). The host gets it through
+    /// [`PayState::note_work_limit`].
+    WorkLimit,
 }
 
 /// A cast reversed by the payment procedure (CR 734.1, 734.2).
@@ -484,7 +491,7 @@ pub(crate) fn pay_locked<S: PayState>(
     // A late replacement prompt can follow earlier payment methods or costs.
     // A suspended procedure leaves the caller's checkpoint exactly as supplied.
     let mut working = txn.clone();
-    let outcome = pay_in_place(
+    let result = pay_in_place(
         &mut working,
         cast_checkpoint,
         ctx,
@@ -492,7 +499,17 @@ pub(crate) fn pay_locked<S: PayState>(
         stack_object,
         locked,
         base_history,
-    )?;
+    );
+    let outcome = match result {
+        // CR 734.1: a cost that can't be paid within the limits of the engine reverses the action.
+        Err(Interrupt::Error(ChoiceError::WorkLimit(limit))) => {
+            working.unwind(cast_checkpoint).map_err(txn_error)?;
+            let reversed = rolled_back(&mut working, cast_checkpoint, PayStopReason::WorkLimit)?;
+            working.state_mut().note_work_limit(&limit);
+            PayOutcome::RolledBack(reversed)
+        }
+        other => other?,
+    };
     *txn = working;
     Ok(outcome)
 }

@@ -892,6 +892,15 @@ impl World {
         action: &ChoiceResponse,
         choices: &mut ChoiceContext<'_>,
     ) -> Result<(), Interrupt> {
+        self.reversing(|w| w.perform_action(p, action, choices))
+    }
+
+    fn perform_action(
+        &mut self,
+        p: PlayerId,
+        action: &ChoiceResponse,
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<(), Interrupt> {
         self.play.costs = self.play.rules.cost_stages(p);
         match action {
             ChoiceResponse::PlayLand { object, face_index } => {
@@ -1294,6 +1303,15 @@ impl World {
     }
 
     pub(super) fn cast_with_timing(
+        &mut self,
+        req: &CastRequest,
+        ctx: &mut ChoiceContext<'_>,
+        during_resolution: bool,
+    ) -> Result<(), Interrupt> {
+        self.reversing(|w| w.cast_reversibly(req, ctx, during_resolution))
+    }
+
+    fn cast_reversibly(
         &mut self,
         req: &CastRequest,
         ctx: &mut ChoiceContext<'_>,

@@ -481,7 +481,9 @@ impl HeartbeatHost for FakeHost {
                     .map_err(bus_from)?;
                 Ok(sba_outcome(true, Vec::new(), Vec::new()))
             }
-            SbaStep::Error => Err(BusInterrupt::Error(BusError::DepthExceeded)),
+            SbaStep::Error => Err(BusInterrupt::Error(BusError::DepthExceeded {
+                effect: None,
+            })),
         }
     }
 

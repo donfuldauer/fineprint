@@ -1911,3 +1911,39 @@ Consumers affected: Rust code that builds an EventMatcher literal adds
 `batch_by: None`. There is no JSON schema, binding or TypeScript/.NET mirror of
 EventMatcher. By the owner's decision this lands with #381, not in a separate
 contract pull request.
+
+## CR-094 — Work limits in a live match: fault kind and typed error (#409)
+Requested by: #409   Kind: additive   Status: open
+
+Change: `EngineFaultEvent.kind` (SRS §15.4, REQ-NET-004) gains the value
+`"WORK_LIMIT_EXCEEDED"` (`loops::WORK_LIMIT_EXCEEDED`). The match goes on after
+it, unlike after `"STEP_BUDGET_EXCEEDED"`. `details` stays null for every
+viewer. The schema does not change: `kind` is already free text.
+`"STEP_BUDGET_EXCEEDED"` is now also raised by the cleanup-step guard and by the
+state-based-action check of ending the turn or the combat phase, which returned
+an error before.
+
+In fineprint-core:
+- `ChoiceError::WorkLimit(Box<WorkLimit>)` is new, with `choice::WorkLimit`
+  (kind, instruction, effect, object, count, limit) and `choice::WorkLimitKind`.
+- `BusError::DepthExceeded`, `RepeatLimit` and `WorkLimit` have members (the
+  effect that crossed the limit, and the count and limit), and
+  `BusError::CreationLimit` is new. All four become `ChoiceError::WorkLimit`,
+  no longer `ChoiceError::Procedure`. `BusReport::left_out` lists the limits
+  that made a live match leave out an effect.
+- `replacement::bus_budget` and `MAX_CREATED_OBJECTS` are new. The budget of a
+  bus call is `max(4096, 4 * submitted events)`.
+- `PayStopReason::WorkLimit` and `ActivateStopReason::WorkLimit` are new.
+- Provided trait methods: `EffectHost::reserve_objects`,
+  `EffectHost::draw_could_be_replaced`, `FlowHost::work_exhausted` and
+  `PayState::note_work_limit`.
+- `ApiError` does not change.
+
+Why: REQ-API-002, REQ-DSL-010, REQ-EVENT-001, REQ-LOOP-001. An error for a limit
+refused every answer, so the match could not continue (docs/DECISIONS.md "#409 —
+What a match does when a work limit is exceeded").
+
+Consumers affected: Rust code that matches these enums exhaustively or builds a
+`BusReport` literal. Clients that show engine faults can meet the new kind and
+must not treat it as a pause. Saves and replays keep their format: no part of
+the counts is stored.

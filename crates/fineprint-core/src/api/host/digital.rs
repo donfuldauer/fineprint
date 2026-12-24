@@ -273,10 +273,13 @@ impl World {
         match action {
             Action::Conjure { definition, zone } => {
                 let def = self.catalog.get(&definition).cloned().ok_or_else(invalid)?;
+                self.reserve_objects(1)?;
                 self.conjure(out, c, p, def, zone.unwrap_or_default())?;
             }
             Action::Duplicate { objects, zone } => {
-                for card in selected(self, &objects)? {
+                let cards = selected(self, &objects)?;
+                self.reserve_objects(cards.len())?;
+                for card in cards {
                     self.conjure(
                         out,
                         c,
@@ -323,6 +326,8 @@ impl World {
                 if spellbook.is_empty() || pool.iter().any(|k| !self.catalog.contains_key(k)) {
                     return Err(invalid());
                 }
+                // Before the random generator moves: it is never rewound.
+                self.reserve_objects(1)?;
                 pool.sort();
                 pool.dedup();
                 self.game.prng_mut().shuffle(&mut pool);
@@ -369,6 +374,7 @@ impl World {
                         .get(&card)
                         .is_some_and(|e| e.team_spent)
                 {
+                    self.reserve_objects(1)?;
                     let other =
                         self.conjure(out, c, p, self.digital_base(card)?, Destination::Hand)?;
                     for id in [card, other] {

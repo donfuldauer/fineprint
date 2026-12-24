@@ -13,8 +13,9 @@ use fineprint_dsl::mana::ManaCostDSL;
 use serde_json::json;
 use support::*;
 
-/// A match suspended in a subgame whose parent spell cannot finish: it exceeds the
-/// documented iteration limit as soon as the subgame is over.
+/// A match suspended in a subgame whose parent spell cannot finish: it names a
+/// token that has no definition as soon as the subgame is over (an error of the definition, not a
+/// work limit: docs/DECISIONS.md #409).
 fn doomed_subgame() -> (RulesEngine, MatchSessionId) {
     let mut spell = def(GREEN_2_2);
     spell.card_def_id = "test.doomed_subgame".into();
@@ -26,10 +27,10 @@ fn doomed_subgame() -> (RulesEngine, MatchSessionId) {
     f.abilities = vec![
         serde_json::from_value(json!({"kind":"SPELL","abilityId":"inner","effect":[
             {"op":"NATIVE_EFFECT","id":"native.subgame.start","version":1,"params":{}},
-            {"op":"REPEAT_WHILE","maxIter":2,
+            {"op":"IF",
              "cond":{"pred":"COMPARE","cmp":"GE","lhs":{"COUNT":{"zones":["HAND"]}},
                 "rhs":{"LITERAL":5}},
-             "body":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":1}}]}
+             "then":[{"op":"CREATE_TOKEN","count":{"LITERAL":1},"tokenDef":"test.missing"}]}
         ]}))
         .unwrap(),
     ];
@@ -43,7 +44,7 @@ fn doomed_subgame() -> (RulesEngine, MatchSessionId) {
     c.format.deck.max_main = Some(24);
     c.decks = vec![deck(&[("test.doomed_subgame", 12)]); 2];
     let id = start(&mut e, c, 7);
-    // One cast only: the loop needs the rest of the hand.
+    // One cast only: the condition needs the rest of the hand.
     let mut done = false;
     for _ in 0..50 {
         let q = pending(&e, id).unwrap();

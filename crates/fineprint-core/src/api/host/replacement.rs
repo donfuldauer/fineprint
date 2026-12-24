@@ -460,6 +460,9 @@ impl World {
         let log = self.events.log().len();
         let outer = self.play.hooks.flow.effect_start.replace(log);
         let outcome = instructions.iter().try_for_each(|i| {
+            if self.work_spent() {
+                return Ok(());
+            }
             self.instruction(choices, &ctx, i)?;
             if let Some(old) = ctx.source
                 && self.zones.object(old).is_none()
@@ -871,6 +874,17 @@ impl World {
             }
         }
         Ok(Some(request))
+    }
+
+    /// CR 121.6. Whether something could replace a draw of `p` during an instruction that draws
+    /// many cards, whatever its condition is now: "your library is empty" can become true on the
+    /// way.
+    pub(super) fn draw_could_be_replaced(&self, p: PlayerId) -> bool {
+        self.replacements.replaces_draws_of(p)
+            || self
+                .rules_for(EventKind::Drawn)
+                .iter()
+                .any(|r| r.matches_player(self, p))
     }
 
     // CR 121.6. A replacement completes before the next draw, without

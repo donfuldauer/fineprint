@@ -36,7 +36,10 @@ use fineprint_base::ids::{ObjectId, PlayerId};
 
 use crate::choice::{ChoiceContext, ChoiceError, Interrupt, PendingChoiceRequest};
 use crate::events::{GameEvent, Phase, Step};
-use crate::turn::heartbeat::{HeartbeatHost, MAX_SETTLE_ITERATIONS};
+use crate::loops::{EngineFault, LoopVerdict};
+use crate::turn::heartbeat::{
+    HeartbeatHost, MAX_SETTLE_ITERATIONS, Observed, observe_loop, players_in_game,
+};
 use crate::turn::start::{GameStartHost, StartOptions, StartReport, run_game_start};
 use crate::turn::steps::{
     ExpiryPoint, Segment, TurnBasedRegistry, TurnHost, TurnReport, TurnState,
@@ -1229,9 +1232,11 @@ pub struct EndTurnReport {
 /// combat, then [`TurnScheduler::end_turn_now`]. The cleanup step then runs through
 /// `run_segment`, which stacks those triggers and repeats cleanup (CR 725.1f, CR 514.3a).
 ///
+/// If the state-based-action check ends the game or halts (CR 104.4b, or more than
+/// [`MAX_SETTLE_ITERATIONS`] passes, which pauses the match), nothing more is done.
+///
 /// # Errors
-/// Any host interrupt; [`ChoiceError::Procedure`] if the state-based-action check does not
-/// settle within [`MAX_SETTLE_ITERATIONS`] passes.
+/// Any host interrupt.
 pub fn end_the_turn<H: EndTurnHost + ?Sized>(
     host: &mut H,
     scheduler: &mut TurnScheduler,
@@ -1243,7 +1248,9 @@ pub fn end_the_turn<H: EndTurnHost + ?Sized>(
     // CR 725.1b.
     host.exile_stack()?;
     // CR 725.1c: no priority, no trigger placement.
-    check_sba_without_priority(host, choices, "ending the turn")?;
+    if !check_sba_without_priority(host, choices, "ending the turn")? {
+        return Ok(EndTurnReport { phase_ended });
+    }
     // CR 725.1d.
     if phase_ended == Some(Phase::Combat) {
         host.remove_all_from_combat()?;
@@ -1254,25 +1261,58 @@ pub fn end_the_turn<H: EndTurnHost + ?Sized>(
 
 /// CR 725.1c, CR 725.2c: "Check state-based actions. No player gets priority, and no triggered
 /// abilities are put onto the stack." [`HeartbeatHost::sba_pass`] repeats while it performs
-/// something; [`HeartbeatHost::place_triggers`] is never called.
+/// something; [`HeartbeatHost::place_triggers`] is never called. Returns whether the game goes on.
+///
+/// The loop detector sees every pass, as in the heartbeat: a position that repeats is a
+/// mandatory loop (CR 104.4b). A chain that never repeats halts after
+/// [`MAX_SETTLE_ITERATIONS`] passes: the match pauses for the host (SRS 12.1; docs/DECISIONS.md
+/// "#409 — What a match does when a work limit is exceeded").
 fn check_sba_without_priority<H: EndTurnHost + ?Sized>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
     what: &str,
-) -> Result<(), Interrupt> {
+) -> Result<bool, Interrupt> {
+    let limit = settle_limit();
     let mut passes = 0usize;
     loop {
-        if passes >= MAX_SETTLE_ITERATIONS {
-            return Err(procedure_error(&format!(
-                "the state-based-action check of {what} does not settle"
-            )));
+        if choices.loop_halted || observe_loop(host, choices, None)? == Observed::Halted {
+            return Ok(false);
+        }
+        if passes >= limit {
+            let wide = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
+            let mut fault = EngineFault::step_budget_exceeded(wide(limit), wide(passes));
+            fault.details = format!(
+                "MAX_SETTLE_ITERATIONS={limit}: the state-based-action check of {what} did not \
+                 settle within {passes} passes"
+            );
+            host.loop_halt(LoopVerdict::StepBudgetExceeded(fault));
+            choices.loop_halted = true;
+            return Ok(false);
         }
         passes += 1;
         let outcome = host.sba_pass(choices).map_err(Interrupt::from)?;
         if !outcome.performed {
-            return Ok(());
+            return Ok(players_in_game(host) > 0);
         }
     }
+}
+
+/// The passes one check may take: [`MAX_SETTLE_ITERATIONS`].
+#[cfg(not(test))]
+fn settle_limit() -> usize {
+    MAX_SETTLE_ITERATIONS
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A smaller limit for tests, because a full chain takes minutes in a debug build.
+    pub(crate) static SETTLE_LIMIT: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(MAX_SETTLE_ITERATIONS) };
+}
+
+#[cfg(test)]
+fn settle_limit() -> usize {
+    SETTLE_LIMIT.get()
 }
 
 /// Ends the combat phase (REQ-TURN-003; CR 725.2: "follow these steps in order").
@@ -1285,11 +1325,11 @@ fn check_sba_without_priority<H: EndTurnHost + ?Sized>(
 /// phase, CR 725.2f); CR 725.2d [`EndTurnHost::remove_all_from_combat`], then
 /// [`TurnScheduler::end_combat_phase_now`] discards the remaining combat steps, so the end of
 /// combat step never begins (CR 725.2e) and "until end of combat" effects expire at the kept
-/// `EndPhase(Combat)` through the sequencer. Returns true.
+/// `EndPhase(Combat)` through the sequencer. Returns true. If the check ends the game or halts,
+/// nothing more is done, as in [`end_the_turn`], and the result is false.
 ///
 /// # Errors
-/// Any host interrupt; [`ChoiceError::Procedure`] if the state-based-action check does not
-/// settle within [`MAX_SETTLE_ITERATIONS`] passes.
+/// Any host interrupt.
 pub fn end_the_combat_phase<H: EndTurnHost + ?Sized>(
     host: &mut H,
     scheduler: &mut TurnScheduler,
@@ -1304,7 +1344,9 @@ pub fn end_the_combat_phase<H: EndTurnHost + ?Sized>(
     // CR 725.2b.
     host.exile_stack()?;
     // CR 725.2c.
-    check_sba_without_priority(host, choices, "ending the combat phase")?;
+    if !check_sba_without_priority(host, choices, "ending the combat phase")? {
+        return Ok(false);
+    }
     // CR 725.2d.
     host.remove_all_from_combat()?;
     scheduler.end_combat_phase_now();

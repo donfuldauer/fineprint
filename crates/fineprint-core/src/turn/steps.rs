@@ -57,6 +57,7 @@ use crate::choice::{
 };
 use crate::events::{Phase, Step};
 use crate::format::FirstTurnDrawRule;
+use crate::loops::{EngineFault, LoopVerdict};
 use crate::turn::control::FollowUpId;
 use crate::turn::heartbeat::{
     HeartbeatHost, HeartbeatOutcome, HeartbeatState, run_heartbeat, settle_before_priority,
@@ -545,8 +546,8 @@ pub struct TurnReport {
     pub segments: Vec<SegmentReport>,
 }
 
-/// The most cleanup steps one cleanup segment runs before it fails with
-/// [`ChoiceError::Procedure`] (a guard against a host that always has work, CR 514.3a).
+/// The most cleanup steps one cleanup segment runs (CR 514.3a). A match that needs more is paused
+/// with a `STEP_BUDGET_EXCEEDED` fault, as when the step budget of SRS 12.1 is used up.
 pub const MAX_CLEANUP_STEPS: u32 = 10_000;
 
 /// The error of a protocol misuse or an untrusted answer.
@@ -588,8 +589,8 @@ pub fn first_turn_draw_skipped<H: TurnHost + ?Sized>(host: &H, active: PlayerId)
 ///
 /// # Errors
 /// [`Interrupt::Pending`] (a player must decide), any host error, or
-/// [`ChoiceError::Procedure`] (no active player after `begin_turn`, an untrusted answer, or the
-/// [`MAX_CLEANUP_STEPS`] guard).
+/// [`ChoiceError::Procedure`] (no active player after `begin_turn`, or an untrusted answer). The
+/// [`MAX_CLEANUP_STEPS`] guard is no error: it pauses the match.
 pub fn run_turn<H: TurnHost + ?Sized>(
     host: &mut H,
     state: &mut TurnState,
@@ -992,10 +993,20 @@ fn cleanup<H: TurnHost + ?Sized>(
     let mut heartbeat_ran = false;
     loop {
         if steps >= MAX_CLEANUP_STEPS {
-            return Err(procedure_error(format!(
-                "turn sequencer: the cleanup step did not end within MAX_CLEANUP_STEPS \
-                 ({MAX_CLEANUP_STEPS}) cleanup steps"
-            )));
+            // SRS 12.1: a pause for the host to decide, never a game result.
+            let mut fault =
+                EngineFault::step_budget_exceeded(u64::from(MAX_CLEANUP_STEPS), u64::from(steps));
+            fault.details = format!(
+                "MAX_CLEANUP_STEPS={MAX_CLEANUP_STEPS}: the cleanup step did not end within \
+                 {steps} cleanup steps"
+            );
+            host.loop_halt(LoopVerdict::StepBudgetExceeded(fault));
+            choices.loop_halted = true;
+            return Ok(SegmentReport {
+                segment,
+                heartbeat_ran,
+                cleanup_steps: steps,
+            });
         }
         steps += 1;
         // CR 500.6, CR 500.4.

@@ -446,7 +446,6 @@ impl World {
                     .announced_x(req, &[*i], x)
                     .and_then(|x| i64::try_from(x).ok());
                 m.targets.iter().flatten().all(|s| fill(&ctx, s, &m.effect))
-                    && self.mode_allows_x(req, *i, x)
             })
             .map(|(i, _)| i)
             .collect();
@@ -508,14 +507,11 @@ impl World {
             found => matches!(found, Announce::Legal(_)),
         };
         let every = self.all_modes(req);
-        let Some((lo, mut hi)) = self.announced_spec(req, &every).x_range else {
+        let Some((lo, hi)) = self.announced_spec(req, &every).x_range else {
             // CR 107.3j. An X that is neither announced nor chosen is 0.
             return unannounced && pay(0, None);
         };
         let free = self.announces_undefined_x(req, &every);
-        if free {
-            hi = self.greatest_x_of_modes(req, &every, hi);
-        }
         if hi.saturating_sub(lo) >= PROBE_BUDGET as u64 {
             return pay(lo, None);
         }
@@ -1369,65 +1365,15 @@ impl World {
     }
 }
 
-impl ResolveState for World {
-    fn stack_top(&self) -> Option<ObjectId> {
-        self.play.stack.last().map(|e| e.id)
-    }
-    fn stack_entry(&self, id: ObjectId) -> Option<StackEntry> {
-        self.play.stack.iter().find(|e| e.id == id).cloned()
-    }
-    fn source_in_original_zone(&self, e: &StackEntry) -> bool {
-        e.source.is_some_and(|s| self.zones.object(s).is_some())
-    }
-    fn target_in_original_zone(&self, _: &StackEntry, t: &TargetRecord) -> bool {
-        match t.target {
-            ChoiceTarget::Player(p) => !self.has_lost(p),
-            ChoiceTarget::Object(o) => {
-                self.zones.object(o).is_some()
-                    || self
-                        .play
-                        .stack
-                        .iter()
-                        .any(|e| e.id == o && !matches!(e.kind, EntryKind::Spell(_)))
-            }
-        }
-    }
-    fn target_still_matches(&self, e: &StackEntry, t: &TargetRecord, _: SourceView) -> bool {
-        let mut ctx = context(e.controller, e.source.unwrap_or(e.id));
-        ctx.x = self
-            .play
-            .proposals
-            .get(&e.id)
-            .and_then(|p| p.costs.x)
-            .and_then(|n| i64::try_from(n).ok());
-        // CR 608.2b. The slots of a trigger can name what its event bound, as at placement.
-        if let EntryKind::Triggered(t) = &e.kind {
-            super::triggers::bind_fields(&mut ctx, &t.bindings);
-        }
-        let spell = matches!(e.kind, EntryKind::Spell(_));
-        self.play.slots.get(&e.id).is_some_and(|v| {
-            v.iter().any(|s| {
-                s.slot == t.slot
-                    && self
-                        .script_candidates(&ctx, s, &e.instructions, spell)
-                        .contains(&t.target)
-            })
-        })
-    }
-    fn intervening_if_holds(&self, e: &StackEntry, _: SourceView) -> bool {
-        self.trigger_condition(e)
-    }
-    fn execute_instruction(
+impl World {
+    /// Instruction `index` of the resolving object, special forms of it first.
+    fn carry_out_step(
         &mut self,
         choices: &mut ChoiceContext<'_>,
         e: &StackEntry,
         index: usize,
         check: &TargetCheck,
-        _: SourceView,
     ) -> Result<(), Interrupt> {
-        if choices.resolution_ended() {
-            return Ok(());
-        }
         // An earlier instruction can have changed the top card a player may look at.
         if self
             .zones
@@ -1725,6 +1671,77 @@ impl ResolveState for World {
             .map_err(Interrupt::Error);
         }
         self.instruction(choices, &ctx, &e.instructions[index])
+    }
+}
+
+impl ResolveState for World {
+    fn stack_top(&self) -> Option<ObjectId> {
+        self.play.stack.last().map(|e| e.id)
+    }
+    fn stack_entry(&self, id: ObjectId) -> Option<StackEntry> {
+        self.play.stack.iter().find(|e| e.id == id).cloned()
+    }
+    fn source_in_original_zone(&self, e: &StackEntry) -> bool {
+        e.source.is_some_and(|s| self.zones.object(s).is_some())
+    }
+    fn target_in_original_zone(&self, _: &StackEntry, t: &TargetRecord) -> bool {
+        match t.target {
+            ChoiceTarget::Player(p) => !self.has_lost(p),
+            ChoiceTarget::Object(o) => {
+                self.zones.object(o).is_some()
+                    || self
+                        .play
+                        .stack
+                        .iter()
+                        .any(|e| e.id == o && !matches!(e.kind, EntryKind::Spell(_)))
+            }
+        }
+    }
+    fn target_still_matches(&self, e: &StackEntry, t: &TargetRecord, _: SourceView) -> bool {
+        let mut ctx = context(e.controller, e.source.unwrap_or(e.id));
+        ctx.x = self
+            .play
+            .proposals
+            .get(&e.id)
+            .and_then(|p| p.costs.x)
+            .and_then(|n| i64::try_from(n).ok());
+        // CR 608.2b. The slots of a trigger can name what its event bound, as at placement.
+        if let EntryKind::Triggered(t) = &e.kind {
+            super::triggers::bind_fields(&mut ctx, &t.bindings);
+        }
+        let spell = matches!(e.kind, EntryKind::Spell(_));
+        self.play.slots.get(&e.id).is_some_and(|v| {
+            v.iter().any(|s| {
+                s.slot == t.slot
+                    && self
+                        .script_candidates(&ctx, s, &e.instructions, spell)
+                        .contains(&t.target)
+            })
+        })
+    }
+    fn intervening_if_holds(&self, e: &StackEntry, _: SourceView) -> bool {
+        self.trigger_condition(e)
+    }
+    fn execute_instruction(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        e: &StackEntry,
+        index: usize,
+        check: &TargetCheck,
+        _: SourceView,
+    ) -> Result<(), Interrupt> {
+        // SRS 12.1. Once the instruction budget is used up, the object finishes resolving.
+        if choices.resolution_ended()
+            || choices.loop_halted
+            || self.game_over.is_some()
+            || self.work_spent()
+        {
+            return Ok(());
+        }
+        let name = e.instructions[index].name();
+        self.leaving_out(name, e.source.or(Some(e.id)), |w| {
+            w.carry_out_step(choices, e, index, check)
+        })
     }
     fn remove_ability(&mut self, id: ObjectId) {
         self.play.equip_luminaries.remove(&id);
