@@ -129,7 +129,12 @@ fn req_event_001_override_effect_applies_again_to_instead_child() {
         GameEvent::Tap { object: obj },
         &[],
     );
-    assert_eq!(r.error(), &BusError::DepthExceeded);
+    assert_eq!(
+        r.error(),
+        &BusError::DepthExceeded {
+            effect: Some(eid(1))
+        }
+    );
     assert_unchanged(&r);
 }
 
@@ -350,7 +355,12 @@ fn req_event_001_endless_children_are_depth_exceeded() {
         .with_shield(Shield::Uses(1)),
     ];
     let r = run_event(Bus::new(w, effects), life_change(P1, 1), &[]);
-    assert_eq!(r.error(), &BusError::DepthExceeded);
+    assert_eq!(
+        r.error(),
+        &BusError::DepthExceeded {
+            effect: Some(eid(1))
+        }
+    );
     assert_unchanged(&r);
     assert_eq!(fineprint_core::replacement::MAX_CHILD_DEPTH, 64);
 }
@@ -709,7 +719,12 @@ fn req_event_001_r1_f7_runaway_override_is_depth_or_work_limit() {
         false,
         &[],
     );
-    assert_eq!(r.error(), &BusError::DepthExceeded);
+    assert_eq!(
+        r.error(),
+        &BusError::DepthExceeded {
+            effect: Some(eid(1))
+        }
+    );
     assert_unchanged(&r);
     assert_eq!(r.after.canonical(), r.before.canonical());
     assert_eq!(bytes(&r.after.registry), bytes(&r.before.registry));
@@ -730,7 +745,12 @@ fn req_event_001_r1_f7_runaway_override_is_depth_or_work_limit() {
         false,
         &[],
     );
-    assert_eq!(r.error(), &BusError::WorkLimit);
+    let over = BusError::WorkLimit {
+        effect: Some(eid(1)),
+        count: 4141,
+        limit: 4096,
+    };
+    assert_eq!(r.error(), &over);
     assert_unchanged(&r);
     assert_eq!(r.after.canonical(), r.before.canonical());
     assert_eq!(bytes(&r.after.registry), bytes(&r.before.registry));
@@ -740,52 +760,48 @@ fn req_event_001_r1_f7_runaway_override_is_depth_or_work_limit() {
     );
 }
 
-// REQ-EVENT-001 (F7): the budget counts the submitted members: exactly `MAX_BUS_EVENTS` plain
-// events with no effects succeed; one more is `WorkLimit` with nothing changed.
+// REQ-EVENT-001 (F7): the budget is `max(MAX_BUS_EVENTS, 4 * submitted)`, so plain events with no
+// effects always fit, 4097 and more included (docs/DECISIONS.md #409).
 #[test]
 fn req_event_001_r1_f7_budget_boundary() {
     use fineprint_core::replacement::MAX_BUS_EVENTS;
-    let ok = run_batch(
-        Bus::new(World::new(), Vec::new()),
-        vec![life_change(P1, 1); MAX_BUS_EVENTS],
-        false,
-        &[],
-    );
-    assert_eq!(ok.executed().len(), MAX_BUS_EVENTS);
-    assert_eq!(
-        ok.world().life(P1),
-        STARTING_LIFE + i64::try_from(MAX_BUS_EVENTS).expect("fits")
-    );
-    let over = run_batch(
-        Bus::new(World::new(), Vec::new()),
-        vec![life_change(P1, 1); MAX_BUS_EVENTS + 1],
-        false,
-        &[],
-    );
-    assert_eq!(over.error(), &BusError::WorkLimit);
-    assert_unchanged(&over);
+    for n in [MAX_BUS_EVENTS, MAX_BUS_EVENTS + 1, 5000] {
+        let ok = run_batch(
+            Bus::new(World::new(), Vec::new()),
+            vec![life_change(P1, 1); n],
+            false,
+            &[],
+        );
+        assert_eq!(ok.executed().len(), n);
+        assert_eq!(
+            ok.world().life(P1),
+            STARTING_LIFE + i64::try_from(n).expect("fits")
+        );
+    }
 }
 
-// REQ-EVENT-001 (F7): children count against the same budget: `MAX_BUS_EVENTS - 1` plain
-// events plus one Draw replaced by one child is `MAX_BUS_EVENTS + 1` events: `WorkLimit`; with
-// one plain event fewer it succeeds.
+// REQ-EVENT-001 (F7): children count against the same budget. 2000 submitted draws have a budget
+// of 8000 events: three children for each fit exactly, four don't, and nothing changes then.
 #[test]
 fn req_event_001_r1_f7_budget_counts_children() {
-    use fineprint_core::replacement::MAX_BUS_EVENTS;
-    for (plain, fits) in [(MAX_BUS_EVENTS - 1, false), (MAX_BUS_EVENTS - 2, true)] {
+    for (children, fits) in [(3, true), (4, false)] {
         let effect = fx(
             1,
             draw_matcher(P2),
-            Action::Instead(vec![life_change(P2, 1)]),
+            Action::Instead(vec![life_change(P2, 1); children]),
         );
-        let mut events = vec![life_change(P1, 1); plain];
-        events.push(GameEvent::Draw { player: P2 });
+        let events = vec![GameEvent::Draw { player: P2 }; 2000];
         let r = run_batch(Bus::new(World::new(), vec![effect]), events, false, &[]);
         if fits {
-            assert_eq!(r.applications(), eids(&[1]));
-            assert_eq!(r.world().life(P2), STARTING_LIFE + 1);
+            assert_eq!(r.applications().len(), 2000);
+            assert_eq!(r.world().life(P2), STARTING_LIFE + 6000);
         } else {
-            assert_eq!(r.error(), &BusError::WorkLimit);
+            let over = BusError::WorkLimit {
+                effect: Some(eid(1)),
+                count: 8004,
+                limit: 8000,
+            };
+            assert_eq!(r.error(), &over);
             assert_unchanged(&r);
         }
     }

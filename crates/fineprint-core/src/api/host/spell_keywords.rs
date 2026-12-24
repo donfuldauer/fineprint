@@ -295,6 +295,7 @@ impl World {
         let Some(def) = card.and_then(|card| self.defs.get(&card)).cloned() else {
             return Err(failure("missing paradigm object".into()));
         };
+        self.reserve_objects(1)?;
         let card = self
             .game
             .issue_card_id()

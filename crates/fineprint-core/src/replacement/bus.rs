@@ -16,7 +16,7 @@ use super::types::{
 };
 use crate::choice::{
     ChoiceContext, ChoiceError, ChoiceOption, ChoiceOptions, ChoicePayload, ChoiceReason,
-    ChoiceResponse, ChoiceTarget, ChoiceType, PendingChoiceRequest,
+    ChoiceResponse, ChoiceTarget, ChoiceType, PendingChoiceRequest, WorkLimit,
 };
 use crate::events::{
     AppliedEffects, EventBatch, EventContext, EventError, EventInstance, EventState, ExecutedBatch,
@@ -37,10 +37,23 @@ pub const MAX_CHILD_DEPTH: usize = 64;
 /// [`BusError::RepeatLimit`]. Keeps CR 614.5-overriding effects (CR 903.9b-style) total.
 pub const MAX_REPEATS: usize = 256;
 
-/// The most event instances one [`process_batch`] call takes up (REQ-EVENT-001): the members
-/// of the submitted batch and every child event at every depth, charged before they are
-/// queued. One more is [`BusError::WorkLimit`]; it keeps expanding `Instead` effects total.
+/// The least budget of event instances of one [`process_batch`] call (REQ-EVENT-001); see
+/// [`bus_budget`].
 pub const MAX_BUS_EVENTS: usize = 4096;
+
+/// The most objects one [`process_batch`] call creates (REQ-EVENT-001), those of replacement
+/// effects included; one more is [`BusError::CreationLimit`]. An object that changes zones is
+/// not created.
+pub const MAX_CREATED_OBJECTS: usize = 4096;
+
+/// The most event instances one [`process_batch`] call takes up for a batch of `submitted`
+/// events (REQ-EVENT-001): the members of the submitted batch and every child event at every
+/// depth, charged before they are queued. One more is [`BusError::WorkLimit`]; it keeps
+/// expanding `Instead` effects total. Actions on objects that exist always fit.
+#[must_use]
+pub fn bus_budget(submitted: usize) -> usize {
+    submitted.saturating_mul(4).max(MAX_BUS_EVENTS)
+}
 
 /// What [`process_batch`] did (REQ-EVENT-001).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,6 +66,9 @@ pub struct BusReport {
     pub applications: Vec<EffectId>,
     /// The total damage prevented (CR 615.6).
     pub prevented: i64,
+    /// The work limits that made the bus leave out an effect, in the order they were hit, each
+    /// naming its effect. Always empty from [`process_batch`], which returns the error instead.
+    pub left_out: Vec<WorkLimit>,
 }
 
 /// Processes one batch of simultaneous events through the replacement and prevention bus
@@ -93,7 +109,8 @@ pub struct BusReport {
 /// copy as part of its own entering event in the executed batch (CR 707.5, CR 614.1c,
 /// CR 616.1c): there is no separate `BecomeCopy` event. A shield-less prevention effect queues its
 /// follow-up events once per recipient per batch (CR 122.1c, CR 615.13). At most
-/// [`MAX_BUS_EVENTS`] event instances are taken up in one call.
+/// [`bus_budget`] event instances are taken up in one call, and at most
+/// [`MAX_CREATED_OBJECTS`] objects created.
 ///
 /// **Provider snapshot (limit of this entry point).** `ctx.provider` is a per-batch snapshot
 /// (see [`EventContext`]): this entry point uses it for EVERY batch of the call, the submitted
@@ -115,7 +132,7 @@ pub fn process_batch(
     sba: bool,
     choices: &mut ChoiceContext<'_>,
 ) -> Result<BusReport, BusInterrupt> {
-    process(ctx, registry, batch, sba, choices, None)
+    process(ctx, registry, batch, sba, choices, None, &BTreeSet::new())
 }
 
 /// Builds the evaluated characteristics provider a `Prevent` follow-up batch is resolved and
@@ -162,7 +179,15 @@ pub fn process_batch_refreshing(
     choices: &mut ChoiceContext<'_>,
     refresh: &dyn ProviderRefresh,
 ) -> Result<BusReport, BusInterrupt> {
-    process(ctx, registry, batch, sba, choices, Some(refresh))
+    process(
+        ctx,
+        registry,
+        batch,
+        sba,
+        choices,
+        Some(refresh),
+        &BTreeSet::new(),
+    )
 }
 
 /// Processes one event (`sba` false) through the bus with the provider refreshed before each
@@ -187,8 +212,19 @@ pub fn process_event_refreshing(
     )
 }
 
-/// The shared body of [`process_batch`] and [`process_batch_refreshing`].
-fn process(
+/// [`process_batch`] (or [`process_batch_refreshing`] with `refresh`) for a live match, where a
+/// runaway effect must not stop the game (REQ-EVENT-001, REQ-API-002; docs/DECISIONS.md "#409 —
+/// What a match does when a work limit is exceeded").
+///
+/// If a replacement or prevention effect crosses a limit of the bus, the batch is processed
+/// again from the restored state without that effect, each effect being left out at most once, so
+/// this ends. A left-out effect is not applied, not consumed and stays registered; the others
+/// keep their order and tier (CR 616.1). The answers given in the abandoned attempt stay
+/// consumed: the position in `choices` never goes back. [`BusReport::left_out`] lists the limits.
+///
+/// # Errors
+/// As [`process_batch`]; a work limit only if the submitted events alone exceed it.
+pub(crate) fn process_batch_leaving_out(
     ctx: &mut EventContext<'_>,
     registry: &mut ReplacementRegistry,
     batch: &EventBatch,
@@ -196,13 +232,48 @@ fn process(
     choices: &mut ChoiceContext<'_>,
     refresh: Option<&dyn ProviderRefresh>,
 ) -> Result<BusReport, BusInterrupt> {
+    let mut skipped = BTreeSet::new();
+    let mut left_out = Vec::new();
+    loop {
+        match process(ctx, registry, batch, sba, choices, refresh, &skipped) {
+            Ok(mut report) => {
+                report.left_out = left_out;
+                return Ok(report);
+            }
+            Err(BusInterrupt::Error(e)) => {
+                let Some(limit) = e
+                    .work_limit()
+                    .filter(|l| l.effect.is_some_and(|id| skipped.insert(id)))
+                else {
+                    return Err(e.into());
+                };
+                left_out.push(limit);
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// The shared body of [`process_batch`] and [`process_batch_refreshing`]; no effect of `skipped`
+/// applies.
+fn process(
+    ctx: &mut EventContext<'_>,
+    registry: &mut ReplacementRegistry,
+    batch: &EventBatch,
+    sba: bool,
+    choices: &mut ChoiceContext<'_>,
+    refresh: Option<&dyn ProviderRefresh>,
+    skipped: &BTreeSet<EffectId>,
+) -> Result<BusReport, BusInterrupt> {
     let registry_before = registry.clone();
     let world = WorldSnapshot::take(ctx);
     let mut bus = Bus::new(ctx, registry, choices, refresh);
-    let result = match bus.charge(batch.events().len()) {
-        Ok(()) => bus.run(batch.events().to_vec(), sba, 0),
-        Err(e) => Err(e.into()),
-    };
+    bus.skipped = skipped.clone();
+    // The submitted events always fit their own budget.
+    bus.work = batch.events().len();
+    bus.budget = bus_budget(bus.work);
+    bus.planned_objects = creations(batch.events().iter().map(EventInstance::event));
+    let result = bus.run(batch.events().to_vec(), sba, 0, &BTreeSet::new());
     match result {
         Ok(()) => Ok(bus.report),
         Err(e) => {
@@ -358,10 +429,13 @@ struct Queue {
     /// The `Prevent` follow-up events (CR 615.5), in the order they were queued: one child
     /// batch after the executed batch.
     children: Vec<EventInstance>,
-    /// `(parent member, position in the parent's output, event)`: the `Instead` events not yet
+    /// The effects that queued them.
+    queued_by: BTreeSet<EffectId>,
+    /// `(parent member, position in the parent's output, event, effect that queued it)`: the
+    /// `Instead` events not yet
     /// taken up as members of the same batch (CR 614.6), each with its parent's applied set
     /// (CR 614.5); see [`Bus::absorb`].
-    instead: Vec<(usize, usize, EventInstance)>,
+    instead: Vec<(usize, usize, EventInstance, EffectId)>,
     /// `(member, copied)`: the object member `member` puts onto the battlefield enters as a
     /// copy of `copied` (CR 614.1c, CR 707.5).
     copies: Vec<(usize, ObjectId)>,
@@ -385,6 +459,8 @@ struct Plan {
     /// The `Prevent` follow-up events of the whole batch (CR 615.5), in the order they were
     /// queued: one child batch that follows the executed batch.
     after: Vec<EventInstance>,
+    /// The effects that queued them.
+    after_by: BTreeSet<EffectId>,
 }
 
 struct Bus<'r, 'c, 'h> {
@@ -392,8 +468,18 @@ struct Bus<'r, 'c, 'h> {
     registry: &'r mut ReplacementRegistry,
     choices: &'r mut ChoiceContext<'h>,
     report: BusReport,
-    /// Event instances taken up so far in this call (see [`MAX_BUS_EVENTS`]).
+    /// Event instances taken up so far in this call (see [`bus_budget`]).
     work: usize,
+    /// The most event instances of this call.
+    budget: usize,
+    /// The effects this call leaves out (see [`process_batch_leaving_out`]).
+    skipped: BTreeSet<EffectId>,
+    /// Objects the executed batches of this call created.
+    created: usize,
+    /// Objects the executed batches created and the events resolved so far would create.
+    planned_objects: usize,
+    /// The last effect that raised `planned_objects` above [`MAX_CREATED_OBJECTS`].
+    creator: Option<EffectId>,
     /// The CR 615.7 allotments of the current allocation of each pool and chooser:
     /// `(pool effect, chooser, source)` to the damage of that source the shield may still
     /// prevent.
@@ -423,8 +509,14 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
                 executed: Vec::new(),
                 applications: Vec::new(),
                 prevented: 0,
+                left_out: Vec::new(),
             },
             work: 0,
+            budget: MAX_BUS_EVENTS,
+            skipped: BTreeSet::new(),
+            created: 0,
+            planned_objects: 0,
+            creator: None,
             allotments: BTreeMap::new(),
             retired: BTreeSet::new(),
             refresh,
@@ -432,12 +524,34 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
         }
     }
 
-    /// Charges `n` more event instances against the call's work budget; more than
-    /// [`MAX_BUS_EVENTS`] in all is [`BusError::WorkLimit`].
-    fn charge(&mut self, n: usize) -> Result<(), BusError> {
-        self.work = self.work.saturating_add(n);
-        if self.work > MAX_BUS_EVENTS {
-            return Err(BusError::WorkLimit);
+    /// Charges the events `effect` queues against the call's work budget; more than the budget
+    /// in all is [`BusError::WorkLimit`]. The objects they create are counted for
+    /// [`Bus::check_creations`].
+    fn charge(&mut self, effect: EffectId, events: &[GameEvent]) -> Result<(), BusError> {
+        self.work = self.work.saturating_add(events.len());
+        if self.work > self.budget {
+            return Err(BusError::WorkLimit {
+                effect: Some(effect),
+                count: self.work,
+                limit: self.budget,
+            });
+        }
+        let more = creations(events);
+        self.planned_objects = self.planned_objects.saturating_add(more);
+        Ok(())
+    }
+
+    /// Whether the call still creates at most [`MAX_CREATED_OBJECTS`] objects with `events`, the
+    /// final events of a batch.
+    fn check_creations(&mut self, events: &[Planned]) -> Result<(), BusError> {
+        self.created = self
+            .created
+            .saturating_add(creations(events.iter().map(|(e, _)| e.event())));
+        if self.created > MAX_CREATED_OBJECTS {
+            return Err(BusError::CreationLimit {
+                effect: self.creator,
+                count: self.created,
+            });
         }
         Ok(())
     }
@@ -457,18 +571,35 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
         events: Vec<EventInstance>,
         sba: bool,
         depth: usize,
+        queued_by: &BTreeSet<EffectId>,
     ) -> Result<(), BusInterrupt> {
+        if depth > MAX_CHILD_DEPTH {
+            // The effect applied most often, then the lowest id, so the choice is fixed.
+            let uses = |id: EffectId| {
+                self.report
+                    .applications
+                    .iter()
+                    .filter(|&&a| a == id)
+                    .count()
+            };
+            let effect = queued_by
+                .iter()
+                .copied()
+                .min_by_key(|&id| (std::cmp::Reverse(uses(id)), id));
+            return Err(BusError::DepthExceeded { effect }.into());
+        }
         if depth > 0
             && let Some(refresh) = self.refresh
         {
             self.fresh = Some(refresh.refresh(&*self.ctx));
         }
         let plan = self.resolve_batch(events, sba, depth)?;
+        self.check_creations(&plan.events)?;
         self.execute(plan.events)?;
         if plan.after.is_empty() {
             return Ok(());
         }
-        self.run(plan.after, false, depth + 1)
+        self.run(plan.after, false, depth + 1, &plan.after_by)
     }
 
     /// Resolves one batch at child depth `depth` without executing anything (SRS 8.1 steps
@@ -495,9 +626,6 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
         sba: bool,
         depth: usize,
     ) -> Result<Plan, BusInterrupt> {
-        if depth > MAX_CHILD_DEPTH {
-            return Err(BusError::DepthExceeded.into());
-        }
         // CR 101.3, CR 614.6, CR 614.7: an event naming, as its affected object, an `Attach`
         // host or a `BecomeCopy` copied object, an object an earlier batch of this call moved
         // is an instruction that can't be carried out: it is ignored; the rest of the batch is
@@ -532,30 +660,35 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
             BTreeMap::new()
         };
         let mut queue = Queue::default();
-        // Whether each member (same index) has been started by phase A.
-        let mut started: Vec<bool> = vec![false; members.len()];
+        // The members phase A has not started, by `schedule_key`; the first `scheduled` members
+        // have been entered.
+        let players = self.player_order();
+        let mut waiting: BTreeSet<OwnedKey> = BTreeSet::new();
+        let mut scheduled = 0;
         loop {
             // Phase A (CR 101.4, CR 616.1, SRS 8.1 step [2]): the not-started member with the
             // least `schedule_key` runs until it finishes or stops before a prevention pool (a
             // CR 704.7 group as one, at its first member); the `Instead` events it queued are
             // taken up at once as not-started members (CR 614.6), so a descendant competes by
             // the same key as soon as its parent has resolved.
-            if let Some(i) = self.next_member(&members, &started) {
+            for (i, m) in members.iter().enumerate().skip(scheduled) {
+                // A member of a CR 704.7 group other than its first is never taken on its own (it
+                // starts with the group).
+                if m.group.is_none_or(|g| g == i) {
+                    let (rank, chooser, path, index) = schedule_key(&players, m, i);
+                    waiting.insert((rank, chooser, path.to_vec(), index));
+                }
+            }
+            scheduled = members.len();
+            if let Some((_, _, _, i)) = waiting.pop_first() {
                 match members[i].group {
                     Some(g) if g == i => {
                         let group = groups.get(&i).map_or(&[][..], Vec::as_slice);
-                        for &j in group {
-                            started[j] = true;
-                        }
                         self.resolve_group(&mut members, group, &mut queue)?;
                     }
-                    _ => {
-                        started[i] = true;
-                        self.resolve(&mut members, i, &mut queue)?;
-                    }
+                    _ => self.resolve(&mut members, i, &mut queue)?,
                 }
                 self.absorb(&mut members, &mut queue)?;
-                started.resize(members.len(), false);
                 continue;
             }
             // Phases B and C (CR 615.7, CR 616.1f, CR 616.2): the lowest pool among stopped
@@ -574,7 +707,6 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
                     pool_choosers.push(m.chooser);
                 }
             }
-            let players = self.player_order();
             for chooser in pool_choosers {
                 // CR 101.4, CR 616.1: the chooser's stopped members in `schedule_key` order
                 // (lineage path), the order phase A stopped them in, so a descendant resumes at
@@ -606,12 +738,12 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
             }
             // The members taken up here are scheduled by phase A on the next round.
             self.absorb(&mut members, &mut queue)?;
-            started.resize(members.len(), false);
         }
         let events = reconcile(&members, submitted, sba, &queue.copies);
         Ok(Plan {
             events,
             after: queue.children,
+            after_by: queue.queued_by,
         })
     }
 
@@ -632,19 +764,6 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
             .any(|o| self.retired.contains(o))
     }
 
-    /// Phase A of [`Bus::resolve_batch`]: the not-started member with the least
-    /// [`Bus::schedule_key`], or `None` if every member has been started. A member of a CR 704.7
-    /// group other than its first is never taken on its own (it starts with the group).
-    fn next_member(&self, members: &[Member], started: &[bool]) -> Option<usize> {
-        let players = self.player_order();
-        members
-            .iter()
-            .enumerate()
-            .filter(|&(i, m)| !started[i] && m.group.is_none_or(|g| g == i))
-            .min_by_key(|&(i, m)| schedule_key(&players, m, i))
-            .map(|(i, _)| i)
-    }
-
     /// CR 614.6, CR 704.3: takes up the queued `Instead` events as new members of the batch,
     /// each inheriting its parent's root and submitted move, one generation deeper, its path
     /// the parent's path followed by its position in the parent's output; called
@@ -653,7 +772,7 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
     /// retired object in a required role is ignored (see [`Bus::impossible`]). The events were
     /// charged against the work budget when they were queued.
     fn absorb(&mut self, members: &mut Vec<Member>, queue: &mut Queue) -> Result<(), BusError> {
-        for (parent, position, instance) in std::mem::take(&mut queue.instead) {
+        for (parent, position, instance, by) in std::mem::take(&mut queue.instead) {
             let (root, depth, submitted_move, mut path) = {
                 let p = &members[parent];
                 (p.root, p.depth + 1, p.submitted_move, p.path.clone())
@@ -663,7 +782,7 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
             refused.retain(|_, reoffer| !*reoffer);
             path.push(position);
             if depth > MAX_CHILD_DEPTH {
-                return Err(BusError::DepthExceeded);
+                return Err(BusError::DepthExceeded { effect: Some(by) });
             }
             if self.impossible(instance.event()) {
                 continue;
@@ -971,6 +1090,7 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
         let mut found: Vec<&ReplacementEffect> = self
             .registry
             .iter()
+            .filter(|e| !self.skipped.contains(&e.id))
             .filter(|e| !member.refused.contains_key(&e.id))
             .filter(|e| e.overrides_614_5 || !member.applied.contains(e.id))
             .filter(|e| match e.shield {
@@ -1543,14 +1663,38 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
         children: bool,
     ) -> Result<(), BusError> {
         if member.repeats >= MAX_REPEATS {
-            return Err(BusError::RepeatLimit);
+            return Err(BusError::RepeatLimit {
+                effect: Some(effect.id),
+            });
         }
         member.repeats += 1;
         // CR 614.5
         member.applied.insert(effect.id);
+        let planned = self.planned_objects;
+        self.replace(member, index, effect, pool, queue, children)?;
+        if self.planned_objects > planned && self.planned_objects > MAX_CREATED_OBJECTS {
+            self.creator = Some(effect.id);
+        }
+        Ok(())
+    }
+
+    /// What [`Bus::apply`] does to the event of `member`, once the application is counted.
+    fn replace(
+        &mut self,
+        member: &mut Member,
+        index: usize,
+        effect: &ReplacementEffect,
+        pool: &mut Option<i64>,
+        queue: &mut Queue,
+        children: bool,
+    ) -> Result<(), BusError> {
         let Some(event) = member.event.as_mut() else {
             return Ok(());
         };
+        if matches!(effect.action, Action::Skip | Action::Instead(_)) {
+            let replaced = creations([&*event]);
+            self.planned_objects = self.planned_objects.saturating_sub(replaced);
+        }
         let recipient = (effect.id, affected_object(event), affected_player(event));
         match &effect.action {
             // CR 614.1c, CR 616.1c, CR 707.5: the copy is part of the entry (see `execute`).
@@ -1582,7 +1726,7 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
                 if !children {
                     return Ok(());
                 }
-                self.charge(events.len())?;
+                self.charge(effect.id, events)?;
                 // CR 614.6, CR 704.3: they join this batch (see `absorb`).
                 queue
                     .instead
@@ -1591,6 +1735,7 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
                             index,
                             position,
                             EventInstance::new(e).with_applied(member.applied.clone()),
+                            effect.id,
                         )
                     }));
             }
@@ -1626,7 +1771,8 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
                 // batch (see DECISIONS); `Uses` and `Pool` shields count their own uses.
                 if children && (effect.shield.is_some() || queue.prevented_once.insert(recipient)) {
                     // CR 615.5: the follow-up is a new event, with no applied effects.
-                    self.charge(then.len())?;
+                    self.charge(effect.id, then)?;
+                    queue.queued_by.insert(effect.id);
                     queue
                         .children
                         .extend(then.iter().cloned().map(EventInstance::new));
@@ -1659,6 +1805,17 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
             self.registry.remove(effect.id);
         }
     }
+}
+
+/// An owned [`schedule_key`].
+type OwnedKey = (usize, PlayerId, Vec<usize>, usize);
+
+/// The objects `events` would create.
+fn creations<'e>(events: impl IntoIterator<Item = &'e GameEvent>) -> usize {
+    events
+        .into_iter()
+        .filter(|e| matches!(e, GameEvent::CreateToken { .. }))
+        .count()
 }
 
 /// CR 101.4, CR 616.1, SRS 8.1 step [2]: the phase A order of member `index` (`m`) among the

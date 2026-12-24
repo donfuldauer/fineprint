@@ -4452,6 +4452,10 @@ player for a spell controlled by another player); fixing the chooser at submissi
 (rejected: the affected object's controller can change through an earlier application).
 ## #29 FP-028 — Bus limits MAX_CHILD_DEPTH and MAX_REPEATS
 
+**Amended by** "#409 — What a match does when a work limit is exceeded": the budget is
+`max(4096, 4 × submitted events)`, a batch creates at most 4096 objects, the errors name the effect,
+and a live match processes the batch again without that effect.
+
 **Decision:** `MAX_CHILD_DEPTH = 64`: the submitted batch is depth 0; an `Instead` lineage member
 is one deeper than the event it replaces, within the same batch (review round 5: the depth counts
 `Instead` lineage generations, and a lineage deeper than 64 is `BusError::DepthExceeded`, rolled
@@ -11759,6 +11763,9 @@ finding).
 
 ## Gate 06-turn F95 — Cleanup guard test
 
+**Amended by** "#409 — What a match does when a work limit is exceeded": the guard halts and
+pauses the match instead of returning `ChoiceError::Procedure`; the test asserts the pause.
+
 **Decision:** After F47 the `MAX_CLEANUP_STEPS` guard can be reached only by a live endless cycle,
 which needs one answered pass cycle per cleanup step. A `ChoiceSession` re-runs the procedure
 from its base after every answer, so driving 10 000 cleanup steps through a session is quadratic
@@ -13135,6 +13142,10 @@ otherwise valid cards); a uniform random division (needs enumerating composition
 
 ## #59 FP-057 - Zone instructions: judgement calls
 
+**Amended by** "#409 — What a match does when a work limit is exceeded": for (1), a
+DRAW count above 4096 is a typed work limit; without a possible replacement the player
+draws one more than the size of the library instead.
+
 **Decision.** (1) DRAW refuses a count above 4096 (`MAX_REPEATED_EVENTS`) with a procedure
 error instead of looping (each card is its own bus call, CR 121.6b). (2) SEARCH_LIBRARY evaluates
 a filter selector over libraries (its `zones` are replaced by `[LIBRARY]`) and keeps the cards
@@ -13825,6 +13836,10 @@ game" inside one game; carrying it across zones is the host's business.
 **Alternatives.** Refusing PERPETUAL as unsupported.
 
 ## #63 FP-061 - REPEAT_WHILE engine fault
+
+**Amended by** "#409 — What a match does when a work limit is exceeded": the message is a
+typed `ChoiceError::WorkLimit`; a live match keeps the completed iterations, reports the fault and
+goes on.
 
 **Decision.** `REPEAT_WHILE` re-evaluates its condition (controller as subject) before every
 iteration; when it still holds after the body ran `maxIter` times, the instruction fails with
@@ -17019,6 +17034,10 @@ the work of the batch executor.
 
 ## #331 FP-192 — Heartbeat observation and suspension
 
+**Amended by** "#409 — What a match does when a work limit is exceeded": the budget of
+nested instructions no longer pauses the match. The pause still holds for the heartbeat, and now for
+the cleanup guard and the state-based-action check of ending the turn or the combat phase.
+
 **Decision.** Observe the host projection at each settlement iteration. The
 choice context owns the visited window, which is rebuilt by deterministic
 re-execution after suspension. Rank live objects in zone order. Treat a pass
@@ -17903,10 +17922,12 @@ A waiting trigger already kept the body with which it triggered. That lead did n
 
 ## #394 — X that no cost announces
 
+**Amended by** "#409 — What a match does when a work limit is exceeded": items 2, 5 and 9 and Consequences (a) to (c).
+
 **Decision:** an X that no cost has and nothing defines is chosen by the controller of the spell or ability (D1, D4).
 
 1. *When (D1).* If a target, the legality of a mode or a division needs X, a cast or an activation chooses it on announcement (`CHOOSE_COSTS_AND_X` with an `x_range`), and a triggered ability as it is put on the stack. Otherwise the first instruction that needs X asks while the object resolves. There is one question per resolution, and every later use has the same value.
-2. *Range (D2).* 0 to 255 (`MAX_CHOSEN_X`), for every question. The `NUMBER` question (on resolution and for triggers) starts at the smallest legal value, which is its default, and refuses an X without a legal target, so the question stays. The announcement of a cast or an activation offers 0 and up with default 0, also if only a greater X has a legal target; an X without one is accepted and reverses the action, as #383 decided. If no X in the range has a legal target, a cast or an activation is not offered and a trigger is removed. For an UNSUPPORTED definition the greatest value offered can be lower for now (item 9).
+2. *Range (D2).* 0 to 255 (`MAX_CHOSEN_X`), for every question. The `NUMBER` question (on resolution and for triggers) starts at the smallest legal value, which is its default, and refuses an X without a legal target, so the question stays. The announcement of a cast or an activation offers 0 and up with default 0, also if only a greater X has a legal target; an X without one is accepted and reverses the action, as #383 decided. If no X in the range has a legal target, a cast or an activation is not offered and a trigger is removed.
 3. *Copies (D3).* A copy has the X that was announced. An X chosen on resolution belongs to that resolution only: it is not stored in the object, not hashed and not copied, and the controller of a copy chooses again.
 4. *No choice (D4).* X is 0, without a question, for an ability its object gained (107.3j), and wherever no spell or ability on the stack is concerned: static abilities, the intervening "if" as an ability triggers, and definitions the smoke test would refuse. If an object has an {X} in any cost to cast it (its mana cost, or an alternative or additional cost, the cost of a mode included), paid or not, no X in its text is one that 107.3f lets a player choose. This holds for the whole object:
    - An enters trigger has the X of the spell that became the permanent (107.3m), so 3 if a kicker {X} was paid with X = 3. It has 0 if the object wasn't cast or that cost wasn't paid. This covers every enters trigger of the permanent, also one about another object that enters later (inference from 107.3m and 603.6a).
@@ -17916,17 +17937,17 @@ A waiting trigger already kept the body with which it triggered. That lead did n
    - A spell keeps the X announced for a cost that is paid. If none of the costs paid has the {X}, X is 0 for its targets, its division and its effect, also if the answer to `CHOOSE_COSTS_AND_X` names an X together with a declined kicker.
 
    This reading is inference from 107.3f, 107.3i and 107.2; the CR doesn't settle it. Registration and the match use the same test of the definition (`casting_cost_has_x`). A delayed or reflexive trigger has the X of the object that creates it (107.3n). A cost paid on resolution uses the X of the resolving object. A division by zero in a live match is 0 as well.
-5. *Registration (D5).* The smoke test resolves the spell with X = 1 and, if X is undefined, again with the greatest X. Before that, a check of the definition alone covers every spell, activated and triggered ability, in every mode, whose X is chosen under 107.3f: if some X from 0 to 255 makes a `DRAW`, `REPEAT`, `CREATE_TOKEN` or `CREATE_PREDEFINED_TOKEN` count exceed its limit, the smoke test fails and the fault names the greatest such X ("with X = 255: ..."). What fails is UNSUPPORTED with a fault, or, as an override, refused. The limit is 4096, divided for `CREATE_TOKEN` by the number of counter kinds the tokens get, because one batch holds all those counters. Only counts made of literals, X and operators are judged, with the interpreter's arithmetic. Bodies of delayed and reflexive triggers count, abilities an object gains don't (X is 0 there, 107.3j). The definition is refused as a whole, and a branch that might never run counts too. An X that a cost supplies is not judged, nor is the X of a "becomes monstrous" trigger (701.37c). A format with `on_unsupported: WARN` can still let an UNSUPPORTED definition into a match, from a deck or a sandbox spawn.
+5. *Registration (D5).* The smoke test resolves the spell with X = 1 and, if X is undefined, again with the greatest X. Before that, a check of the definition alone covers every spell, activated and triggered ability, in every mode, whose X is chosen under 107.3f: if some X from 0 to 255 makes a `DRAW`, `REPEAT`, `CREATE_TOKEN` or `CREATE_PREDEFINED_TOKEN` count exceed its limit, the smoke test fails and the fault names the greatest such X ("with X = 255: ..."). What fails is UNSUPPORTED with a fault, or, as an override, refused. The limit is 4096, whatever number of counter kinds the tokens get, because the batch of those counters always fits its budget (#409). Only counts made of literals, X and operators are judged, with the interpreter's arithmetic. Bodies of delayed and reflexive triggers count, abilities an object gains don't (X is 0 there, 107.3j). The definition is refused as a whole, and a branch that might never run counts too. An X that a cost supplies is not judged, nor is the X of a "becomes monstrous" trigger (701.37c). A format with `on_unsupported: WARN` can still let an UNSUPPORTED definition into a match, from a deck or a sandbox spawn.
 6. *Question (D6).* On resolution and for triggers it is the existing `NUMBER` question with reason "CR 107.3f". No contract changes.
 7. *Old test (D7).* `req_ing_010_smoke_test_still_rejects_unsupported_x_spells` now expects cost "{1}" with "gain X life" to register. An unknown native is still refused.
 8. *Bot.* The reference bot answers a refused number question with its default, because few values can be legal.
-9. *Interim bound, removed by #409.* Until #409, a match with such a definition offers X only up to the value before the first one that exceeds a limit (255 if X = 0 already does), for the question while resolving, for triggers and for the announcement of a cast or an activation. A trigger or an offer whose targets need a greater X is removed or not made. It keeps these definitions from stalling a match and is not a rule: #409 decides that X stays 0 to 255 and that an instruction above a limit is left out whole with a public fault. The code is in `undefined_x_bound.rs`; the registration check doesn't depend on it. A supported definition always has the whole range.
+9. *Interim bound.* Removed by #409. X is 0 to 255 in every match, and an instruction above a limit is left out whole with a public fault.
 
-**Rationale:** CR 107.3f gives the choice to the controller, 601.2b-d and 603.3d fix what has to be known on announcement, 608.2d places the other choices in the resolution, 107.2 gives 0 for a number that can't be determined, and 707.10 copies only what was chosen on announcement. These points are inference, not rules text: the upper bound (107.1b only excludes negative numbers), the interim bound (item 9), the split between announcement and resolution where 107.3f allows either, 0 outside stack objects (D4), 0 for every X of an object with an unpaid or unannounced {X} in a cost to cast it (D4), and the question used for triggers.
+**Rationale:** CR 107.3f gives the choice to the controller, 601.2b-d and 603.3d fix what has to be known on announcement, 608.2d places the other choices in the resolution, 107.2 gives 0 for a number that can't be determined, and 707.10 copies only what was chosen on announcement. These points are inference, not rules text: the upper bound (107.1b only excludes negative numbers), the split between announcement and resolution where 107.3f allows either, 0 outside stack objects (D4), 0 for every X of an object with an unpaid or unannounced {X} in a cost to cast it (D4), and the question used for triggers.
 
 **Alternatives:** always asking on announcement (asks for an X that is never used, and copies would keep it); refusing such definitions (against 107.3f); X = 0 without a question (takes the choice away). A greater bound was considered, up to the 4096 announcement probes: rejected, because an instruction may cause at most 4096 events, so an effect with a small multiple of X would fail in a match, and every offer of such a spell could try thousands of values.
 
-**Consequences:** a target filter such as "power X" can't reach a permanent whose value is above 255. These cases stay open and can still stall a match. #409's decision gives them their behaviour:
+**Consequences:** a target filter such as "power X" can't reach a permanent whose value is above 255. Registration doesn't judge these cases. In a match they no longer stall: #409 leaves out what exceeds a limit (the overflow of a life total or a number of counters is still open).
 
 - (a) Counts that depend on the state of the match together with X, supported or not: X for each permanent, X plus a count, a value kept in memory and used as a count.
 - (b) An X from a cost or a binding (a casting or activation cost, a "becomes monstrous" ability), as before #394.
@@ -18203,6 +18224,48 @@ The keyword of an activation is taken from the ability itself, printed or grante
 **Rationale:** REQ-CORE-006, REQ-API-004. A second store would have to be copied in each of those places.
 
 **Alternatives:** a record beside `Knowledge` in the host state; matching ability identifiers against the printed face (misses granted abilities).
+
+## #409 — What a match does when a work limit is exceeded
+
+**Decision:** a work limit never refuses a player's answer. The unit of work that exceeds it is left out whole, a public fault is reported, and the match goes on.
+
+1. *Instruction.* A token, `DRAW` or `REPEAT` count above 4096 means that instruction does nothing. Earlier effects stay, later instructions are carried out, and "if you do" sees an action not performed. The object then finishes resolving normally. Costs stay paid. X is not asked again.
+2. *DRAW.* If the count exceeds the library and no replacement effect applies to the draws, draw library size + 1 times. The result is the same at any count.
+3. *REPEAT_WHILE* past `maxIter`: completed iterations stay and the loop ends.
+4. *Nested instruction budget* (10^6 in one resolution): the remaining instructions are not carried out and the object finishes resolving. It does not pause. *Objects created in one resolution:* at most 4096 in total. An instruction that would take the total above that is left out whole under point 1, also inside `REPEAT`; objects already created stay.
+5. *Event batches,* in or outside a resolution: the budget is `max(4096, 4 × submitted events)`, so actions on existing objects always fit. One batch creates at most 4096 objects, replacements included. If a replacement effect exceeds a bus limit (work, depth, repeats or objects), the batch is processed again without the effect that crossed it, at most once per effect.
+6. *Triggers.* If an event batch would take the waiting triggers above 4096, none of that batch's triggers is put on the stack. Earlier ones stay.
+7. *Costs.* A limit hit while casting or activating still reverses the action (CR 734.1); passing stays possible.
+8. *Report.* `EngineFaultEvent` with kind `WORK_LIMIT_EXCEEDED`, once per resolution or batch, to every player and spectator. `details` (instruction, count, limit, object, effect) reach only the trusted host.
+9. *Repeats.* Each occurrence is handled alone. A repeating position is still a mandatory loop (CR 104.4b).
+10. *Unchanged or hard.* The heartbeat `K_max` still pauses (SRS 12.1). The cleanup-step guard now does the same instead of failing (CR 514.3a), and so does the state-based-action check of "end the turn" and "end the combat phase": it shows every pass to the loop detector, so a position that repeats is a draw, and a chain that never repeats pauses after 10 000 passes. Nothing more of that process or of the resolution is carried out then. Invalid answers, replay divergence and broken invariants stay errors. At registration, a limit fault still fails the smoke test, and so it does in a scripted scenario.
+
+**Readings where the decision is silent:**
+
+- *DRAW.* Counts up to 4096 are carried out as before, so the event logs of existing replays don't change. "No replacement effect applies" means that none could apply to a draw of a player who is to draw and may draw, whatever its condition is now, because a condition such as "your library is empty" can become true on the way (CR 121.6a). If one could for any of these players, or if library size + 1 is above 4096 for one of them, the instruction does nothing for all of them. Only the draws are cut short: X and whatever else reads the count still have the number asked for.
+- *What counts as an object:* tokens, copies of spells, abilities and cards, and conjured, duplicated or drafted cards. An object that only changes zones is not new. The total is enforced for instructions; outside a resolution each batch has its own limit of 4096.
+- *Outside a resolution* a fault is reported once for each outermost instruction, emitted batch, state-based-action check or observed batch.
+- *Which effect is left out.* For work, repeats and objects it is the effect whose application crossed the limit. For depth it is the effect applied to the event that is nested too deep; for a follow-up batch, the one that queued it. If several queued it, it is the one applied most often in that bus call, and among equals the one with the lowest id. If the submitted events alone create too many objects, no effect is at fault and the instruction is left out.
+- *A left-out effect* is not applied, not consumed and stays registered. Answers given in the abandoned attempt stay given, and further questions get the next ids. The random generator never goes back; the bus doesn't use it.
+- *Trigger uses.* The abilities of a dropped batch did trigger, so uses of limited and one-shot delayed triggers stay spent. A batch that adds no trigger never faults. Triggers of steps and states have no limit; none of them stalls.
+- *When the fault is seen.* While a question of a resolution is open, the match shows the state before that resolution, so its fault is reported with the answer that completes it.
+- *Derived state.* The counts of a resolution are started afresh with it and produced again when a choice re-runs it. They are never read between two decisions, so they are neither saved nor hashed.
+- *A subgame* reports its work-limit faults too, although its other notifications are dropped when another game takes over.
+
+**Rationale:** by analogy with CR 101.3 ("Any part of an instruction that's impossible to perform is ignored."), CR 609.3 ("If an effect attempts to do something impossible, it does only as much as possible.") and CR 608.2c (instructions are followed "in the order written"). No rule covers an engine's capacity. Treating "too large" as "impossible", all numbers, and points 4 to 6 are our own choice. Point 6 departs from CR 603.3.
+
+- *Fairness.* A player who overshoots loses that instruction and has still paid. One gain remains: choosing a huge X to skip an instruction that helps an opponent. It is public and needs an instruction that scales that far.
+- *Hidden information.* Nothing already seen is undone and the random generator is never rewound, so nobody learns future cards or results.
+- *Determinism.* Only integer counts decide. Affected answers were refused before and never recorded, so existing replays and saves keep their meaning.
+
+**Consequences:** a typed error (`ChoiceError::WorkLimit`) is handled where the live host runs an instruction; component hosts still get it as an error. CR-094 records it with the new fault kind. This amends #29 (bus budget), #59 (`DRAW`), token counts, #63 (`REPEAT_WHILE`), #331 (budget pause for nested instructions), F95 (cleanup guard) and #394 (interim bound). #394 keeps X from 0 to 255; X times X tokens works up to X = 64. These cases stay as they are:
+
+- An overflow of a life total or a number of counters is still a procedure error and can stall a match. It is an open case for #412, as are definition errors that are not limits.
+- A chain of state-based actions that never repeats runs to `K_max` on the normal path. That is #422.
+- "If you do" sees that the action was not performed where the definition tests the action (`REFLEXIVE_TRIGGER.ifActionTaken`). Text of the form "You may X. If you do, Y" that is compiled to one `MAY` body tests the choice and not the events ("Bug sweep — 'You may X. If you do, Y' needs a possible X"), so Y is still carried out there.
+- `DESTROY` with thousands of creatures completes, but takes minutes (#423).
+
+**Alternatives:** undoing the whole resolution (reveals drawn cards and random results, then rewinds them); stopping at the failing instruction (lets a player dodge every later drawback); a drawn match (a losing player could force it, and a limit is not a loop); a pause for the host (also forceable, and the match can't continue by itself); a bound on X at announcement (CR 107.1c allows "any positive number or zero" for "any number", and the count can depend on later state); only raising the limits (moves the stall; time and view size grow too fast); doing the first 4096 (an arbitrary partial result); treating every procedure error this way (an invalid answer could cancel an effect).
 
 ## #426 — Inline tokens are built statically at registration
 

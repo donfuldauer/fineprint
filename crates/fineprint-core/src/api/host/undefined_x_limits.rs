@@ -75,18 +75,9 @@ pub(super) fn limited(effect: &[Instruction]) -> Vec<Limited<'_>> {
                 Instruction::CreatePredefinedToken { count, .. } => {
                     (count.as_ref()?, MAX_REPEATED_EVENTS)
                 }
-                // All the counters that the tokens get are put in one batch, an event for each
-                // token and kind, and a batch has the same limit.
-                Instruction::CreateToken {
-                    count, modifiers, ..
-                } => {
-                    let kinds = modifiers
-                        .as_ref()
-                        .and_then(|m| m.get("counters")?.as_object())
-                        .map_or(1, |kinds| kinds.len().max(1));
-                    let kinds = i64::try_from(kinds).unwrap_or(i64::MAX);
-                    (count, MAX_REPEATED_EVENTS / kinds)
-                }
+                // The batch that puts the counters of the tokens always fits its own budget,
+                // whatever the number of counter kinds.
+                Instruction::CreateToken { count, .. } => (count, MAX_REPEATED_EVENTS),
                 _ => return None,
             };
             let op = i.name();

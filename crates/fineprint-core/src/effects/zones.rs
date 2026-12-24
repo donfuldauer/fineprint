@@ -178,14 +178,19 @@ fn draw<H: EffectHost>(
 ) -> Result<(), Interrupt> {
     // CR 608.2h: the count is determined once.
     let n = value_of(host, ctx, count)?;
-    if n > MAX_REPEATED_EVENTS {
-        return Err(failure(format!(
-            "DRAW count {n} is above the limit {MAX_REPEATED_EVENTS}"
-        )));
-    }
-    let n = super::count_of(n);
     // CR 121.2c: the active player draws first, then the others in turn order.
-    for p in players_of(host, ctx, player)? {
+    let players = players_of(host, ctx, player)?;
+    let mut draws = Vec::with_capacity(players.len());
+    for p in players {
+        // Above the limit, a player who can't draw needs no number.
+        let cards = if n <= MAX_REPEATED_EVENTS || host.prohibited(&Prohibited::Draw(p)) {
+            super::count_of(n)
+        } else {
+            enough_draws(host, p, n)?
+        };
+        draws.push((p, cards));
+    }
+    for (p, n) in draws {
         // CR 101.2: "can't draw" takes precedence.
         if host.prohibited(&Prohibited::Draw(p)) {
             continue;
@@ -199,6 +204,29 @@ fn draw<H: EffectHost>(
         }
     }
     Ok(())
+}
+
+/// How many draws have the same result for `p` as `n` of them, `n` being above the limit: the
+/// whole library and one draw from the empty library (CR 121.2, CR 121.4). Only the draws are cut
+/// short; whatever reads the count still finds `n`.
+///
+/// # Errors
+/// A [`WorkLimit`](crate::choice::WorkLimit) if a replacement effect could apply to one of them, or
+/// if they are too many as well. Nothing has changed then.
+fn enough_draws<H: EffectHost>(host: &mut H, p: PlayerId, n: i64) -> Result<usize, Interrupt> {
+    let enough = host
+        .zones()
+        .contents(ZoneId::Library(p))
+        .len()
+        .saturating_add(1);
+    if enough > super::count_of(MAX_REPEATED_EVENTS) || host.draw_could_be_replaced(p) {
+        return Err(super::above_limit(
+            crate::choice::WorkLimitKind::DrawCount,
+            "DRAW",
+            n,
+        ));
+    }
+    Ok(enough)
 }
 
 /// MILL (CR 701.17a, CR 701.17b, CR 101.4, CR 608.2f): one batch moving the top

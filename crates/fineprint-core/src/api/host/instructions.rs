@@ -10,7 +10,7 @@ use crate::effects::{
 };
 use crate::interp::{self, EvalContext, InterpEnv};
 use crate::knowledge::Knowledge;
-use crate::replacement::{BusReport, process_batch};
+use crate::replacement::{BusReport, process_batch_leaving_out};
 use fineprint_base::ids::EffectId;
 use fineprint_dsl::ability::{CostAST, StepId};
 use fineprint_dsl::effect::{DurationAST, Instruction, TapAction};
@@ -192,6 +192,8 @@ pub(super) fn supported(i: &Instruction) -> bool {
     )
 }
 
+use super::work_limits::split_limit;
+
 impl World {
     pub(super) fn instruction(
         &mut self,
@@ -199,18 +201,36 @@ impl World {
         ctx: &EvalContext,
         i: &Instruction,
     ) -> Result<(), Interrupt> {
-        self.check_flow_budget(choices)?;
+        self.work_scope(|w| w.carry_out(choices, ctx, i))
+    }
+
+    /// [`World::instruction`] inside its scope. An instruction that exceeds a work limit is left
+    /// out here, where it was called, so what surrounds or follows it goes on (REQ-DSL-010).
+    fn carry_out(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        i: &Instruction,
+    ) -> Result<(), Interrupt> {
+        // Ending the turn can halt or end the game in the middle of a resolution.
+        if choices.loop_halted || self.game_over.is_some() || !self.take_step(choices, i) {
+            return Ok(());
+        }
         let mut local = ctx.clone();
         local.bindings.insert(interp::CARRYING_OUT.into(), vec![]);
         self.install_links(&mut local);
         self.determine_x(choices, &mut local, i)?;
+        let guard = self.creation_guard(i);
         let old = self.play.hooks.current.replace(local.clone());
         let installed = |w: &World| {
             let effects = w.game.effects();
             (effects.len(), effects.iter().last().map(|(id, _)| id))
         };
         let before = installed(self);
-        let result = self.dispatch(choices, &local, i);
+        let (result, limit) = split_limit(self.dispatch(choices, &local, i));
+        if let Some(limit) = limit {
+            self.leave_out(guard, limit, i.name(), local.source);
+        }
         self.play.hooks.current = old;
         // The outermost instruction writes last, with the whole unfinished state.
         if matches!(result, Err(Interrupt::Pending(_)))
@@ -983,20 +1003,8 @@ impl World {
         Ok(())
     }
 }
-impl EffectHost for World {
-    fn record_life_lost(&mut self, amount: i64) {
-        self.play.hooks.flow.life_lost = amount;
-    }
-    fn zones(&self) -> &Zones {
-        &self.zones
-    }
-    fn knowledge(&self) -> &Knowledge {
-        &self.play.knowledge
-    }
-    fn knowledge_mut(&mut self) -> &mut Knowledge {
-        &mut self.play.knowledge
-    }
-    fn emit(
+impl World {
+    fn emit_batch(
         &mut self,
         choices: &mut ChoiceContext<'_>,
         batch: EventBatch,
@@ -1029,11 +1037,32 @@ impl EffectHost for World {
             vec![]
         };
         let report = self
-            .with_context(|ctx| process_batch(ctx, &mut registry, &batch, false, choices))
+            .with_context(|ctx| {
+                process_batch_leaving_out(ctx, &mut registry, &batch, false, choices, None)
+            })
             .map_err(|e| match e {
-                BusInterrupt::Pending(r) => Interrupt::Pending(r),
-                BusInterrupt::Error(e) => failure(format!("replacement: {e}")),
+                BusInterrupt::Error(e) if e.work_limit().is_none() => {
+                    failure(format!("replacement: {e}"))
+                }
+                e => e.into(),
             })?;
+        for limit in &report.left_out {
+            self.report_limit(limit);
+        }
+        let new = report
+            .executed
+            .iter()
+            .flat_map(|b| &b.events)
+            .filter(|e| matches!(e.outcome, crate::events::Outcome::TokenCreated { .. }))
+            .count();
+        // Only an instruction can be left out; outside one the limit of the batch is enough.
+        if self.play.hooks.current.is_some()
+            && let Err(e) = self.check_objects(new)
+        {
+            *self = before;
+            return Err(e);
+        }
+        self.count_objects(new);
         self.clear_returned_leaders(choices, &report.executed)?;
         registry.command_choices.clear();
         registry.declined_returns.clear();
@@ -1131,6 +1160,34 @@ impl EffectHost for World {
         }
         self.return_exiled(choices)?;
         Ok(report)
+    }
+}
+
+impl EffectHost for World {
+    fn record_life_lost(&mut self, amount: i64) {
+        self.play.hooks.flow.life_lost = amount;
+    }
+    fn zones(&self) -> &Zones {
+        &self.zones
+    }
+    fn knowledge(&self) -> &Knowledge {
+        &self.play.knowledge
+    }
+    fn knowledge_mut(&mut self) -> &mut Knowledge {
+        &mut self.play.knowledge
+    }
+    fn emit(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        batch: EventBatch,
+    ) -> Result<BusReport, Interrupt> {
+        self.work_scope(|w| w.emit_batch(choices, batch))
+    }
+    fn reserve_objects(&self, more: usize) -> Result<(), Interrupt> {
+        self.check_objects(more)
+    }
+    fn draw_could_be_replaced(&mut self, player: PlayerId) -> bool {
+        World::draw_could_be_replaced(self, player)
     }
     fn registry_mut(&mut self) -> &mut ReplacementRegistry {
         &mut self.replacements

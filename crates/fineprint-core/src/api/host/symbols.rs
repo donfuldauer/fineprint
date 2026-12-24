@@ -434,7 +434,7 @@ impl World {
         let mut spec = self.cost_announcement(req, modes);
         // CR 107.3f, 601.2b. No cost has the X that the targets or the division need.
         if spec.x_range.is_none() && self.needs_announced_x(req, modes) {
-            spec.x_range = Some((0, self.greatest_announced_x(req, modes)));
+            spec.x_range = Some((0, super::undefined_x::MAX_CHOSEN_X));
         }
         spec
     }
