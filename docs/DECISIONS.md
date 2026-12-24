@@ -17919,14 +17919,14 @@ A waiting trigger already kept the body with which it triggered. That lead did n
 - Job `test` no longer caches `target/`, only the cargo registry and git db. Other jobs are unchanged.
 - What runs, the job names, the coverage floors and the 90-minute limit stay.
 
-**Goal:** `test (ubuntu-latest)` takes at least 40% less time than before on a comparable runner: at most about 35 minutes on a slow runner (before: up to 56, once over 60) and about 20 on a fast one (before: about 32 to 37). It was set from the local full runs below. The hosted times after the change are in a comment on #414, so that recording them does not start another full CI run.
+**Goal:** `test (ubuntu-latest)` takes at least 40% less time than before on a comparable runner: at most about 35 minutes on a slow runner (before: up to 56, once over 60) and about 20 on a fast one (before: 29 to 37). It was set from the local full runs below. The hosted times after the change are in a comment on #414, so that recording them does not start another full CI run.
 
 **Rationale:** test time is engine CPU time in an unoptimised build. Measured before the change, from hosted logs of 45 CI runs up to 2026-12-24 05:00 UTC and local runs on 4 cores:
 
 | Before | Value |
 |---|---|
-| `test (ubuntu-latest)`, 16 passing runs | about 32 to 37 min on a fast runner, up to 56 on a slow one, once over 60 |
-| Coverage step | 28 to 51 min: build 3m25s to 5m30s, test binaries (run one after another) 1377 to 2734 s |
+| `test (ubuntu-latest)`, all 33 passing runs | 29 to 56 min, by runner speed; one more was cancelled at 60 |
+| Coverage step, the latest 16 passing runs (logs read) | 28 to 51 min: build 3m25s to 5m30s, test binaries (run one after another) 1377 to 2734 s |
 | Slowest binaries, fast runner | `spec_golden_cli` 307 s, `spec_view_leak_property` 200 s, `fineprint_core` unit tests 141 s, `spec_replay_golden` 94 s |
 | Ubuntu `target/` cache | 6.0 to 6.1 GB; hit: restore 109 to 269 s, build 3m25s to 5m30s; miss: build 3m32s to 5m29s; saving on `main` 1 to 3 min more |
 | cargo-llvm-cov binary cache | also missed in 5 of 9 `target/` hits and 2 of 7 misses, costing 43 to 59 s (likely evicted by the large caches; the repository cache size cannot be read) |
@@ -17948,7 +17948,7 @@ Full suite, local, 4 cores, instrumented, opt-level 1:
 | | Line tables | No debug info |
 |---|---|---|
 | Build | 10m42s | 10m07s |
-| Test binaries | 661 s | 671 s |
+| Test binaries | 664 s | 671 s |
 | Whole step | 1339 s | 1310 s |
 | `target/` | 41 GB | 6.6 GB |
 
