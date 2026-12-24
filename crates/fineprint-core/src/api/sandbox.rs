@@ -10,6 +10,56 @@ fn rejected(error: impl fmt::Display) -> ApiError {
     ApiError::IllegalResponse(error.to_string())
 }
 
+/// Whether `r`, asked in the recorded world `w`, is the question `req` of the world `before`.
+fn same_question(
+    w: &World,
+    r: &PendingChoiceRequest,
+    before: &World,
+    req: &PendingChoiceRequest,
+) -> bool {
+    (r.chooser, r.choice_type, &r.reason.cr) == (req.chooser, req.choice_type, &req.reason.cr)
+        && fork::ordinary(w, r) == fork::ordinary(before, req)
+}
+
+/// Checks that `chunk`, the run with a new edit, comes back to the question `req` of `before`
+/// once the edits have settled and `resumed`, the answers since the last ordinary decision, are
+/// given again. Questions of the edit itself come first and get their default answers here.
+fn check_resumed(
+    chunk: &Chunk,
+    tap: &Tap,
+    resumed: &[ChoiceResponse],
+    before: &World,
+    req: &PendingChoiceRequest,
+) -> Result<(), ApiError> {
+    let changed = || rejected("edit would change the unfinished action");
+    let Some(first) = resumed.first() else {
+        // The question came before any answer of the run.
+        return Ok(());
+    };
+    let resolving = *first == ChoiceResponse::PassPriority;
+    let mut end = u64::try_from(resumed.len()).map_err(internal)?;
+    let suspended = read_tap(tap);
+    let mut probe = chunk.snapshot();
+    while let Some(id) = probe
+        .pending()
+        .map(|r| r.request_id)
+        .filter(|id| id.get() < end)
+    {
+        probe.submit_default(id).map_err(|_| changed())?;
+        end += 1;
+    }
+    let same = match probe.status() {
+        Status::Done { state, .. } => state.game_over.is_some(),
+        Status::Pending(r) => read_tap(tap).is_some_and(|w| {
+            let top = |w: &World| w.stack_entries().last().map(|e| e.id);
+            // CR 117.4, 608.1. A pass resolves what is on top of the stack now.
+            same_question(&w, r, before, req) && (!resolving || top(&w) == top(before))
+        }),
+    };
+    write_tap(tap, suspended);
+    if same { Ok(()) } else { Err(changed()) }
+}
+
 impl RulesEngine {
     pub(super) fn sandbox_command(
         &mut self,
@@ -106,18 +156,20 @@ impl Session {
             .or(self.chunk.as_ref())
             .ok_or(ApiError::NoPendingChoice)?;
         let req = current.pending().ok_or(ApiError::NoPendingChoice)?;
+        let direct = fork::boundary(&next, req)
+            || (fork::ordinary(&next, req)
+                && matches!(
+                    req.choice_type,
+                    ChoiceType::MulliganDecision | ChoiceType::PregameAction
+                ));
         let movement = matches!(request.command, SandboxCommand::MoveObject { .. });
         let mut fresh_tick = false;
         let chunk = if request.run_sba_and_triggers_after || movement {
             // Replay from a direct turn/opening boundary. A nested cast or
             // resolution supplies only its already accepted action prefix.
-            let (mut anchor, answers) = if fork::boundary(req)
-                || matches!(
-                    req.choice_type,
-                    ChoiceType::MulliganDecision | ChoiceType::PregameAction
-                ) {
+            let (mut anchor, answers) = if direct {
                 next.play.suspended = next.scheduler.is_some().then_some(req.choice_type);
-                (next, Vec::new())
+                (next.clone(), Vec::new())
             } else {
                 let (anchor, start) = fork::before_action(current)?;
                 (anchor, current.answers()[start..].to_vec())
@@ -135,15 +187,27 @@ impl Session {
                     settle: request.run_sba_and_triggers_after,
                     answers,
                 });
+            // Some answers still wait while an earlier edit asks something: then the question
+            // is that edit's, which the new one only interrupts.
+            let given = |w: &World| -> Vec<ChoiceResponse> {
+                let edits = w.play.interventions.iter().rev();
+                edits.flat_map(|i| i.answers.clone()).collect()
+            };
+            let reached = given(current.base()).len() + current.answers().len();
+            let check = !direct && u64::try_from(reached).is_ok_and(|n| req.request_id.get() == n);
+            let resumed = given(&anchor);
             let chunk =
                 ChoiceSession::start(anchor, procedure(Arc::clone(&tap))).map_err(rejected)?;
+            if check {
+                check_resumed(&chunk, &tap, &resumed, &next, req)?;
+            }
             match chunk.status() {
                 Status::Pending(r) => {
                     // A movement can interrupt another prompt of exactly
                     // the same kind. Nested prompts are distinct decisions,
                     // even if their text and chooser happen to be identical.
-                    fresh_tick = r != req || (movement && !fork::boundary(r));
                     next = read_tap(&tap).ok_or(ApiError::NoPendingChoice)?;
+                    fresh_tick = r != req || (movement && !fork::boundary(&next, r));
                     Some(chunk)
                 }
                 Status::Done { state, .. } if state.game_over.is_some() => {
@@ -158,12 +222,7 @@ impl Session {
             mode.execute(&mut next, request).map_err(rejected)?;
             next.play.resume = None;
             let answers = current.answers();
-            if fork::boundary(req)
-                || matches!(
-                    req.choice_type,
-                    ChoiceType::MulliganDecision | ChoiceType::PregameAction
-                )
-            {
+            if direct {
                 let mut base = current.base().clone();
                 let index = req.request_id.get();
                 base.play.checkpoints.insert(index, Arc::new(next.clone()));
@@ -191,7 +250,9 @@ impl Session {
                 let reached = read_tap(&tap).ok_or(ApiError::NoPendingChoice)?;
                 if reached.state_hash() != next.state_hash()
                     || !reached.remembers_like(&next)
-                    || chunk.pending().map(|r| r.choice_type) != Some(req.choice_type)
+                    || !chunk
+                        .pending()
+                        .is_some_and(|r| same_question(&reached, r, &next, req))
                 {
                     return Err(rejected("edit would change the unfinished action"));
                 }

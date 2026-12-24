@@ -221,7 +221,9 @@ impl World {
         }
         if t.bindings.get("$cascade") == Some(&EventField::Object(source)) {
             if index == 0 {
-                self.cascade(c, e.controller, source)?;
+                let result = self.cascade(c, e.controller, source);
+                self.record_unfinished(&result);
+                result?;
             }
             return Ok(true);
         }
