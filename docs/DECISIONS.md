@@ -14367,7 +14367,7 @@ asked for all four changes below (2026-12-09).
    (`work-issue` §5). Amended by "#378 — main-status verdicts and runner shortages".
 4. **Caching.** Caches are restored on every run but saved only on runs that are not pull
    requests (`actions/cache/restore` and `actions/cache/save`). `CARGO_INCREMENTAL=0` and
-   `CARGO_PROFILE_DEV_DEBUG=line-tables-only` shrink `target/` and link time.
+   `CARGO_PROFILE_DEV_DEBUG=line-tables-only` shrink `target/` and link time. Amended for job `test` by "#414 — A faster test job".
 
 **Relation to the SRS.** REQ-NFR-003 ("CI SHALL build, run the full test suite … on every
 platform") still holds: every commit on `main` is tested on all three systems. REQ-NFR-011 makes
@@ -17910,3 +17910,49 @@ A waiting trigger already kept the body with which it triggered. That lead did n
 **What depends on the value:** nothing needs to change. `scripts/pr-wait.sh ci` waits 110 minutes, which is still more than the limit, and its caller re-arms it once. `main-status` and `rerun-main.yml` react to finished jobs and runs, not to a duration.
 
 **Alternatives:** making the job faster first (it takes longer, and pull requests are blocked now; it follows as part 2 of #414); a limit for Ubuntu only (Windows is as close to it).
+
+## #414 — A faster test job
+
+**Decision:**
+- The two steps of job `test` that run the suite (coverage on Linux, `cargo test` on Windows and macOS) set `CARGO_PROFILE_DEV_OPT_LEVEL=1`. Debug assertions and overflow checks stay on. The doc-test and coverage-floor steps do not set it, because they would recompile more than they run.
+- Job `test` sets `CARGO_PROFILE_DEV_DEBUG=0` (other jobs keep line tables). Debug info was about 85 of the 115 MB of each of some 510 test binaries. Panic messages keep file and line; only backtraces lose them, and CI never enables backtraces. It is not set elsewhere because a cache saved under an existing key is not replaced, so those jobs would rebuild on every run.
+- Job `test` no longer caches `target/`, only the cargo registry and git db. Other jobs are unchanged.
+- What runs, the job names, the coverage floors and the 90-minute limit stay.
+
+**Goal:** `test (ubuntu-latest)` takes at least 40% less time than before on a comparable runner: at most about 35 minutes on a slow runner (before: up to 56, once over 60) and about 20 on a fast one (before: about 32 to 37). It was set from the local full runs below.
+
+**Rationale:** test time is engine CPU time in an unoptimised build. Measured before the change, from hosted logs of 45 CI runs up to 2026-12-24 05:00 UTC and local runs on 4 cores:
+
+| Before | Value |
+|---|---|
+| `test (ubuntu-latest)`, 16 passing runs | about 32 to 37 min on a fast runner, up to 56 on a slow one, once over 60 |
+| Coverage step | 28 to 51 min: build 3m25s to 5m30s, test binaries (run one after another) 1377 to 2734 s |
+| Slowest binaries, fast runner | `spec_golden_cli` 307 s, `spec_view_leak_property` 200 s, `fineprint_core` unit tests 141 s, `spec_replay_golden` 94 s |
+| Ubuntu `target/` cache | 6.0 to 6.1 GB; hit: restore 109 to 269 s, build 3m25s to 5m30s; miss: build 3m32s to 5m29s; saving on `main` 1 to 3 min more |
+| cargo-llvm-cov binary cache | also missed in 5 of 9 `target/` hits and 2 of 7 misses, costing 43 to 59 s (likely evicted by the large caches; the repository cache size cannot be read) |
+| Windows | hit: restore 106 to 152 s, saves about 1.5 min of build (6m48s to 10m07s, against 9m56s to 10m29s); saving 189 to 369 s |
+| macOS | restore about 40 s, no clear build gain |
+
+Local, instrumented, opt-level 0 against 1:
+
+| Test binary | Opt-level 0 | Opt-level 1 |
+|---|---|---|
+| `spec_api_shared_turns` | 84.6 s | 18.2 s |
+| `spec_replacement_etb` | 90.5 s | 28.6 s |
+| `spec_api_game` | 72.8 s | 12.9 s |
+| `spec_replay_golden` | over 100 s | 33.4 s |
+
+Full suite, local, 4 cores, instrumented, opt-level 1:
+
+| | Line tables | No debug info |
+|---|---|---|
+| Build | 10m42s | 10m07s |
+| Test binaries | 661 s | 671 s |
+| Whole step | 1339 s | 1310 s |
+| `target/` | 41 GB | 6.6 GB |
+
+Both runs: 10,568 passed, 0 failed, 1 ignored, 0 filtered, the same as the hosted run at opt-level 0 (its log shows 10,584, which includes 16 doc tests). Every crate has the same line count and percentage as in that run. Covered lines of `fineprint-core` are 366,922 and 366,925, against 366,928 of 378,517 hosted; all other crates are identical.
+
+Building without running, without debug info: 167 s at opt-level 0, 576 s at opt-level 1. Of the latter, the `fineprint-core` library takes 199 s and its unit-test binary 511 s (it builds beside the others). Opt-level 1 was measured on Linux only.
+
+**Alternatives:** optimising only the dependencies (opt-level 3, with or without `fineprint-base`: 7 to 10% gain); splitting into parallel jobs (each part repeats the build, and runners are scarce); opt-level 2 or 3 (longer build; not the chosen trade-off); optimising only the core library and not its tests (cargo has no setting for it: a package override covers the package's tests too); running test binaries at the same time (slow binaries keep only about 1.4 to 2.5 of 4 cores busy, so it could save perhaps a third of the test time, but it needs cargo-nextest or an own runner; worth doing if the job comes near its limit again).
