@@ -480,7 +480,8 @@ impl TurnBasedRegistry {
 }
 
 /// Sequencer state that lives next to the host in a `ChoiceSession`'s state (REQ-TURN-002). It
-/// is not part of the canonical game-state hash.
+/// is not part of the canonical game-state hash; the trusted match checkpoint covers the used
+/// draw-step skip while it matters.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TurnState {
     /// The heartbeat state shared by every heartbeat the sequencer runs.
@@ -511,6 +512,20 @@ impl TurnState {
     #[must_use]
     pub fn previous_active_player(&self) -> Option<PlayerId> {
         self.previous_active
+    }
+
+    /// Whether the current turn's first-turn draw-step skip (CR 103.8a) has been applied.
+    pub(crate) fn first_turn_draw_skip_used(&self) -> bool {
+        self.first_turn_draw_skip_used
+    }
+
+    /// A state in which the current turn's first-turn draw-step skip has been applied.
+    #[cfg(test)]
+    pub(crate) fn with_draw_skip_used() -> TurnState {
+        TurnState {
+            first_turn_draw_skip_used: true,
+            ..TurnState::default()
+        }
     }
 
     /// Records the active player of a turn that finished; the next turn's CR 502.2 day/night

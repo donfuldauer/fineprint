@@ -137,6 +137,11 @@ pub(crate) struct Play {
     /// CR 702.142a. The creatures declared as attackers this turn, kept only in a match with a
     /// card that asks for it.
     pub(super) attacked: BTreeSet<ObjectId>,
+    /// CR 118.9a, 702.113a. The awaken ability whose cost each spell on the stack was cast for,
+    /// kept only for a spell that has several.
+    pub(super) awaken: BTreeMap<ObjectId, String>,
+    /// The activation of a cycling ability. Never encoded or hashed.
+    pub(super) cycling: super::cycling::Cycling,
     pub(crate) rules: RuleSet,
     pub(super) costs: CostStages,
     // Zones stores card-backed spells. This list orders both spells and cardless abilities.
@@ -155,6 +160,8 @@ pub(crate) struct Play {
     /// Like `state_triggers`, it is not encoded.
     pub(super) state_keys: BTreeMap<ObjectId, String>,
     pub(super) error: Option<Interrupt>,
+    /// CR 702.55b, 702.167c. What CRAFT and HAUNT linked to cards and permanents.
+    pub(super) links: super::keyword_links::KeywordLinks,
 }
 impl Play {
     #[cfg(test)]
@@ -302,6 +309,31 @@ impl Play {
         }
         self.hooks.encode_pending(out);
         self.hooks.flow.encode_pending(out);
+        // REQ-NFR-006, CR 107.3f, 603.3d. The X chosen as a trigger was put on the stack.
+        let chosen: Vec<(ObjectId, i64)> = self
+            .stack
+            .iter()
+            .filter_map(|e| match &e.kind {
+                crate::resolve::EntryKind::Triggered(t) => {
+                    Some((e.id, super::undefined_x::nonzero_trigger_x(t)?))
+                }
+                _ => None,
+            })
+            .collect();
+        if !chosen.is_empty() {
+            out.extend_from_slice(b"trigger-x");
+            (chosen.len() as u64).encode_canonical(out);
+            for (entry, x) in chosen {
+                entry.encode_canonical(out);
+                x.encode_canonical(out);
+            }
+        }
+        // CR-096.
+        if !self.awaken.is_empty() {
+            out.extend_from_slice(b"awaken-chosen");
+            self.awaken.encode_canonical(out);
+        }
+        self.links.encode(out);
     }
 }
 
@@ -553,15 +585,22 @@ impl World {
     pub(super) fn equips_luminary(&self, id: ObjectId, name: &str) -> bool {
         self.marked_abilities(id, None)
             .iter()
-            .any(|(a, luminary)| *luminary && a.base.ability_id == name)
+            .any(|(a, mark)| mark.luminary && a.base.ability_id == name)
     }
 
-    /// [`World::activated_abilities`], each with whether it is an "equip luminary" ability.
+    /// Whether the activated ability offered as `name`, printed or granted, is that of `keyword`.
+    pub(super) fn is_keyword_activation(&self, id: ObjectId, name: &str, keyword: &str) -> bool {
+        self.marked_abilities(id, None)
+            .iter()
+            .any(|(a, mark)| mark.keyword == Some(keyword) && a.base.ability_id == name)
+    }
+
+    /// [`World::activated_abilities`], each with what its keyword says about it.
     fn marked_abilities(
         &self,
         id: ObjectId,
         live: Option<&crate::layers::Evaluated>,
-    ) -> Vec<(ActivatedAbilityAST, bool)> {
+    ) -> Vec<(ActivatedAbilityAST, activated_keywords::Mark)> {
         let Some(abilities) = self.modified_abilities(id, live) else {
             return self
                 .active_faces(id)
@@ -938,6 +977,7 @@ impl World {
                     // CR 113.7a, 602.2a. The ability no longer depends on its source.
                     let previous = self.play.activating.take();
                     self.play.activating = self.activation_with_key(*object, ability_id);
+                    let cycling = self.begin_cycling(*object, ability_id);
                     // CR 608.2h. The cost can remove what the source is attached to.
                     let host = crate::interp::InterpEnv::attached_to(self, *object);
                     let outcome = casting::activate(self, choices, &req);
@@ -956,6 +996,7 @@ impl World {
                         other => return Err(failure(format!("activation: {other:?}"))),
                     }
                     self.play.activating = previous;
+                    self.play.cycling = cycling;
                 }
             }
             ChoiceResponse::SpecialAction { kind, object } => {
@@ -1329,6 +1370,7 @@ impl World {
             self.play.reversed = true;
             return Ok(());
         }
+        txn.state_mut().note_awaken(req, stack_object, &proposal);
         // CR 702.48a, 608.2g. Require offering only if it supplied timing.
         if !during_resolution
             && let CastKind::Spell {
