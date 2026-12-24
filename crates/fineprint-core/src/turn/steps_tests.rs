@@ -1368,12 +1368,24 @@ fn req_turn_002_req_turn_003_first_turn_skip_covers_the_first_draw_step_only() {
             cleanup_steps: 0
         }
     );
+    // REQ-NFR-006. The match checkpoint reads the used skip.
+    assert!(w.ts.first_turn_draw_skip_used());
     // Only the second segment left calls: exactly one draw step's worth.
     assert_eq!(w.host.log, plain_step(Step::Draw, &[Ev::Draw(a)]));
     assert_eq!(d.asked.len(), 2);
     assert_eq!(d.asked[0].chooser, a);
     // The query is pure: it still says the turn's normal draw step is skipped.
     assert!(first_turn_draw_skipped(&w.host, a));
+}
+
+#[test]
+fn req_nfr_006_a_recorded_turn_clears_the_used_draw_skip() {
+    // REQ-NFR-006, CR 103.8a.
+    let mut state = TurnState::with_draw_skip_used();
+    assert!(state.first_turn_draw_skip_used());
+    state.record_turn_taken(PlayerId::new(1));
+    assert!(!state.first_turn_draw_skip_used());
+    assert!(!TurnState::new().first_turn_draw_skip_used());
 }
 
 #[test]

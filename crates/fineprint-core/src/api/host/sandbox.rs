@@ -16,7 +16,7 @@ fn reject(message: impl std::fmt::Debug) -> SandboxError {
 impl World {
     /// Whether two suspended worlds remember the same choices, links and last known
     /// information (CR 607.2, 608.2h), including those of an unfinished resolution.
-    /// `state_hash` covers none of it.
+    /// Of these, `state_hash` covers only the names of links.
     pub(in crate::api) fn remembers_like(&self, other: &World) -> bool {
         let unfinished = |w: &World| {
             let cell = w.play.unfinished.as_ref()?;
