@@ -1223,7 +1223,8 @@ pub(crate) fn optional_payment<S: PayState>(
     let ManaPart::Payable(mana) = cost.mana() else {
         return Ok(false);
     };
-    let purpose = SpendPurpose::new(["ability"]);
+    // CR 106.6. The same purpose decides what every part of the cost can be paid with.
+    let purpose = state.purpose(p, source);
     let mut selected = vec![];
     for round in 1..=MAX_WINDOW_REQUESTS {
         let auto = mana_is_payable(state, p, source, mana, cost.other(), &purpose);

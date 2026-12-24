@@ -192,6 +192,16 @@ impl Script {
     }
 }
 
+/// What an announcement leaves to choose from.
+pub(super) enum Announce {
+    /// The host cannot run this spell or ability.
+    Unsupported,
+    /// A required target slot, or too many of the modes, have too few legal targets.
+    NoTargets,
+    /// The modes that can be chosen (CR 700.2a), if there are any.
+    Legal(Vec<u32>),
+}
+
 impl World {
     fn request_face(&self, req: &CastRequest) -> Option<&CardFaceDSL> {
         match &req.kind {
@@ -372,33 +382,147 @@ impl World {
         }
         out
     }
-    pub(super) fn can_announce(&self, req: &CastRequest) -> bool {
+    /// The value of X mode `mode` sees, or the script outside its modes: `x`, if a cost announces
+    /// one then (CR 107.3a).
+    pub(super) fn announced_x(
+        &self,
+        req: &CastRequest,
+        modes: &[u32],
+        x: Option<u64>,
+    ) -> Option<u64> {
+        x.filter(|_| self.announced_spec(req, modes).x_range.is_some())
+    }
+
+    /// CR 601.2c, 700.2a. What announcing `x` leaves to choose from.
+    pub(super) fn announce_at(&self, req: &CastRequest, x: Option<u64>) -> Announce {
         let script = self.script(req);
         if matches!(&req.kind,CastKind::Spell{cast_mode,..} if cast_mode=="MUTATE")
             && script.slots.len() != 1
+            || !script.supported()
         {
-            return false;
+            return Announce::Unsupported;
         }
         // CR 702.96c replaces target with each, including when the set is empty.
         if matches!(&req.kind, CastKind::Spell { cast_mode, .. } if cast_mode == "OVERLOAD") {
-            return script.supported();
+            return Announce::Legal(self.all_modes(req));
         }
-        let ctx = context(req.caster, req.object);
+        let mut ctx = context(req.caster, req.object);
         let spell = matches!(req.kind, CastKind::Spell { .. });
-        let fill = |slot: &TargetSlotAST, effect: &[Instruction]| {
-            slot.min as usize <= self.script_candidates(&ctx, slot, effect, spell).len()
+        let fill = |ctx: &EvalContext, slot: &TargetSlotAST, effect: &[Instruction]| {
+            slot.min as usize <= self.script_candidates(ctx, slot, effect, spell).len()
         };
-        script.supported()
-            && script.slots.iter().all(|s| fill(s, &script.effect))
-            && script.modes.is_none_or(|set| {
-                set.modes
-                    .iter()
-                    .filter(|m| m.targets.iter().flatten().all(|s| fill(s, &m.effect)))
-                    .count()
-                    >= set.min as usize
+        ctx.x = x.and_then(|x| i64::try_from(x).ok());
+        if !script.slots.iter().all(|s| fill(&ctx, s, &script.effect)) {
+            return Announce::NoTargets;
+        }
+        let Some(set) = script.modes else {
+            return Announce::Legal(vec![]);
+        };
+        let legal: Vec<_> = (0u32..)
+            .zip(&set.modes)
+            .filter(|(i, m)| {
+                let mut ctx = ctx.clone();
+                ctx.x = self
+                    .announced_x(req, &[*i], x)
+                    .and_then(|x| i64::try_from(x).ok());
+                m.targets.iter().flatten().all(|s| fill(&ctx, s, &m.effect))
             })
+            .map(|(i, _)| i)
+            .collect();
+        if legal.len() < set.min as usize {
+            return Announce::NoTargets;
+        }
+        Announce::Legal(legal)
     }
+
+    fn all_modes(&self, req: &CastRequest) -> Vec<u32> {
+        let modes = self.script(req).modes.map_or(0, |set| set.modes.len());
+        (0u32..).take(modes).collect()
+    }
+
+    /// CR 601.2b, 601.2c, 107.3a. Whether some X that `req` can announce lets `legal` succeed
+    /// and `pay`, given that X and the modes that are legal then (any at first). A range of more than
+    /// [`PROBE_BUDGET`] values is not searched (CR-014): the announcement then decides.
+    fn offered(
+        &self,
+        req: &CastRequest,
+        pay: impl Fn(u64, Option<&[u32]>) -> bool,
+        legal: impl Fn(Option<u64>) -> Announce,
+    ) -> bool {
+        match legal(None) {
+            Announce::Unsupported => return false,
+            // The targets do not depend on X, and no X costs less than the smallest.
+            Announce::Legal(_) => return pay(0, None),
+            Announce::NoTargets => {}
+        }
+        let Some((lo, hi)) = self.announced_spec(req, &self.all_modes(req)).x_range else {
+            return false;
+        };
+        if hi.saturating_sub(lo) >= PROBE_BUDGET as u64 {
+            return pay(lo, None);
+        }
+        let mut checked = false;
+        for x in lo..=hi {
+            let Announce::Legal(modes) = legal(Some(x)) else {
+                continue;
+            };
+            if pay(x, Some(&modes)) {
+                return true;
+            }
+            if !checked && !pay(lo, None) {
+                return false;
+            }
+            checked = true;
+        }
+        false
+    }
+
+    #[cfg(test)]
+    pub(super) fn can_announce(&self, req: &CastRequest) -> bool {
+        self.offered(req, |_, _| true, |x| self.announce_at(req, x))
+    }
+
+    /// CR 601.3, 601.2b. Whether the spell `req` casts, with this face, has an announcement that
+    /// is legal and payable.
+    pub(super) fn castable(&self, req: &CastRequest, f: &CardFaceDSL) -> bool {
+        self.spell_offered(req, f, true)
+    }
+
+    /// As [`World::spell_supported`], for a cast without paying the mana cost (CR 107.3b).
+    pub(super) fn free_spell_supported(
+        &self,
+        p: PlayerId,
+        object: ObjectId,
+        f: &CardFaceDSL,
+    ) -> bool {
+        let mut req = self.face_request(p, object, f);
+        if let CastKind::Spell { cast_mode, .. } = &mut req.kind {
+            *cast_mode = "CASCADE".into();
+        }
+        self.spell_offered(&req, f, false)
+    }
+
     pub(super) fn spell_supported(&self, p: PlayerId, object: ObjectId, f: &CardFaceDSL) -> bool {
+        self.spell_offered(&self.face_request(p, object, f), f, false)
+    }
+
+    fn spell_offered(&self, req: &CastRequest, f: &CardFaceDSL, pay: bool) -> bool {
+        // These modes change what the spell says; the others only what it costs.
+        let own = matches!(&req.kind, CastKind::Spell { cast_mode, .. } if matches!(
+            cast_mode.as_str(),
+            "OVERLOAD" | "BESTOW" | "MUTATE" | "MORPH" | "DISGUISE" | "AWAKEN"
+        ));
+        let payable = |x: u64, modes: Option<&[u32]>| !pay || self.affordable_with(req, x, modes);
+        if own {
+            return self.offered(req, payable, |x| self.announce_at(req, x));
+        }
+        self.offered(req, payable, |x| {
+            self.spell_announce_at(req.caster, req.object, f, x)
+        })
+    }
+
+    /// The ordinary cast of this face of `object`.
+    fn face_request(&self, p: PlayerId, object: ObjectId, f: &CardFaceDSL) -> CastRequest {
         let face_index = u32::from(matches!(
             f.face_kind,
             fineprint_dsl::card::FaceKind::Back
@@ -415,57 +539,77 @@ impl World {
         } else {
             "NORMAL"
         };
-        if f.subtypes.iter().any(|s| s == "Aura") {
-            // Aura entry is performed by the permanent resolver. Accept only
-            // an unambiguous attachment of the source to one required target.
-            let script = self.script(&CastRequest {
-                caster: p,
-                object,
-                kind: CastKind::Spell {
-                    face_index,
-                    cast_mode: cast_mode.into(),
-                },
-            });
-            let [slot] = script.slots.as_slice() else {
-                return false;
-            };
-            let attachment = match script.effect.as_slice() {
-                [] => true,
-                [
-                    Instruction::Attach {
-                        objects: ObjectSelectorAST::Ref(ReferenceAST::SelfRef),
-                        to: ObjectSelectorAST::Ref(ReferenceAST::Target { slot: index }),
-                    },
-                ] => *index == slot.slot,
-                _ => false,
-            };
-            return has_type(f, "Enchantment")
-                && !has_type(f, "Creature")
-                && attachment
-                && Self::enchant_slots(f).is_some()
-                && slot.min == 1
-                && slot.max == 1
-                && script.modes.is_none()
-                && !self.spell_candidates(&context(p, object), slot).is_empty();
-        }
-        self.can_announce(&CastRequest {
+        CastRequest {
             caster: p,
             object,
             kind: CastKind::Spell {
                 face_index,
                 cast_mode: cast_mode.into(),
             },
-        })
-    }
-    pub(super) fn ability_supported(&self, req: &CastRequest, a: &ActivatedAbilityAST) -> bool {
-        if !self.can_announce(req) {
-            return false;
         }
+    }
+
+    /// As [`World::announce_at`], for an ordinary cast of this face of `object`.
+    pub(super) fn spell_announce_at(
+        &self,
+        p: PlayerId,
+        object: ObjectId,
+        f: &CardFaceDSL,
+        x: Option<u64>,
+    ) -> Announce {
+        let req = self.face_request(p, object, f);
+        if !f.subtypes.iter().any(|s| s == "Aura") {
+            return self.announce_at(&req, x);
+        }
+        // Aura entry is performed by the permanent resolver. Accept only
+        // an unambiguous attachment of the source to one required target.
+        let script = self.script(&req);
+        let [slot] = script.slots.as_slice() else {
+            return Announce::Unsupported;
+        };
+        let attachment = match script.effect.as_slice() {
+            [] => true,
+            [
+                Instruction::Attach {
+                    objects: ObjectSelectorAST::Ref(ReferenceAST::SelfRef),
+                    to: ObjectSelectorAST::Ref(ReferenceAST::Target { slot: index }),
+                },
+            ] => *index == slot.slot,
+            _ => false,
+        };
+        if !has_type(f, "Enchantment")
+            || has_type(f, "Creature")
+            || !attachment
+            || Self::enchant_slots(f).is_none()
+            || slot.min != 1
+            || slot.max != 1
+            || script.modes.is_some()
+        {
+            return Announce::Unsupported;
+        }
+        let mut ctx = context(p, object);
+        ctx.x = x.and_then(|x| i64::try_from(x).ok());
+        if self.spell_candidates(&ctx, slot).is_empty() {
+            return Announce::NoTargets;
+        }
+        Announce::Legal(vec![])
+    }
+    /// CR 602.2b. Whether the activation `req` of `a` has an announcement that is legal and
+    /// payable.
+    pub(super) fn activatable(&self, req: &CastRequest, a: &ActivatedAbilityAST) -> bool {
+        self.offered(
+            req,
+            |x, modes| self.activation_items(req, a) && self.affordable_with(req, x, modes),
+            |x| self.announce_at(req, x),
+        )
+    }
+    /// Whether each item of the cost of `a` can be paid by itself.
+    fn activation_items(&self, req: &CastRequest, a: &ActivatedAbilityAST) -> bool {
         let mut scratch = self.clone();
         scratch.play.source_symbol = self.source_symbol(req);
         a.cost.iter().all(|c| {
             // Mana costs, waterbend included, wait for the mana abilities (CR 601.2g):
-            // `affordable` checks them.
+            // `affordable_with` checks them.
             matches!(c, fineprint_dsl::ability::CostAST::PayMana { .. })
                 || super::symbols::has_waterbend(std::slice::from_ref(c))
                 || scratch.preview_activation_cost(req, c)
@@ -691,10 +835,11 @@ impl World {
             }
         };
         self.activation_payment(req, id)?;
-        // CR 702.6e: the as-though exception is scoped to this equip activation.
-        if let CastKind::Ability{ability_id}=&req.kind && self.face(source).is_some_and(|f|f.abilities.iter().any(|a|matches!(a,
-            AbilityAST::Keyword(k) if k.keyword=="EQUIP" && ability_id==&format!("{}.k0",k.base.ability_id)
-            && k.params.as_ref().and_then(|p|p.get("luminary")).and_then(serde_json::Value::as_bool)==Some(true)))){
+        // CR 702.6e, 602.2a. The as-though exception belongs to the equip ability that is
+        // activated, printed or granted, and stays with it on the stack.
+        if let CastKind::Ability { ability_id } = &req.kind
+            && self.equips_luminary(source, ability_id)
+        {
             self.play.equip_luminaries.insert(id);
         }
         self.play
@@ -1197,6 +1342,15 @@ impl ResolveState for World {
     ) -> Result<(), Interrupt> {
         if choices.resolution_ended() {
             return Ok(());
+        }
+        // An earlier instruction can have changed the top card a player may look at.
+        if self
+            .zones
+            .players()
+            .into_iter()
+            .any(|p| Self::looks_at_library_top(&self.play.rules, p))
+        {
+            self.refresh_rules()?;
         }
         if self.resolve_contributors(e, choices)?
             || self.resolve_ninjutsu(choices, e)?

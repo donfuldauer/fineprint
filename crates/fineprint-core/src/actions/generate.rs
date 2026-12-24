@@ -231,6 +231,17 @@ fn zone_matches(entry: &RuleEntry, zone: Zone) -> bool {
     }
 }
 
+/// Whether a permission to cast or play reaches a card in `zone`: into a library only if its
+/// `"zone"` filter names that zone (CR 401.2).
+pub(crate) fn reaches(entry: &RuleEntry, zone: Zone) -> bool {
+    zone != Zone::Library || names_library(entry)
+}
+
+/// Whether the entry's `"zone"` filter names the library.
+pub(crate) fn names_library(entry: &RuleEntry) -> bool {
+    entry.modification.params.contains_key(PARAM_ZONE) && zone_matches(entry, Zone::Library)
+}
+
 /// Whether the entry's optional `"object"` filter admits `object` (R12: any malformed value
 /// admits nothing).
 fn object_matches(entry: &RuleEntry, object: ObjectId) -> bool {
@@ -325,8 +336,10 @@ fn check_land(ctx: &Ctx<'_>, played: i64, c: &LandCandidate) -> Legality {
         c.zone,
         c.object,
         |e| {
-            ctx.host
-                .permission_covers(e, ctx.player, c.object, c.face_index, None)
+            reaches(e, c.zone)
+                && ctx
+                    .host
+                    .permission_covers(e, ctx.player, c.object, c.face_index, None)
         },
     ) {
         basis.push(Allowance::Effect { id });
@@ -502,7 +515,7 @@ fn check_cast(ctx: &Ctx<'_>, c: &CastCandidate) -> Legality {
         ctx.host
             .permission_covers(e, ctx.player, c.object, c.face_index, mode)
     };
-    let permission = |kind| {
+    let permission = |kind, any_zone: bool| {
         scoped_permission(
             ctx.rules,
             ctx.player,
@@ -510,7 +523,7 @@ fn check_cast(ctx: &Ctx<'_>, c: &CastCandidate) -> Legality {
             ACTION_CAST,
             c.zone,
             c.object,
-            covers,
+            |e| (any_zone || reaches(e, c.zone)) && covers(e),
         )
     };
     // CR 305.9: an object that is a land can be played only as a land, never cast.
@@ -526,7 +539,7 @@ fn check_cast(ctx: &Ctx<'_>, c: &CastCandidate) -> Legality {
     }
     // CR 601.3: a rule or effect must allow casting it from its zone (by default the hand).
     if c.zone != Zone::Hand {
-        if let Some(id) = permission(RuleKind::CastPermission) {
+        if let Some(id) = permission(RuleKind::CastPermission, false) {
             basis.push(Allowance::Effect { id });
         } else if let Some(label) = &c.own_permission {
             basis.push(Allowance::Own {
@@ -541,7 +554,7 @@ fn check_cast(ctx: &Ctx<'_>, c: &CastCandidate) -> Legality {
         // their turn with an empty stack.
         basis.push(Allowance::Rule { cr: "CR 117.1a" });
     } else if c.cast_mode != "PLOT"
-        && let Some(id) = permission(RuleKind::TimingPermission)
+        && let Some(id) = permission(RuleKind::TimingPermission, true)
     {
         // CR 702.170d. The free plotted cast itself requires main phase and an empty stack.
         // CR 601.3b-d: an effect lets it be cast as though it had flash.

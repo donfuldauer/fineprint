@@ -17679,6 +17679,70 @@ lose platform verification. Only waiting: rejected. An automatic re-run from ins
 rejected, it cannot re-run a run that is still in progress; the separate workflow (item 4) is used
 instead.
 
+## #383 — casting and targeting leads
+
+**Decision.**
+
+1. **Targets that depend on X.** A spell or ability is offered if some X in its announced range
+   gives every required target slot enough candidates, together with one legal choice of modes, and
+   its cost is payable with that X. X is probed upward within the existing announcement budget
+   (4096). Over the budget it is offered if its cost is payable at the lowest X. An announced X
+   without a legal target reverses the action. Without a range nothing changes. A spell cast
+   without its mana cost, under the conditions of CR 107.3b, has only X = 0. Targets are rechecked
+   on resolution with the announced X. The smoke test tries X = 1 and then X = 0, and uses the same
+   X for candidates, proposal and resolution; it moves on to 0 only when no legal announcement can
+   be prepared, never because the resolution failed.
+2. **Permission to use the library.** `CAST_PERMISSION` and `PLAY_PERMISSION` reach into a library
+   only when their `zone` names it, and then only the top card of the player's own library. Timing
+   is the usual one: flash, from the card or an effect, and the ordinary land-play limits apply.
+   The filter is judged against the characteristics of the spell as it would be cast. The mana cost
+   or any alternative cost not bound to another zone may be paid. While the permission applies, its
+   holder and nobody else sees the top card. That is recorded as knowledge just before priority and
+   between the instructions of a resolution, so a new top card is neither seen nor offered until
+   the cast, activation or land play is finished. A card seen this way stays known while it stays
+   in place. For a reversed cast the card is set aside, outside every zone, while the mana
+   abilities that are not reversed run again (it was on the stack at that time), and then returns
+   on top as the same object.
+3. **Warped card in exile.** Its normal mana cost and every alternative cost not bound to a zone
+   are offered; warp is not. Plotted, foretold and similar cards are unchanged.
+4. **Smoke-test targets.** `HAS_CARD_TYPE` Creature means the same as `IS_CREATURE`, also inside
+   `AND`, for permanents and on the stack. Other permanent types get a matching helper. One helper
+   has all the types that the slots need, and is controlled or owned by the caster if a selector
+   requires that. `Plan::target_seats` gives its owner and controller to the smoke test and to the
+   generated scenario alike. For an instant or sorcery the opponent owns it unless the caster must,
+   so its fate does not touch the caster's graveyard; if the caster owns it, the scenario checks
+   the spell's way to the graveyard by its events, not by the contents of the graveyard.
+   Unsupported selectors are still rejected.
+5. **Equip luminary.** The exception is read from the ability that is activated, printed or
+   granted, by the id it is offered under, and is fixed on activation. A printed ability that the
+   permanent has lost gives nothing. The exception covers the target and the attaching only.
+6. **Payments during a resolution.** Every part of such a payment (mana, waterbend, preview and
+   automatic payment) has the one purpose tag `other`. Mana that can be spent only on spells or
+   only on abilities pays no part of it. Tapping artifacts and creatures for the generic part of a
+   waterbend cost still works. The cost of a mana ability activated meanwhile keeps the purpose
+   `ability`. Paying a waterbend cost waterbends; this is noted where a cost item is paid, so it
+   also holds for the waterbend costs of spells and activated abilities.
+
+This supersedes the two purpose tags that optional payments used (`ability` for the mana part, the
+one of the source for the waterbend part), and extends "Bug sweep — activated abilities come from
+the evaluated permanent" to the equip exception.
+
+**Rationale.** (1) CR 601.2b, 107.3b. (2) CR 401.2, 601.3, 601.3e, 118.9. No rule gives a look with
+such a permission: the look is a decision of this project, and CR 401.5, which is about effects that
+reveal or show the top card, is applied by analogy. Storing the look as knowledge keeps offers,
+views and forks consistent and leaves the state hash alone where no such permission exists.
+(3) CR 702.185a, 118.9. (5) CR 702.6d, 702.6e, 113.2c, 602.2a; CR 704.5n applies afterwards.
+(6) CR 118.12, 118.12a, 106.6, 701.67a, 701.67c. That the purpose is neither casting nor activating
+follows from these rules but is not stated by one. `other` is the tag that existing mana
+restrictions already use for such spending.
+
+**Alternatives.** Offering every action that has an X range (offers actions that can only be
+reversed); refusing over the budget (hides legal actions). Deriving the look in the view (offers and
+forks would need the same rule again); reaching the library through permissions without a zone
+(changes existing definitions). Recognizing the exception by the shape of the target selector (also
+matches abilities that are not equip abilities). A new purpose parameter on the payment seam (every
+host changes for one caller).
+
 ## #379 — Late card definitions in the session save
 
 **Decision.** This amends "#79 FP-077 — Session envelope format".

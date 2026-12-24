@@ -5,6 +5,7 @@
 //! Generated smoke scenarios are reproducible checks of an individual definition.
 //! They are never behavioral evidence. Ruling candidates stay in the caller's data.
 use crate::import::normalize::Ruling;
+use fineprint_base::ids::PlayerId;
 use fineprint_core::{
     format::RULES_BASELINE,
     scenario::{StateHost, parse_scenario, run_scenario},
@@ -59,6 +60,11 @@ fn draft_dependencies(definition: &CardDefinitionDSL) -> Result<BTreeSet<String>
     Ok(dependencies)
 }
 
+/// The scenario id of a player.
+fn seat(player: PlayerId) -> String {
+    format!("p{}", player.get())
+}
+
 // A draft must see the same sealed spellbook entries when its exported
 // scenario is loaded in a fresh host. Include them as real library cards.
 fn generate(
@@ -84,14 +90,18 @@ fn generate(
     }
     let mut battlefield = vec![];
     let mut result = vec!["subject"];
+    let (owner, controller) = plan.target_seats();
+    // The caster's own helper can end up in the graveyard with the subject. The events then show
+    // where the subject goes.
+    let shares_graveyard = plan.target.is_some()
+        && plan.destination == ZoneKind::Graveyard
+        && owner == PlayerId::new(1);
     if let Some(aux) = plan.target {
-        // Keep the subject's graveyard independent of the fate of its target.
-        let owner = if plan.destination == ZoneKind::Graveyard {
-            "p2"
-        } else {
-            "p1"
-        };
-        battlefield.push(json!({"id":"target","card":aux.card_def_id,"owner":owner}));
+        let mut helper = json!({"id":"target","card":aux.card_def_id,"owner":seat(owner)});
+        if controller != owner {
+            helper["controller"] = json!(seat(controller));
+        }
+        battlefield.push(helper);
         hashes.insert(aux.card_def_id, aux.definition_hash);
         if plan.destination == ZoneKind::Battlefield {
             result.push("target");
@@ -169,6 +179,12 @@ fn generate(
         } else {
             doc["battlefield"] = json!([{"id":"subject","card":id,"owner":"p1"}]);
         }
+    }
+    if shares_graveyard {
+        doc["assertions"]
+            .as_array_mut()
+            .ok_or("missing assertions")?
+            .remove(0);
     }
     let bytes = to_canonical_vec(&doc).map_err(|e| e.to_string())?;
     parse_scenario(&bytes).map_err(|e| e.to_string())?;

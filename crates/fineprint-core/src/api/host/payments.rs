@@ -670,24 +670,35 @@ impl World {
             })
             .collect()
     }
-    /// Preview the same adjusted cost used at payment. In particular, a second
-    /// mana cost cannot reuse the first payment's mana, and reductions apply
-    /// before deciding whether a spell should appear in the priority menu.
+    #[cfg(test)]
     pub(super) fn affordable(&self, req: &CastRequest) -> bool {
+        self.affordable_with(req, 0, None)
+    }
+    /// Preview the same adjusted cost used at payment, with this X and only these modes, or any.
+    /// In particular, a second mana cost cannot reuse the first payment's mana, and reductions
+    /// apply before deciding whether a spell should appear in the priority menu.
+    pub(super) fn affordable_with(&self, req: &CastRequest, x: u64, only: Option<&[u32]>) -> bool {
         let spec = self.keyword_cost_spec(req);
         let stages = self.spell_stages(req, req.object);
         let mut proposal = Proposal::default();
-        proposal.costs.x = Some(0);
+        proposal.costs.x = Some(x);
         let modes = self.mode_spec(req);
         let min = modes.as_ref().map_or(0, |set| set.min as usize);
-        let n = modes.as_ref().map_or(0, |set| set.labels.len());
+        let all: Vec<u32> = match only {
+            Some(only) => only.to_vec(),
+            None => (0u32..)
+                .take(modes.as_ref().map_or(0, |set| set.labels.len()))
+                .collect(),
+        };
+        let n = all.len();
         if min > n {
             return false;
         }
-        proposal.modes = (0..min as u32).collect();
+        let mut picks: Vec<usize> = (0..min).collect();
         // A mode carrying a cost cannot be represented by an empty selection.
         // Probe each minimum-sized subset, bounded as in the announcement solver.
         for _ in 0..4096 {
+            proposal.modes = picks.iter().map(|&i| all[i]).collect();
             for i in 0..spec.alternative_costs.len().max(1) {
                 proposal.costs.alternative =
                     (!spec.alternative_costs.is_empty()).then_some(i as u32);
@@ -702,15 +713,12 @@ impl World {
                     }
                 }
             }
-            let Some(i) = (0..min)
-                .rev()
-                .find(|&i| proposal.modes[i] < (n - min + i) as u32)
-            else {
+            let Some(i) = (0..min).rev().find(|&i| picks[i] < n - min + i) else {
                 break;
             };
-            proposal.modes[i] += 1;
+            picks[i] += 1;
             for j in i + 1..min {
-                proposal.modes[j] = proposal.modes[j - 1] + 1;
+                picks[j] = picks[j - 1] + 1;
             }
         }
         false
@@ -1797,6 +1805,10 @@ impl PayState for World {
         }
     }
     fn purpose(&self, _: PlayerId, id: ObjectId) -> SpendPurpose {
+        // CR 106.6, 118.12. What is paid during a resolution neither casts nor activates.
+        if self.play.paying_on_resolution {
+            return SpendPurpose::new(["other"]);
+        }
         // CR 106.6, 602.2b. The source of the ability being activated stands for that ability
         // in every zone.
         if self
@@ -2084,6 +2096,11 @@ impl World {
         {
             self.play.source_symbol = None;
         }
+        // CR 701.67c. Paying a waterbend cost waterbends, however it is paid.
+        if matches!(item, CostAST::Waterbend { .. }) {
+            use crate::effects::{KeywordAction, StateHost};
+            self.note_keyword_action(KeywordAction::Waterbended { player: p })?;
+        }
         Ok(Ok(done))
     }
     fn spell_purpose(face: Option<&CardFaceDSL>, face_down: bool) -> SpendPurpose {
@@ -2203,6 +2220,8 @@ impl World {
         let paying = std::mem::replace(&mut self.play.source_symbol, own_symbol(id, &costs));
         let activating = self.activation_with_key(id, name);
         let activating = std::mem::replace(&mut self.play.activating, activating);
+        // CR 118.12. The mana ability's own cost is not the payment it is activated for.
+        let on_resolution = std::mem::replace(&mut self.play.paying_on_resolution, false);
         for item in &costs {
             if let Err(error) = self.pay_cost_item_with_choices(ctx, p, id, item)? {
                 return Ok(Err(error));
@@ -2271,6 +2290,7 @@ impl World {
         }
         self.mark_used(id, name);
         self.play.activating = activating;
+        self.play.paying_on_resolution = on_resolution;
         self.publish(Domain::CostPaid {
             player: p,
             source: id,

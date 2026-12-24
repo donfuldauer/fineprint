@@ -79,6 +79,9 @@ pub(crate) struct Play {
     /// source. Set only during the activation: never encoded or hashed.
     /// With its [`World::uses_key`].
     pub(super) activating: Option<(ObjectId, ActivatedAbilityAST, String)>,
+    /// Whether a payment that a resolving spell or ability asks for is being made (CR 118.12).
+    /// Set only during the payment: never encoded or hashed.
+    pub(super) paying_on_resolution: bool,
     pub(super) announced_sacrifices: BTreeMap<ObjectId, Vec<super::payments::Sacrifice>>,
     pub(super) read_ahead: BTreeSet<ObjectId>,
     pub(super) entry_x: BTreeMap<ObjectId, i64>,
@@ -342,6 +345,12 @@ pub(super) const TRANSFORMED: &str = "TRANSFORMED";
 
 const BASIC_LAND_TYPES: [&str; 5] = ["Plains", "Island", "Swamp", "Mountain", "Forest"];
 
+/// The zone whose alternative costs a permission to cast from `zone` allows besides the unbound
+/// ones. Those bound to the graveyard or to exile are permissions of their own.
+fn unbound_from(zone: Zone) -> Option<&'static str> {
+    (zone == Zone::Library).then_some("LIBRARY")
+}
+
 /// The land type of an intrinsic mana ability, by the identifier the layers give it.
 pub(super) fn intrinsic_type(ability_id: &str) -> Option<&'static str> {
     let name = ability_id.strip_prefix("intrinsic.")?;
@@ -535,20 +544,38 @@ impl World {
         id: ObjectId,
         live: Option<&crate::layers::Evaluated>,
     ) -> Vec<ActivatedAbilityAST> {
+        let marked = self.marked_abilities(id, live);
+        marked.into_iter().map(|(a, _)| a).collect()
+    }
+
+    /// Whether the activated ability offered as `name`, printed or granted, is an "equip
+    /// luminary" ability (CR 702.6d, 702.6e).
+    pub(super) fn equips_luminary(&self, id: ObjectId, name: &str) -> bool {
+        self.marked_abilities(id, None)
+            .iter()
+            .any(|(a, luminary)| *luminary && a.base.ability_id == name)
+    }
+
+    /// [`World::activated_abilities`], each with whether it is an "equip luminary" ability.
+    fn marked_abilities(
+        &self,
+        id: ObjectId,
+        live: Option<&crate::layers::Evaluated>,
+    ) -> Vec<(ActivatedAbilityAST, bool)> {
         let Some(abilities) = self.modified_abilities(id, live) else {
             return self
                 .active_faces(id)
                 .into_iter()
-                .flat_map(|f| activated_keywords::activations(&f.abilities))
+                .flat_map(|f| activated_keywords::marked_activations(&f.abilities))
                 .collect();
         };
-        let mut out = activated_keywords::activations(&abilities);
-        out.retain(|a| intrinsic_type(&a.base.ability_id).is_none());
+        let mut out = activated_keywords::marked_activations(&abilities);
+        out.retain(|(a, _)| intrinsic_type(&a.base.ability_id).is_none());
         // Identifiers are local to a card: a grant can repeat a printed or a granted one. The
         // first keeps it.
-        let mut ids: BTreeSet<_> = out.iter().map(|a| a.base.ability_id.clone()).collect();
+        let mut ids: BTreeSet<_> = out.iter().map(|(a, _)| a.base.ability_id.clone()).collect();
         let mut seen = BTreeSet::new();
-        for (i, a) in out.iter_mut().enumerate() {
+        for (i, (a, _)) in out.iter_mut().enumerate() {
             if !seen.insert(a.base.ability_id.clone()) {
                 let mut candidate = format!("{}.instance.{i}", a.base.ability_id);
                 while !ids.insert(candidate.clone()) {
@@ -1004,6 +1031,68 @@ impl World {
             .collect()
     }
 
+    /// CR 401.2, 401.5. The top card of the library of `p`, if `p` knows it. Nobody is offered a
+    /// card they have not seen.
+    fn library_top_seen(&self, p: PlayerId) -> Option<ObjectId> {
+        let known = self.play.knowledge.position_known(&self.zones, p, p);
+        known.get(&0).copied()
+    }
+
+    /// Rebuilds the rules in force. A player with a permission to cast spells or play lands from
+    /// their library may look at its top card, and does: it counts as seen while it stays where
+    /// it is. Callers are never in the middle of a cast, an activation or a land play, so the
+    /// next card stays unknown until that is finished (CR 401.5).
+    pub(super) fn refresh_rules(&mut self) -> Result<(), Interrupt> {
+        self.play.rules = self.live_rules()?;
+        for p in self.zones.players() {
+            if !Self::looks_at_library_top(&self.play.rules, p)
+                || self.library_top_seen(p).is_some()
+            {
+                continue;
+            }
+            if let Some(&top) = self.library(p).first() {
+                self.play
+                    .knowledge
+                    .set_position_known(&self.zones, p, p, 0, top)
+                    .map_err(|e| failure(format!("library top: {e:?}")))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// [`World::refresh_rules`], only if some player may look at the top of their library.
+    pub(super) fn refresh_library_look(&mut self) -> Result<(), Interrupt> {
+        let mut players = self.zones.players().into_iter();
+        if players.any(|p| Self::looks_at_library_top(&self.play.rules, p)) {
+            self.refresh_rules()?;
+        }
+        Ok(())
+    }
+
+    /// The library of `p`, top first, and the positions in it that each player knows.
+    pub(super) fn library_state(
+        &self,
+        p: PlayerId,
+    ) -> (Vec<ObjectId>, Vec<BTreeMap<usize, ObjectId>>) {
+        let known = |viewer| self.play.knowledge.position_known(&self.zones, viewer, p);
+        let players = self.zones.players().into_iter();
+        (self.library(p).to_vec(), players.map(known).collect())
+    }
+
+    /// Whether `rules` let `p` cast spells or play lands from the top of their library.
+    pub(super) fn looks_at_library_top(rules: &RuleSet, p: PlayerId) -> bool {
+        [
+            (RuleKind::CastPermission, crate::actions::ACTION_CAST),
+            (RuleKind::PlayPermission, crate::actions::ACTION_PLAY_LAND),
+        ]
+        .into_iter()
+        .any(|(kind, action)| {
+            rules
+                .applying(kind, p)
+                .any(|e| e.action() == Some(action) && crate::actions::names_library(e))
+        })
+    }
+
     // CR 305.1, 601.3. Materialize candidates in public zones only when
     // there is a matching grant. A face-down exile card stays private.
     fn granted_cards(&self, p: PlayerId, kind: RuleKind, action: &str) -> Vec<(ObjectId, Zone)> {
@@ -1012,9 +1101,11 @@ impl World {
             return vec![];
         }
         let registry = crate::keywords::KeywordRegistry::with_all();
+        let top = self.library_top_seen(p);
         [ZoneId::Graveyard(p), ZoneId::Exile]
             .into_iter()
             .flat_map(|zone| self.zones.contents(zone))
+            .chain(top)
             .filter_map(|id| {
                 let record = self.zones.object(id)?;
                 if record.owner != p || record.face_down {
@@ -1022,6 +1113,9 @@ impl World {
                 }
                 let zone = super::environment::zone(record.zone.kind());
                 crate::actions::scoped_permission(rules, p, kind, action, zone, id, |e| {
+                    if !crate::actions::reaches(e, zone) {
+                        return false;
+                    }
                     // The generator rechecks the chosen face and mode.
                     if action != crate::actions::ACTION_CAST {
                         return (0..=1).any(|face| self.permission_covers(e, p, id, face, None));
@@ -1029,7 +1123,7 @@ impl World {
                     (0..=1).any(|face| self.permission_covers(e, p, id, face, Some("NORMAL")))
                         // CR 702.37c. It may describe only the spell of an alternative cost.
                         || self
-                            .alternative_modes(&registry, id, None)
+                            .alternative_modes(&registry, id, unbound_from(zone))
                             .into_iter()
                             .any(|mode| {
                                 let face = u32::from(self.casts_transformed(id, mode));
@@ -1580,7 +1674,13 @@ impl ActionHost for World {
                     .object(object)
                     .is_some_and(|o| o.zone == ZoneId::Exile)
             {
-                origins.push((object, Zone::Exile, kind.as_str(), Some(kind.clone())));
+                // CR 702.185a, 118.9. Warp leaves a permission without a cost of its own.
+                let list = if kind == "WARPED" {
+                    &mut general
+                } else {
+                    &mut origins
+                };
+                list.push((object, Zone::Exile, kind.as_str(), Some(kind.clone())));
             }
         }
         for (grant, _) in &self.play.hooks.grants {
@@ -1604,7 +1704,7 @@ impl ActionHost for World {
         // costs too, except one bound to a zone, which has its own permission.
         for (object, zone, normal, permission) in general {
             origins.push((object, zone, normal, permission.clone()));
-            for mode in self.alternative_modes(&registry, object, None) {
+            for mode in self.alternative_modes(&registry, object, unbound_from(zone)) {
                 origins.push((object, zone, mode, permission.clone()));
             }
         }
@@ -1657,16 +1757,7 @@ impl ActionHost for World {
                         cast_mode: mode.into(),
                     },
                 };
-                let supported = match mode {
-                    "OVERLOAD" | "BESTOW" | "MUTATE" | "MORPH" | "DISGUISE" | "AWAKEN" => {
-                        self.can_announce(&req)
-                    }
-                    _ => self.spell_supported(p, object, f),
-                };
-                if !supported {
-                    return None;
-                }
-                if !self.affordable(&req) {
+                if !self.castable(&req, f) {
                     return None;
                 }
                 Some(CastCandidate {
@@ -1777,7 +1868,6 @@ impl ActionHost for World {
                 };
                 if a.base.is_mana_ability == Some(true)
                     || casting::check_activation(&req, &facts).is_some()
-                    || !self.ability_supported(&req, &a)
                 {
                     continue;
                 }
@@ -1788,7 +1878,7 @@ impl ActionHost for World {
                 {
                     continue;
                 }
-                if !self.affordable(&req) {
+                if !self.activatable(&req, &a) {
                     continue;
                 }
                 out.push(AbilityCandidate {
