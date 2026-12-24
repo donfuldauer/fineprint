@@ -21,7 +21,7 @@ use super::counters_tests::{
     THost, TRun, add_ev, assert_tresume, chars, ctx_refs, face_chars, obj_t, tdirect, token_exec,
     trun,
 };
-use super::zones_tests::{ctx_with, err_text, lit, objs, p, select};
+use super::zones_tests::{ctx_with, err_text, limit_text, lit, objs, p, select};
 use super::*;
 use crate::choice::{ChoiceError, ChoiceType, Interrupt};
 use crate::events::{DamageTarget, GameEvent};
@@ -175,7 +175,7 @@ fn predefined_count() {
     r.unwrap();
     assert!(h3.submitted().is_empty());
     let (h4, r) = tdirect(token_exec, &h, &ctx1(), &predefined("f", Some(4097)));
-    assert!(err_text(r).contains("4096"));
+    assert!(limit_text(r).contains("4096"));
     assert!(h4.submitted().is_empty());
 }
 

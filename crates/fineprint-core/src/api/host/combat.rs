@@ -160,7 +160,7 @@ impl World {
     ) -> Vec<fineprint_dsl::ability::RuleModification> {
         let holds = |base: &fineprint_dsl::ability::AbilityBase| {
             base.condition.as_ref().is_none_or(|predicate| {
-                let ctx = super::environment::context(controller, id);
+                let ctx = self.linked_context(controller, id);
                 crate::interp::InterpEnv::object(self, id).is_some_and(|subject| {
                     crate::interp::eval_predicate_object(self, &ctx, predicate, &subject)
                         .unwrap_or(false)
@@ -1766,7 +1766,7 @@ impl DamageState for World {
 }
 
 impl World {
-    fn apply_combat_damage(
+    pub(super) fn apply_combat_damage(
         &mut self,
         damage: &[CombatDamage],
         choices: &mut ChoiceContext<'_>,
@@ -1972,14 +1972,22 @@ impl World {
             let batch = EventBatch::from_events(results);
             // CR 120.4c. Resolve replacements on results in this same damage
             // resolution without recursively observing damage triggers.
-            use crate::replacement::{BusInterrupt, process_batch};
+            use crate::replacement::{BusInterrupt, process_batch_leaving_out};
             let mut registry = self.replacements.clone();
-            self.with_context(|ctx| process_batch(ctx, &mut registry, &batch, false, choices))
+            let report = self
+                .with_context(|ctx| {
+                    process_batch_leaving_out(ctx, &mut registry, &batch, false, choices, None)
+                })
                 .map_err(|e| match e {
-                    BusInterrupt::Pending(r) => Interrupt::Pending(r),
-                    BusInterrupt::Error(e) => failure(format!("damage result: {e}")),
+                    BusInterrupt::Error(e) if e.work_limit().is_none() => {
+                        failure(format!("damage result: {e}"))
+                    }
+                    e => e.into(),
                 })?;
             self.replacements = registry;
+            for limit in &report.left_out {
+                self.report_limit(limit);
+            }
         }
         Ok(())
     }

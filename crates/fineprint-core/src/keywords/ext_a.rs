@@ -168,7 +168,7 @@ const AMPLIFY_REVEALED: &str = "amplify.revealed";
 /// The sunburst multiplier: the number of colors of mana spent to cast it (CR 702.44a).
 const COLORS_SPENT: &str = "COLORS_SPENT_TO_CAST";
 /// The linked-store key of the creature a haunt card haunts (CR 702.55b).
-const HAUNTED: &str = "haunt.haunted";
+pub(crate) const HAUNTED: &str = "haunt.haunted";
 /// The memory key of the cards revealed by ripple (CR 702.60a).
 const RIPPLE_REVEALED: &str = "ripple.revealed";
 /// The variable the graft trigger binds the entering creature to.

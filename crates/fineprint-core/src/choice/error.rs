@@ -6,7 +6,7 @@
 
 use core::fmt;
 
-use super::RequestId;
+use super::{RequestId, WorkLimit};
 
 /// An error of request generation, answer validation or the session driver (REQ-NET-003).
 ///
@@ -40,6 +40,10 @@ pub enum ChoiceError {
     },
     /// The procedure failed or misused the protocol (for example it ignored a suspension).
     Procedure(String),
+    /// The procedure exceeded a work limit. A live match leaves out what exceeded it, so this
+    /// never says that an answer is wrong (docs/DECISIONS.md "#409 — What a match does when a
+    /// work limit is exceeded").
+    WorkLimit(Box<WorkLimit>),
     /// The choice spec is malformed (its own validation failed, or the resolved candidates have
     /// the wrong kind or shape).
     InvalidSpec(String),
@@ -79,6 +83,7 @@ impl fmt::Display for ChoiceError {
                 "re-execution diverged at recorded answer {index}: the procedure asked something else"
             ),
             ChoiceError::Procedure(m) => write!(f, "procedure error: {m}"),
+            ChoiceError::WorkLimit(e) => write!(f, "{e}"),
             ChoiceError::InvalidSpec(m) => write!(f, "invalid choice spec: {m}"),
             ChoiceError::MissingCandidates => f.write_str(
                 "the resolved candidates do not match what the choice kind needs (missing or extra)",

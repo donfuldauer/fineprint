@@ -4452,6 +4452,10 @@ player for a spell controlled by another player); fixing the chooser at submissi
 (rejected: the affected object's controller can change through an earlier application).
 ## #29 FP-028 — Bus limits MAX_CHILD_DEPTH and MAX_REPEATS
 
+**Amended by** "#409 — What a match does when a work limit is exceeded": the budget is
+`max(4096, 4 × submitted events)`, a batch creates at most 4096 objects, the errors name the effect,
+and a live match processes the batch again without that effect.
+
 **Decision:** `MAX_CHILD_DEPTH = 64`: the submitted batch is depth 0; an `Instead` lineage member
 is one deeper than the event it replaces, within the same batch (review round 5: the depth counts
 `Instead` lineage generations, and a lineage deeper than 64 is `BusError::DepthExceeded`, rolled
@@ -11759,6 +11763,9 @@ finding).
 
 ## Gate 06-turn F95 — Cleanup guard test
 
+**Amended by** "#409 — What a match does when a work limit is exceeded": the guard halts and
+pauses the match instead of returning `ChoiceError::Procedure`; the test asserts the pause.
+
 **Decision:** After F47 the `MAX_CLEANUP_STEPS` guard can be reached only by a live endless cycle,
 which needs one answered pass cycle per cleanup step. A `ChoiceSession` re-runs the procedure
 from its base after every answer, so driving 10 000 cleanup steps through a session is quadratic
@@ -13135,6 +13142,10 @@ otherwise valid cards); a uniform random division (needs enumerating composition
 
 ## #59 FP-057 - Zone instructions: judgement calls
 
+**Amended by** "#409 — What a match does when a work limit is exceeded": for (1), a
+DRAW count above 4096 is a typed work limit; without a possible replacement the player
+draws one more than the size of the library instead.
+
 **Decision.** (1) DRAW refuses a count above 4096 (`MAX_REPEATED_EVENTS`) with a procedure
 error instead of looping (each card is its own bus call, CR 121.6b). (2) SEARCH_LIBRARY evaluates
 a filter selector over libraries (its `zones` are replaced by `[LIBRARY]`) and keeps the cards
@@ -13825,6 +13836,10 @@ game" inside one game; carrying it across zones is the host's business.
 **Alternatives.** Refusing PERPETUAL as unsupported.
 
 ## #63 FP-061 - REPEAT_WHILE engine fault
+
+**Amended by** "#409 — What a match does when a work limit is exceeded": the message is a
+typed `ChoiceError::WorkLimit`; a live match keeps the completed iterations, reports the fault and
+goes on.
 
 **Decision.** `REPEAT_WHILE` re-evaluates its condition (controller as subject) before every
 iteration; when it still holds after the body ran `maxIter` times, the instruction fails with
@@ -17019,6 +17034,10 @@ the work of the batch executor.
 
 ## #331 FP-192 — Heartbeat observation and suspension
 
+**Amended by** "#409 — What a match does when a work limit is exceeded": the budget of
+nested instructions no longer pauses the match. The pause still holds for the heartbeat, and now for
+the cleanup guard and the state-based-action check of ending the turn or the combat phase.
+
 **Decision.** Observe the host projection at each settlement iteration. The
 choice context owns the visited window, which is rebuilt by deterministic
 re-execution after suspension. Rank live objects in zone order. Treat a pass
@@ -17903,10 +17922,12 @@ A waiting trigger already kept the body with which it triggered. That lead did n
 
 ## #394 — X that no cost announces
 
+**Amended by** "#409 — What a match does when a work limit is exceeded": items 2, 5 and 9 and Consequences (a) to (c).
+
 **Decision:** an X that no cost has and nothing defines is chosen by the controller of the spell or ability (D1, D4).
 
 1. *When (D1).* If a target, the legality of a mode or a division needs X, a cast or an activation chooses it on announcement (`CHOOSE_COSTS_AND_X` with an `x_range`), and a triggered ability as it is put on the stack. Otherwise the first instruction that needs X asks while the object resolves. There is one question per resolution, and every later use has the same value.
-2. *Range (D2).* 0 to 255 (`MAX_CHOSEN_X`), for every question. The `NUMBER` question (on resolution and for triggers) starts at the smallest legal value, which is its default, and refuses an X without a legal target, so the question stays. The announcement of a cast or an activation offers 0 and up with default 0, also if only a greater X has a legal target; an X without one is accepted and reverses the action, as #383 decided. If no X in the range has a legal target, a cast or an activation is not offered and a trigger is removed. For an UNSUPPORTED definition the greatest value offered can be lower for now (item 9).
+2. *Range (D2).* 0 to 255 (`MAX_CHOSEN_X`), for every question. The `NUMBER` question (on resolution and for triggers) starts at the smallest legal value, which is its default, and refuses an X without a legal target, so the question stays. The announcement of a cast or an activation offers 0 and up with default 0, also if only a greater X has a legal target; an X without one is accepted and reverses the action, as #383 decided. If no X in the range has a legal target, a cast or an activation is not offered and a trigger is removed.
 3. *Copies (D3).* A copy has the X that was announced. An X chosen on resolution belongs to that resolution only: it is not stored in the object, not hashed and not copied, and the controller of a copy chooses again.
 4. *No choice (D4).* X is 0, without a question, for an ability its object gained (107.3j), and wherever no spell or ability on the stack is concerned: static abilities, the intervening "if" as an ability triggers, and definitions the smoke test would refuse. If an object has an {X} in any cost to cast it (its mana cost, or an alternative or additional cost, the cost of a mode included), paid or not, no X in its text is one that 107.3f lets a player choose. This holds for the whole object:
    - An enters trigger has the X of the spell that became the permanent (107.3m), so 3 if a kicker {X} was paid with X = 3. It has 0 if the object wasn't cast or that cost wasn't paid. This covers every enters trigger of the permanent, also one about another object that enters later (inference from 107.3m and 603.6a).
@@ -17916,17 +17937,17 @@ A waiting trigger already kept the body with which it triggered. That lead did n
    - A spell keeps the X announced for a cost that is paid. If none of the costs paid has the {X}, X is 0 for its targets, its division and its effect, also if the answer to `CHOOSE_COSTS_AND_X` names an X together with a declined kicker.
 
    This reading is inference from 107.3f, 107.3i and 107.2; the CR doesn't settle it. Registration and the match use the same test of the definition (`casting_cost_has_x`). A delayed or reflexive trigger has the X of the object that creates it (107.3n). A cost paid on resolution uses the X of the resolving object. A division by zero in a live match is 0 as well.
-5. *Registration (D5).* The smoke test resolves the spell with X = 1 and, if X is undefined, again with the greatest X. Before that, a check of the definition alone covers every spell, activated and triggered ability, in every mode, whose X is chosen under 107.3f: if some X from 0 to 255 makes a `DRAW`, `REPEAT`, `CREATE_TOKEN` or `CREATE_PREDEFINED_TOKEN` count exceed its limit, the smoke test fails and the fault names the greatest such X ("with X = 255: ..."). What fails is UNSUPPORTED with a fault, or, as an override, refused. The limit is 4096, divided for `CREATE_TOKEN` by the number of counter kinds the tokens get, because one batch holds all those counters. Only counts made of literals, X and operators are judged, with the interpreter's arithmetic. Bodies of delayed and reflexive triggers count, abilities an object gains don't (X is 0 there, 107.3j). The definition is refused as a whole, and a branch that might never run counts too. An X that a cost supplies is not judged, nor is the X of a "becomes monstrous" trigger (701.37c). A format with `on_unsupported: WARN` can still let an UNSUPPORTED definition into a match, from a deck or a sandbox spawn.
+5. *Registration (D5).* The smoke test resolves the spell with X = 1 and, if X is undefined, again with the greatest X. Before that, a check of the definition alone covers every spell, activated and triggered ability, in every mode, whose X is chosen under 107.3f: if some X from 0 to 255 makes a `DRAW`, `REPEAT`, `CREATE_TOKEN` or `CREATE_PREDEFINED_TOKEN` count exceed its limit, the smoke test fails and the fault names the greatest such X ("with X = 255: ..."). What fails is UNSUPPORTED with a fault, or, as an override, refused. The limit is 4096, whatever number of counter kinds the tokens get, because the batch of those counters always fits its budget (#409). Only counts made of literals, X and operators are judged, with the interpreter's arithmetic. Bodies of delayed and reflexive triggers count, abilities an object gains don't (X is 0 there, 107.3j). The definition is refused as a whole, and a branch that might never run counts too. An X that a cost supplies is not judged, nor is the X of a "becomes monstrous" trigger (701.37c). A format with `on_unsupported: WARN` can still let an UNSUPPORTED definition into a match, from a deck or a sandbox spawn.
 6. *Question (D6).* On resolution and for triggers it is the existing `NUMBER` question with reason "CR 107.3f". No contract changes.
 7. *Old test (D7).* `req_ing_010_smoke_test_still_rejects_unsupported_x_spells` now expects cost "{1}" with "gain X life" to register. An unknown native is still refused.
 8. *Bot.* The reference bot answers a refused number question with its default, because few values can be legal.
-9. *Interim bound, removed by #409.* Until #409, a match with such a definition offers X only up to the value before the first one that exceeds a limit (255 if X = 0 already does), for the question while resolving, for triggers and for the announcement of a cast or an activation. A trigger or an offer whose targets need a greater X is removed or not made. It keeps these definitions from stalling a match and is not a rule: #409 decides that X stays 0 to 255 and that an instruction above a limit is left out whole with a public fault. The code is in `undefined_x_bound.rs`; the registration check doesn't depend on it. A supported definition always has the whole range.
+9. *Interim bound.* Removed by #409. X is 0 to 255 in every match, and an instruction above a limit is left out whole with a public fault.
 
-**Rationale:** CR 107.3f gives the choice to the controller, 601.2b-d and 603.3d fix what has to be known on announcement, 608.2d places the other choices in the resolution, 107.2 gives 0 for a number that can't be determined, and 707.10 copies only what was chosen on announcement. These points are inference, not rules text: the upper bound (107.1b only excludes negative numbers), the interim bound (item 9), the split between announcement and resolution where 107.3f allows either, 0 outside stack objects (D4), 0 for every X of an object with an unpaid or unannounced {X} in a cost to cast it (D4), and the question used for triggers.
+**Rationale:** CR 107.3f gives the choice to the controller, 601.2b-d and 603.3d fix what has to be known on announcement, 608.2d places the other choices in the resolution, 107.2 gives 0 for a number that can't be determined, and 707.10 copies only what was chosen on announcement. These points are inference, not rules text: the upper bound (107.1b only excludes negative numbers), the split between announcement and resolution where 107.3f allows either, 0 outside stack objects (D4), 0 for every X of an object with an unpaid or unannounced {X} in a cost to cast it (D4), and the question used for triggers.
 
 **Alternatives:** always asking on announcement (asks for an X that is never used, and copies would keep it); refusing such definitions (against 107.3f); X = 0 without a question (takes the choice away). A greater bound was considered, up to the 4096 announcement probes: rejected, because an instruction may cause at most 4096 events, so an effect with a small multiple of X would fail in a match, and every offer of such a spell could try thousands of values.
 
-**Consequences:** a target filter such as "power X" can't reach a permanent whose value is above 255. These cases stay open and can still stall a match. #409's decision gives them their behaviour:
+**Consequences:** a target filter such as "power X" can't reach a permanent whose value is above 255. Registration doesn't judge these cases. In a match they no longer stall: #409 leaves out what exceeds a limit (the overflow of a life total or a number of counters is still open).
 
 - (a) Counts that depend on the state of the match together with X, supported or not: X for each permanent, X plus a count, a value kept in memory and used as a count.
 - (b) An X from a cost or a binding (a casting or activation cost, a "becomes monstrous" ability), as before #394.
@@ -18081,3 +18102,177 @@ Building without running, without debug info: 167 s at opt-level 0, 576 s at opt
 The resolution runs again from its beginning after each answer and finds the same position, because the event log before it is hashed. Unit tests cover a waiting resolution and a waiting "instead" body.
 
 **Alternatives:** hashing the position (it would always be absent).
+
+## #382 — Keywords the host cannot play are found wherever they are granted
+
+**Decision:** a definition that has or grants AURA_SWAP, POWER_UP, MAX_SPEED or INFINITY anywhere is UNSUPPORTED, with a fault that names the keyword. The whole definition is searched at registration and for overrides: every face, static and resolved effects (`ADD_KEYWORD`, `ADD_ABILITY`, `ADD_ABILITIES`), abilities inside keyword parameters and expansions, modes, delayed and reflexive triggers, emblems, and the ability phrases of inline tokens. A keyword that is only named (`HAS_KEYWORD`, `REMOVE_KEYWORD`, an event filter, a rule parameter) is not a grant.
+
+- A token phrase counts in any spelling: case, spaces, hyphens, "∞", and text after the keyword don't matter.
+- A token made from another definition (`tokenDef`) is judged by that definition's own report.
+- Keywords nested in keywords are searched once, so the work doesn't double at each level. Nesting beyond 512 levels is refused.
+
+This closes the AURA_SWAP and POWER_UP part of "Bug sweep — activated abilities of keywords in the live host", which found only a keyword the card itself has. Playing them is follow-up work: #387 (POWER_UP), #388 (AURA_SWAP), #386 (MAX_SPEED and INFINITY).
+
+**Rationale:** the engine never silently runs a missing ability (R11). POWER_UP has no parameter for its effect (CR 702.193a), an aura swap is all or nothing (CR 702.65b), and "as long as [condition], it has [ability]" (CR 702.178a, 702.186b) needs conditional static abilities, which the layers don't have.
+
+**Alternatives:** detecting a grant only when it applies in a match (too late); resolving with no effect (silently wrong); offering just the activated abilities that MAX_SPEED and INFINITY grant (triggered and static ones would still be missing).
+
+## #382 — Cycling is one occurrence, both DISCARDED and CYCLED
+
+**Decision:** paying a cycling or typecycling cost by discarding the card gives one occurrence that is both `DISCARDED` and `CYCLED`, as the cost is paid. A "cycles or discards" ability is written with `DISCARDED` alone. No other discard is `CYCLED`, including another card discarded for the same activation.
+
+- What makes it cycling is the keyword the activated ability comes from, printed or granted, noted at the announcement.
+- "When you cycle this card" (`CYCLED` with subject SELF) triggers from whatever zone the card is in afterwards, without `functionsIn`, and once if `functionsIn` names that zone.
+- If an effect does something else instead of the discard (an `INSTEAD` body or `SKIP`), the occurrence still happens once, after that, and is still both kinds.
+- If the card is in a library when it triggers, no request names it: `reason.source` is empty and the trigger's label is `hidden card ability <id>` instead of `object <n> ability <id>` (REQ-CORE-004). Views and events already withheld it. This holds for every request whose source is in a library.
+
+This closes a gap of "Bug sweep — activated abilities of keywords in the live host" that its list doesn't name.
+
+**Rationale:** CR 702.29c, 702.29d, 702.29f. The cost is paid even if an effect changes what is done to pay it (CR 118.11). That the occurrence stays a discard then is an inference: a "cycles or discards" ability triggers when a card is cycled, and it is written with `DISCARDED`.
+
+**Alternatives:** two events (double triggers); an event as the ability resolves (too late, and missing if it is countered); recognizing cycling by the shape of the cost (transmute has the same one).
+
+## #382 — Printed level bands are static abilities with a selector
+
+**Decision:** the supported form of a level band is one STATIC ability for each band, without a `condition`:
+
+```json
+{"kind": "STATIC", "abilityId": "band1", "effects": [
+  {"type": "CHAR", "layer": "6",
+   "affected": {"zones": ["BATTLEFIELD"], "op": "AND", "conditions": [
+     {"pred": "SAME_AS", "ref": "SELF"},
+     {"pred": "HAS_COUNTER", "kind": "level", "cmp": "GE", "value": {"LITERAL": 1}},
+     {"pred": "HAS_COUNTER", "kind": "level", "cmp": "LE", "value": {"LITERAL": 4}}]},
+   "modification": {"op": "ADD_ABILITY", "ability": {"kind": "...", "abilityId": "..."}}},
+  {"type": "CHAR", "layer": "7b", "affected": {"sameAsLayer": "6"},
+   "modification": {"op": "SET_BASE_PT", "power": 4, "toughness": 4}}]}
+```
+
+`{LEVEL N3+}` leaves out the `LE` part. A band with several abilities uses `ADD_ABILITIES` with `abilities`; one without abilities puts the selector on the layer 7b effect. The face has the uppermost power and toughness and the level up ability. A band written with a `condition` stays UNSUPPORTED until conditional static abilities exist. This closes a gap of "Bug sweep — activated abilities of keywords in the live host" that its list doesn't name; no engine code was needed.
+
+**Rationale:** CR 711.2a and 711.2b define a band as a static ability, CR 613.4b puts its size in layer 7b, and CR 711.4, 711.5 and 711.6 leave the rest to the printed face.
+
+**Alternatives:** a level-band keyword or DSL node (a contract change for something already expressible).
+
+## #382 — A spell with several awaken abilities is cast for one of them
+
+**Decision:** each awaken ability is an alternative cost of its own, in printed order in `CHOOSE_COSTS_AND_X`. Only the chosen one's cost, target, counters and land effect apply. Its ability id is kept with the spell from the choice until the spell leaves the stack, and copies have it too, also those storm makes after the original left. It is in the checkpoint (`awaken-chosen`, then the map from object to ability id) only while a spell with several awaken abilities, cast for one, is on the stack.
+
+- Before the choice, the first ability whose cost is offered stands for all of them: each asks for the same target. A cast is offered if any of the costs can be paid.
+- The ability is fixed before costs are paid, because paying can change which costs a condition allows.
+
+This narrows "Bug sweep — spell keywords in the live host", under which every awaken ability of the spell ran.
+
+**Rationale:** CR 118.9a and 601.2b allow one alternative cost for a spell; CR 702.113b gives the target only if that awaken cost was paid.
+
+**Alternatives:** reporting two abilities UNSUPPORTED (the choice already exists); running both (wrong); keeping only the index of the cost (its meaning changes with the conditions).
+
+## #382 — Craft: the exiled materials
+
+**Decision:** the returned permanent remembers the cards exiled to pay the craft cost, except itself. The definition puts `linkIds` on its CRAFT ability and reads the cards with `{"ref":"LINKED","linkId":…}`.
+
+- Only cards still in that exile visit count. Tokens and copies of cards never count, nor does a card that a replacement sent elsewhere.
+- Every card exiled for the activation cost counts, also one exiled for the [cost] part. Each card of a merged permanent counts.
+- The link ends when the permanent leaves the battlefield. A permanent that entered in another way, or a permanent that is a copy of the crafted one, has none. Two CRAFT abilities have separate links.
+- The permanent has the link while it enters, so its own entry replacements and enters triggers can read it.
+
+**Rationale:** CR 702.167c: the reference is to "cards in exile that were exiled to pay the activation cost of the craft ability that put this permanent onto the battlefield." This closes "craft references to the exiled materials" of "Bug sweep — activated abilities of keywords in the live host".
+
+**Alternatives:** a new reference kind (a contract change for the same meaning); remembering the characteristics of the materials (wrong once a card leaves exile).
+
+**Copies of the ability:** a copy of a craft ability on the stack uses the cards exiled for the original. If the copy returns the card, the permanent has the link, and the original leaving the stack does not change that. CR 707.10: "If an effect of the copy refers to objects used to pay its costs, it uses the objects used to pay the costs of the original spell or ability." The alternative, no link because nothing was paid for the copy, contradicts that rule.
+
+## #382 — Haunt: triggers from exile
+
+**Decision:** the same convention: `linkIds` on the HAUNT ability names the haunted object. The card's own trigger is written with `functionsIn: ["EXILE"]` and that `LINKED` reference as its subject.
+
+- It matches also if the object is no longer a creature, and uses last known information once the object has gone, whenever it went.
+- The link ends when the haunting card leaves exile. An ability that triggered before that still reads it.
+- Only the ability that put the card into exile links it. With two instances, the one that resolves second finds no card to exile and links nothing.
+
+**Rationale:** CR 702.55b: the object targeted, "regardless of whether or not that object is still a creature"; CR 702.55c: such abilities "can trigger in the exile zone"; CR 603.10a. This closes "haunt abilities that trigger from exile" of "Bug sweep — activated abilities of keywords in the live host".
+
+**Alternatives:** generating the trigger in the macro (the effect belongs to the card, not the keyword).
+
+## #382 — Links are read wherever an ability of the source is evaluated
+
+**Decision:** the live host installs the links of the source also when it matches a trigger event, checks a condition, finds or rechecks targets, computes a cost or a division, and evaluates a replacement ability. Before, only the instructions of an effect read them. The craft and haunt links are kept apart from the general `REMEMBER … into LINKED` store and are written into the match checkpoint as parts of their own (CR-096; `linked-names` of CR-091 is the general store) and into the loop position.
+
+**Rationale:** CR 607.1: linked abilities refer to the same objects in all their parts. The links decide what a mandatory trigger does, so two positions with different links are not the same (REQ-LOOP-001).
+
+**Alternatives:** installing links only for trigger subjects (a condition or target of the same ability would read nothing); writing into the general store (its links stay readable after an object of a link has gone, which craft must not do, and it belongs to effects that remember something). LINKED in a static ability stays unsupported, as before.
+
+## #382 — Forecast, miracle and ninjutsu: how long the card stays revealed
+
+**Decision:** `Knowledge` keeps a "revealed until" record for a card in a hand, with one or more reasons. While there is one, every player identifies the card, and other cards that leave that hand unseen do not make them forget it. If the card itself leaves the hand, everyone sees which card left, and the record ends. Otherwise a reason ends when:
+
+- forecast: a phase, or a step that isn't an upkeep step, begins;
+- miracle and ninjutsu: the ability leaves the stack for any reason. A miracle trigger that is not on the stack when a player would next receive priority ends it then.
+
+After the last reason ordinary knowledge rules apply. No event is sent.
+
+**Rationale:** CR 702.57b, 702.94b, 702.49b, 701.20a. This closes "forecast's reveal lasting for the step" of "Bug sweep — activated abilities of keywords in the live host" and "How long the card stays revealed" of "Bug sweep — miracle, triggers in a hand, tapped entry and captured successors".
+
+**Alternatives:** hiding the card again when the window ends (players do not forget, SRS 2.4); never forgetting revealed cards (leaks which copy left, R12).
+
+## #382 — Revealed-until: where the record lives
+
+**Decision:** the record is part of `Knowledge`, so sandbox edits, forks and rollbacks carry it with what the players know. A determinized fork that resumes inside an action takes the records of the state it replays from, because the replay makes later ones again. The record names the object in the hand (CR 400.7), so it cannot apply to a later visit. It is not in the loop position, which does not cover what players know.
+
+The keyword of an activation is taken from the ability itself, printed or granted. So a granted forecast keeps its upkeep restriction when its identifier was changed because of a duplicate, and granted ninjutsu now enters attacking like printed ninjutsu.
+
+**Rationale:** REQ-CORE-006, REQ-API-004. A second store would have to be copied in each of those places.
+
+**Alternatives:** a record beside `Knowledge` in the host state; matching ability identifiers against the printed face (misses granted abilities).
+
+## #409 — What a match does when a work limit is exceeded
+
+**Decision:** a work limit never refuses a player's answer. The unit of work that exceeds it is left out whole, a public fault is reported, and the match goes on.
+
+1. *Instruction.* A token, `DRAW` or `REPEAT` count above 4096 means that instruction does nothing. Earlier effects stay, later instructions are carried out, and "if you do" sees an action not performed. The object then finishes resolving normally. Costs stay paid. X is not asked again.
+2. *DRAW.* If the count exceeds the library and no replacement effect applies to the draws, draw library size + 1 times. The result is the same at any count.
+3. *REPEAT_WHILE* past `maxIter`: completed iterations stay and the loop ends.
+4. *Nested instruction budget* (10^6 in one resolution): the remaining instructions are not carried out and the object finishes resolving. It does not pause. *Objects created in one resolution:* at most 4096 in total. An instruction that would take the total above that is left out whole under point 1, also inside `REPEAT`; objects already created stay.
+5. *Event batches,* in or outside a resolution: the budget is `max(4096, 4 × submitted events)`, so actions on existing objects always fit. One batch creates at most 4096 objects, replacements included. If a replacement effect exceeds a bus limit (work, depth, repeats or objects), the batch is processed again without the effect that crossed it, at most once per effect.
+6. *Triggers.* If an event batch would take the waiting triggers above 4096, none of that batch's triggers is put on the stack. Earlier ones stay.
+7. *Costs.* A limit hit while casting or activating still reverses the action (CR 734.1); passing stays possible.
+8. *Report.* `EngineFaultEvent` with kind `WORK_LIMIT_EXCEEDED`, once per resolution or batch, to every player and spectator. `details` (instruction, count, limit, object, effect) reach only the trusted host.
+9. *Repeats.* Each occurrence is handled alone. A repeating position is still a mandatory loop (CR 104.4b).
+10. *Unchanged or hard.* The heartbeat `K_max` still pauses (SRS 12.1). The cleanup-step guard now does the same instead of failing (CR 514.3a), and so does the state-based-action check of "end the turn" and "end the combat phase": it shows every pass to the loop detector, so a position that repeats is a draw, and a chain that never repeats pauses after 10 000 passes. Nothing more of that process or of the resolution is carried out then. Invalid answers, replay divergence and broken invariants stay errors. At registration, a limit fault still fails the smoke test, and so it does in a scripted scenario.
+
+**Readings where the decision is silent:**
+
+- *DRAW.* Counts up to 4096 are carried out as before, so the event logs of existing replays don't change. "No replacement effect applies" means that none could apply to a draw of a player who is to draw and may draw, whatever its condition is now, because a condition such as "your library is empty" can become true on the way (CR 121.6a). If one could for any of these players, or if library size + 1 is above 4096 for one of them, the instruction does nothing for all of them. Only the draws are cut short: X and whatever else reads the count still have the number asked for.
+- *What counts as an object:* tokens, copies of spells, abilities and cards, and conjured, duplicated or drafted cards. An object that only changes zones is not new. The total is enforced for instructions; outside a resolution each batch has its own limit of 4096.
+- *Outside a resolution* a fault is reported once for each outermost instruction, emitted batch, state-based-action check or observed batch.
+- *Which effect is left out.* For work, repeats and objects it is the effect whose application crossed the limit. For depth it is the effect applied to the event that is nested too deep; for a follow-up batch, the one that queued it. If several queued it, it is the one applied most often in that bus call, and among equals the one with the lowest id. If the submitted events alone create too many objects, no effect is at fault and the instruction is left out.
+- *A left-out effect* is not applied, not consumed and stays registered. Answers given in the abandoned attempt stay given, and further questions get the next ids. The random generator never goes back; the bus doesn't use it.
+- *Trigger uses.* The abilities of a dropped batch did trigger, so uses of limited and one-shot delayed triggers stay spent. A batch that adds no trigger never faults. Triggers of steps and states have no limit; none of them stalls.
+- *When the fault is seen.* While a question of a resolution is open, the match shows the state before that resolution, so its fault is reported with the answer that completes it.
+- *Derived state.* The counts of a resolution are started afresh with it and produced again when a choice re-runs it. They are never read between two decisions, so they are neither saved nor hashed.
+- *A subgame* reports its work-limit faults too, although its other notifications are dropped when another game takes over.
+
+**Rationale:** by analogy with CR 101.3 ("Any part of an instruction that's impossible to perform is ignored."), CR 609.3 ("If an effect attempts to do something impossible, it does only as much as possible.") and CR 608.2c (instructions are followed "in the order written"). No rule covers an engine's capacity. Treating "too large" as "impossible", all numbers, and points 4 to 6 are our own choice. Point 6 departs from CR 603.3.
+
+- *Fairness.* A player who overshoots loses that instruction and has still paid. One gain remains: choosing a huge X to skip an instruction that helps an opponent. It is public and needs an instruction that scales that far.
+- *Hidden information.* Nothing already seen is undone and the random generator is never rewound, so nobody learns future cards or results.
+- *Determinism.* Only integer counts decide. Affected answers were refused before and never recorded, so existing replays and saves keep their meaning.
+
+**Consequences:** a typed error (`ChoiceError::WorkLimit`) is handled where the live host runs an instruction; component hosts still get it as an error. CR-094 records it with the new fault kind. This amends #29 (bus budget), #59 (`DRAW`), token counts, #63 (`REPEAT_WHILE`), #331 (budget pause for nested instructions), F95 (cleanup guard) and #394 (interim bound). #394 keeps X from 0 to 255; X times X tokens works up to X = 64. These cases stay as they are:
+
+- An overflow of a life total or a number of counters is still a procedure error and can stall a match. It is an open case for #412, as are definition errors that are not limits.
+- A chain of state-based actions that never repeats runs to `K_max` on the normal path. That is #422.
+- "If you do" sees that the action was not performed where the definition tests the action (`REFLEXIVE_TRIGGER.ifActionTaken`). Text of the form "You may X. If you do, Y" that is compiled to one `MAY` body tests the choice and not the events ("Bug sweep — 'You may X. If you do, Y' needs a possible X"), so Y is still carried out there.
+- `DESTROY` with thousands of creatures completes, but takes minutes (#423).
+
+**Alternatives:** undoing the whole resolution (reveals drawn cards and random results, then rewinds them); stopping at the failing instruction (lets a player dodge every later drawback); a drawn match (a losing player could force it, and a limit is not a loop); a pause for the host (also forceable, and the match can't continue by itself); a bound on X at announcement (CR 107.1c allows "any positive number or zero" for "any number", and the count can depend on later state); only raising the limits (moves the stall; time and view size grow too fast); doing the first 4096 (an arbitrary partial result); treating every procedure error this way (an invalid answer could cancel an effect).
+
+## #426 — Inline tokens are built statically at registration
+
+**Decision:** the smoke test builds every inline token that a definition states, on every face and in every kind of ability, before the trial resolution. It walks the serialized abilities with an explicit stack and expands keywords, as the search for unplayable keywords does. Each token is built by the two functions that play uses (`inline_spec` and `token_card`), so the check has no rules of its own about what a token may say. Any failure is a fault that names the ability of the card. A parsed definition becomes UNSUPPORTED and an override is refused. The check is not narrowed to malformed names: a token without card types, with an unknown member or with an unknown color can't be created either, and no fixture, existing test or ingested definition that was run needs one. Faults that planning finds (duplicate ids, zones, unplayable keywords) are still reported first. A token that reaches play without the check is an error, not a panic.
+
+A well-formed name that no keyword has, such as "x", is accepted as before. A malformed name in `ADD_KEYWORD` is outside this check: it causes errors but no panic.
+
+**Rationale:** REQ-ING-007, REQ-ING-008, REQ-ING-010a. The trial resolves only the spell, whose costs are paid beforehand. It never resolves an activated ability, or a triggered ability that the resolution doesn't trigger, and it returns earlier for lands and placed cards. Resolving those abilities would need costs, targets, conditions and zones for each of them.
+
+**Alternatives:** resolving every ability in the smoke test (a separate, much larger item); a second validator of keyword names (it could disagree with play); refusing the name in the DSL schema (`inline` is opaque there, and this would be a contract change); only returning the error in play (the card would be reported as usable).

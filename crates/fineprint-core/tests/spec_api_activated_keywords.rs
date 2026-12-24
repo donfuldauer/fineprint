@@ -10,6 +10,7 @@ mod hand;
 
 use fineprint_core::api::{IRulesEngine, RulesEngine};
 use fineprint_core::choice::{ChoicePayload, ChoiceResponse as R};
+use fineprint_core::view::Viewer;
 use fineprint_dsl::card::{CardDefinitionDSL, FaceKind, LayoutBehavior, SupportStatus};
 use hand::*;
 use serde_json::{Value, json};
@@ -661,4 +662,593 @@ fn req_dsl_014_unplayable_activated_keywords_are_unsupported() {
         assert_eq!(r.status, SupportStatus::Unsupported, "{k}");
         assert!(!r.faults.is_empty(), "{k}");
     }
+}
+
+/// A static ability that applies `modification` in layer 6 to each creature.
+fn anthem(modification: Value) -> Value {
+    json!({"kind": "STATIC", "abilityId": "s", "effects": [layer_6(of_type("Creature"), modification)]})
+}
+fn layer_6(affected: Value, modification: Value) -> Value {
+    json!({"type": "CHAR", "layer": "6", "affected": affected, "modification": modification})
+}
+fn until_end_of_turn(modification: Value) -> Value {
+    json!({"op": "CREATE_CONTINUOUS_EFFECT", "duration": {"kind": "UNTIL_END_OF_TURN"},
+        "effects": [layer_6(json!({"ref": "SELF"}), modification)]})
+}
+fn on_event(id: &str, kind: &str, subject: Value, effect: Value) -> Value {
+    json!({"kind": "TRIGGERED", "abilityId": id, "effect": effect,
+        "trigger": {"mode": "EVENT", "event": {"kind": kind, "subject": subject}}})
+}
+fn activated(effect: Value) -> Value {
+    json!({"kind": "ACTIVATED", "abilityId": "a", "cost": [free()], "effect": effect})
+}
+fn token_with(ability: &str) -> Value {
+    json!({"op": "CREATE_TOKEN", "count": {"LITERAL": 1}, "inline": {"name": "test.token",
+        "cardTypes": ["Creature"], "power": 1, "toughness": 1, "abilities": [ability]}})
+}
+/// The status and the faults that registering `d` gives.
+fn support(d: CardDefinitionDSL) -> (SupportStatus, Vec<String>) {
+    let mut engine = RulesEngine::new();
+    let issues = engine.register_card_definitions(vec![d]).rejected;
+    assert!(issues.is_empty(), "{issues:?}");
+    let r = engine.get_card_support_report().remove(0);
+    (r.status, r.faults)
+}
+/// The four keywords the host cannot play, with parameters.
+fn unplayable() -> [(&'static str, Value); 4] {
+    let ability = activated(gain(1));
+    [
+        ("AURA_SWAP", json!({"cost": free()})),
+        ("POWER_UP", json!({"cost": free()})),
+        ("MAX_SPEED", json!({"ability": ability})),
+        ("INFINITY", json!({"ability": ability})),
+    ]
+}
+
+/// REQ-DSL-014, REQ-ING-016, CR 702.65a, 702.178a, 702.186b, 702.193a: a definition that has or
+/// grants a keyword the host cannot play is unsupported, however it grants it.
+#[test]
+fn req_dsl_014_granted_unplayable_keywords_are_unsupported() {
+    for (name, params) in unplayable() {
+        let k = keyword(name, params.clone());
+        let add = json!({"op": "ADD_KEYWORD", "keyword": name, "params": params});
+        let ability = json!({"op": "ADD_ABILITY", "ability": k});
+        let several = json!({"op": "ADD_ABILITIES", "abilities": [keyword("HASTE", json!({})), k]});
+        let gains = until_end_of_turn(add.clone());
+        let enters = json!({"mode": "EVENT",
+            "event": {"kind": "ENTERS", "subject": of_type("Creature")}});
+        let phrase = name.to_ascii_lowercase().replace('_', " ");
+        let nested = keyword("FORECAST", json!({"ability": activated(json!([gains]))}));
+        for (how, a) in [
+            ("direct", k.clone()),
+            ("solved", keyword("SOLVED", json!({"ability": k}))),
+            ("nested effect", nested),
+            ("static keyword", anthem(add)),
+            ("static ability", anthem(ability.clone())),
+            ("static abilities", anthem(several)),
+            ("resolved keyword", activated(json!([gains]))),
+            (
+                "resolved ability",
+                activated(json!([until_end_of_turn(ability)])),
+            ),
+            ("token", activated(json!([token_with(&phrase)]))),
+            (
+                "delayed",
+                activated(json!([{"op": "CREATE_DELAYED_TRIGGER", "trigger": enters,
+                "oneShot": true, "effect": [gains]}])),
+            ),
+            (
+                "reflexive",
+                activated(json!([{"op": "REFLEXIVE_TRIGGER",
+                "ifActionTaken": gain(1), "effect": [gains]}])),
+            ),
+            (
+                "chosen",
+                activated(json!([{"op": "CHOOSE_MODE", "min": 1, "max": 1,
+                "chooser": {"ref": "CONTROLLER"},
+                "modes": [{"id": "x", "effect": gain(1)}, {"id": "y", "effect": [gains]}]}])),
+            ),
+            ("mode", {
+                let mut a = activated(gain(1));
+                a["modes"] = json!({"min": 1, "max": 1,
+                    "modes": [{"id": "x", "effect": gain(1)}, {"id": "y", "effect": [gains]}]});
+                a
+            }),
+            (
+                "trigger",
+                on_event("t", "ENTERS", json!({"ref": "SELF"}), json!([gains])),
+            ),
+        ] {
+            let (status, faults) = support(creature("{0}", json!([a])));
+            assert_eq!(status, SupportStatus::Unsupported, "{name} {how}");
+            assert!(
+                faults.iter().any(|f| f.contains(name)),
+                "{name} {how}: {faults:?}"
+            );
+        }
+        // Either face of a double-faced card, and an emblem.
+        for front in [true, false] {
+            let mut d = creature("{0}", json!([]));
+            d.layout = LayoutBehavior::DfcModal;
+            let mut back = d.faces[0].clone();
+            back.face_kind = FaceKind::Back;
+            back.name = "test.back".into();
+            d.faces.push(back);
+            d.faces[usize::from(!front)].abilities =
+                serde_json::from_value(json!([k.clone()])).unwrap();
+            let (status, faults) = support(d.seal().unwrap());
+            assert_eq!(status, SupportStatus::Unsupported, "{name} {front}");
+            assert!(faults[0].contains(name), "{faults:?}");
+        }
+        let mut emblem = card(SUBJECT, "Emblem", &[], "{0}", json!([k]));
+        emblem.layout = LayoutBehavior::Token;
+        emblem.faces[0].mana_cost = None;
+        let (status, faults) = support(emblem.seal().unwrap());
+        assert_eq!(status, SupportStatus::Unsupported, "{name}");
+        assert!(faults[0].contains(name), "{faults:?}");
+    }
+    // The spellings of a token's ability phrase.
+    for phrase in [
+        "Power-up",
+        "POWER UP",
+        "power_up",
+        "\u{221e}",
+        "Max speed \u{2014} flying",
+    ] {
+        let (status, _) = support(creature(
+            "{0}",
+            json!([activated(json!([token_with(phrase)]))]),
+        ));
+        assert_eq!(status, SupportStatus::Unsupported, "{phrase}");
+    }
+}
+
+/// REQ-DSL-014, REQ-ING-016: naming an unplayable keyword in a predicate, a removal, an event
+/// filter or a rule parameter does not grant it.
+#[test]
+fn req_dsl_014_naming_a_keyword_is_no_grant() {
+    for (name, _) in unplayable() {
+        let has = json!({"zones": ["BATTLEFIELD"], "pred": "HAS_KEYWORD", "keyword": name});
+        let mut filtered = on_event("t", "ACTIVATED", json!({"players": "ALL_PLAYERS"}), gain(1));
+        filtered["trigger"]["event"]["filters"] = json!({"keyword": name});
+        let rule = json!({"kind": "STATIC", "abilityId": "s", "effects": [
+            {"type": "RULE", "kind": "PROHIBITION", "action": "ACTIVATE", "keyword": name}]});
+        for (how, a) in [
+            (
+                "selector",
+                activated(json!([{"op": "DESTROY", "objects": has}])),
+            ),
+            ("subject", on_event("t", "ENTERS", has.clone(), gain(1))),
+            ("filter", filtered),
+            ("rule", rule),
+            (
+                "removal",
+                activated(json!([until_end_of_turn(
+                    json!({"op": "REMOVE_KEYWORD", "keyword": name})
+                )])),
+            ),
+            (
+                "another keyword",
+                keyword(
+                    "EXHAUST",
+                    json!({"cost": free(),
+                "effect": [{"op": "DESTROY", "objects": has}]}),
+                ),
+            ),
+            ("another token", activated(json!([token_with("flying")]))),
+        ] {
+            let (status, faults) = support(creature("{0}", json!([a])));
+            assert_eq!(
+                status,
+                SupportStatus::AutoParsed,
+                "{name} {how}: {faults:?}"
+            );
+        }
+    }
+}
+
+/// REQ-ING-007, REQ-DSL-014: an override that grants such a keyword is refused.
+#[test]
+fn req_ing_007_an_override_cannot_grant_an_unplayable_keyword() {
+    use fineprint_core::support::{CardOverride, Change};
+    let mut engine = RulesEngine::new();
+    let old = bear();
+    let hash = old.source.rules_text_hash.clone();
+    let _ = engine.register_card_definitions(vec![old]);
+    let mut new = bear();
+    let grant = anthem(json!({"op": "ADD_KEYWORD", "keyword": "POWER_UP",
+        "params": {"cost": free()}}));
+    new.faces[0].abilities = serde_json::from_value(json!([grant])).unwrap();
+    let report = engine.register_card_overrides(vec![CardOverride {
+        source_id: "t.bear".into(),
+        rules_text_hash: hash,
+        override_source: None,
+        change: Change::Definition(Box::new(new.seal().unwrap())),
+        tests: vec![],
+    }]);
+    assert!(report.accepted.is_empty(), "{report:?}");
+    assert!(report.rejected[0].reason.contains("POWER_UP"), "{report:?}");
+}
+
+/// REQ-DSL-014: keywords nested in keywords are searched once, not twice for each level.
+#[test]
+fn req_dsl_014_nested_keywords_are_searched_in_bounded_time() {
+    for (inner, status) in [
+        (activated(gain(1)), SupportStatus::AutoParsed),
+        (
+            keyword("POWER_UP", json!({"cost": free()})),
+            SupportStatus::Unsupported,
+        ),
+    ] {
+        let nested = (0..30).fold(inner, |a, _| keyword("SOLVED", json!({"ability": a})));
+        let d = card(SUBJECT, "Enchantment", &["Case"], "{0}", json!([nested]));
+        let (found, faults) = support(d);
+        assert_eq!(found, status, "{faults:?}");
+    }
+}
+
+/// One counter of `kind` on `on`.
+fn mark(kind: &str) -> Value {
+    json!([{"op": "PUT_COUNTERS", "objects": {"ref": "SELF"}, "kind": kind,
+        "count": {"LITERAL": 1}}])
+}
+fn mine() -> Value {
+    json!({"pred": "OWNED_BY", "player": {"ref": "CONTROLLER"}})
+}
+/// A permanent that counts the cards its controller discards and those they cycle.
+fn watcher(id: &str) -> CardDefinitionDSL {
+    let abilities = json!([
+        on_event("d", "DISCARDED", mine(), mark("discarded")),
+        on_event("c", "CYCLED", mine(), mark("cycled")),
+    ]);
+    card(id, "Artifact", &["Clue"], "{0}", abilities)
+}
+/// The (discarded, cycled) counts of the watcher.
+fn watched(t: &Table) -> (i64, i64) {
+    let o = &t.objects("battlefield", "t.watcher")[0];
+    let n = |k: &str| o["counters"][k].as_i64().unwrap_or(0);
+    (n("discarded"), n("cycled"))
+}
+/// "When you cycle this card, you gain 3 life."
+fn when_cycled() -> Value {
+    on_event("w", "CYCLED", json!({"ref": "SELF"}), gain(3))
+}
+/// The subject with `abilities` in hand, the watcher and `extra` on the battlefield, and a
+/// library.
+fn cycle_table(abilities: Value, extra: &[CardDefinitionDSL]) -> Table {
+    let mut cards = vec![
+        (creature("{4}", abilities), 1),
+        (watcher("t.watcher"), 1),
+        (rock(), 2),
+        (mover("t.deck", "Land", "LIBRARY"), 1),
+        (card("t.land", "Land", &["Plains"], "", json!([])), 3),
+    ];
+    cards.extend(extra.iter().map(|d| (d.clone(), 1)));
+    let mut t = Table::new(&cards, 2, 0);
+    t.act("t.deck", None);
+    t.act("t.watcher", None);
+    for d in extra
+        .iter()
+        .filter(|d| d.faces[0].card_types[0] != "Sorcery")
+    {
+        t.act(&d.card_def_id, None);
+    }
+    t
+}
+
+/// REQ-TRG-001, CR 702.29c, 702.29d, 702.29f: cycling and typecycling are one occurrence that is
+/// both a discard and a cycling, and "when you cycle this card" triggers once. A card that names
+/// the graveyard as well does not trigger twice.
+#[test]
+fn req_trg_001_cycling_is_one_discard() {
+    let quality = json!({"pred": "HAS_SUBTYPE", "value": {"name": "Plains"}});
+    let mut in_graveyard = when_cycled();
+    in_graveyard["functionsIn"] = json!(["GRAVEYARD"]);
+    for (params, trigger) in [
+        (json!({"cost": free()}), when_cycled()),
+        (json!({"cost": free()}), in_graveyard),
+        (json!({"cost": free(), "quality": quality}), when_cycled()),
+    ] {
+        let mut t = cycle_table(json!([keyword("CYCLING", params), trigger]), &[]);
+        use_it(&mut t);
+        assert_eq!(watched(&t), (1, 1));
+        assert_eq!(t.life(1), 23);
+        assert_eq!(t.count("graveyards", SUBJECT), 1);
+        assert_eq!(t.count("hands", "t.land"), 1, "the ability resolved");
+    }
+}
+
+/// REQ-TRG-001, CR 702.29c, 702.29d: a "cycles or discards" ability and one for a batch each
+/// trigger once.
+#[test]
+fn req_trg_001_batched_discard_triggers_once() {
+    let mut batched = on_event("b", "DISCARDED", mine(), gain(5));
+    batched["trigger"]["event"]["batch"] = json!("ONE_OR_MORE");
+    let extra = card("t.batch", "Artifact", &[], "{0}", json!([batched]));
+    let mut t = cycle_table(cost_only("CYCLING"), &[extra]);
+    t.act(SUBJECT, Some("k.k0"));
+    assert_eq!((t.life(1), watched(&t)), (25, (1, 1)));
+}
+
+/// REQ-TRG-001, CR 702.29c: the trigger is put on the stack above the cycling ability, so it
+/// resolves first.
+#[test]
+fn req_trg_001_cycled_trigger_resolves_first() {
+    let abilities = json!([keyword("CYCLING", json!({"cost": free()})), when_cycled()]);
+    let mut t = cycle_table(abilities, &[]);
+    t.begin(SUBJECT, Some("k.k0"));
+    for _ in 0..20 {
+        if t.life(1) == 23 {
+            break;
+        }
+        t.step();
+    }
+    assert_eq!(t.life(1), 23);
+    assert_eq!(t.count("hands", "t.land"), 0, "nothing drawn yet");
+    assert!(!t.view()["zones"]["stack"].as_array().unwrap().is_empty());
+}
+
+/// REQ-TRG-001, CR 702.29c: other costs and effects that discard are not cycling, also on a card
+/// that has cycling, and neither is discarding another card to pay for a cycling ability.
+#[test]
+fn req_trg_001_other_discards_are_not_cycling() {
+    let discard_self = json!({"cost": "DISCARD", "selector": {"ref": "SELF"},
+        "count": {"LITERAL": 1}});
+    let own = json!({"kind": "ACTIVATED", "abilityId": "k.own", "functionsIn": ["HAND"],
+        "cost": [discard_self], "effect": gain(1)});
+    let cycling = keyword("CYCLING", json!({"cost": free()}));
+    let mut transmute = keyword("TRANSMUTE", json!({"cost": free()}));
+    transmute["abilityId"] = json!("k.t");
+    for (ability, id) in [(own, "k.own"), (transmute, "k.t.k0")] {
+        let mut t = cycle_table(json!([cycling, ability, when_cycled()]), &[]);
+        let before = t.life(1);
+        t.act(SUBJECT, Some(id));
+        assert_eq!(watched(&t), (1, 0), "{id}");
+        assert_eq!(t.life(1) - before, i64::from(id == "k.own"));
+    }
+    let discard = sorcery(
+        "t.discard",
+        Value::Null,
+        json!([{"op": "DISCARD",
+        "player": {"ref": "CONTROLLER"}, "count": {"LITERAL": 9}}]),
+        &[],
+    );
+    let mut t = cycle_table(json!([cycling, when_cycled()]), &[discard]);
+    t.act("t.discard", None);
+    assert_eq!(watched(&t).1, 0);
+    assert!(watched(&t).0 >= 1);
+    assert_eq!(t.life(1), 20);
+
+    let other = json!({"cost": "DISCARD", "count": {"LITERAL": 1}, "selector": {"zones": ["HAND"],
+        "pred": "HAS_CARD_TYPE", "value": {"name": "Artifact"}}});
+    let mut t = cycle_table(json!([keyword("CYCLING", json!({"cost": other}))]), &[]);
+    t.act(SUBJECT, Some("k.k0"));
+    assert_eq!(watched(&t), (2, 1));
+}
+
+/// A permanent whose ability replaces the discard of a creature card.
+fn bin(replace_with: Value) -> CardDefinitionDSL {
+    let r = json!({"kind": "REPLACEMENT", "abilityId": "r", "replaceWith": [replace_with],
+        "match": {"event": "ZONE_CHANGE", "affected": {"zones": ["HAND"], "pred": "IS_CREATURE"},
+            "filters": {"to": "GRAVEYARD"}}});
+    card("t.bin", "Artifact", &[], "{0}", json!([r]))
+}
+
+/// REQ-TRG-001, CR 702.29c, 118.11: the abilities trigger from whatever zone the card ends up in,
+/// also when an effect did something else instead of the discard.
+#[test]
+fn req_trg_001_cycled_into_another_zone() {
+    let to = |zone: &str| json!({"op": "MODIFY_EVENT", "set": {"to": zone}});
+    let instead = |body: Value| json!({"op": "INSTEAD", "instructions": body});
+    let away = json!([{"op": "MOVE", "objects": {"zones": ["HAND"], "op": "AND",
+        "conditions": [{"pred": "IS_CREATURE"}, mine()]},
+        "toZone": "EXILE"}]);
+    for (what, zone) in [
+        (to("EXILE"), "exile"),
+        (to("LIBRARY"), "libraries"),
+        (to("HAND"), "hands"),
+        (to("BATTLEFIELD"), "battlefield"),
+        (instead(away), "exile"),
+        (instead(gain(0)), "hands"),
+    ] {
+        let abilities = json!([keyword("CYCLING", json!({"cost": free()})), when_cycled()]);
+        let mut t = cycle_table(abilities, &[bin(what.clone())]);
+        t.act(SUBJECT, Some("k.k0"));
+        assert_eq!((watched(&t), t.life(1)), ((1, 1), 23), "{what}");
+        // The cycling ability may draw the card from the library again.
+        let drawn = usize::from(zone == "libraries") * t.count("hands", SUBJECT);
+        assert_eq!(t.count(zone, SUBJECT) + drawn, 1, "{what}");
+    }
+}
+
+/// REQ-CORE-004, REQ-TRG-001, CR 702.29c, 400.2, 602.2a: while the trigger of a cycled card that
+/// went to a library waits, is ordered, is on the stack and resolves, no seat learns the id of
+/// the card, and nobody knows its position after a shuffle. Which card it is, everybody saw.
+#[test]
+fn req_core_004_cycled_into_a_library_stays_hidden() {
+    let may = |who: Value| json!({"op": "MAY", "player": who, "body": gain(1)});
+    let shuffle = json!({"op": "SHUFFLE", "player": {"ref": "CONTROLLER"}});
+    let body = json!([
+        may(json!({"ref": "CONTROLLER"})),
+        shuffle,
+        may(json!({"ref": "EACH_OPPONENT"}))
+    ]);
+    let away = json!([{"op": "MOVE", "objects": {"zones": ["HAND"], "op": "AND",
+        "conditions": [{"pred": "IS_CREATURE"}, mine()]}, "toZone": "LIBRARY"}, shuffle]);
+    for (optional, shuffled, what) in [
+        (
+            false,
+            false,
+            json!({"op": "MODIFY_EVENT", "set": {"to": "LIBRARY"}}),
+        ),
+        (
+            true,
+            false,
+            json!({"op": "MODIFY_EVENT", "set": {"to": "LIBRARY"}}),
+        ),
+        (true, true, json!({"op": "INSTEAD", "instructions": away})),
+    ] {
+        let mut trigger = on_event("w", "CYCLED", json!({"ref": "SELF"}), body.clone());
+        trigger["optional"] = json!(optional);
+        let cycling = keyword("CYCLING", json!({"cost": free()}));
+        let mut t = cycle_table(json!([cycling, trigger]), &[bin(what)]);
+        let action = R::Activate {
+            object: fineprint_base::ids::ObjectId::new(
+                t.objects("hands", SUBJECT)[0]["objectId"].as_str().unwrap()[4..]
+                    .parse()
+                    .unwrap(),
+            ),
+            ability_id: "k.k0".into(),
+        };
+        t.asked.clear();
+        t.answer(action);
+        let id = t.objects("libraries", SUBJECT)[0]["objectId"].clone();
+        let n = &id.as_str().unwrap()[4..];
+        let named = [format!("ObjectId({n})"), format!("object {n} ")];
+        let (mut events, mut resolved) = (String::new(), false);
+        for _ in 0..40 {
+            for viewer in [Viewer::Player(P1), Viewer::Player(P2), Viewer::Spectator] {
+                let view = json!(t.engine.get_player_view(t.session, viewer).unwrap());
+                let new = json!(t.engine.get_domain_events(t.session, viewer).unwrap());
+                for shown in [&view, &new] {
+                    assert!(
+                        !shown.to_string().contains(&id.to_string()),
+                        "{viewer:?}: {shown}"
+                    );
+                }
+                let library = &view["zones"]["libraries"]["PLAYER_1"];
+                let positions = library["knownPositions"].to_string();
+                if shuffled || resolved {
+                    assert!(!positions.contains(SUBJECT), "{viewer:?}: {library}");
+                }
+                events += &new.to_string();
+            }
+            let q = t.request();
+            let text = format!("{q:?}");
+            assert!(
+                !named.iter().any(|n| text.contains(n)),
+                "to {:?}: {text}",
+                q.chooser
+            );
+            resolved |=
+                q.chooser == P2 && matches!(q.payload, ChoicePayload::ChooseOptionalTrigger { .. });
+            if resolved && t.view()["zones"]["stack"] == json!([]) {
+                break;
+            }
+            t.step();
+        }
+        assert!(resolved, "the trigger resolved: {:?}", t.asked);
+        assert!(
+            events.contains(
+                r#"{"abilityId":null,"controllerId":"PLAYER_1","sourceId":null,"stackObjectId""#
+            ),
+            "{events}"
+        );
+        assert!(format!("{:?}", t.asked).contains("hidden card ability w"));
+        assert_eq!(t.life(1), 22);
+    }
+}
+
+/// REQ-TRG-001, CR 702.29c, 400.7: a card with madness that is cycled goes to exile, triggers
+/// there and can be cast.
+#[test]
+fn req_trg_001_cycled_with_madness() {
+    let mut madness = keyword("MADNESS", json!({"cost": [free()]}));
+    madness["abilityId"] = json!("m");
+    let abilities = json!([
+        keyword("CYCLING", json!({"cost": free()})),
+        when_cycled(),
+        madness
+    ]);
+    let mut t = cycle_table(abilities, &[]);
+    t.begin(SUBJECT, Some("k.k0"));
+    while t.view()["zones"]["stack"] != json!([]) || t.request().chooser != P1 {
+        if let ChoicePayload::ChooseCostsAndX { .. } = t.request().payload {
+            t.answer(R::ConfigureCosts {
+                alternative: Some(0),
+                additional: vec![],
+                x: None,
+                symbol_options: vec![],
+                harmonize: None,
+            });
+        } else {
+            t.step();
+        }
+    }
+    assert_eq!((watched(&t), t.life(1)), ((1, 1), 23));
+    assert_eq!(t.count("battlefield", SUBJECT), 1, "cast for madness");
+}
+
+fn level(cmp: &str, n: u32) -> Value {
+    json!({"pred": "HAS_COUNTER", "kind": "level", "cmp": cmp, "value": {"LITERAL": n}})
+}
+/// The printed band {LEVEL min-max} (or {LEVEL min+}) of a leveler with an ability.
+fn band(min: u32, max: Option<u32>, size: i64, granted: Value) -> Value {
+    let mut conditions = vec![json!({"pred": "SAME_AS", "ref": "SELF"}), level("GE", min)];
+    conditions.extend(max.map(|n| level("LE", n)));
+    json!({"kind": "STATIC", "abilityId": format!("band{min}"), "effects": [
+        layer_6(json!({"zones": ["BATTLEFIELD"], "op": "AND", "conditions": conditions}),
+            json!({"op": "ADD_ABILITY", "ability": granted})),
+        {"type": "CHAR", "layer": "7b", "affected": {"sameAsLayer": "6"},
+            "modification": {"op": "SET_BASE_PT", "power": size, "toughness": size}}]})
+}
+fn leveler() -> CardDefinitionDSL {
+    let mut first = activated(gain(1));
+    first["abilityId"] = json!("k.first");
+    let mut second = activated(gain(2));
+    second["abilityId"] = json!("k.second");
+    let mut d = creature(
+        "{0}",
+        json!([
+            keyword("LEVEL_UP", json!({"cost": free()})),
+            band(1, Some(1), 4, first),
+            band(2, None, 6, second),
+        ]),
+    );
+    d.layout = LayoutBehavior::Leveler;
+    d.seal().unwrap()
+}
+
+/// REQ-DSL-014, REQ-ACT-001, CR 711.2a, 711.2b, 711.4, 711.5, 711.6, 613.4b: a level band is a
+/// static ability with a selector. The creature has the printed size below the first band and
+/// outside the battlefield, and each band's size and ability at its levels only.
+#[test]
+fn req_dsl_014_level_bands() {
+    assert_eq!(support(leveler()), (SupportStatus::AutoParsed, vec![]));
+    let mut t = Table::new(&[(leveler(), 2), (bear(), 1)], 2, 0);
+    t.act(SUBJECT, None);
+    t.act("t.bear", None);
+    let look = |t: &Table| {
+        let mut offered = offers(t);
+        offered.sort();
+        (stats(&t.objects("battlefield", SUBJECT)[0]), offered)
+    };
+    let ids = |all: &[&str]| all.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    assert_eq!(look(&t), ((2, 2), ids(&["k.k0"])));
+    t.act(SUBJECT, Some("k.k0"));
+    assert_eq!(look(&t), ((4, 4), ids(&["k.first", "k.k0"])));
+    t.act(SUBJECT, Some("k.first"));
+    assert_eq!(t.life(1), 21);
+    t.act(SUBJECT, Some("k.k0"));
+    assert_eq!(look(&t), ((6, 6), ids(&["k.k0", "k.second"])));
+    t.act(SUBJECT, Some("k.k0"));
+    assert_eq!(look(&t), ((6, 6), ids(&["k.k0", "k.second"])), "level 3");
+    assert_eq!(stats(&t.objects("hands", SUBJECT)[0]), (2, 2), "in hand");
+    assert_eq!(stats(&t.objects("battlefield", "t.bear")[0]), (2, 2));
+}
+
+/// REQ-DSL-014, REQ-ING-016: a band written with a `condition` is unsupported.
+#[test]
+fn req_dsl_014_conditional_level_bands_are_unsupported() {
+    let a = json!({"kind": "STATIC", "abilityId": "band", "condition": level("GE", 1),
+        "effects": [{"type": "CHAR", "layer": "7b", "affected": {"ref": "SELF"},
+            "modification": {"op": "SET_BASE_PT", "power": 4, "toughness": 4}}]});
+    let mut d = creature(
+        "{0}",
+        json!([keyword("LEVEL_UP", json!({"cost": free()})), a]),
+    );
+    d.layout = LayoutBehavior::Leveler;
+    let (status, faults) = support(d.seal().unwrap());
+    assert_eq!(status, SupportStatus::Unsupported);
+    assert!(!faults.is_empty());
 }

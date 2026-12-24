@@ -28,7 +28,9 @@ use fineprint_dsl::text::RewritableCategory;
 use fineprint_dsl::vocab::RulesVocabulary;
 
 use super::counters_tests::THost;
-use super::zones_tests::{Host, all_players, controller, ctx_with, err_text, lit, objs, p};
+use super::zones_tests::{
+    Host, all_players, controller, ctx_with, err_text, limit_text, lit, objs, p,
+};
 use super::*;
 use crate::choice::{ChoiceContext, ChoiceError, ChoiceResponse, ChoiceSession, Interrupt, Status};
 use crate::events::{EventBatch, GameEvent, History, ZoneChangeCause};
@@ -1601,7 +1603,7 @@ fn reflexive_trigger_action_failure_propagates() {
             body: vec![gain(1)],
         }]),
     );
-    assert_eq!(err_text(r), "REPEAT count 5000 is above the limit 4096");
+    assert_eq!(limit_text(r), "REPEAT count 5000 is above the limit 4096");
     assert!(out.queued.is_empty());
 }
 

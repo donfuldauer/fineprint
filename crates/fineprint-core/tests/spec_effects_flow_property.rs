@@ -94,10 +94,8 @@ fn prop3_repeat_while_bounded_or_faults_req_dsl_010() {
         assert_eq!(r.after.life(P1), 20 + runs, "k {k} m {m}");
         if k > i64::from(m) {
             assert_eq!(
-                r.out,
-                Err(ChoiceError::Procedure(format!(
-                    "engine fault: REPEAT_WHILE exceeded maxIter {m}"
-                ))),
+                r.work_limit_error(),
+                format!("engine fault: REPEAT_WHILE exceeded maxIter {m}"),
                 "k {k} m {m}"
             );
         } else {

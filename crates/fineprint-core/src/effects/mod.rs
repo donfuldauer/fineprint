@@ -92,6 +92,7 @@ pub(crate) use flow::MAX_REPEAT;
 pub(crate) use flow::ask_yes_no;
 pub use flow::{FlowHost, Remembered, VoteChoice, execute_flow_instruction};
 pub use state::{DoubleFaced, KeywordAction, StateHost, execute_state_instruction};
+pub(crate) use tokens::inline_spec;
 pub use tokens::{
     TokenFaceSpec, TokenHost, TokenSpec, execute_token_instruction, token_spec_from_vocabulary,
 };
@@ -109,7 +110,8 @@ use fineprint_dsl::expr::{
 
 use crate::choice::{
     ChoiceContext, ChoiceError, ChoiceReason, ChoiceResponse, ChoiceTarget, Generated, Interrupt,
-    ResolvedCandidates, ResolvedChoice, ResolvedDivision, generate_request,
+    ResolvedCandidates, ResolvedChoice, ResolvedDivision, WorkLimit, WorkLimitKind,
+    generate_request,
 };
 use crate::events::EventBatch;
 use crate::interp::{
@@ -197,6 +199,19 @@ pub trait EffectHost: InterpEnv {
         choices: &mut ChoiceContext<'_>,
         batch: EventBatch,
     ) -> Result<BusReport, Interrupt>;
+    /// Asked before `more` new objects are prepared for one instruction. A live match counts the
+    /// objects a resolution creates; other hosts have no limit.
+    ///
+    /// # Errors
+    /// [`ChoiceError::WorkLimit`] if they would be too many (nothing changed).
+    fn reserve_objects(&self, _more: usize) -> Result<(), Interrupt> {
+        Ok(())
+    }
+    /// Whether a replacement effect could apply to a draw of `player` (CR 121.6) while an
+    /// instruction draws many cards, whatever its condition is now.
+    fn draw_could_be_replaced(&mut self, player: PlayerId) -> bool {
+        self.registry_mut().replaces_draws_of(player)
+    }
     /// The replacement and prevention registry the host's bus reads.
     fn registry_mut(&mut self) -> &mut ReplacementRegistry;
     /// A fresh effect id: ascending and deterministic.
@@ -265,7 +280,7 @@ pub trait EffectHost: InterpEnv {
 // ---------------------------------------------------------------------------------------------
 
 /// The most events one instruction may emit by repetition (one `DRAW` card per bus call). A
-/// larger count is refused rather than truncated (R3: no unbounded work).
+/// larger count is a [`WorkLimit`] rather than truncated (R3: no unbounded work).
 pub(crate) const MAX_REPEATED_EVENTS: i64 = 4096;
 
 /// The pinned error for a part this unit does not support yet.
@@ -285,6 +300,14 @@ fn wrong_family(family: &str, op: &str) -> Interrupt {
 /// A procedure failure.
 fn failure(msg: impl Into<String>) -> Interrupt {
     Interrupt::Error(ChoiceError::Procedure(msg.into()))
+}
+
+/// The error of `instruction`, whose count `n` is above [`MAX_REPEATED_EVENTS`].
+fn above_limit(kind: WorkLimitKind, instruction: &'static str, n: i64) -> Interrupt {
+    let wide = |n: i64| u64::try_from(n).unwrap_or(0);
+    WorkLimit::new(kind, wide(n), wide(MAX_REPEATED_EVENTS))
+        .of_instruction(instruction)
+        .into()
 }
 
 /// A malformed expression (REQ-DSL-003).

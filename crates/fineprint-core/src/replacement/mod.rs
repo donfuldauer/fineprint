@@ -32,7 +32,7 @@
 //! permanent) offer no effect (CR 614.7, CR 614.7a, CR 701.26a). An event of a later batch of
 //! the call that names an object an earlier batch moved, as its affected object, an `Attach`
 //! host or a `BecomeCopy` copied object, is ignored (CR 101.3, CR 400.7). One call takes up at
-//! most [`MAX_BUS_EVENTS`] events.
+//! most [`bus_budget`] events and creates at most [`MAX_CREATED_OBJECTS`] objects.
 //!
 //! **Prevention (CR 615.1, CR 615.6, CR 615.7).** Prevention effects are [`Action::Prevent`] effects; [`Shield`]s
 //! limit uses or the damage pool and exhausted effects leave the registry. Counter-backed
@@ -81,11 +81,11 @@ mod types;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use bus::destruction_is_replaced;
 pub use bus::{
-    BusReport, MAX_BUS_EVENTS, MAX_CHILD_DEPTH, MAX_REPEATS, ProviderRefresh, process_batch,
-    process_batch_refreshing, process_event, process_event_refreshing,
+    BusReport, MAX_BUS_EVENTS, MAX_CHILD_DEPTH, MAX_CREATED_OBJECTS, MAX_REPEATS, ProviderRefresh,
+    bus_budget, process_batch, process_batch_refreshing, process_event, process_event_refreshing,
 };
+pub(crate) use bus::{destruction_is_replaced, process_batch_leaving_out};
 pub use etb::{
     CopyAbilities, EtbAction, EtbApplied, EtbChoiceKind, EtbCondition, EtbContext, EtbEffect,
     EtbEffects, EtbEntry, EtbError, EtbOption, EtbResolved, EtbScope, ProjectedPermanent,

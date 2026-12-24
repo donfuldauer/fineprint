@@ -230,6 +230,10 @@ impl World {
         }
     }
     pub(super) fn script(&self, req: &CastRequest) -> Script {
+        self.script_with(req, self.awaken_instance(req, None).as_deref())
+    }
+    /// The script of `req`. Of several awaken abilities only `awaken` applies (CR 118.9a).
+    fn script_with(&self, req: &CastRequest, awaken: Option<&str>) -> Script {
         if face_down_cast(req).is_some() {
             return Script::default();
         }
@@ -239,6 +243,7 @@ impl World {
             return Script::new(a.targets.unwrap_or_default(), a.modes, a.effect);
         }
         let mut out = Script::default();
+        let mut awakened = false;
         if let Some(face) = self.request_face(req) {
             for a in &face.abilities {
                 match (a, &req.kind) {
@@ -254,6 +259,14 @@ impl World {
                     (AbilityAST::Keyword(k), CastKind::Spell { cast_mode, .. })
                         if spell_facts(face).permanent.is_none() =>
                     {
+                        if let Some(chosen) = awaken
+                            && super::awaken::is_awaken(k)
+                        {
+                            if awakened || k.base.ability_id != chosen {
+                                continue;
+                            }
+                            awakened = true;
+                        }
                         for a in keyword_spell_abilities(k, cast_mode) {
                             out.push_keyword_ability(a);
                         }
@@ -426,7 +439,7 @@ impl World {
         if matches!(&req.kind, CastKind::Spell { cast_mode, .. } if cast_mode == "OVERLOAD") {
             return Announce::Legal(self.all_modes(req));
         }
-        let mut ctx = context(req.caster, req.object);
+        let mut ctx = self.linked_context(req.caster, req.object);
         let spell = matches!(req.kind, CastKind::Spell { .. });
         let fill = |ctx: &EvalContext, slot: &TargetSlotAST, effect: &[Instruction]| {
             slot.min as usize <= self.script_candidates(ctx, slot, effect, spell).len()
@@ -446,7 +459,6 @@ impl World {
                     .announced_x(req, &[*i], x)
                     .and_then(|x| i64::try_from(x).ok());
                 m.targets.iter().flatten().all(|s| fill(&ctx, s, &m.effect))
-                    && self.mode_allows_x(req, *i, x)
             })
             .map(|(i, _)| i)
             .collect();
@@ -508,14 +520,11 @@ impl World {
             found => matches!(found, Announce::Legal(_)),
         };
         let every = self.all_modes(req);
-        let Some((lo, mut hi)) = self.announced_spec(req, &every).x_range else {
+        let Some((lo, hi)) = self.announced_spec(req, &every).x_range else {
             // CR 107.3j. An X that is neither announced nor chosen is 0.
             return unannounced && pay(0, None);
         };
         let free = self.announces_undefined_x(req, &every);
-        if free {
-            hi = self.greatest_x_of_modes(req, &every, hi);
-        }
         if hi.saturating_sub(lo) >= PROBE_BUDGET as u64 {
             return pay(lo, None);
         }
@@ -686,7 +695,15 @@ impl World {
         proposal: &Proposal,
     ) -> Result<(), Interrupt> {
         self.check_action()?;
-        let mut script = self.script(req).select(&proposal.modes);
+        let awaken = self
+            .play
+            .awaken
+            .get(&id)
+            .cloned()
+            .or_else(|| self.awaken_instance(req, proposal.costs.alternative));
+        let mut script = self
+            .script_with(req, awaken.as_deref())
+            .select(&proposal.modes);
         if let CastKind::Spell { cast_mode, .. } = &req.kind
             && matches!(cast_mode.as_str(), "OVERLOAD" | "BESTOW" | "CLEAVE")
         {
@@ -1141,6 +1158,9 @@ impl World {
 
     pub(super) fn pop_entry(&mut self, id: ObjectId) {
         self.play.sneak.remove(&id);
+        self.play.awaken.remove(&id);
+        self.play.links.entry_left(id);
+        self.end_stack_reveal(id);
         let mut storm_source = None;
         if let Some(e) = self.play.stack.iter().find(|e| e.id == id)
             && let EntryKind::Triggered(t) = &e.kind
@@ -1257,9 +1277,10 @@ impl CastState for World {
         if matches!(&req.kind,CastKind::Spell{cast_mode,..} if cast_mode=="OVERLOAD") {
             return vec![];
         }
-        let mut ctx = context(req.caster, req.object);
+        let mut ctx = self.linked_context(req.caster, req.object);
         ctx.x = costs.x.and_then(|n| i64::try_from(n).ok());
-        let script = self.script(req).select(modes);
+        let awaken = self.awaken_instance(req, costs.alternative);
+        let script = self.script_with(req, awaken.as_deref()).select(modes);
         let spell = matches!(req.kind, CastKind::Spell { .. });
         script
             .slots
@@ -1280,9 +1301,10 @@ impl CastState for World {
             .and_then(|(slot, _)| *slot)
     }
     fn division_groups(&self, req: &CastRequest, proposal: &Proposal) -> Vec<(Option<usize>, u64)> {
-        let mut ctx = context(req.caster, req.object);
+        let mut ctx = self.linked_context(req.caster, req.object);
         ctx.x = proposal.costs.x.and_then(|x| i64::try_from(x).ok());
-        self.script(req)
+        let awaken = self.awaken_instance(req, proposal.costs.alternative);
+        self.script_with(req, awaken.as_deref())
             .select(&proposal.modes)
             .divisions(self, &ctx)
             .into_iter()
@@ -1369,65 +1391,15 @@ impl World {
     }
 }
 
-impl ResolveState for World {
-    fn stack_top(&self) -> Option<ObjectId> {
-        self.play.stack.last().map(|e| e.id)
-    }
-    fn stack_entry(&self, id: ObjectId) -> Option<StackEntry> {
-        self.play.stack.iter().find(|e| e.id == id).cloned()
-    }
-    fn source_in_original_zone(&self, e: &StackEntry) -> bool {
-        e.source.is_some_and(|s| self.zones.object(s).is_some())
-    }
-    fn target_in_original_zone(&self, _: &StackEntry, t: &TargetRecord) -> bool {
-        match t.target {
-            ChoiceTarget::Player(p) => !self.has_lost(p),
-            ChoiceTarget::Object(o) => {
-                self.zones.object(o).is_some()
-                    || self
-                        .play
-                        .stack
-                        .iter()
-                        .any(|e| e.id == o && !matches!(e.kind, EntryKind::Spell(_)))
-            }
-        }
-    }
-    fn target_still_matches(&self, e: &StackEntry, t: &TargetRecord, _: SourceView) -> bool {
-        let mut ctx = context(e.controller, e.source.unwrap_or(e.id));
-        ctx.x = self
-            .play
-            .proposals
-            .get(&e.id)
-            .and_then(|p| p.costs.x)
-            .and_then(|n| i64::try_from(n).ok());
-        // CR 608.2b. The slots of a trigger can name what its event bound, as at placement.
-        if let EntryKind::Triggered(t) = &e.kind {
-            super::triggers::bind_fields(&mut ctx, &t.bindings);
-        }
-        let spell = matches!(e.kind, EntryKind::Spell(_));
-        self.play.slots.get(&e.id).is_some_and(|v| {
-            v.iter().any(|s| {
-                s.slot == t.slot
-                    && self
-                        .script_candidates(&ctx, s, &e.instructions, spell)
-                        .contains(&t.target)
-            })
-        })
-    }
-    fn intervening_if_holds(&self, e: &StackEntry, _: SourceView) -> bool {
-        self.trigger_condition(e)
-    }
-    fn execute_instruction(
+impl World {
+    /// Instruction `index` of the resolving object, special forms of it first.
+    fn carry_out_step(
         &mut self,
         choices: &mut ChoiceContext<'_>,
         e: &StackEntry,
         index: usize,
         check: &TargetCheck,
-        _: SourceView,
     ) -> Result<(), Interrupt> {
-        if choices.resolution_ended() {
-            return Ok(());
-        }
         // An earlier instruction can have changed the top card a player may look at.
         if self
             .zones
@@ -1724,7 +1696,84 @@ impl ResolveState for World {
             )
             .map_err(Interrupt::Error);
         }
-        self.instruction(choices, &ctx, &e.instructions[index])
+        let haunts = self.about_to_haunt(e, index);
+        self.instruction(choices, &ctx, &e.instructions[index])?;
+        if let Some(card) = haunts {
+            self.note_haunting(e, &ctx, card);
+        }
+        Ok(())
+    }
+}
+
+impl ResolveState for World {
+    fn stack_top(&self) -> Option<ObjectId> {
+        self.play.stack.last().map(|e| e.id)
+    }
+    fn stack_entry(&self, id: ObjectId) -> Option<StackEntry> {
+        self.play.stack.iter().find(|e| e.id == id).cloned()
+    }
+    fn source_in_original_zone(&self, e: &StackEntry) -> bool {
+        e.source.is_some_and(|s| self.zones.object(s).is_some())
+    }
+    fn target_in_original_zone(&self, _: &StackEntry, t: &TargetRecord) -> bool {
+        match t.target {
+            ChoiceTarget::Player(p) => !self.has_lost(p),
+            ChoiceTarget::Object(o) => {
+                self.zones.object(o).is_some()
+                    || self
+                        .play
+                        .stack
+                        .iter()
+                        .any(|e| e.id == o && !matches!(e.kind, EntryKind::Spell(_)))
+            }
+        }
+    }
+    fn target_still_matches(&self, e: &StackEntry, t: &TargetRecord, _: SourceView) -> bool {
+        let mut ctx = context(e.controller, e.source.unwrap_or(e.id));
+        ctx.x = self
+            .play
+            .proposals
+            .get(&e.id)
+            .and_then(|p| p.costs.x)
+            .and_then(|n| i64::try_from(n).ok());
+        // CR 608.2b. The slots of a trigger can name what its event bound, as at placement.
+        if let EntryKind::Triggered(t) = &e.kind {
+            super::triggers::bind_fields(&mut ctx, &t.bindings);
+        }
+        self.install_links(&mut ctx);
+        let spell = matches!(e.kind, EntryKind::Spell(_));
+        self.play.slots.get(&e.id).is_some_and(|v| {
+            v.iter().any(|s| {
+                s.slot == t.slot
+                    && self
+                        .script_candidates(&ctx, s, &e.instructions, spell)
+                        .contains(&t.target)
+            })
+        })
+    }
+    fn intervening_if_holds(&self, e: &StackEntry, _: SourceView) -> bool {
+        self.trigger_condition(e)
+    }
+    fn execute_instruction(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        e: &StackEntry,
+        index: usize,
+        check: &TargetCheck,
+        _: SourceView,
+    ) -> Result<(), Interrupt> {
+        // SRS 12.1. Once the instruction budget is used up, the object finishes resolving.
+        if choices.resolution_ended()
+            || choices.loop_halted
+            || self.game_over.is_some()
+            || self.work_spent()
+        {
+            return Ok(());
+        }
+        let name = e.instructions[index].name();
+        self.leaving_out(name, e.source.or(Some(e.id)), |w| {
+            w.carry_out_step(choices, e, index, check)
+        })
     }
     fn remove_ability(&mut self, id: ObjectId) {
         self.play.equip_luminaries.remove(&id);

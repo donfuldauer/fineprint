@@ -22,16 +22,18 @@ use fineprint_dsl::expr::{
 
 use super::continuous::ContinuousHost;
 use super::{
-    Prohibited, apnap, effective_spec, env, failure, first_player, interp_err, objects_of,
-    players_of, random_index, reveal_to_of, u64_of, unsupported, value_of, wrong_family,
+    Prohibited, above_limit, apnap, effective_spec, env, failure, first_player, interp_err,
+    objects_of, players_of, random_index, reveal_to_of, u64_of, unsupported, value_of,
+    wrong_family,
 };
 use crate::choice::{
     ChoiceContext, ChoiceError, ChoiceReason, ChoiceResponse, Generated, Interrupt,
-    ResolvedCandidates, ResolvedChoice, generate_request,
+    ResolvedCandidates, ResolvedChoice, WorkLimit, WorkLimitKind, generate_request,
 };
 use crate::interp::{EvalContext, Referent, eval_predicate_player};
 
-/// The largest REPEAT count (R3: bounded work); a larger count is refused, not truncated.
+/// The largest REPEAT count (R3: bounded work); a larger count is a [`WorkLimit`], not
+/// truncated.
 pub(crate) const MAX_REPEAT: i64 = 4096;
 
 /// The variable FOR_EACH binds when the instruction names none.
@@ -86,6 +88,11 @@ pub trait FlowHost: ContinuousHost {
         into: MemoryStore,
         value: Remembered,
     ) -> Result<(), ChoiceError>;
+    /// Whether the host carries out no further instruction of this resolution, because its
+    /// budget is used up (SRS 12.1). Every loop then stops.
+    fn work_exhausted(&self) -> bool {
+        false
+    }
 }
 
 /// Runs one instruction of the control-flow family (REQ-DSL-010, REQ-DSL-011): IF, FOR_EACH,
@@ -149,6 +156,9 @@ fn run_body<H: FlowHost>(
     body: &[Instruction],
 ) -> Result<(), Interrupt> {
     for instruction in body {
+        if host.work_exhausted() {
+            break;
+        }
         host.execute_nested(choices, ctx, instruction)?;
     }
     Ok(())
@@ -254,6 +264,9 @@ fn for_each<H: FlowHost>(
     };
     let key = bind.unwrap_or(DEFAULT_BIND);
     for element in elements {
+        if host.work_exhausted() {
+            break;
+        }
         // CR 101.3, CR 400.7: an object that left its zone is gone.
         if let Referent::Object(o) = element
             && host.zones().object(o).is_none()
@@ -291,11 +304,12 @@ fn repeat<H: FlowHost>(
 ) -> Result<(), Interrupt> {
     let n = value_of(host, ctx, times)?;
     if n > MAX_REPEAT {
-        return Err(failure(format!(
-            "REPEAT count {n} is above the limit {MAX_REPEAT}"
-        )));
+        return Err(above_limit(WorkLimitKind::RepeatCount, "REPEAT", n));
     }
     for _ in 0..n.max(0) {
+        if host.work_exhausted() {
+            break;
+        }
         run_body(host, choices, ctx, body)?;
     }
     Ok(())
@@ -315,13 +329,16 @@ fn repeat_while<H: FlowHost>(
 ) -> Result<(), Interrupt> {
     let mut iterations: u32 = 0;
     loop {
-        if !holds(host, ctx, cond)? {
+        if host.work_exhausted() || !holds(host, ctx, cond)? {
             return Ok(());
         }
         if iterations == max_iter {
-            return Err(failure(format!(
-                "engine fault: REPEAT_WHILE exceeded maxIter {max_iter}"
-            )));
+            let limit = u64::from(max_iter);
+            return Err(
+                WorkLimit::new(WorkLimitKind::RepeatWhile, limit.saturating_add(1), limit)
+                    .of_instruction("REPEAT_WHILE")
+                    .into(),
+            );
         }
         run_body(host, choices, ctx, body)?;
         iterations += 1;
@@ -477,6 +494,9 @@ fn choose_mode<H: FlowHost>(
             inner.that_player = Some(who);
         }
         for i in chosen {
+            if host.work_exhausted() {
+                return Ok(());
+            }
             run_body(host, choices, &inner, &modes[i].effect)?;
         }
     }

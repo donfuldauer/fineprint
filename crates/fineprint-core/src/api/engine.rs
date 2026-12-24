@@ -385,8 +385,22 @@ struct Settled {
     /// The batches of the live world that earlier calls reported.
     logged: usize,
     /// The new markers of the live world. Those of other games are dropped: their object ids
-    /// mean something else in the live world, which projects the notifications.
+    /// mean something else in the live world, which projects the notifications. A work-limit
+    /// fault stays: its public part names no object.
     markers: Vec<super::domain::Marker>,
+}
+
+impl Settled {
+    /// The game that published `more` is left for another one.
+    fn leave_game<'m>(&mut self, more: impl IntoIterator<Item = &'m super::domain::Marker>) {
+        self.markers.extend(more.into_iter().cloned());
+        self.markers.retain_mut(|(at, event)| {
+            // Reported before anything of the other game.
+            *at = 0;
+            matches!(event, crate::view::OmniscientEvent::EngineFault { kind, .. }
+                if kind == crate::loops::WORK_LIMIT_EXCEEDED)
+        });
+    }
 }
 
 /// What an accepted call may change before it can still fail (REQ-API-002).
@@ -750,7 +764,7 @@ impl Session {
                             .map_err(internal)?;
                         self.parents
                             .push(self.chunk.replace(next).ok_or(ApiError::NoPendingChoice)?);
-                        out.markers.clear();
+                        out.leave_game(self.live.play.domain.iter().skip(seen.markers));
                         seen = Reported::default();
                         out.logged = 0;
                         continue;
@@ -774,7 +788,7 @@ impl Session {
                     if state.game_over.is_some() && !self.parents.is_empty() {
                         out.before.extend(seen.events(&state));
                         seen = self.resume_parent(state.subgame_exclusions())?;
-                        out.markers.clear();
+                        out.leave_game([]);
                         out.logged = seen.batches;
                         continue;
                     }

@@ -209,6 +209,9 @@ struct Fake {
     pool: ManaPool,
     prng: Pcg64Dxsm,
     fail_apply: bool,
+    /// Paying a cost item exceeds a work limit.
+    limited: bool,
+    noted: u32,
     random_repeat: bool,
     history: Option<SpellHistory>,
     recorded: u32,
@@ -252,6 +255,8 @@ impl Fake {
             pool: ManaPool::new(),
             prng: Pcg64Dxsm::from_u64_seed(5),
             fail_apply: false,
+            limited: false,
+            noted: 0,
             random_repeat: false,
             history: None,
             recorded: 0,
@@ -431,6 +436,24 @@ impl PayState for Fake {
         item: &CostAST,
     ) -> Result<ManaActivation, PayError> {
         pay_cost_node(self, player, o(SOURCE), item)
+    }
+
+    fn pay_cost_item_with_choices(
+        &mut self,
+        _ctx: &mut ChoiceContext<'_>,
+        player: PlayerId,
+        stack_object: ObjectId,
+        item: &CostAST,
+    ) -> Result<Result<ManaActivation, PayError>, Interrupt> {
+        if self.limited {
+            let kind = crate::choice::WorkLimitKind::BusDepth;
+            return Err(crate::choice::WorkLimit::new(kind, 65, 64).into());
+        }
+        Ok(self.pay_cost_item(player, stack_object, item))
+    }
+
+    fn note_work_limit(&mut self, _limit: &crate::choice::WorkLimit) {
+        self.noted += 1;
     }
 
     fn pay_life(&mut self, _player: PlayerId, amount: u64) -> Result<(), PayError> {
@@ -2004,4 +2027,20 @@ fn property_rollback_restores_hash() {
         }
     }
     assert!(rollbacks > 0 && activated > 0);
+}
+
+/// REQ-CAST-001, REQ-API-002; CR 602.2b, 734.1: an activation whose cost exceeds a work limit is
+/// reversed, not refused with an error. The use isn't counted.
+#[test]
+fn activate_above_a_work_limit_is_reversed() {
+    let mut fake = Fake::new();
+    fake.limited = true;
+    let (s, out) = go(&fake);
+    let ActivateOutcome::RolledBack(r) = out else {
+        panic!("{out:?}")
+    };
+    assert_eq!(r.reason, ActivateStopReason::WorkLimit);
+    assert_eq!(r.priority_player, fake.priority);
+    assert_eq!((s.noted, s.recorded, s.stack.len()), (1, 0, 0));
+    assert!(s.tapped.is_empty());
 }
