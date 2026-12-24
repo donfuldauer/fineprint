@@ -18267,6 +18267,16 @@ The keyword of an activation is taken from the ability itself, printed or grante
 
 **Alternatives:** undoing the whole resolution (reveals drawn cards and random results, then rewinds them); stopping at the failing instruction (lets a player dodge every later drawback); a drawn match (a losing player could force it, and a limit is not a loop); a pause for the host (also forceable, and the match can't continue by itself); a bound on X at announcement (CR 107.1c allows "any positive number or zero" for "any number", and the count can depend on later state); only raising the limits (moves the stall; time and view size grow too fast); doing the first 4096 (an arbitrary partial result); treating every procedure error this way (an invalid answer could cancel an effect).
 
+## #426 — Inline tokens are built statically at registration
+
+**Decision:** the smoke test builds every inline token that a definition states, on every face and in every kind of ability, before the trial resolution. It walks the serialized abilities with an explicit stack and expands keywords, as the search for unplayable keywords does. Each token is built by the two functions that play uses (`inline_spec` and `token_card`), so the check has no rules of its own about what a token may say. Any failure is a fault that names the ability of the card. A parsed definition becomes UNSUPPORTED and an override is refused. The check is not narrowed to malformed names: a token without card types, with an unknown member or with an unknown color can't be created either, and no fixture, existing test or ingested definition that was run needs one. Faults that planning finds (duplicate ids, zones, unplayable keywords) are still reported first. A token that reaches play without the check is an error, not a panic.
+
+A well-formed name that no keyword has, such as "x", is accepted as before. A malformed name in `ADD_KEYWORD` is outside this check: it causes errors but no panic.
+
+**Rationale:** REQ-ING-007, REQ-ING-008, REQ-ING-010a. The trial resolves only the spell, whose costs are paid beforehand. It never resolves an activated ability, or a triggered ability that the resolution doesn't trigger, and it returns earlier for lands and placed cards. Resolving those abilities would need costs, targets, conditions and zones for each of them.
+
+**Alternatives:** resolving every ability in the smoke test (a separate, much larger item); a second validator of keyword names (it could disagree with play); refusing the name in the DSL schema (`inline` is opaque there, and this would be a contract change); only returning the error in play (the card would be reported as usable).
+
 ## #407 — Player references as the subject of an event
 
 **Decision:** a reference subject also matches the player who acted in the event or was affected by it, if the matcher's own kind has such a player. One table, `subject_shape` in `triggers/event.rs`, says so for every event kind, and detection and registration both read it.

@@ -356,7 +356,7 @@ fn counters_of(what: &str, key: &str, v: &Value) -> Result<BTreeMap<String, i64>
 /// An inline token definition (CR 111.3, CR 111.4): `name`, `colors`, `supertypes`,
 /// `cardTypes` (required, non-empty), `subtypes`, `power`, `toughness`, `abilities`. Without a
 /// name, the name is the subtypes plus the word "Token" (CR 111.4).
-fn inline_spec(map: &BTreeMap<String, Value>) -> Result<TokenSpec, Interrupt> {
+pub(crate) fn inline_spec(map: &BTreeMap<String, Value>) -> Result<TokenSpec, Interrupt> {
     const WHAT: &str = "CREATE_TOKEN inline";
     let mut name = None;
     let mut face = TokenFaceSpec {
