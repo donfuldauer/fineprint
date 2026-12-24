@@ -23,6 +23,7 @@ use fineprint_core::format::{PolicyAction, RULES_BASELINE};
 use fineprint_core::memory::ChoiceValue;
 use fineprint_core::sandbox::{PermanentMutation, SandboxCommand, SandboxRequest};
 use fineprint_core::support::{CardOverride, Change};
+use fineprint_dsl::ability::EventKind;
 use fineprint_dsl::card::{CardDefinitionDSL, FaceKind, LayoutBehavior, SupportStatus};
 use game::*;
 use serde_json::{Value, json};
@@ -650,6 +651,101 @@ fn req_event_002_cr_121_1_player_who_draws_discards_mills_or_sacrifices() {
     }
 }
 
+/// `player` cycles the card `name` from its hand, when next it can.
+fn cycled_by(g: &mut Game, player: usize, name: &str) {
+    let chooser = PlayerId::new(player as u64);
+    g.until("the priority of the player", |g| {
+        g.has_priority() && g.t.request().chooser == chooser && g.stack().is_empty()
+    });
+    let v = g.t.view();
+    let hand = v["zones"]["hands"][format!("PLAYER_{player}")].as_array();
+    let card = hand.unwrap().iter().find(|c| c["cardDefId"] == name);
+    let id = card.expect("the card is in hand")["objectId"].clone();
+    let ChoicePayload::PriorityAction { actions, .. } = g.t.request().payload else {
+        unreachable!()
+    };
+    let action = actions
+        .iter()
+        .find(|a| matches!(a, R::Activate { object, .. } if id == format!("OBJ_{}", object.get())));
+    g.answer(action.expect("cycling is offered").clone());
+    while !g.has_priority() {
+        g.step();
+    }
+    g.settle();
+}
+
+/// REQ-EVENT-002, REQ-DSL-006, REQ-ING-010; CR 702.29c, 702.29d, 701.9a, 109.5, 102.2: "whenever
+/// you cycle a card" and "whenever an opponent cycles a card" trigger for the player who cycled.
+/// One cycling is one discard too; a card that is only discarded is not cycled. "When you cycle
+/// this card" still follows the card.
+#[test]
+fn req_event_002_cr_702_29d_player_who_cycles() {
+    for subject in [you(), rivals(), everyone(), itself(), Value::Null] {
+        check(
+            true,
+            &format!("{subject} on CYCLED"),
+            &matcher("CYCLED", &subject),
+        );
+    }
+    const OWN: i64 = 10;
+    let cycler = |id: &str| {
+        let free = json!({"cost": {"cost": "PAY_MANA", "mana": "{0}"}});
+        let own = triggered("own", event("CYCLED", &itself()), json!([gain(lit(OWN))]));
+        let abilities = json!([keyword("CYCLING", free), own]);
+        card(id, "Creature", &[], "{0}", abilities)
+    };
+    let discards = [
+        tallied("dropyou", "DISCARDED", &you()),
+        tallied("droprival", "DISCARDED", &rivals()),
+        tallied("drop", "DISCARDED", &Value::Null),
+    ];
+    let names = [
+        "you",
+        "rival",
+        "group",
+        "plain",
+        "dropyou",
+        "droprival",
+        "drop",
+    ];
+    for seats in [2, 3] {
+        let mut g = watched(
+            seats,
+            watcher("CYCLED", &both(), &discards),
+            vec![cycler("test.wheel"), cycler("test.spare")],
+            vec![at_player(
+                "toss",
+                on_player("DISCARD", target(0), "count", 100),
+            )],
+        );
+        for player in 1..=seats {
+            let what = format!("player {player} of {seats}");
+            let (own, theirs) = if player == 1 { (1, 0) } else { (0, 1) };
+            let seen = new_on(&mut g, WATCHER, &names, |g| {
+                cycled_by(g, player, "test.wheel");
+            });
+            assert_eq!(seen, [own, theirs, 1, 1, own, theirs, 1], "{what} cycles");
+            assert_eq!(g.held("graveyards", player, "test.wheel"), 1, "{what}");
+            // Its own ability triggers once; that of the other card, still in hand, does not.
+            assert_eq!(g.life(player), 20 + OWN, "{what} cycles");
+
+            // Another card with cycling is discarded by an effect, with the rest of the hand.
+            let hand = g.t.view()["zones"]["hands"][THREE[player - 1]].clone();
+            let n = hand.as_array().unwrap().len() as i64;
+            let seen = new_on(&mut g, WATCHER, &names, |g| {
+                g.run("toss", &[THREE[player - 1]]);
+            });
+            assert_eq!(
+                seen,
+                [0, 0, 0, 0, own * n, theirs * n, n],
+                "{what} discards {n}"
+            );
+            assert_eq!(g.held("graveyards", player, "test.spare"), 1, "{what}");
+            assert_eq!(g.life(player), 20 + OWN, "{what} discards");
+        }
+    }
+}
+
 /// REQ-EVENT-002, REQ-DSL-006; CR 112.2, 109.5, 102.2: "whenever you cast a spell" and "whenever
 /// an opponent casts a spell".
 #[test]
@@ -1013,41 +1109,78 @@ fn req_ing_010_life_subject_that_nothing_supplies_is_reported() {
     }
 }
 
-/// REQ-ING-010, REQ-DSL-006, REQ-EVENT-002: CHOSEN and LINKED are reported too. One that is
-/// accepted has to work in a match: the chosen player, or (CR 120.1) the linked source of damage.
-/// No effect links a player, so LINKED is always reported on a gain, which has no object.
+/// REQ-ING-010, REQ-DSL-006: these are never supplied when an event is matched, whatever the event.
+#[test]
+fn req_ing_010_subject_that_nothing_supplies_is_reported_on_every_event() {
+    for kind in EventKind::ALL {
+        let kind = kind.as_str();
+        // The control: the event itself is supported.
+        check(true, kind, &matcher(kind, &Value::Null));
+        for subject in [reference("THAT_PLAYER"), target(0), bound("$p")] {
+            check(
+                false,
+                &format!("{subject} on {kind}"),
+                &matcher(kind, &subject),
+            );
+        }
+    }
+}
+
+/// REQ-ING-010, REQ-DSL-006, REQ-EVENT-002; CR 607.1: a link of the source can supply both LINKED
+/// and CHOSEN, so a card that uses one as a subject is supported, and it triggers for the linked
+/// object only: the source of the damage that made a player lose life (CR 120.1), or the permanent
+/// that became tapped. Without a link they match nothing.
+///
+/// No instruction, keyword or sandbox command of the public API links a *player* so that either
+/// reference names it. So nothing is claimed here about either one on LIFE_GAINED and the other
+/// events that never have an object.
 #[test]
 fn req_ing_010_chosen_and_linked_subjects_are_reported_or_work() {
-    let chosen = LIFE.map(|kind| supported(&matcher(kind, &keyed("CHOSEN"))));
-    assert_eq!(chosen[0], chosen[1], "CHOSEN");
-    if chosen[0] {
-        follows_the_remembered_player(&keyed("CHOSEN"));
-    }
-    if supported(&matcher("LIFE_LOST", &keyed("LINKED"))) {
+    let subjects = [("linked", keyed("LINKED")), ("chosen", keyed("CHOSEN"))];
+    let names = ["linked", "chosen", "plain"];
+    let hit = at_player("hit", damage(target(0), 1));
+    let tap = button(
+        "tap",
+        &[],
+        json!([{"op": "TAP_OR_UNTAP", "action": "TAP", "objects": itself()}]),
+    );
+    for (kind, ability, aim) in [
+        ("LIFE_LOST", "hit", &["PLAYER_2"][..]),
+        ("TAPPED", "tap", &[][..]),
+    ] {
+        for (name, subject) in &subjects {
+            check(true, &format!("{name} on {kind}"), &matcher(kind, subject));
+        }
         let mut link = button(
             "link",
             &[],
             json!([{"op": "REMEMBER", "key": "it", "into": "LINKED", "objects": kin("Food")}]),
         );
         link["linkIds"] = json!(["it"]);
-        let hit = at_player("hit", damage(target(0), 1));
-        let subjects = [("linked", keyed("LINKED"))];
-        let watcher = watcher("LIFE_LOST", &subjects, &[link]);
-        let snack = card("test.snack", "Artifact", &["Food"], "{0}", json!([hit]));
-        let mut g = watched(2, watcher, vec![snack], vec![hit]);
-        g.take("test.snack", None, &[]);
-        g.settle();
-        g.take(WATCHER, Some("link"), &[]);
-        g.settle();
-        for (source, hits) in [("test.snack", 1), (CONSOLE, 0)] {
-            let seen = new_on(&mut g, WATCHER, &["linked", "plain"], |g| {
-                g.take(source, Some("hit"), &["PLAYER_2"]);
-            });
-            assert_eq!(seen, [hits, 1], "LINKED, damage by {source}");
+        // Two of the same: the snack gets linked, the other source does not.
+        let source = |id: &str, kin: &str| {
+            let abilities = json!([hit, tap]);
+            card(id, "Artifact", &[kin], "{0}", abilities)
+        };
+        let cards = vec![source("test.snack", "Food"), source("test.other", "Clue")];
+        for (used, hits) in [("test.snack", 1), ("test.other", 0)] {
+            let watcher = watcher(kind, &subjects, std::slice::from_ref(&link));
+            let mut g = watched(2, watcher, cards.clone(), vec![]);
+            for name in ["test.snack", "test.other"] {
+                g.take(name, None, &[]);
+                g.settle();
+            }
+            let act =
+                |g: &mut Game| new_on(g, WATCHER, &names, |g| g.take(used, Some(ability), aim));
+            // A permanent becomes tapped once only, so that event is not tried without the link.
+            if kind == "LIFE_LOST" {
+                assert_eq!(act(&mut g), [0, 0, 1], "{kind} by {used}, no link");
+            }
+            g.take(WATCHER, Some("link"), &[]);
+            g.settle();
+            assert_eq!(act(&mut g), [hits, hits, 1], "{kind} by {used}");
         }
     }
-    let gain = matcher("LIFE_GAINED", &keyed("LINKED"));
-    check(false, "LINKED on LIFE_GAINED", &gain);
 }
 
 /// REQ-ING-010, REQ-DSL-006: a reference that only names a player is reported on an event that has
