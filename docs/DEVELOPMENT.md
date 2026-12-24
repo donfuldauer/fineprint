@@ -208,12 +208,23 @@ it did not see created, `MissingDefinition(id)` for a deck card it never saw reg
 the created match; `n > actions` is `IndexOutOfRange`, checked before drift), then drift: entries
 `EngineVersion`, `RulesBaseline`, `DslSchemaVersion`, `PrngAlgorithm`, `FormatHash`, then
 `DefinitionChanged` / `DefinitionMissing` ascending by `cardDefId` (database definitions the log
-does not name are not drift). Any drift returns the report with `session: None` and leaves the
+does not name are not drift; derived definitions are checked later, see below). Any drift returns the report with `session: None` and leaves the
 engine untouched. There is no non-strict mode: strict replay runs only on the exact pinned
 database. Otherwise it registers the database (`DatabaseRejected`), creates the match (`Api`),
 applies the actions (`ActionRejected { index }`) and compares every checkpoint
-(`Diverged { applied }`). A failed replay leaves its half-replayed session in the engine (the
-trait has no delete).
+(`Diverged { applied }`). Registration and playback are staged: a failed replay leaves the engine
+as it was.
+
+**Derived definitions (#424).** The engine derives the definitions of inline tokens, predefined
+tokens and copies during the match. The header pins them, but no host can supply them. An id is
+derived if it is `inline.` and 64 lowercase hex digits (`replay/derived.rs` owns the format), the
+supplied database does not have it, and no deck of the log names it. Such ids are left out of the
+drift check above and compared with the pins of the replayed match after playback: another hash is
+`DefinitionChanged`, and one the match never made is `DefinitionMissing`, with the ordinary drift
+result. After a prefix (`up_to` below the number of actions) an id not made yet can't be judged and
+is listed in `ReplayLoadResult::unconfirmed_definitions` (`unconfirmedDefinitions` in the
+bindings), which is empty otherwise. A changed token template is drift of the card that holds it.
+A perpetual edit keeps the id of its card, so the header pins the definition without the edit.
 
 Replay headers include the sandbox flag and the hashes of instantiated definitions.
 Sessions restored by `deserialize_state` do not retain an export journal.
@@ -820,8 +831,8 @@ FINEPRINT_REQUIRE_CR_CACHE=1 cargo test --locked -p fineprint-ingest --test spec
 cargo test --workspace --locked --features fineprint-core/full-recompute
                                      # the whole suite with the layer cache bypassed (REQ-LAYER-005)
 rm -rf target/differential && \
-FINEPRINT_DIFF_DIR="$PWD/target/differential/cached" cargo test --locked -p fineprint-core --test spec_layers_cache_diff --test spec_layers_cache_diff_state && \
-FINEPRINT_DIFF_DIR="$PWD/target/differential/full" cargo test --locked -p fineprint-core --features full-recompute --test spec_layers_cache_diff --test spec_layers_cache_diff_state && \
+FINEPRINT_DIFF_DIR="$PWD/target/differential/cached" cargo test --workspace --locked --test spec_layers_cache_diff --test spec_layers_cache_diff_state && \
+FINEPRINT_DIFF_DIR="$PWD/target/differential/full" cargo test --workspace --locked --features fineprint-core/full-recompute --test spec_layers_cache_diff --test spec_layers_cache_diff_state && \
 diff -r target/differential/cached target/differential/full
                                      # layer-result digests (*.digest) and GameState state hashes (*.statehash) of the differential scenarios, both modes; must be identical
 cargo bench --locked -p fineprint-core --bench layers_recompute -- --noplot
@@ -1042,25 +1053,26 @@ The toolchain comes from `rust-toolchain.toml` (no version is repeated in the wo
 caches are keyed on OS, toolchain, job and `Cargo.lock`, with a fallback to the same OS, toolchain
 and job; every run restores them, but only runs that are not pull requests save them
 (`actions/cache/restore` and `actions/cache/save`: a pull request's cache is visible only to that
-pull request). Job `test` caches only the cargo registry and git db, on all three platforms, and
-builds `target/` from scratch; the other jobs that cache cargo still cache `target/` as well
-(docs/DECISIONS.md "#414 — A faster test job"). The
-workflow sets `CARGO_INCREMENTAL=0` and `CARGO_PROFILE_DEV_DEBUG=line-tables-only` (smaller
-`target/`, faster links; panics keep file and line); job `test` sets `CARGO_PROFILE_DEV_DEBUG=0`
-(panic messages still keep file and line, backtraces do not). Line endings are checked out as
-committed (`core.autocrlf false`) so all three systems see the same bytes.
+pull request). Jobs `test` (on all three platforms) and `differential` cache only the cargo
+registry and git db and build `target/` from scratch; the other jobs that cache cargo still cache
+`target/` as well (docs/DECISIONS.md "#414 — A faster test job" and "#430 — A faster differential
+job"). The workflow sets `CARGO_INCREMENTAL=0` and `CARGO_PROFILE_DEV_DEBUG=line-tables-only`
+(smaller `target/`, faster links; panics keep file and line); jobs `test` and `differential` set
+`CARGO_PROFILE_DEV_DEBUG=0` (panic messages still keep file and line, backtraces do not). Line
+endings are checked out as committed (`core.autocrlf false`) so all three systems see the same
+bytes.
 
 | Job name | Command |
 |---|---|
 | `changes` | `git diff --no-renames --name-only` between the pull request's base and head, and the PR's labels; outputs `code`, `full` and `differential` (all `true` when not a pull request) |
 | `fmt (ubuntu-latest)` | `cargo fmt --all --check` |
 | `clippy (ubuntu-latest)` | `cargo clippy --workspace --all-targets --locked -- -D warnings` |
-| `test (ubuntu-latest)` | The suite under coverage: `cargo llvm-cov --workspace --locked --all-targets --no-default-ignore-filename-regex --ignore-filename-regex '(/\.cargo/(registry\|git)/\|/\.rustup/\|/rustc/)' --json --summary-only --output-path target/llvm-cov-summary.json`, then `cargo test --workspace --locked --doc` (`--all-targets` runs no doctests), then `cargo xtask coverage --input target/llvm-cov-summary.json` (cargo-llvm-cov 0.9.1, `llvm-tools` added in the job). The coverage step builds with `CARGO_PROFILE_DEV_OPT_LEVEL=1` (debug assertions and overflow checks stay on; setting both this and `CARGO_PROFILE_DEV_DEBUG=0` locally reproduces the CI build); the doc tests and the floor check do not. `differential` still runs the whole suite unoptimised on Linux. This replaced the separate `coverage (ubuntu-latest)` job, which ran the same suite a second time |
+| `test (ubuntu-latest)` | The suite under coverage: `cargo llvm-cov --workspace --locked --all-targets --no-default-ignore-filename-regex --ignore-filename-regex '(/\.cargo/(registry\|git)/\|/\.rustup/\|/rustc/)' --json --summary-only --output-path target/llvm-cov-summary.json`, then `cargo test --workspace --locked --doc` (`--all-targets` runs no doctests), then `cargo xtask coverage --input target/llvm-cov-summary.json` (cargo-llvm-cov 0.9.1, `llvm-tools` added in the job). The coverage step builds with `CARGO_PROFILE_DEV_OPT_LEVEL=1` (debug assertions and overflow checks stay on; setting both this and `CARGO_PROFILE_DEV_DEBUG=0` locally reproduces the CI build); the doc tests and the floor check do not. `differential` runs the whole suite on Linux at opt-level 1 as well. This replaced the separate `coverage (ubuntu-latest)` job, which ran the same suite a second time |
 | `test (windows-latest)` | `cargo test --workspace --locked` with `CARGO_PROFILE_DEV_OPT_LEVEL=1` (debug assertions and overflow checks stay on); on a pull request only when `full` (above) |
 | `test (macos-latest)` | `cargo test --workspace --locked` with `CARGO_PROFILE_DEV_OPT_LEVEL=1` (debug assertions and overflow checks stay on); on a pull request only when `full` (above) |
 | `guards` | `cargo xtask guard all` |
 | `pzl (ubuntu-latest)` | `cargo xtask pzl tests/scenarios` (the sample scenarios; #51 FP-049). Skips its steps on documentation-only pull requests like `test`. NOT a required status check yet |
-| `differential (ubuntu-latest)` | `cargo test --workspace --locked --features fineprint-core/full-recompute`, then `spec_layers_cache_diff` (layer-result `*.digest` files) and `spec_layers_cache_diff_state` (`GameState::state_hash` `*.statehash` files) in both modes with an absolute `FINEPRINT_DIFF_DIR` (`target/differential/cached` and `target/differential/full`), then a step that fails unless both directories hold the same files with identical bytes and at least 7 `*.statehash` files (REQ-LAYER-005; the cached-mode suite is the `test` job). On a pull request, only when `differential` (above) |
+| `differential (ubuntu-latest)` | `cargo test --workspace --locked --features fineprint-core/full-recompute`, then `spec_layers_cache_diff` (layer-result `*.digest` files) and `spec_layers_cache_diff_state` (`GameState::state_hash` `*.statehash` files) in both modes (`cargo test --workspace --locked --test spec_layers_cache_diff --test spec_layers_cache_diff_state`, without and then with `--features fineprint-core/full-recompute`) with an absolute `FINEPRINT_DIFF_DIR` (`target/differential/cached` and `target/differential/full`), then a step that fails unless both directories hold the same files with identical bytes and at least 7 `*.statehash` files (REQ-LAYER-005; the cached-mode suite is the `test` job). The whole job builds with `CARGO_PROFILE_DEV_OPT_LEVEL=1` and `CARGO_PROFILE_DEV_DEBUG=0` (debug assertions and overflow checks stay on). On a pull request, only when `differential` (above) |
 | `bench (ubuntu-latest)` | `cargo bench --locked -p fineprint-core --bench layers_recompute -- --noplot`; Criterion writes to `$RUNNER_TEMP/criterion` (`CRITERION_HOME`, outside the cached `target`, so no earlier result is published); the summary step fails unless all four groups have results, writes their median table to the job summary, and that directory is uploaded as an artifact (actions/upload-artifact v4.6.2) for the trend (REQ-NFR-009). NOT a required status check |
 | `c-abi` | Regenerate the header and run the C transcript with AddressSanitizer on Linux, plus native C runs on Windows and macOS for code changes |
 | `req-coverage` | `python3 -m unittest discover -s scripts/tests -v` runs the scanner regression suite and the `main-status` and `rerun-main` tests before `python3 scripts/req_coverage.py` (whole plan, `GH_TOKEN` from `github.token`, permissions `contents: read`, `issues: read`) |

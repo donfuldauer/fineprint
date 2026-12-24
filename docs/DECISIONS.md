@@ -18225,6 +18225,34 @@ The keyword of an activation is taken from the ability itself, printed or grante
 
 **Alternatives:** a record beside `Knowledge` in the host state; matching ability identifiers against the printed face (misses granted abilities).
 
+## #430 — A faster differential job
+
+**Decision:** job `differential` builds as job `test` does since "#414 — A faster test job".
+- The whole job sets `CARGO_PROFILE_DEV_OPT_LEVEL=1` and `CARGO_PROFILE_DEV_DEBUG=0`. Debug assertions and overflow checks stay on.
+- It caches only the cargo registry and git db, no longer `target/`.
+- The two scenario steps select features with `--workspace`, as the suite step does. The full-recompute step then compiles nothing, and the cached step compiles only `fineprint-core`.
+- What runs, the comparison of digests and state hashes, the rule for when the job runs, its name and its 75-minute limit stay.
+
+**Rationale:** running the test binaries dominates. From the hosted logs of 15 passing runs up to 2026-12-24 11:02 UTC, all unoptimised:
+
+| Before | Value |
+|---|---|
+| Whole job | 32.8 to 66.9 min |
+| Suite step, build | 3.3 to 5.6 min |
+| Suite step, test binaries (run one after another) | 26.7 to 55.9 min |
+| The two scenario steps together, almost all of it compiling | 49 to 83 s |
+| Restoring `target/` (5.5 to 5.7 GB), 9 of the 15 runs | 2.4 to 5.6 min; build 3.3 to 5.4 min with it, 3.6 to 5.6 min without |
+| Saving `target/` on `main` | 1.1 to 3.7 min |
+
+Local run with the new settings (4 cores, no cached `target/`): build 14.7 min, test binaries 10.5 min, scenario steps 127 s (cached mode, compiling) and 0.2 s (full-recompute mode). The suite ran 10,921 tests (0 failed, 1 ignored), the same number in each test binary as the hosted run of the same commit, and the two modes wrote 22 identical files. The build grows and the run shrinks by more. The hosted times after the change are in a comment on #430, so that recording them does not start another full CI run.
+
+**The limit:** 75 minutes is enough once the job is faster; the longest run before the change took 66.9.
+
+**Alternatives:**
+- Splitting the job over several runners: more runners for each pull request while runners are short, and each part would build the workspace again.
+- Optimising only the libraries and not the test crates, which would shorten the build: a cargo profile applies to a whole package, so it needs a compiler wrapper.
+- Keeping the cached scenario step unoptimised: it would build every dependency a second time, and the two modes would be compared from different builds.
+
 ## #409 — What a match does when a work limit is exceeded
 
 **Decision:** a work limit never refuses a player's answer. The unit of work that exceeds it is left out whole, a public fault is reported, and the match goes on.
@@ -18296,6 +18324,23 @@ A well-formed name that no keyword has, such as "x", is accepted as before. A ma
 **Alternatives:** a special case for the life events, like the former one for DRAWN (the other kinds keep the defect); matching the player whenever an event has one (CONTROLLER on ENTERS would match tokens but not cards); a lint in the DSL crate (it doesn't know what the engine's events carry).
 
 **Captured players:** `captures` also stores the players that a reference names, as `EventField::Player`, fixed when the delayed trigger is created (CR 603.7c). This extends "#63 FP-061 - Delayed-trigger capture naming": the objects keep their keys, order and values, and the players follow them in the same `name`, `name#k` numbering, by ascending id and each once. BOUND names all of them, as it does for objects, so a trigger on a captured EACH_OPPONENT hears each of those opponents. A player who has left the game is not named. A capture of objects only is stored as before, so its state hash doesn't change. A captured player can appear in the label that tells two like triggers of one player apart when that player orders them; no choice of a player is secret in this engine.
+
+## #424 — Definitions the engine derived are confirmed by playback
+
+**Decision:** `load_replay_log` leaves the definitions that the engine derived during the match out of the drift check before playback and confirms them after it.
+
+1. An id is derived only if it is exactly `inline.` and 64 lowercase hex digits, the supplied database does not have it, and no deck of the log names it (main deck, sideboard, command zone). `replay/derived.rs` owns the format, and the places that build ids use it. Everything else is compared as before.
+2. After playback the derived pins are compared with the pins of the replayed match. Another hash is `DefinitionChanged`. After a full replay, one that was never made is `DefinitionMissing`. Both give the ordinary drift result. This comes before the check that every pin of the replayed match is in the header, so a wrong hash is drift and not `Malformed`.
+3. After a prefix, an id not made yet can't be judged. The load succeeds and lists it in `ReplayLoadResult::unconfirmed_definitions` (CR-101).
+4. If something else drifted, that report is returned before playback and lists no derived id. An error of the playback stays that error. The file format and the exported header don't change, so existing logs load.
+5. A changed template changes the hash of the card that holds it, so it is drift of that card.
+6. Malformed `inline.` ids (upper-case digits, wrong length, no suffix) are ordinary ids and `DefinitionMissing` before playback.
+7. A perpetual edit (docs/EXT-DIGITAL.md) changes the definition of one card and keeps its id. The header pins the definition without the edit: the one in the catalog of the match, or for a derived id the one the engine made. The pins kept for a rewound timeline do the same. This amends "the exported header doesn't change" of point 4 for matches with such edits only. Before, the hash of whichever card came last was pinned. A log with an edited card outside the decks (conjured or spawned) was refused, and so was one with a rewound edit, even of a deck card. A log with an edited token loaded only as a whole or from the edit on.
+8. Logs exported with an edited pin: if the pin is of a derived id, playback confirms it when a definition of the match has had exactly this id and hash, now or before a rewind. So those logs load, except for prefixes that end between the creation and the edit (`DefinitionChanged`). A log that pins an edited definition of an ordinary card is still refused before playback, as it always was; it has to be recorded again.
+
+**Rationale:** REQ-API-005 pins every definition instantiated in the match, but a host can't supply one that the engine made up. The replayed match makes the same definitions from the pinned cards, so its own hashes are the right thing to compare with (R11: nothing unconfirmed is accepted silently).
+
+**Alternatives:** deriving the definitions from the templates of the supplied cards before the drift check (incomplete: a token copy depends on the board and on copy exceptions, and other tokens come from the vocabulary); skipping derived ids without confirming them (a bogus pin would be accepted silently); leaving them out of the header (REQ-API-005 asks for them, and existing logs have them); refusing prefixes with unmade tokens (stepping through a replay would fail until the last token is made).
 
 ## #420 — Forks and edits inside a resolution
 

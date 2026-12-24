@@ -438,6 +438,42 @@ fn req_loop_001_nested_budget_ends_every_loop() {
     });
 }
 
+/// REQ-LOOP-001, REQ-DSL-010; SRS 12.1, CR 608.2d, 701.38a: when the budget is used up inside
+/// FOR_EACH or CHOOSE_MODE, the elements, modes and deciding players that are left are passed
+/// over, nobody is asked to vote any more and the resolution ends with one fault.
+#[test]
+fn req_loop_001_budget_used_up_inside_for_each_and_choose_mode() {
+    let one = gain(lit(1));
+    let each = json!({"op":"FOR_EACH","iterator":{"players":"ALL_PLAYERS"},"bind":"$p",
+        "body":[one, one]});
+    let mode = |id: &str| json!({"id":id,"effect":[one, one]});
+    let modes = json!({"op":"CHOOSE_MODE","chooser":{"players":"ALL_PLAYERS"},"min":3,"max":3,
+        "modes":[mode("a"), mode("b"), mode("c")]});
+    let vote = json!({"op":"VOTE","voters":{"players":"ALL_PLAYERS"},"store":"votes",
+        "choice":{"chooser":{"ref":"CONTROLLER"},"kind":"YES_NO"}});
+    // What the whole instruction gains, and the instructions it takes without the vote.
+    for (body, all) in [(&each, 4), (&modes, 12)] {
+        // The surrounding REPEAT and the instruction itself count too.
+        for gained in 0..all {
+            let (w, source) = world(3, 0);
+            with_choices(w, |w, c| {
+                let budget = u64::try_from(2 + gained).expect("small");
+                let config = crate::loops::LoopConfig::new(budget).expect("budget");
+                c.loops = Some(crate::loops::LoopDetector::new(config));
+                // `run` fails if the vote asks anything.
+                run(w, c, source, repeat(5, json!([body, vote, one])));
+                assert_eq!(life(w, P1), 20 + gained, "{body} {budget}");
+                assert_eq!(life(w, P2), 20);
+                let reported = faults(w);
+                assert_eq!(reported.len(), 1, "{reported:?}");
+                let text = format!("instruction=GAIN_LIFE count={} limit={budget}", budget + 1);
+                assert!(reported[0].contains(&text), "{reported:?}");
+                assert!(!w.play.loop_paused && !c.loop_halted);
+            });
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // The replacement bus
 // ---------------------------------------------------------------------------------------------
@@ -703,6 +739,144 @@ fn req_cast_001_action_that_exceeds_a_limit_is_reversed() {
         // Any other error is still one.
         assert!(w.reversing(|_| Err(failure("other".into()))).is_err());
     });
+}
+
+/// Player 1's main phase, with priority. Returns the world, an artifact of player 1 and a spell in
+/// hand, which costs 2 life and an artifact.
+fn costly_spell() -> (World, ObjectId, ObjectId) {
+    let (mut w, artifact) = world(3, 1);
+    w.game.set_active_player(Some(P1)).expect("player");
+    w.game.set_turn_number(1);
+    w.begin_turn(P1).expect("turn");
+    w.begin_phase(Phase::PrecombatMain).expect("phase");
+    let spell = w.zones.contents(ZoneId::Hand(P1))[0];
+    let cost = json!([{"kind":"STATIC","abilityId":"extra","functionsIn":["STACK"],"effects":[
+        {"type":"RULE","kind":"ADDITIONAL_COST_REQUIRE","keyword":"EXTRA","optional":false,"cost":[
+            {"cost":"PAY_LIFE","amount":lit(2)},
+            {"cost":"SACRIFICE","count":lit(1),"selector":{"zones":["BATTLEFIELD"],
+                "pred":"HAS_CARD_TYPE","value":{"name":"Artifact"}}}]}]}]);
+    for (id, kind, abilities) in [(artifact, "Artifact", json!([])), (spell, "Sorcery", cost)] {
+        let card = w.zones.object(id).expect("object").card;
+        let defs = Arc::make_mut(&mut w.defs);
+        let face = &mut defs.get_mut(&card).expect("definition").faces[0];
+        face.card_types = vec![kind.into()];
+        face.subtypes.clear();
+        face.mana_cost = fineprint_dsl::mana::ManaCostDSL::parse("{0}").ok();
+        face.abilities = serde_json::from_value(abilities).expect("abilities");
+    }
+    w.play.rules = w.live_rules().expect("rules");
+    w.game.set_priority_player(Some(P1)).expect("player");
+    (w, artifact, spell)
+}
+
+/// `events` instead of the sacrifice of `object`.
+fn instead_of_sacrifice(object: ObjectId, events: Vec<GameEvent>) -> ReplacementEffect {
+    let mut effect = instead(8, BusEventKind::ZoneChange, events);
+    effect.matcher.affected_object = Some(object);
+    effect
+}
+
+/// What every viewer gets of the faults in this world.
+fn redacted_faults(w: &World) -> Vec<Value> {
+    let all: Vec<_> = w.play.domain.iter().map(|(_, e)| e.clone()).collect();
+    let source = crate::view::ViewSource::new(
+        &w.game,
+        &w.zones,
+        &w.permanents,
+        &w.memories,
+        &w.play.knowledge,
+        &w.defs,
+    )
+    .with_stack(w.stack_entries())
+    .with_events(&w.events)
+    .with_control(&w.play.control);
+    let mut seen = [Viewer::Player(P1), Viewer::Player(P2), Viewer::Spectator].map(|viewer| {
+        let events = json!(crate::view::redact_events(&source, &all, viewer).expect("events"));
+        let mut events = events.as_array().expect("list").clone();
+        events.retain(|e| e["type"] == "EngineFaultEvent");
+        events
+    });
+    assert!(seen.iter().all(|s| *s == seen[0]), "{seen:?}");
+    std::mem::take(&mut seen[0])
+}
+
+/// REQ-CAST-001, REQ-EVENT-001; CR 614.6, 601.2h: a runaway replacement of a cost is left out of its
+/// batch like any other, so the cost is paid and the spell is cast.
+#[test]
+fn req_cast_001_runaway_replacement_of_a_cost_is_left_out() {
+    let (mut w, artifact, spell) = costly_spell();
+    let sacrifice = GameEvent::ZoneChange {
+        object: artifact,
+        request: MoveRequest::new(ZoneKind::Graveyard),
+        cause: ZoneChangeCause::Sacrifice,
+    };
+    let endless = instead_of_sacrifice(artifact, vec![sacrifice; 2]).with_overrides_614_5(true);
+    w.replacements.add(endless).expect("effect");
+    with_choices(w, |w, c| {
+        let action = R::InitiateCast {
+            object: spell,
+            face_index: 0,
+            cast_mode: "NORMAL".into(),
+        };
+        w.perform(P1, &action, c).expect("not refused");
+        assert!(!w.play.reversed);
+        assert_eq!((w.play.stack.len(), life(w, P1)), (1, 18));
+        assert_eq!(w.zones.len(ZoneId::Graveyard(P1)), 1);
+        assert_eq!(faults(w).len(), 1);
+        assert!(faults(w)[0].ends_with("effect=8"), "{:?}", faults(w));
+        let public = json!({"type":"EngineFaultEvent","kind":WORK_LIMIT_EXCEEDED,"details":null});
+        assert_eq!(redacted_faults(w), [public]);
+    });
+}
+
+/// REQ-CAST-001, REQ-NET-004, REQ-CORE-004; CR 734.1, 601.2h: a limit that a payment itself exceeds
+/// reverses the spell and everything paid for it, with one public fault. Here a spell is cast
+/// during a resolution that has room for one more object, and two are created instead of the
+/// sacrifice. The resolution goes on and nobody else gets priority.
+#[test]
+fn req_cast_001_payment_that_exceeds_a_limit_is_reversed() {
+    for (room, fits) in [(2, true), (1, false)] {
+        let (mut w, artifact, spell) = costly_spell();
+        let events = vec![token(&mut w, P1), token(&mut w, P1)];
+        let effect = instead_of_sacrifice(artifact, events);
+        w.replacements.add(effect).expect("effect");
+        with_choices(w, |w, c| {
+            let (hash, zones) = (w.state_hash(), w.zones.clone());
+            with_room(w, room, |w| {
+                let cast: Instruction =
+                    serde_json::from_value(json!({"op":"CAST_FROM","objects":{"ref":"SELF"}}))
+                        .expect("instruction");
+                w.instruction(c, &environment::context(P1, spell), &cast)
+                    .expect("not refused");
+                // Only the nested action is reversed, not the one that resolves.
+                assert!(!w.play.reversed);
+                assert_eq!(w.play.stack.len(), usize::from(fits));
+                assert_eq!(made(w), if fits { 2 } else { 0 });
+                assert_eq!(life(w, P1), if fits { 18 } else { 20 });
+                // The sacrifice was replaced or reversed.
+                assert!(w.permanents.get(artifact).is_some());
+                assert_eq!(w.zones.object(spell).is_some(), !fits);
+                assert_eq!(w.game.turn().priority_player(), Some(P1));
+                if !fits {
+                    assert_eq!(w.zones, zones);
+                    assert_eq!(w.state_hash(), hash);
+                }
+                run(w, c, artifact, gain(lit(1)));
+                assert_eq!(life(w, P1), if fits { 19 } else { 21 });
+            });
+            let reported = faults(w);
+            assert_eq!(reported.len(), usize::from(!fits), "{reported:?}");
+            let public =
+                json!({"type":"EngineFaultEvent","kind":WORK_LIMIT_EXCEEDED,"details":null});
+            assert_eq!(redacted_faults(w), vec![public; reported.len()]);
+            if !fits {
+                assert!(
+                    reported[0].contains("count=4097 limit=4096"),
+                    "{reported:?}"
+                );
+            }
+        });
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

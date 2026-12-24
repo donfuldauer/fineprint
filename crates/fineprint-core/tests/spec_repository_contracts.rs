@@ -159,7 +159,17 @@ fn req_nfr_011_ci_and_review_gates() {
     require(block(jobs, "  guards:"), &["run: cargo xtask guard all"]);
     require(
         block(jobs, "  differential:"),
-        &["run: cargo test --workspace --locked --features fineprint-core/full-recompute"],
+        &[
+            "name: differential (ubuntu-latest)",
+            "CARGO_PROFILE_DEV_DEBUG: \"0\"",
+            "CARGO_PROFILE_DEV_OPT_LEVEL: \"1\"",
+            "run: cargo test --workspace --locked --features fineprint-core/full-recompute",
+            "run: cargo test --workspace --locked --test spec_layers_cache_diff --test spec_layers_cache_diff_state",
+            "run: cargo test --workspace --locked --features fineprint-core/full-recompute --test spec_layers_cache_diff --test spec_layers_cache_diff_state",
+            "FINEPRINT_DIFF_DIR: ${{ github.workspace }}/target/differential/cached",
+            "FINEPRINT_DIFF_DIR: ${{ github.workspace }}/target/differential/full",
+            "if ! diff -r \"$cached\" \"$full\" > /dev/null; then",
+        ],
     );
     let status = block(jobs, "  main-status:");
     require(

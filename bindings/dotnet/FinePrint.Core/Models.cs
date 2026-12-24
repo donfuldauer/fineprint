@@ -121,7 +121,12 @@ public sealed record StepResult(GameEvent[] Events, PendingChoice? Pending, Game
 }
 
 /// <summary>Replay restoration, including any definition drift.</summary>
-public sealed record ReplayResult(ulong? Session, string? StateHash, ulong AppliedActions, string[] Drift);
+public sealed record ReplayResult(ulong? Session, string? StateHash, ulong AppliedActions, string[] Drift)
+{
+    /// <summary>Ids, ascending, of tokens and copies that the log pins but the replayed prefix has
+    /// not created yet, so nothing confirms their hashes. Empty after a full replay and on drift.</summary>
+    public string[] UnconfirmedDefinitions { get; init; } = [];
+}
 
 /// <summary>Visible object and the layer and rule contributions to it.</summary>
 public sealed record ObjectBreakdown(CardView Object, JsonElement[] Layers, JsonElement[] Rules) : WireRecord;

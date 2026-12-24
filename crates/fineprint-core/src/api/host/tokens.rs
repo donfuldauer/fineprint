@@ -279,7 +279,7 @@ fn definition(
         def.layout = LayoutBehavior::DfcNonmodal;
         def.faces.push(other);
     }
-    def.card_def_id = format!("inline.{}", def.compute_hash().map_err(error)?);
+    def.card_def_id = crate::replay::derived_id(&def.compute_hash().map_err(error)?);
     def.seal().map_err(error)
 }
 
