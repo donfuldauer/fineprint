@@ -227,6 +227,10 @@ struct StaticEnv<'a> {
 }
 
 impl InterpEnv for StaticEnv<'_> {
+    // CR 107.2. A static ability has no X that anyone chose.
+    fn undetermined(&self) -> Option<i64> {
+        Some(0)
+    }
     fn opponents(&self, first: PlayerId, second: PlayerId) -> bool {
         !crate::format::paired::allied(self.board.game, first, second)
     }

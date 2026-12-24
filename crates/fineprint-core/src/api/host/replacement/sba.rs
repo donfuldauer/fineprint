@@ -1,0 +1,306 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! Live zone-change replacements of the moves of a state-based-action pass (REQ-SBA-001,
+//! REQ-EVENT-001).
+//!
+//! An effect rewrites its events before the bus sees them ([`World::apply_live_replacements`]).
+//! All state-based actions of a pass are one event (CR 704.3), so their replacements join the
+//! bus instead: it orders the choices, keeps every move in the one batch and undoes everything
+//! while a choice is pending. What an "instead" body does besides moving objects follows the
+//! batch (docs/DECISIONS.md "#408 — Extra actions of an "instead" body").
+use super::*;
+use crate::replacement::{
+    Action, BusEventKind, BusReport, EventMatcher, Modification, Redirect, ReplacementEffect,
+};
+use crate::sba::PassReplacements;
+use fineprint_base::ids::EffectId;
+use fineprint_dsl::effect::Instruction;
+use fineprint_dsl::expr::Zone;
+
+/// One part of an "instead" body.
+#[derive(Clone)]
+enum Step {
+    /// A move of the ability's own source that is part of the batch.
+    SourceMoves,
+    /// Carried out after the batch.
+    Do(Box<Instruction>),
+}
+
+/// What an applied ability still has to do after the batch.
+#[derive(Clone)]
+pub(in crate::api::host) struct Followup {
+    rule: Rule,
+    steps: Vec<Step>,
+}
+
+/// The zone-change abilities that function in `world`, the state before the pass.
+pub(in crate::api::host) struct LiveRedirects<'w> {
+    world: &'w World,
+    added: BTreeMap<EffectId, Option<Followup>>,
+    /// The bodies of the applied abilities, in the order the bus applied them.
+    pub(in crate::api::host) followups: Vec<Followup>,
+}
+
+impl<'w> LiveRedirects<'w> {
+    pub(in crate::api::host) fn new(world: &'w World) -> LiveRedirects<'w> {
+        LiveRedirects {
+            world,
+            added: BTreeMap::new(),
+            followups: vec![],
+        }
+    }
+}
+
+impl PassReplacements for LiveRedirects<'_> {
+    fn install(
+        &mut self,
+        registry: &mut crate::replacement::ReplacementRegistry,
+    ) -> Result<(), BusInterrupt> {
+        let w = self.world;
+        registry.component_choices = w.component_choices();
+        let mut effects = Vec::new();
+        for rule in w.rules_for(EventKind::ZoneChange) {
+            if !w.zone_rule_runs(&rule, None, ZoneKind::Battlefield) {
+                continue;
+            }
+            let (action, followup) = match rule.ability.replace_with.as_slice() {
+                [ReplacementOp::Skip] => (Action::Skip, None),
+                [ReplacementOp::Instead { instructions }] => {
+                    let (events, steps) = w.split_instead(&rule, instructions);
+                    let rule = rule.clone();
+                    (Action::Instead(events), Some(Followup { rule, steps }))
+                }
+                _ => {
+                    let Some(Field::Zone(to)) = rule.field("to") else {
+                        continue;
+                    };
+                    let to = crate::effects::zone_kind(*to)
+                        .ok_or_else(|| failure("unsupported destination".into()))?;
+                    (Action::Modify(Modification::SetDestination(to)), None)
+                }
+            };
+            for object in rule.affected_permanents(w) {
+                let destinations = match rule.filter("to") {
+                    None | Some(Field::Any) => vec![None],
+                    Some(Field::Zone(to)) => match crate::effects::zone_kind(*to) {
+                        Some(to) => vec![Some(to)],
+                        None => vec![],
+                    },
+                    Some(Field::Name(n)) if n == "HAND_OR_LIBRARY" && w.marked_leader(object) => {
+                        vec![Some(ZoneKind::Hand), Some(ZoneKind::Library)]
+                    }
+                    _ => vec![],
+                };
+                for to in destinations {
+                    let matcher = EventMatcher {
+                        affected_object: Some(object),
+                        from: Some(ZoneKind::Battlefield),
+                        to,
+                        ..EventMatcher::new(BusEventKind::ZoneChange)
+                    };
+                    effects.push((rule.clone(), matcher, action.clone(), followup.clone()));
+                }
+            }
+        }
+        // The effects take one ascending block below the other effects of this pass, so a chooser
+        // is offered them in the order an effect's move offers them.
+        let top = registry
+            .ids()
+            .into_iter()
+            .map(EffectId::get)
+            .find(|&id| id > u64::MAX / 2)
+            .unwrap_or(u64::MAX);
+        let mut next = top.saturating_sub(effects.len() as u64);
+        for (rule, matcher, action, followup) in effects {
+            let id = EffectId::new(next);
+            next = next.saturating_add(1);
+            let ability = rule.ability.base.ability_id.clone();
+            let effect = ReplacementEffect::new(id, matcher, action)
+                .with_source(rule.source)
+                .with_tier(rule.tier())
+                .with_description(format!("{}:{ability}", rule.source.get()));
+            registry.add(effect)?;
+            registry.redirects.insert(
+                id,
+                Redirect {
+                    source: rule.source,
+                    optional: (rule.ability.optional == Some(true)).then_some(ability),
+                    reoffer: rule.ability.overrides_614_5 == Some(true),
+                },
+            );
+            self.added.insert(id, followup);
+        }
+        Ok(())
+    }
+
+    fn settle(
+        &mut self,
+        registry: &mut crate::replacement::ReplacementRegistry,
+        report: &BusReport,
+    ) -> bool {
+        registry.component_choices.clear();
+        for &id in self.added.keys() {
+            registry.remove(id);
+        }
+        self.followups = report
+            .applications
+            .iter()
+            .filter_map(|id| self.added.get(id).cloned().flatten())
+            .collect();
+        !report.applications.is_empty()
+    }
+}
+
+impl Rule {
+    /// The permanents this ability affects, ascending: [`Rule::matches`] for all of them, with
+    /// one evaluation of the subject.
+    fn affected_permanents(&self, w: &World) -> Vec<ObjectId> {
+        let mut found: BTreeSet<ObjectId> = if self.self_only() {
+            [self.source].into()
+        } else {
+            let EventSubject::Object(sel) = &self.ability.matcher.affected else {
+                return vec![];
+            };
+            let mut sel = sel.clone();
+            if let ObjectSelectorAST::Filter(filter) = &mut sel {
+                filter.zones.get_or_insert_with(|| vec![Zone::Battlefield]);
+            }
+            let ctx = environment::context(self.controller, self.source);
+            crate::interp::select_objects(w, &ctx, &sel)
+                .map(|set| set.items.into_iter().collect())
+                .unwrap_or_default()
+        };
+        found.retain(|&id| {
+            w.permanents.get(id).is_some_and(|p| {
+                let controller = w.live_controller(id).unwrap_or(p.controller());
+                w.influence(self.controller, controller)
+            })
+        });
+        found.into_iter().collect()
+    }
+}
+
+impl World {
+    /// Splits an "instead" body into the moves that join the batch (CR 614.6, 704.3), read from
+    /// the state before it, and the rest. A move joins if nothing before it waits, or if it moves
+    /// the source itself; one with a choice or onto the battlefield always waits.
+    fn split_instead(&self, rule: &Rule, body: &[Instruction]) -> (Vec<GameEvent>, Vec<Step>) {
+        let mut ctx = environment::context(rule.controller, rule.source);
+        self.install_links(&mut ctx);
+        let (mut events, mut steps) = (vec![], vec![]);
+        for i in body {
+            let waits = steps.iter().any(|s| matches!(s, Step::Do(_)));
+            let left = steps.iter().any(|s| matches!(s, Step::SourceMoves));
+            match self.batch_move(&ctx, i) {
+                Some((own, moves)) if if own { !left } else { !waits } => {
+                    events.extend(moves);
+                    if own {
+                        steps.push(Step::SourceMoves);
+                    }
+                }
+                _ => steps.push(Step::Do(Box::new(i.clone()))),
+            }
+        }
+        (events, steps)
+    }
+
+    /// The events of a MOVE that needs no choice and no entry, and whether it names the source.
+    fn batch_move(
+        &self,
+        ctx: &crate::interp::EvalContext,
+        i: &Instruction,
+    ) -> Option<(bool, Vec<GameEvent>)> {
+        let Instruction::Move {
+            objects,
+            to_zone,
+            position,
+            face_down,
+            tapped: None | Some(false),
+            under_control_of: None,
+            transformed: None | Some(false),
+            choice: None,
+        } = i
+        else {
+            return None;
+        };
+        let to = crate::effects::zone_kind(*to_zone)?;
+        if matches!(to, ZoneKind::Battlefield | ZoneKind::Stack) {
+            return None;
+        }
+        let request = MoveRequest {
+            position: match position {
+                Some(fineprint_dsl::effect::Position::Bottom) => Position::Bottom,
+                _ => Position::Top,
+            },
+            face_down: *face_down == Some(true),
+            ..MoveRequest::new(to)
+        };
+        let cause = if to == ZoneKind::Exile {
+            ZoneChangeCause::Exile
+        } else {
+            ZoneChangeCause::Other
+        };
+        let events = crate::interp::select_objects(self, ctx, objects)
+            .ok()?
+            .items
+            .into_iter()
+            .filter(|&id| self.zones.object(id).is_some())
+            .map(|object| GameEvent::ZoneChange {
+                object,
+                request,
+                cause,
+            })
+            .collect();
+        let own = matches!(objects, ObjectSelectorAST::Ref(ReferenceAST::SelfRef));
+        Some((own, events))
+    }
+
+    /// CR 614.6, 121.7. Carries out what the applied "instead" bodies do besides the moves of the
+    /// pass, once each. Before its source moved a body reads it as it last existed (CR 608.2h);
+    /// afterwards it finds the object it became in a public zone (CR 400.7j).
+    pub(in crate::api::host) fn finish_instead(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        followups: Vec<Followup>,
+    ) -> Result<(), Interrupt> {
+        for Followup { rule, steps } in followups {
+            if self.game_over.is_some() {
+                break;
+            }
+            // CR 800.4a. Nothing of a player who left the game happens any more.
+            if self.has_lost(rule.controller) {
+                continue;
+            }
+            // CR 614.5. As in `run_instead`, the ability can't replace its own body.
+            self.play
+                .hooks
+                .replacing
+                .push((rule.source, rule.ability.base.ability_id.clone()));
+            let mut ctx = environment::context(rule.controller, rule.source);
+            let mut follows = false;
+            let outcome: Result<(), Interrupt> = steps.iter().try_for_each(|step| {
+                match step {
+                    Step::SourceMoves => follows = true,
+                    Step::Do(i) => self.instruction(choices, &ctx, i)?,
+                }
+                if follows
+                    && let Some(old) = ctx.source
+                    && self.zones.object(old).is_none()
+                    && let Some(new) = self.public_successor(old)
+                {
+                    ctx.source = Some(new);
+                }
+                Ok(())
+            });
+            self.play.hooks.replacing.pop();
+            outcome?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+#[path = "sba_tests.rs"]
+mod tests;

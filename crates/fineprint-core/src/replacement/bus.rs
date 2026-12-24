@@ -198,21 +198,7 @@ fn process(
 ) -> Result<BusReport, BusInterrupt> {
     let registry_before = registry.clone();
     let world = WorldSnapshot::take(ctx);
-    let mut bus = Bus {
-        ctx,
-        registry,
-        choices,
-        report: BusReport {
-            executed: Vec::new(),
-            applications: Vec::new(),
-            prevented: 0,
-        },
-        work: 0,
-        allotments: BTreeMap::new(),
-        retired: BTreeSet::new(),
-        refresh,
-        fresh: None,
-    };
+    let mut bus = Bus::new(ctx, registry, choices, refresh);
     let result = match bus.charge(batch.events().len()) {
         Ok(()) => bus.run(batch.events().to_vec(), sba, 0),
         Err(e) => Err(e.into()),
@@ -225,6 +211,26 @@ fn process(
             Err(e)
         }
     }
+}
+
+/// Whether [`process_batch`] would replace the destruction `instance` with something else, judged
+/// by the matching the bus itself uses (CR 614.8, 616.1g, 701.8a). An effect with limited uses
+/// counts only if it names the object: whether it covers one of several objects is decided by
+/// the order in which the bus takes them up. Executes and consumes nothing.
+pub(crate) fn destruction_is_replaced(
+    ctx: &mut EventContext<'_>,
+    registry: &mut ReplacementRegistry,
+    instance: &EventInstance,
+) -> bool {
+    let object = affected_object(instance.event());
+    let mut choices = ChoiceContext::interactive();
+    let bus = Bus::new(ctx, registry, &mut choices, None);
+    let member = Member::new(PlayerId::new(0), instance, 0, 0, None);
+    bus.eligible(instance.event(), &member).iter().any(|e| {
+        replaces_destruction(e)
+            && matches!(e.action, Action::Skip | Action::Instead(_))
+            && (e.shield.is_none() || e.matcher.affected_object == object)
+    })
 }
 
 /// Processes one event (`sba` false) through the bus (REQ-EVENT-001); see [`process_batch`].
@@ -284,6 +290,9 @@ impl WorldSnapshot {
 /// One event of a batch while the bus works on it.
 struct Member {
     declined_return: Option<ZoneKind>,
+    /// CR 614.5: the optional live abilities declined for it, each with whether a changed
+    /// destination offers it again (CR 903.9b).
+    refused: BTreeMap<EffectId, bool>,
     /// The event as modified so far; `None` once it will not happen.
     event: Option<GameEvent>,
     /// The effects that modified it (CR 614.5).
@@ -329,6 +338,7 @@ impl Member {
             event: Some(instance.event().clone()),
             applied: instance.applied_effects().clone(),
             declined_return: None,
+            refused: BTreeMap::new(),
             repeats: 0,
             allocated: BTreeSet::new(),
             declined: BTreeSet::new(),
@@ -398,7 +408,30 @@ struct Bus<'r, 'c, 'h> {
     fresh: Option<Box<dyn CharacteristicsProvider + 'r>>,
 }
 
-impl Bus<'_, '_, '_> {
+impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
+    fn new(
+        ctx: &'r mut EventContext<'c>,
+        registry: &'r mut ReplacementRegistry,
+        choices: &'r mut ChoiceContext<'h>,
+        refresh: Option<&'r dyn ProviderRefresh>,
+    ) -> Bus<'r, 'c, 'h> {
+        Bus {
+            ctx,
+            registry,
+            choices,
+            report: BusReport {
+                executed: Vec::new(),
+                applications: Vec::new(),
+                prevented: 0,
+            },
+            work: 0,
+            allotments: BTreeMap::new(),
+            retired: BTreeSet::new(),
+            refresh,
+            fresh: None,
+        }
+    }
+
     /// Charges `n` more event instances against the call's work budget; more than
     /// [`MAX_BUS_EVENTS`] in all is [`BusError::WorkLimit`].
     fn charge(&mut self, n: usize) -> Result<(), BusError> {
@@ -625,6 +658,9 @@ impl Bus<'_, '_, '_> {
                 let p = &members[parent];
                 (p.root, p.depth + 1, p.submitted_move, p.path.clone())
             };
+            // CR 614.5: the one opportunity of a declined effect was the replaced event.
+            let mut refused = members[parent].refused.clone();
+            refused.retain(|_, reoffer| !*reoffer);
             path.push(position);
             if depth > MAX_CHILD_DEPTH {
                 return Err(BusError::DepthExceeded);
@@ -640,6 +676,7 @@ impl Bus<'_, '_, '_> {
                 submitted_move,
             );
             member.path = path;
+            member.refused = refused;
             members.push(member);
         }
         Ok(())
@@ -687,6 +724,7 @@ impl Bus<'_, '_, '_> {
             entry_copies.extend(plan.into_iter().map(|copied| (position, copied)));
             events.push(instance);
         }
+        self.ask_components(&events)?;
         let batch = EventBatch::new(events);
         let executed = if let Some(fresh) = self.fresh.as_deref() {
             // A follow-up batch of `process_batch_refreshing`: the same context with the
@@ -930,8 +968,10 @@ impl Bus<'_, '_, '_> {
             return Vec::new();
         }
         // [1] CR 614.5: not an effect already applied, unless it overrides 614.5 (CR 903.9b).
-        self.registry
+        let mut found: Vec<&ReplacementEffect> = self
+            .registry
             .iter()
+            .filter(|e| !member.refused.contains_key(&e.id))
             .filter(|e| e.overrides_614_5 || !member.applied.contains(e.id))
             .filter(|e| match e.shield {
                 Some(Shield::Uses(n)) => n > 0,
@@ -948,20 +988,20 @@ impl Bus<'_, '_, '_> {
             .filter(|e| {
                 // CR 614.8, 704.5g-h: lethal damage and deathtouch destroy.
                 // Shield counters, by contrast, only replace destruction by an effect.
-                use crate::events::ZoneChangeCause;
+                // CR 701.8c, 616.1g: it replaces the destruction, wherever another effect
+                // already sends the object.
+                use crate::events::ZoneChangeCause::{Destroy, StateBasedDestroy};
                 if e.description == crate::effects::REGENERATION_SHIELD
-                    && e.matcher.cause == Some(ZoneChangeCause::Destroy)
-                    && matches!(
-                        event,
-                        GameEvent::ZoneChange {
-                            cause: ZoneChangeCause::StateBasedDestroy,
-                            ..
-                        }
-                    )
+                    && e.matcher.cause == Some(Destroy)
+                    && let GameEvent::ZoneChange {
+                        cause: cause @ (Destroy | StateBasedDestroy),
+                        ..
+                    } = event
                 {
                     self.matches(
                         &EventMatcher {
-                            cause: Some(ZoneChangeCause::StateBasedDestroy),
+                            cause: Some(*cause),
+                            to: None,
                             ..e.matcher.clone()
                         },
                         event,
@@ -975,7 +1015,85 @@ impl Bus<'_, '_, '_> {
                 matches!(event,GameEvent::Damage{source:Some(s),..} if allowed.contains(s))
             )
             })
-            .collect()
+            .collect();
+        // CR 616.1g, 701.8a: the move into the graveyard is contained in the destruction, so an
+        // effect on the move waits until no effect applies to the destruction.
+        let redirects = &self.registry.redirects;
+        if !redirects.is_empty()
+            && found
+                .iter()
+                .any(|e| !redirects.contains_key(&e.id) && replaces_destruction(e))
+        {
+            found.retain(|e| !redirects.contains_key(&e.id));
+        }
+        found
+    }
+
+    /// CR 614.5, 616.1: whether the chooser of `event` declines the optional live ability
+    /// `chosen`. `false` for an effect that isn't optional.
+    fn declines(&mut self, chosen: EffectId, event: &GameEvent) -> Result<bool, BusInterrupt> {
+        let Some((source, description)) = self
+            .registry
+            .redirects
+            .get(&chosen)
+            .and_then(|r| Some((r.source, r.optional.clone()?)))
+        else {
+            return Ok(false);
+        };
+        let chooser = self.chooser(event)?;
+        let answer = self.ask_yes_no(chooser, "CR 616.1", Some(source), description)?;
+        Ok(answer != ChoiceResponse::Yes)
+    }
+
+    /// Records that `chosen` was declined for `member`.
+    fn refuse(&self, chosen: EffectId, member: &mut Member) {
+        let reoffer = self
+            .registry
+            .redirects
+            .get(&chosen)
+            .is_some_and(|r| r.reoffer);
+        member.refused.insert(chosen, reoffer);
+    }
+
+    /// SpellLeader 906.10, CR 903.9b: each leader among the components of a merged permanent
+    /// has its own return. Asked in APNAP order of the owners (CR 101.4), before the batch.
+    fn ask_components(&mut self, events: &[EventInstance]) -> Result<(), BusInterrupt> {
+        if self.registry.component_choices.is_empty() {
+            return Ok(());
+        }
+        let order = self.player_order();
+        let rank = |p: PlayerId| order.iter().position(|&q| q == p).unwrap_or(order.len());
+        let mut asks = Vec::new();
+        for instance in events {
+            let GameEvent::ZoneChange {
+                object, request, ..
+            } = instance.event()
+            else {
+                continue;
+            };
+            let Some((leaders, extended)) = self.registry.component_choices.get(object) else {
+                continue;
+            };
+            if returns_from(request.to, *extended) {
+                asks.extend(
+                    leaders
+                        .iter()
+                        .map(|&(card, owner)| (rank(owner), owner, *object, card, *extended)),
+                );
+            }
+        }
+        asks.sort_by_key(|&(rank, owner, object, _, _)| (rank, owner, object));
+        for (_, owner, object, card, extended) in asks {
+            if self.ask_command(owner, extended, Some(object))? == ChoiceResponse::Yes {
+                self.ctx
+                    .permanents
+                    .get_mut(object)
+                    .map_err(|e| BusError::Event(EventError::from(e)))?
+                    .command_returns
+                    .insert(card);
+            }
+        }
+        Ok(())
     }
 
     /// CR 616.1, CR 704.3, CR 704.7: SRS 8.1 steps [1]-[5] for a same-result group of
@@ -1015,6 +1133,12 @@ impl Bus<'_, '_, '_> {
                 return Ok(());
             }
             let chosen = self.choose(&event, &set)?;
+            if self.declines(chosen, &event)? {
+                for &i in group {
+                    self.refuse(chosen, &mut members[i]);
+                }
+                continue;
+            }
             let effect = self.effect(chosen)?;
             // The members the effect applies to, in content order (order independence).
             let mut targets: Vec<usize> = group
@@ -1233,18 +1357,34 @@ impl Bus<'_, '_, '_> {
         extended: bool,
         source: Option<ObjectId>,
     ) -> Result<ChoiceResponse, BusInterrupt> {
+        let cr = if extended {
+            "SpellLeader 906.10"
+        } else {
+            "CR 903.9b"
+        };
+        self.ask_yes_no(
+            owner,
+            cr,
+            source,
+            "Return this card to the command zone?".into(),
+        )
+    }
+
+    /// One yes-or-no question about replacing an event, hidden if it names no source.
+    fn ask_yes_no(
+        &mut self,
+        chooser: PlayerId,
+        cr: &str,
+        source: Option<ObjectId>,
+        description: String,
+    ) -> Result<ChoiceResponse, BusInterrupt> {
         use crate::choice::{ValidatorContract, ValidatorRule};
         let answer = self.choices.ask(PendingChoiceRequest {
             request_id: self.choices.next_request_id(),
-            chooser: owner,
+            chooser,
             choice_type: ChoiceResponse::No.choice_type(),
             reason: ChoiceReason {
-                cr: if extended {
-                    "SpellLeader 906.10"
-                } else {
-                    "CR 903.9b"
-                }
-                .into(),
+                cr: cr.into(),
                 source,
             },
             min: 1,
@@ -1257,9 +1397,7 @@ impl Bus<'_, '_, '_> {
                 max: 1,
                 rule: ValidatorRule::Payload,
             }),
-            payload: ChoicePayload::ChooseOptionalTrigger {
-                description: "Return this card to the command zone?".into(),
-            },
+            payload: ChoicePayload::ChooseOptionalTrigger { description },
         })?;
         Ok(answer)
     }
@@ -1282,9 +1420,7 @@ impl Bus<'_, '_, '_> {
         let Some(&(owner, extended)) = self.registry.command_choices.get(object) else {
             return Ok(false);
         };
-        if !(matches!(request.to, ZoneKind::Hand | ZoneKind::Library)
-            || extended && matches!(request.to, ZoneKind::Graveyard | ZoneKind::Exile))
-        {
+        if !returns_from(request.to, extended) {
             return Ok(false);
         }
         if group.iter().any(|&i| {
@@ -1354,6 +1490,10 @@ impl Bus<'_, '_, '_> {
                 return Ok(());
             }
             let chosen = self.choose(&event, &set)?;
+            if self.declines(chosen, &event)? {
+                self.refuse(chosen, &mut members[i]);
+                continue;
+            }
             let effect = self.effect(chosen)?;
             if matches!(effect.shield, Some(Shield::Pool(_)))
                 && !members[i].allocated.contains(&chosen)
@@ -1423,9 +1563,15 @@ impl Bus<'_, '_, '_> {
                     && *to != request.to
                 {
                     member.declined_return = None;
+                    member.refused.retain(|_, reoffer| !*reoffer);
                 }
                 if !modify(event, *m) {
                     member.event = None;
+                } else if self.registry.redirects.contains_key(&effect.id)
+                    && let GameEvent::ZoneChange { request, .. } = event
+                {
+                    // Only the destination is kept, as for the event of an effect.
+                    *request = crate::zones::MoveRequest::new(request.to);
                 }
             }
             Action::Skip => member.event = None,
@@ -1694,6 +1840,19 @@ fn restrict(mut candidates: Vec<&ReplacementEffect>) -> Vec<EffectId> {
         .filter(|e| e.tier == top)
         .map(|e| e.id)
         .collect()
+}
+
+/// Whether a leader going to `to` can go to the command zone instead (CR 903.9b); `extended`
+/// adds the graveyard and exile (SpellLeader 906.10).
+fn returns_from(to: ZoneKind, extended: bool) -> bool {
+    matches!(to, ZoneKind::Hand | ZoneKind::Library)
+        || extended && matches!(to, ZoneKind::Graveyard | ZoneKind::Exile)
+}
+
+/// Whether `effect` replaces a destruction (CR 614.8, 701.8b), not merely the move it causes.
+fn replaces_destruction(effect: &ReplacementEffect) -> bool {
+    use crate::events::ZoneChangeCause::{Destroy, StateBasedDestroy};
+    matches!(effect.matcher.cause, Some(Destroy | StateBasedDestroy))
 }
 
 fn pool_of(effect: &ReplacementEffect) -> Option<i64> {

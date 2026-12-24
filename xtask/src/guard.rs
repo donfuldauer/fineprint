@@ -804,6 +804,10 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("api/host/payments.rs", "keyword_cost_spec" | "additional_rules") => {
             matches!(kind, "AdditionalCostRequire" | "AltCostGrant")
         }
+        // Whether any cost to cast a face has an {X} (CR 107.3f), for registration and matches.
+        ("api/host/undefined_x_limits.rs", "casting_cost_has_x") => {
+            matches!(kind, "AdditionalCostRequire" | "AltCostGrant")
+        }
         ("api/inspect.rs", "rules") => kind == "ALL",
         _ => false,
     }
@@ -1390,6 +1394,18 @@ mod tests {
                 "imposed_costs",
                 "AdditionalCostRequire",
                 "chosen_costs",
+            ),
+            (
+                "api/host/undefined_x_limits.rs",
+                "casting_cost_has_x",
+                "AdditionalCostRequire",
+                "check_chosen_x",
+            ),
+            (
+                "api/host/undefined_x_limits.rs",
+                "casting_cost_has_x",
+                "AltCostGrant",
+                "check_chosen_x",
             ),
             (
                 "layers/post/rules.rs",

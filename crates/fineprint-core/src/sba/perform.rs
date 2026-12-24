@@ -30,7 +30,7 @@ use crate::memory::{
 use crate::objects::Characteristics;
 use crate::permanent::{AttachTarget, Permanents};
 use crate::replacement::{
-    BusError, BusInterrupt, ProviderRefresh, ReplacementRegistry, process_batch,
+    BusError, BusInterrupt, BusReport, ProviderRefresh, ReplacementRegistry, process_batch,
     process_batch_refreshing,
 };
 use crate::state::{DesignationValue, GameState};
@@ -443,6 +443,7 @@ pub fn perform_all(
         choices,
         false,
         &mut |_, view| view(effects, layer_env, None),
+        None,
     )
 }
 
@@ -504,6 +505,7 @@ pub fn perform_all_relayered(
         choices,
         true,
         &mut |after, view| post_batch(after, &mut |e, l| view(e, l, None)),
+        None,
     )
 }
 
@@ -572,6 +574,49 @@ pub fn perform_all_post_batch(
         choices,
         true,
         &mut |after, view| post_batch(after, &mut |e, l, s| view(e, l, Some(s))),
+        None,
+    )
+}
+
+/// The replacement effects a host offers on the one batch of a pass, besides those registered
+/// (CR 614.1, 704.3). They exist for that batch only (REQ-SBA-001, REQ-EVENT-001).
+pub(crate) trait PassReplacements {
+    /// Adds the effects to `registry`, from the state before the batch. Called only when the
+    /// pass moves an object. The pass restores the registry after an error or a pending choice.
+    ///
+    /// # Errors
+    /// Any failure to register an effect.
+    fn install(&mut self, registry: &mut ReplacementRegistry) -> Result<(), BusInterrupt>;
+
+    /// Removes the effects again. Whether one of them was applied: a replaced state-based
+    /// action counts as performed, so the check is repeated (CR 704.3).
+    fn settle(&mut self, registry: &mut ReplacementRegistry, report: &BusReport) -> bool;
+}
+
+/// [`perform_all_post_batch`] with the replacement effects `live` offered on its batch.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn perform_all_replaced(
+    registry: &SbaRegistry,
+    ctx: &mut EventContext<'_>,
+    replacements: &mut ReplacementRegistry,
+    effects: &ContinuousEffects,
+    layer_env: &dyn LayerEnvironment,
+    env: &mut dyn SbaEnvironment,
+    choices: &mut ChoiceContext<'_>,
+    post_batch: PostBatchState<'_>,
+    live: &mut dyn PassReplacements,
+) -> Result<SbaOutcome, BusInterrupt> {
+    perform_pass(
+        registry,
+        ctx,
+        replacements,
+        effects,
+        layer_env,
+        env,
+        choices,
+        true,
+        &mut |after, view| post_batch(after, &mut |e, l, s| view(e, l, Some(s))),
+        Some(live),
     )
 }
 
@@ -595,6 +640,7 @@ fn perform_pass(
     choices: &mut ChoiceContext<'_>,
     refresh_follow_ups: bool,
     post_batch: PostBatchInputs<'_>,
+    live: Option<&mut dyn PassReplacements>,
 ) -> Result<SbaOutcome, BusInterrupt> {
     // CR 704.3: every predicate is evaluated against one snapshot before anything changes.
     let (findings, plan) = {
@@ -623,6 +669,7 @@ fn perform_pass(
         post_batch,
         &*env,
         choices,
+        live,
     ) {
         Ok(mut outcome) => {
             // CR 704.3: "If any state-based actions are performed as a result of a check, the
@@ -668,6 +715,7 @@ fn perform_findings(
     post_batch: PostBatchInputs<'_>,
     env: &dyn SbaEnvironment,
     choices: &mut ChoiceContext<'_>,
+    mut live: Option<&mut dyn PassReplacements>,
 ) -> Result<SbaOutcome, BusInterrupt> {
     // CR 704.5j, CR 704.5x, CR 704.5y, CR 310.11: every legend-rule and protector choice is
     // asked before any state changes, so a pending choice leaves the state as it was.
@@ -840,7 +888,13 @@ fn perform_findings(
         .then(|| (ctx.permanents.clone(), ctx.events.markers().clone()));
 
     let mut executed: Vec<ExecutedBatch> = Vec::new();
+    let mut replaced = false;
     if !moves.is_empty() {
+        // CR 614.1, 614.4: the host's effects are read from the state before the event.
+        live = live.filter(|_| !moving.is_empty());
+        if let Some(live) = live.as_deref_mut() {
+            live.install(replacements)?;
+        }
         // CR 704.3, CR 704.7, CR 704.8: one simultaneous event through the bus.
         // CR 404.3: the bus asks each owner after replacements. Asking here
         // would include redirected cards or ask twice.
@@ -857,6 +911,9 @@ fn perform_findings(
         } else {
             process_batch(ctx, replacements, &batch, true, choices)?
         };
+        if let Some(live) = live {
+            replaced = live.settle(replacements, &report);
+        }
         executed = report.executed;
     }
 
@@ -1038,6 +1095,7 @@ fn perform_findings(
 
     // CR 704.3: performed means the state changed (perform_all adds a registry change).
     let performed = !executed.is_empty()
+        || replaced
         || !ceased.is_empty()
         || !loss_reasons.is_empty()
         || !unattached.is_empty()
