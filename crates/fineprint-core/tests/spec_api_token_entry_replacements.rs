@@ -1048,12 +1048,15 @@ fn req_event_001_controller_chooses_between_two_copy_replacements() {
             });
             assert_eq!(orders(&ran), [P1], "{order:?}: {:?}", ran.asked);
             let token = ran.one();
-            let printed = i64::from(name(token) == "test.b") + 1;
-            assert_eq!(token["counters"], json!({"charge": printed}), "{token}");
-            results.push(name(token).as_str().unwrap().to_owned());
+            let shown = name(token).as_str().unwrap().to_owned();
+            results.push((shown, token["counters"].clone()));
         }
-        results.sort();
-        assert_eq!(results, ["test.a", "test.b"], "{order:?}");
+        results.sort_by(|a, b| a.0.cmp(&b.0));
+        let expected = [
+            ("test.a".to_owned(), json!({"charge": 1})),
+            ("test.b".to_owned(), json!({"charge": 2})),
+        ];
+        assert_eq!(results, expected, "{order:?}");
     }
 }
 
