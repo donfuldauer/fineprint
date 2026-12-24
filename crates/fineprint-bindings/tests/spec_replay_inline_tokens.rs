@@ -5,36 +5,68 @@
 //! Replay logs with inline tokens through the binding protocol (REQ-API-005, REQ-API-002;
 //! issue #424). Black-box; synthetic cards.
 
-#[path = "../../fineprint-core/tests/spec_api_hand_support.rs"]
-mod hand;
-
 use fineprint_bindings::Engine;
-use fineprint_core::api::IRulesEngine;
 use fineprint_core::replay::ReplayLog;
 use fineprint_dsl::card::CardDefinitionDSL;
 use serde_json::{Value, json};
 
 const MAKER: &str = "test.maker";
 
+/// A free sorcery whose SPELL ability creates an inline creature token.
 fn maker(power: i64) -> CardDefinitionDSL {
-    hand::sorcery(
-        MAKER,
-        Value::Null,
-        json!([{"op": "CREATE_TOKEN", "count": {"LITERAL": 1},
-            "inline": {"cardTypes": ["Creature"], "power": power, "toughness": 3}}]),
-        &[],
-    )
+    let mut card: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/cards/creatures/vanilla_green_2_2.json"
+    ))
+    .unwrap();
+    card["cardDefId"] = json!(MAKER);
+    let face = card["faces"][0].as_object_mut().unwrap();
+    face.remove("power");
+    face.remove("toughness");
+    face.insert("cardTypes".into(), json!(["Sorcery"]));
+    face.insert("manaCost".into(), json!("{0}"));
+    face.insert(
+        "abilities".into(),
+        json!([{"kind": "SPELL", "abilityId": "run", "effect": [{"op": "CREATE_TOKEN",
+            "count": {"LITERAL": 1},
+            "inline": {"cardTypes": ["Creature"], "power": power, "toughness": 3}}]}]),
+    );
+    let card: CardDefinitionDSL = serde_json::from_value(card).unwrap();
+    card.seal().unwrap()
 }
 
+/// The log of a two-seat match up to the resolution of the first maker spell.
 fn recorded() -> (CardDefinitionDSL, ReplayLog) {
     let spell = maker(2);
-    let mut table = hand::Table::new(&[(spell.clone(), 10)], 2, 4);
-    table.act(MAKER, None);
-    let log = table
-        .engine
-        .export_replay_log(table.session)
-        .expect("export");
-    (spell, log)
+    let mut engine = engine_with(&spell);
+    let mut format = engine.call("getFormats", json!([])).unwrap()[0].clone();
+    format["banlistRef"] = Value::Null;
+    format["deck"]["minMain"] = json!(8);
+    format["deck"]["maxCopies"] = json!(8);
+    let deck = json!({"main": [{"cardDefId": MAKER, "count": 8}], "sideboard": []});
+    let config = json!({"format": format, "decks": [deck, deck], "startingPlayer": null});
+    let id = engine.call("createMatch", json!([config, 7])).unwrap();
+    let mut cast = false;
+    for _ in 0..20 {
+        let q = engine.call("getPendingChoice", json!([id])).unwrap();
+        let offered = q["payload"]["actions"]
+            .as_array()
+            .and_then(|actions| actions.iter().find(|a| a.get("initiateCast").is_some()))
+            .filter(|_| !cast);
+        cast |= offered.is_some();
+        let response = offered.unwrap_or(&q["defaultOnTimeout"]);
+        let answer = json!({"requestId": q["requestId"], "response": response});
+        engine
+            .call("submitAction", json!([id, q["chooser"], answer]))
+            .unwrap();
+        let state = engine.call("getOmniscientState", json!([id])).unwrap();
+        if cast && state["zones"]["stack"] == json!([]) {
+            let bytes = engine
+                .export("exportReplayLog", id.as_u64().unwrap())
+                .expect("export");
+            return (spell, ReplayLog::decode(&bytes).unwrap());
+        }
+    }
+    panic!("the spell did not resolve");
 }
 
 fn engine_with(def: &CardDefinitionDSL) -> Engine {
@@ -56,9 +88,8 @@ fn inline_ids(log: &ReplayLog) -> Vec<String> {
 }
 
 fn session(result: &Value) -> u64 {
-    let s = &result["session"];
-    s.as_u64()
-        .or_else(|| s.as_str().and_then(|s| s.parse().ok()))
+    result["session"]
+        .as_u64()
         .unwrap_or_else(|| panic!("no session: {result}"))
 }
 
