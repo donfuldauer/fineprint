@@ -21,8 +21,9 @@
 #   fails, closes it when every job succeeds, and otherwise leaves it as it is. When jobs only
 #   got no runner, workflow rerun-main.yml re-runs them.
 # Caches are restored on every run but saved only on non-PR runs (a PR's cache is visible only to
-# that PR). Job `test` caches only the cargo registry and git db, not target/ (docs/DECISIONS.md
-# "#414 — A faster test job"); the other jobs also cache target/.
+# that PR). Jobs `test` and `differential` cache only the cargo registry and git db, not target/
+# (docs/DECISIONS.md "#414 — A faster test job" and "#430 — A faster differential job"); the other
+# jobs also cache target/.
 # Third-party actions: actions/checkout, actions/cache (with its restore and save sub-actions) and
 # actions/upload-artifact only, all first-party, pinned to exact version tags (checkout v4.2.2,
 # cache v4.2.0, upload-artifact v4.6.2).
@@ -267,8 +268,8 @@ jobs:
     # (docs/DECISIONS.md "#414 — CI job limits"). target/ is not cached, so every run compiles
     # the dependencies and the workspace.
     timeout-minutes: 90
-    # Overrides the workflow's line-tables-only for this job only (other jobs would rebuild their
-    # cached target/ on every run: a cache saved under an existing key is not replaced). Debug info
+    # Overrides the workflow's line-tables-only for this job only (jobs that cache target/ would
+    # rebuild it on every run: a cache saved under an existing key is not replaced). Debug info
     # was about 85 of the 115 MB of each of some 510 test binaries. Panic messages keep file and
     # line without it; only backtraces lose them, and CI never enables backtraces.
     env:
@@ -464,6 +465,12 @@ jobs:
     needs: changes
     runs-on: ubuntu-latest
     timeout-minutes: 75
+    # Test time is mostly engine CPU time, so build with opt-level 1 and no debug info; debug
+    # assertions and overflow checks stay on. Set for the whole job so that the suite and both
+    # scenario steps share one build (docs/DECISIONS.md "#430 — A faster differential job").
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_DEV_OPT_LEVEL: "1"
     # On pull requests it runs only when its inputs change (job `changes`, output
     # `differential`); otherwise it reports success with its steps skipped. Pushes to main and the
     # nightly run always run it.
@@ -488,7 +495,7 @@ jobs:
           rustup show active-toolchain || rustup toolchain install
           rustc --version
           cargo --version
-      - name: Restore cargo registry and target
+      - name: Restore cargo registry (not target)
         if: needs.changes.outputs.differential == 'true'
         uses: actions/cache/restore@v4.2.0
         with:
@@ -496,14 +503,13 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-            target
           key: ${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-differential-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-differential-
       - name: cargo test (full-recompute mode)
         if: needs.changes.outputs.differential == 'true'
         run: cargo test --workspace --locked --features fineprint-core/full-recompute
-      - name: Clear restored differential outputs
+      - name: Clear differential outputs
         if: needs.changes.outputs.differential == 'true'
         shell: bash
         run: rm -rf target/differential
@@ -511,12 +517,12 @@ jobs:
         if: needs.changes.outputs.differential == 'true'
         env:
           FINEPRINT_DIFF_DIR: ${{ github.workspace }}/target/differential/cached
-        run: cargo test --locked -p fineprint-core --test spec_layers_cache_diff --test spec_layers_cache_diff_state
+        run: cargo test --workspace --locked --test spec_layers_cache_diff --test spec_layers_cache_diff_state
       - name: Scenario digests and state hashes (full-recompute mode)
         if: needs.changes.outputs.differential == 'true'
         env:
           FINEPRINT_DIFF_DIR: ${{ github.workspace }}/target/differential/full
-        run: cargo test --locked -p fineprint-core --features full-recompute --test spec_layers_cache_diff --test spec_layers_cache_diff_state
+        run: cargo test --workspace --locked --features fineprint-core/full-recompute --test spec_layers_cache_diff --test spec_layers_cache_diff_state
       - name: Compare digests and state hashes
         if: needs.changes.outputs.differential == 'true'
         shell: bash
@@ -551,7 +557,7 @@ jobs:
             exit 1
           fi
           echo "all $count scenario digests and $shcount state hashes are identical in both modes"
-      - name: Save cargo registry and target (not on pull requests)
+      - name: Save cargo registry, not target (not on pull requests)
         if: needs.changes.outputs.differential == 'true' && github.event_name != 'pull_request'
         uses: actions/cache/save@v4.2.0
         with:
@@ -559,7 +565,6 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-            target
           key: ${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-differential-${{ hashFiles('Cargo.lock') }}
 
   web-demo:
