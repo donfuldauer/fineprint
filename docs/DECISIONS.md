@@ -17901,7 +17901,6 @@ A waiting trigger already kept the body with which it triggered. That lead did n
 
 **Alternatives:** looking only at the present types (the earlier behaviour, which cannot tell the exception from a swap).
 
-<<<<<<< HEAD
 ## #414 — CI job limits
 
 **Decision:** the limit of job `test` is 90 minutes instead of 60, on all three platforms, and that of `golden-native` is 45 instead of 35. Nothing else changes: what runs, the job names and the coverage floors stay as they are.
@@ -17958,7 +17957,7 @@ Both runs: 10,568 passed, 0 failed, 1 ignored, 0 filtered, the same as the hoste
 Building without running, without debug info: 167 s at opt-level 0, 576 s at opt-level 1. Of the latter, the `fineprint-core` library takes 199 s and its unit-test binary 511 s (it builds beside the others). Opt-level 1 was measured on Linux only.
 
 **Alternatives:** optimising only the dependencies (opt-level 3, with or without `fineprint-base`: 7 to 10% gain); splitting into parallel jobs (each part repeats the build, and runners are scarce); opt-level 2 or 3 (longer build; not the chosen trade-off); optimising only the core library and not its tests (cargo has no setting for it: a package override covers the package's tests too); running test binaries at the same time (slow binaries keep only about 1.4 to 2.5 of 4 cores busy, so it could save perhaps a third of the test time, but it needs cargo-nextest or an own runner; worth doing if the job comes near its limit again).
-=======
+
 ## #394 — X that no cost announces
 
 **Decision:** an X that no cost has and nothing defines is chosen by the controller of the spell or ability (D1, D4).
@@ -18055,4 +18054,3 @@ No native effect reads an expression with X as a count, so there is no such case
 **Rationale:** CR 121.7 for draws; the CR has no timing rule for other actions, and one rule for all keeps printed order among them. The move itself must be in the one event (CR 704.3).
 
 **Alternatives:** running the body before the batch, as for an effect (the move leaves the event); putting tokens, counters and life changes into the batch (they would happen before a draw printed first, and each kind needs its own translation).
->>>>>>> 00fe918a780fc6d73c27d69fc37884dc8e4e3de8
