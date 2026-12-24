@@ -106,28 +106,28 @@ pub(super) fn exceeded<'a, 'b>(
         .find_map(|c| Some((c, eval_of_x(c.count, x).filter(|n| *n > c.limit)?)))
 }
 
-/// Whether a cost to cast a spell with this face has an {X}, so that the X in its text is not one
-/// that CR 107.3f lets a player choose: the mana cost, an additional cost that is always
-/// announced, and with `any` every alternative or additional cost.
-pub(super) fn casting_cost_has_x(face: &CardFaceDSL, any: bool) -> bool {
+/// Whether some cost to cast a spell with this face has an {X}: its mana cost, or an alternative or
+/// additional cost, paid or not. Then a bare X in the text of the object is not one that CR 107.3f
+/// lets a player choose, in any of its abilities (CR 107.3i); without a value it is 0 (CR 107.2).
+pub(super) fn casting_cost_has_x(face: &CardFaceDSL) -> bool {
     let supplies = |r: &RuleModification| {
-        let kind = match r.kind {
-            RuleKind::AdditionalCostRequire => {
-                any || r.params.get("keyword").is_some_and(|k| k.is_string())
-                    && !r.params.contains_key("onlyWithPermission")
-            }
-            RuleKind::AltCostGrant => any,
-            _ => false,
-        };
-        kind && own_cost(r) && r.cost.as_deref().is_some_and(has_x)
+        matches!(
+            r.kind,
+            RuleKind::AdditionalCostRequire | RuleKind::AltCostGrant
+        ) && own_cost(r)
+            && r.cost.as_deref().is_some_and(has_x)
     };
     let of = |a: &AbilityAST| match a {
-        AbilityAST::Static(a) => {
-            (any || a.base.condition.is_none())
-                && a.effects
-                    .iter()
-                    .any(|e| matches!(e, StaticEffect::Rule(r) if supplies(r)))
-        }
+        AbilityAST::Static(a) => a
+            .effects
+            .iter()
+            .any(|e| matches!(e, StaticEffect::Rule(r) if supplies(r))),
+        // The cost of a mode is an additional cost of the spell.
+        AbilityAST::Spell(a) => a
+            .modes
+            .iter()
+            .flat_map(|set| &set.modes)
+            .any(|m| m.cost.as_deref().is_some_and(has_x)),
         _ => false,
     };
     face.mana_cost.as_ref().is_some_and(mana_has_x)
@@ -191,22 +191,22 @@ pub(crate) fn check_chosen_x(d: &CardDefinitionDSL) -> Result<(), String> {
                 Instruction::SetDesignation { kind, value: DesignationValue::Name(x), .. }
                     if kind == "Monstrous" && x == "X")))
         });
-        let mana = face.mana_cost.as_ref().is_some_and(mana_has_x);
-        let supplied = |any| casting_cost_has_x(face, any);
+        if casting_cost_has_x(face) {
+            return Ok(());
+        }
         let cost_uses_x = |cost: &[CostAST]| has_x(cost) || cost.iter().any(uses_x);
         face.abilities
             .iter()
             .chain(&expanded)
             .try_for_each(|a| match a {
-                AbilityAST::Spell(a) if !supplied(false) => check(&a.targets, &a.modes, &a.effect),
-                AbilityAST::Activated(a) if !mana && !cost_uses_x(&a.cost) => {
+                AbilityAST::Spell(a) => check(&a.targets, &a.modes, &a.effect),
+                AbilityAST::Activated(a) if !cost_uses_x(&a.cost) => {
                     check(&a.targets, &a.modes, &a.effect)
                 }
                 AbilityAST::Triggered(a)
-                    if !supplied(true)
-                        && !(monstrous
-                            && serde_json::to_string(&a.trigger)
-                                .is_ok_and(|t| t.contains("\"Monstrous\""))) =>
+                    if !(monstrous
+                        && serde_json::to_string(&a.trigger)
+                            .is_ok_and(|t| t.contains("\"Monstrous\""))) =>
                 {
                     check(&a.targets, &a.modes, &a.effect)
                 }

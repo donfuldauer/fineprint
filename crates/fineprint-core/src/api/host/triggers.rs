@@ -406,7 +406,7 @@ impl TriggerEnv for Views<'_> {
         let mut ctx = context(r.controller, r.source);
         ctx.x = match fields.get("$entryX") {
             Some(EventField::Value(fineprint_dsl::ability::FilterValue::Int(n))) => Some(*n),
-            _ => w.trigger_source_x(r.source),
+            _ => w.trigger_x(r.source, &r.ability),
         };
         bind_fields(&mut ctx, fields);
         w.object(r.source)
@@ -462,14 +462,14 @@ impl PlacementEnv for World {
 impl World {
     // CR 701.37c. Snapshot X when the ability triggers, before the
     // permanent can leave or change in response.
-    fn trigger_source_x(&self, source: ObjectId) -> Option<i64> {
+    pub(super) fn monstrous_x(&self, source: ObjectId) -> Option<i64> {
         match self
             .permanents
             .get(source)
             .and_then(|p| p.designation("Monstrous"))
         {
             Some(crate::state::DesignationValue::Int(x)) => Some(*x),
-            _ => self.play.entry_x.get(&source).copied(),
+            _ => None,
         }
     }
 
@@ -690,8 +690,8 @@ impl World {
             };
             if let Some((a, op)) = registered.trigger_with_origin(t.source, &t.ability_id) {
                 if let Some(x) = self
-                    .trigger_source_x(t.source)
-                    .or_else(|| before.trigger_source_x(t.source))
+                    .trigger_x(t.source, &a)
+                    .or_else(|| before.trigger_x(t.source, &a))
                 {
                     t.bindings.insert(
                         "$entryX".into(),

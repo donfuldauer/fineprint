@@ -400,14 +400,17 @@ impl World {
         out
     }
     /// The value of X mode `mode` sees, or the script outside its modes: `x`, if a cost announces
-    /// one then (CR 107.3a).
+    /// one then (CR 107.3a), or if only a cost for another way to cast the face has the {X}.
     pub(super) fn announced_x(
         &self,
         req: &CastRequest,
         modes: &[u32],
         x: Option<u64>,
     ) -> Option<u64> {
-        x.filter(|_| self.announced_spec(req, modes).x_range.is_some())
+        let announces = |modes: &[u32]| self.announced_spec(req, modes).x_range.is_some();
+        // A match never tries an X for a cast that announces none in any mode; only a trial does.
+        let elsewhere = || self.cost_has_x(req) && !announces(&self.all_modes(req));
+        x.filter(|_| announces(modes) || elsewhere())
     }
 
     /// CR 601.2c, 700.2a. What announcing `x` leaves to choose from.
@@ -458,7 +461,13 @@ impl World {
         self.needs_announced_x(req, modes) && self.cost_announcement(req, modes).x_range.is_none()
     }
 
-    /// Whether the announced targets or division need X.
+    /// Whether some cost to cast the spell of `req` has an {X}, paid or not.
+    fn cost_has_x(&self, req: &CastRequest) -> bool {
+        self.request_face(req)
+            .is_some_and(super::undefined_x_limits::casting_cost_has_x)
+    }
+
+    /// Whether the announced targets or division need an X that no cost to cast the spell has.
     pub(super) fn needs_announced_x(&self, req: &CastRequest, modes: &[u32]) -> bool {
         if face_down_cast(req).is_some() {
             return false;
@@ -470,7 +479,11 @@ impl World {
         let script = self.script(req);
         let effect = script.effect.clone();
         script.select(modes).announces_x()
-            && (matches!(req.kind, CastKind::Spell { .. }) || self.chooses_x(req.object, &effect))
+            && match &req.kind {
+                // CR 107.3f. An {X} in a cost that isn't paid leaves nothing to choose either.
+                CastKind::Spell { .. } => !self.cost_has_x(req),
+                CastKind::Ability { .. } => self.chooses_x(req.object, &effect),
+            }
     }
 
     fn all_modes(&self, req: &CastRequest) -> Vec<u32> {
@@ -1214,6 +1227,14 @@ impl CastState for World {
         costs: &CostChoice,
     ) -> Result<(), Interrupt> {
         self.announce_sacrifices(ctx, req, stack_object, costs)
+    }
+    fn paid_x(&self, req: &CastRequest, modes: &[u32], costs: &CostChoice) -> Option<u64> {
+        let x = costs.x.filter(|x| *x > 0)?;
+        let mut nodes = self.cost_nodes(req, costs.alternative);
+        nodes.extend(self.extra_nodes(req, modes, costs));
+        let paid =
+            super::symbols::has_x(&nodes) || self.cost_announcement(req, modes).x_range.is_none();
+        Some(if paid { x } else { 0 })
     }
     fn symbol_slots(
         &self,

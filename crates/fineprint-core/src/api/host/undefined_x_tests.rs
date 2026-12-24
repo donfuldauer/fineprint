@@ -99,7 +99,12 @@ impl Match {
         assert!(e.register_card_definitions(all.clone()).rejected.is_empty());
         for d in &all {
             let d = e.card_definition(&d.card_def_id).expect("registered");
-            assert_eq!(d.support_status == SupportStatus::Unsupported, unsupported);
+            assert_eq!(
+                d.support_status == SupportStatus::Unsupported,
+                unsupported,
+                "{:?}",
+                e.get_card_support_report()
+            );
             if unsupported {
                 break;
             }
@@ -920,6 +925,8 @@ fn req_ing_010_x_that_is_not_chosen_is_not_judged() {
     paid["cost"] = x.clone();
     let kicker = json!({"kind":"KEYWORD","abilityId":"kick","keyword":"KICKER",
         "params":{"cost":x}});
+    let flashback = json!({"kind":"KEYWORD","abilityId":"back","keyword":"FLASHBACK",
+        "params":{"cost":x}});
     let run = json!({"kind":"SPELL","abilityId":"run","effect":effect()});
     let grant = json!({"kind":"STATIC","abilityId":"grant","effects":[{"type":"CHAR","layer":"6",
         "affected":{"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"},
@@ -931,6 +938,12 @@ fn req_ing_010_x_that_is_not_chosen_is_not_judged() {
         ("Sorcery", "{X}", json!([run])),
         ("Sorcery", "{0}", json!([run, kicker])),
         ("Artifact", "{0}", json!([enters(None, effect()), kicker])),
+        (
+            "Artifact",
+            "{0}",
+            json!([tap("go", None, effect()), kicker]),
+        ),
+        ("Sorcery", "{0}", json!([run, flashback])),
         ("Enchantment", "{0}", json!([grant])),
     ] {
         let d = card("test.card", kind, cost, abilities);
@@ -982,6 +995,227 @@ fn req_cast_002_trigger_with_x_in_an_additional_cost_does_not_ask() {
     m.cast("test.spell");
     m.finish(&R::No);
     assert_eq!((m.count("test.device"), m.life(P1)), (2, 22));
+}
+
+fn kicker() -> Value {
+    json!({"kind":"KEYWORD","abilityId":"kick","keyword":"KICKER",
+        "params":{"cost":[{"cost":"PAY_MANA","mana":"{X}"}]}})
+}
+
+/// Makes {C}{C}{C}{C}.
+fn rock(id: &str) -> CardDefinitionDSL {
+    let mut make = tap(
+        "make",
+        None,
+        json!([{"op":"NATIVE_EFFECT","id":"native.mana.add","version":1,
+            "params":{"mana":"{C}{C}{C}{C}"}}]),
+    );
+    make["isManaAbility"] = json!(true);
+    card(id, "Artifact", "{0}", json!([make]))
+}
+
+/// A creature with "when this enters", "whenever this attacks" and "{1}:", each "gain X life".
+fn herald(extra: Option<Value>) -> CardDefinitionDSL {
+    let x = || json!([gain(json!("X"))]);
+    let mut attacks = enters(None, x());
+    attacks["abilityId"] = json!("attacks");
+    attacks["trigger"]["event"]["kind"] = json!("ATTACKS");
+    let mut pay = tap("pay", None, x());
+    pay["cost"] = json!([{"cost":"PAY_MANA","mana":"{1}"}]);
+    let haste = json!({"kind":"KEYWORD","abilityId":"haste","keyword":"HASTE"});
+    let mut all = vec![enters(None, x()), attacks, pay, haste];
+    all.extend(extra);
+    card("test.herald", "Creature", "{0}", json!(all))
+}
+
+impl Match {
+    /// A match in which player 1 controls two rocks and has made the mana of the first.
+    fn with_mana(d: CardDefinitionDSL) -> Match {
+        let mut m = Match::new(&[d, rock("test.rock"), rock("test.rock2")]);
+        for name in ["test.rock", "test.rock2"] {
+            m.cast(name);
+            assert_eq!(m.until_x(), None);
+        }
+        m.activate("test.rock");
+        m
+    }
+    /// Announces the costs of the spell being cast: X, and the kicker or not.
+    fn costs(&mut self, x: u64, kick: bool) {
+        assert!(self.x_range().is_some(), "{:?}", self.question());
+        self.answer(R::ConfigureCosts {
+            alternative: None,
+            additional: if kick { vec![0] } else { vec![] },
+            x: Some(x),
+            symbol_options: vec![],
+            harmonize: None,
+        });
+    }
+    /// Activates "{1}: gain X life" and returns the question for X, if there is one.
+    fn pay_for_x(&mut self) -> Option<PendingChoiceRequest> {
+        self.activate("test.rock2");
+        self.activate("test.herald");
+        self.until_x_paying()
+    }
+    fn until_x_paying(&mut self) -> Option<PendingChoiceRequest> {
+        for _ in 0..60 {
+            let q = self.question();
+            match q.payload {
+                ChoicePayload::PayManaAndCosts { .. } => self.answer(R::PayCosts {
+                    auto_pay: true,
+                    methods: vec![],
+                    mana_abilities: vec![],
+                }),
+                ChoicePayload::PriorityAction { .. }
+                    if q.chooser == P1 && self.view()["zones"]["stack"] == json!([]) =>
+                {
+                    return None;
+                }
+                _ if is_x(&q) => return Some(q),
+                _ => self.default(),
+            }
+        }
+        panic!("the stack does not empty: {:?}", self.question());
+    }
+    /// Attacks with the only creature. Returns the question for the X of its trigger.
+    fn attack(&mut self) -> Option<PendingChoiceRequest> {
+        for _ in 0..20 {
+            if let ChoicePayload::DeclareAttackers { attackers, .. } = self.question().payload {
+                let (id, targets) = &attackers[0];
+                self.answer(R::SubmitAttackers {
+                    attacks: vec![(*id, targets[0])],
+                });
+                assert_ne!(self.view()["zones"]["stack"], json!([]), "triggered");
+                return self.until_x();
+            }
+            self.default();
+        }
+        panic!("no attack: {:?}", self.question());
+    }
+}
+
+/// REQ-CAST-001, REQ-CAST-002, REQ-API-002; CR 107.2, 107.3f, 107.3i, 107.3m: with an {X} in an
+/// optional cost to cast the object, paid or not, no ability of it asks for X. Its enters trigger
+/// has the X of a paid cost, and every other X is 0. Without that cost each ability asks.
+#[test]
+fn req_cast_002_x_in_an_optional_cost_is_never_chosen() {
+    use crate::sandbox::{SandboxCommand, SandboxRequest};
+    // Not cast; cast without the kicker, also with an X announced for it; cast with it.
+    for (cast, life) in [
+        (None, 20),
+        (Some((0, false)), 20),
+        (Some((3, false)), 20),
+        (Some((3, true)), 23),
+    ] {
+        let mut m = Match::with_mana(herald(Some(kicker())));
+        if let Some((x, kick)) = cast {
+            m.cast("test.herald");
+            m.costs(x, kick);
+        } else {
+            let command = SandboxCommand::SpawnCard {
+                card_def_id: "test.herald".into(),
+                zone: crate::zones::ZoneId::Battlefield,
+                position: crate::zones::Position::Top,
+                owner: P1,
+                controller: P1,
+                face_down: false,
+            };
+            let request = SandboxRequest {
+                command,
+                run_sba_and_triggers_after: true,
+            };
+            m.e.execute_sandbox_command(m.id, &request)
+                .expect("spawned");
+        }
+        assert_eq!(m.until_x_paying(), None, "{cast:?}");
+        assert_eq!((m.count("test.herald"), m.life(P1)), (1, life), "{cast:?}");
+        assert_eq!(m.pay_for_x(), None, "{cast:?}");
+        assert_eq!(m.life(P1), life, "activated, {cast:?}");
+        assert_eq!(m.attack(), None, "{cast:?}");
+        assert_eq!(m.life(P1), life, "attacked, {cast:?}");
+    }
+
+    let mut m = Match::with_mana(herald(None));
+    m.cast("test.herald");
+    for (n, life) in [(1, 21), (2, 23), (4, 27)] {
+        let q = match n {
+            1 => m.until_x_paying(),
+            2 => m.pay_for_x(),
+            _ => m.attack(),
+        };
+        assert_eq!(q.expect("asked").chooser, P1);
+        m.answer(number(n));
+        assert_eq!(m.until_x(), None);
+        assert_eq!(m.life(P1), life);
+    }
+}
+
+/// REQ-CAST-002; CR 107.3m: the X of a spell is the X of the enters trigger of its permanent, and
+/// not of its other abilities, also with the {X} in the mana cost.
+#[test]
+fn req_cast_002_mana_cost_x_is_only_for_the_enters_trigger() {
+    let mut d = herald(None);
+    d.faces[0].mana_cost = ManaCostDSL::parse("{X}").ok();
+    let mut m = Match::with_mana(d.seal().expect("seals"));
+    m.cast("test.herald");
+    m.costs(3, false);
+    assert_eq!(m.until_x_paying(), None);
+    assert_eq!(m.life(P1), 23);
+    assert_eq!(m.pay_for_x(), None);
+    assert_eq!(m.attack(), None);
+    assert_eq!(m.life(P1), 23);
+}
+
+/// REQ-CAST-001, REQ-CAST-002; CR 107.2, 107.3a, 107.3f: a spell with an {X} in an optional
+/// additional or an alternative cost has X = 0 if that cost isn't paid, for its effect and for its
+/// targets, and the announced X if it is.
+#[test]
+fn req_cast_002_spell_with_an_unpaid_optional_x() {
+    let run = |targets: Option<Value>, effect: Value| {
+        let mut run = json!({"kind":"SPELL","abilityId":"run","effect":effect});
+        if let Some(targets) = targets {
+            run["targets"] = targets;
+        }
+        run
+    };
+    let x = || json!([gain(json!("X"))]);
+    for (x_value, kick, life) in [(0, false, 20), (3, false, 20), (3, true, 23)] {
+        let mut m = Match::with_mana(card(
+            "test.spell",
+            "Sorcery",
+            "{0}",
+            json!([run(None, x()), kicker()]),
+        ));
+        m.cast("test.spell");
+        m.costs(x_value, kick);
+        assert_eq!(m.until_x_paying(), None);
+        assert_eq!(m.life(P1), life, "{x_value} {kick}");
+    }
+
+    // The {X} is in an alternative cost for another zone. Only power 0 is a legal target.
+    let flashback = json!({"kind":"KEYWORD","abilityId":"back","keyword":"FLASHBACK",
+        "params":{"cost":[{"cost":"PAY_MANA","mana":"{X}"}]}});
+    for power_of_target in [0, 2] {
+        let mut target = creature("test.creature");
+        target.faces[0].power = Some(ValueExpressionAST::Literal(power_of_target));
+        let effect = json!([destroy(), gain(json!("X"))]);
+        let d = card(
+            "test.spell",
+            "Sorcery",
+            "{0}",
+            json!([run(Some(power("EQ")), effect), flashback]),
+        );
+        let mut m = Match::new(&[target.seal().expect("seals"), d]);
+        m.cast("test.creature");
+        assert_eq!(m.until_x(), None);
+        if power_of_target > 0 {
+            assert_eq!(m.offers("test.spell"), None);
+            continue;
+        }
+        m.cast("test.spell");
+        assert_eq!(m.x_range(), None);
+        m.finish(&R::No);
+        assert_eq!((m.count("test.creature"), m.life(P1)), (0, 20));
+    }
 }
 
 /// REQ-ING-010; CR 107.3f: a count is judged wherever the definition states it, and only some

@@ -15,7 +15,9 @@ use super::*;
 use crate::choice::*;
 use crate::interp::{ChosenValue, EvalContext};
 use crate::triggers::{EventField, PendingTrigger, XAnnouncement};
-use fineprint_dsl::ability::{AbilityAST, FilterValue, TriggeredAbilityAST};
+use fineprint_dsl::ability::{
+    AbilityAST, EventKind, EventMatcher, FilterValue, Trigger, TriggeredAbilityAST,
+};
 use fineprint_dsl::effect::Instruction;
 use serde_json::Value;
 
@@ -143,10 +145,10 @@ fn bind_x(t: &mut PendingTrigger, x: i64) {
 
 impl World {
     /// Whether the controller chooses an X that nothing defines in an ability of `source` with
-    /// this effect. CR 107.3f excludes an X that the mana cost has, and CR 107.3j makes the X of
-    /// an ability that `source` gained 0.
+    /// this effect. CR 107.3f excludes an X that a cost to cast `source` has, paid or not, and
+    /// CR 107.3j makes the X of an ability that `source` gained 0.
     pub(super) fn chooses_x(&self, source: ObjectId, effect: &[Instruction]) -> bool {
-        if self.x_in_mana_cost(source) {
+        if self.x_in_casting_cost(source) {
             return false;
         }
         let mut gained = false;
@@ -164,15 +166,42 @@ impl World {
         !gained
     }
 
-    fn x_in_mana_cost(&self, source: ObjectId) -> bool {
-        self.face(source)
-            .and_then(|f| f.mana_cost.as_ref())
-            .is_some_and(super::symbols::mana_has_x)
+    /// CR 107.3f, 107.3i. For a spell on the stack this is the face it was cast with.
+    fn x_in_casting_cost(&self, source: ObjectId) -> bool {
+        let on_stack = self.play.stack.iter().any(|e| e.id == source);
+        let cast = self
+            .memories
+            .get(source)
+            .filter(|_| on_stack)
+            .and_then(|m| m.spell_history()?.cast_face.as_deref())
+            .and_then(|index| self.face_at(source, index.parse().ok()?));
+        cast.or_else(|| self.face(source))
+            .is_some_and(casting_cost_has_x)
+    }
+
+    /// CR 107.3m. The X that the source of `a` has for this ability as it triggers: the X of the
+    /// spell that became the source only for an ability about entering the battlefield, and the X
+    /// of a "becomes monstrous" ability (CR 701.37c).
+    pub(super) fn trigger_x(&self, source: ObjectId, a: &TriggeredAbilityAST) -> Option<i64> {
+        let to_battlefield = |e: &EventMatcher| {
+            e.filters
+                .as_ref()
+                .and_then(|f| f.get("to"))
+                .and_then(|to| serde_json::to_value(to).ok())
+                .is_some_and(|to| to == "BATTLEFIELD")
+        };
+        let entering = match &a.trigger {
+            Trigger::Event(e) => {
+                e.kind == EventKind::Enters || e.kind == EventKind::ZoneChange && to_battlefield(e)
+            }
+            _ => false,
+        };
+        self.monstrous_x(source)
+            .or_else(|| self.play.entry_x.get(&source).copied().filter(|_| entering))
     }
 
     /// Gives the triggered ability `a` of `source` an X of 0, seen from the world it triggered
-    /// in, if it uses an X that is neither defined nor chosen (CR 107.2, 107.3j). With an {X} in
-    /// some cost to cast `source`, that spell's X is the only one it can have (CR 107.3f, 107.3m).
+    /// in, if it uses an X that is neither defined nor chosen (CR 107.2, 107.3f, 107.3j).
     pub(super) fn default_trigger_x(
         &self,
         source: ObjectId,
@@ -181,10 +210,7 @@ impl World {
     ) {
         if !fields.contains_key(TRIGGER_X)
             && (uses_x(&a.effect) || uses_x(&a.targets) || uses_x(&a.modes))
-            && (!self.chooses_x(source, &a.effect)
-                || self
-                    .face(source)
-                    .is_some_and(|f| casting_cost_has_x(f, true)))
+            && !self.chooses_x(source, &a.effect)
         {
             fields.insert(TRIGGER_X.into(), EventField::Value(FilterValue::Int(0)));
         }
@@ -212,7 +238,12 @@ impl World {
         i: &Instruction,
     ) -> Result<(), Interrupt> {
         let source = e.source.unwrap_or(e.id);
-        if ctx.x.is_some() || !uses_x(i) || self.x_in_mana_cost(source) {
+        if ctx.x.is_some() || !uses_x(i) {
+            return Ok(());
+        }
+        // CR 107.2, 107.3f. A cost to cast the object has the {X}, but it gave no value.
+        if self.x_in_casting_cost(source) {
+            ctx.x = Some(0);
             return Ok(());
         }
         let known = &mut self.play.hooks.resolving_x;
