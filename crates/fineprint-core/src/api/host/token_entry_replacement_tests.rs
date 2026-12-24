@@ -795,3 +795,119 @@ fn req_event_001_unsupported_entry_operation_fails_alike() {
         assert!(error.to_string().contains("unsupported entry replacement"));
     }
 }
+
+/// The entry of `object` from where it is.
+fn enters(object: ObjectId) -> GameEvent {
+    GameEvent::ZoneChange {
+        object,
+        request: MoveRequest::new(ZoneKind::Battlefield),
+        cause: ZoneChangeCause::Other,
+    }
+}
+
+/// REQ-EVENT-001, REQ-SUB-001, REQ-DSL-010. CR 707.5, 616.1c, 616.1f. A card that enters as a
+/// copy has the copied entry keywords apply to its own entry.
+#[test]
+fn req_dsl_010_card_entering_as_copy_uses_copied_entry_keywords() {
+    let (mut w, own) = world(3, 0);
+    let food = put(
+        &mut w,
+        card("Creature", json!([])),
+        P1,
+        ZoneKind::Battlefield,
+    );
+    let copy_rule = entry("copy", anything(), json!({"copyFrom":"SOURCE"}));
+    let model = card("Artifact", json!([copy_rule, devour()]));
+    let model = put(&mut w, model, P1, ZoneKind::Battlefield);
+    let hand = put(&mut w, card("Creature", json!([])), P1, ZoneKind::Hand);
+    let moved = w.zones.object(hand).unwrap().card;
+    let (w, asked) = drive(w, batch(vec![enters(hand)]), |_, _| {
+        ChoiceResponse::SubmitObjectSelection {
+            objects: vec![food],
+        }
+    });
+    assert_eq!(asked.len(), 1);
+    let permanent = w.zones.object_of_card(moved).unwrap();
+    assert_eq!(w.events.markers().copy_of(permanent), Some(model));
+    assert_eq!(counter(&w, permanent, "+1/+1"), 1);
+    assert!(w.permanents.get(food).is_none());
+    assert!(w.permanents.get(own).is_some());
+}
+
+/// REQ-OBJ-002, REQ-EVENT-001. CR 608.3f, 702.145b, 702.145c. At night a resolving copy of a
+/// daybound permanent spell does not enter transformed: it enters front face up, and then it
+/// transforms.
+#[test]
+fn req_obj_002_resolving_spell_copy_does_not_enter_transformed() {
+    use crate::casting::{CastKind, CastRequest, CastState, CopyState, Proposal};
+    let (mut w, _) = world(3, 0);
+    let mut def = card(
+        "Creature",
+        json!([{"kind":"KEYWORD","abilityId":"day","keyword":"DAYBOUND_AND_NIGHTBOUND"}]),
+    );
+    def.layout = LayoutBehavior::DfcNonmodal;
+    let mut back = def.faces[0].clone();
+    back.name = "test.back".into();
+    back.face_kind = fineprint_dsl::card::FaceKind::Back;
+    def.faces.push(back);
+    let turned = json!({"kind":"TRIGGERED","abilityId":"turned",
+        "trigger":{"mode":"EVENT","event":{"kind":"TRANSFORMED",
+            "subject":{"zones":["BATTLEFIELD"]}}},
+        "effect":[{"op":"DRAW","player":{"ref":"CONTROLLER"},"count":{"LITERAL":1}}]});
+    put(
+        &mut w,
+        card("Artifact", json!([turned])),
+        P1,
+        ZoneKind::Battlefield,
+    );
+    let id = put(&mut w, def, P1, ZoneKind::Hand);
+    let request = CastRequest {
+        object: id,
+        caster: P1,
+        kind: CastKind::Spell {
+            face_index: 0,
+            cast_mode: "NORMAL".into(),
+        },
+    };
+    let spell = w.put_on_stack(&request);
+    w.finish_entry(&request, spell, &Proposal::default())
+        .unwrap();
+    w.put_copy_on_stack(spell, P1, &Proposal::default());
+    w.play.day_night = Some(crate::designations::DayNight::Night);
+    let (w, _) = drive(
+        w,
+        |w, c| {
+            w.resolve_top(c)?;
+            // CR 702.145c. `resolve_top` does not run this check itself.
+            w.apply_daybound()
+        },
+        |_, r| r.default_on_timeout.clone(),
+    );
+    let token = tokens(&w)[0];
+    assert!(w.permanents.get(token).unwrap().transformed);
+    let waiting: Vec<_> = w.play.waiting.iter().map(|(t, _)| &t.ability_id).collect();
+    assert_eq!(waiting, ["turned"]);
+}
+
+/// REQ-EVENT-001, REQ-SUB-001. CR 707.2, 707.5. A card entering as a copy of what leaves in
+/// the same batch enters with the copied values; there is no original to become a copy of.
+#[test]
+fn req_sub_001_card_copies_an_original_that_leaves_in_the_same_batch() {
+    let (mut w, _) = world(3, 0);
+    let copy_rule = entry("copy", anything(), json!({"copyFrom":"SOURCE"}));
+    let model = card("Artifact", json!([copy_rule]));
+    let model = put(&mut w, model, P1, ZoneKind::Battlefield);
+    let hand = put(&mut w, card("Creature", json!([])), P1, ZoneKind::Hand);
+    let moved = w.zones.object(hand).unwrap().card;
+    let leave = GameEvent::ZoneChange {
+        object: model,
+        request: MoveRequest::new(ZoneKind::Exile),
+        cause: ZoneChangeCause::Exile,
+    };
+    let (w, _) = emit(w, vec![leave, enters(hand)]);
+    let permanent = w.zones.object_of_card(moved).unwrap();
+    let types = w.object(permanent).unwrap().characteristics.card_types;
+    assert!(types.contains("Artifact"));
+    assert!(!types.contains("Creature"));
+    assert_eq!(logged(&w, |e| matches!(e, GameEvent::BecomeCopy { .. })), 0);
+}
