@@ -191,6 +191,19 @@ pub fn public_faults(engine: &RulesEngine, session: MatchSessionId) -> Vec<Strin
     seen[0].clone()
 }
 
+/// Takes the support status out of a view: every visible card carries it, and for a card that
+/// registration refuses it is "UNSUPPORTED" (REQ-ING-008), whether or not play met a fault.
+fn without_status(v: &mut Value) {
+    match v {
+        Value::Object(m) => {
+            m.remove("supportStatus");
+            m.values_mut().for_each(without_status);
+        }
+        Value::Array(a) => a.iter_mut().for_each(without_status),
+        _ => {}
+    }
+}
+
 /// A match and the faults it has reported.
 pub struct Live {
     pub t: Table,
@@ -236,6 +249,8 @@ impl Live {
     #[track_caller]
     pub fn refused(&mut self, a: &R) {
         let q = self.t.request();
+        let events = |t: &Table| VIEWERS.map(|v| t.engine.get_domain_events(t.session, v).unwrap());
+        let heard = events(&self.t);
         let before = (self.save(), self.hash(), self.t.view());
         let (e, s) = (&mut self.t.engine, self.t.session);
         match respond(e, s, q.chooser, q.request_id, a.clone()) {
@@ -252,6 +267,7 @@ impl Live {
             other => panic!("not refused: {other:?}: {a:?} to {q:?}"),
         }
         assert_eq!(self.t.request(), q, "another question is open");
+        assert_eq!(events(&self.t), heard, "the refusal is an event");
         assert!(
             before == (self.save(), self.hash(), self.t.view()),
             "the state changed: {a:?}"
@@ -377,12 +393,10 @@ impl Live {
     #[track_caller]
     fn tells_nothing(&self) {
         for viewer in VIEWERS {
-            let v = self
-                .t
-                .engine
-                .get_player_view(self.t.session, viewer)
-                .unwrap();
-            let text = json!(v).to_string().to_lowercase();
+            let engine = &self.t.engine;
+            let mut v = json!(engine.get_player_view(self.t.session, viewer).unwrap());
+            without_status(&mut v);
+            let text = v.to_string().to_lowercase();
             for secret in [
                 "definition_error",
                 "work_limit",
