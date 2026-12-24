@@ -247,10 +247,6 @@ impl Play {
             out.extend_from_slice(b"attacked-this-turn");
             self.attacked.encode_canonical(out);
         }
-        if !self.awaken.is_empty() {
-            out.extend_from_slice(b"awaken-chosen");
-            self.awaken.encode_canonical(out);
-        }
         self.lands.encode_canonical(out);
         self.pools.encode_canonical(out);
         self.used_turn.encode_canonical(out);
@@ -313,6 +309,30 @@ impl Play {
         }
         self.hooks.encode_pending(out);
         self.hooks.flow.encode_pending(out);
+        // REQ-NFR-006, CR 107.3f, 603.3d. The X chosen as a trigger was put on the stack.
+        let chosen: Vec<(ObjectId, i64)> = self
+            .stack
+            .iter()
+            .filter_map(|e| match &e.kind {
+                crate::resolve::EntryKind::Triggered(t) => {
+                    Some((e.id, super::undefined_x::nonzero_trigger_x(t)?))
+                }
+                _ => None,
+            })
+            .collect();
+        if !chosen.is_empty() {
+            out.extend_from_slice(b"trigger-x");
+            (chosen.len() as u64).encode_canonical(out);
+            for (entry, x) in chosen {
+                entry.encode_canonical(out);
+                x.encode_canonical(out);
+            }
+        }
+        // CR-096.
+        if !self.awaken.is_empty() {
+            out.extend_from_slice(b"awaken-chosen");
+            self.awaken.encode_canonical(out);
+        }
         self.links.encode(out);
     }
 }

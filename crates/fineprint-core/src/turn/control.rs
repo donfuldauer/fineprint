@@ -116,6 +116,8 @@ struct PlanSegment {
     segment: Segment,
     /// Whether step skips may apply (false for the cleanup step reached by ending the turn).
     skippable: bool,
+    /// Whether an effect added it to its phase (CR 500.9).
+    added: bool,
 }
 
 /// One phase of the plan.
@@ -129,6 +131,8 @@ struct PlanPhase {
     begun: bool,
     /// Whether phase skips may apply (false for the ending phase reached by ending the turn).
     skippable: bool,
+    /// Whether an effect added it, with all its segments, to the turn (CR 500.8, CR 500.10).
+    added: bool,
 }
 
 impl PlanPhase {
@@ -141,10 +145,12 @@ impl PlanPhase {
                 .map(|segment| PlanSegment {
                     segment,
                     skippable: true,
+                    added: false,
                 })
                 .collect(),
             begun: false,
             skippable: true,
+            added: false,
         }
     }
 
@@ -156,10 +162,19 @@ impl PlanPhase {
             segments: vec![PlanSegment {
                 segment: Segment::Step(Step::Cleanup),
                 skippable: false,
+                added: false,
             }],
             begun,
             skippable: false,
+            added: false,
         }
+    }
+
+    /// Whether the phase itself or a segment of it is still to come because an effect added it.
+    /// Only the end of an added phase without segments left is not.
+    fn addition_to_come(&self) -> bool {
+        (self.added && !(self.begun && self.segments.is_empty()))
+            || self.segments.iter().any(|s| s.added)
     }
 }
 
@@ -290,7 +305,9 @@ fineprint_base::impl_canonical_struct!(TurnSkip {
 
 impl TurnScheduler {
     /// REQ-CORE-006, REQ-NFR-006. Appends the turns to come that effects added (CR 500.7) or
-    /// skip (CR 614.10) and the actions bound to skips. Writes nothing when there are none.
+    /// skip (CR 614.10), the actions bound to skips and, while a phase or step that an effect
+    /// added to the current turn (CR 500.8, CR 500.9, CR 500.10) is still to come, the rest of
+    /// the turn in order. Writes nothing when there are none.
     pub(crate) fn encode_pending(&self, out: &mut Vec<u8>) {
         if !self.extra_turns.is_empty() {
             out.extend_from_slice(b"extra-turns");
@@ -319,6 +336,33 @@ impl TurnScheduler {
                 crate::layers::put_typed(out, effect);
             }
         }
+        if self.plan.iter().any(PlanPhase::addition_to_come) {
+            out.extend_from_slice(b"turn-plan");
+            (self.plan.len() as u64).encode_canonical(out);
+            for phase in &self.plan {
+                phase.phase.encode_canonical(out);
+                phase.begun.encode_canonical(out);
+                phase.skippable.encode_canonical(out);
+                (phase.segments.len() as u64).encode_canonical(out);
+                for s in &phase.segments {
+                    // The phase tells a main phase from a step.
+                    match s.segment {
+                        Segment::Step(step) => Some(step),
+                        Segment::PrecombatMain | Segment::PostcombatMain => None,
+                    }
+                    .encode_canonical(out);
+                    s.skippable.encode_canonical(out);
+                }
+            }
+        }
+    }
+
+    /// Whether a draw step is still to come in the current turn (CR 103.8a, CR 500.9).
+    pub(crate) fn draw_step_to_come(&self) -> bool {
+        self.plan
+            .iter()
+            .flat_map(|p| &p.segments)
+            .any(|s| s.segment == Segment::Step(Step::Draw))
     }
 
     // CR 614.10b. Bind a follow-up to its generating skip, not to the
@@ -676,9 +720,11 @@ impl TurnScheduler {
                     (Phase::PrecombatMain, Segment::PrecombatMain)
                 };
                 phase.phase = label;
+                // The flag of the phase stays, and covers the new segment.
                 phase.segments = vec![PlanSegment {
                     segment,
                     skippable: true,
+                    added: false,
                 }];
             }
             seen = true;
@@ -920,7 +966,7 @@ impl TurnScheduler {
     fn insert_phase_after(
         &mut self,
         after: Phase,
-        inserted: PlanPhase,
+        mut inserted: PlanPhase,
         you_get: Option<PlayerId>,
     ) -> bool {
         if !self.you_get_allows(you_get) {
@@ -931,6 +977,7 @@ impl TurnScheduler {
                 // CR 500.8: "If multiple extra phases are created after the same phase, the
                 // most recently created phase will occur first": inserting directly after the
                 // anchor puts the newest in front of the older ones.
+                inserted.added = true;
                 self.plan.insert(i, inserted);
                 self.relabel_main_phases();
                 true
@@ -994,7 +1041,7 @@ impl TurnScheduler {
         self.find_step(anchor)
     }
 
-    /// Inserts a skippable `step` at `(pi, si)`.
+    /// Inserts a skippable `step` that an effect adds at `(pi, si)`.
     fn insert_step(&mut self, pi: usize, si: usize, step: Step) {
         if let Some(phase) = self.plan.get_mut(pi) {
             phase.segments.insert(
@@ -1002,6 +1049,7 @@ impl TurnScheduler {
                 PlanSegment {
                     segment: Segment::Step(step),
                     skippable: true,
+                    added: true,
                 },
             );
         }
@@ -1162,6 +1210,7 @@ impl TurnScheduler {
                 PlanSegment {
                     segment: first_strike_seg,
                     skippable: true,
+                    added: false,
                 },
             );
             true

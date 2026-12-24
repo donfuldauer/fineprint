@@ -17901,6 +17901,39 @@ A waiting trigger already kept the body with which it triggered. That lead did n
 
 **Alternatives:** looking only at the present types (the earlier behaviour, which cannot tell the exception from a swap).
 
+## #394 — X that no cost announces
+
+**Decision:** an X that no cost has and nothing defines is chosen by the controller of the spell or ability (D1, D4).
+
+1. *When (D1).* If a target, the legality of a mode or a division needs X, a cast or an activation chooses it on announcement (`CHOOSE_COSTS_AND_X` with an `x_range`), and a triggered ability as it is put on the stack. Otherwise the first instruction that needs X asks while the object resolves. There is one question per resolution, and every later use has the same value.
+2. *Range (D2).* 0 to 255 (`MAX_CHOSEN_X`), for every question. The `NUMBER` question (on resolution and for triggers) starts at the smallest legal value, which is its default, and refuses an X without a legal target, so the question stays. The announcement of a cast or an activation offers 0 and up with default 0, also if only a greater X has a legal target; an X without one is accepted and reverses the action, as #383 decided. If no X in the range has a legal target, a cast or an activation is not offered and a trigger is removed. For an UNSUPPORTED definition the greatest value offered can be lower for now (item 9).
+3. *Copies (D3).* A copy has the X that was announced. An X chosen on resolution belongs to that resolution only: it is not stored in the object, not hashed and not copied, and the controller of a copy chooses again.
+4. *No choice (D4).* X is 0, without a question, for an ability its object gained (107.3j), and wherever no spell or ability on the stack is concerned: static abilities, the intervening "if" as an ability triggers, and definitions the smoke test would refuse. If an object has an {X} in any cost to cast it (its mana cost, or an alternative or additional cost, the cost of a mode included), paid or not, no X in its text is one that 107.3f lets a player choose. This holds for the whole object:
+   - An enters trigger has the X of the spell that became the permanent (107.3m), so 3 if a kicker {X} was paid with X = 3. It has 0 if the object wasn't cast or that cost wasn't paid. This covers every enters trigger of the permanent, also one about another object that enters later (inference from 107.3m and 603.6a).
+   - A triggered ability of a spell on the stack, such as "when you cast this spell", has the X announced for that spell (107.3a, 107.3i, 107.3e). It is bound as the ability triggers, so it stays when the spell leaves the stack (113.7a). It is 0 if the {X} is only in a cost that wasn't paid.
+   - A trigger of a permanent that is not about entering the battlefield has 0, also with an {X} in the mana cost.
+   - An activated ability without an {X} in its activation cost has 0. One with it uses the X announced for the activation.
+   - A spell keeps the X announced for a cost that is paid. If none of the costs paid has the {X}, X is 0 for its targets, its division and its effect, also if the answer to `CHOOSE_COSTS_AND_X` names an X together with a declined kicker.
+
+   This reading is inference from 107.3f, 107.3i and 107.2; the CR doesn't settle it. Registration and the match use the same test of the definition (`casting_cost_has_x`). A delayed or reflexive trigger has the X of the object that creates it (107.3n). A cost paid on resolution uses the X of the resolving object. A division by zero in a live match is 0 as well.
+5. *Registration (D5).* The smoke test resolves the spell with X = 1 and, if X is undefined, again with the greatest X. Before that, a check of the definition alone covers every spell, activated and triggered ability, in every mode, whose X is chosen under 107.3f: if some X from 0 to 255 makes a `DRAW`, `REPEAT`, `CREATE_TOKEN` or `CREATE_PREDEFINED_TOKEN` count exceed its limit, the smoke test fails and the fault names the greatest such X ("with X = 255: ..."). What fails is UNSUPPORTED with a fault, or, as an override, refused. The limit is 4096, divided for `CREATE_TOKEN` by the number of counter kinds the tokens get, because one batch holds all those counters. Only counts made of literals, X and operators are judged, with the interpreter's arithmetic. Bodies of delayed and reflexive triggers count, abilities an object gains don't (X is 0 there, 107.3j). The definition is refused as a whole, and a branch that might never run counts too. An X that a cost supplies is not judged, nor is the X of a "becomes monstrous" trigger (701.37c). A format with `on_unsupported: WARN` can still let an UNSUPPORTED definition into a match, from a deck or a sandbox spawn.
+6. *Question (D6).* On resolution and for triggers it is the existing `NUMBER` question with reason "CR 107.3f". No contract changes.
+7. *Old test (D7).* `req_ing_010_smoke_test_still_rejects_unsupported_x_spells` now expects cost "{1}" with "gain X life" to register. An unknown native is still refused.
+8. *Bot.* The reference bot answers a refused number question with its default, because few values can be legal.
+9. *Interim bound, removed by #409.* Until #409, a match with such a definition offers X only up to the value before the first one that exceeds a limit (255 if X = 0 already does), for the question while resolving, for triggers and for the announcement of a cast or an activation. A trigger or an offer whose targets need a greater X is removed or not made. It keeps these definitions from stalling a match and is not a rule: #409 decides that X stays 0 to 255 and that an instruction above a limit is left out whole with a public fault. The code is in `undefined_x_bound.rs`; the registration check doesn't depend on it. A supported definition always has the whole range.
+
+**Rationale:** CR 107.3f gives the choice to the controller, 601.2b-d and 603.3d fix what has to be known on announcement, 608.2d places the other choices in the resolution, 107.2 gives 0 for a number that can't be determined, and 707.10 copies only what was chosen on announcement. These points are inference, not rules text: the upper bound (107.1b only excludes negative numbers), the interim bound (item 9), the split between announcement and resolution where 107.3f allows either, 0 outside stack objects (D4), 0 for every X of an object with an unpaid or unannounced {X} in a cost to cast it (D4), and the question used for triggers.
+
+**Alternatives:** always asking on announcement (asks for an X that is never used, and copies would keep it); refusing such definitions (against 107.3f); X = 0 without a question (takes the choice away). A greater bound was considered, up to the 4096 announcement probes: rejected, because an instruction may cause at most 4096 events, so an effect with a small multiple of X would fail in a match, and every offer of such a spell could try thousands of values.
+
+**Consequences:** a target filter such as "power X" can't reach a permanent whose value is above 255. These cases stay open and can still stall a match. #409's decision gives them their behaviour:
+
+- (a) Counts that depend on the state of the match together with X, supported or not: X for each permanent, X plus a count, a value kept in memory and used as a count.
+- (b) An X from a cost or a binding (a casting or activation cost, a "becomes monstrous" ability), as before #394.
+- (c) Counts above a limit that don't come from a chosen X, and limits that are not a count of one instruction: `maxIter` of `REPEAT_WHILE`, 4096 waiting triggers, 4096 events in one batch after replacements, the overflow of a life total or a number of counters, and the step budget of a resolution (1,000,000). The total work of nested repetition is not judged either. `REPEAT X { create X tokens }` passes registration, since each count is at most 255. In a debug build X = 64 (4,096 tokens) resolved in 46 seconds; X = 255 (65,025 tokens) had not finished when the probe was stopped after more than 20 minutes, so it isn't shown to complete.
+
+No native effect reads an expression with X as a count, so there is no such case for native parameters.
+
 ## #414 — CI job limits
 
 **Decision:** the limit of job `test` is 90 minutes instead of 60, on all three platforms, and that of `golden-native` is 45 instead of 35. Nothing else changes: what runs, the job names and the coverage floors stay as they are.
@@ -17957,39 +17990,6 @@ Both runs: 10,568 passed, 0 failed, 1 ignored, 0 filtered, the same as the hoste
 Building without running, without debug info: 167 s at opt-level 0, 576 s at opt-level 1. Of the latter, the `fineprint-core` library takes 199 s and its unit-test binary 511 s (it builds beside the others). Opt-level 1 was measured on Linux only.
 
 **Alternatives:** optimising only the dependencies (opt-level 3, with or without `fineprint-base`: 7 to 10% gain); splitting into parallel jobs (each part repeats the build, and runners are scarce); opt-level 2 or 3 (longer build; not the chosen trade-off); optimising only the core library and not its tests (cargo has no setting for it: a package override covers the package's tests too); running test binaries at the same time (slow binaries keep only about 1.4 to 2.5 of 4 cores busy, so it could save perhaps a third of the test time, but it needs cargo-nextest or an own runner; worth doing if the job comes near its limit again).
-
-## #394 — X that no cost announces
-
-**Decision:** an X that no cost has and nothing defines is chosen by the controller of the spell or ability (D1, D4).
-
-1. *When (D1).* If a target, the legality of a mode or a division needs X, a cast or an activation chooses it on announcement (`CHOOSE_COSTS_AND_X` with an `x_range`), and a triggered ability as it is put on the stack. Otherwise the first instruction that needs X asks while the object resolves. There is one question per resolution, and every later use has the same value.
-2. *Range (D2).* 0 to 255 (`MAX_CHOSEN_X`), for every question. The `NUMBER` question (on resolution and for triggers) starts at the smallest legal value, which is its default, and refuses an X without a legal target, so the question stays. The announcement of a cast or an activation offers 0 and up with default 0, also if only a greater X has a legal target; an X without one is accepted and reverses the action, as #383 decided. If no X in the range has a legal target, a cast or an activation is not offered and a trigger is removed. For an UNSUPPORTED definition the greatest value offered can be lower for now (item 9).
-3. *Copies (D3).* A copy has the X that was announced. An X chosen on resolution belongs to that resolution only: it is not stored in the object, not hashed and not copied, and the controller of a copy chooses again.
-4. *No choice (D4).* X is 0, without a question, for an ability its object gained (107.3j), and wherever no spell or ability on the stack is concerned: static abilities, the intervening "if" as an ability triggers, and definitions the smoke test would refuse. If an object has an {X} in any cost to cast it (its mana cost, or an alternative or additional cost, the cost of a mode included), paid or not, no X in its text is one that 107.3f lets a player choose. This holds for the whole object:
-   - An enters trigger has the X of the spell that became the permanent (107.3m), so 3 if a kicker {X} was paid with X = 3. It has 0 if the object wasn't cast or that cost wasn't paid. This covers every enters trigger of the permanent, also one about another object that enters later (inference from 107.3m and 603.6a).
-   - A triggered ability of a spell on the stack, such as "when you cast this spell", has the X announced for that spell (107.3a, 107.3i, 107.3e). It is bound as the ability triggers, so it stays when the spell leaves the stack (113.7a). It is 0 if the {X} is only in a cost that wasn't paid.
-   - A trigger of a permanent that is not about entering the battlefield has 0, also with an {X} in the mana cost.
-   - An activated ability without an {X} in its activation cost has 0. One with it uses the X announced for the activation.
-   - A spell keeps the X announced for a cost that is paid. If none of the costs paid has the {X}, X is 0 for its targets, its division and its effect, also if the answer to `CHOOSE_COSTS_AND_X` names an X together with a declined kicker.
-
-   This reading is inference from 107.3f, 107.3i and 107.2; the CR doesn't settle it. Registration and the match use the same test of the definition (`casting_cost_has_x`). A delayed or reflexive trigger has the X of the object that creates it (107.3n). A cost paid on resolution uses the X of the resolving object. A division by zero in a live match is 0 as well.
-5. *Registration (D5).* The smoke test resolves the spell with X = 1 and, if X is undefined, again with the greatest X. Before that, a check of the definition alone covers every spell, activated and triggered ability, in every mode, whose X is chosen under 107.3f: if some X from 0 to 255 makes a `DRAW`, `REPEAT`, `CREATE_TOKEN` or `CREATE_PREDEFINED_TOKEN` count exceed its limit, the smoke test fails and the fault names the greatest such X ("with X = 255: ..."). What fails is UNSUPPORTED with a fault, or, as an override, refused. The limit is 4096, divided for `CREATE_TOKEN` by the number of counter kinds the tokens get, because one batch holds all those counters. Only counts made of literals, X and operators are judged, with the interpreter's arithmetic. Bodies of delayed and reflexive triggers count, abilities an object gains don't (X is 0 there, 107.3j). The definition is refused as a whole, and a branch that might never run counts too. An X that a cost supplies is not judged, nor is the X of a "becomes monstrous" trigger (701.37c). A format with `on_unsupported: WARN` can still let an UNSUPPORTED definition into a match, from a deck or a sandbox spawn.
-6. *Question (D6).* On resolution and for triggers it is the existing `NUMBER` question with reason "CR 107.3f". No contract changes.
-7. *Old test (D7).* `req_ing_010_smoke_test_still_rejects_unsupported_x_spells` now expects cost "{1}" with "gain X life" to register. An unknown native is still refused.
-8. *Bot.* The reference bot answers a refused number question with its default, because few values can be legal.
-9. *Interim bound, removed by #409.* Until #409, a match with such a definition offers X only up to the value before the first one that exceeds a limit (255 if X = 0 already does), for the question while resolving, for triggers and for the announcement of a cast or an activation. A trigger or an offer whose targets need a greater X is removed or not made. It keeps these definitions from stalling a match and is not a rule: #409 decides that X stays 0 to 255 and that an instruction above a limit is left out whole with a public fault. The code is in `undefined_x_bound.rs`; the registration check doesn't depend on it. A supported definition always has the whole range.
-
-**Rationale:** CR 107.3f gives the choice to the controller, 601.2b-d and 603.3d fix what has to be known on announcement, 608.2d places the other choices in the resolution, 107.2 gives 0 for a number that can't be determined, and 707.10 copies only what was chosen on announcement. These points are inference, not rules text: the upper bound (107.1b only excludes negative numbers), the interim bound (item 9), the split between announcement and resolution where 107.3f allows either, 0 outside stack objects (D4), 0 for every X of an object with an unpaid or unannounced {X} in a cost to cast it (D4), and the question used for triggers.
-
-**Alternatives:** always asking on announcement (asks for an X that is never used, and copies would keep it); refusing such definitions (against 107.3f); X = 0 without a question (takes the choice away). A greater bound was considered, up to the 4096 announcement probes: rejected, because an instruction may cause at most 4096 events, so an effect with a small multiple of X would fail in a match, and every offer of such a spell could try thousands of values.
-
-**Consequences:** a target filter such as "power X" can't reach a permanent whose value is above 255. These cases stay open and can still stall a match. #409's decision gives them their behaviour:
-
-- (a) Counts that depend on the state of the match together with X, supported or not: X for each permanent, X plus a count, a value kept in memory and used as a count.
-- (b) An X from a cost or a binding (a casting or activation cost, a "becomes monstrous" ability), as before #394.
-- (c) Counts above a limit that don't come from a chosen X, and limits that are not a count of one instruction: `maxIter` of `REPEAT_WHILE`, 4096 waiting triggers, 4096 events in one batch after replacements, the overflow of a life total or a number of counters, and the step budget of a resolution (1,000,000). The total work of nested repetition is not judged either. `REPEAT X { create X tokens }` passes registration, since each count is at most 255. In a debug build X = 64 (4,096 tokens) resolved in 46 seconds; X = 255 (65,025 tokens) had not finished when the probe was stopped after more than 20 minutes, so it isn't shown to complete.
-
-No native effect reads an expression with X as a count, so there is no such case for native parameters.
 
 ## #400 — Created tokens enter with every applicable entry replacement
 
@@ -18054,6 +18054,33 @@ No native effect reads an expression with X as a count, so there is no such case
 **Rationale:** CR 121.7 for draws; the CR has no timing rule for other actions, and one rule for all keeps printed order among them. The move itself must be in the one event (CR 704.3).
 
 **Alternatives:** running the body before the batch, as for an effect (the move leaves the event); putting tokens, counters and life changes into the batch (they would happen before a draw printed first, and each kind needs its own translation).
+
+## #391 — Resolved effects and the rest of the turn in the match checkpoint
+
+**Decision:** the trusted match checkpoint gains the parts of CR-091, each written only when it is not empty. Choices the issue left open:
+
+- The rest of the turn is written whole, and only while something an effect added is still to come. An added phase carries one flag for all its steps, so relabelling the main phases cannot lose it. The end of an added phase without steps left adds nothing.
+- The flag itself is not written: it decides whether the plan is written, not how the turn goes on.
+- The X of a triggered ability on the stack is written only if it is not 0. A missing X counts as 0, so both states play alike.
+- An object whose list of link names is empty writes nothing.
+
+**Rationale:** REQ-NFR-006, REQ-CORE-006. States that play on differently need different checkpoints, and all other states keep their hash.
+
+**Alternatives:** writing only the added phases and steps (their place among the normal ones would be lost); always writing the plan (every recorded stream would change).
+
+## #391 — The event-log position is a counter within one resolution
+
+**Decision:** `Flow::effect_start`, the position in the event log at which the current effect began, stays out of the checkpoint, like the instruction count, the resolving flag and the life lost this way.
+
+**Rationale:** no world of which a checkpoint is taken has a position.
+
+- Stack resolution: the instructions run on a clone that is dropped when a choice is open, and `resolve_host_top` clears the position on every outcome.
+- An "instead" body, inside or outside a resolution, a payment or a state-based action: `run_instead` restores the outer position on every outcome. Outside a resolution that is none.
+- Subgames: `start_subgame` does record a world in the middle of a resolution. The session finds its `child_seed` and starts the child game before the call returns, so the checkpoint is that of the child, whose world is new. If the child cannot start, the call is undone.
+
+The resolution runs again from its beginning after each answer and finds the same position, because the event log before it is hashed. Unit tests cover a waiting resolution and a waiting "instead" body.
+
+**Alternatives:** hashing the position (it would always be absent).
 
 ## #382 — Keywords the host cannot play are found wherever they are granted
 
@@ -18148,11 +18175,11 @@ This narrows "Bug sweep — spell keywords in the live host", under which every 
 
 ## #382 — Links are read wherever an ability of the source is evaluated
 
-**Decision:** the live host installs the links of the source also when it matches a trigger event, checks a condition, finds or rechecks targets, computes a cost or a division, and evaluates a replacement ability. Before, only the instructions of an effect read them. The craft and haunt links are kept apart from the general `REMEMBER … into LINKED` store and are part of the match checkpoint and of the loop position; the general store stays outside the checkpoint as before.
+**Decision:** the live host installs the links of the source also when it matches a trigger event, checks a condition, finds or rechecks targets, computes a cost or a division, and evaluates a replacement ability. Before, only the instructions of an effect read them. The craft and haunt links are kept apart from the general `REMEMBER … into LINKED` store and are written into the match checkpoint as parts of their own (CR-096; `linked-names` of CR-091 is the general store) and into the loop position.
 
-**Rationale:** CR 607.1: linked abilities refer to the same objects in all their parts. The links decide what a mandatory trigger does, so two positions with different links are not the same (REQ-LOOP-001). Encoding every existing link would change the bytes of existing states (REQ-NFR-006).
+**Rationale:** CR 607.1: linked abilities refer to the same objects in all their parts. The links decide what a mandatory trigger does, so two positions with different links are not the same (REQ-LOOP-001).
 
-**Alternatives:** installing links only for trigger subjects (a condition or target of the same ability would read nothing); writing into the general store (not in the checkpoint). LINKED in a static ability stays unsupported, as before.
+**Alternatives:** installing links only for trigger subjects (a condition or target of the same ability would read nothing); writing into the general store (its links stay readable after an object of a link has gone, which craft must not do, and it belongs to effects that remember something). LINKED in a static ability stays unsupported, as before.
 
 ## #382 — Forecast, miracle and ninjutsu: how long the card stays revealed
 

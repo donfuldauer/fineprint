@@ -35,6 +35,8 @@ pub(crate) use keyword_grants::unplayable_keyword;
 mod awaken;
 mod carnival;
 mod casual;
+#[cfg(test)]
+mod checkpoint_tests;
 mod combat;
 mod companion;
 mod cycling;
@@ -709,6 +711,11 @@ impl Transactional for World {
         }
         if let Some(scheduler) = &self.scheduler {
             scheduler.encode_pending(&mut out);
+            // CR 103.8a. The skip matters only while a draw step can still come this turn.
+            if self.turn_state.first_turn_draw_skip_used() && scheduler.draw_step_to_come() {
+                out.extend_from_slice(b"first-draw-skip");
+                true.encode_canonical(&mut out);
+            }
         }
         sha256(&out)
     }
