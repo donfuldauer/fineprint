@@ -4,15 +4,20 @@
 
 //! An X that no cost announces and nothing defines (CR 107.3f). Synthetic definitions only.
 use super::undefined_x::{MAX_CHOSEN_X, UNDEFINED_X_RULE, uses_x};
+use super::undefined_x_bound::greatest_x;
 use crate::api::CardDatabaseArtifact;
 use crate::api::test_support::{P1, P2, config, defs};
 use crate::api::{ForkOptions, GameOver, IRulesEngine, MatchSessionId, PlayerAction, RulesEngine};
-use crate::choice::{ChoicePayload, ChoiceResponse as R, ChoiceValue, PendingChoiceRequest};
+use crate::choice::{
+    ChoicePayload, ChoiceResponse as R, ChoiceTarget, ChoiceValue, PendingChoiceRequest,
+};
 use crate::format::{DeckEntry, DeckSubmission, PolicyAction, TimeoutPolicy};
 use crate::support::{CardOverride, Change};
 use crate::view::Viewer;
 use fineprint_base::ids::PlayerId;
 use fineprint_dsl::card::{CardDefinitionDSL, SupportStatus};
+use fineprint_dsl::effect::Instruction;
+use fineprint_dsl::expr::{MathOp, PredicateAST, ValueExpressionAST};
 use fineprint_dsl::mana::ManaCostDSL;
 use serde_json::{Value, json};
 
@@ -690,5 +695,689 @@ fn req_ing_016_every_registration_route_checks_an_undefined_x() {
             ok || report.rejected[0].reason.contains("with X = 255"),
             "{report:?}"
         );
+    }
+}
+
+fn square() -> Value {
+    json!({"MATH":{"op":"MUL","lhs":"X","rhs":"X"}})
+}
+
+fn tokens(count: Value) -> Value {
+    json!({"op":"CREATE_PREDEFINED_TOKEN","kind":"Treasure","count":count})
+}
+
+fn may(body: Value) -> Value {
+    json!({"op":"MAY","player":{"ref":"CONTROLLER"},"body":[body]})
+}
+
+fn tap(id: &str, targets: Option<Value>, effect: Value) -> Value {
+    let mut a = json!({"kind":"ACTIVATED","abilityId":id,"cost":[{"cost":"TAP_SOURCE"}],
+        "effect":effect});
+    if let Some(targets) = targets {
+        a["targets"] = targets;
+    }
+    a
+}
+
+fn device(ability: Value) -> CardDefinitionDSL {
+    card("test.device", "Artifact", "{0}", json!([ability]))
+}
+
+fn creature(id: &str) -> CardDefinitionDSL {
+    card(id, "Creature", "{0}", json!([]))
+}
+
+/// Abilities that ask for something after X is chosen and then create `count` tokens: the
+/// question of an option, or the priority after the announcement for a target.
+fn later_tokens(count: &Value) -> [CardDefinitionDSL; 3] {
+    // Without abilities, so that thousands of them are quick to list.
+    let tokens = |count| {
+        json!({"op":"CREATE_TOKEN","count":count,
+            "inline":{"name":"Thing","cardTypes":["Artifact"]}})
+    };
+    let aimed = json!([destroy(), tokens(count.clone())]);
+    let option = may(gain(json!({"LITERAL":1})));
+    [
+        device(tap(
+            "go",
+            None,
+            json!([gain(json!("X")), option, tokens(count.clone())]),
+        )),
+        device(tap("go", Some(power("LE")), aimed.clone())),
+        device(enters(Some(power("LE")), aimed)),
+    ]
+}
+
+/// The status of `d` after registration and its faults.
+fn registered(d: &CardDefinitionDSL) -> (bool, Vec<String>) {
+    let mut e = RulesEngine::new();
+    e.register_card_definitions(vec![d.clone()]);
+    let found = e.card_definition(&d.card_def_id).expect("card");
+    let supported = found.support_status != SupportStatus::Unsupported;
+    (supported, e.get_card_support_report()[0].faults.clone())
+}
+
+impl Match {
+    /// A match in which the ability of `device` asks for its X, with a creature to target.
+    fn asking(device: &CardDefinitionDSL, unsupported: bool) -> Match {
+        let mut m = Match::with_policy(&[device.clone(), creature("test.creature")], unsupported);
+        m.cast("test.creature");
+        assert_eq!(m.until_x(), None);
+        m.cast("test.device");
+        if m.until_x().is_none() {
+            m.activate("test.device");
+            while m.x_range().is_none() {
+                m.default();
+            }
+        }
+        m
+    }
+    fn activate(&mut self, name: &str) {
+        let offered = self
+            .casts()
+            .into_iter()
+            .find(|a| matches!(a, R::Activate { object, .. } if self.named(*object, name)));
+        self.answer(offered.expect("offered"));
+    }
+    /// The values that the pending question for an X offers.
+    fn x_range(&self) -> Option<(u64, u64)> {
+        let q = self.question();
+        match q.payload {
+            ChoicePayload::ChooseCostsAndX { x_range, .. } => x_range,
+            _ => is_x(&q).then_some((q.min, q.max)),
+        }
+    }
+    fn choose(&mut self, x: u64) -> Result<Option<GameOver>, crate::api::ApiError> {
+        let announced = !is_x(&self.question());
+        self.try_answer(if announced {
+            R::ConfigureCosts {
+                alternative: None,
+                additional: vec![],
+                x: Some(x),
+                symbol_options: vec![],
+                harmonize: None,
+            }
+        } else {
+            number(x as i64)
+        })
+    }
+    /// Answers `option` to every yes-or-no question, also whether to pay, and the default to the rest until the stack is empty.
+    fn finish(&mut self, option: &R) {
+        for _ in 0..60 {
+            let q = self.question();
+            assert!(!is_x(&q), "asked again");
+            match q.payload {
+                ChoicePayload::PayManaAndCosts { .. } if *option == R::Yes => {
+                    self.answer(R::PayCosts {
+                        auto_pay: true,
+                        methods: vec![],
+                        mana_abilities: vec![],
+                    });
+                }
+                _ if q.validate(option).is_ok() => self.answer(option.clone()),
+                ChoicePayload::PriorityAction { .. }
+                    if q.chooser == P1 && self.view()["zones"]["stack"] == json!([]) =>
+                {
+                    return;
+                }
+                _ => self.default(),
+            }
+        }
+        panic!("the stack does not empty: {:?}", self.question());
+    }
+    fn count(&self, name: &str) -> usize {
+        let v = self.view();
+        let all = v["zones"]["battlefield"].as_array().expect("zone").clone();
+        all.iter()
+            .filter(|o| o["evaluatedCharacteristics"]["name"] == name)
+            .count()
+    }
+}
+
+/// REQ-ING-010, REQ-ING-008, REQ-ING-016, REQ-CAST-001, REQ-CAST-002, REQ-API-002; CR 107.3f,
+/// 608.2d: an activated or triggered ability that can't carry out a great X is refused at
+/// registration. #409 replaces the range that is offered then. In a match that has it all the same, that X is not offered, and every X that is
+/// offered resolves, whatever is asked in between.
+#[test]
+fn req_api_002_x_above_a_work_limit_does_not_stall_the_match() {
+    for (i, d) in later_tokens(&square()).into_iter().enumerate() {
+        let (supported, faults) = registered(&d);
+        assert!(!supported, "{i}");
+        assert!(
+            faults[0].contains("with X = 255: CREATE_TOKEN count 65025")
+                && faults[0].contains("4096"),
+            "{faults:?}"
+        );
+        let mut m = Match::asking(&d, true);
+        // The question of a trigger starts at the smallest X that has a legal target.
+        let min = if i == 2 { 2 } else { 0 };
+        assert_eq!(m.x_range(), Some((min, 64)), "{i}");
+        let q = m.question();
+        for x in [65, 255] {
+            assert!(m.choose(x).is_err(), "{i} {x}");
+            assert_eq!(m.question(), q, "{i} {x}");
+        }
+        let saved = m.e.serialize_state(m.id).expect("saved");
+        let mut options = vec![(64, R::Yes), (3, R::Yes)];
+        if i == 0 {
+            options.push((3, R::No));
+        }
+        for (x, option) in options {
+            m.id = m.e.deserialize_state(&saved).expect("restored");
+            m.choose(x).expect("accepted");
+            m.finish(&option);
+            assert_eq!(m.count("Thing"), (x * x) as usize, "{i} {x}");
+            if i == 0 {
+                let more = i64::from(option == R::Yes);
+                assert_eq!(m.life(P1), 20 + x as i64 + more, "{x}");
+            }
+        }
+        // A player who doesn't answer has the default, and the match goes on as well.
+        m.id = m.e.deserialize_state(&saved).expect("restored");
+        m.e.submit_timeout(m.id, P1).expect("timeout");
+        m.finish(&R::No);
+    }
+}
+
+/// REQ-ING-010, REQ-CAST-001, REQ-CAST-002; CR 107.3f: control. Abilities that can carry out every
+/// X are supported, offer the whole range and resolve with the greatest X.
+#[test]
+fn req_ing_010_abilities_with_a_possible_x_are_unchanged() {
+    let me = json!({"ref":"CONTROLLER"});
+    let one = gain(json!({"LITERAL":1}));
+    let mut all: Vec<_> = later_tokens(&json!("X")).into();
+    for effect in [
+        gain(json!("X")),
+        gain(square()),
+        tokens(json!("X")),
+        json!({"op":"DRAW","player":me,"count":"X"}),
+        json!({"op":"REPEAT","times":"X","body":[one]}),
+        // Known limit: a count that also reads the match is not judged.
+        tokens(json!({"MATH":{"op":"MUL","lhs":"X",
+            "rhs":{"COUNT":{"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"}}}})),
+    ] {
+        all.push(device(tap("go", None, json!([effect]))));
+        all.push(device(enters(None, json!([effect]))));
+    }
+    for d in all {
+        assert_eq!(registered(&d), (true, vec![]), "{:?}", d.faces[0].abilities);
+        let mut m = Match::asking(&d, false);
+        assert_eq!(m.x_range().expect("asked").1, MAX_CHOSEN_X);
+        // Drawing from an empty library ends the match.
+        if m.choose(MAX_CHOSEN_X).expect("accepted").is_none() {
+            m.finish(&R::Yes);
+        }
+    }
+}
+
+/// REQ-ING-010; CR 107.3a, 107.3j, 107.3m: an X that a cost supplies, or of an ability that an
+/// object gains, is not chosen, so it is not judged.
+#[test]
+fn req_ing_010_x_that_is_not_chosen_is_not_judged() {
+    let effect = || json!([tokens(square())]);
+    let x = json!([{"cost":"PAY_MANA","mana":"{X}"}]);
+    let mut paid = tap("go", None, effect());
+    paid["cost"] = x.clone();
+    let kicker = json!({"kind":"KEYWORD","abilityId":"kick","keyword":"KICKER",
+        "params":{"cost":x}});
+    let run = json!({"kind":"SPELL","abilityId":"run","effect":effect()});
+    let grant = json!({"kind":"STATIC","abilityId":"grant","effects":[{"type":"CHAR","layer":"6",
+        "affected":{"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"},
+        "modification":{"op":"ADD_ABILITY","ability":tap("gained", None, effect())}}]});
+    for (kind, cost, abilities) in [
+        ("Artifact", "{0}", json!([paid])),
+        ("Artifact", "{X}", json!([tap("go", None, effect())])),
+        ("Artifact", "{X}", json!([enters(None, effect())])),
+        ("Sorcery", "{X}", json!([run])),
+        ("Sorcery", "{0}", json!([run, kicker])),
+        ("Artifact", "{0}", json!([enters(None, effect()), kicker])),
+        ("Enchantment", "{0}", json!([grant])),
+    ] {
+        let d = card("test.card", kind, cost, abilities);
+        assert_eq!(registered(&d), (true, vec![]), "{:?}", d.faces[0]);
+    }
+}
+
+/// REQ-ING-010; CR 701.37c: a "becomes monstrous" ability uses the X of the ability that did it,
+/// so only the other triggers of that object are judged.
+#[test]
+fn req_ing_010_monstrous_x_is_not_judged() {
+    let grow = json!({"kind":"ACTIVATED","abilityId":"grow",
+        "cost":[{"cost":"PAY_MANA","mana":"{X}"}],
+        "effect":[{"op":"SET_DESIGNATION","kind":"Monstrous","value":"X",
+            "to":{"ref":"SELF"}}]});
+    let mut became = enters(None, json!([tokens(square())]));
+    became["trigger"]["event"] = json!({"kind":"DESIGNATION_GAINED","subject":{"ref":"SELF"},
+        "filters":{"kind":"Monstrous"}});
+    let entered = enters(None, json!([tokens(square())]));
+    for (trigger, supported) in [(became, true), (entered, false)] {
+        let d = card("test.card", "Creature", "{0}", json!([grow, trigger]));
+        assert_eq!(registered(&d).0, supported, "{trigger}");
+    }
+}
+
+/// REQ-CAST-002, REQ-API-002; CR 107.3f, 107.3m: the X of a trigger is not chosen if some cost to
+/// cast its source has it. Without a value for that spell it is 0, as with an {X} in the mana cost.
+#[test]
+fn req_cast_002_trigger_with_x_in_an_additional_cost_does_not_ask() {
+    let kicker = json!({"kind":"KEYWORD","abilityId":"kick","keyword":"KICKER",
+        "params":{"cost":[{"cost":"PAY_MANA","mana":"{X}"}]}});
+    let effect = json!([gain(json!("X")), gain(json!({"LITERAL":1}))]);
+    let kicked = card(
+        "test.device",
+        "Artifact",
+        "{0}",
+        json!([enters(None, effect), kicker]),
+    );
+    // A token that is a copy was never cast.
+    let copy = json!([{"op":"CREATE_COPY_TOKEN","of":{"zones":["BATTLEFIELD"],
+        "pred":"HAS_CARD_TYPE","value":{"name":"Artifact"}}}]);
+    let mut m = Match::new(&[kicked, spell(copy)]);
+    m.cast("test.device");
+    if m.x_range().is_some() {
+        m.choose(0).expect("accepted");
+    }
+    m.finish(&R::No);
+    assert_eq!(m.life(P1), 21);
+    m.cast("test.spell");
+    m.finish(&R::No);
+    assert_eq!((m.count("test.device"), m.life(P1)), (2, 22));
+}
+
+/// REQ-ING-010; CR 107.3f: a count is judged wherever the definition states it, and only some
+/// modes can be at fault.
+#[test]
+fn req_ing_010_counts_in_every_body_and_mode_are_judged() {
+    let low = json!({"pred":"COMPARE","cmp":"LT","rhs":{"LITERAL":0},
+        "lhs":{"PLAYER_ATTR":{"ref":"CONTROLLER","attr":"LIFE"}}});
+    let many = || tokens(square());
+    let mut bodies = vec![
+        may(many()),
+        json!({"op":"IF","cond":low,"then":[many()]}),
+        json!({"op":"CREATE_DELAYED_TRIGGER","oneShot":true,"effect":[many()],
+            "trigger":{"mode":"PHASE_STEP","step":"END","whose":{"ref":"ACTIVE_PLAYER"}}}),
+        json!({"op":"REFLEXIVE_TRIGGER","ifActionTaken":[gain(json!({"LITERAL":1}))],
+            "effect":[many()]}),
+        json!({"op":"DRAW","player":{"ref":"CONTROLLER"},"count":square()}),
+        json!({"op":"REPEAT","times":square(),"body":[gain(json!({"LITERAL":1}))]}),
+    ];
+    bodies.push(may(bodies[1].clone()));
+    for body in bodies {
+        for d in [
+            spell(json!([body])),
+            device(tap("go", None, json!([body]))),
+            device(enters(None, json!([body]))),
+        ] {
+            let (supported, faults) = registered(&d);
+            assert!(!supported, "{body}");
+            assert!(faults[0].contains("with X = 255: "), "{faults:?}");
+        }
+    }
+
+    // Each mode has a range of its own (CR 603.3c, 700.2b).
+    let mut ability = enters(None, json!([]));
+    ability["modes"] = json!({"min":1,"max":1,"modes":[
+        {"id":"many","targets":power("GE"),"effect":[many()]},
+        {"id":"one","targets":power("GE"),"effect":[gain(json!("X"))]}]});
+    let mut active = tap("go", None, json!([]));
+    active["modes"] = ability["modes"].clone();
+    for d in [device(ability), device(active)] {
+        assert!(registered(&d).1[0].contains("with X = 255: "));
+        for (mode, max) in [(0, 64), (1, MAX_CHOSEN_X)] {
+            let mut m = Match::with_policy(&[d.clone(), creature("test.creature")], true);
+            m.cast("test.creature");
+            m.until_x();
+            m.cast("test.device");
+            for _ in 0..20 {
+                if m.x_range().is_some() {
+                    break;
+                }
+                if matches!(m.question().payload, ChoicePayload::ChooseModes { .. }) {
+                    m.answer(R::SelectModes { modes: vec![mode] });
+                } else if m.offers("test.device").is_some() {
+                    m.activate("test.device");
+                } else {
+                    m.default();
+                }
+            }
+            assert_eq!(m.x_range(), Some((0, max)));
+        }
+    }
+}
+
+/// REQ-CAST-001; CR 601.2c, 107.3f: an ability is offered only if an X that can be carried out has
+/// a legal target.
+#[test]
+fn req_cast_001_offer_respects_the_greatest_x() {
+    // Only X = 2 has a target, and the limit leaves 0..=1 or 0..=2.
+    for (factor, offered) in [(2048, true), (2049, false)] {
+        let count = json!({"MATH":{"op":"MUL","lhs":"X","rhs":{"LITERAL":factor}}});
+        let effect = json!([gain(json!("X")), tokens(count)]);
+        let d = device(tap("go", Some(power("EQ")), effect));
+        let mut m = Match::with_policy(&[d, creature("test.creature")], true);
+        for name in ["test.creature", "test.device"] {
+            m.cast(name);
+            m.until_x();
+        }
+        assert_eq!(m.offers("test.device").is_some(), offered, "{factor}");
+        if offered {
+            m.activate("test.device");
+            assert_eq!(m.x_range(), Some((0, 2)));
+            m.choose(2).expect("accepted");
+            m.finish(&R::No);
+            assert_eq!((m.count("Treasure"), m.life(P1)), (4096, 22));
+        }
+    }
+}
+
+/// REQ-ING-010, REQ-API-002; CR 107.2, 107.3j, 107.3n: which values of X are offered for an effect.
+#[test]
+fn req_ing_010_greatest_x_of_an_effect() {
+    let greatest = |effect: Value| {
+        let effect: Vec<Instruction> = serde_json::from_value(effect).expect("effect");
+        greatest_x(&effect)
+    };
+    let math = |op: &str, lhs: Value, rhs: Value| json!({"MATH":{"op":op,"lhs":lhs,"rhs":rhs}});
+    let lit = |n: i64| json!({"LITERAL":n});
+    let all = MAX_CHOSEN_X;
+    for (count, expected) in [
+        (json!("X"), all),
+        (square(), 64),
+        (math("MUL", json!("X"), lit(16)), all),
+        (math("MUL", json!("X"), lit(17)), 240),
+        (math("MUL", square(), square()), 8),
+        // Saturation, not a wrapped or refused product.
+        (math("MUL", json!("X"), lit(9_007_199_254_740_991)), 0),
+        // X = 0 divides by zero, which is 0. X = 1 is the first value above the limit.
+        (math("DIV_FLOOR", lit(10_000), json!("X")), 0),
+        (math("DIV_FLOOR", square(), lit(15)), 247),
+        (math("DIV_CEIL", square(), lit(15)), 247),
+        (math("SUB", lit(100), json!("X")), all),
+        // The choice of X doesn't cause it.
+        (lit(5000), all),
+        (math("ADD", square(), lit(5000)), all),
+        // Reads the match.
+        (math("MUL", square(), json!({"MEMORY":"n"})), all),
+    ] {
+        assert_eq!(
+            greatest(json!([tokens(count.clone())])),
+            expected,
+            "{count}"
+        );
+    }
+    assert_eq!(greatest(json!([gain(square())])), all);
+    assert_eq!(
+        greatest(json!([
+            tokens(math("MUL", json!("X"), lit(100))),
+            may(tokens(square()))
+        ])),
+        40
+    );
+    let gained = json!({"op":"CREATE_CONTINUOUS_EFFECT","duration":{"kind":"UNTIL_END_OF_TURN"},"effects":[
+        {"type":"CHAR","layer":"6","affected":{"ref":"SELF"},"modification":
+            {"op":"ADD_ABILITY","ability":tap("gained", None, json!([tokens(square())]))}}]});
+    assert_eq!(greatest(json!([gained])), all);
+}
+
+/// REQ-ING-010, REQ-CORE-004: an effect nested deeper than any document can be is walked without
+/// exhausting the stack.
+#[test]
+fn req_ing_010_deep_nesting_is_bounded() {
+    let mut count = ValueExpressionAST::X;
+    for _ in 0..1000 {
+        count = ValueExpressionAST::Math {
+            op: MathOp::Mul,
+            lhs: Box::new(count),
+            rhs: Box::new(ValueExpressionAST::X),
+        };
+    }
+    let square: Instruction = serde_json::from_value(tokens(square())).expect("effect");
+    let mut effect = vec![
+        square,
+        Instruction::Repeat {
+            times: count,
+            body: vec![],
+        },
+    ];
+    for _ in 0..1000 {
+        effect = vec![Instruction::If {
+            cond: PredicateAST::IsCreature,
+            then: effect,
+            otherwise: None,
+        }];
+    }
+    assert_eq!(greatest_x(&effect), 64);
+}
+
+/// REQ-ING-010, REQ-API-002; CR 107.3f, 122.6a: tokens that get several kinds of counters have a
+/// lower limit, because all those counters are put in one batch.
+#[test]
+fn req_ing_010_token_counters_lower_the_limit() {
+    let effect = |count| {
+        json!([{"op":"CREATE_TOKEN","count":count,"inline":{"name":"Thing","cardTypes":["Artifact"]},
+            "modifiers":{"counters":{"charge":1,"time":1}}}])
+    };
+    let d = device(tap("go", None, effect(square())));
+    assert!(registered(&d).1[0].contains("above the limit of 2048"));
+    let mut m = Match::asking(&d, true);
+    assert_eq!(m.x_range(), Some((0, 45)));
+    m.choose(45).expect("accepted");
+    m.finish(&R::No);
+    assert_eq!(m.count("Thing"), 45 * 45);
+
+    // The limit is real: one more token than it allows is refused.
+    let run = json!([{"kind":"SPELL","abilityId":"run","effect":effect(json!({"LITERAL":2049}))}]);
+    let (supported, _) = registered(&card("test.spell", "Sorcery", "{0}", run));
+    assert!(!supported);
+}
+
+/// REQ-CAST-001; CR 601.2d, 603.3d, 107.3f: a trigger that divides X asks for it as it is put on
+/// the stack, and each target gets a share.
+#[test]
+fn req_cast_001_trigger_divides_x() {
+    let slots = json!([{"slot":0,"min":1,"max":2,"selector":{"pred":"IS_PLAYER"}}]);
+    let shots = json!([{"op":"DEAL_DAMAGE","source":{"ref":"SELF"},
+        "recipients":{"ref":"TARGET","slot":0},"amount":"X","divided":true}]);
+    let mut m = Match::new(&[device(enters(Some(slots), shots))]);
+    m.cast("test.device");
+    let q = m.until_x().expect("asked");
+    assert_eq!((q.min, q.max), (1, MAX_CHOSEN_X));
+    assert!(m.try_answer(number(0)).is_err());
+    m.answer(number(5));
+    while !matches!(m.question().payload, ChoicePayload::ChooseTargets { .. }) {
+        m.default();
+    }
+    let both = [P1, P2].map(ChoiceTarget::Player).to_vec();
+    m.answer(R::SelectTargets {
+        targets: vec![both],
+    });
+    m.finish(&R::No);
+    assert_eq!(m.life(P1) + m.life(P2), 35);
+    assert!(m.life(P1) < 20 && m.life(P2) < 20);
+}
+
+/// REQ-CAST-002; CR 603.12, 107.3f, 107.3i: a reflexive trigger has the X of the ability that
+/// creates it, which is asked for once, also if only that trigger uses it.
+#[test]
+fn req_cast_002_reflexive_trigger_uses_the_chosen_x() {
+    let reflexive = json!({"op":"REFLEXIVE_TRIGGER","ifActionTaken":[gain(json!({"LITERAL":1}))],
+        "effect":[gain(json!("X"))]});
+    for (effect, gained) in [
+        (json!([reflexive]), 4),
+        (json!([gain(json!("X")), reflexive]), 7),
+    ] {
+        let mut m = Match::asking(&device(tap("go", None, effect)), false);
+        m.answer(number(3));
+        m.finish(&R::Yes);
+        assert_eq!(m.life(P1), 20 + gained);
+    }
+}
+
+/// REQ-CAST-002; CR 118.12, 118.12a, 107.3f, 608.2d: a cost paid while the object resolves uses its
+/// X, chosen before the cost is offered.
+#[test]
+fn req_cast_002_x_in_a_cost_paid_on_resolution() {
+    let life = json!([{"cost":"PAY_LIFE","amount":"X"}]);
+    let unless = json!({"op":"UNLESS","payer":{"ref":"CONTROLLER"},"cost":life,
+        "body":[gain(json!({"LITERAL":10}))]});
+    let mut m = Match::new(&[spell(json!([unless]))]);
+    m.cast("test.spell");
+    m.until_x().expect("asked");
+    let saved = m.e.serialize_state(m.id).expect("saved");
+    for (pay, total) in [(true, 17), (false, 30)] {
+        m.id = m.e.deserialize_state(&saved).expect("restored");
+        m.answer(number(3));
+        m.finish(if pay { &R::Yes } else { &R::No });
+        assert_eq!(m.life(P1), total);
+    }
+
+    // "Counter target spell unless its controller pays X life."
+    let counter = tap(
+        "go",
+        Some(json!([{"slot":0,"min":1,"max":1,"selector":{"zones":["STACK"]}}])),
+        json!([{"op":"COUNTER_SPELL","objects":{"ref":"TARGET","slot":0},"unless":life}]),
+    );
+    let mut m = Match::new(&[device(counter), spell(json!([gain(json!({"LITERAL":7}))]))]);
+    m.cast("test.device");
+    m.until_x();
+    m.cast("test.spell");
+    m.activate("test.device");
+    m.until_x().expect("asked");
+    let saved = m.e.serialize_state(m.id).expect("saved");
+    for (pay, total) in [(true, 24), (false, 20)] {
+        m.id = m.e.deserialize_state(&saved).expect("restored");
+        m.answer(number(3));
+        m.finish(if pay { &R::Yes } else { &R::No });
+        assert_eq!(m.life(P1), total);
+    }
+}
+
+/// "Copy target spell or ability."
+fn copier() -> CardDefinitionDSL {
+    let any = json!([{"slot":0,"min":1,"max":1,"selector":{"zones":["STACK"]}}]);
+    let copy = json!([{"op":"COPY_SPELL_OR_ABILITY","objects":{"ref":"TARGET","slot":0}}]);
+    card(
+        "test.copier",
+        "Artifact",
+        "{0}",
+        json!([tap("copy", Some(any), copy)]),
+    )
+}
+
+impl Match {
+    /// Player 1 has a creature and [`copier`], and `source` in hand.
+    fn copying(source: CardDefinitionDSL) -> Match {
+        let mut m = Match::new(&[source, copier(), creature("test.creature")]);
+        for name in ["test.creature", "test.copier"] {
+            m.cast(name);
+            assert_eq!(m.until_x(), None);
+        }
+        m
+    }
+    /// Copies the only other object on the stack, once player 1 has priority.
+    fn copy(&mut self) {
+        while !self.can_cast() {
+            self.default();
+        }
+        self.activate("test.copier");
+    }
+}
+
+/// REQ-CAST-003, REQ-CAST-001; CR 707.10, 107.3f: a copy of a spell, of an activated or of a
+/// triggered ability has the X that was announced, and its controller is not asked. The target
+/// stays legal for the original, which resolves after the copy (CR 608.2b).
+#[test]
+fn req_cast_003_announced_x_is_copied() {
+    let effect = || json!([gain(json!("X"))]);
+    let spell = aimed(power("EQ"), effect());
+    let activated = device(tap("go", Some(power("EQ")), effect()));
+    let triggered = device(enters(Some(power("EQ")), effect()));
+    for (i, source) in [spell, activated, triggered].into_iter().enumerate() {
+        let name = source.card_def_id.clone();
+        let mut m = Match::copying(source);
+        m.cast(&name);
+        if i == 1 {
+            assert_eq!(m.until_x(), None);
+            m.activate(&name);
+        } else if i == 2 {
+            m.until_x().expect("asked as it is put on the stack");
+        }
+        m.choose(2).expect("accepted");
+        m.copy();
+        m.finish(&R::No);
+        assert_eq!(m.life(P1), 24, "{i}");
+    }
+}
+
+/// REQ-CAST-003, REQ-CAST-002; CR 707.10, 107.3f: a copy of an ability whose X is chosen on
+/// resolution has an X of its own, and the original asks for its X as well.
+#[test]
+fn req_cast_003_copied_ability_chooses_its_own_x_on_resolution() {
+    let mut m = Match::copying(device(tap("go", None, json!([gain(json!("X"))]))));
+    m.cast("test.device");
+    assert_eq!(m.until_x(), None);
+    m.activate("test.device");
+    m.copy();
+    for (x, life) in [(5, 25), (30, 55)] {
+        m.until_x().expect("asked");
+        m.answer(number(x));
+        assert_eq!(m.life(P1), life);
+    }
+    m.finish(&R::No);
+}
+
+/// REQ-ING-008, REQ-API-002; CR 107.3f: an UNSUPPORTED definition that a sandbox command puts onto
+/// the battlefield doesn't stall the match either. #409 replaces the range that is offered then.
+#[test]
+fn req_ing_008_spawned_unsupported_definition_does_not_stall_the_match() {
+    use crate::sandbox::{SandboxCommand, SandboxRequest};
+    let [d, ..] = later_tokens(&square());
+    let mut m = Match::with_policy(&[d], true);
+    let command = SandboxCommand::SpawnCard {
+        card_def_id: "test.device".into(),
+        zone: crate::zones::ZoneId::Battlefield,
+        position: crate::zones::Position::Top,
+        owner: P1,
+        controller: P1,
+        face_down: false,
+    };
+    let request = SandboxRequest {
+        command,
+        run_sba_and_triggers_after: true,
+    };
+    m.e.execute_sandbox_command(m.id, &request)
+        .expect("spawned");
+    m.activate("test.device");
+    let q = m.until_x().expect("asked");
+    assert!(m.choose(255).is_err());
+    assert_eq!(m.question(), q);
+    m.choose(3).expect("accepted");
+    m.finish(&R::Yes);
+    assert_eq!((m.count("Thing"), m.life(P1)), (9, 24));
+}
+
+/// REQ-ING-008, REQ-ING-010; CR 107.3f: a compiled database that claims support for an ability
+/// that can't carry out a great X is not believed, and one with a possible X is.
+#[test]
+fn req_ing_008_compiled_database_route_checks_a_chosen_x() {
+    use crate::api::artifact::CompiledDatabase;
+    for (count, ok) in [(json!("X"), true), (square(), false)] {
+        let mut d = device(tap("go", None, json!([tokens(count)])));
+        d.source.rules_baseline = RulesEngine::new().engine_info().rules_baseline;
+        let d = d.seal().expect("seals");
+        let cards = [(d.card_def_id.clone(), d)].into();
+        let bytes = CompiledDatabase::encode(
+            &cards,
+            &Default::default(),
+            &Default::default(),
+            Default::default(),
+            |_| Ok(vec![]),
+        )
+        .expect("encodes");
+        let mut e = RulesEngine::new();
+        let database = CardDatabaseArtifact::from_bytes(&bytes).expect("reads");
+        let report = e.register_card_database(database);
+        assert_eq!(report.rejected.is_empty(), ok, "{report:?}");
+        assert_eq!(e.card_definition("test.device").is_some(), ok);
     }
 }

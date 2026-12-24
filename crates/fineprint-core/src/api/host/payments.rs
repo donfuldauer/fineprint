@@ -41,7 +41,7 @@ fn optional_payment(r: &RuleModification) -> bool {
 
 /// CR 113.6b. Whether a cost rule of a card changes the cost of that card itself: a selector
 /// other than SELF describes the spells it applies to once its source is on the battlefield.
-fn own_cost(r: &RuleModification) -> bool {
+pub(super) fn own_cost(r: &RuleModification) -> bool {
     r.params
         .get("objects")
         .is_none_or(|v| *v == serde_json::json!({"ref":"SELF"}))

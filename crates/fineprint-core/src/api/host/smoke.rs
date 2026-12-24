@@ -96,13 +96,14 @@ impl SpellTrial {
                 })
                 .map_err(|_| error)
         })?;
-        let (state, asked) = Self::run_trial(ready, 1)?;
+        let (state, asked) = Self::run_trial(ready, &mut 1)?;
         // CR 107.3f. A live match has to be able to carry out every X that a player can choose.
         if (announced || asked)
             && let Ok((ready, _)) = prepared(MAX_CHOSEN_X)
         {
-            Self::run_trial(ready, MAX_CHOSEN_X)
-                .map_err(|e| format!("with X = {MAX_CHOSEN_X}: {e}"))?;
+            let mut x = MAX_CHOSEN_X;
+            let result = Self::run_trial(ready, &mut x);
+            result.map_err(|e| format!("with X = {x}: {e}"))?;
         }
         Ok(Self {
             game: state.game.clone(),
@@ -117,8 +118,9 @@ impl SpellTrial {
         })
     }
 
-    /// Resolves the prepared spell, and whether that asked for an X, which is `x` then.
-    fn run_trial(world: World, x: u64) -> Result<(World, bool), String> {
+    /// Resolves the prepared spell, and whether that asked for an X, which is `x` then, or the
+    /// nearest value that is offered.
+    fn run_trial(world: World, x: &mut u64) -> Result<(World, bool), String> {
         let mut asked = false;
         // Each choice replay needs its own turn plan, just as in live resolution.
         let mut session = ChoiceSession::start(world, |world, choices| {
@@ -156,8 +158,9 @@ impl SpellTrial {
             // The other questions about a number keep their default.
             let answer = if request.reason.cr == UNDEFINED_X_RULE {
                 asked = true;
+                *x = (*x).max(request.min).min(request.max);
                 ChoiceResponse::SubmitChoiceValue {
-                    value: ChoiceValue::Number(x.max(request.min) as i64),
+                    value: ChoiceValue::Number(*x as i64),
                 }
             } else {
                 request.default_on_timeout.clone()

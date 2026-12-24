@@ -406,6 +406,25 @@ pub fn eval_value(
     }
 }
 
+/// The value of an expression of literals, X = `x` and operators alone, as [`eval_value`] gives it
+/// in a match, where a division by zero is 0 (CR 107.2). `None` if it reads anything else or is
+/// nested deeper than any document can be (R12).
+pub(crate) fn eval_of_x(v: &ValueExpressionAST, x: i64) -> Option<i64> {
+    fn eval(v: &ValueExpressionAST, x: i64, depth: usize) -> Option<i64> {
+        match v {
+            ValueExpressionAST::Literal(n) => Some(*n),
+            ValueExpressionAST::X => Some(x),
+            ValueExpressionAST::Math { op, lhs, rhs } => {
+                let depth = depth.checked_sub(1)?;
+                let (l, r) = (eval(lhs, x, depth)?, eval(rhs, x, depth)?);
+                Some(math(*op, l, r).unwrap_or(0))
+            }
+            _ => None,
+        }
+    }
+    eval(v, x, fineprint_dsl::canonical::MAX_DEPTH)
+}
+
 /// The source's captured last known information, falling back to its current information when
 /// none was captured (REQ-DSL-003, CR 608.2h, CR 113.7a, CR 608.2b): the view `SOURCE_LKI` reads.
 fn lki_first_view(env: &dyn InterpEnv, id: ObjectId) -> Option<ObjectView> {

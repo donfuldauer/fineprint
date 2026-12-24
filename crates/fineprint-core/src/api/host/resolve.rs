@@ -443,6 +443,7 @@ impl World {
                     .announced_x(req, &[*i], x)
                     .and_then(|x| i64::try_from(x).ok());
                 m.targets.iter().flatten().all(|s| fill(&ctx, s, &m.effect))
+                    && self.mode_allows_x(req, *i, x)
             })
             .map(|(i, _)| i)
             .collect();
@@ -494,11 +495,14 @@ impl World {
             found => matches!(found, Announce::Legal(_)),
         };
         let every = self.all_modes(req);
-        let Some((lo, hi)) = self.announced_spec(req, &every).x_range else {
+        let Some((lo, mut hi)) = self.announced_spec(req, &every).x_range else {
             // CR 107.3j. An X that is neither announced nor chosen is 0.
             return unannounced && pay(0, None);
         };
         let free = self.announces_undefined_x(req, &every);
+        if free {
+            hi = self.greatest_x_of_modes(req, &every, hi);
+        }
         if hi.saturating_sub(lo) >= PROBE_BUDGET as u64 {
             return pay(lo, None);
         }

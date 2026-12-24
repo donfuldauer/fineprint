@@ -44,6 +44,7 @@ mod layouts;
 mod loop_state;
 mod multiplayer;
 pub(crate) use layouts::room_base;
+pub(crate) use undefined_x_limits::check_chosen_x;
 #[path = "../turn/control_host.rs"]
 mod control_host;
 mod designation;
@@ -75,6 +76,8 @@ mod tokens;
 mod trigger_keywords;
 mod triggers;
 mod undefined_x;
+mod undefined_x_bound;
+mod undefined_x_limits;
 use super::types::{GameOver, GameOverReason};
 use crate::choice::{ChoiceContext, ChoiceError, ChoiceResponse, Interrupt};
 use crate::events::{
