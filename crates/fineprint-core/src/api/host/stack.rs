@@ -302,6 +302,7 @@ impl World {
         {
             self.play.awaken.insert(id, chosen);
         }
+        self.play.links.entry_copied(original, id);
         entry.targets.clear();
         entry.id = id;
         entry.controller = p;

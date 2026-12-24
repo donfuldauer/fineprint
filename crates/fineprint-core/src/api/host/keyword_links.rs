@@ -49,6 +49,13 @@ impl KeywordLinks {
         self.crafting.remove(&entry);
     }
 
+    /// CR 707.10. The effect of `copy` uses the objects used to pay the costs of `original`.
+    pub(super) fn entry_copied(&mut self, original: ObjectId, copy: ObjectId) {
+        if let Some(craft) = self.crafting.get(&original).cloned() {
+            self.crafting.insert(copy, craft);
+        }
+    }
+
     /// Ends [`World::craft_returns`], whether or not the card entered.
     pub(super) fn entry_ended(&mut self) {
         self.entering = None;
@@ -404,6 +411,28 @@ mod tests {
             .unwrap();
         w.prune_keyword_links();
         assert!(none.iter().all(|tag| !holds(&w, tag)));
+    }
+
+    // REQ-CORE-007. CR 707.10: each copy has the record for itself, also a copy of a copy.
+    #[test]
+    fn req_core_007_craft_record_of_a_copy_outlives_the_original() {
+        let (mut w, permanent) = world(3, 0);
+        let one = exiled(&mut w);
+        let [original, copy, second] = [900, 901, 902].map(ObjectId::new);
+        let craft = Crafting {
+            names: vec!["made".into()],
+            cards: vec![one],
+        };
+        w.play.links.crafting.insert(original, craft);
+        w.play.links.entry_copied(original, copy);
+        w.pop_entry(original);
+        w.play.links.entry_copied(copy, second);
+        w.pop_entry(copy);
+        let left = w.play.links.crafting.remove(&second).unwrap();
+        assert_eq!(left.cards, [one]);
+        // Copying any other ability records nothing.
+        w.play.links.entry_copied(permanent, copy);
+        assert!(!holds(&w, b"craft-costs"));
     }
 
     // REQ-LOOP-001, REQ-NFR-006, REQ-TRG-001. CR 702.55b, 608.2h.

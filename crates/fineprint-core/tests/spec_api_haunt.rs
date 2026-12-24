@@ -489,3 +489,44 @@ fn req_core_007_copy_of_a_crafted_permanent_has_no_link() {
     }
     assert_eq!(t.life(1), 21);
 }
+
+/// REQ-CORE-007, CR 702.167c, 707.10. A copy of the craft ability uses the cards exiled for the
+/// original. It resolves first and returns the card with the link; the original then finds no
+/// card to return, and its end takes nothing from the permanent.
+#[test]
+fn req_core_007_copy_of_a_craft_ability_keeps_the_materials() {
+    let copy = json!([{"op": "COPY_SPELL_OR_ABILITY", "objects": {"ref": "TARGET", "slot": 0}}]);
+    let twice = json!([{"kind": "SPELL", "abilityId": "run", "effect": copy,
+        "targets": [{"slot": 0, "min": 1, "max": 1, "selector": {"zones": ["STACK"]}}]}]);
+    let front = [craft("k", &["Bear", "Beast"], "made")];
+    let deck = [
+        (maker(&front, &["made"]), 1),
+        (bear(), 1),
+        (beast(), 1),
+        (card("test.twice", "Instant", &[], "{0}", twice), 1),
+    ];
+    let mut t = Table::new(&deck, 2, 0);
+    for c in ["test.bear", "test.beast", MAKER] {
+        t.act(c, None);
+    }
+    t.begin(MAKER, Some("k.k0"));
+    t.begin("test.twice", None);
+    assert_eq!(t.stack_len(), 2);
+    while t.count("graveyards", "test.twice") == 0 {
+        t.step();
+    }
+    assert_eq!(t.stack_len(), 2, "the ability and its copy");
+    assert_eq!(t.count("battlefield", MAKER), 0);
+    while t.stack_len() == 2 {
+        t.step();
+    }
+    let made = t.objects("battlefield", MAKER);
+    assert_eq!((made.len(), t.stack_len()), (1, 1), "the copy resolved");
+    while t.stack_len() > 0 || t.request().chooser != P1 {
+        t.step();
+    }
+    let after = t.objects("battlefield", MAKER);
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0]["objectId"], made[0]["objectId"], "it did not move");
+    assert_eq!(reported(&mut t, "made"), 2);
+}
