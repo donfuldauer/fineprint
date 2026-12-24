@@ -1020,23 +1020,26 @@ runner shortages").
 `work-issue` §1 step 0 works that issue before any plan issue. Gate PRs and platform-specific
 changes carry `ci:full` (`work-issue` §5).
 
-The toolchain comes from `rust-toolchain.toml` (no version is repeated in the workflow). Caches of
-the cargo registry and `target/` are keyed on OS, toolchain, job and `Cargo.lock`, with a fallback
-to the same OS, toolchain and job; every run restores them, but only runs that are not pull
-requests save them (`actions/cache/restore` and `actions/cache/save`: a pull request's cache is
-visible only to that pull request, and saving the Windows `target/` took up to 19 minutes). The
+The toolchain comes from `rust-toolchain.toml` (no version is repeated in the workflow). Cargo
+caches are keyed on OS, toolchain, job and `Cargo.lock`, with a fallback to the same OS, toolchain
+and job; every run restores them, but only runs that are not pull requests save them
+(`actions/cache/restore` and `actions/cache/save`: a pull request's cache is visible only to that
+pull request). Job `test` caches only the cargo registry and git db, on all three platforms, and
+builds `target/` from scratch; the other jobs that cache cargo still cache `target/` as well
+(docs/DECISIONS.md "#414 — A faster test job"). The
 workflow sets `CARGO_INCREMENTAL=0` and `CARGO_PROFILE_DEV_DEBUG=line-tables-only` (smaller
-`target/`, faster links; panics keep file and line). Line endings are checked out as committed
-(`core.autocrlf false`) so all three systems see the same bytes.
+`target/`, faster links; panics keep file and line); job `test` sets `CARGO_PROFILE_DEV_DEBUG=0`
+(panic messages still keep file and line, backtraces do not). Line endings are checked out as
+committed (`core.autocrlf false`) so all three systems see the same bytes.
 
 | Job name | Command |
 |---|---|
 | `changes` | `git diff --no-renames --name-only` between the pull request's base and head, and the PR's labels; outputs `code`, `full` and `differential` (all `true` when not a pull request) |
 | `fmt (ubuntu-latest)` | `cargo fmt --all --check` |
 | `clippy (ubuntu-latest)` | `cargo clippy --workspace --all-targets --locked -- -D warnings` |
-| `test (ubuntu-latest)` | The suite under coverage: `cargo llvm-cov --workspace --locked --all-targets --no-default-ignore-filename-regex --ignore-filename-regex '(/\.cargo/(registry\|git)/\|/\.rustup/\|/rustc/)' --json --summary-only --output-path target/llvm-cov-summary.json`, then `cargo test --workspace --locked --doc` (`--all-targets` runs no doctests), then `cargo xtask coverage --input target/llvm-cov-summary.json` (cargo-llvm-cov 0.9.1, `llvm-tools` added in the job). This replaced the separate `coverage (ubuntu-latest)` job, which ran the same suite a second time |
-| `test (windows-latest)` | `cargo test --workspace --locked`; on a pull request only when `full` (above) |
-| `test (macos-latest)` | `cargo test --workspace --locked`; on a pull request only when `full` (above) |
+| `test (ubuntu-latest)` | The suite under coverage: `cargo llvm-cov --workspace --locked --all-targets --no-default-ignore-filename-regex --ignore-filename-regex '(/\.cargo/(registry\|git)/\|/\.rustup/\|/rustc/)' --json --summary-only --output-path target/llvm-cov-summary.json`, then `cargo test --workspace --locked --doc` (`--all-targets` runs no doctests), then `cargo xtask coverage --input target/llvm-cov-summary.json` (cargo-llvm-cov 0.9.1, `llvm-tools` added in the job). The coverage step builds with `CARGO_PROFILE_DEV_OPT_LEVEL=1` (debug assertions and overflow checks stay on; setting both this and `CARGO_PROFILE_DEV_DEBUG=0` locally reproduces the CI build); the doc tests and the floor check do not. `differential` still runs the whole suite unoptimised on Linux. This replaced the separate `coverage (ubuntu-latest)` job, which ran the same suite a second time |
+| `test (windows-latest)` | `cargo test --workspace --locked` with `CARGO_PROFILE_DEV_OPT_LEVEL=1` (debug assertions and overflow checks stay on); on a pull request only when `full` (above) |
+| `test (macos-latest)` | `cargo test --workspace --locked` with `CARGO_PROFILE_DEV_OPT_LEVEL=1` (debug assertions and overflow checks stay on); on a pull request only when `full` (above) |
 | `guards` | `cargo xtask guard all` |
 | `pzl (ubuntu-latest)` | `cargo xtask pzl tests/scenarios` (the sample scenarios; #51 FP-049). Skips its steps on documentation-only pull requests like `test`. NOT a required status check yet |
 | `differential (ubuntu-latest)` | `cargo test --workspace --locked --features fineprint-core/full-recompute`, then `spec_layers_cache_diff` (layer-result `*.digest` files) and `spec_layers_cache_diff_state` (`GameState::state_hash` `*.statehash` files) in both modes with an absolute `FINEPRINT_DIFF_DIR` (`target/differential/cached` and `target/differential/full`), then a step that fails unless both directories hold the same files with identical bytes and at least 7 `*.statehash` files (REQ-LAYER-005; the cached-mode suite is the `test` job). On a pull request, only when `differential` (above) |
