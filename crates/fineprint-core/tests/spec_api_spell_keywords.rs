@@ -384,3 +384,237 @@ fn paradigm_copy_is_optional() {
     assert_eq!(t.life(1), 21);
     assert_eq!(t.count("exile", "test.spell"), 1);
 }
+
+/// A free sorcery that gains 1 life, with an awaken ability for each (N, cost).
+fn awakens(instances: &[(u32, Value)], extra: &[Value]) -> CardDefinitionDSL {
+    let mut abilities: Vec<_> = instances
+        .iter()
+        .enumerate()
+        .map(|(i, (n, cost))| {
+            let mut k = keyword("AWAKEN", json!({"n": n, "cost": cost}));
+            k["abilityId"] = json!(format!("awaken{i}"));
+            k
+        })
+        .collect();
+    abilities.extend_from_slice(extra);
+    sorcery("test.spell", Value::Null, gain_life(), &abilities)
+}
+
+fn pay_life(n: u32) -> Value {
+    json!({"cost": "PAY_LIFE", "amount": {"LITERAL": n}})
+}
+
+fn free() -> Value {
+    json!({"cost": "PAY_MANA", "mana": "{0}"})
+}
+
+/// An artifact with one free activated ability that targets something on the stack.
+fn stack_tool(id: &str, op: &str) -> CardDefinitionDSL {
+    let a = json!({"kind": "ACTIVATED", "abilityId": "use", "cost": [free()],
+        "targets": [{"slot": 0, "min": 1, "max": 1, "selector": {"zones": ["STACK"]}}],
+        "effect": [{"op": op, "objects": {"ref": "TARGET", "slot": 0}}]});
+    card(id, "Artifact", &[], "{0}", json!([a]))
+}
+
+/// Casts the spell for its awaken cost `index` and leaves it on the stack.
+fn begin_awakened(t: &mut Table, index: u32) {
+    let ChoicePayload::PriorityAction { actions, .. } = t.request().payload else {
+        panic!("no priority")
+    };
+    let action = actions
+        .iter()
+        .find(|a| matches!(a, R::InitiateCast { cast_mode, .. } if cast_mode == "AWAKEN"))
+        .unwrap_or_else(|| panic!("not offered: {actions:?}"))
+        .clone();
+    t.asked.clear();
+    t.answer(action);
+    loop {
+        match t.request().payload {
+            ChoicePayload::PriorityAction { .. } => return,
+            ChoicePayload::ChooseCostsAndX {
+                alternative_costs, ..
+            } => {
+                assert_eq!(alternative_costs, ["AWAKEN"; 2]);
+                t.answer(R::ConfigureCosts {
+                    alternative: Some(index),
+                    additional: vec![],
+                    x: None,
+                    symbol_options: vec![],
+                    harmonize: None,
+                });
+            }
+            _ => t.step(),
+        }
+    }
+}
+
+fn settle(t: &mut Table) {
+    while t.view()["zones"]["stack"] != json!([]) || t.request().chooser != P1 {
+        t.step();
+    }
+}
+
+/// The +1/+1 counters on the only land.
+fn counters(t: &Table) -> Value {
+    t.objects("battlefield", "test.land")[0]["counters"]["+1/+1"].clone()
+}
+
+fn target_questions(t: &Table) -> Vec<usize> {
+    t.asked
+        .iter()
+        .filter_map(|(_, _, q)| match q {
+            ChoicePayload::ChooseTargets { slots, .. } => Some(slots.len()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// REQ-CAST-001, REQ-DSL-014 (CR 118.9a, 601.2b, 702.113a, 702.113b): of two awaken abilities the
+/// player picks one. Only its cost, target and counters apply.
+#[test]
+fn awaken_twice_pays_for_one_instance() {
+    for (index, n, life) in [(0, 2, 18), (1, 5, 21)] {
+        let spell = awakens(&[(2, pay_life(3)), (5, free())], &[]);
+        let mut t = Table::new(&[(spell, 1), (land(), 1)], 2, 0);
+        t.act("test.land", None);
+        begin_awakened(&mut t, index);
+        assert_eq!(target_questions(&t), [1], "one question about one target");
+        settle(&mut t);
+        assert_eq!(counters(&t), n);
+        assert_eq!(t.life(1), life);
+        let text = t.objects("battlefield", "test.land")[0].to_string();
+        assert!(
+            text.contains("Elemental") && text.contains("HASTE"),
+            "{text}"
+        );
+    }
+}
+
+/// REQ-CAST-001 (CR 601.2b, 702.113b): the cast is offered when only the second cost can be paid,
+/// not when neither can, and without an awaken cost the spell has no target.
+#[test]
+fn awaken_twice_is_offered_for_one_payable_cost() {
+    for (second, offered) in [(free(), true), (pay_life(100), false)] {
+        let spell = awakens(&[(2, pay_life(100)), (5, second)], &[]);
+        let mut t = Table::new(&[(spell, 1), (land(), 1)], 2, 0);
+        assert!(!format!("{:?}", t.request().payload).contains("AWAKEN"));
+        t.act("test.land", None);
+        let actions = format!("{:?}", t.request().payload);
+        assert_eq!(actions.contains("AWAKEN"), offered, "{actions}");
+        if offered {
+            begin_awakened(&mut t, 1);
+            settle(&mut t);
+            assert_eq!(counters(&t), 5);
+        } else {
+            t.asked.clear();
+            t.act("test.spell", None);
+            assert_eq!(target_questions(&t), [0; 0]);
+            assert!(counters(&t).is_null());
+        }
+    }
+}
+
+/// REQ-CAST-001 (CR 601.2c, 702.113b): the target of the chosen ability is numbered after the
+/// printed one.
+#[test]
+fn awaken_twice_keeps_the_printed_target() {
+    let mut spell = awakens(&[(2, free()), (5, free())], &[]);
+    let printed = awaken(
+        "test.spell",
+        json!([{"slot": 0, "selector": {"zones": ["BATTLEFIELD"], "pred": "IS_CREATURE"}, "min": 1, "max": 1}]),
+        json!([{"op": "DESTROY", "objects": {"ref": "TARGET", "slot": 0}}]),
+    );
+    spell.faces[0].abilities[0] = printed.faces[0].abilities[0].clone();
+    let bear = creature("test.bear", json!([]));
+    let mut t = Table::new(&[(spell.seal().unwrap(), 1), (land(), 1), (bear, 1)], 2, 0);
+    t.act("test.land", None);
+    t.act("test.bear", None);
+    begin_awakened(&mut t, 1);
+    assert_eq!(target_questions(&t), [2]);
+    settle(&mut t);
+    assert_eq!(t.count("graveyards", "test.bear"), 1);
+    assert_eq!(counters(&t), 5);
+}
+
+/// REQ-CAST-001 (CR 118.9a, 702.113a): a copy has the same awaken ability, also when storm makes
+/// it after the original was countered.
+#[test]
+fn awaken_twice_is_copied() {
+    for storm in [false, true] {
+        let extra = [keyword("STORM", Value::Null)];
+        let mut spell = awakens(
+            &[(2, free()), (5, free())],
+            if storm { &extra } else { &[] },
+        );
+        if storm {
+            spell.faces[0].abilities.rotate_left(1);
+            spell = spell.seal().unwrap();
+        }
+        let op = if storm {
+            "COUNTER_SPELL"
+        } else {
+            "COPY_SPELL_OR_ABILITY"
+        };
+        let mut t = Table::new(
+            &[(spell, 1), (land(), 1), (stack_tool("test.tool", op), 1)],
+            2,
+            0,
+        );
+        t.act("test.land", None);
+        t.act("test.tool", None);
+        begin_awakened(&mut t, 1);
+        t.begin("test.tool", Some("use"));
+        settle(&mut t);
+        assert_eq!(counters(&t), if storm { 5 } else { 10 }, "storm: {storm}");
+    }
+}
+
+/// REQ-CAST-001 (CR 118.9a): a cast without paying the mana cost, or for another alternative
+/// cost, runs no awaken ability.
+#[test]
+fn awaken_twice_needs_its_own_cost() {
+    for how in [
+        json!({"withoutPaying": true}),
+        json!({"altCost": [pay_life(1)]}),
+    ] {
+        let mut step = json!({"op": "CAST_FROM",
+            "objects": {"zones": ["HAND"], "pred": "HAS_CARD_TYPE", "value": {"name": "Sorcery"}}});
+        step.as_object_mut()
+            .unwrap()
+            .extend(how.as_object().unwrap().clone());
+        let a =
+            json!({"kind": "ACTIVATED", "abilityId": "use", "cost": [free()], "effect": [step]});
+        let tool = card("test.tool", "Artifact", &[], "{0}", json!([a]));
+        let spell = awakens(&[(2, free()), (5, free())], &[]);
+        let mut t = Table::new(&[(spell, 1), (land(), 1), (tool, 1)], 2, 0);
+        t.act("test.land", None);
+        t.act("test.tool", None);
+        t.act("test.tool", Some("use"));
+        assert_eq!(t.count("graveyards", "test.spell"), 1, "{how}");
+        assert!(counters(&t).is_null(), "{how}");
+    }
+}
+
+/// REQ-CORE-006, REQ-NFR-006, REQ-API-004: a match saved with the spell on the stack goes on the
+/// same way.
+#[test]
+fn awaken_twice_survives_a_save() {
+    use fineprint_core::api::IRulesEngine;
+    let spell = awakens(&[(2, free()), (5, free())], &[]);
+    let mut t = Table::new(&[(spell, 1), (land(), 1)], 2, 0);
+    t.act("test.land", None);
+    begin_awakened(&mut t, 1);
+    let bytes = t.engine.serialize_state(t.session).unwrap();
+    let copy = t.engine.deserialize_state(&bytes).unwrap();
+    let live = t.session;
+    let mut ends = vec![];
+    for session in [live, copy] {
+        t.session = session;
+        let before = t.view()["stateHash"].clone();
+        settle(&mut t);
+        assert_eq!(counters(&t), 5);
+        ends.push((before, t.view()["stateHash"].clone()));
+    }
+    assert!(ends[0].0.is_string());
+    assert_eq!(ends[0], ends[1]);
+}

@@ -612,7 +612,10 @@ fn continuation(
                 .map_err(internal)?;
         }
     }
-    anchor.play.knowledge = sampled.play.knowledge;
+    // The replay from the anchor makes the reveals that began after it (CR 701.20a) again.
+    let mut knowledge = sampled.play.knowledge;
+    knowledge.copy_reveals(&anchor.play.knowledge);
+    anchor.play.knowledge = knowledge;
     let mut source = chunk.base().clone();
     source.play.interventions.clear();
     for mut edit in std::mem::take(&mut anchor.play.interventions) {
