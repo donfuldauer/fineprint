@@ -671,3 +671,47 @@ fn req_ing_010a_smoke_announces_x_for_targets() {
         assert_eq!(result.is_ok(), ok, "{selector} {cost}: {result:?}");
     }
 }
+
+/// REQ-ING-010, REQ-DSL-006; CR 603.2. A trigger whose subject no event can match makes a client
+/// definition UNSUPPORTED, with the fault, and an override with it is refused.
+#[test]
+fn unmatchable_event_subjects_are_reported() {
+    let base = card();
+    for (kind, subject, supported) in [
+        ("LIFE_LOST", json!({"ref":"CONTROLLER"}), true),
+        ("LIFE_GAINED", json!({"ref":"EACH_OPPONENT"}), true),
+        ("LIFE_LOST", json!({"ref":"SELF"}), true),
+        ("LIFE_GAINED", json!({"ref":"SELF"}), false),
+        ("LIFE_LOST", json!({"ref":"THAT_PLAYER"}), false),
+        ("ENTERS", json!({"ref":"CONTROLLER"}), false),
+    ] {
+        let mut d = base.clone();
+        d.faces[0].abilities = vec![
+            serde_json::from_value(json!({"kind":"TRIGGERED","abilityId":"watch",
+                "trigger":{"mode":"EVENT","event":{"kind":kind,"subject":subject}},
+                "effect":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},
+                    "amount":{"LITERAL":1}}]}))
+            .unwrap(),
+        ];
+        let d = d.seal().unwrap();
+        let e = engine(&d);
+        let status = e.card_definition(&d.card_def_id).unwrap().support_status;
+        assert_eq!(
+            status != SupportStatus::Unsupported,
+            supported,
+            "{kind} {subject}"
+        );
+        let faults = e.get_card_support_report()[0].faults.concat();
+        assert_eq!(faults.contains(kind), !supported, "{faults}");
+
+        let mut e = engine(&base);
+        let mut change = submission(&base);
+        change.change = Change::Definition(Box::new(d));
+        let report = e.register_card_overrides(vec![change]);
+        assert_eq!(report.rejected.is_empty(), supported, "{report:?}");
+        if !supported {
+            assert!(report.rejected[0].reason.contains(kind), "{report:?}");
+            assert_eq!(e.card_definition(&base.card_def_id), Some(&base));
+        }
+    }
+}

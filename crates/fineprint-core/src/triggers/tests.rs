@@ -3474,3 +3474,261 @@ fn req_event_002_draw_controller_is_player_not_drawn_object() {
     got.sort();
     assert_eq!(got, ["creature", "own"]);
 }
+
+// ---------------------------------------------------------------------------------------------
+// Player references as the subject (#407, REQ-EVENT-002, REQ-DSL-006)
+// ---------------------------------------------------------------------------------------------
+
+fn reference_subject(kind: EventKind, r: ReferenceAST) -> EventMatcher {
+    with_subject(
+        matcher(kind),
+        EventSubject::Object(ObjectSelectorAST::Ref(r)),
+    )
+}
+
+/// The controllers, of players 1 and 2, whose ability on `kind` with the subject `r` triggers on
+/// `event`. The source of player n's ability is object n.
+fn triggering(kind: EventKind, r: &ReferenceAST, event: &TriggerEvent) -> Vec<u64> {
+    let env = [1, 2].into_iter().fold(FakeEnv::new(), |env, n| {
+        env.both(reg(n, n, "a1", reference_subject(kind, r.clone())))
+    });
+    run(&env, std::slice::from_ref(event))
+        .iter()
+        .map(|t| t.controller.get())
+        .collect()
+}
+
+// REQ-EVENT-002, REQ-DSL-006: the subject table agrees with the normalisation of every zone
+// change (CR 701.9a, 701.17a) and of the other events with a player (CR 111.2, 119.3, 120.1,
+// 120.3a, 121.1).
+#[test]
+fn req_event_002_subject_table_agrees_with_the_normalised_events() {
+    let zones = [
+        ZoneId::Library(p(1)),
+        ZoneId::Hand(p(1)),
+        ZoneId::Battlefield,
+        ZoneId::Graveyard(p(1)),
+        ZoneId::Stack,
+        ZoneId::Exile,
+        ZoneId::Command,
+    ];
+    let mut all = Vec::new();
+    for from in zones {
+        for to in zones {
+            for cause in [
+                ZoneChangeCause::Other,
+                ZoneChangeCause::Destroy,
+                ZoneChangeCause::StateBasedAction,
+                ZoneChangeCause::StateBasedDestroy,
+                ZoneChangeCause::Exile,
+                ZoneChangeCause::CounterSpell,
+            ] {
+                all.push(zone_change_exec(1, 2, from, to, cause));
+            }
+        }
+    }
+    for to in zones {
+        all.push(zone_change_exec(
+            1,
+            2,
+            ZoneId::Hand(p(1)),
+            to,
+            ZoneChangeCause::Discard,
+        ));
+        all.push(zone_change_exec(
+            1,
+            2,
+            ZoneId::Library(p(1)),
+            to,
+            ZoneChangeCause::Mill,
+        ));
+    }
+    let counters = |target| GameEvent::AddCounters {
+        target,
+        kind: "test".into(),
+        amount: 1,
+    };
+    let removed = |target| GameEvent::RemoveCounters {
+        target,
+        kind: "test".into(),
+        amount: 1,
+    };
+    let damage = |target| GameEvent::Damage {
+        source: Some(o(9)),
+        source_controller: Some(p(2)),
+        target,
+        amount: 2,
+        combat: false,
+    };
+    for event in [
+        GameEvent::Draw { player: p(1) },
+        GameEvent::LifeChange {
+            player: p(1),
+            delta: 2,
+        },
+        GameEvent::LifeChange {
+            player: p(1),
+            delta: -2,
+        },
+        damage(DamageTarget::Player(p(1))),
+        damage(DamageTarget::Object(o(3))),
+        counters(CounterTarget::Player(p(1))),
+        counters(CounterTarget::Object(o(3))),
+        removed(CounterTarget::Player(p(1))),
+        removed(CounterTarget::Object(o(3))),
+    ] {
+        all.push(executed(event, Outcome::Applied));
+    }
+    all.push(executed(
+        GameEvent::CreateToken {
+            owner: p(1),
+            card: CardId::new(9),
+            controller: None,
+        },
+        Outcome::TokenCreated { object: o(20) },
+    ));
+    let on_object = [EventKind::CountersPut, EventKind::CountersRemoved];
+    let mut with_player = BTreeSet::new();
+    for event in events_from_batch(&batch_of(all)) {
+        for &kind in &event.kinds {
+            let shape = subject_shape(kind);
+            match event.subject_player {
+                Some(_) => {
+                    assert_ne!(shape.player, PlayerSubject::Never, "{event:?}");
+                    with_player.insert(kind);
+                }
+                None => assert!(
+                    shape.player != PlayerSubject::Named || on_object.contains(&kind),
+                    "{event:?}"
+                ),
+            }
+            assert!(
+                shape.object || event.subject_pre.or(event.subject_post).is_none(),
+                "{event:?}"
+            );
+        }
+    }
+    for kind in [
+        EventKind::Drawn,
+        EventKind::Discarded,
+        EventKind::Milled,
+        EventKind::LifeGained,
+        EventKind::LifeLost,
+        EventKind::TokenCreated,
+        EventKind::CountersPut,
+        EventKind::CountersRemoved,
+    ] {
+        assert!(with_player.contains(&kind), "{kind:?}");
+        assert_eq!(subject_shape(kind).player, PlayerSubject::Named, "{kind:?}");
+    }
+}
+
+// REQ-EVENT-002, REQ-DSL-006: CR 603.2, 109.5. On each kind with a subject player, CONTROLLER is
+// that player and nobody else; on every other kind it matches nothing, even if the occurrence
+// has a player.
+#[test]
+fn req_event_002_controller_names_the_subject_player() {
+    for &kind in EventKind::ALL {
+        let event = TriggerEvent::new(vec![kind])
+            .with_player(p(1))
+            .with_object(Some(o(7)), Some(o(8)));
+        let want: &[u64] = match subject_shape(kind).player {
+            PlayerSubject::Named => &[1],
+            PlayerSubject::Incidental | PlayerSubject::Never => &[],
+        };
+        assert_eq!(
+            triggering(kind, &ReferenceAST::Controller, &event),
+            want,
+            "{kind:?}"
+        );
+        let nobody = TriggerEvent::new(vec![kind]).with_object(Some(o(7)), Some(o(8)));
+        assert!(triggering(kind, &ReferenceAST::Controller, &nobody).is_empty());
+    }
+}
+
+// REQ-EVENT-002, REQ-DSL-006: CR 119.3, 119.9, 120.3a, 120.8. Life gained and lost, by an effect
+// or by damage; no life or damage of 0 is no event.
+#[test]
+fn req_event_002_controller_gains_or_loses_life() {
+    let life = |delta| {
+        executed(
+            GameEvent::LifeChange {
+                player: p(1),
+                delta,
+            },
+            Outcome::Applied,
+        )
+    };
+    let damage = |amount| {
+        executed(
+            GameEvent::Damage {
+                source: Some(o(2)),
+                source_controller: Some(p(2)),
+                target: DamageTarget::Player(p(1)),
+                amount,
+                combat: true,
+            },
+            Outcome::Applied,
+        )
+    };
+    let count = |kind, event| {
+        events_from_batch(&batch_of(vec![event]))
+            .iter()
+            .flat_map(|e| triggering(kind, &ReferenceAST::Controller, e))
+            .collect::<Vec<_>>()
+    };
+    for (event, gained, lost) in [
+        (life(3), vec![1], vec![]),
+        (life(-3), vec![], vec![1]),
+        (life(0), vec![], vec![]),
+        (damage(3), vec![], vec![1]),
+        (damage(0), vec![], vec![]),
+    ] {
+        assert_eq!(count(EventKind::LifeGained, event.clone()), gained);
+        assert_eq!(count(EventKind::LifeLost, event.clone()), lost);
+        // The source of the damage is the subject of DAMAGE_DEALT, not the player.
+        assert!(count(EventKind::DamageDealt, event).is_empty());
+    }
+}
+
+// REQ-EVENT-002, REQ-DSL-006: CR 603.2, 111.2, 121.1. The kind of the matcher decides, not the
+// other kinds of the occurrence. A player group still matches either kind.
+#[test]
+fn req_event_002_the_matchers_own_kind_decides() {
+    let token = TriggerEvent::new(vec![EventKind::TokenCreated, EventKind::Enters])
+        .with_object(None, Some(o(8)))
+        .with_player(p(1));
+    let draw = TriggerEvent::new(vec![EventKind::Drawn, EventKind::ZoneChange])
+        .with_object(Some(o(7)), Some(o(8)))
+        .with_player(p(1));
+    for (event, named, other) in [
+        (token, EventKind::TokenCreated, EventKind::Enters),
+        (draw, EventKind::Drawn, EventKind::ZoneChange),
+    ] {
+        let you = ReferenceAST::Controller;
+        assert_eq!(triggering(named, &you, &event), [1]);
+        assert!(triggering(other, &you, &event).is_empty());
+        for kind in [named, other] {
+            let group = EventSubject::Players(PlayerGroup::AllPlayers);
+            let mut env = FakeEnv::new().post(reg(1, 2, "a1", with_subject(matcher(kind), group)));
+            env.players.insert((StateView::PostEvent, p(1)));
+            assert_eq!(run(&env, std::slice::from_ref(&event)).len(), 1, "{kind:?}");
+        }
+    }
+}
+
+// REQ-EVENT-002, REQ-DSL-006: CR 603.2. SELF is still the drawn card or the cast spell, whoever
+// drew or cast it.
+#[test]
+fn req_event_002_object_references_keep_naming_the_object() {
+    for kind in [EventKind::Drawn, EventKind::Cast, EventKind::LifeLost] {
+        for (object, player) in [(1, 1), (1, 2), (2, 1), (2, 2)] {
+            let event = TriggerEvent::new(vec![kind])
+                .with_object(Some(o(object)), Some(o(object)))
+                .with_player(p(player));
+            assert_eq!(triggering(kind, &ReferenceAST::SelfRef, &event), [object]);
+        }
+        let no_object = TriggerEvent::new(vec![kind]).with_player(p(1));
+        assert!(triggering(kind, &ReferenceAST::SelfRef, &no_object).is_empty());
+    }
+}

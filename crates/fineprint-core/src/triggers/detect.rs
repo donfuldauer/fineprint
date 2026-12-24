@@ -11,12 +11,12 @@ use std::collections::BTreeMap;
 
 use fineprint_base::ids::{ObjectId, PlayerId};
 use fineprint_dsl::ability::{
-    ActivationLimit, BatchBy, EventBatch as DslEventBatch, EventMatcher, EventSubject, FilterValue,
-    Trigger, TriggeredAbilityAST,
+    ActivationLimit, BatchBy, EventBatch as DslEventBatch, EventKind, EventMatcher, EventSubject,
+    FilterValue, Trigger, TriggeredAbilityAST,
 };
-use fineprint_dsl::expr::{ObjectSelectorAST, PlayerGroup, PredicateAST};
+use fineprint_dsl::expr::{ObjectSelectorAST, PlayerGroup, PredicateAST, ReferenceAST};
 
-use super::event::{EventField, TriggerEvent};
+use super::event::{EventField, PlayerSubject, TriggerEvent, subject_shape};
 use super::lookback::{LookBackKind, StateView, look_back_kind};
 use crate::memory::{ChoiceValue, Memory, MemoryTable};
 
@@ -72,6 +72,23 @@ pub trait TriggerEnv {
         player: PlayerId,
         group: &PlayerGroup,
     ) -> bool;
+
+    /// Does `reference`, read for the ability `reg` as seen in `view`, name `player`? Asked for
+    /// an event subject such as `{"ref":"CONTROLLER"}` (REQ-DSL-006), where `player` is the one
+    /// who acted in the event or was affected by it. A reference to an object, or one that names
+    /// nothing in `view`, is false. `EACH_OPPONENT` names each opponent (CR 102.2).
+    ///
+    /// Default: only `CONTROLLER`, the ability's controller (CR 109.5).
+    fn player_reference_matches(
+        &self,
+        view: StateView,
+        reg: &TriggerRegistration,
+        player: PlayerId,
+        reference: &ReferenceAST,
+    ) -> bool {
+        let _ = view;
+        *reference == ReferenceAST::Controller && player == reg.controller
+    }
 
     /// Does a [`FilterValue::Predicate`] filter hold? `field` is the event field under test
     /// (`None` if the event lacks it).
@@ -192,6 +209,39 @@ fn subject_object(event: &TriggerEvent, view: StateView) -> Option<ObjectId> {
     }
 }
 
+/// Whether `sel` is a reference that can only name players (REQ-DSL-003).
+fn is_player_reference(sel: &ObjectSelectorAST) -> bool {
+    use ReferenceAST as R;
+    matches!(
+        sel,
+        ObjectSelectorAST::Ref(
+            R::Controller
+                | R::Owner
+                | R::ActivePlayer
+                | R::DefendingPlayer
+                | R::ThatPlayer
+                | R::EachOpponent
+        )
+    )
+}
+
+/// Whether `sel` is a reference to the player who acted in `event` or was affected by it, as an
+/// occurrence of `kind` (REQ-DSL-006, CR 603.2).
+fn names_player(
+    env: &dyn TriggerEnv,
+    view: StateView,
+    reg: &TriggerRegistration,
+    kind: EventKind,
+    event: &TriggerEvent,
+    sel: &ObjectSelectorAST,
+) -> bool {
+    let (ObjectSelectorAST::Ref(reference), Some(player)) = (sel, event.subject_player) else {
+        return false;
+    };
+    subject_shape(kind).player == PlayerSubject::Named
+        && env.player_reference_matches(view, reg, player, reference)
+}
+
 /// Whether `event` matches `matcher`'s subject and filters in `view` (CR 603.2).
 fn matches(
     env: &dyn TriggerEnv,
@@ -202,15 +252,12 @@ fn matches(
 ) -> bool {
     let subject_ok = match &matcher.subject {
         None => true,
-        // CR 603.2, CR 121.1. CONTROLLER references the player who drew,
-        // even though this event also carries the drawn object's new ID.
-        Some(EventSubject::Object(ObjectSelectorAST::Ref(
-            fineprint_dsl::expr::ReferenceAST::Controller,
-        ))) if matcher.kind == fineprint_dsl::ability::EventKind::Drawn => {
-            event.subject_player == Some(reg.controller)
-        }
+        // CR 603.2: a reference names the subject object, or the player who acted or was affected
+        // if the matcher's own kind has one. The creator of a token is no subject of ENTERS.
         Some(EventSubject::Object(sel)) => {
-            subject_object(event, view).is_some_and(|o| env.object_matches(view, reg, o, sel))
+            let object = subject_object(event, view).filter(|_| !is_player_reference(sel));
+            object.is_some_and(|o| env.object_matches(view, reg, o, sel))
+                || names_player(env, view, reg, matcher.kind, event, sel)
         }
         Some(EventSubject::Players(group)) => event
             .subject_player
@@ -491,7 +538,7 @@ pub(crate) fn detect_in_scope(
                 if er.matcher.batch == Some(DslEventBatch::OneOrMore) {
                     // CR 509.3c: a new blocker on an already blocked attacker
                     // is still a pair occurrence, but no new transition.
-                    if er.matcher.kind == fineprint_dsl::ability::EventKind::BecomesBlocked
+                    if er.matcher.kind == EventKind::BecomesBlocked
                         && matches!(
                             event.fields.get("alreadyBlocked"),
                             Some(EventField::Value(FilterValue::Bool(true)))
