@@ -18373,6 +18373,8 @@ Two other things were accepted and could not be saved, and are refused now:
 
 A well-formed name that no keyword has is accepted as before.
 
+The unit test `req_api_002_malformed_granted_keyword_does_not_panic` of #426 asserted that a match with a malformed grant plays on without an error, which is no longer allowed. `req_ing_008_match_with_a_refused_grant_can_be_saved` replaces it: for the same names, views, saving and restoring must succeed at every decision, without a panic. The old test also copied the permanent; a permanent with a malformed static grant can't enter the battlefield any more.
+
 **Rationale:** REQ-ING-007, REQ-ING-008, REQ-ING-010a. With one function, registration, play and saving can't disagree. Ignoring the modification would silently run an incomplete card, which REQ-ING-008 forbids.
 
-**Alternatives:** a second validator of names, or making the one of the DSL public (not needed, as serializing runs it); typing `ADD_KEYWORD` in the DSL schema (a contract change); saving malformed names (the DSL refuses to read them back); compiling every modification at registration (this would also find the errors that stop a match but don't affect saving, such as an unknown operation in a resolved effect, and is a separate item).
+**Alternatives:** a second validator of names, or making the one of the DSL public (not needed, as serializing runs it); typing `ADD_KEYWORD` in the DSL schema (a contract change); saving malformed names (the DSL refuses to read them back); compiling every modification at registration (this would also find the errors that stop a match but don't affect saving, such as an unknown operation in a resolved effect, and is #442).

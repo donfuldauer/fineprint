@@ -629,7 +629,8 @@ fn req_ing_008_match_with_a_refused_grant_can_be_saved() {
             let d = card("test.maker", kind, json!([ability]));
             let (mut e, id, why) = play(&[d], 40, |e, id| {
                 e.get_player_view(id, Viewer::Player(P1)).expect("view");
-                e.serialize_state(id).expect("saved");
+                let saved = e.serialize_state(id).expect("saved");
+                e.deserialize_state(&saved).expect("restored");
             });
             assert_eq!(save(&mut e, id), Ok(()), "{ability}");
             let why = why.unwrap_or_else(|| panic!("{ability}"));
