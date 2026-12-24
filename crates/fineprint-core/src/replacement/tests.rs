@@ -5464,6 +5464,73 @@ fn req_event_001_live_match_leaves_out_a_runaway_effect() {
     }
 }
 
+/// Effect `id` prevents all damage to player `n`; each time `hits` new damage events to the same
+/// player follow (CR 615.5), which it prevents again.
+fn endless_prevention(id: u64, n: u64, hits: usize) -> ReplacementEffect {
+    ReplacementEffect::new(
+        e(id),
+        EventMatcher {
+            affected_player: Some(p(n)),
+            ..EventMatcher::new(BusEventKind::Damage)
+        },
+        Action::Prevent {
+            then: vec![damage_player(n, 1); hits],
+        },
+    )
+}
+
+/// REQ-EVENT-001; CR 615.5, 616.1: a follow-up batch that is nested too deep leaves out the effect
+/// that queued it. If several did, it is the one applied most often in that attempt and, among
+/// equals, the one with the lowest id. A harmless effect still applies, with its shield used once,
+/// and the left-out effects stay registered.
+#[test]
+fn req_event_001_live_match_leaves_out_an_endless_follow_up() {
+    // The number of follow-ups of effect 3 (damage to player 2) and of effect 5 (damage to player
+    // 1), if there is one, and the effects left out in order.
+    for (of_3, of_5, expected) in [
+        (Some(1), None, vec![3]),
+        // Both are applied once in each batch.
+        (Some(1), Some(1), vec![3, 5]),
+        // One of them is applied to two events in each follow-up batch.
+        (Some(1), Some(2), vec![5, 3]),
+        (Some(2), Some(1), vec![3, 5]),
+    ] {
+        let mut w = World::new();
+        w.live = true;
+        if let Some(hits) = of_5 {
+            w.add(endless_prevention(5, 1, hits));
+        }
+        if let Some(hits) = of_3 {
+            w.add(endless_prevention(3, 2, hits));
+        }
+        // Not a cause, although its id is the lowest.
+        let harmless = ReplacementEffect::new(
+            e(1),
+            EventMatcher::new(BusEventKind::Tap),
+            Action::Instead(vec![life(1, 10)]),
+        );
+        w.add(harmless.with_shield(Shield::Uses(2)));
+        let object = w.create(1, ZoneKind::Battlefield);
+        let submitted = vec![
+            damage_player(1, 3),
+            damage_player(2, 4),
+            GameEvent::Tap { object },
+        ];
+        let run = drive_twice(&w, submitted, false, &[]);
+        let case = format!("{of_3:?} {of_5:?}");
+        let limits: Vec<_> = expected.iter().map(|&id| (id, 65, 64)).collect();
+        assert_eq!(left_out(&run), limits, "{case}");
+        assert_eq!(ok(&run).applications, [e(1)], "{case}");
+        assert_eq!(ok(&run).prevented, 0, "{case}");
+        assert_eq!((run.state.life(1), run.state.life(2)), (27, 16), "{case}");
+        for id in [3, 5] {
+            assert_eq!(run.state.registry.get(e(id)), w.registry.get(e(id)));
+        }
+        let used = run.state.registry.get(e(1)).and_then(|x| x.shield);
+        assert_eq!(used, Some(Shield::Uses(1)), "{case}");
+    }
+}
+
 /// REQ-EVENT-001: two runaway effects are left out one after the other, each at most once.
 #[test]
 fn req_event_001_live_match_leaves_out_two_runaway_effects() {
