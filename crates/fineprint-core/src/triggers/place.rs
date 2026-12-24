@@ -774,7 +774,8 @@ fn put_one<E: PlacementEnv + ?Sized>(
 /// two or more triggers in a part orders them with one `ORDER_SIMULTANEOUS_TRIGGERS` request
 /// (the first answer index goes on the stack first); with fewer, nothing is asked (a recorded
 /// inference). Then each trigger in that order, as it goes on the stack: an unfillable required
-/// ability-level target slot removes it (CR 603.3d, after [`PlacementEnv::announce_x`]); if modal, only modes whose own required
+/// ability-level target slot removes it (CR 603.3d, after
+/// [`PlacementEnv::announce_x`]); if modal, only modes whose own required
 /// slots can be filled are offered (CR 603.3c, CR 700.2b), too few removes it, otherwise one
 /// `CHOOSE_MODES` request; then one `CHOOSE_TARGETS` request for the ability-level slots and the
 /// chosen modes' slots (CR 700.2c), if there are any. The optional "may" is not asked here
