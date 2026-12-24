@@ -17699,8 +17699,9 @@ instead.
    holder and nobody else sees the top card. That is recorded as knowledge just before priority and
    between the instructions of a resolution, so a new top card is neither seen nor offered until
    the cast, activation or land play is finished. A card seen this way stays known while it stays
-   in place. A reversed cast puts the card back on top; a mana ability that is not reversed runs
-   again without that card, because it was on the stack at that time.
+   in place. For a reversed cast the card is set aside, outside every zone, while the mana
+   abilities that are not reversed run again (it was on the stack at that time), and then returns
+   on top as the same object.
 3. **Warped card in exile.** Its normal mana cost and every alternative cost not bound to a zone
    are offered; warp is not. Plotted, foretold and similar cards are unchanged.
 4. **Smoke-test targets.** `HAS_CARD_TYPE` Creature means the same as `IS_CREATURE`, also inside

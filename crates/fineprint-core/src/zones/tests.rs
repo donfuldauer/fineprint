@@ -755,6 +755,58 @@ fn reposition_leaves_mark_and_generator_unchanged() {
     assert_eq!(ids.last_issued(), 2);
 }
 
+// REQ-CORE-002, REQ-CORE-005; CR 734.1, CR 400.7: a library card taken out is in no zone; put back
+// on top it is the same object, the container and its encoding are the original ones, and no id
+// was issued. The rest of the library may have changed meanwhile.
+#[test]
+fn set_aside_and_put_back_restore_the_same_object() {
+    for face_down in [false, true] {
+        let mut z = two_players();
+        let mut ids = IdGenerator::new();
+        let rest = fill_library(&mut z, &mut ids, p(1), 1, 3);
+        let top = z
+            .create_object(
+                &mut ids,
+                c(4),
+                p(1),
+                MoveRequest {
+                    face_down,
+                    ..at(ZoneKind::Library, Position::Top)
+                },
+            )
+            .unwrap();
+        let hand = z
+            .create_object(&mut ids, c(5), p(1), req(ZoneKind::Hand))
+            .unwrap();
+        let (original, bytes) = (z.clone(), encode_to_vec(&z));
+
+        let record = z.set_aside(top).unwrap();
+        assert_eq!(Some(&record), original.object(top));
+        assert_eq!(z.contents(ZoneId::Library(p(1))), rest);
+        assert_eq!((z.object(top), z.object_of_card(c(4))), (None, None));
+        assert!(!z.all_object_ids().contains(&top));
+        // Only a library card that is there can be set aside.
+        let without = z.clone();
+        assert_eq!(z.set_aside(top), None);
+        assert_eq!(z.set_aside(hand), None);
+        assert_eq!(z, without);
+
+        let mut changed = z.clone();
+        z.put_back(record);
+        assert_eq!(z, original);
+        assert_eq!(encode_to_vec(&z), bytes);
+        assert_eq!(ids.last_issued(), 5);
+
+        changed
+            .move_object(&mut ids, rest[0], req(ZoneKind::Graveyard))
+            .unwrap();
+        changed.put_back(record);
+        let library = changed.contents(ZoneId::Library(p(1)));
+        assert_eq!(library, [top, rest[1], rest[2]]);
+        assert_eq!(changed.object(top), original.object(top));
+    }
+}
+
 /// The trailing eight bytes of the canonical encoding: the high-water mark, little-endian.
 fn tail8(z: &Zones) -> [u8; 8] {
     let b = encode_to_vec(z);
