@@ -133,13 +133,28 @@ fn req_nfr_011_ci_and_review_gates() {
     require(events, &["pull_request:"]);
     require(block(events, "  push:"), &["branches: [main]"]);
     let jobs = block(&workflow, "jobs:");
+    let test = block(jobs, "  test:");
     require(
-        block(jobs, "  test:"),
+        test,
         &[
             "os: [ubuntu-latest, windows-latest, macos-latest]",
             "run: cargo test --workspace --locked",
             "run: cargo xtask coverage --input target/llvm-cov-summary.json",
         ],
+    );
+    require(
+        block(
+            test,
+            "      - name: cargo test under coverage (measure line coverage)",
+        ),
+        &[
+            "CARGO_PROFILE_DEV_OPT_LEVEL: \"1\"",
+            "cargo llvm-cov --workspace --locked --all-targets",
+        ],
+    );
+    require(
+        block(test, "      - name: cargo test"),
+        &["CARGO_PROFILE_DEV_OPT_LEVEL: \"1\""],
     );
     require(block(jobs, "  guards:"), &["run: cargo xtask guard all"]);
     require(
