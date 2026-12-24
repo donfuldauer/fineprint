@@ -208,12 +208,23 @@ it did not see created, `MissingDefinition(id)` for a deck card it never saw reg
 the created match; `n > actions` is `IndexOutOfRange`, checked before drift), then drift: entries
 `EngineVersion`, `RulesBaseline`, `DslSchemaVersion`, `PrngAlgorithm`, `FormatHash`, then
 `DefinitionChanged` / `DefinitionMissing` ascending by `cardDefId` (database definitions the log
-does not name are not drift). Any drift returns the report with `session: None` and leaves the
+does not name are not drift; derived definitions are checked later, see below). Any drift returns the report with `session: None` and leaves the
 engine untouched. There is no non-strict mode: strict replay runs only on the exact pinned
 database. Otherwise it registers the database (`DatabaseRejected`), creates the match (`Api`),
 applies the actions (`ActionRejected { index }`) and compares every checkpoint
-(`Diverged { applied }`). A failed replay leaves its half-replayed session in the engine (the
-trait has no delete).
+(`Diverged { applied }`). Registration and playback are staged: a failed replay leaves the engine
+as it was.
+
+**Derived definitions (#424).** The engine derives the definitions of inline tokens, predefined
+tokens and copies during the match. The header pins them, but no host can supply them. An id is
+derived if it is `inline.` and 64 lowercase hex digits (`replay/derived.rs` owns the format), the
+supplied database does not have it, and no deck of the log names it. Such ids are left out of the
+drift check above and compared with the pins of the replayed match after playback: another hash is
+`DefinitionChanged`, and one the match never made is `DefinitionMissing`, with the ordinary drift
+result. After a prefix (`up_to` below the number of actions) an id not made yet can't be judged and
+is listed in `ReplayLoadResult::unconfirmed_definitions` (`unconfirmedDefinitions` in the
+bindings), which is empty otherwise. A changed token template is drift of the card that holds it.
+A perpetual edit keeps the id of its card, so the header pins the definition without the edit.
 
 Replay headers include the sandbox flag and the hashes of instantiated definitions.
 Sessions restored by `deserialize_state` do not retain an export journal.

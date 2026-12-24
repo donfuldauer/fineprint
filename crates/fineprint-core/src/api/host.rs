@@ -66,7 +66,9 @@ mod keyword_links;
 mod keywords_payments;
 mod payments;
 mod play;
+mod player_subjects;
 pub(super) use play::Intervention;
+pub(crate) use player_subjects::check_event_subjects;
 mod puzzle;
 mod replacement;
 mod resolve;
@@ -422,7 +424,10 @@ impl World {
         &mut self,
         choices: &mut ChoiceContext<'_>,
     ) -> Result<crate::resolve::ResolveOutcome, Interrupt> {
-        self.work_scope(|w| {
+        // A pass that a shortcut supplied leaves its id to the first question of the resolution.
+        self.play.decision = None;
+        let plan = choices.plan.clone();
+        let result = self.work_scope(|w| {
             let log = w.events.log().len();
             w.play.hooks.flow.begin_resolution(log);
             w.play.hooks.resolving_x = None;
@@ -430,7 +435,13 @@ impl World {
             w.play.hooks.flow.end_resolution();
             w.play.hooks.resolving_x = None;
             result
-        })
+        });
+        if result.is_err() {
+            // CR 500.7, 500.8, 500.9. The next run resolves the object again from its start, so
+            // the turns, phases and steps it added so far go with the rest of its effects.
+            choices.plan = plan;
+        }
+        result
     }
 
     fn resolve_entry(
@@ -1767,6 +1778,7 @@ pub(super) fn procedure(tap: Tap) -> Procedure {
         w.play.child_checkpoint =
             crate::format::subgames::enabled(&w.format).then(|| Arc::new(Mutex::new(None)));
         w.play.unfinished = Some(Default::default());
+        w.play.decision = None;
         let result = advance(w, choices);
         let checkpoint = w.play.child_checkpoint.take();
         w.apply_nested_losses(choices.next_request_id().get())?;

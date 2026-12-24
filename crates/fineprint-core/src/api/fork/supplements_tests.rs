@@ -38,11 +38,11 @@ fn tour(open: bool) -> (RulesEngine, MatchSessionId) {
     }
     cfg.starting_player = Some(P1);
     let id = e.create_match(cfg, SEED).unwrap();
-    while !e
-        .get_pending_choice(id)
-        .unwrap()
-        .is_some_and(|q| boundary(&q))
-    {
+    let at_boundary = |s: &Session| {
+        let q = s.chunk.as_ref().and_then(Chunk::pending);
+        q.is_some_and(|q| boundary(&s.live, q))
+    };
+    while !at_boundary(e.session(id).unwrap()) {
         play(&mut e, id, 1);
     }
     (e, id)
@@ -176,7 +176,14 @@ fn req_api_004_unfinished_action_replays_the_same_card() {
         ..ForkContext::default()
     };
     let mut world = live.clone();
-    let decks = sample(&mut world, &live, P1, &Lists::new(), &context);
+    let decks = sample(
+        &mut world,
+        &live,
+        P1,
+        &Lists::new(),
+        &context,
+        &BTreeSet::new(),
+    );
     decks.apply(&mut anchor);
     let sampled = &world.play.variants.decks[&P2];
     let replayed = &anchor.play.variants.decks[&P2];

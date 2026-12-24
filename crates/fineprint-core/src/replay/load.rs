@@ -4,11 +4,12 @@
 
 //! Drift detection and strict replay (REQ-API-005, SRS 13.2 `loadReplayLog`, SRS 13.5).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use fineprint_dsl::card::CardDefinitionDSL;
 
 use super::codec::validate;
+use super::derived::is_derived_id;
 use super::types::{
     DriftEntry, DriftReport, ReplayAction, ReplayError, ReplayLoadResult, ReplayLog, format_hash,
 };
@@ -24,12 +25,22 @@ use crate::api::{IRulesEngine, MatchConfig, MatchSessionId, PlayerAction};
 ///    drift the result carries the [`DriftReport`], `session: None` and `applied_actions: 0`,
 ///    and the engine is left untouched (no definition registered, no match created). There is
 ///    no non-strict mode: strict replay runs only on the exact pinned database. Definitions the
-///    database has but the log does not name are not drift.
+///    database has but the log does not name are not drift. Definitions that the engine derived
+///    during the match (inline tokens, copies) are left out here, because no host can supply
+///    them: their id is `inline.` and 64 lowercase hex digits, `database` does not have it and no
+///    deck of the log names it.
 /// 4. Otherwise `database` is registered (any refused definition is
 ///    [`ReplayError::DatabaseRejected`]), the match is created ([`ReplayError::Api`] on error)
 ///    and the actions are applied; the omniscient state hash is compared with the recorded
 ///    checkpoint after creation and after every action ([`ReplayError::Diverged`]); an action
 ///    the engine refuses is [`ReplayError::ActionRejected`].
+/// 5. The derived definitions of the header are compared with the ones the replayed match made.
+///    Another hash is [`DriftEntry::DefinitionChanged`]. One that was never made is
+///    [`DriftEntry::DefinitionMissing`] if every action was replayed; after a prefix it is listed
+///    in [`ReplayLoadResult::unconfirmed_definitions`] instead. Drift found here gives the same
+///    result as in step 3.
+///
+/// A changed token template is drift of the card that holds the template.
 ///
 /// The same log replays to the same result on engines with the same trusted
 /// definitions (R3). For VERIFIED cards and client overrides, preload the matching
@@ -67,14 +78,10 @@ pub(crate) fn stage_replay(
         Some(n) if n <= len => n,
         Some(n) => return Err(ReplayError::IndexOutOfRange { index: n, len }),
     };
-    let drift = drift(engine, log, database)?;
+    let derived = derived_pins(log, database);
+    let drift = drift(engine, log, database, &derived)?;
     if !drift.is_empty() {
-        return Ok(ReplayLoadResult {
-            drift,
-            session: None,
-            applied_actions: 0,
-            state_hash: None,
-        });
+        return Ok(refused(drift));
     }
     let report = engine.register_card_definitions(database.to_vec());
     if !report.rejected.is_empty() {
@@ -122,8 +129,17 @@ pub(crate) fn stage_replay(
         hash = checkpoint(engine, session, log, index + 1)?;
     }
     let actual = engine.export_replay_log(session)?;
-    for (id, hash) in &actual.header.definition_hashes {
-        if log.header.definition_hashes.get(id) != Some(hash) {
+    let made = &actual.header.definition_hashes;
+    // An older exporter pinned an edited definition with the hash it had after the edit.
+    let held = engine.replay_held(session)?;
+    let confirmed = |id: &str, hash: &str| held.contains(&(id.to_owned(), hash.to_owned()));
+    let (derived_drift, unmade) = confirm(&derived, made, confirmed, n == len);
+    if !derived_drift.is_empty() {
+        return Ok(refused(derived_drift));
+    }
+    for (id, hash) in made {
+        let pin = log.header.definition_hashes.get(id);
+        if pin != Some(hash) && !pin.is_some_and(|pin| confirmed(id, pin)) {
             return Err(ReplayError::Malformed(format!(
                 "missing or incorrect replay pin for {id}"
             )));
@@ -142,7 +158,76 @@ pub(crate) fn stage_replay(
         session: Some(session),
         applied_actions: n,
         state_hash: Some(hash),
+        unconfirmed_definitions: unmade,
     })
+}
+
+/// The result of a load that `drift` refused.
+fn refused(drift: DriftReport) -> ReplayLoadResult {
+    ReplayLoadResult {
+        drift,
+        session: None,
+        applied_actions: 0,
+        state_hash: None,
+        unconfirmed_definitions: Vec::new(),
+    }
+}
+
+/// The pins of `log` that only playback can confirm: the id has the derived form, `database` does
+/// not have it and no deck names it.
+fn derived_pins<'a>(
+    log: &'a ReplayLog,
+    database: &[CardDefinitionDSL],
+) -> BTreeMap<&'a str, &'a str> {
+    let supplied: BTreeSet<&str> = database
+        .iter()
+        .map(|def| def.card_def_id.as_str())
+        .chain(log.decks.iter().flat_map(|deck| {
+            deck.main
+                .iter()
+                .chain(&deck.sideboard)
+                .map(|entry| &entry.card_def_id)
+                .chain(&deck.command_zone)
+                .map(String::as_str)
+        }))
+        .collect();
+    log.header
+        .definition_hashes
+        .iter()
+        .map(|(id, hash)| (id.as_str(), hash.as_str()))
+        .filter(|(id, _)| is_derived_id(id) && !supplied.contains(id))
+        .collect()
+}
+
+/// Compares the `derived` pins with the definitions the replayed match `made`: the drift, and the
+/// ids a prefix has not made yet. Both ascending by id. `held` tells whether a definition of the
+/// match has had this id and hash.
+fn confirm(
+    derived: &BTreeMap<&str, &str>,
+    made: &BTreeMap<String, String>,
+    held: impl Fn(&str, &str) -> bool,
+    complete: bool,
+) -> (DriftReport, Vec<String>) {
+    let mut entries = Vec::new();
+    let mut unmade = Vec::new();
+    for (&id, &recorded) in derived {
+        match made.get(id) {
+            Some(hash) if hash != recorded && !held(id, recorded) => {
+                entries.push(DriftEntry::DefinitionChanged {
+                    card_def_id: id.to_owned(),
+                    recorded: recorded.to_owned(),
+                    loaded: hash.clone(),
+                })
+            }
+            Some(_) => {}
+            None if complete => entries.push(DriftEntry::DefinitionMissing {
+                card_def_id: id.to_owned(),
+                recorded: recorded.to_owned(),
+            }),
+            None => unmade.push(id.to_owned()),
+        }
+    }
+    (DriftReport { entries }, unmade)
 }
 
 /// The omniscient state hash after `applied` actions, checked against the recorded one.
@@ -180,11 +265,13 @@ fn checkpoint<E: IRulesEngine + ?Sized>(
     Ok(actual)
 }
 
-/// The drift of `log` against `engine` and `database` (SRS 13.5), in the documented order.
+/// The drift of `log` against `engine` and `database` (SRS 13.5), in the documented order. The
+/// `derived` pins are left out: [`confirm`] compares them after playback.
 fn drift<E: IRulesEngine + ?Sized>(
     engine: &E,
     log: &ReplayLog,
     database: &[CardDefinitionDSL],
+    derived: &BTreeMap<&str, &str>,
 ) -> Result<DriftReport, ReplayError> {
     let h = &log.header;
     let info = engine.engine_info();
@@ -228,6 +315,9 @@ fn drift<E: IRulesEngine + ?Sized>(
             .or_insert(def.definition_hash.as_str());
     }
     for (id, recorded) in &h.definition_hashes {
+        if derived.contains_key(id.as_str()) {
+            continue;
+        }
         match loaded.get(id.as_str()) {
             None => entries.push(DriftEntry::DefinitionMissing {
                 card_def_id: id.clone(),

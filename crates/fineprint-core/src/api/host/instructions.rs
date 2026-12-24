@@ -201,7 +201,24 @@ impl World {
         ctx: &EvalContext,
         i: &Instruction,
     ) -> Result<(), Interrupt> {
+        // What an instruction asks is part of it, also when no resolution surrounds it.
+        self.play.decision = None;
         self.work_scope(|w| w.carry_out(choices, ctx, i))
+    }
+
+    /// Records the world for the question that suspends `result`. The outermost caller writes
+    /// last, with the whole unfinished state.
+    pub(super) fn record_unfinished<T>(&self, result: &Result<T, Interrupt>) {
+        if let (Err(Interrupt::Pending(request)), Some(cell)) = (result, &self.play.unfinished) {
+            *cell.lock().unwrap_or_else(PoisonError::into_inner) = Some(super::play::Unfinished {
+                request: (**request).clone(),
+                memories: self.memories.clone(),
+                lki: self.lki.clone(),
+                zones: self.zones.clone(),
+                permanents: self.permanents.clone(),
+                knowledge: self.play.knowledge.clone(),
+            });
+        }
     }
 
     /// [`World::instruction`] inside its scope. An instruction that exceeds a work limit is left
@@ -232,13 +249,7 @@ impl World {
             self.leave_out(guard, limit, i.name(), local.source);
         }
         self.play.hooks.current = old;
-        // The outermost instruction writes last, with the whole unfinished state.
-        if matches!(result, Err(Interrupt::Pending(_)))
-            && let Some(cell) = &self.play.unfinished
-        {
-            *cell.lock().unwrap_or_else(PoisonError::into_inner) =
-                Some((self.memories.clone(), self.lki.clone()));
-        }
+        self.record_unfinished(&result);
         // CR 611.3a, 613.5. A later instruction of the same resolution reads static counts
         // that include the effects this one started or ended.
         if result.is_ok() && installed(self) != before {

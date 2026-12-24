@@ -286,6 +286,11 @@ export interface ReplayResult {
   stateHash: string | null;
   appliedActions: number;
   drift: string[];
+  /**
+   * Ids, ascending, of tokens and copies that the log pins but the replayed prefix has not
+   * created yet, so nothing confirms their hashes. Empty after a full replay and on drift.
+   */
+  unconfirmedDefinitions?: string[];
 }
 export interface ObjectBreakdown extends Data {
   object: CardView;

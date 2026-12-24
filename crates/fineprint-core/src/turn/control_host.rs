@@ -131,7 +131,12 @@ impl RestartHost for World {
         self.replacements = ReplacementRegistry::new();
         self.sba_env = StoredSbaEnvironment::default();
         self.starting_player = None;
-        self.play = Play::default();
+        // CR 800.4a. A departure during this resolution is still to be applied in the new game.
+        let departures = std::mem::take(&mut self.play.nested_departures);
+        self.play = Play {
+            nested_departures: departures,
+            ..Play::default()
+        };
         Ok(())
     }
     // CR 728.4. Further instructions continue on this world before untap.
