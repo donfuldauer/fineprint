@@ -263,7 +263,7 @@ jobs:
     name: test (${{ matrix.os }})
     needs: changes
     runs-on: ${{ matrix.os }}
-    # Unoptimised suite runs took up to 55 minutes under coverage and on Windows
+    # Unoptimised suite runs took up to 56 minutes under coverage and 61 on Windows
     # (docs/DECISIONS.md "#414 — CI job limits"). target/ is not cached, so every run compiles
     # the dependencies and the workspace.
     timeout-minutes: 90

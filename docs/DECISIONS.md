@@ -17919,7 +17919,7 @@ A waiting trigger already kept the body with which it triggered. That lead did n
 - Job `test` no longer caches `target/`, only the cargo registry and git db. Other jobs are unchanged.
 - What runs, the job names, the coverage floors and the 90-minute limit stay.
 
-**Goal:** `test (ubuntu-latest)` takes at least 40% less time than before on a comparable runner: at most about 35 minutes on a slow runner (before: up to 56, once over 60) and about 20 on a fast one (before: about 32 to 37). It was set from the local full runs below.
+**Goal:** `test (ubuntu-latest)` takes at least 40% less time than before on a comparable runner: at most about 35 minutes on a slow runner (before: up to 56, once over 60) and about 20 on a fast one (before: about 32 to 37). It was set from the local full runs below. The hosted times after the change are in a comment on #414, so that recording them does not start another full CI run.
 
 **Rationale:** test time is engine CPU time in an unoptimised build. Measured before the change, from hosted logs of 45 CI runs up to 2026-12-24 05:00 UTC and local runs on 4 cores:
 
@@ -17932,6 +17932,7 @@ A waiting trigger already kept the body with which it triggered. That lead did n
 | cargo-llvm-cov binary cache | also missed in 5 of 9 `target/` hits and 2 of 7 misses, costing 43 to 59 s (likely evicted by the large caches; the repository cache size cannot be read) |
 | Windows | hit: restore 106 to 152 s, saves about 1.5 min of build (6m48s to 10m07s, against 9m56s to 10m29s); saving 189 to 369 s |
 | macOS | restore about 40 s, no clear build gain |
+| PR #415, the last run before the change | Ubuntu 41.6 min, Windows 61.5 min |
 
 Local, instrumented, opt-level 0 against 1:
 
