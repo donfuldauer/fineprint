@@ -160,6 +160,8 @@ pub(crate) struct Play {
     /// Like `state_triggers`, it is not encoded.
     pub(super) state_keys: BTreeMap<ObjectId, String>,
     pub(super) error: Option<Interrupt>,
+    /// CR 702.55b, 702.167c. What CRAFT and HAUNT linked to cards and permanents.
+    pub(super) links: super::keyword_links::KeywordLinks,
 }
 impl Play {
     #[cfg(test)]
@@ -311,6 +313,7 @@ impl Play {
         }
         self.hooks.encode_pending(out);
         self.hooks.flow.encode_pending(out);
+        self.links.encode(out);
     }
 }
 
@@ -560,22 +563,19 @@ impl World {
     /// Whether the activated ability offered as `name`, printed or granted, is an "equip
     /// luminary" ability (CR 702.6d, 702.6e).
     pub(super) fn equips_luminary(&self, id: ObjectId, name: &str) -> bool {
-        self.has_marked(id, name, activated_keywords::Mark::Luminary)
-    }
-
-    /// Whether `id` has an activated ability, printed or granted, offered as `name` with `mark`.
-    pub(super) fn has_marked(
-        &self,
-        id: ObjectId,
-        name: &str,
-        mark: activated_keywords::Mark,
-    ) -> bool {
         self.marked_abilities(id, None)
             .iter()
-            .any(|(a, m)| *m == mark && a.base.ability_id == name)
+            .any(|(a, mark)| mark.luminary && a.base.ability_id == name)
     }
 
-    /// [`World::activated_abilities`], each with its mark.
+    /// Whether the activated ability offered as `name`, printed or granted, is that of `keyword`.
+    pub(super) fn is_keyword_activation(&self, id: ObjectId, name: &str, keyword: &str) -> bool {
+        self.marked_abilities(id, None)
+            .iter()
+            .any(|(a, mark)| mark.keyword == Some(keyword) && a.base.ability_id == name)
+    }
+
+    /// [`World::activated_abilities`], each with what its keyword says about it.
     fn marked_abilities(
         &self,
         id: ObjectId,

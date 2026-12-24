@@ -212,6 +212,8 @@ fn matcher_context(w: &World, r: &TriggerRegistration) -> EvalContext {
     if let Some(captured) = delayed.captured(r.source, &r.ability.base.ability_id) {
         bind_fields(&mut ctx, captured);
     }
+    // CR 702.55c. The event can be about what a link of the source names.
+    w.install_links(&mut ctx);
     ctx
 }
 struct Views<'a> {
@@ -445,6 +447,7 @@ impl TriggerEnv for Views<'_> {
             _ => w.trigger_x(r.source, &r.ability),
         };
         bind_fields(&mut ctx, fields);
+        w.install_links(&mut ctx);
         w.object(r.source)
             .or_else(|| w.lki(r.source))
             .is_some_and(|o| interp::eval_predicate_object(w, &ctx, pred, &o) == Ok(true))
@@ -474,6 +477,7 @@ impl PlacementEnv for World {
         let mut ctx = EvalContext::new(t.controller);
         ctx.source = t.source;
         bind_fields(&mut ctx, &t.bindings);
+        self.install_links(&mut ctx);
         s.filter(|s| s.min <= s.max)
             .map_or_else(Vec::new, |s| self.candidates(&ctx, s))
     }
@@ -1122,6 +1126,7 @@ impl World {
                     && self.play.hooks.revealed_on_draw.remove(&id)
                 {
                     self.show_action_object(id)?;
+                    self.begin_miracle_reveal(id)?;
                     e.fields
                         .insert("miracle".into(), EventField::Value(FilterValue::Bool(true)));
                 }
@@ -1498,6 +1503,7 @@ impl World {
         let mut ctx = EvalContext::new(trigger.controller);
         ctx.source = trigger.source;
         bind_fields(&mut ctx, &trigger.bindings);
+        self.install_links(&mut ctx);
         let cap = |slots: &mut [fineprint_dsl::ability::TargetSlotAST],
                    effect: &[fineprint_dsl::effect::Instruction]| {
             if slots.is_empty() {
@@ -1613,6 +1619,7 @@ impl World {
                 ctx.x = Some(*x);
             }
             bind_fields(&mut ctx, &t.bindings);
+            self.install_links(&mut ctx);
             let mut division = Vec::new();
             for (index, total) in script.divisions(self, &ctx) {
                 let Some(targets) = s.targets.get(index).filter(|ts| !ts.is_empty()) else {
@@ -1653,6 +1660,9 @@ impl World {
                 targets: vec![],
             });
             self.bind(id, script, &s.targets)?;
+            if let (Some(source), Some(ability)) = (t.source, a) {
+                self.begin_trigger_reveal(source, ability, id)?;
+            }
             if let Some(source) = t.source {
                 self.publish(Domain::TriggerPutOnStack {
                     controller: t.controller,

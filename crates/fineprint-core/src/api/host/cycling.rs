@@ -36,7 +36,7 @@ impl World {
     /// cycling ability, printed or granted; typecycling is one. Returns what was noted before.
     pub(super) fn begin_cycling(&mut self, id: ObjectId, name: &str) -> Cycling {
         let ability = self
-            .has_marked(id, name, super::activated_keywords::Mark::Cycling)
+            .is_keyword_activation(id, name, "CYCLING")
             .then(|| (id, name.to_owned()));
         std::mem::replace(
             &mut self.play.cycling,

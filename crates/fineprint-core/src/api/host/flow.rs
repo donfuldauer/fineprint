@@ -162,8 +162,10 @@ impl World {
             && old != source
         {
             self.install_links_of(ctx, old);
+            self.install_keyword_links(ctx, old);
         }
         self.install_links_of(ctx, source);
+        self.install_keyword_links(ctx, source);
     }
 
     fn install_links_of(&self, ctx: &mut EvalContext, source: ObjectId) {

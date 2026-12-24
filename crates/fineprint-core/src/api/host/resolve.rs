@@ -439,7 +439,7 @@ impl World {
         if matches!(&req.kind, CastKind::Spell { cast_mode, .. } if cast_mode == "OVERLOAD") {
             return Announce::Legal(self.all_modes(req));
         }
-        let mut ctx = context(req.caster, req.object);
+        let mut ctx = self.linked_context(req.caster, req.object);
         let spell = matches!(req.kind, CastKind::Spell { .. });
         let fill = |ctx: &EvalContext, slot: &TargetSlotAST, effect: &[Instruction]| {
             slot.min as usize <= self.script_candidates(ctx, slot, effect, spell).len()
@@ -1163,6 +1163,8 @@ impl World {
     pub(super) fn pop_entry(&mut self, id: ObjectId) {
         self.play.sneak.remove(&id);
         self.play.awaken.remove(&id);
+        self.play.links.entry_left(id);
+        self.end_stack_reveal(id);
         let mut storm_source = None;
         if let Some(e) = self.play.stack.iter().find(|e| e.id == id)
             && let EntryKind::Triggered(t) = &e.kind
@@ -1279,7 +1281,7 @@ impl CastState for World {
         if matches!(&req.kind,CastKind::Spell{cast_mode,..} if cast_mode=="OVERLOAD") {
             return vec![];
         }
-        let mut ctx = context(req.caster, req.object);
+        let mut ctx = self.linked_context(req.caster, req.object);
         ctx.x = costs.x.and_then(|n| i64::try_from(n).ok());
         let awaken = self.awaken_instance(req, costs.alternative);
         let script = self.script_with(req, awaken.as_deref()).select(modes);
@@ -1303,7 +1305,7 @@ impl CastState for World {
             .and_then(|(slot, _)| *slot)
     }
     fn division_groups(&self, req: &CastRequest, proposal: &Proposal) -> Vec<(Option<usize>, u64)> {
-        let mut ctx = context(req.caster, req.object);
+        let mut ctx = self.linked_context(req.caster, req.object);
         ctx.x = proposal.costs.x.and_then(|x| i64::try_from(x).ok());
         let awaken = self.awaken_instance(req, proposal.costs.alternative);
         self.script_with(req, awaken.as_deref())
@@ -1428,6 +1430,7 @@ impl ResolveState for World {
         if let EntryKind::Triggered(t) = &e.kind {
             super::triggers::bind_fields(&mut ctx, &t.bindings);
         }
+        self.install_links(&mut ctx);
         let spell = matches!(e.kind, EntryKind::Spell(_));
         self.play.slots.get(&e.id).is_some_and(|v| {
             v.iter().any(|s| {
@@ -1748,7 +1751,12 @@ impl ResolveState for World {
             )
             .map_err(Interrupt::Error);
         }
-        self.instruction(choices, &ctx, &e.instructions[index])
+        let haunts = self.about_to_haunt(e, index);
+        self.instruction(choices, &ctx, &e.instructions[index])?;
+        if let Some(card) = haunts {
+            self.note_haunting(e, &ctx, card);
+        }
+        Ok(())
     }
     fn remove_ability(&mut self, id: ObjectId) {
         self.play.equip_luminaries.remove(&id);

@@ -167,7 +167,7 @@ impl Rule {
             if let ObjectSelectorAST::Filter(filter) = &mut sel {
                 filter.zones.get_or_insert_with(|| vec![Zone::Battlefield]);
             }
-            let ctx = environment::context(self.controller, self.source);
+            let ctx = w.linked_context(self.controller, self.source);
             crate::interp::select_objects(w, &ctx, &sel)
                 .map(|set| set.items.into_iter().collect())
                 .unwrap_or_default()
