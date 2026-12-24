@@ -262,8 +262,10 @@ jobs:
     name: test (${{ matrix.os }})
     needs: changes
     runs-on: ${{ matrix.os }}
-    # A cold-cache Windows build exceeds 30 minutes, and a cancelled job never saves its cache.
-    timeout-minutes: 60
+    # Suite runs took up to 55 minutes under coverage and on Windows
+    # (docs/DECISIONS.md "#414 — CI job limits").
+    # A cold cache takes longer still, and a cancelled job never saves its cache.
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -685,7 +687,7 @@ jobs:
     name: golden-native (${{ matrix.os }})
     needs: golden-corpus
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 35
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
