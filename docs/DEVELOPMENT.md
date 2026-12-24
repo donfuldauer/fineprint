@@ -344,6 +344,24 @@ A ballot records one choice per voter. Multiple votes per player still need
 the additional DSL form described in CR-045. Instruction-level mode choices
 are separate from modes chosen during casting.
 
+A live match never refuses an answer because of a work limit
+(`docs/DECISIONS.md`, "#409 — What a match does when a work limit is exceeded").
+Each case except the last two rows reports one `EngineFaultEvent` of kind
+`WORK_LIMIT_EXCEEDED`. The smoke test of a registration still refuses a
+definition that hits a limit.
+
+| Limit | Value | Beyond it |
+| --- | --- | --- |
+| Count of one token, `DRAW` or `REPEAT` instruction | 4096 | The instruction does nothing. A `DRAW` that nothing could replace draws the library and once more, without a fault |
+| `REPEAT_WHILE` | its `maxIter` | The loop ends; completed iterations stay |
+| Instructions in one resolution | 1,000,000 | The rest is not carried out; the object finishes resolving |
+| New objects in one resolution, and in one event batch | 4096 | The instruction does nothing, or the replacement effect that adds too many is left out |
+| Events of one batch, nesting, replacements of one event | max(4096, 4 × submitted), 64, 256 | The batch runs again without the effect that crossed the limit |
+| Waiting triggers after a batch | 4096 | The triggers of that batch are removed |
+| Any of these while a cost is paid, if it reaches the action | | The action is reversed; the player keeps priority |
+| Heartbeat without a repeated position | 1,000,000 steps | `STEP_BUDGET_EXCEEDED`; the match pauses |
+| Cleanup steps in one turn; checks of state-based actions while ending the turn or the combat phase | 10,000 | `STEP_BUDGET_EXCEEDED`; the match pauses |
+
 The host tests in `api/host/interaction_tests.rs` cover independent damage
 divisions with overlapping targets, Role attachment and layer changes, and
 predefined token activation restrictions. Complex token text outside the

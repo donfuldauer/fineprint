@@ -214,13 +214,16 @@ fn req_sub_001_cr_701_7a_predefined_count() {
     }
 }
 
-/// REQ-SUB-001, REQ-DSL-010 (R12): a count above 4096 is refused with a Procedure error and
-/// nothing is created (never truncated).
+/// REQ-SUB-001, REQ-DSL-010 (R12): a count above 4096 is a typed work limit and nothing
+/// is created (never truncated).
 #[test]
 fn req_sub_001_cr_701_7a_huge_count_refused() {
     for n in [4097, 1_000_000, i64::MAX] {
         let r = run(Host::new(), TOKEN, &ctx(P1), &predefined("a", Some(n)));
-        let _ = r.procedure_error();
+        assert_eq!(
+            r.work_limit_error(),
+            format!("token count {n} is above the limit of 4096")
+        );
         assert!(r.new_tokens().is_empty(), "count {n}");
         r.assert_nothing_changed();
     }

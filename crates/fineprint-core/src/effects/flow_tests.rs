@@ -9,6 +9,7 @@
 // and its bindings and routes it to the real entry functions; `remember` records. Synthetic
 // cards only (`test.*` names).
 
+use std::cell::Cell;
 use std::num::NonZeroU32;
 
 use fineprint_base::ids::{ObjectId, PlayerId};
@@ -21,7 +22,7 @@ use fineprint_dsl::expr::{
 };
 
 use super::continuous_tests::{CHost, gain, nobody, sctx, truth};
-use super::zones_tests::{all_players, controller, err_text, lit, objs, other, p};
+use super::zones_tests::{all_players, controller, err_text, limit_text, lit, objs, other, p};
 use super::*;
 use crate::choice::{
     ChoiceContext, ChoiceError, ChoicePayload, ChoiceResponse, ChoiceSession, ChoiceType,
@@ -69,7 +70,18 @@ fn route(
     last
 }
 
+thread_local! {
+    /// How many nested instructions use up the budget of the host (SRS 12.1), if anything does.
+    static BUDGET: Cell<usize> = const { Cell::new(usize::MAX) };
+    /// How often the host was asked whether the budget is used up.
+    static ASKED: Cell<usize> = const { Cell::new(0) };
+}
+
 impl FlowHost for CHost {
+    fn work_exhausted(&self) -> bool {
+        ASKED.set(ASKED.get() + 1);
+        self.nested.len() >= BUDGET.get()
+    }
     fn execute_nested(
         &mut self,
         choices: &mut ChoiceContext<'_>,
@@ -374,7 +386,7 @@ fn if_errors_propagate() {
             otherwise: None,
         },
     );
-    assert_eq!(err_text(r), "REPEAT count 5000 is above the limit 4096");
+    assert_eq!(limit_text(r), "REPEAT count 5000 is above the limit 4096");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -506,7 +518,7 @@ fn repeat_counts_and_limit() {
     r.unwrap();
     assert_eq!(mark_count(&out), 8192);
     let (out, r) = fdirect(&h, &c, &rep(4097));
-    assert_eq!(err_text(r), "REPEAT count 4097 is above the limit 4096");
+    assert_eq!(limit_text(r), "REPEAT count 4097 is above the limit 4096");
     assert!(out.nested.is_empty());
 }
 
@@ -552,7 +564,10 @@ fn repeat_while_bounds() {
     r.unwrap();
     assert_eq!(out.life(1), start + 5);
     let (out, r) = fdirect(&h, &c, &repeat_while(life_below(start + 5), 4));
-    assert_eq!(err_text(r), "engine fault: REPEAT_WHILE exceeded maxIter 4");
+    assert_eq!(
+        limit_text(r),
+        "engine fault: REPEAT_WHILE exceeded maxIter 4"
+    );
     assert_eq!(out.life(1), start + 4);
     let (out, r) = fdirect(&h, &c, &repeat_while(truth(false), 1));
     r.unwrap();
@@ -704,6 +719,37 @@ fn choose_mode_asks_and_runs_in_listed_order() {
     ) {
         FRun::Failed(e) => assert!(matches!(e, ChoiceError::Invalid { .. }), "{e:?}"),
         other => panic!("expected a refused answer, got {other:?}"),
+    }
+}
+
+/// REQ-LOOP-001, REQ-DSL-010; SRS 12.1: once the budget is used up, FOR_EACH and CHOOSE_MODE end at
+/// the next element or mode. They don't go through all that are left.
+#[test]
+fn used_up_budget_ends_for_each_and_choose_mode_at_once() {
+    let mut h = CHost::new();
+    let all: Vec<_> = (0..50).map(|_| h.creature(1)).collect();
+    let each = Instruction::ForEach {
+        iterator: EventSubject::Object(objs()),
+        bind: None,
+        body: vec![marker()],
+    };
+    let modes = Instruction::ChooseMode {
+        chooser: controller(),
+        min: 50,
+        max: 50,
+        modes: (0..50)
+            .map(|i| mode(&format!("test.m{i}"), vec![marker()]))
+            .collect(),
+    };
+    for ins in [each, modes] {
+        BUDGET.set(1);
+        ASKED.set(0);
+        let (out, r) = fdirect(&h, &sctx(1, None, &all), &ins);
+        BUDGET.set(usize::MAX);
+        assert_eq!(r, Ok(()));
+        assert_eq!(mark_count(&out), 1);
+        // Before the first element, before its instruction and before the second element.
+        assert_eq!(ASKED.get(), 3, "{}", ins.name());
     }
 }
 

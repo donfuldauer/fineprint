@@ -710,6 +710,7 @@ impl World {
         let p = ctx.controller;
         let mut tokens = self.ally_tokens(p);
         if tokens.is_empty() {
+            self.check_objects(1)?;
             let card = self.ally_token()?;
             self.emit(
                 c,

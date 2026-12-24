@@ -47,6 +47,7 @@
 
 mod error;
 mod generate;
+mod limit;
 mod request;
 mod response;
 mod session;
@@ -63,6 +64,7 @@ pub use error::ChoiceError;
 pub use generate::{
     Generated, ResolvedCandidates, ResolvedChoice, ResolvedDivision, generate_request,
 };
+pub use limit::{WorkLimit, WorkLimitKind};
 pub use request::{
     AllowedValues, ChoiceOption, ChoiceOptions, ChoicePayload, ChoiceReason, OrderDestination,
     PendingChoiceRequest, TargetSlot, ValidatorContract, ValidatorRule,

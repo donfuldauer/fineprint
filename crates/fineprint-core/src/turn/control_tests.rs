@@ -21,6 +21,7 @@ use crate::choice::{
 };
 use crate::events::{Phase, Step};
 use crate::format::{FirstTurnDrawRule, FormatConfig, PRESET_IDS, preset};
+use crate::loops::LoopVerdict;
 use crate::replacement::BusInterrupt;
 use crate::sba::SbaOutcome;
 use crate::state::GameState;
@@ -923,6 +924,7 @@ struct Fake {
     waiting: Vec<PendingTrigger>,
     /// The next `n` SBA passes perform something.
     sba_performs: u32,
+    halts: Vec<LoopVerdict>,
     /// The next SBA pass makes a trigger wait.
     sba_triggers: bool,
     /// The current step (set by `begin_step`, cleared by `begin_phase`).
@@ -950,6 +952,7 @@ impl Fake {
             stack: Vec::new(),
             waiting: Vec::new(),
             sba_performs: 0,
+            halts: vec![],
             sba_triggers: false,
             step: None,
             attackers: true,
@@ -1013,6 +1016,9 @@ impl PlacementEnv for NoTargets {
 }
 
 impl HeartbeatHost for Fake {
+    fn loop_halt(&mut self, verdict: LoopVerdict) {
+        self.halts.push(verdict);
+    }
     fn phase_and_step(&self) -> (Option<Phase>, Option<Step>) {
         (None, self.step)
     }
@@ -1392,15 +1398,36 @@ fn req_turn_003_cr_725_1f_triggers_during_the_process_stack_in_cleanup() {
 
 #[test]
 fn req_turn_003_cr_725_1c_sba_check_is_bounded() {
-    // REQ-TURN-003, CR 725.1c: a check that never settles is a procedure error.
-    let mut w = world(2);
-    w.host.sba_performs = u32::MAX;
-    let err = ChoiceSession::start(w, |w: &mut World, c: &mut ChoiceContext<'_>| {
-        end_the_turn(&mut w.host, &mut w.sched, c)
-    })
-    .err()
-    .unwrap();
-    assert!(matches!(err, ChoiceError::Procedure(_)));
+    // REQ-TURN-003, CR 725.1c: a check that never settles pauses the match for the host and
+    // nothing more is done (docs/DECISIONS.md #409).
+    for (at, what) in [
+        (Step::Upkeep, "ending the turn"),
+        (Step::BeginningOfCombat, "ending the combat phase"),
+    ] {
+        let (mut w, halted, _) = run(world(2), move |w, c| {
+            run_until(w, seg(at), c, &mut Vec::new())?;
+            w.host.log.clear();
+            w.host.sba_performs = u32::MAX;
+            if at == Step::Upkeep {
+                end_the_turn(&mut w.host, &mut w.sched, c)?;
+            } else {
+                assert!(!end_the_combat_phase(&mut w.host, &mut w.sched, c)?);
+            }
+            Ok(c.loop_halted)
+        });
+        assert!(halted);
+        let [LoopVerdict::StepBudgetExceeded(fault)] = &w.host.halts[..] else {
+            panic!("{:?}", w.host.halts)
+        };
+        assert_eq!(fault.kind, crate::loops::STEP_BUDGET_EXCEEDED);
+        assert!(fault.details.contains(what), "{fault:?}");
+        let passes = w.host.log.iter().filter(|e| **e == Ev::Sba).count();
+        assert_eq!(passes, MAX_SETTLE_ITERATIONS);
+        assert!(!w.host.log.contains(&Ev::RemoveCombat));
+        // The rest of the turn is still planned.
+        let next = w.sched.next_item();
+        assert!(matches!(next, Some(PlanItem::Segment(_))), "{next:?}");
+    }
 }
 
 #[test]

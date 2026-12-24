@@ -80,6 +80,8 @@ struct World {
     events: EventState,
     registry: ReplacementRegistry,
     next_card: u64,
+    /// A live match: a runaway effect is left out.
+    live: bool,
 }
 
 impl World {
@@ -98,6 +100,7 @@ impl World {
             events: EventState::new(),
             registry: ReplacementRegistry::new(),
             next_card: 100,
+            live: false,
         }
     }
 
@@ -229,6 +232,7 @@ fn run_bus(
         lki,
         events,
         registry,
+        live,
         ..
     } = w;
     let mut ctx = EventContext {
@@ -241,7 +245,12 @@ fn run_bus(
         events,
         provider: &provider,
     };
-    match process_batch(&mut ctx, registry, batch, sba, ch) {
+    let result = if *live {
+        super::bus::process_batch_leaving_out(&mut ctx, registry, batch, sba, ch, None)
+    } else {
+        process_batch(&mut ctx, registry, batch, sba, ch)
+    };
+    match result {
         Ok(r) => Ok(Ok(r)),
         Err(BusInterrupt::Pending(r)) => Err(Interrupt::Pending(r)),
         Err(BusInterrupt::Error(e)) => Ok(Err(e)),
@@ -693,9 +702,13 @@ fn req_event_001_registry_validation() {
         BusError::InvalidEffect("x".into()),
         BusError::Event(EventError::Overflow),
         BusError::Choice(ChoiceError::NotPending),
-        BusError::DepthExceeded,
-        BusError::RepeatLimit,
-        BusError::WorkLimit,
+        BusError::DepthExceeded { effect: None },
+        BusError::RepeatLimit { effect: None },
+        work_limit(1, 4097, 4096),
+        BusError::CreationLimit {
+            effect: None,
+            count: 4097,
+        },
     ] {
         assert!(!err.to_string().is_empty());
         let has_source = std::error::Error::source(&err).is_some();
@@ -786,7 +799,8 @@ fn req_event_001_no_effect_executes_event() {
         &BusReport {
             executed: vec![],
             applications: vec![],
-            prevented: 0
+            prevented: 0,
+            left_out: vec![],
         }
     );
 }
@@ -1088,7 +1102,7 @@ fn req_event_001_cr_614_5_override() {
     w.add(add_one(1, BusEventKind::Damage).with_overrides_614_5(true));
     let before = w.state_hash();
     let run = drive(&w, vec![damage_player(2, 1)], false, &[]);
-    assert_eq!(run.out, Err(BusError::RepeatLimit));
+    assert_eq!(run.out, Err(BusError::RepeatLimit { effect: Some(e(1)) }));
     assert_eq!(run.state.state_hash(), before);
     assert_eq!(MAX_REPEATS, 256);
 }
@@ -1554,7 +1568,7 @@ fn req_event_001_child_depth_limit() {
     );
     let before = w.state_hash();
     let run = drive(&w, vec![GameEvent::Tap { object: x }], false, &[]);
-    assert_eq!(run.out, Err(BusError::DepthExceeded));
+    assert_eq!(run.out, Err(BusError::DepthExceeded { effect: Some(e(1)) }));
     assert_eq!(run.hash, before);
     assert_eq!(run.state.life(1), 20);
     assert_eq!(MAX_CHILD_DEPTH, 64);
@@ -1785,13 +1799,27 @@ fn req_event_001_interrupt_conversions() {
         BusInterrupt::Error(BusError::Choice(ChoiceError::NotPending))
     );
     assert!(!err.to_string().is_empty());
-    for err in [BusError::RepeatLimit, BusError::WorkLimit] {
+    // A work limit keeps its type and names the effect (docs/DECISIONS.md #409).
+    for err in [
+        BusError::RepeatLimit { effect: Some(e(7)) },
+        BusError::DepthExceeded { effect: Some(e(7)) },
+        work_limit(7, 5000, 4096),
+        BusError::CreationLimit {
+            effect: Some(e(7)),
+            count: 5000,
+        },
+    ] {
         match Interrupt::from(BusInterrupt::Error(err.clone())) {
-            Interrupt::Error(ChoiceError::Procedure(m)) => assert_eq!(m, err.to_string()),
+            Interrupt::Error(ChoiceError::WorkLimit(limit)) => {
+                assert_eq!(limit.to_string(), err.to_string());
+                assert_eq!(limit.effect, Some(e(7)));
+                assert!(limit.count > limit.limit);
+                assert!(limit.details().contains("effect=7"));
+            }
             other => panic!("{other:?}"),
         }
     }
-    assert!(BusError::WorkLimit.to_string().contains("4096"));
+    assert!(work_limit(7, 5000, 4096).to_string().contains("4096"));
     assert_eq!(
         BusInterrupt::from(EventError::Overflow),
         BusInterrupt::Error(BusError::Event(EventError::Overflow))
@@ -2310,7 +2338,7 @@ fn req_event_001_property_invariants() {
                 assert!(
                     matches!(
                         single.out,
-                        Err(BusError::RepeatLimit | BusError::DepthExceeded)
+                        Err(BusError::RepeatLimit { .. } | BusError::DepthExceeded { .. })
                     ),
                     "seed {seed}: {:?}",
                     single.out
@@ -2609,8 +2637,8 @@ fn req_event_001_r1_f6_enters_as_copy_is_not_replaced() {
 }
 
 /// REQ-EVENT-001, F7: an overriding (CR 614.5 exception) `Instead` that expands a draw into
-/// 100 draws hits the shared work budget (`WorkLimit`) and changes nothing; exactly
-/// `MAX_BUS_EVENTS` events are allowed, one more is `WorkLimit`, children included. Round 6
+/// 100 draws hits the shared work budget (`WorkLimit`) and changes nothing. The budget is
+/// `max(MAX_BUS_EVENTS, 4 * submitted)`, children included (docs/DECISIONS.md #409). Round 6
 /// (lineage paths, CR 101.4, CR 616.1): descendants are scheduled depth-first, so an overriding
 /// chain that only doubles reaches `MAX_CHILD_DEPTH` (about 130 events) before the budget and
 /// is `DepthExceeded`, equally rolled back.
@@ -2618,7 +2646,8 @@ fn req_event_001_r1_f6_enters_as_copy_is_not_replaced() {
 fn req_event_001_r1_f7_work_budget() {
     assert_eq!(MAX_BUS_EVENTS, 4096);
     let draw = GameEvent::Draw { player: p(1) };
-    for (fan_out, error) in [(100, BusError::WorkLimit), (2, BusError::DepthExceeded)] {
+    let too_deep = BusError::DepthExceeded { effect: Some(e(1)) };
+    for (fan_out, error) in [(100, work_limit(1, 4101, 4096)), (2, too_deep)] {
         let mut w = World::new();
         w.add(
             ReplacementEffect::new(
@@ -2634,33 +2663,54 @@ fn req_event_001_r1_f7_work_budget() {
         assert_eq!(run.hash, before);
         assert_eq!(run.state.registry, w.registry);
     }
-    // The submitted batch alone.
+    // The submitted batch alone always fits.
     let w = World::new();
-    let run = drive(&w, vec![life(1, 1); MAX_BUS_EVENTS], false, &[]);
-    ok(&run);
-    assert_eq!(run.state.life(1), 20 + 4096);
-    let before = w.state_hash();
-    let run = drive(&w, vec![life(1, 1); MAX_BUS_EVENTS + 1], false, &[]);
-    assert_eq!(run.out, Err(BusError::WorkLimit));
-    assert_eq!(run.hash, before);
-    // A child counts.
-    let mut w = World::new();
-    let x = w.create(1, ZoneKind::Battlefield);
-    w.add(ReplacementEffect::new(
-        e(1),
-        EventMatcher::new(BusEventKind::Tap),
-        Action::Instead(vec![life(2, 1)]),
-    ));
-    let mut events = vec![life(1, 1); MAX_BUS_EVENTS - 2];
-    events.push(GameEvent::Tap { object: x });
-    let run = drive(&w, events.clone(), false, &[]);
-    ok(&run);
-    assert_eq!(run.state.life(2), 21);
-    events.insert(0, life(1, 1));
-    let before = w.state_hash();
-    let run = drive(&w, events, false, &[]);
-    assert_eq!(run.out, Err(BusError::WorkLimit));
-    assert_eq!(run.hash, before);
+    for n in [MAX_BUS_EVENTS, MAX_BUS_EVENTS + 1, 5000] {
+        let run = drive(&w, vec![life(1, 1); n], false, &[]);
+        ok(&run);
+        assert_eq!(run.state.life(1), 20 + i64::try_from(n).unwrap());
+    }
+    // Children count: up to four events for each submitted one.
+    for (submitted, budget) in [(1000, 4096), (2000, 8000)] {
+        assert_eq!(bus_budget(submitted), budget);
+        for (children, fits) in [(3, true), (4, false)] {
+            let mut w = World::new();
+            w.add(ReplacementEffect::new(
+                e(1),
+                EventMatcher {
+                    affected_player: Some(p(1)),
+                    ..EventMatcher::new(BusEventKind::LifeChange)
+                },
+                Action::Instead(vec![life(2, 1); children]),
+            ));
+            let before = w.state_hash();
+            let run = drive(&w, vec![life(1, 1); submitted], false, &[]);
+            if fits {
+                ok(&run);
+                assert_eq!(
+                    run.state.life(2),
+                    20 + i64::try_from(submitted * 3).unwrap()
+                );
+                continue;
+            }
+            // The first event after which the budget is exceeded.
+            let count = (submitted..)
+                .step_by(children)
+                .find(|&n| n > budget)
+                .unwrap();
+            assert_eq!(run.out, Err(work_limit(1, count, budget)));
+            assert_eq!(run.hash, before);
+        }
+    }
+}
+
+/// The error of effect `id` taking up `count` events with a budget of `limit`.
+fn work_limit(id: u64, count: usize, limit: usize) -> BusError {
+    BusError::WorkLimit {
+        effect: Some(e(id)),
+        count,
+        limit,
+    }
 }
 
 /// The F8 world: player 2 has a prevention pool of `pool`; sources `a` < `b`.
@@ -4589,7 +4639,7 @@ fn req_event_001_r5_override_matching_own_instead_output_exceeds_depth() {
     );
     let before = w.state_hash();
     let run = drive(&w, vec![GameEvent::Tap { object: x }], false, &[]);
-    assert_eq!(run.out, Err(BusError::DepthExceeded));
+    assert_eq!(run.out, Err(BusError::DepthExceeded { effect: Some(e(1)) }));
     assert_eq!(run.hash, before);
     assert_eq!(run.state.counter(x, "shield"), 1);
     assert!(!run.state.permanents.get(x).unwrap().status().tapped);
@@ -5342,4 +5392,246 @@ fn req_layer_001_req_core_003_cr_616_1_redirected_move_lki_is_evaluated() {
         assert!(!has_granted_type(control.characteristics()));
     }
     assert_eq!(seen, [(7, 7), (5, 5)]);
+}
+
+// ---------------------------------------------------------------------------------------------
+// A live match leaves out a runaway effect (docs/DECISIONS.md "#409 — What a match does when a
+// work limit is exceeded")
+// ---------------------------------------------------------------------------------------------
+
+/// Effect `id` replaces every life change of player `n` by `events`, again and again.
+fn endless(id: u64, n: u64, events: Vec<GameEvent>) -> ReplacementEffect {
+    ReplacementEffect::new(
+        e(id),
+        EventMatcher {
+            affected_player: Some(p(n)),
+            ..EventMatcher::new(BusEventKind::LifeChange)
+        },
+        Action::Instead(events),
+    )
+    .with_overrides_614_5(true)
+}
+
+/// The limits that left out an effect: the effect, the count and the limit.
+fn left_out(run: &Run) -> Vec<(u64, u64, u64)> {
+    let limits = ok(run).left_out.iter();
+    limits
+        .map(|l| (l.effect.expect("an effect").get(), l.count, l.limit))
+        .collect()
+}
+
+/// REQ-EVENT-001; CR 614.5, 614.6, 616.1: one effect for each limit of the bus is left out, and a
+/// harmless one still applies, with its shield used once. The left-out effect stays registered
+/// and isn't among the applications.
+#[test]
+fn req_event_001_live_match_leaves_out_a_runaway_effect() {
+    let forever = |id| {
+        ReplacementEffect::new(
+            e(id),
+            EventMatcher {
+                affected_player: Some(p(1)),
+                ..EventMatcher::new(BusEventKind::LifeChange)
+            },
+            Action::Modify(Modification::Amount(AmountOp::Add(0))),
+        )
+        .with_overrides_614_5(true)
+    };
+    for (runaway, expected) in [
+        (endless(1, 1, vec![life(1, 1); 100]), (1, 4102, 4096)),
+        (endless(1, 1, vec![life(1, 1); 2]), (1, 65, 64)),
+        (forever(1), (1, 257, 256)),
+    ] {
+        let mut w = World::new();
+        w.live = true;
+        w.add(runaway.with_shield(Shield::Uses(1_000_000)));
+        let harmless = ReplacementEffect::new(
+            e(2),
+            EventMatcher {
+                affected_player: Some(p(2)),
+                ..EventMatcher::new(BusEventKind::LifeChange)
+            },
+            Action::Modify(Modification::Amount(AmountOp::Mul(2))),
+        );
+        w.add(harmless.with_shield(Shield::Uses(2)));
+        let before = w.registry.get(e(1)).cloned();
+        let run = drive_twice(&w, vec![life(1, 1), life(2, 3)], false, &[]);
+        assert_eq!(left_out(&run), [expected]);
+        assert_eq!(ok(&run).applications, [e(2)]);
+        assert_eq!((run.state.life(1), run.state.life(2)), (21, 26));
+        assert_eq!(run.state.registry.get(e(1)).cloned(), before);
+        let used = run.state.registry.get(e(2)).and_then(|x| x.shield);
+        assert_eq!(used, Some(Shield::Uses(1)));
+    }
+}
+
+/// Effect `id` prevents all damage to player `n`; each time `hits` new damage events to the same
+/// player follow (CR 615.5), which it prevents again.
+fn endless_prevention(id: u64, n: u64, hits: usize) -> ReplacementEffect {
+    ReplacementEffect::new(
+        e(id),
+        EventMatcher {
+            affected_player: Some(p(n)),
+            ..EventMatcher::new(BusEventKind::Damage)
+        },
+        Action::Prevent {
+            then: vec![damage_player(n, 1); hits],
+        },
+    )
+}
+
+/// REQ-EVENT-001; CR 615.5, 616.1: a follow-up batch that is nested too deep leaves out the effect
+/// that queued it. If several did, it is the one applied most often in that attempt and, among
+/// equals, the one with the lowest id. A harmless effect still applies, with its shield used once,
+/// and the left-out effects stay registered.
+#[test]
+fn req_event_001_live_match_leaves_out_an_endless_follow_up() {
+    // The number of follow-ups of effect 3 (damage to player 2) and of effect 5 (damage to player
+    // 1), if there is one, and the effects left out in order.
+    for (of_3, of_5, expected) in [
+        (Some(1), None, vec![3]),
+        // Both are applied once in each batch.
+        (Some(1), Some(1), vec![3, 5]),
+        // One of them is applied to two events in each follow-up batch.
+        (Some(1), Some(2), vec![5, 3]),
+        (Some(2), Some(1), vec![3, 5]),
+    ] {
+        let mut w = World::new();
+        w.live = true;
+        if let Some(hits) = of_5 {
+            w.add(endless_prevention(5, 1, hits));
+        }
+        if let Some(hits) = of_3 {
+            w.add(endless_prevention(3, 2, hits));
+        }
+        // Not a cause, although its id is the lowest.
+        let harmless = ReplacementEffect::new(
+            e(1),
+            EventMatcher::new(BusEventKind::Tap),
+            Action::Instead(vec![life(1, 10)]),
+        );
+        w.add(harmless.with_shield(Shield::Uses(2)));
+        let object = w.create(1, ZoneKind::Battlefield);
+        let submitted = vec![
+            damage_player(1, 3),
+            damage_player(2, 4),
+            GameEvent::Tap { object },
+        ];
+        let run = drive_twice(&w, submitted, false, &[]);
+        let case = format!("{of_3:?} {of_5:?}");
+        let limits: Vec<_> = expected.iter().map(|&id| (id, 65, 64)).collect();
+        assert_eq!(left_out(&run), limits, "{case}");
+        assert_eq!(ok(&run).applications, [e(1)], "{case}");
+        assert_eq!(ok(&run).prevented, 0, "{case}");
+        assert_eq!((run.state.life(1), run.state.life(2)), (27, 16), "{case}");
+        for id in [3, 5] {
+            assert_eq!(run.state.registry.get(e(id)), w.registry.get(e(id)));
+        }
+        let used = run.state.registry.get(e(1)).and_then(|x| x.shield);
+        assert_eq!(used, Some(Shield::Uses(1)), "{case}");
+    }
+}
+
+/// REQ-EVENT-001: two runaway effects are left out one after the other, each at most once.
+#[test]
+fn req_event_001_live_match_leaves_out_two_runaway_effects() {
+    let mut w = World::new();
+    w.live = true;
+    w.add(endless(1, 1, vec![life(1, 1); 2]));
+    w.add(endless(2, 2, vec![life(2, 1); 3]));
+    let run = drive_twice(&w, vec![life(1, 1), life(2, 1)], false, &[]);
+    let mut ids: Vec<u64> = left_out(&run).iter().map(|l| l.0).collect();
+    ids.sort_unstable();
+    assert_eq!(ids, [1, 2]);
+    assert!(ok(&run).applications.is_empty());
+    assert_eq!((run.state.life(1), run.state.life(2)), (21, 21));
+    assert_eq!(run.state.registry, w.registry);
+}
+
+/// REQ-EVENT-001, REQ-CORE-001; CR 616.1: the answer given in the abandoned attempt stays given.
+/// The next attempt asks with the next request id, and only if there is still a choice.
+#[test]
+fn req_event_001_abandoned_attempt_keeps_its_answers() {
+    for others in [1, 2] {
+        let mut w = World::new();
+        w.live = true;
+        w.add(endless(1, 1, vec![life(1, 1); 2]));
+        w.add(add_one(2, BusEventKind::LifeChange));
+        if others == 2 {
+            w.add(doubler());
+        }
+        // Whatever is chosen, the runaway effect applies in the end.
+        let batch = EventBatch::from_events(vec![life(1, 1)]);
+        let mut session =
+            ChoiceSession::start(w, move |s: &mut World, ch: &mut ChoiceContext<'_>| {
+                run_bus(s, &batch, false, ch)
+            })
+            .unwrap();
+        let mut asked = Vec::new();
+        while let Some(request) = session.pending().cloned() {
+            assert_eq!(request.request_id.get(), asked.len() as u64);
+            let offered = effects_of(&request).len();
+            asked.push(offered);
+            let answer = ChoiceResponse::SelectReplacement { index: 0 };
+            session.submit(request.request_id, answer).unwrap();
+        }
+        // One question for each nested event until the depth limit. The second attempt asks only
+        // if two effects are left.
+        let mut expected = vec![others + 1; 65];
+        expected.extend((others == 2).then_some(2));
+        assert_eq!(asked, expected);
+        let Status::Done { state, output } = session.status() else {
+            panic!("unfinished")
+        };
+        let report = output.as_ref().expect("goes on");
+        assert_eq!(report.left_out.len(), 1);
+        assert!(!report.applications.contains(&e(1)));
+        assert_eq!(report.applications.len(), others);
+        assert!(state.life(1) > 21);
+    }
+}
+
+/// REQ-EVENT-001, REQ-DSL-010; CR 614.6, 111.2: one batch creates at most 4096 objects,
+/// replacements included. The effect that adds the one too many is left out. Submitted creations
+/// above the limit are an error in a live match too, which leaves out their instruction.
+#[test]
+fn req_event_001_batch_creates_at_most_4096_objects() {
+    let token = |w: &mut World| GameEvent::CreateToken {
+        owner: p(1),
+        card: w.card(),
+        controller: None,
+    };
+    let mut w = World::new();
+    w.live = true;
+    let extra = vec![token(&mut w), token(&mut w)];
+    w.add(ReplacementEffect::new(
+        e(5),
+        EventMatcher::new(BusEventKind::LifeChange),
+        Action::Instead(extra),
+    ));
+    let tokens: Vec<_> = (0..4097).map(|_| token(&mut w)).collect();
+    for (submitted, applied) in [(4094, true), (4095, false)] {
+        let mut events = tokens[..submitted].to_vec();
+        events.push(life(1, 1));
+        let run = drive(&w, events, false, &[]);
+        assert_eq!(ok(&run).applications.len(), usize::from(applied));
+        assert_eq!(run.state.life(1), 20 + i64::from(!applied));
+        let limits = if applied {
+            vec![]
+        } else {
+            vec![(5, 4097, 4096)]
+        };
+        assert_eq!(left_out(&run), limits);
+        assert_eq!(
+            run.state.permanents.ids().len(),
+            if applied { 4096 } else { 4095 }
+        );
+    }
+    let before = w.state_hash();
+    let run = drive(&w, tokens, false, &[]);
+    let error = BusError::CreationLimit {
+        effect: None,
+        count: 4097,
+    };
+    assert_eq!(run.out, Err(error));
+    assert_eq!(run.hash, before);
 }

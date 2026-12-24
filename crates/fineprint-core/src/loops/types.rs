@@ -13,6 +13,10 @@ use fineprint_base::hash::Digest;
 /// game result.
 pub const STEP_BUDGET_EXCEEDED: &str = "STEP_BUDGET_EXCEEDED";
 
+/// The fault kind of a work limit (SRS 15.4): part of an effect was left out and the match goes
+/// on (docs/DECISIONS.md "#409 — What a match does when a work limit is exceeded").
+pub const WORK_LIMIT_EXCEEDED: &str = "WORK_LIMIT_EXCEEDED";
+
 /// The default step budget `K_max` (SRS 12.1 item 5: 10^6).
 pub const DEFAULT_K_MAX: u64 = 1_000_000;
 

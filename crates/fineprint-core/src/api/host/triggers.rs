@@ -665,7 +665,12 @@ impl World {
         before: &World,
         events: &[TriggerEvent],
     ) -> Result<(), Interrupt> {
-        self.observe_counted(before, &mut before.memories.clone(), events)
+        self.work_scope(|w| {
+            let waiting = w.waiting_triggers();
+            w.observe_counted(before, &mut before.memories.clone(), events)?;
+            w.judge_triggers(waiting);
+            Ok(())
+        })
     }
     // CR 603.2c, 400.7. `counted` holds the uses of limited triggers, also of
     // sources that have left, over every batch observed against one `before`.
@@ -770,9 +775,6 @@ impl World {
                     .push((PendingTrigger::from_waiting(t, &a, TriggerOrigin::Event), a));
             }
         }
-        if self.play.waiting.len() > 4096 {
-            return Err(failure("trigger limit exceeded".into()));
-        }
         Ok(())
     }
     // CR 603.6a, 603.10. Nested counter/copy batches must not advance the
@@ -824,6 +826,10 @@ impl World {
         if self.play.hooks.assembling_entry {
             return Ok(());
         }
+        self.work_scope(|w| w.observe_logged(before))
+    }
+
+    fn observe_logged(&mut self, before: &World) -> Result<(), Interrupt> {
         // Recompile when a source or one of the supported graveyard counts can change.
         // Match timestamps come from entry order, never the order of inspection.
         self.expire_flow(None)?;
@@ -1170,10 +1176,12 @@ impl World {
                 crate::effects::ensure_counter_rules(self, id, &kind)?;
             }
             if !self.play.suppress_triggers {
+                let waiting = self.waiting_triggers();
                 self.observe_counted(before, &mut counted, &events)?;
                 for (id, old, new) in crossings {
                     self.crossed(id, old, new);
                 }
+                self.judge_triggers(waiting);
             }
             self.play.cursor = i + 1;
             for id in left {

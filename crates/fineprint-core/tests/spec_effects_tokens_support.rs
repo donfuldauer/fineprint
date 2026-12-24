@@ -1151,6 +1151,15 @@ impl Run {
         self
     }
 
+    /// The message of the typed work limit (`ChoiceError::WorkLimit`, docs/DECISIONS.md #409);
+    /// panics otherwise.
+    pub fn work_limit_error(&self) -> String {
+        match &self.out {
+            Err(ChoiceError::WorkLimit(limit)) => limit.to_string(),
+            other => panic!("expected a ChoiceError::WorkLimit, got {other:?}"),
+        }
+    }
+
     /// The procedure error message (`ChoiceError::Procedure`); panics otherwise.
     pub fn procedure_error(&self) -> String {
         match &self.out {

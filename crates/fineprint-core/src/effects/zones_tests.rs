@@ -769,6 +769,14 @@ pub(super) fn e(n: u64) -> EffectId {
     EffectId::new(n)
 }
 
+/// The message of the typed work limit in `r` (docs/DECISIONS.md #409).
+pub(super) fn limit_text(r: Result<(), Interrupt>) -> String {
+    match r {
+        Err(Interrupt::Error(ChoiceError::WorkLimit(limit))) => limit.to_string(),
+        other => panic!("expected a work limit, got {other:?}"),
+    }
+}
+
 /// The procedure error text of a failed direct run.
 pub(super) fn err_text(r: Result<(), Interrupt>) -> String {
     match r {
@@ -913,17 +921,37 @@ fn draw_apnap_order_zero_count_and_prohibition() {
     );
 }
 
-/// REQ-DSL-010: a DRAW count above the repetition limit is refused, not truncated.
+/// REQ-DSL-010; CR 121.2, 121.4: a DRAW count above the repetition limit draws the library and
+/// once more (docs/DECISIONS.md #409).
+#[test]
+fn draw_count_above_limit_draws_library_and_once_more() {
+    let count = MAX_REPEATED_EVENTS + 1;
+    let out = zrun(&Host::new(), &ctx1(), &draw(controller(), count), &[]).done();
+    assert_eq!(
+        out.submitted_events(),
+        vec![GameEvent::Draw { player: p(1) }]
+    );
+}
+
+/// REQ-DSL-010: a DRAW count above the repetition limit is refused, not truncated, if a
+/// replacement effect could apply to one of the draws.
 #[test]
 fn draw_count_above_limit_is_refused() {
-    let h = Host::new();
+    let mut h = Host::new();
+    h.registry
+        .add(ReplacementEffect::new(
+            e(1),
+            EventMatcher::new(BusEventKind::Draw),
+            Action::Instead(Vec::new()),
+        ))
+        .expect("effect");
     let (_, r) = direct(
         zone_exec,
         &h,
         &ctx1(),
         &draw(controller(), MAX_REPEATED_EVENTS + 1),
     );
-    assert!(err_text(r).contains("above the limit"));
+    assert!(limit_text(r).contains("above the limit"));
 }
 
 // ---------------------------------------------------------------------------------------------

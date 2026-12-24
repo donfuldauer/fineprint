@@ -420,15 +420,20 @@ fn req_event_001_interrupt_conversions() {
         Interrupt::Pending(Box::new(req))
     );
     for e in [
-        BusError::RepeatLimit,
-        BusError::DepthExceeded,
-        BusError::WorkLimit,
+        BusError::RepeatLimit { effect: None },
+        BusError::DepthExceeded { effect: None },
+        BusError::WorkLimit {
+            effect: None,
+            count: 4097,
+            limit: 4096,
+        },
     ] {
         assert!(!e.to_string().is_empty(), "{e:?}");
-        assert_eq!(
-            Interrupt::from(BusInterrupt::Error(e.clone())),
-            Interrupt::Error(ChoiceError::Procedure(e.to_string()))
-        );
+        // A work limit keeps its type and its message (docs/DECISIONS.md #409).
+        match Interrupt::from(BusInterrupt::Error(e.clone())) {
+            Interrupt::Error(ChoiceError::WorkLimit(l)) => assert_eq!(l.to_string(), e.to_string()),
+            other => panic!("{other:?}"),
+        }
     }
 }
 

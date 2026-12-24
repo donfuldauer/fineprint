@@ -4,7 +4,7 @@
 
 //! An X that no cost announces and nothing defines (CR 107.3f). Synthetic definitions only.
 use super::undefined_x::{MAX_CHOSEN_X, UNDEFINED_X_RULE, uses_x};
-use super::undefined_x_bound::greatest_x;
+use super::undefined_x_limits::{exceeded, limited};
 use crate::api::CardDatabaseArtifact;
 use crate::api::test_support::{P1, P2, config, defs};
 use crate::api::{ForkOptions, GameOver, IRulesEngine, MatchSessionId, PlayerAction, RulesEngine};
@@ -21,7 +21,7 @@ use fineprint_dsl::expr::{MathOp, PredicateAST, ValueExpressionAST};
 use fineprint_dsl::mana::ManaCostDSL;
 use serde_json::{Value, json};
 
-fn card(id: &str, kind: &str, cost: &str, abilities: Value) -> CardDefinitionDSL {
+pub(super) fn card(id: &str, kind: &str, cost: &str, abilities: Value) -> CardDefinitionDSL {
     let mut d = defs().remove(0);
     d.card_def_id = id.into();
     let f = &mut d.faces[0];
@@ -37,7 +37,7 @@ fn card(id: &str, kind: &str, cost: &str, abilities: Value) -> CardDefinitionDSL
     d.seal().expect("seals")
 }
 
-fn spell(effect: Value) -> CardDefinitionDSL {
+pub(super) fn spell(effect: Value) -> CardDefinitionDSL {
     let run = json!([{"kind":"SPELL","abilityId":"run","effect":effect}]);
     card("test.spell", "Sorcery", "{0}", run)
 }
@@ -47,7 +47,7 @@ fn aimed(targets: Value, effect: Value) -> CardDefinitionDSL {
     card("test.spell", "Sorcery", "{0}", run)
 }
 
-fn enters(targets: Option<Value>, effect: Value) -> Value {
+pub(super) fn enters(targets: Option<Value>, effect: Value) -> Value {
     let mut a = json!({"kind":"TRIGGERED","abilityId":"enters",
         "trigger":{"mode":"EVENT","event":{"kind":"ENTERS","subject":{"ref":"SELF"}}},
         "effect":effect});
@@ -57,7 +57,7 @@ fn enters(targets: Option<Value>, effect: Value) -> Value {
     a
 }
 
-fn gain(amount: Value) -> Value {
+pub(super) fn gain(amount: Value) -> Value {
     json!({"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":amount})
 }
 
@@ -70,7 +70,7 @@ fn destroy() -> Value {
     json!({"op":"DESTROY","objects":{"ref":"TARGET","slot":0}})
 }
 
-fn number(n: i64) -> R {
+pub(super) fn number(n: i64) -> R {
     R::SubmitChoiceValue {
         value: ChoiceValue::Number(n),
     }
@@ -81,9 +81,9 @@ fn is_x(q: &PendingChoiceRequest) -> bool {
 }
 
 /// Player 1 opens with all these cards in hand.
-struct Match {
-    e: RulesEngine,
-    id: MatchSessionId,
+pub(super) struct Match {
+    pub(super) e: RulesEngine,
+    pub(super) id: MatchSessionId,
 }
 
 impl Match {
@@ -91,7 +91,16 @@ impl Match {
         Match::with_policy(cards, false)
     }
     /// `unsupported`: the first card is, and the format only warns about it.
-    fn with_policy(cards: &[CardDefinitionDSL], unsupported: bool) -> Match {
+    pub(super) fn with_policy(cards: &[CardDefinitionDSL], unsupported: bool) -> Match {
+        Match::with_library(cards, unsupported, 0, 3)
+    }
+    /// With `library` cards that are not in the opening hand.
+    pub(super) fn with_library(
+        cards: &[CardDefinitionDSL],
+        unsupported: bool,
+        library: u32,
+        seed: u64,
+    ) -> Match {
         let mut e = RulesEngine::new();
         let filler = card("test.filler", "Artifact", "{0}", json!([]));
         let mut all = cards.to_vec();
@@ -114,9 +123,10 @@ impl Match {
             count,
         };
         let mut main: Vec<_> = cards.iter().map(|d| entry(d, 1)).collect();
-        main.push(entry(&all[cards.len()], 5));
+        main.push(entry(&all[cards.len()], 5 + library));
         let mut c = config(TimeoutPolicy::AutoPass);
-        c.format.starting_hand_size = main.iter().map(|m| m.count).sum();
+        c.format.deck.max_copies += library;
+        c.format.starting_hand_size = main.iter().map(|m| m.count).sum::<u32>() - library;
         c.starting_player = Some(P1);
         if unsupported {
             c.format.card_policy.on_unsupported = PolicyAction::Warn;
@@ -129,14 +139,14 @@ impl Match {
             };
             2
         ];
-        let id = e.create_match(c, 3).expect("match");
+        let id = e.create_match(c, seed).expect("match");
         let mut m = Match { e, id };
         while !m.can_cast() {
             m.default();
         }
         m
     }
-    fn question(&self) -> PendingChoiceRequest {
+    pub(super) fn question(&self) -> PendingChoiceRequest {
         let q = self.e.get_pending_choice(self.id).expect("session");
         q.expect("the match goes on")
     }
@@ -149,13 +159,16 @@ impl Match {
             .filter(|a| matches!(a, R::InitiateCast { .. } | R::Activate { .. }))
             .collect()
     }
-    fn can_cast(&self) -> bool {
+    pub(super) fn can_cast(&self) -> bool {
         !self.casts().is_empty()
     }
-    fn view(&self) -> Value {
+    pub(super) fn view(&self) -> Value {
         json!(self.e.get_omniscient_state(self.id).expect("state"))
     }
-    fn try_answer(&mut self, response: R) -> Result<Option<GameOver>, crate::api::ApiError> {
+    pub(super) fn try_answer(
+        &mut self,
+        response: R,
+    ) -> Result<Option<GameOver>, crate::api::ApiError> {
         let q = self.question();
         let action = PlayerAction::Respond {
             request_id: q.request_id,
@@ -165,10 +178,10 @@ impl Match {
             .submit_action(self.id, q.chooser, action)
             .map(|r| r.game_over)
     }
-    fn answer(&mut self, response: R) {
+    pub(super) fn answer(&mut self, response: R) {
         self.try_answer(response).expect("accepted");
     }
-    fn default(&mut self) {
+    pub(super) fn default(&mut self) {
         let q = self.question();
         let response = match q.payload {
             ChoicePayload::PriorityAction { .. } => R::PassPriority,
@@ -185,11 +198,11 @@ impl Match {
         })
     }
     /// Starts to cast the card `name`.
-    fn cast(&mut self, name: &str) {
+    pub(super) fn cast(&mut self, name: &str) {
         let action = self.offers(name).expect("offered");
         self.answer(action);
     }
-    fn offers(&self, name: &str) -> Option<R> {
+    pub(super) fn offers(&self, name: &str) -> Option<R> {
         self.casts().into_iter().find(|a| match a {
             R::InitiateCast { object, .. } | R::Activate { object, .. } => {
                 self.named(*object, name)
@@ -199,7 +212,7 @@ impl Match {
     }
     /// Answers with the default until an X is asked for or the stack is empty at a priority
     /// decision of player 1. Returns the X question.
-    fn until_x(&mut self) -> Option<PendingChoiceRequest> {
+    pub(super) fn until_x(&mut self) -> Option<PendingChoiceRequest> {
         for _ in 0..60 {
             let q = self.question();
             if is_x(&q) {
@@ -215,7 +228,7 @@ impl Match {
         }
         panic!("the stack does not empty: {:?}", self.question());
     }
-    fn life(&self, p: PlayerId) -> i64 {
+    pub(super) fn life(&self, p: PlayerId) -> i64 {
         let v = self.view();
         let all = v["players"].as_array().expect("players").clone();
         let mine = all
@@ -223,7 +236,7 @@ impl Match {
             .find(|x| x["playerId"] == format!("PLAYER_{}", p.get()));
         mine.expect("player")["life"].as_i64().expect("life")
     }
-    fn hash(&self) -> Value {
+    pub(super) fn hash(&self) -> Value {
         self.view()["stateHash"].clone()
     }
 }
@@ -779,19 +792,19 @@ fn req_ing_016_every_registration_route_checks_an_undefined_x() {
     }
 }
 
-fn square() -> Value {
+pub(super) fn square() -> Value {
     json!({"MATH":{"op":"MUL","lhs":"X","rhs":"X"}})
 }
 
-fn tokens(count: Value) -> Value {
+pub(super) fn tokens(count: Value) -> Value {
     json!({"op":"CREATE_PREDEFINED_TOKEN","kind":"Treasure","count":count})
 }
 
-fn may(body: Value) -> Value {
+pub(super) fn may(body: Value) -> Value {
     json!({"op":"MAY","player":{"ref":"CONTROLLER"},"body":[body]})
 }
 
-fn tap(id: &str, targets: Option<Value>, effect: Value) -> Value {
+pub(super) fn tap(id: &str, targets: Option<Value>, effect: Value) -> Value {
     let mut a = json!({"kind":"ACTIVATED","abilityId":id,"cost":[{"cost":"TAP_SOURCE"}],
         "effect":effect});
     if let Some(targets) = targets {
@@ -800,11 +813,11 @@ fn tap(id: &str, targets: Option<Value>, effect: Value) -> Value {
     a
 }
 
-fn device(ability: Value) -> CardDefinitionDSL {
+pub(super) fn device(ability: Value) -> CardDefinitionDSL {
     card("test.device", "Artifact", "{0}", json!([ability]))
 }
 
-fn creature(id: &str) -> CardDefinitionDSL {
+pub(super) fn creature(id: &str) -> CardDefinitionDSL {
     card(id, "Creature", "{0}", json!([]))
 }
 
@@ -853,7 +866,7 @@ impl Match {
         }
         m
     }
-    fn activate(&mut self, name: &str) {
+    pub(super) fn activate(&mut self, name: &str) {
         let offered = self
             .casts()
             .into_iter()
@@ -868,7 +881,7 @@ impl Match {
             _ => is_x(&q).then_some((q.min, q.max)),
         }
     }
-    fn choose(&mut self, x: u64) -> Result<Option<GameOver>, crate::api::ApiError> {
+    pub(super) fn choose(&mut self, x: u64) -> Result<Option<GameOver>, crate::api::ApiError> {
         let announced = !is_x(&self.question());
         self.try_answer(if announced {
             R::ConfigureCosts {
@@ -883,7 +896,7 @@ impl Match {
         })
     }
     /// Answers `option` to every yes-or-no question, also whether to pay, and the default to the rest until the stack is empty.
-    fn finish(&mut self, option: &R) {
+    pub(super) fn finish(&mut self, option: &R) {
         for _ in 0..60 {
             let q = self.question();
             assert!(!is_x(&q), "asked again");
@@ -906,7 +919,7 @@ impl Match {
         }
         panic!("the stack does not empty: {:?}", self.question());
     }
-    fn count(&self, name: &str) -> usize {
+    pub(super) fn count(&self, name: &str) -> usize {
         let v = self.view();
         let all = v["zones"]["battlefield"].as_array().expect("zone").clone();
         all.iter()
@@ -915,10 +928,10 @@ impl Match {
     }
 }
 
-/// REQ-ING-010, REQ-ING-008, REQ-ING-016, REQ-CAST-001, REQ-CAST-002, REQ-API-002; CR 107.3f,
-/// 608.2d: an activated or triggered ability that can't carry out a great X is refused at
-/// registration. #409 replaces the range that is offered then. In a match that has it all the same, that X is not offered, and every X that is
-/// offered resolves, whatever is asked in between.
+/// REQ-ING-010, REQ-ING-008, REQ-ING-016, REQ-CAST-001, REQ-CAST-002, REQ-API-002, REQ-DSL-010;
+/// CR 107.3f, 608.2d, 101.3: an activated or triggered ability that can't carry out a great X is
+/// refused at registration. In a match that has it all the same, every X from 0 to 255 is offered
+/// and resolves: above the limit, only the instruction that exceeds it does nothing.
 #[test]
 fn req_api_002_x_above_a_work_limit_does_not_stall_the_match() {
     for (i, d) in later_tokens(&square()).into_iter().enumerate() {
@@ -932,25 +945,26 @@ fn req_api_002_x_above_a_work_limit_does_not_stall_the_match() {
         let mut m = Match::asking(&d, true);
         // The question of a trigger starts at the smallest X that has a legal target.
         let min = if i == 2 { 2 } else { 0 };
-        assert_eq!(m.x_range(), Some((min, 64)), "{i}");
+        assert_eq!(m.x_range(), Some((min, MAX_CHOSEN_X)), "{i}");
         let q = m.question();
-        for x in [65, 255] {
-            assert!(m.choose(x).is_err(), "{i} {x}");
-            assert_eq!(m.question(), q, "{i} {x}");
-        }
+        assert!(m.choose(MAX_CHOSEN_X + 1).is_err(), "{i}");
+        assert_eq!(m.question(), q, "{i}");
         let saved = m.e.serialize_state(m.id).expect("saved");
-        let mut options = vec![(64, R::Yes), (3, R::Yes)];
+        let mut options = vec![(3, R::Yes), (65, R::Yes), (255, R::Yes)];
         if i == 0 {
-            options.push((3, R::No));
+            options.extend([(64, R::Yes), (3, R::No), (255, R::No)]);
         }
         for (x, option) in options {
             m.id = m.e.deserialize_state(&saved).expect("restored");
             m.choose(x).expect("accepted");
             m.finish(&option);
-            assert_eq!(m.count("Thing"), (x * x) as usize, "{i} {x}");
+            let made = if x > 64 { 0 } else { x * x };
+            assert_eq!(m.count("Thing"), made as usize, "{i} {x}");
             if i == 0 {
                 let more = i64::from(option == R::Yes);
                 assert_eq!(m.life(P1), 20 + x as i64 + more, "{x}");
+            } else {
+                assert_eq!(m.count("test.creature"), 0, "the earlier effect stays");
             }
         }
         // A player who doesn't answer has the default, and the match goes on as well.
@@ -1404,7 +1418,7 @@ fn req_ing_010_counts_in_every_body_and_mode_are_judged() {
         }
     }
 
-    // Each mode has a range of its own (CR 603.3c, 700.2b).
+    // Only one mode is at fault (CR 603.3c, 700.2b). In a match both offer the whole range.
     let mut ability = enters(None, json!([]));
     ability["modes"] = json!({"min":1,"max":1,"modes":[
         {"id":"many","targets":power("GE"),"effect":[many()]},
@@ -1413,7 +1427,7 @@ fn req_ing_010_counts_in_every_body_and_mode_are_judged() {
     active["modes"] = ability["modes"].clone();
     for d in [device(ability), device(active)] {
         assert!(registered(&d).1[0].contains("with X = 255: "));
-        for (mode, max) in [(0, 64), (1, MAX_CHOSEN_X)] {
+        for mode in [0, 1] {
             let mut m = Match::with_policy(&[d.clone(), creature("test.creature")], true);
             m.cast("test.creature");
             m.until_x();
@@ -1430,17 +1444,25 @@ fn req_ing_010_counts_in_every_body_and_mode_are_judged() {
                     m.default();
                 }
             }
-            assert_eq!(m.x_range(), Some((0, max)));
+            assert_eq!(m.x_range(), Some((0, MAX_CHOSEN_X)));
         }
     }
 }
 
-/// REQ-CAST-001; CR 601.2c, 107.3f: an ability is offered only if an X that can be carried out has
-/// a legal target.
+/// The greatest X up to which none of them causes `effect` to exceed a limit.
+fn possible_x(effect: &[Instruction]) -> u64 {
+    let counts = limited(effect);
+    // Beyond a limit with X = 0 already: the choice of X doesn't cause it.
+    let first = (0..=MAX_CHOSEN_X).find(|&x| exceeded(&counts, x).is_some());
+    first.filter(|x| *x > 0).map_or(MAX_CHOSEN_X, |x| x - 1)
+}
+
+/// REQ-CAST-001; CR 601.2c, 107.3f: an ability is offered only if an X from 0 to 255 has a legal
+/// target, whether or not a work limit then leaves out an instruction.
 #[test]
-fn req_cast_001_offer_respects_the_greatest_x() {
-    // Only X = 2 has a target, and the limit leaves 0..=1 or 0..=2.
-    for (factor, offered) in [(2048, true), (2049, false)] {
+fn req_cast_001_offer_does_not_depend_on_a_work_limit() {
+    // Only X = 2 has a target. It makes 4096 tokens, or 4098, which is above the limit.
+    for (factor, made) in [(2048, 4096), (2049, 0)] {
         let count = json!({"MATH":{"op":"MUL","lhs":"X","rhs":{"LITERAL":factor}}});
         let effect = json!([gain(json!("X")), tokens(count)]);
         let d = device(tap("go", Some(power("EQ")), effect));
@@ -1449,23 +1471,22 @@ fn req_cast_001_offer_respects_the_greatest_x() {
             m.cast(name);
             m.until_x();
         }
-        assert_eq!(m.offers("test.device").is_some(), offered, "{factor}");
-        if offered {
-            m.activate("test.device");
-            assert_eq!(m.x_range(), Some((0, 2)));
-            m.choose(2).expect("accepted");
-            m.finish(&R::No);
-            assert_eq!((m.count("Treasure"), m.life(P1)), (4096, 22));
-        }
+        assert!(m.offers("test.device").is_some(), "{factor}");
+        m.activate("test.device");
+        assert_eq!(m.x_range(), Some((0, MAX_CHOSEN_X)));
+        m.choose(2).expect("accepted");
+        m.finish(&R::No);
+        assert_eq!((m.count("Treasure"), m.life(P1)), (made, 22), "{factor}");
     }
 }
 
-/// REQ-ING-010, REQ-API-002; CR 107.2, 107.3j, 107.3n: which values of X are offered for an effect.
+/// REQ-ING-010, REQ-API-002; CR 107.2, 107.3j, 107.3n: which values of X an effect can carry out,
+/// counting up from 0.
 #[test]
-fn req_ing_010_greatest_x_of_an_effect() {
+fn req_ing_010_values_of_x_that_exceed_a_limit() {
     let greatest = |effect: Value| {
         let effect: Vec<Instruction> = serde_json::from_value(effect).expect("effect");
-        greatest_x(&effect)
+        possible_x(&effect)
     };
     let math = |op: &str, lhs: Value, rhs: Value| json!({"MATH":{"op":op,"lhs":lhs,"rhs":rhs}});
     let lit = |n: i64| json!({"LITERAL":n});
@@ -1536,29 +1557,34 @@ fn req_ing_010_deep_nesting_is_bounded() {
             otherwise: None,
         }];
     }
-    assert_eq!(greatest_x(&effect), 64);
+    assert_eq!(possible_x(&effect), 64);
 }
 
-/// REQ-ING-010, REQ-API-002; CR 107.3f, 122.6a: tokens that get several kinds of counters have a
-/// lower limit, because all those counters are put in one batch.
+/// REQ-ING-010, REQ-API-002, REQ-EVENT-001; CR 107.3f, 122.6a: tokens that get several kinds of
+/// counters have the same limit as others: the batch of all those counters always fits its budget.
 #[test]
-fn req_ing_010_token_counters_lower_the_limit() {
+fn req_ing_010_token_counters_do_not_lower_the_limit() {
     let effect = |count| {
         json!([{"op":"CREATE_TOKEN","count":count,"inline":{"name":"Thing","cardTypes":["Artifact"]},
             "modifiers":{"counters":{"charge":1,"time":1}}}])
     };
     let d = device(tap("go", None, effect(square())));
-    assert!(registered(&d).1[0].contains("above the limit of 2048"));
+    let faults = registered(&d).1;
+    assert!(faults[0].contains("above the limit of 4096"), "{faults:?}");
     let mut m = Match::asking(&d, true);
-    assert_eq!(m.x_range(), Some((0, 45)));
-    m.choose(45).expect("accepted");
+    assert_eq!(m.x_range(), Some((0, MAX_CHOSEN_X)));
+    m.choose(46).expect("accepted");
     m.finish(&R::No);
-    assert_eq!(m.count("Thing"), 45 * 45);
+    assert_eq!(m.count("Thing"), 46 * 46);
 
-    // The limit is real: one more token than it allows is refused.
-    let run = json!([{"kind":"SPELL","abilityId":"run","effect":effect(json!({"LITERAL":2049}))}]);
-    let (supported, _) = registered(&card("test.spell", "Sorcery", "{0}", run));
+    let run = |n: i64| {
+        let effect = effect(json!({"LITERAL":n}));
+        spell(effect)
+    };
+    assert_eq!(registered(&run(2049)), (true, vec![]));
+    let (supported, faults) = registered(&run(4097));
     assert!(!supported);
+    assert!(faults[0].contains("4096"), "{faults:?}");
 }
 
 /// REQ-CAST-001; CR 601.2d, 603.3d, 107.3f: a trigger that divides X asks for it as it is put on
@@ -1717,33 +1743,35 @@ fn req_cast_003_copied_ability_chooses_its_own_x_on_resolution() {
 }
 
 /// REQ-ING-008, REQ-API-002; CR 107.3f: an UNSUPPORTED definition that a sandbox command puts onto
-/// the battlefield doesn't stall the match either. #409 replaces the range that is offered then.
+/// the battlefield doesn't stall the match either: every X is accepted, and only the instruction
+/// that is above a limit with it does nothing.
 #[test]
 fn req_ing_008_spawned_unsupported_definition_does_not_stall_the_match() {
     use crate::sandbox::{SandboxCommand, SandboxRequest};
     let [d, ..] = later_tokens(&square());
-    let mut m = Match::with_policy(&[d], true);
-    let command = SandboxCommand::SpawnCard {
-        card_def_id: "test.device".into(),
-        zone: crate::zones::ZoneId::Battlefield,
-        position: crate::zones::Position::Top,
-        owner: P1,
-        controller: P1,
-        face_down: false,
-    };
-    let request = SandboxRequest {
-        command,
-        run_sba_and_triggers_after: true,
-    };
-    m.e.execute_sandbox_command(m.id, &request)
-        .expect("spawned");
-    m.activate("test.device");
-    let q = m.until_x().expect("asked");
-    assert!(m.choose(255).is_err());
-    assert_eq!(m.question(), q);
-    m.choose(3).expect("accepted");
-    m.finish(&R::Yes);
-    assert_eq!((m.count("Thing"), m.life(P1)), (9, 24));
+    for (x, made, life) in [(3, 9, 24), (255, 0, 276)] {
+        let mut m = Match::with_policy(std::slice::from_ref(&d), true);
+        let command = SandboxCommand::SpawnCard {
+            card_def_id: "test.device".into(),
+            zone: crate::zones::ZoneId::Battlefield,
+            position: crate::zones::Position::Top,
+            owner: P1,
+            controller: P1,
+            face_down: false,
+        };
+        let request = SandboxRequest {
+            command,
+            run_sba_and_triggers_after: true,
+        };
+        m.e.execute_sandbox_command(m.id, &request)
+            .expect("spawned");
+        m.activate("test.device");
+        m.until_x().expect("asked");
+        m.choose(x).expect("accepted");
+        m.finish(&R::Yes);
+        // The instructions around the tokens are carried out with every X.
+        assert_eq!((m.count("Thing"), m.life(P1)), (made, life), "{x}");
+    }
 }
 
 /// REQ-ING-008, REQ-ING-010; CR 107.3f: a compiled database that claims support for an ability

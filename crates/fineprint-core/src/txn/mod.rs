@@ -407,6 +407,20 @@ impl<S: Transactional> Transactions<S> {
         }
     }
 
+    /// Rolls back every open transaction inside `id`, which then is the innermost one.
+    ///
+    /// # Errors
+    /// [`TxnError::UnknownTxn`] if `id` is not open; nothing changes then.
+    pub(crate) fn unwind(&mut self, id: TxnId) -> Result<(), TxnError> {
+        if !self.frames.iter().any(|f| f.id == id) {
+            return Err(TxnError::UnknownTxn(id));
+        }
+        while let Some(inner) = self.frames.last().map(|f| f.id).filter(|&top| top != id) {
+            self.rollback(inner)?;
+        }
+        Ok(())
+    }
+
     /// Pops the innermost frame if it is `id`; otherwise an error and nothing changes.
     fn pop_innermost(&mut self, id: TxnId) -> Result<Frame<S>, TxnError> {
         match self.frames.last() {
