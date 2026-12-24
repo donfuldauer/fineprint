@@ -1165,4 +1165,4 @@ merges get their own rows. Fable uses carry the classifier's evidence in Notes.
 | sweep | #407 | Independent Tester | T2 | 1 | done | 29 black-box tests; 26 failed before the change | T2 (work-classifier). One expectation took the controller of a token for its creator and was corrected. Found #426 |
 | sweep | #407 | Implementer | T2 | 2 | done | delayed triggers capture players; core 9586 tests pass; all 29 black-box tests pass | Subjects that nothing supplies are reported on every event kind |
 | sweep | #407 | Implementer | T2 | 3 | done | core 9809, ingest and bot 227 tests and 270 scenarios pass; clippy, guards, CR check clean | After merging #382 and #409: CYCLED and links can supply a subject |
-| sweep | #407 | Independent Tester | T2 | 2 | done | 31 black-box tests, with cycling, links and unsupplied subjects on every event kind | No public way to link a player, so that is not tested |
+| sweep | #407 | Independent Tester | T2 | 2 | done | 32 black-box tests pass, with cycling, links and unsupplied subjects on every event kind | No public way to link a player, so that is not tested |

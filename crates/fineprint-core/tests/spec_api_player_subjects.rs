@@ -8,7 +8,8 @@
 //!
 //! A watcher puts one counter on itself for every trigger, of a kind named after the subject, so a
 //! tally is a number of triggers. Every watcher also has the controls `group` (`ALL_PLAYERS`) and
-//! `plain` (no subject), which show that the event took place.
+//! `plain` (no subject), which show that the event took place; `group` is left out for an event
+//! that never has a player.
 
 #[allow(clippy::duplicate_mod)]
 #[path = "spec_api_support.rs"]
@@ -109,11 +110,17 @@ fn delayed(tally: &str, trigger: Value, captures: Value) -> Value {
 
 type Subjects<'a> = &'a [(&'a str, Value)];
 
-/// A watcher of `kind` for these subjects, with the two controls.
+/// The watched events that never have a player, so that `ALL_PLAYERS` is reported on them.
+const WITHOUT_PLAYER: [&str; 1] = ["TAPPED"];
+
+/// A watcher of `kind` for these subjects, with the two controls (`group` only where the event
+/// has a player).
 fn watcher(kind: &str, subjects: Subjects<'_>, extra: &[Value]) -> CardDefinitionDSL {
     let mut abilities = extra.to_vec();
     abilities.extend(subjects.iter().map(|(name, s)| tallied(name, kind, s)));
-    abilities.push(tallied("group", kind, &everyone()));
+    if !WITHOUT_PLAYER.contains(&kind) {
+        abilities.push(tallied("group", kind, &everyone()));
+    }
     abilities.push(tallied("plain", kind, &Value::Null));
     card(WATCHER, "Artifact", &["Clue"], "{0}", json!(abilities))
 }
@@ -1209,6 +1216,16 @@ fn req_ing_010_player_reference_on_an_event_of_objects_is_reported() {
                 &matcher(kind, &subject),
             );
         }
+    }
+}
+
+/// REQ-ING-010, REQ-DSL-006: a group of players is reported on an event that never has a player.
+#[test]
+fn req_ing_010_player_group_on_an_event_without_a_player_is_reported() {
+    for kind in WITHOUT_PLAYER {
+        let what = format!("ALL_PLAYERS on {kind}");
+        check(false, &what, &matcher(kind, &everyone()));
+        check(true, kind, &matcher(kind, &Value::Null));
     }
 }
 
