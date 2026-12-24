@@ -148,9 +148,11 @@ impl World {
     /// this effect. CR 107.3f excludes an X that a cost to cast `source` has, paid or not, and
     /// CR 107.3j makes the X of an ability that `source` gained 0.
     pub(super) fn chooses_x(&self, source: ObjectId, effect: &[Instruction]) -> bool {
-        if self.x_in_casting_cost(source) {
-            return false;
-        }
+        !self.x_in_casting_cost(source) && self.has_itself(source, effect)
+    }
+
+    /// Whether `source` didn't gain its ability with this effect (CR 107.3j).
+    fn has_itself(&self, source: ObjectId, effect: &[Instruction]) -> bool {
         let mut gained = false;
         for (ability, origin) in self.ability_origins(source) {
             let same = match &ability {
@@ -179,9 +181,32 @@ impl World {
             .is_some_and(casting_cost_has_x)
     }
 
-    /// CR 107.3m. The X that the source of `a` has for this ability as it triggers: the X of the
-    /// spell that became the source only for an ability about entering the battlefield, and the X
-    /// of a "becomes monstrous" ability (CR 701.37c).
+    /// CR 107.3a, 107.3i. The X announced for the spell `source`, for a triggered ability of it
+    /// with this effect, while it is on the stack. It is 0 if the {X} is only in a cost that wasn't
+    /// paid.
+    fn spell_x(&self, source: ObjectId, effect: &[Instruction]) -> Option<i64> {
+        let spell = |e: &crate::resolve::StackEntry| {
+            e.id == source && matches!(e.kind, crate::resolve::EntryKind::Spell(_))
+        };
+        if !self.play.stack.iter().any(spell)
+            || !self.x_in_casting_cost(source)
+            || !self.has_itself(source, effect)
+        {
+            return None;
+        }
+        // As on resolution. The history exists before the cast triggers, the proposal only after
+        // them. Without an {X} that is paid, `paid_x` has made the value 0.
+        let history = self.memories.get(source).and_then(|m| m.spell_history());
+        history.and_then(|h| h.x_value).or_else(|| {
+            let x = self.play.proposals.get(&source)?.costs.x?;
+            i64::try_from(x).ok()
+        })
+    }
+
+    /// The X that the source of `a` has for this ability as it triggers: the X announced for a
+    /// source that is a spell on the stack, the X of the spell that became the source only for an
+    /// ability about entering the battlefield (CR 107.3m), and the X of a "becomes monstrous"
+    /// ability (CR 701.37c). It is bound to the ability, so it survives the source (CR 113.7a).
     pub(super) fn trigger_x(&self, source: ObjectId, a: &TriggeredAbilityAST) -> Option<i64> {
         let to_battlefield = |e: &EventMatcher| {
             e.filters
@@ -198,10 +223,11 @@ impl World {
         };
         self.monstrous_x(source)
             .or_else(|| self.play.entry_x.get(&source).copied().filter(|_| entering))
+            .or_else(|| self.spell_x(source, &a.effect))
     }
 
-    /// Gives the triggered ability `a` of `source` an X of 0, seen from the world it triggered
-    /// in, if it uses an X that is neither defined nor chosen (CR 107.2, 107.3f, 107.3j).
+    /// Gives the triggered ability `a` of `source` the X of that spell or else 0, seen from the
+    /// world it triggered in, if it uses an X that is neither defined nor chosen (CR 107.2, 107.3f, 107.3j).
     pub(super) fn default_trigger_x(
         &self,
         source: ObjectId,
@@ -212,7 +238,8 @@ impl World {
             && (uses_x(&a.effect) || uses_x(&a.targets) || uses_x(&a.modes))
             && !self.chooses_x(source, &a.effect)
         {
-            fields.insert(TRIGGER_X.into(), EventField::Value(FilterValue::Int(0)));
+            let x = self.spell_x(source, &a.effect).unwrap_or(0);
+            fields.insert(TRIGGER_X.into(), EventField::Value(FilterValue::Int(x)));
         }
     }
 

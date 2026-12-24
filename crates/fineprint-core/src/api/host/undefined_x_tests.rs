@@ -654,16 +654,17 @@ fn req_cast_002_gained_ability_has_x_zero() {
 
 /// REQ-CAST-002, REQ-DSL-010; CR 107.2, 107.3f, 107.3j, 608.2h, 611.2c: the filter of a resolved
 /// rule effect keeps the X that was chosen, also for a creature that arrives later. It keeps 0
-/// for the X of an ability that its object gained.
+/// for the X of an ability that its object gained. The X of a static rule is 0.
 #[test]
 fn req_dsl_010_resolved_rule_effect_keeps_its_x() {
+    let stop_effects = json!([{"type":"RULE","kind":"ATTACK_RESTRICTION","attackers":
+        {"zones":["BATTLEFIELD"],"op":"AND","conditions":[{"pred":"IS_CREATURE"},
+            {"pred":"POWER","cmp":"EQ","value":"X"}]}}]);
     let stop = tap(
         "stop",
         None,
         json!([{"op":"CREATE_CONTINUOUS_EFFECT","duration":{"kind":"UNTIL_END_OF_TURN"},
-            "effects":[{"type":"RULE","kind":"ATTACK_RESTRICTION","attackers":
-                {"zones":["BATTLEFIELD"],"op":"AND","conditions":[{"pred":"IS_CREATURE"},
-                    {"pred":"POWER","cmp":"EQ","value":"X"}]}}]}]),
+            "effects":stop_effects}]),
     );
     let grant = json!([{"kind":"STATIC","abilityId":"grant","effects":[{"type":"CHAR","layer":"6",
         "affected":{"zones":["BATTLEFIELD"],"pred":"HAS_CARD_TYPE","value":{"name":"Artifact"}},
@@ -676,6 +677,20 @@ fn req_dsl_010_resolved_rule_effect_keeps_its_x() {
         d.seal().expect("seals")
     };
     let names = ["test.zero", "test.two", "test.zero2", "test.two2"];
+    // CR 107.2. The same rule as a static ability of a permanent: nothing gives it an X.
+    let rule = stop_effects.clone();
+    let fixed = json!([{"kind":"STATIC","abilityId":"rule","effects":rule}]);
+    let mut m = Match::new(&[
+        card("test.aura", "Enchantment", "{0}", fixed),
+        runner(names[0], 0),
+        runner(names[1], 2),
+    ]);
+    for name in ["test.aura", names[0], names[1]] {
+        m.cast(name);
+        assert_eq!(m.until_x(), None);
+    }
+    assert_eq!(m.eligible(&names), ["test.two"]);
+
     // Those that can attack: all but the ones whose power is the X of the effect.
     for (gained, can_attack) in [
         (false, ["test.zero", "test.zero2"]),
@@ -708,19 +723,7 @@ fn req_dsl_010_resolved_rule_effect_keeps_its_x() {
             m.cast(name);
             assert_eq!(m.until_x(), None);
         }
-        let mut eligible = None;
-        for _ in 0..20 {
-            if let ChoicePayload::DeclareAttackers { attackers, .. } = m.question().payload {
-                eligible = Some(attackers);
-                break;
-            }
-            m.default();
-        }
-        let eligible = eligible.expect("an attack is possible");
-        let found: Vec<_> = names
-            .into_iter()
-            .filter(|n| eligible.iter().any(|(id, _)| m.named(*id, n)))
-            .collect();
+        let found = m.eligible(&names);
         assert_eq!(found, can_attack, "gained: {gained}");
     }
 }
@@ -1075,13 +1078,13 @@ fn kicker() -> Value {
         "params":{"cost":[{"cost":"PAY_MANA","mana":"{X}"}]}})
 }
 
-/// Makes {C}{C}{C}{C}.
+/// Makes {G}{G}{G}{G}.
 fn rock(id: &str) -> CardDefinitionDSL {
     let mut make = tap(
         "make",
         None,
         json!([{"op":"NATIVE_EFFECT","id":"native.mana.add","version":1,
-            "params":{"mana":"{C}{C}{C}{C}"}}]),
+            "params":{"mana":"{G}{G}{G}{G}"}}]),
     );
     make["isManaAbility"] = json!(true);
     card(id, "Artifact", "{0}", json!([make]))
@@ -1102,6 +1105,17 @@ fn herald(extra: Option<Value>) -> CardDefinitionDSL {
 }
 
 impl Match {
+    /// Which of the creatures `names` can attack in the next combat.
+    fn eligible<'a>(&mut self, names: &[&'a str]) -> Vec<&'a str> {
+        for _ in 0..20 {
+            if let ChoicePayload::DeclareAttackers { attackers, .. } = self.question().payload {
+                let able = |n: &str| attackers.iter().any(|(id, _)| self.named(*id, n));
+                return names.iter().copied().filter(|n| able(n)).collect();
+            }
+            self.default();
+        }
+        panic!("no attack: {:?}", self.question());
+    }
     /// A match in which player 1 controls two rocks and has made the mana of the first.
     fn with_mana(d: CardDefinitionDSL) -> Match {
         let mut m = Match::new(&[d, rock("test.rock"), rock("test.rock2")]);
@@ -1235,6 +1249,75 @@ fn req_cast_002_mana_cost_x_is_only_for_the_enters_trigger() {
     assert_eq!(m.life(P1), 23);
     assert_eq!(m.pay_for_x(), None);
     assert_eq!(m.attack(), None);
+    assert_eq!(m.life(P1), 23);
+}
+
+/// REQ-CAST-001, REQ-CAST-002; CR 107.3a, 107.3e, 107.3f, 107.3i, 113.7a: "when you cast this
+/// spell" has the X announced for the spell, also if the spell is countered first, and 0 if the
+/// {X} is only in a cost that wasn't paid. It asks only if no casting cost has an {X}.
+#[test]
+fn req_cast_002_cast_trigger_has_the_x_of_the_spell() {
+    let mut cast = enters(None, json!([gain(json!("X"))]));
+    cast["trigger"]["event"]["kind"] = json!("CAST");
+    cast["functionsIn"] = json!(["STACK"]);
+    let plain = |cost: &str| card("test.spell", "Sorcery", cost, json!([cast]));
+    let kicked = || card("test.spell", "Sorcery", "{0}", json!([cast, kicker()]));
+    for (d, x, kick, life) in [
+        (plain("{X}{G}"), 3, false, 23),
+        (plain("{X}{G}"), 0, false, 20),
+        (kicked(), 3, true, 23),
+        (kicked(), 0, false, 20),
+        (kicked(), 3, false, 20),
+    ] {
+        let mut m = Match::with_mana(d);
+        m.cast("test.spell");
+        m.costs(x, kick);
+        assert_eq!(m.until_x_paying(), None);
+        assert_eq!(m.life(P1), life, "{x} {kick}");
+    }
+
+    // The spell is countered while its trigger is still on the stack.
+    let sorcery = json!([{"slot":0,"min":1,"max":1,"selector":{"zones":["STACK"],
+        "pred":"HAS_CARD_TYPE","value":{"name":"Sorcery"}}}]);
+    let counter = json!([{"op":"COUNTER_SPELL","objects":{"ref":"TARGET","slot":0}}]);
+    let mut m = Match::new(&[
+        device(tap("go", Some(sorcery), counter)),
+        rock("test.rock"),
+        plain("{X}{G}"),
+    ]);
+    for name in ["test.device", "test.rock"] {
+        m.cast(name);
+        assert_eq!(m.until_x(), None);
+    }
+    m.activate("test.rock");
+    m.cast("test.spell");
+    m.costs(3, false);
+    let size = |m: &Match| m.view()["zones"]["stack"].as_array().map_or(0, Vec::len);
+    while !matches!(m.question().payload, ChoicePayload::PriorityAction { .. }) {
+        m.answer(R::PayCosts {
+            auto_pay: true,
+            methods: vec![],
+            mana_abilities: vec![],
+        });
+    }
+    assert_eq!(size(&m), 2);
+    m.activate("test.device");
+    for _ in 0..20 {
+        if size(&m) == 1 {
+            break;
+        }
+        m.default();
+    }
+    // Only the trigger is left.
+    assert_eq!((size(&m), m.life(P1)), (1, 20));
+    assert_eq!(m.until_x(), None);
+    assert_eq!(m.life(P1), 23);
+
+    let mut m = Match::with_mana(plain("{G}"));
+    m.cast("test.spell");
+    assert_eq!(m.until_x_paying().expect("asked").chooser, P1);
+    m.answer(number(3));
+    assert_eq!(m.until_x(), None);
     assert_eq!(m.life(P1), 23);
 }
 
