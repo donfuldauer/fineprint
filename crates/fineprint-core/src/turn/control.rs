@@ -1477,6 +1477,17 @@ impl PlayerControl {
         PlayerControl::default()
     }
 
+    /// CR-098, REQ-NFR-006. The pending effects, oldest first, and the one of this turn. Writes
+    /// nothing when there are none.
+    pub(crate) fn encode(&self, out: &mut Vec<u8>) {
+        if self.pending.is_empty() && self.active.is_none() {
+            return;
+        }
+        out.extend_from_slice(b"player-control");
+        self.pending.encode_canonical(out);
+        self.active.encode_canonical(out);
+    }
+
     /// CR 724.1: "This effect applies to the next turn that the affected player actually
     /// takes." CR 724.1a: "Multiple player-controlling effects that affect the same player
     /// overwrite each other. The last one to be created is the one that works." A self-control

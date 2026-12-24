@@ -34,6 +34,41 @@ pub(crate) struct Intervention {
     pub(crate) answers: Vec<ChoiceResponse>,
 }
 
+/// CR-098, REQ-NFR-006. What leads from the recorded world to the question it waits for: the
+/// recorded world is the one before the unfinished action, so nothing else tells two of them
+/// apart. Part of the match checkpoint, never of the state hash or a save.
+#[derive(Clone, Debug, Default)]
+pub(in crate::api) struct OpenAction {
+    /// The answers since the last ordinary decision, with the one that opened the action.
+    pub(super) answers: Vec<ChoiceResponse>,
+    /// Who left the game at a later question, counted from that decision.
+    pub(super) departures: Vec<(u64, PlayerId)>,
+    /// The sandbox edits that have not settled, in the order they were made. The last one asks
+    /// the question, and then the answers they interrupted are given again.
+    pub(super) edits: Vec<Intervention>,
+}
+
+impl OpenAction {
+    /// Writes nothing at an ordinary decision.
+    pub(in crate::api) fn encode(&self, out: &mut Vec<u8>) {
+        if self.answers.is_empty() && self.departures.is_empty() && self.edits.is_empty() {
+            return;
+        }
+        out.extend_from_slice(b"open-action");
+        self.answers.encode_canonical(out);
+        self.departures.encode_canonical(out);
+        (self.edits.len() as u64).encode_canonical(out);
+        for edit in &self.edits {
+            edit.movement.is_some().encode_canonical(out);
+            if let Some(command) = &edit.movement {
+                crate::layers::put_typed(out, command);
+            }
+            edit.settle.encode_canonical(out);
+            edit.answers.encode_canonical(out);
+        }
+    }
+}
+
 /// What the world of an unfinished resolution holds at the question it asks.
 #[derive(Clone, Debug)]
 pub(in crate::api) struct Unfinished {
@@ -57,7 +92,15 @@ pub(crate) struct Play {
     /// from. A resolution runs on a clone, so its own questions never set it on the recorded
     /// world. Never encoded or hashed.
     pub(in crate::api) decision: Option<u64>,
+    /// The request id of the last ordinary decision of this run. Unlike `decision` it stays
+    /// during the action that the decision opened. Never encoded or hashed.
+    pub(super) last_decision: Option<u64>,
+    /// Set on the recorded world only. Covered by the match checkpoint, not by the state hash.
+    pub(in crate::api) open: OpenAction,
     pub(crate) child_seed: Option<u64>,
+    /// Set on the recorded world of a child game's start only: the world before the resolution
+    /// that starts it, which a determinized fork samples. Never encoded, hashed or saved.
+    pub(in crate::api) before_child: Option<std::sync::Arc<World>>,
     pub(crate) inline_subgames: bool,
     pub(crate) returned_children: std::collections::VecDeque<BTreeSet<CardId>>,
     /// How much of the log and of `domain` precedes the last child that returned in this
@@ -176,6 +219,20 @@ pub(crate) struct Play {
     /// CR 702.55b, 702.167c. What CRAFT and HAUNT linked to cards and permanents.
     pub(super) links: super::keyword_links::KeywordLinks,
 }
+#[cfg(test)]
+impl Play {
+    /// The stack, bottom first, and how many triggered abilities wait.
+    pub(in crate::api) fn stacked(&self) -> (Vec<ObjectId>, usize) {
+        let ids = self.stack.iter().map(|e| e.id).collect();
+        (ids, self.waiting.len() + self.inherent.len())
+    }
+
+    /// The answers since the last ordinary decision.
+    pub(in crate::api) fn open_answers(&self) -> &[ChoiceResponse] {
+        &self.open.answers
+    }
+}
+
 impl Play {
     #[cfg(test)]
     pub(in crate::api) fn demo_push(&mut self, entry: StackEntry) {
@@ -347,6 +404,100 @@ impl Play {
             self.awaken.encode_canonical(out);
         }
         self.links.encode(out);
+        self.encode_live(out);
+    }
+
+    /// CR-098, REQ-NFR-006, REQ-CORE-006. The parts of the live state that change how the match
+    /// goes on and that no other part covers. Each is written only when there is something in it.
+    fn encode_live(&self, out: &mut Vec<u8>) {
+        use crate::resolve::EntryKind;
+        // CR 730.5. The children that ended in the resolution that still asks something.
+        if !self.returned_children.is_empty() {
+            out.extend_from_slice(b"returned-children");
+            (self.returned_children.len() as u64).encode_canonical(out);
+            for excluded in &self.returned_children {
+                excluded.encode_canonical(out);
+            }
+        }
+        if let Some(injections) = &self.injections {
+            out.extend_from_slice(b"sandbox-injections");
+            injections.encode_canonical(out);
+        }
+        let script = |entry: &StackEntry, out: &mut Vec<u8>| {
+            crate::layers::put_typed(out, &entry.instructions);
+            // The slots of the chosen modes decide which targets are still legal (CR 608.2b).
+            let slots = self.slots.get(&entry.id).map_or(&[][..], Vec::as_slice);
+            crate::layers::put_typed(out, &slots);
+        };
+        let abilities = |triggered: bool| {
+            self.stack.iter().filter(move |e| match e.kind {
+                EntryKind::Triggered(_) => triggered,
+                EntryKind::Activated => !triggered,
+                EntryKind::Spell(_) => false,
+            })
+        };
+        let count = |tag: &[u8], len: usize, out: &mut Vec<u8>| {
+            if len > 0 {
+                out.extend_from_slice(tag);
+                (len as u64).encode_canonical(out);
+            }
+        };
+        count(b"stack-triggers", abilities(true).count(), out);
+        for entry in abilities(true) {
+            if let EntryKind::Triggered(t) = &entry.kind {
+                entry.id.encode_canonical(out);
+                put_origin(t, out);
+                t.ability_id.encode_canonical(out);
+                // `trigger-x` holds this one.
+                let mut bindings = t.bindings.clone();
+                bindings.remove(super::undefined_x::TRIGGER_X);
+                bindings.encode_canonical(out);
+                put_ability(t.snapshot.as_deref(), out);
+                script(entry, out);
+            }
+        }
+        // CR 602.2a, 707.10. The use counts don't tell in which order the abilities of one source
+        // were activated or which of them was copied.
+        count(b"stack-activated", abilities(false).count(), out);
+        for entry in abilities(false) {
+            entry.id.encode_canonical(out);
+            script(entry, out);
+        }
+        // CR 603.3. Triggered abilities that aren't on the stack yet, in the order they triggered.
+        let waiting = self.waiting.len().saturating_add(self.inherent.len());
+        count(b"waiting-triggers", waiting, out);
+        let sourced = self.waiting.iter().map(|(t, a)| (t, Some(a)));
+        for (t, ability) in sourced.chain(self.inherent.iter().map(|t| (t, None))) {
+            put_origin(t, out);
+            t.controller.encode_canonical(out);
+            t.source.encode_canonical(out);
+            t.ability_id.encode_canonical(out);
+            t.bindings.encode_canonical(out);
+            t.occurrences.encode_canonical(out);
+            put_ability(t.snapshot.as_deref().or(ability), out);
+        }
+        // CR 724.1. Who decides for whom, now and in the next turn.
+        self.control.encode(out);
+    }
+}
+
+/// Where a trigger came from (CR-098). The ability id tells the sourceless ones apart.
+fn put_origin(trigger: &PendingTrigger, out: &mut Vec<u8>) {
+    use crate::triggers::TriggerOrigin;
+    let tag = match trigger.origin {
+        TriggerOrigin::Event => 0,
+        TriggerOrigin::State => 1,
+        TriggerOrigin::Delayed => 2,
+        TriggerOrigin::Reflexive => 3,
+        TriggerOrigin::Sourceless(_) => 4,
+    };
+    fineprint_base::encode::put_variant(out, tag);
+}
+
+fn put_ability(ability: Option<&TriggeredAbilityAST>, out: &mut Vec<u8>) {
+    ability.is_some().encode_canonical(out);
+    if let Some(ability) = ability {
+        crate::layers::put_typed(out, ability);
     }
 }
 

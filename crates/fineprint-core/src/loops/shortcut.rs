@@ -14,6 +14,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use fineprint_base::encode::{CanonicalEncode, put_variant};
 use fineprint_base::ids::PlayerId;
 
 use crate::choice::{ChoicePayload, ChoiceResponse};
@@ -614,6 +615,40 @@ pub struct ShortcutRound {
     responded: usize,
     /// The current ending point.
     current_end: u64,
+}
+
+impl CanonicalEncode for ShortcutItem {
+    /// A step 0 (player, choice), a repetition 1 (count, body) or a conditional action 2.
+    fn encode_canonical(&self, out: &mut Vec<u8>) {
+        match self {
+            ShortcutItem::Step(step) => {
+                put_variant(out, 0);
+                step.player.encode_canonical(out);
+                step.choice.encode_canonical(out);
+            }
+            ShortcutItem::Repeat { count, body } => {
+                put_variant(out, 1);
+                count.encode_canonical(out);
+                body.encode_canonical(out);
+            }
+            ShortcutItem::Conditional { description } => {
+                put_variant(out, 2);
+                description.encode_canonical(out);
+            }
+        }
+    }
+}
+
+impl CanonicalEncode for ShortcutRound {
+    /// The proposer, the proposed items, the turn order, the current end and the number of
+    /// responses so far (REQ-NFR-006). The rest follows from these.
+    fn encode_canonical(&self, out: &mut Vec<u8>) {
+        self.proposal.proposer.encode_canonical(out);
+        self.proposal.items.encode_canonical(out);
+        self.turn_order.encode_canonical(out);
+        self.current_end.encode_canonical(out);
+        (self.responded as u64).encode_canonical(out);
+    }
 }
 
 impl ShortcutRound {

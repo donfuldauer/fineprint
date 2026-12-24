@@ -14,6 +14,8 @@ use core::fmt;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
+use fineprint_base::encode::CanonicalEncode;
+use fineprint_base::hash::{Digest, sha256};
 use fineprint_base::ids::{IdGenerator, PlayerId};
 use fineprint_base::prng::ALGORITHM_ID;
 use fineprint_dsl::card::{CardDefinitionDSL, DSL_VERSION, SupportStatus, check_dsl_version};
@@ -53,6 +55,8 @@ use crate::view::{
 use crate::zones::{MoveRequest, Position, ZoneKind, Zones, ZonesConfig};
 
 mod advice;
+#[cfg(test)]
+mod checkpoint_tests;
 mod demo_stack;
 #[cfg(test)]
 mod failed_call_tests;
@@ -340,6 +344,22 @@ enum Terminal {
 /// The choice session of one run sequence (the game start, or one turn).
 type Chunk = ChoiceSession<World, (), Procedure>;
 
+/// A game around the current one (CR 730.1a).
+struct Parent {
+    chunk: Chunk,
+    /// Its match checkpoint as the child started (CR-098). It doesn't change until the child ends.
+    checkpoint: Digest,
+}
+
+impl Parent {
+    fn snapshot(&self) -> Parent {
+        Parent {
+            chunk: self.chunk.snapshot(),
+            checkpoint: self.checkpoint,
+        }
+    }
+}
+
 /// Derived output for export only. Never part of the game hash or save file.
 struct Journal {
     // Definitions used by a now-rewound timeline still matter to strict replay.
@@ -357,7 +377,7 @@ struct Journal {
 
 /// One match.
 struct Session {
-    parents: Vec<Chunk>,
+    parents: Vec<Parent>,
     root: Option<Arc<fork::Root>>,
     sandbox: crate::sandbox::SandboxMode<Arc<World>>,
     edits: Vec<(usize, String)>,
@@ -412,7 +432,7 @@ impl Settled {
 
 /// What an accepted call may change before it can still fail (REQ-API-002).
 struct Saved {
-    parents: Vec<Chunk>,
+    parents: Vec<Parent>,
     chunk: Option<Chunk>,
     tap: Tap,
     live: World,
@@ -714,7 +734,7 @@ impl Session {
         f: impl FnOnce(&mut Self) -> Result<T, ApiError>,
     ) -> Result<T, ApiError> {
         let saved = Saved {
-            parents: self.parents.iter().map(Chunk::snapshot).collect(),
+            parents: self.parents.iter().map(Parent::snapshot).collect(),
             chunk: self.chunk.as_ref().map(Chunk::snapshot),
             tap: Arc::clone(&self.tap),
             live: self.live.clone(),
@@ -769,8 +789,9 @@ impl Session {
                         let child = child_world(&self.live, seed)?;
                         let next = ChoiceSession::start(child, procedure(Arc::clone(&self.tap)))
                             .map_err(internal)?;
-                        self.parents
-                            .push(self.chunk.replace(next).ok_or(ApiError::NoPendingChoice)?);
+                        let checkpoint = world_checkpoint(&self.live, self.parents.last(), true);
+                        let chunk = self.chunk.replace(next).ok_or(ApiError::NoPendingChoice)?;
+                        self.parents.push(Parent { chunk, checkpoint });
                         out.leave_game(self.live.play.domain.iter().skip(seen.markers));
                         seen = Reported::default();
                         out.logged = 0;
@@ -823,7 +844,7 @@ impl Session {
         &mut self,
         excluded: std::collections::BTreeSet<fineprint_base::ids::CardId>,
     ) -> Result<Reported, ApiError> {
-        let chunk = self.parents.pop().ok_or(ApiError::NoPendingChoice)?;
+        let chunk = self.parents.pop().ok_or(ApiError::NoPendingChoice)?.chunk;
         let mut base = chunk.base().clone();
         base.play.returned_children.push_back(excluded);
         let next = ChoiceSession::replay(base, procedure(Arc::clone(&self.tap)), chunk.answers())
@@ -1130,17 +1151,13 @@ impl Session {
 
     // CR-075: this fingerprint includes private components and must stay out of views.
     fn match_checkpoint(&self) -> String {
-        use crate::txn::Transactional;
-        use fineprint_base::{encode::CanonicalEncode, hash::sha256};
-        let w = &self.live;
-        let mut bytes = b"fineprint-match-v1".to_vec();
-        w.state_hash().encode_canonical(&mut bytes);
-        w.memories.encode_canonical(&mut bytes);
-        w.lki.encode_canonical(&mut bytes);
-        (w.defs.len() as u64).encode_canonical(&mut bytes);
-        for (card, def) in w.defs.iter() {
-            card.encode_canonical(&mut bytes);
-            def.definition_hash.encode_canonical(&mut bytes);
+        // Nothing is open once the match is over or paused.
+        let open = self.chunk.is_some();
+        let mut bytes = checkpoint_bytes(&self.live, self.parents.last(), open);
+        if open && (self.shortcut.is_some() || self.excluded.is_some()) {
+            bytes.extend_from_slice(b"shortcut");
+            self.shortcut.encode_canonical(&mut bytes);
+            self.excluded.encode_canonical(&mut bytes);
         }
         format!("0x{}", sha256(&bytes).to_hex())
     }
@@ -1231,6 +1248,33 @@ impl Session {
             state: self.live.game.serialize().map_err(internal)?,
         })
     }
+}
+
+/// The match checkpoint of the recorded world `w` inside `parent`, without a shortcut (CR-098).
+/// `open` is false if `w` waits for no answer.
+fn world_checkpoint(w: &World, parent: Option<&Parent>, open: bool) -> Digest {
+    sha256(&checkpoint_bytes(w, parent, open))
+}
+
+fn checkpoint_bytes(w: &World, parent: Option<&Parent>, open: bool) -> Vec<u8> {
+    use crate::txn::Transactional;
+    let mut bytes = b"fineprint-match-v1".to_vec();
+    w.state_hash().encode_canonical(&mut bytes);
+    w.memories.encode_canonical(&mut bytes);
+    w.lki.encode_canonical(&mut bytes);
+    (w.defs.len() as u64).encode_canonical(&mut bytes);
+    for (card, def) in w.defs.iter() {
+        card.encode_canonical(&mut bytes);
+        def.definition_hash.encode_canonical(&mut bytes);
+    }
+    if open {
+        w.play.open.encode(&mut bytes);
+    }
+    if let Some(parent) = parent {
+        bytes.extend_from_slice(b"subgame-parent");
+        parent.checkpoint.encode_canonical(&mut bytes);
+    }
+    bytes
 }
 
 /// The registered definitions as deck validation reads them.

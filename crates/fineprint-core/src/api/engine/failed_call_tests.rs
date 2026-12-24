@@ -83,10 +83,10 @@ fn respond(
 }
 
 /// Breaks the game around the subgame: its next run ends with a hard error. Returns the intact one.
-fn break_parent(e: &mut RulesEngine, id: MatchSessionId) -> Chunk {
+fn break_parent(e: &mut RulesEngine, id: MatchSessionId) -> Parent {
     let s = e.session_mut(id).unwrap();
     let parent = s.parents.pop().unwrap();
-    let mut base = parent.base().clone();
+    let mut base = parent.chunk.base().clone();
     base.break_invariant(true);
     // Only this run ignores the error, to reach the point where the game waits.
     let real = procedure(Arc::new(Mutex::new(None)));
@@ -94,9 +94,12 @@ fn break_parent(e: &mut RulesEngine, id: MatchSessionId) -> Chunk {
         w.break_invariant(false);
         real(w, c)
     });
-    let broken = ChoiceSession::replay(base, tolerant, parent.answers()).unwrap();
-    assert_eq!(broken.pending(), parent.pending());
-    s.parents.push(broken);
+    let broken = ChoiceSession::replay(base, tolerant, parent.chunk.answers()).unwrap();
+    assert_eq!(broken.pending(), parent.chunk.pending());
+    s.parents.push(Parent {
+        chunk: broken,
+        checkpoint: parent.checkpoint,
+    });
     parent
 }
 

@@ -1660,22 +1660,33 @@ impl World {
             self.cap_trigger_divisions(trigger, ability);
         }
         let inherent = std::mem::take(&mut self.play.inherent);
-        let placement = place_triggers(
+        let placed = place_triggers(
             self,
             choices,
             apnap,
             pending
                 .iter()
                 .map(|(p, _)| p.clone())
-                .chain(inherent)
+                .chain(inherent.iter().cloned())
                 .collect(),
-        )?;
+        );
+        let placement = match placed {
+            Ok(placement) => placement,
+            Err(e) => {
+                if matches!(e, Interrupt::Pending(_)) {
+                    // REQ-NFR-006. None of them is on the stack yet.
+                    self.play.waiting = pending;
+                    self.play.inherent = inherent;
+                }
+                return Err(e);
+            }
+        };
         // CR 603.8, 113.2c. The board is still the one on which the state triggers triggered.
         let state_key = |w: &World, t: &PendingTrigger| {
             let source = t.source.filter(|_| t.origin == TriggerOrigin::State)?;
             Some(w.limit_key(source, &t.ability_id))
         };
-        for s in &placement.stacked {
+        for (n, s) in placement.stacked.iter().enumerate() {
             let t = &s.trigger;
             let a = t
                 .snapshot
@@ -1736,7 +1747,20 @@ impl World {
                         fault = Some(*e);
                         break;
                     }
-                    Err(e) => return Err(e),
+                    Err(e) => {
+                        if matches!(e, Interrupt::Pending(_)) {
+                            // REQ-NFR-006. This one and the later ones aren't on the stack yet.
+                            for s in &placement.stacked[n..] {
+                                let t = s.trigger.clone();
+                                let sourced = pending.iter().find(|(p, _)| *p == t);
+                                match t.snapshot.as_deref().or(sourced.map(|(_, a)| a)) {
+                                    Some(a) => self.play.waiting.push((t.clone(), a.clone())),
+                                    None => self.play.inherent.push(t),
+                                }
+                            }
+                        }
+                        return Err(e);
+                    }
                 }
             }
             if let Some(e) = fault {

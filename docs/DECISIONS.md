@@ -18423,3 +18423,42 @@ The unit test `req_api_002_malformed_granted_keyword_does_not_panic` of #426 ass
 **Cost:** the copy before an instruction, measured again after the change (optimisation level 1, one run, plain artifact tokens on the battlefield). It is copied and dropped in 3 µs with 1 permanent, 9 µs with 21 and 229 µs with 1001. One `GAIN_LIFE` takes 141 µs, 742 µs and 82 ms, so the copy is 2 % of it at most. An earlier run, before the change, measured 7 µs, 12 µs and 277 µs for the copy, and 350 µs, 1.6 ms and 163 ms for the instruction. Instructions that only run others get no copy.
 
 **Alternatives:** treating every procedure error as a definition error (see above); reading what can't be evaluated as 0 (see above); a copy only for instructions that are known to fail late (the list would have to follow every change); refusing at registration everything that can fail (much depends on the state of the match, and a casual host may let in a card with faults); no longer offering costs that can't be paid now (a mana ability could still make them payable); a pause for the host (the match can't continue by itself).
+
+## #421 — Triggers, open actions, subgames and other live state in the match checkpoint
+
+**Decision:** the trusted match checkpoint covers the live state that the issue names, in tagged parts that are written only when they are not empty (CR-098).
+
+1. *World state* goes into the transactional digest: `returned-children`, `sandbox-injections`, `stack-triggers`, `stack-activated`, `waiting-triggers`, `player-control`.
+2. *What isn't in the recorded world* goes into the match checkpoint only, so rollbacks and sandbox comparisons don't change: `open-action`, `subgame-parent`, `shortcut`.
+3. *Open action.* The answers since the last ordinary decision, which is the last one from which the session can go on (`restore_edit`), not what `fork::boundary` accepts. A run remembers its question id; an answer has the index of its question. An instruction puts the id back, because the mulligans of a game restarted by it are no decisions of the match around it. Also covered: departures at a later question, and sandbox edits that still ask something, with the answers they interrupted.
+4. *Parent of a child game.* Its 32-byte checkpoint as the child began, stored beside it. A fork computes it from the sampled parent.
+5. *Choice between two skips of a turn.* The recorded world has the scheduler as it was before the turn was selected, on every interrupted path up to the start of that turn. No tag is added. Saves, forks and edits at that question start from the run's base, so no turn is resumed.
+6. *Waiting triggers* stay in the recorded world while their order, targets, modes or division are asked for.
+7. *Activated abilities* had the same gap as triggers: two abilities of one source, activated in either order, had equal checkpoints. A copy of an ability is an entry of its own with its own instructions, so the same two parts cover it.
+
+All parts were reproduced with pairs of matches that had equal checkpoints and went on differently. No part is left out.
+
+**Determinized forks (REQ-API-004).** Two matches that differ only in what the viewer doesn't know give the same save, key and checkpoint. The new parts, and tests of them, needed the following:
+
+- *Cards lost in a child game* (`returned-children`): in place of unknown library cards the sample has as many unknown cards of the same owner, from the top of the sampled library.
+- *Excluded action of a shortened shortcut:* it is set only if the action is on the player's menu, which can depend on a hidden hand. A viewer who doesn't see that menu gets the exclusion only if the action is passing. Before, the key showed it.
+- *Pairs of child and parent cards:* a child game numbers the library cards from top to bottom, so the real pairs showed the order of the library through the key. The sample pairs them in the order of the sampled library, except for the cards that the viewer identified in the child.
+- *Unrevealed picks of another player.* A search without a reveal (CR 701.23e), or a card put from a hand into a library, asks with `hidden: false`, so the fork kept the real object. The fork now replaces each picked or ordered card that was in a hidden zone, that the viewer couldn't identify and that wasn't shown since, by a card that the sampled question offers from the same zone. The number stays, the stated quality holds, and finding nothing stays finding nothing. It is kept for the chooser, for a player who controls the chooser (CR 724.4), for those the request reveals it to, and when the viewer already knew the card. If the sample offers too few such cards, the fork is refused as for other samples that can't resume the action; another salt can succeed.
+- *Around a child game* the fork now samples the world before the resolution that began the child, as it already did for a question inside a resolution. The state inside it has the picked card in another zone, which changed the sample.
+
+The bindings and abilities of triggers, player control and an open proposal are public, or name only objects that the sample keeps.
+
+**Rationale:** REQ-NFR-006, REQ-CORE-006, REQ-API-005. The recorded world is the one before the open action, so only its answers tell two futures apart. A parent doesn't change while its child runs, so one digest is enough. The digest of the injections covers every kind of injected effect. The `hidden` flag means that the choice itself is secret, its size included, and it is read by views, events and clients. A search isn't secret in that sense, so the flag stays and the fork judges the zone.
+
+**Findings that needed no change:**
+
+- `resolve_designation` runs on the world itself and not on a clone, by reading. If it asks something, the effects before the question are in the recorded world as well as implied by the answers. The checkpoint stays a function of the same history, because every continuation starts from the base of the run.
+- `play.entry` stays set when a resolution suspends. It is neither hashed nor saved, and it is set again before it is read.
+
+**Not covered here** (outside the parts that the issue decides on):
+
+- While a player decides on a mulligan, the decisions that others made in the same round are in no part: "keep" and "mulligan" of the first player give equal checkpoints at the question of the second. Reproduced. `root_key` has them (`StartCursor`).
+- Rewinding from a child game to a decision before it began leaves the parent in the session. Reproduced; older than this change.
+- The new ids of library cards after a child game follow the real order, and a hidden card in a hand keeps its physical id in the sample. Two matches that differ there can still give different fork keys at later decisions. Older than this change.
+
+**Alternatives:** relying on the recorded actions for earlier answers, hashing the working state of a resolution, encoding the whole parent, encoding both registries of injected effects, one pull request per part, a new checkpoint version (all rejected in the issue). For the picks: leaving such answers out of `open-action` (matches with different answers must differ); setting `hidden` on the requests (see above); the default answer (it finds nothing, although the viewer saw that a card was found).

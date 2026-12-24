@@ -58,6 +58,7 @@ impl World {
             self.turn_state = TurnState::new();
         }
         self.play.decision = Some(index);
+        self.play.last_decision = Some(index);
     }
 
     // CR 400.5, 608.2c. A sandbox insertion has no cast or cast-trigger

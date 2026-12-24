@@ -206,7 +206,12 @@ impl World {
     ) -> Result<(), Interrupt> {
         // What an instruction asks is part of it, also when no resolution surrounds it.
         self.play.decision = None;
-        self.work_scope(|w| w.carry_out(choices, ctx, i))
+        // CR 728.1. The mulligans of a game that restarts here are questions of the instruction:
+        // the match goes on from the decision before it.
+        let last = self.play.last_decision;
+        let result = self.work_scope(|w| w.carry_out(choices, ctx, i));
+        self.play.last_decision = last;
+        result
     }
 
     /// Records the world for the question that suspends `result`. The outermost caller writes

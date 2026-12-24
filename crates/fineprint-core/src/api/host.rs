@@ -1693,17 +1693,19 @@ impl TurnHost for World {
 pub(super) fn advance(w: &mut World, choices: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
     // The newest command temporarily interrupts the previous decision.
     // Resume the unfinished action after its edits have settled.
-    for edit in std::mem::take(&mut w.play.interventions).into_iter().rev() {
+    w.play.open.edits = std::mem::take(&mut w.play.interventions);
+    while let Some(edit) = w.play.open.edits.last().cloned() {
         w.intervene(&edit, choices)?;
         if w.game_over.is_some() {
             return Ok(());
         }
         choices.resume_interrupted(edit.answers);
+        w.play.open.edits.pop();
     }
     if w.game_over.is_some() {
         return Ok(());
     }
-    let Some(mut scheduler) = w.scheduler.take() else {
+    let Some(scheduler) = w.scheduler.take() else {
         let options = w.start.clone();
         let mut cursor = w.play.opening.take();
         let result = crate::turn::start::run_from_cursor(w, &options, choices, &mut cursor);
@@ -1714,6 +1716,23 @@ pub(super) fn advance(w: &mut World, choices: &mut ChoiceContext<'_>) -> Result<
         w.scheduler = Some(TurnScheduler::new(report.starting_player));
         return Ok(());
     };
+    // REQ-NFR-006, CR 614.10. A question asked between two turns belongs to no turn. The next run
+    // selects the turn again, so the recorded world has the turns and skips as they were before.
+    let before = w.play.suspended.is_none().then(|| scheduler.clone());
+    let result = take_turn(w, scheduler, choices);
+    if result.is_err() && w.scheduler.is_none() {
+        w.scheduler = before;
+    }
+    result
+}
+
+/// The rest of the current turn if it was suspended, otherwise the next one. Puts the scheduler
+/// back once a turn began or none is left.
+fn take_turn(
+    w: &mut World,
+    mut scheduler: TurnScheduler,
+    choices: &mut ChoiceContext<'_>,
+) -> Result<(), Interrupt> {
     scheduler.set_teams(crate::format::paired::teams(&w.game));
     let registry = TurnBasedRegistry::standard();
     if let Some(choice) = w.play.suspended.take() {
@@ -1821,14 +1840,35 @@ pub(super) fn procedure(tap: Tap) -> Procedure {
             crate::format::subgames::enabled(&w.format).then(|| Arc::new(Mutex::new(None)));
         w.play.unfinished = Some(Default::default());
         w.play.decision = None;
+        w.play.last_decision = None;
+        w.play.open = Default::default();
+        let left = w.play.nested_departures.clone();
         let result = advance(w, choices);
         let checkpoint = w.play.child_checkpoint.take();
-        w.apply_nested_losses(choices.next_request_id().get())?;
+        let now = choices.next_request_id().get();
+        w.apply_nested_losses(now)?;
+        let edits = std::mem::take(&mut w.play.open.edits);
         if matches!(result, Err(Interrupt::Pending(_))) {
-            let pending = checkpoint
+            let mut pending = checkpoint
                 .as_ref()
                 .and_then(read_tap)
+                .map(|mut child| {
+                    child.play.before_child = Some(Arc::new(w.clone()));
+                    child
+                })
                 .unwrap_or_else(|| w.clone());
+            // REQ-NFR-006. A departure at the decision itself is in the world already.
+            let last = w.play.last_decision;
+            let from = last.unwrap_or(0);
+            pending.play.open = play::OpenAction {
+                answers: choices.answers_since(from).to_vec(),
+                departures: left
+                    .into_iter()
+                    .filter(|&(at, _)| at <= now && last.is_none_or(|last| at > last))
+                    .map(|(at, p)| (at - from, p))
+                    .collect(),
+                edits,
+            };
             write_tap(&tap, Some(pending));
         }
         result

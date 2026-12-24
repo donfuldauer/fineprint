@@ -85,6 +85,9 @@ pub struct ChoiceContext<'a> {
     resumed: usize,
     /// New answers consumed so far in this run.
     position: usize,
+    /// Every answer consumed so far in this run, resumed ones included. The answer to the
+    /// question with id `n` is at index `n`.
+    consumed: Vec<ChoiceResponse>,
     /// The digest of the request this run suspended on, once it has.
     suspended: Option<Digest>,
     /// A protocol misuse seen in this run (reported even if the procedure swallows it).
@@ -144,6 +147,7 @@ impl<'a> ChoiceContext<'a> {
             interrupted: Default::default(),
             resumed: 0,
             position: 0,
+            consumed: Vec::new(),
             departures: Departures::default(),
             suspended: None,
             misuse: None,
@@ -212,6 +216,14 @@ impl ChoiceContext<'_> {
         RequestId::new(
             u64::try_from(self.position.saturating_add(self.resumed)).unwrap_or(u64::MAX),
         )
+    }
+
+    /// The answers this run consumed from the question `from` on.
+    pub(crate) fn answers_since(&self, from: u64) -> &[ChoiceResponse] {
+        usize::try_from(from)
+            .ok()
+            .and_then(|from| self.consumed.get(from..))
+            .unwrap_or_default()
     }
 
     /// The id of the last question this run asked, whose answer is the one to refuse.
@@ -392,6 +404,7 @@ impl ChoiceContext<'_> {
         if let Some(answer) = self.interrupted.pop_front() {
             request.validate(&answer).map_err(ChoiceError::Procedure)?;
             self.resumed += 1;
+            self.consumed.push(answer.clone());
             return Ok(answer);
         }
         let index = self.position;
@@ -403,6 +416,7 @@ impl ChoiceContext<'_> {
                     return Err(Interrupt::Error(e));
                 }
                 self.position += 1;
+                self.consumed.push(answer.clone());
                 Ok(answer.clone())
             }
             #[cfg(feature = "simulation")]

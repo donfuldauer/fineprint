@@ -12,11 +12,12 @@ use crate::effects::ContinuousHost;
 use crate::interp::{ChosenValue, EvalContext, Referent};
 use crate::layers::{EffectOrigin, PlayerAffected, PlayerPassEffect, RuleEffect};
 use crate::resolve::{EntryKind, StackEntry};
+use crate::sandbox::SandboxCommand;
 use crate::triggers::{EventField, PendingTrigger, TriggerOrigin};
 use crate::turn::PlanItem;
 use crate::turn::control::SkipWindow;
 use fineprint_base::ids::{EffectId, LinkId, Timestamp};
-use fineprint_dsl::ability::{FilterValue, RuleModification};
+use fineprint_dsl::ability::{FilterValue, RuleModification, TriggeredAbilityAST};
 use fineprint_dsl::expr::PlayerSelectorAST;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -545,4 +546,277 @@ fn req_nfr_006_waiting_replacement_leaves_no_event_position() {
     .expect("starts");
     assert!(matches!(session.status(), Status::Pending(_)), "the MAY");
     assert_no_position(&read_tap(&tap).expect("recorded"));
+}
+
+fn upkeep_ability(life: i64) -> TriggeredAbilityAST {
+    serde_json::from_value(json!({"kind": "TRIGGERED", "abilityId": "t",
+        "trigger": {"mode": "PHASE_STEP", "step": "UPKEEP", "whose": {"ref": "CONTROLLER"}},
+        "effect": [{"op": "GAIN_LIFE", "player": {"ref": "CONTROLLER"},
+            "amount": {"LITERAL": life}}]}))
+    .expect("ability")
+}
+
+fn a_trigger(source: ObjectId) -> PendingTrigger {
+    PendingTrigger {
+        snapshot: Some(Box::new(upkeep_ability(1))),
+        occurrences: vec![],
+        origin: TriggerOrigin::Event,
+        controller: P1,
+        source: Some(source),
+        ability_id: "t".into(),
+        bindings: Default::default(),
+        optional: false,
+        responds_to_trigger: false,
+        targets: vec![],
+        modes: None,
+    }
+}
+
+fn bound(t: &mut PendingTrigger, name: &str, value: i64) {
+    let value = EventField::Value(FilterValue::Int(value));
+    t.bindings.insert(name.into(), value);
+}
+
+fn entry(id: u64, source: ObjectId, kind: EntryKind) -> StackEntry {
+    StackEntry {
+        id: ObjectId::new(id),
+        controller: P1,
+        owner: P1,
+        source: Some(source),
+        kind,
+        has_intervening_if: false,
+        instructions: vec![],
+        targets: vec![],
+    }
+}
+
+fn slot(max: u64) -> fineprint_dsl::ability::TargetSlotAST {
+    serde_json::from_value(
+        json!({"slot": 0, "min": 0, "max": max, "selector": {"pred": "IS_PLAYER"}}),
+    )
+    .expect("slot")
+}
+
+const LATER: ObjectId = ObjectId::new(900);
+
+fn pop(w: &mut World) {
+    w.play.stack.clear();
+    w.play.slots.clear();
+}
+
+/// REQ-NFR-006, REQ-CORE-006, CR 603.3. Every field of a triggered ability on the stack that
+/// decides what it does, once. The number `trigger-x` holds is not written again.
+#[test]
+fn req_nfr_006_triggers_on_the_stack_are_covered() {
+    let (w, id) = world(1, 0);
+    let add = |edit: fn(&mut PendingTrigger)| {
+        move |w: &mut World| {
+            let mut t = a_trigger(id);
+            edit(&mut t);
+            let entry = entry(900, id, EntryKind::Triggered(t));
+            w.play.stack.push(entry);
+        }
+    };
+    let instructions = |w: &mut World| {
+        add(|_| ())(w);
+        w.play.stack[0].instructions = upkeep_ability(1).effect;
+    };
+    let slots = |max: u64| {
+        move |w: &mut World| {
+            add(|_| ())(w);
+            w.play.slots.insert(LATER, vec![slot(max)]);
+        }
+    };
+    assert_part(
+        &w,
+        &[
+            &add(|_| ()),
+            &add(|t| t.origin = TriggerOrigin::State),
+            &add(|t| t.origin = TriggerOrigin::Delayed),
+            &add(|t| t.origin = TriggerOrigin::Reflexive),
+            &add(|t| t.ability_id = "u".into()),
+            &add(|t| bound(t, "amount", 1)),
+            &add(|t| bound(t, "amount", 2)),
+            &add(|t| bound(t, undefined_x::TRIGGER_X, 2)),
+            &add(|t| t.snapshot = None),
+            &add(|t| t.snapshot = Some(Box::new(upkeep_ability(5)))),
+            &instructions,
+            &slots(1),
+            &slots(2),
+        ],
+        pop,
+    );
+    let mut with_x = w.clone();
+    add(|t| bound(t, undefined_x::TRIGGER_X, 2))(&mut with_x);
+    let key = undefined_x::TRIGGER_X.as_bytes();
+    let bytes = written(&with_x);
+    assert!(!bytes.windows(key.len()).any(|b| b == key));
+    assert!(has(&with_x, "stack-triggers") && !has(&with_x, "stack-activated"));
+    assert!(!has(&w, "stack-triggers"));
+}
+
+/// REQ-NFR-006, CR 602.2a. An activated ability on the stack has its instructions and slots.
+#[test]
+fn req_nfr_006_activated_abilities_on_the_stack_are_covered() {
+    let (w, id) = world(1, 0);
+    let add = |life: Option<i64>, slots: bool| {
+        move |w: &mut World| {
+            let mut entry = entry(900, id, EntryKind::Activated);
+            entry.instructions = life.map(|n| upkeep_ability(n).effect).unwrap_or_default();
+            w.play.stack.push(entry);
+            if slots {
+                w.play.slots.insert(LATER, vec![slot(1)]);
+            }
+        }
+    };
+    assert_part(
+        &w,
+        &[
+            &add(None, false),
+            &add(Some(1), false),
+            &add(Some(5), false),
+            &add(Some(1), true),
+        ],
+        pop,
+    );
+    let mut on_stack = w.clone();
+    add(Some(1), false)(&mut on_stack);
+    assert!(has(&on_stack, "stack-activated") && !has(&on_stack, "stack-triggers"));
+    assert!(!has(&w, "stack-activated"));
+}
+
+/// REQ-NFR-006, CR 603.3, 603.3b. Every field of a waiting trigger, and their order.
+#[test]
+fn req_nfr_006_waiting_triggers_are_covered() {
+    let (w, id) = world(1, 0);
+    let add = |edit: fn(&mut PendingTrigger), life: i64| {
+        move |w: &mut World| {
+            let mut t = a_trigger(id);
+            t.snapshot = None;
+            edit(&mut t);
+            w.play.waiting.push((t, upkeep_ability(life)));
+        }
+    };
+    let inherent = |w: &mut World| {
+        let mut t = a_trigger(id);
+        t.snapshot = None;
+        w.play.inherent.push(t);
+    };
+    let two = |first: i64, second: i64| {
+        move |w: &mut World| {
+            add(|_| (), first)(w);
+            add(|_| (), second)(w);
+        }
+    };
+    assert_part(
+        &w,
+        &[
+            &add(|_| (), 1),
+            &add(|_| (), 5),
+            &add(|t| t.origin = TriggerOrigin::Delayed, 1),
+            &add(|t| t.controller = P2, 1),
+            &add(|t| t.source = None, 1),
+            &add(|t| t.ability_id = "u".into(), 1),
+            &add(|t| bound(t, "amount", 1), 1),
+            &add(|t| bound(t, undefined_x::TRIGGER_X, 1), 1),
+            &inherent,
+            &two(1, 5),
+            &two(5, 1),
+        ],
+        |w| {
+            w.play.waiting.clear();
+            w.play.inherent.clear();
+        },
+    );
+    assert!(!has(&w, "waiting-triggers"));
+}
+
+/// REQ-NFR-006, CR 724.1a. Pending and active control of another player.
+#[test]
+fn req_nfr_006_control_of_a_player_is_covered() {
+    let (w, _) = world(1, 0);
+    let add =
+        |of: PlayerId, by: PlayerId| move |w: &mut World| w.play.control.add_control_effect(of, by);
+    let both = |w: &mut World| {
+        add(P1, P2)(w);
+        add(P2, P1)(w);
+    };
+    let active = |w: &mut World| {
+        add(P2, P1)(w);
+        w.play.control.begin_turn(P2);
+    };
+    assert_part(&w, &[&add(P2, P1), &add(P1, P2), &both, &active], |w| {
+        w.play.control = Default::default()
+    });
+    assert!(!has(&w, "player-control"));
+}
+
+/// REQ-NFR-006, CR 730.5. The children that ended in the open resolution, in order.
+#[test]
+fn req_nfr_006_returned_children_are_covered() {
+    let (w, _) = world(1, 0);
+    let ended = |children: &[&[u64]]| {
+        let children: Vec<BTreeSet<CardId>> = children
+            .iter()
+            .map(|c| c.iter().copied().map(CardId::new).collect())
+            .collect();
+        move |w: &mut World| w.play.returned_children = children.clone().into()
+    };
+    assert_part(
+        &w,
+        &[
+            &ended(&[&[]]),
+            &ended(&[&[1]]),
+            &ended(&[&[1, 2]]),
+            &ended(&[&[1], &[2]]),
+            &ended(&[&[2], &[1]]),
+        ],
+        |w| w.play.returned_children.clear(),
+    );
+    assert!(!has(&w, "returned-children"));
+}
+
+/// REQ-NFR-006. The open action is no part of the digest that rollbacks and edits compare. Every
+/// field of it is written, and nothing at an ordinary decision.
+#[test]
+fn req_nfr_006_open_action_is_written_apart_from_the_state() {
+    use super::play::OpenAction;
+    let edit = |command: Option<SandboxCommand>, settle: bool, answers: Vec<ChoiceResponse>| {
+        Intervention {
+            movement: command,
+            settle,
+            answers,
+        }
+    };
+    let open = |answers: &[ChoiceResponse], departures: &[(u64, PlayerId)], edits| OpenAction {
+        answers: answers.to_vec(),
+        departures: departures.to_vec(),
+        edits,
+    };
+    let back = SandboxCommand::RewindToSnapshot { ticks: 1 };
+    let mut seen = BTreeSet::new();
+    let (mut w, _) = world(1, 0);
+    let digest = w.state_hash();
+    for (n, part) in [
+        open(&[], &[], vec![]),
+        open(&[ChoiceResponse::No], &[], vec![]),
+        open(&[ChoiceResponse::Yes], &[], vec![]),
+        open(&[], &[(1, P1)], vec![]),
+        open(&[], &[(2, P1)], vec![]),
+        open(&[], &[(1, P2)], vec![]),
+        open(&[], &[], vec![edit(None, false, vec![])]),
+        open(&[], &[], vec![edit(None, true, vec![])]),
+        open(&[], &[], vec![edit(Some(back), false, vec![])]),
+        open(&[], &[], vec![edit(None, false, vec![ChoiceResponse::No])]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut out = Vec::new();
+        part.encode(&mut out);
+        assert_eq!(out.is_empty(), n == 0);
+        assert!(seen.insert(out), "{n}");
+        w.play.open = part;
+        assert_eq!(w.state_hash(), digest);
+    }
 }

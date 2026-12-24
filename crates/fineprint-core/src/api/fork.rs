@@ -9,8 +9,6 @@ use crate::fork::{
     physical_cards,
 };
 use crate::txn::Transactional;
-use fineprint_base::encode::CanonicalEncode;
-use fineprint_base::hash::sha256;
 use fineprint_base::ids::{CardId, ObjectId};
 use std::collections::BTreeSet;
 
@@ -75,7 +73,10 @@ impl Root {
         }
         let mut child = Session::from_world(origin, self.world.clone(), Some(Arc::clone(self)))?;
         for (base, answers) in &self.parents {
-            child.parents.push(suspended_parent(base, answers)?.0);
+            // REQ-API-004. From the sampled game, never from the real one.
+            let (chunk, world) = suspended_parent(base, answers)?;
+            let checkpoint = world_checkpoint(&world, child.parents.last(), true);
+            child.parents.push(Parent { chunk, checkpoint });
         }
         child.shortcut.clone_from(&self.shortcut);
         child.excluded.clone_from(&self.excluded);
@@ -108,11 +109,14 @@ impl RulesEngine {
         let suspended = parent
             .parents
             .iter()
-            .map(|chunk| suspended_parent(chunk.base(), chunk.answers()).map(|(_, world)| world))
+            .map(|Parent { chunk, .. }| {
+                suspended_parent(chunk.base(), chunk.answers()).map(|(_, world)| world)
+            })
             .collect::<Result<Vec<_>, _>>()?;
         // A child also shows cards that its unfinished resolution brought out.
         let pending = parent.chunk.as_ref().and_then(Chunk::pending);
         let mut linked: Assignments = Shown::of(&parent.live, pending, viewer).definitions();
+        let mut observed = Vec::with_capacity(suspended.len());
         for child in suspended
             .iter()
             .skip(1)
@@ -120,21 +124,34 @@ impl RulesEngine {
             .rev()
         {
             linked = observed_links(child, viewer, &linked)?;
+            observed.push(linked.clone());
         }
+        let excluded = known_exclusion(parent, viewer);
         let mut parents = Vec::with_capacity(suspended.len());
         let mut keys = Vec::new();
-        for (index, (chunk, live)) in parent.parents.iter().zip(&suspended).enumerate() {
-            let (base, answers) = self.sample_world(live, Some(chunk), viewer, &opts, &linked)?;
+        let mut inner: Option<World> = None;
+        for (index, (Parent { chunk, .. }, live)) in
+            parent.parents.iter().zip(&suspended).enumerate()
+        {
+            // The state inside the resolution differs by what other players did in secret, for
+            // example the card they found. The one before it doesn't, and it shows the same.
+            let before = inner.as_ref().unwrap_or(before_child(live));
+            let (base, answers) = self.sample_world(before, Some(chunk), viewer, &opts, &linked)?;
             let (_, resumed) = suspended_parent(&base, &answers)?;
             verify_hands(live, &resumed, viewer)?;
             let child = suspended.get(index + 1).unwrap_or(&parent.live);
-            linked = inherited_links(child, &resumed)?;
-            root_key(&base, parent, &answers)?.encode_canonical(&mut keys);
+            let mut child = before_child(child).clone();
+            let known = observed.pop().unwrap_or_default();
+            sample_parents(&mut child, live, &resumed, &known)?;
+            linked = inherited_links(&child, &resumed)?;
+            inner = Some(child);
+            root_key(&base, parent, &answers, excluded)?.encode_canonical(&mut keys);
             parents.push((base, answers));
         }
+        let live = inner.as_ref().unwrap_or(&parent.live);
         let (world, prefix) =
-            self.sample_world(&parent.live, parent.chunk.as_ref(), viewer, &opts, &linked)?;
-        let mut key = root_key(&world, parent, &prefix)?;
+            self.sample_world(live, parent.chunk.as_ref(), viewer, &opts, &linked)?;
+        let mut key = root_key(&world, parent, &prefix, excluded)?;
         if !keys.is_empty() {
             key.encode_canonical(&mut keys);
             key = sha256(&keys).to_hex();
@@ -146,7 +163,7 @@ impl RulesEngine {
             parents,
             sandboxed,
             shortcut: parent.shortcut.clone(),
-            excluded: parent.excluded.clone(),
+            excluded: excluded.cloned(),
             world,
         });
         let child = root.open(root.origin())?;
@@ -213,9 +230,10 @@ impl RulesEngine {
             }
         }
         let supplementary = supplements::split_prior(&live.format, &mut context);
-        let shown = Shown::of(live, chunk.and_then(Chunk::pending), viewer);
+        let mut shown = Shown::of(live, chunk.and_then(Chunk::pending), viewer);
         let mut linked = linked.clone();
         linked.extend(shown.definitions());
+        shown.linked = linked.keys().copied().collect();
         let linked = &linked;
         let request = ForkRequest {
             determinize_for: Some(viewer),
@@ -251,6 +269,7 @@ impl RulesEngine {
             &shown.decks,
         );
         let names = SecretNames::sample(&mut world, live, &hidden);
+        sample_returned(&mut world, &hidden, linked);
         prune_departed(&mut world, viewer);
         world.prune_digital(&hidden);
         world.play.domain.clear();
@@ -361,6 +380,8 @@ struct Shown {
     cards: BTreeMap<CardId, (CardDefinitionDSL, crate::zones::ZoneId)>,
     /// Cards that were in a supplementary deck.
     decks: BTreeSet<CardId>,
+    /// These and the cards that a child game showed to have been in the library as it began.
+    linked: BTreeSet<CardId>,
 }
 
 impl Shown {
@@ -571,6 +592,37 @@ fn observed_links(
     Ok(links)
 }
 
+/// CR 730.1a. A child game numbers the library cards of the game around it from top to bottom, so
+/// its real pairs tell the hidden order (REQ-API-004). Except for the `known` cards, whose
+/// identity the viewer saw in the child, pairs the cards in the order of the sampled library.
+/// `real` and `sampled` are the game around it as the child began.
+fn sample_parents(
+    child: &mut World,
+    real: &World,
+    sampled: &World,
+    known: &Assignments,
+) -> Result<(), ApiError> {
+    let library = |world: &World, player| -> Vec<CardId> {
+        let ids = world.zones.contents(crate::zones::ZoneId::Library(player));
+        let records = ids.into_iter().filter_map(|id| world.zones.object(id));
+        records.map(|o| o.card).collect()
+    };
+    let residences = residences(child);
+    let pairs = &mut child.play.parent_cards;
+    pairs.retain(|card, _| residences.contains_key(card));
+    for player in real.zones.players() {
+        let own: BTreeSet<CardId> = library(real, player).into_iter().collect();
+        let sources = library(sampled, player);
+        let mut sources = sources.into_iter().filter(|c| !known.contains_key(c));
+        for source in pairs.values_mut() {
+            if own.contains(source) && !known.contains_key(source) {
+                *source = sources.next().ok_or_else(inconsistent_links)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Take identity from the sampled parent only. Child-local edits are not
 /// imported across the boundary, nor are hidden edits used as evidence.
 fn inherited_links(child: &World, parent: &World) -> Result<Assignments, ApiError> {
@@ -592,6 +644,11 @@ fn fork_error(error: crate::fork::ForkError) -> ApiError {
         crate::fork::ForkError::Internal(message) => ApiError::Internal(message),
         other => ApiError::IllegalResponse(other.to_string()),
     }
+}
+
+/// The world before the resolution that `live` starts a child game in.
+fn before_child(live: &World) -> &World {
+    live.play.before_child.as_deref().unwrap_or(live)
 }
 
 fn suspended_parent(base: &World, answers: &[ChoiceResponse]) -> Result<(Chunk, World), ApiError> {
@@ -773,6 +830,13 @@ fn continuation(
         // CR 103.1. Everyone already knows who plays first.
         anchor.start.starting_player = sampled.starting_player;
     }
+    // Those of the same resolution, which are the last ones.
+    let returned = sampled.play.returned_children;
+    let earlier = anchor.play.returned_children.len();
+    let earlier = earlier.saturating_sub(returned.len());
+    anchor.play.returned_children.truncate(earlier);
+    anchor.play.returned_children.extend(returned);
+    anchor.play.parent_cards = sampled.play.parent_cards;
     anchor.defs = sampled.defs;
     anchor.catalog = sampled.catalog;
     anchor.prune_digital(hidden);
@@ -934,6 +998,127 @@ fn private(r: &PendingChoiceRequest, subjects: &BTreeSet<PlayerId>) -> bool {
     r.hidden && !subjects.contains(&r.chooser) && r.reveal_to.iter().all(|p| !subjects.contains(p))
 }
 
+/// The cards that a question let another seat pick without showing them to the viewer, with the
+/// hidden zone they were in: a card found in a library (CR 701.23e) or put there from a hand
+/// (CR 400.2, 402.3). The request itself isn't secret, so its other parts, the number of cards
+/// included, are known.
+#[derive(Default)]
+struct Secret(BTreeMap<ObjectId, crate::zones::ZoneId>);
+
+impl Secret {
+    fn of(
+        world: &World,
+        r: &PendingChoiceRequest,
+        answer: &ChoiceResponse,
+        viewer: PlayerId,
+        shown: &Shown,
+    ) -> Secret {
+        Secret::among(world, r, picked(answer), viewer, shown)
+    }
+
+    /// Those of `objects` that the viewer can't identify when `world` asks `r`, and that weren't
+    /// shown since.
+    fn among(
+        world: &World,
+        r: &PendingChoiceRequest,
+        objects: Vec<ObjectId>,
+        viewer: PlayerId,
+        shown: &Shown,
+    ) -> Secret {
+        // CR 724.4. Who controls the chooser sees what the chooser sees.
+        let subjects = world.play.control.viewing_players(viewer);
+        let told =
+            subjects.contains(&r.chooser) || r.reveal_to.iter().any(|p| subjects.contains(p));
+        if told || objects.is_empty() {
+            return Secret::default();
+        }
+        let partner = crate::format::paired::partner(&world.game, viewer);
+        let now = world.unfinished(r);
+        let (zones, permanents, knowledge) = now.as_ref().map_or(
+            (&world.zones, &world.permanents, &world.play.knowledge),
+            |now| (&now.zones, &now.permanents, &now.knowledge),
+        );
+        let hidden = objects.into_iter().filter_map(|id| {
+            let record = *zones.object(id)?;
+            let known = record.zone.kind().is_public()
+                || partner.is_some_and(|p| record.zone == crate::zones::ZoneId::Hand(p))
+                || shown.cards.contains_key(&record.card)
+                || identifies_card(knowledge, permanents, record, record.card, &subjects);
+            (!known).then_some((id, record.zone))
+        });
+        Secret(hidden.collect())
+    }
+
+    /// `answer` with every secret card replaced by one that the sampled `r` offers from the same
+    /// zone, so a stated quality holds, and that nothing has shown to be somewhere else.
+    fn sample(
+        &self,
+        world: &World,
+        r: &PendingChoiceRequest,
+        answer: &ChoiceResponse,
+        viewer: PlayerId,
+        shown: &Shown,
+    ) -> Option<ChoiceResponse> {
+        use crate::choice::ChoicePayload;
+        let offered = match &r.payload {
+            ChoicePayload::SelectObjectsFromZone { candidates } => candidates.clone(),
+            ChoicePayload::OrderCards { cards, .. } => cards.clone(),
+            _ => vec![],
+        };
+        let mut pool = Secret::among(world, r, offered, viewer, shown).0;
+        let now = world.unfinished(r);
+        let zones = now.as_ref().map_or(&world.zones, |now| &now.zones);
+        pool.retain(|&id, _| {
+            zones
+                .object(id)
+                .is_some_and(|o| !shown.linked.contains(&o.card))
+        });
+        // A copy: the draws of the resolution don't move.
+        let mut prng = world.game.prng().clone();
+        let mut answer = answer.clone();
+        let lists: Vec<&mut Vec<ObjectId>> = match &mut answer {
+            ChoiceResponse::SubmitObjectSelection { objects } => vec![objects],
+            ChoiceResponse::SubmitOrdering {
+                top,
+                bottom,
+                graveyard,
+            } => vec![top, bottom, graveyard],
+            _ => return None,
+        };
+        for object in lists.into_iter().flatten() {
+            let Some(zone) = self.0.get(object) else {
+                continue;
+            };
+            let left: Vec<ObjectId> = pool
+                .iter()
+                .filter(|&(_, z)| z == zone)
+                .map(|(&id, _)| id)
+                .collect();
+            let index = prng.next_bounded(left.len() as u64)?;
+            *object = *left.get(usize::try_from(index).ok()?)?;
+            pool.remove(object);
+        }
+        Some(answer)
+    }
+}
+
+/// The objects that `answer` picks or orders.
+fn picked(answer: &ChoiceResponse) -> Vec<ObjectId> {
+    match answer {
+        ChoiceResponse::SubmitObjectSelection { objects } => objects.clone(),
+        ChoiceResponse::SubmitOrdering {
+            top,
+            bottom,
+            graveyard,
+        } => [top, bottom, graveyard]
+            .into_iter()
+            .flatten()
+            .copied()
+            .collect(),
+        _ => vec![],
+    }
+}
+
 /// Re-derives the unfinished action in the sampled world: from `anchor`, the sampled copy of
 /// `source`, to the question at which `answers` leave `source`. A priority declaration has to
 /// occur on its new menu. Other private selections of another seat are regenerated from the
@@ -951,7 +1136,8 @@ fn sampled_prefix(
         ChoiceSession::replay(world.clone(), procedure(Arc::clone(tap)), answers)
             .map_err(|_| invalid())
     };
-    let mut original = open(source, &[], &Arc::new(Mutex::new(None)))?;
+    let true_tap = Arc::new(Mutex::new(None));
+    let mut original = open(source, &[], &true_tap)?;
     let mut probe = open(anchor, &[], &tap)?;
     let subjects = source.play.control.viewing_players(viewer);
     let window = |r: &PendingChoiceRequest| hidden_window(r, &subjects);
@@ -972,6 +1158,10 @@ fn sampled_prefix(
     };
     for input in answers.iter().map(Some).chain([None]) {
         let asked = original.pending().ok_or_else(invalid)?.clone();
+        let secret = input
+            .zip(read_tap(&true_tap))
+            .map(|(input, world)| Secret::of(&world, &asked, input, viewer, shown))
+            .unwrap_or_default();
         if let Some(input) = input {
             original
                 .submit(asked.request_id, input.clone())
@@ -1020,13 +1210,61 @@ fn sampled_prefix(
             } else {
                 r.default_on_timeout.clone()
             }
-        } else {
+        } else if secret.0.is_empty() {
             input.clone()
+        } else {
+            let world = read_tap(&tap).ok_or_else(invalid)?;
+            let answer = secret.sample(&world, r, input, viewer, shown);
+            answer
+                .filter(|a| r.validate(a).is_ok())
+                .ok_or_else(invalid)?
         };
         probe.submit(r.request_id, answer).map_err(|_| invalid())?;
     }
     let world = read_tap(&tap).ok_or_else(invalid)?;
     Ok((probe, world))
+}
+
+/// The action that a shortened shortcut takes from the player with priority (CR 733.2c), if the
+/// viewer knows that it applies. For the menu of another player it applies only if the action is
+/// on the menu, which can depend on hidden cards (REQ-API-004). Passing always is.
+fn known_exclusion(session: &Session, viewer: PlayerId) -> Option<&ChoiceResponse> {
+    let chooser = session.chunk.as_ref()?.pending()?.chooser;
+    let subjects = session.live.play.control.viewing_players(viewer);
+    session
+        .excluded
+        .as_ref()
+        .filter(|&a| *a == ChoiceResponse::PassPriority || subjects.contains(&chooser))
+}
+
+/// CR 730.5. The library cards that don't return from a child game which ended in the unfinished
+/// resolution. In place of those that the viewer can't identify, `world` gets as many of the
+/// same owner from the top of its sampled library: which cards of the match they were depends on
+/// its hidden order (REQ-API-004). `hidden` are the resampled cards.
+fn sample_returned(world: &mut World, hidden: &BTreeSet<CardId>, linked: &Assignments) {
+    let sampled = |card: &CardId| hidden.contains(card) && !linked.contains_key(card);
+    let mut used = BTreeSet::new();
+    let mut children = std::mem::take(&mut world.play.returned_children);
+    for excluded in &mut children {
+        for player in world.zones.players() {
+            let cards: Vec<CardId> = world
+                .zones
+                .contents(crate::zones::ZoneId::Library(player))
+                .into_iter()
+                .filter_map(|id| world.zones.object(id).map(|o| o.card))
+                .filter(&sampled)
+                .collect();
+            let count = cards.iter().filter(|c| excluded.remove(c)).count();
+            let new: Vec<_> = cards
+                .iter()
+                .filter(|c| !used.contains(*c))
+                .take(count)
+                .collect();
+            used.extend(new.iter().copied().copied());
+            excluded.extend(new.into_iter().copied());
+        }
+    }
+    world.play.returned_children = children;
 }
 
 /// A local save key, separate from the network state hash. Include private
@@ -1035,6 +1273,7 @@ fn root_key(
     world: &World,
     parent: &Session,
     prefix: &[ChoiceResponse],
+    excluded: Option<&ChoiceResponse>,
 ) -> Result<String, ApiError> {
     let mut bytes = Vec::new();
     prefix.encode_canonical(&mut bytes);
@@ -1064,7 +1303,7 @@ fn root_key(
     {
         proposal.digest().encode_canonical(&mut bytes);
     }
-    parent.excluded.encode_canonical(&mut bytes);
+    excluded.cloned().encode_canonical(&mut bytes);
     world.state_hash().encode_canonical(&mut bytes);
     world.lki.encode_canonical(&mut bytes);
     world.memories.encode_canonical(&mut bytes);
