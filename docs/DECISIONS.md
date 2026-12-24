@@ -18054,3 +18054,31 @@ Building without running, without debug info: 167 s at opt-level 0, 576 s at opt
 **Rationale:** CR 121.7 for draws; the CR has no timing rule for other actions, and one rule for all keeps printed order among them. The move itself must be in the one event (CR 704.3).
 
 **Alternatives:** running the body before the batch, as for an effect (the move leaves the event); putting tokens, counters and life changes into the batch (they would happen before a draw printed first, and each kind needs its own translation).
+
+## #430 — A faster differential job
+
+**Decision:** job `differential` builds as job `test` does since "#414 — A faster test job".
+- The whole job sets `CARGO_PROFILE_DEV_OPT_LEVEL=1` and `CARGO_PROFILE_DEV_DEBUG=0`. Debug assertions and overflow checks stay on.
+- It caches only the cargo registry and git db, no longer `target/`.
+- The two scenario steps select features with `--workspace`, as the suite step does. The full-recompute step then compiles nothing, and the cached step compiles only `fineprint-core`.
+- What runs, the comparison of digests and state hashes, the rule for when the job runs, its name and its 75-minute limit stay.
+
+**Rationale:** running the test binaries dominates. From the hosted logs of 15 passing runs up to 2026-12-24 11:02 UTC, all unoptimised:
+
+| Before | Value |
+|---|---|
+| Whole job | 32.8 to 66.9 min |
+| Suite step, build | 3.3 to 5.6 min |
+| Suite step, test binaries (run one after another) | 26.7 to 55.9 min |
+| The two scenario steps together, almost all of it compiling | 49 to 83 s |
+| Restoring `target/` (5.5 to 5.7 GB), 9 of the 15 runs | 2.4 to 5.6 min; build 3.3 to 5.4 min with it, 3.6 to 5.6 min without |
+| Saving `target/` on `main` | 1.1 to 3.7 min |
+
+Local run with the new settings (4 cores, no cached `target/`): build 14.7 min, test binaries 10.5 min, scenario steps 127 s (cached mode, compiling) and 0.2 s (full-recompute mode). The suite ran 10,921 tests (0 failed, 1 ignored), the same number in each test binary as the hosted run of the same commit, and the two modes wrote 22 identical files. The build grows and the run shrinks by more. The hosted times after the change are in a comment on #430, so that recording them does not start another full CI run.
+
+**The limit:** 75 minutes is enough once the job is faster; the longest run before the change took 66.9.
+
+**Alternatives:**
+- Splitting the job over several runners: more runners for each pull request while runners are short, and each part would build the workspace again.
+- Optimising only the libraries and not the test crates, which would shorten the build: a cargo profile applies to a whole package, so it needs a compiler wrapper.
+- Keeping the cached scenario step unoptimised: it would build every dependency a second time, and the two modes would be compared from different builds.
