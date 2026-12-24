@@ -795,8 +795,7 @@ impl World {
         if let Some(named) = Self::names_bound(entry, "objects", subject.id) {
             return named;
         }
-        let mut ctx = EvalContext::new(entry.controller);
-        ctx.source = entry.source;
+        let ctx = Self::rule_context(entry);
         match serde_json::from_value(raw.clone()) {
             Ok(ObjectSelectorAST::Ref(r)) => resolve_reference(self, &ctx, &r)
                 .is_ok_and(|found| found.items.contains(&Referent::Object(subject.id))),

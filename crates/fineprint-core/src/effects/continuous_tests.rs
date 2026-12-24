@@ -1410,7 +1410,8 @@ fn delayed_trigger_captures_objects_now() {
 }
 
 /// REQ-DSL-010, REQ-EVENT-002: without captures nothing is captured; `oneShot` false passes
-/// through; an object gone from its zone is not captured (CR 603.7c, 400.7).
+/// through; an object gone from its zone is captured after the others, for its last known
+/// information only (CR 603.7c, 400.7, 608.2h).
 #[test]
 fn delayed_trigger_without_captures_and_gone_objects() {
     let mut h = CHost::new();
@@ -1445,9 +1446,12 @@ fn delayed_trigger_without_captures_and_gone_objects() {
         },
     );
     r.unwrap();
-    let expected: BTreeMap<String, EventField> = [("$x".to_owned(), EventField::Object(kept))]
-        .into_iter()
-        .collect();
+    let expected: BTreeMap<String, EventField> = [
+        ("$x".to_owned(), EventField::Object(kept)),
+        ("$x#1".to_owned(), EventField::Object(gone)),
+    ]
+    .into_iter()
+    .collect();
     assert_eq!(out.delayed[0].3, expected);
 }
 

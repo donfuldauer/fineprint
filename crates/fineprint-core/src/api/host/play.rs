@@ -148,6 +148,9 @@ pub(crate) struct Play {
     pub(super) hooks: super::instructions::Hooks,
     pub(crate) knowledge: crate::knowledge::Knowledge,
     pub(super) state_triggers: crate::triggers::StateTriggers,
+    /// The key in `state_triggers` of each state trigger on the stack, from when it triggered.
+    /// Like `state_triggers`, it is not encoded.
+    pub(super) state_keys: BTreeMap<ObjectId, String>,
     pub(super) error: Option<Interrupt>,
 }
 impl Play {
@@ -908,6 +911,8 @@ impl World {
                     // CR 113.7a, 602.2a. The ability no longer depends on its source.
                     let previous = self.play.activating.take();
                     self.play.activating = self.activation_with_key(*object, ability_id);
+                    // CR 608.2h. The cost can remove what the source is attached to.
+                    let host = crate::interp::InterpEnv::attached_to(self, *object);
                     let outcome = casting::activate(self, choices, &req);
                     self.play.source_symbol = None;
                     match outcome? {
@@ -918,6 +923,7 @@ impl World {
                         } => {
                             self.finish_entry(&req, stack_object, &proposal)?;
                             self.note_moved_source(stack_object, *object);
+                            self.note_host(stack_object, host);
                         }
                         ActivateOutcome::RolledBack(_) => self.play.reversed = true,
                         other => return Err(failure(format!("activation: {other:?}"))),

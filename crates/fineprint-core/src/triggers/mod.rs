@@ -73,6 +73,7 @@ pub use detect::{
     BATCH_PLAYER, TriggerEnv, TriggerRegistration, WaitingTrigger, detect,
     detect_with_pre_event_memory,
 };
+pub(crate) use event::unattached_event;
 pub use event::{EventField, TriggerEvent, events_from_batch, events_from_batch_with_lki};
 pub use lookback::{LookBackKind, StateView, look_back_kind};
 pub use place::{

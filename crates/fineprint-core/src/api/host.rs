@@ -48,6 +48,7 @@ pub(crate) use layouts::room_base;
 mod control_host;
 mod designation;
 mod environment;
+mod fixed_refs;
 mod flow;
 #[cfg(test)]
 mod flow_tests;
@@ -405,7 +406,8 @@ impl World {
         &mut self,
         choices: &mut ChoiceContext<'_>,
     ) -> Result<crate::resolve::ResolveOutcome, Interrupt> {
-        self.play.hooks.flow.begin_resolution();
+        let log = self.events.log().len();
+        self.play.hooks.flow.begin_resolution(log);
         let result = self.resolve_entry(choices);
         self.play.hooks.flow.end_resolution();
         result
@@ -1697,6 +1699,8 @@ pub(super) fn procedure(tap: Tap) -> Procedure {
 #[cfg(test)]
 #[path = "host_tests.rs"]
 mod host_tests;
+#[cfg(test)]
+mod lead_tests;
 
 #[cfg(test)]
 mod symbols_tests;

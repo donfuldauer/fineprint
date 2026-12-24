@@ -47,6 +47,10 @@ pub(super) struct Combat {
     declared: bool,
     seen_blocked: BTreeSet<ObjectId>,
     luminaries: BTreeSet<ObjectId>,
+    /// Whether each attacked permanent was a luminary and a battle at the last check of its
+    /// types ([`World::leave_combat_by_type`]). Never encoded or hashed: every decision follows a
+    /// check, so there it equals the types that the permanent has.
+    attacked_types: BTreeMap<ObjectId, (bool, bool)>,
     bands: Vec<BTreeSet<ObjectId>>,
     first: Option<DamageStart>,
     rules: RuleSet,
@@ -181,7 +185,11 @@ impl World {
                 && holds(&s.base)
             {
                 rules.extend(s.effects.iter().filter_map(|e| match e {
-                    StaticEffect::Rule(rule) if here(rule) => Some(rule.clone()),
+                    StaticEffect::Rule(rule) if here(rule) => {
+                        let mut rule = rule.clone();
+                        super::fixed_refs::strip_engine_keys(&mut rule);
+                        Some(rule)
+                    }
                     _ => None,
                 }));
             }
@@ -423,9 +431,8 @@ impl World {
         let Ok(selector) = serde_json::from_value::<ObjectSelectorAST>(raw.clone()) else {
             return false;
         };
-        let mut context = EvalContext::new(entry.controller);
-        context.source = entry.source;
-        select_objects(self, &context, &selector).is_ok_and(|r| r.items.contains(&id))
+        select_objects(self, &Self::rule_context(entry), &selector)
+            .is_ok_and(|r| r.items.contains(&id))
     }
 
     /// Whether `sel` selects damage source `id` where it is, or where it last was (CR 608.2h).
@@ -642,6 +649,7 @@ impl World {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
+        let before = std::mem::take(&mut self.play.combat.attacked_types);
         if ids.is_empty() {
             return Ok(());
         }
@@ -653,13 +661,26 @@ impl World {
             let types = &card.characteristics.card_types;
             let battle = types.contains("Battle");
             let fights = fighting.contains(&id);
+            let luminary = types.contains("Luminary");
             // CR 506.4e. An attacked battle that is now only a luminary stays attacked if its
             // protector, the recorded defender, controls it.
             let still_attacked = attacked.get(&id).is_some_and(|&defender| {
-                battle
-                    || (types.contains("Luminary")
-                        && (defender.is_none() || defender == card.controller))
+                let luminary =
+                    luminary && (battle || defender.is_none() || defender == card.controller);
+                match before.get(&id) {
+                    // CR 506.4. It stopped being the only type it was attacked as. Gaining the
+                    // other one at the same time doesn't matter: it was not both before.
+                    Some((true, false)) => luminary,
+                    Some((false, true)) => battle,
+                    _ => battle || luminary,
+                }
             });
+            if still_attacked {
+                self.play
+                    .combat
+                    .attacked_types
+                    .insert(id, (luminary, battle));
+            }
             let fight_ends = fights && (battle || !types.contains("Creature"));
             let attack_ends = attacked.contains_key(&id) && !still_attacked;
             let result = if fight_ends && still_attacked && !battle {
@@ -1411,6 +1432,13 @@ impl AttackState for World {
         if let AttackTarget::Permanent(o) = target
             && let Some(player) = self.defense(target)
         {
+            // CR 506.4. The types it is attacked as, before any later change. One that is already
+            // attacked keeps those of the last check.
+            if let Some(card) = self.combat_object(o) {
+                let types = &card.characteristics.card_types;
+                let now = (types.contains("Luminary"), types.contains("Battle"));
+                self.play.combat.attacked_types.entry(o).or_insert(now);
+            }
             if self.permanents.attack_permanent(id, o, player).is_ok()
                 && self.sba_env.battle_protector(o).is_none()
             {
@@ -1945,7 +1973,7 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::host::host_tests::world;
+    use crate::api::host::host_tests::{with_choices, world};
     use crate::api::test_support::{P1, P2, defs};
     use crate::choice::{ChoiceSession, Status};
     use crate::layers::keyword_counter_ability;
@@ -2236,6 +2264,69 @@ mod tests {
         assert_eq!(run(Some(P1), &both, &["Luminary"]), (false, false));
         assert_eq!(run(Some(P2), &both, &["Luminary"]), (true, false));
         assert_eq!(run(Some(P2), &both, &["Artifact"]), (false, false));
+    }
+
+    // CR 506.4, 506.4c, 506.4e. REQ-TURN-002. A luminary that becomes a battle, or a battle that
+    // becomes a luminary, in one change stops being attacked for good. One that was both at an
+    // earlier check stays attacked as what it still is.
+    #[test]
+    fn req_turn_002_attacked_type_swapped_in_one_change() {
+        let set = |w: &mut World, id: ObjectId, types: &[&str]| {
+            let card = w.zones.object(id).expect("object").card;
+            let face = &mut Arc::make_mut(&mut w.defs)
+                .get_mut(&card)
+                .expect("card")
+                .faces[0];
+            face.card_types = types.iter().map(|t| (*t).to_owned()).collect();
+        };
+        let run = |steps: &[&[&str]], check_first: bool| {
+            let (mut w, a, b) = board(&[], &[]);
+            set(&mut w, b, steps[0]);
+            if steps[0].contains(&"Battle") {
+                w.sba_env.set_battle_protector(b, P2);
+            }
+            w.set_attacking(a, AttackTarget::Permanent(b));
+            if check_first {
+                w.leave_combat_by_type().expect("unchanged");
+            }
+            for types in &steps[1..] {
+                set(&mut w, b, types);
+                w.leave_combat_by_type().expect("changed");
+            }
+            let attack = w.permanents.get(a).expect("attacker").combat().attack;
+            assert_ne!(attack, Attacking::NotAttacking);
+            let attacked = attack == Attacking::Attacking(Some(AttackTarget::Permanent(b)));
+            if !attacked {
+                // It attacks nothing and deals no damage.
+                assert!(matches!(
+                    DamageHost::attacked(&w, a),
+                    Attacked::Nothing | Attacked::RemovedLuminary { .. }
+                ));
+                with_choices(w, |w, c| {
+                    w.combat_step(Step::CombatDamage, P1, c).expect("damage");
+                    assert_eq!(w.game.player(P2).expect("player").life(), 20);
+                    assert_eq!(w.events.markers().damage(b), 0);
+                });
+            }
+            attacked
+        };
+        let luminary: &[&str] = &["Luminary"];
+        let battle: &[&str] = &["Battle"];
+        let both: &[&str] = &["Battle", "Luminary"];
+        for check_first in [true, false] {
+            assert!(!run(&[luminary, battle], check_first));
+            assert!(!run(&[battle, luminary], check_first));
+            // It does not return to combat.
+            assert!(!run(&[luminary, battle, luminary], check_first));
+            assert!(!run(&[battle, luminary, both], check_first));
+            // It was both at an earlier check.
+            assert!(run(&[luminary, both, battle], check_first));
+            assert!(run(&[battle, both, luminary], check_first));
+            assert!(run(&[both, luminary], check_first));
+            // The later change is again in one step.
+            assert!(!run(&[both, luminary, battle], check_first));
+            assert!(!run(&[luminary, both, battle, luminary], check_first));
+        }
     }
 
     // CR 510.2. Combat damage is simultaneous.

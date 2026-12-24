@@ -17730,3 +17730,81 @@ instead.
 **Rationale:** "Whenever one or more cards are put into graveyards" sees one event; "whenever a player discards one or more cards" sees one per player. CR 603.2c, 700.1. `dslVersion` stays "2.0" because the member is additive and omitted when absent.
 
 **Alternatives:** always grouping by player; guessing from the filters; deferring it.
+
+## #384 — Attachments when a player leaves the game
+
+**Decision:** a departure reports one `UNATTACHED` occurrence and one `AttachmentChanged` (`from` the old host, `to` none) for every attachment link that it ends: the host object left, the host was the departing player, or the attachment left. The occurrences belong to the same event as the departure, so abilities look back to the board before it, and nothing that a departed player would control is put on the stack. This supersedes "#180 FP-143 — Host player leaving the game: deferred".
+
+- A link is reported when it ends and is removed then, so a link with both ends leaving, the later exile step and the CR 704.5m state-based action cannot report it again. Links that the exile step ends are reported by that zone change.
+- A link with a phased-out end is removed without a report.
+- `AttachmentChanged` is published for each link in the order in which the links end, after `PlayerLeftGame`. It is a fact, so it is also published where triggers are suppressed.
+
+**Rationale:** CR 701.3d, 603.10c, 800.4a, 800.4d, 702.26k.
+
+**Alternatives:** comparing the boards before and after the departure (the exile step's links would be counted twice); leaving the link of a departed player to CR 704.5m (that event comes later, and an attachment that is not an Aura would keep it).
+
+## #384 — ATTR reads the last known information of an object that has gone
+
+**Decision:** `ATTR` through any reference reads the object's last known information once it has gone, including after a move to a hidden zone, and not the object it became, with the two limits below. Only information is read: `resolve_reference` still names nothing, so an action on the object does nothing. A target that was illegal when resolution began is an empty slot and gives 0, as does an object without recorded information.
+
+- **Limit 1, `LINKED`** (CR 607.2a, 607.3, 400.7, 608.2h, 604.7). Last known information is used only for a linked card that was there when this resolution began, or was linked during it, and has gone since. A card that left earlier, also while the ability was on the stack, is not referred to and adds nothing. Several cards are summed, counting only those referred to. A card that left and came back is a new object and is not linked. Outside the instructions of a resolving effect a link gives no last known information. Static abilities cannot read a link: a card with such a power or selector is refused.
+- **Limit 2, a permanent that the effect made** (CR 400.7j, 608.2h, 113.7a). If the resolving effect itself put the object onto the battlefield, `ATTR` later in that effect reads the new permanent, or that permanent's last known information once it has gone too. This is an informed decision, inferred from rulings on similar effects; the rules do not state it. It holds for every reference that names an object, including `LINKED`, where it comes before limit 1, and also when a cost or the same effect had first moved the object elsewhere. An object that was moved as a cost, or that another effect returned, gives its last known information. So does one that this effect moved to a graveyard, exile, a hand or a library. The effect cannot follow a card through a hand or library.
+- `SOURCE_LKI` always reads the source as the ability had it, also under limit 2: that is what it asks for.
+- Actions through `SELF` still find the object that the ability's own cost or effect made of its source in a public zone (CR 400.7j), now also after two such moves of an activated ability. The links of the old source stay readable then.
+- `REMEMBERED` and `CHOSEN` have no limit 1: the lists of the resolving context keep the ids of objects that have gone. `CHOSEN` over such a list is the first object that is still there, otherwise the first that has gone.
+- A delayed trigger also captures an object that a reference names and that had gone before the capture, if information about it exists. It comes after those still there. Before, a body reading only such a capture failed with an unbound variable.
+- `COUNT` and `DISTINCT` still see only what is there: the decision is about `ATTR`.
+- Exception: `LINKED PAIRED` never uses last known information (CR 702.95b). A partner that has gone is no partner.
+
+What moved during the effect is found in the event log from the position where the resolution began. A choice restarts the resolution, so the position is found again and is neither encoded nor hashed. The bindings that mark the context (`$effect.running`, `$source.objects`) contain a `.`, so card data cannot supply them.
+
+**Rationale:** CR 608.2h, 113.7a, 400.7, 400.7j, 607.2a, 607.3, 604.7, 608.2b, 603.7c.
+
+**Alternatives:** letting the reference resolve to the object that has gone (actions would then apply to it); last known information for every card ever linked (earlier uses of an ability add up); clearing links when an ability resolves (later abilities may refer to the card); always reading the old object through `SELF` (an effect that returns its source would read the card in the graveyard); always reading the new object (a source sacrificed for its power would give the printed one).
+
+## #384 — What ENCHANTED, EQUIPPED and ATTACHED_TO read once the link has ended
+
+**Decision:** `ATTR` through these references reads, in this order: what the source is attached to now; what a source that has gone was attached to when it left; the object that the source was attached to when the ability triggered, was activated or last began an instruction, if that object has gone. An ability that triggers or is activated while its source is attached to nothing reads 0, however recently the host left.
+
+- The noted host travels in the reserved binding `$attached.host` of a trigger and in the memory of the ability on the stack. A DSL variable cannot contain a `.`, so card data cannot supply it. It is noted only for abilities that read `ATTR` through one of the three references, so other states and their hashes do not change.
+- A noted host that is still there but no longer the host gives 0.
+
+**Rationale:** CR 608.2h, 113.7a. The link ends with the host, so the ability has to remember whom it meant.
+
+**Alternatives:** the last host in the event log (stale for an ability that started long after); reading only the live link (0 for "when equipped creature dies").
+
+## #384 — Copies of one state trigger are told apart by what granted them
+
+**Decision:** an outstanding state trigger is held under the key of "Bug sweep — uses of a limited ability belong to the granted copy" (ability id and what granted it). The key is found when the ability triggers and kept with the host's play state under the id of the ability on the stack, so the right copy is released when that instance leaves the stack, whatever copies the source has by then. A copy of the ability on the stack (CR 603.8 speaks of the ability that triggered) has no key and releases nothing. Displayed ids do not change, and an ability that no effect granted keeps its id as its key.
+
+A waiting trigger already kept the body with which it triggered. That lead did not reproduce: it has a regression test and no code change.
+
+**Rationale:** CR 603.8, 113.2c.
+
+**Alternatives:** a new field on `PendingTrigger` or `WaitingTrigger` (public types that tests and other producers build literally); a reserved binding of the trigger (loop detection encodes bindings, and the key holds an effect id that differs in every repetition if the granting effect does); finding the key again at release (the copy may be gone or renumbered).
+
+## #384 — References inside the filters of a resolved rule effect
+
+**Decision:** when a resolved rule effect is applied, every reference nested in a `Filter` parameter is replaced by a link to a list of the objects or players that it names, and every number read through a reference or X becomes a literal. The lists are stored with the effect, in the parameter `fixed:references`. The filter stays live, so later objects can match it. Effects on characteristics and control already fix their set.
+
+- `SELF`, `SOURCE_LKI` and `CONTROLLER` stay as written: the effect keeps its source and its controller. A number read through them is fixed.
+- `EACH_OPPONENT`, `ALL_PLAYERS` and `TEAMMATES` stay open, and so do numbers read through them, as in "Bug sweep — the players a resolved rule effect applies to". A `COUNT` or `DISTINCT` of a filter stays live, with the references inside it fixed.
+- "Names nothing matches nothing" applies to the reference itself. `SAME_AS` of such a reference is false, so `NOT SAME_AS` of it is true for every object.
+- `ATTR` through a reference that names nothing is the number 0, as elsewhere. A number that cannot be determined (X where there is none) makes its predicate match nothing.
+- Fixed numbers are limited to the range of a DSL literal, ±(2^53 − 1).
+- Only the engine writes parameters that begin with `bound:`, `boundPlayers:` or `fixed:`. They are removed from what card data supplies, in resolved effects and in static abilities.
+
+**Rationale:** CR 608.2h, 611.2c.
+
+**Alternatives:** keeping the whole resolving context with the effect (objects would stay fixed, but numbers read through them would keep changing); a new field on `RuleEffect` (a public type that other code builds literally).
+
+## #384 — An attacked permanent that changes between luminary and battle
+
+**Decision:** an attacked permanent that was only a luminary at the last check and is no longer one is removed from combat, even if it became a battle in the same change. The same holds for a battle that becomes only a luminary. The exception of CR 506.4e needs a permanent that was both at an earlier check while it was attacked. The first check is the moment at which the permanent becomes attacked, by declaration, by a creature entering attacking or by a changed attack target.
+
+- The types of the last check are kept with the combat facts and are not encoded. A check follows every instruction, every state-based-action pass and every expiry of effects, so at each decision they equal the types that the permanent has.
+- An attacker of a removed luminary is still remembered as one that attacked a luminary, for CR 702.19e. An attacker of a removed battle attacks nothing.
+
+**Rationale:** CR 506.4, 506.4c, 506.4d, 506.4e, 702.19e.
+
+**Alternatives:** looking only at the present types (the earlier behaviour, which cannot tell the exception from a swap).

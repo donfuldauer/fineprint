@@ -1,0 +1,241 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! What the references inside a selector of a resolved rule effect name (REQ-DSL-010).
+//!
+//! CR 608.2h: what an effect refers to is determined once, when it is applied. CR 611.2c: a rule
+//! effect can still affect objects that it did not affect when it began, so its filter stays
+//! live. The references nested in the filter become links to a list that is stored with the
+//! effect, and the numbers read through a reference or X become literals.
+use super::World;
+use crate::interp::{EvalContext, Referent, eval_value, resolve_reference};
+use crate::layers::RuleEntry;
+use fineprint_base::ids::{ObjectId, PlayerId};
+use fineprint_dsl::ability::{RuleModification, StaticEffect};
+use fineprint_dsl::expr::{
+    HistoryQuery, ObjectSelectorAST, PlayerSelectorAST, PredicateAST, ReferenceAST, SelectorFilter,
+    ValueExpressionAST,
+};
+use serde_json::{Value, json};
+
+/// The parameter with one list of referents per link `fixed:<index>`.
+const REFERENCES: &str = "fixed:references";
+/// The largest integer that a DSL literal can hold.
+const MAX_LITERAL: i64 = (1 << 53) - 1;
+
+/// Whether a rule parameter holds what the engine found when it applied the effect. Card data
+/// never supplies one (R12).
+fn engine_key(key: &str) -> bool {
+    ["bound:", "boundPlayers:", "fixed:"]
+        .iter()
+        .any(|prefix| key.starts_with(prefix))
+}
+
+/// Removes the parameters of a card's rule that only the engine may write (R12).
+pub(super) fn strip_engine_keys(rule: &mut RuleModification) {
+    rule.params.retain(|key, _| !engine_key(key));
+}
+
+/// The parts of a card's effect without the parameters that only the engine may write (R12).
+pub(super) fn card_parts(parts: &[StaticEffect]) -> Vec<StaticEffect> {
+    let mut parts = parts.to_vec();
+    for part in &mut parts {
+        if let StaticEffect::Rule(rule) = part {
+            strip_engine_keys(rule);
+        }
+    }
+    parts
+}
+
+/// Whether `r` names a group that stays open (CR 611.2c), like `ALL_PLAYERS`.
+fn open_group(r: &ReferenceAST) -> bool {
+    *r == ReferenceAST::EachOpponent
+}
+
+struct Fixing<'a> {
+    world: &'a World,
+    ctx: &'a EvalContext,
+    lists: Vec<Vec<Referent>>,
+}
+
+impl Fixing<'_> {
+    fn reference(&mut self, r: &mut ReferenceAST) {
+        // The rule keeps its source and its controller, so these name the same ones later.
+        if open_group(r)
+            || matches!(
+                r,
+                ReferenceAST::SelfRef | ReferenceAST::SourceLki | ReferenceAST::Controller
+            )
+        {
+            return;
+        }
+        // A reference that names nothing now names nothing later: its list is empty.
+        let named = resolve_reference(self.world, self.ctx, r).map_or(vec![], |found| found.items);
+        *r = ReferenceAST::Linked {
+            link_id: format!("fixed:{}", self.lists.len()),
+        };
+        self.lists.push(named);
+    }
+
+    fn players(&mut self, s: &mut PlayerSelectorAST) {
+        if let PlayerSelectorAST::Ref(r) = s {
+            self.reference(r);
+        }
+    }
+
+    fn selector(&mut self, s: &mut ObjectSelectorAST) {
+        match s {
+            ObjectSelectorAST::Ref(r) => self.reference(r),
+            ObjectSelectorAST::Filter(f) => self.filter(f),
+        }
+    }
+
+    fn filter(&mut self, f: &mut SelectorFilter) {
+        if let Some(p) = &mut f.predicate {
+            self.predicate(p);
+        }
+        if let Some(count) = &mut f.count {
+            self.value(count);
+        }
+    }
+
+    fn predicate(&mut self, p: &mut PredicateAST) {
+        match p {
+            PredicateAST::And(all) | PredicateAST::Or(all) => {
+                all.iter_mut().for_each(|p| self.predicate(p));
+            }
+            PredicateAST::Not(p) => self.predicate(p),
+            PredicateAST::HasCounter {
+                compare: Some((_, value)),
+                ..
+            }
+            | PredicateAST::ManaValue { value, .. }
+            | PredicateAST::Power { value, .. }
+            | PredicateAST::Toughness { value, .. } => self.value(value),
+            PredicateAST::ControlledBy { player }
+            | PredicateAST::OwnedBy { player }
+            | PredicateAST::PlayerHasMaxSpeed { player } => self.players(player),
+            PredicateAST::SameAs { reference } => self.reference(reference),
+            PredicateAST::Controls { selector, player } => {
+                self.selector(selector);
+                if let Some(player) = player {
+                    self.players(player);
+                }
+            }
+            PredicateAST::Compare { lhs, rhs, .. } => {
+                self.value(lhs);
+                self.value(rhs);
+            }
+            _ => {}
+        }
+    }
+
+    fn value(&mut self, v: &mut ValueExpressionAST) {
+        let of_players =
+            |s: &PlayerSelectorAST| matches!(s, PlayerSelectorAST::Ref(r) if !open_group(r));
+        let fixed = match v {
+            ValueExpressionAST::Literal(_) => false,
+            ValueExpressionAST::X | ValueExpressionAST::Memory(_) => true,
+            ValueExpressionAST::Attr { reference, .. }
+            | ValueExpressionAST::PlayerAttr { reference, .. } => !open_group(reference),
+            ValueExpressionAST::Count(s) | ValueExpressionAST::Distinct { selector: s, .. } => {
+                match &mut **s {
+                    ObjectSelectorAST::Ref(_) => true,
+                    ObjectSelectorAST::Filter(f) => {
+                        self.filter(f);
+                        false
+                    }
+                }
+            }
+            ValueExpressionAST::Math { lhs, rhs, .. } => {
+                self.value(lhs);
+                self.value(rhs);
+                false
+            }
+            ValueExpressionAST::History(query) => match &mut **query {
+                HistoryQuery::ManaSpentToCast { .. } => true,
+                HistoryQuery::LifeLostThisTurn { player }
+                | HistoryQuery::LifeGainedThisTurn { player }
+                | HistoryQuery::CardsDrawnThisTurn { player } => of_players(player),
+                HistoryQuery::SpellsCastThisTurn {
+                    player: Some(player),
+                    ..
+                } if of_players(player) => true,
+                HistoryQuery::SpellsCastThisTurn { condition, .. }
+                | HistoryQuery::CreaturesDiedThisTurn { condition } => {
+                    if let Some(p) = condition {
+                        self.predicate(p);
+                    }
+                    false
+                }
+            },
+        };
+        // A number that can't be read now (X where there is none) can't be read later either, and
+        // its predicate then matches nothing.
+        if fixed && let Ok(n) = eval_value(self.world, self.ctx, v) {
+            *v = ValueExpressionAST::Literal(n.clamp(-MAX_LITERAL, MAX_LITERAL));
+        }
+    }
+}
+
+impl World {
+    /// CR 608.2h, 611.2c. Fixes what the references and numbers inside the filters of `rule` name,
+    /// as the effect of `ctx` is applied. The filters themselves stay live.
+    pub(super) fn fix_references(&self, ctx: &EvalContext, rule: &mut RuleModification) {
+        let mut fixing = Fixing {
+            world: self,
+            ctx,
+            lists: vec![],
+        };
+        for value in rule.params.values_mut() {
+            let Ok(ObjectSelectorAST::Filter(filter)) = serde_json::from_value(value.clone())
+            else {
+                continue;
+            };
+            let mut fixed = filter.clone();
+            fixing.filter(&mut fixed);
+            if fixed != filter
+                && let Ok(json) = serde_json::to_value(ObjectSelectorAST::Filter(fixed))
+            {
+                *value = json;
+            }
+        }
+        if !fixing.lists.is_empty() {
+            let item = |r: &Referent| match r {
+                Referent::Object(id) => json!({"object": id.get()}),
+                Referent::Player(p) => json!({"player": p.get()}),
+            };
+            let lists: Vec<Vec<Value>> = fixing
+                .lists
+                .iter()
+                .map(|list| list.iter().map(item).collect())
+                .collect();
+            rule.params.insert(REFERENCES.into(), json!(lists));
+        }
+    }
+
+    /// The context in which the selectors of a rule in force are read, with what
+    /// [`World::fix_references`] stored.
+    pub(super) fn rule_context(entry: &RuleEntry) -> EvalContext {
+        let mut ctx = EvalContext::new(entry.controller);
+        ctx.source = entry.source;
+        let item = |v: &Value| {
+            let id = |key| v.get(key).and_then(Value::as_u64);
+            id("object")
+                .map(|n| Referent::Object(ObjectId::new(n)))
+                .or_else(|| Some(Referent::Player(PlayerId::new(id("player")?))))
+        };
+        let lists = entry.modification.params.get(REFERENCES);
+        for (index, list) in lists
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            let items = list.as_array().into_iter().flatten().filter_map(item);
+            ctx.linked.insert(format!("fixed:{index}"), items.collect());
+        }
+        ctx
+    }
+}
