@@ -1708,4 +1708,7 @@ mod interaction_tests;
 mod state_tests;
 
 #[cfg(test)]
+mod token_entry_tests;
+
+#[cfg(test)]
 mod transformed_tests;
