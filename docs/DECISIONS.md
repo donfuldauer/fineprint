@@ -17934,6 +17934,30 @@ A waiting trigger already kept the body with which it triggered. That lead did n
 
 No native effect reads an expression with X as a count, so there is no such case for native parameters.
 
+## #400 — Created tokens enter with every applicable entry replacement
+
+**Decision:** the live host plans the entry of every token in the bus report as it does for a card and carries the plan out in the assembled entry of #393. This replaces the "Out of scope" bullet of #393 about `plan_entry`.
+
+1. Replacements of the creation apply first, in the bus. Then every token of the report, those the bus added included, gets a plan and choices of its own. This covers every emitter that goes through `emit`.
+2. A token is planned against the world before its batch plus the token itself. Tokens and cards that enter together are therefore no sources, are not seen by eligibility, conditions or values, and cannot be chosen or sacrificed. What leaves in the same batch still counts as a source, as for a card, but cannot be chosen. What an earlier token of the batch sacrificed is removed from that world too. A token's own ability about a general subset does not affect the token.
+3. A `from` filter that names a zone never matches a created token. `ANY` is no restriction, as everywhere else in the DSL. Cast facts are 0 or absent.
+4. All token plans are made before any token or planned card is completed, in two passes. The first settles the control tier (CR 616.1b) of each token, asking in APNAP order of the controllers at creation; a self-replacement that competes with such an effect goes before it (CR 616.1a). The second makes all other choices in APNAP order of the players the tokens will enter under, in creation order within a player. If a later step still changes the controller (a control effect that only applies to the copy, or one without the `CONTROL_ETB` tier), the rest of that token's plan takes its place among the tokens of the new controller; choices already made stand. Cards are still planned before the bus. Completion keeps the order of #393: cards, then tokens in creation order.
+5. A control-changing replacement changes the controller of the permanent and of its zone record before anything is completed or observed; the owner stays. The `controller` field of the token's trigger event is the player it entered under. The logged `CreateToken` event keeps the controller of the creation, because the control change belongs to the contained entry (CR 616.1g). Enters-as-copy works for tokens, and intrinsic counters follow the final copied values.
+6. `tapped: true` in a `MODIFY_EVENT` on `ENTERS` sets the status of a card or token during completion, without a Tap event. The sandbox accepts it. `tapped: false` is rejected there and has no effect elsewhere, since permanents enter untapped by default.
+7. "Enters transformed" applies neither to a token nor to a resolving copy of a permanent spell, which is not represented by a card either. CR 702.145c still transforms such a permanent immediately. A token copy keeps the face that is up on the original.
+8. A batch whose tokens have no applicable replacement gives the same events, hashes and questions as before. Everything that needs no projection is checked first, so such a token costs no snapshot of its own.
+9. A resolving copy of a permanent spell is still planned once, as a spell; it has no `TokenCreated` outcome.
+10. The `tapped` and `counters` modifiers of the creating instruction are unchanged ("#60 FP-058"). A `Tap` event for a token that already entered tapped does nothing.
+11. After an enters-as-copy replacement, for cards and tokens, the copied entry abilities are read from the copiable values, with the keywords that stand for one. Before, only entry replacements written out on the printed face of the original applied. The exception is "enters transformed", which depends on the entrant's own card.
+12. An entry choice between replacements of a token uses the request of a card's entry (`ZONE_CHANGE`, with the token as its source).
+13. An `ENTERS` replacement with an operation the entry plan does not support, such as `INSTEAD`, fails the call as unsupported for a token exactly as for a card. Before, a token silently ignored it.
+
+**Rationale:** CR 101.4, 107.2, 603.2e, 603.6d, 608.3f, 614.1c-d, 614.12, 614.12a, 614.13a, 616.1, 701.7b, 702.145b, 707.5, 707.6 and 707.8a. Planning against the world before the batch gives tokens the same view that cards have, so nothing has to be hidden from the live state.
+
+**Alternatives:** planning on the live world with co-entrants hidden (history and departures of the batch would still show); planning before the bus (tokens the bus adds and control changes are not known yet); fields for the entry on `GameEvent::CreateToken` (a contract change).
+
+**Known limit:** counters put on during completion are still open to `COUNTERS_PUT` replacements of permanents that entered in the same batch, as before for cards and for #393. If a sacrifice made for a token is itself replaced by other instructions, only the departure is shown to later tokens of the batch, not those instructions.
+
 ## #408 — Replacements of state-based moves join the one batch
 
 **Decision:** the live host offers its zone-change abilities on a state-based-action pass as effects of the replacement bus, not by rewriting the events first as `emit` does.
