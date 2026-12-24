@@ -17900,3 +17900,13 @@ A waiting trigger already kept the body with which it triggered. That lead did n
 **Rationale:** CR 506.4, 506.4c, 506.4d, 506.4e, 702.19e.
 
 **Alternatives:** looking only at the present types (the earlier behaviour, which cannot tell the exception from a swap).
+
+## #414 — CI job limits
+
+**Decision:** the limit of job `test` is 90 minutes instead of 60, on all three platforms, and that of `golden-native` is 45 instead of 35. Nothing else changes: what runs, the job names and the coverage floors stay as they are.
+
+**Rationale:** in the 45 CI runs before 2026-12-24 05:00 UTC, `test (ubuntu-latest)` took 29 to 56 minutes on passing runs, and was cancelled by the limit at 60 with every test passed (PR #411, run 51508301096, attempt 1). Jobs that never got a runner (cancelled with zero steps) are left out. `test (windows-latest)` took up to 54.7 minutes. The same work takes up to twice as long on a slow runner. `golden-native (macos-latest)` took 27.9 minutes once, 80% of its limit. Every other job stayed at or below about 70% of its limit; the highest was `differential`, 52.6 of 75.
+
+**What depends on the value:** nothing needs to change. `scripts/pr-wait.sh ci` waits 110 minutes, which is still more than the limit, and its caller re-arms it once. `main-status` and `rerun-main.yml` react to finished jobs and runs, not to a duration.
+
+**Alternatives:** making the job faster first (it takes longer, and pull requests are blocked now; it follows as part 2 of #414); a limit for Ubuntu only (Windows is as close to it).
