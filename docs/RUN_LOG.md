@@ -1175,3 +1175,4 @@ merges get their own rows. Fable uses carry the classifier's evidence in Notes.
 | — | #424 | Independent Tester | Sonnet 5.5 | 1 | done | 28 black-box tests pass (25 core, 3 bindings) | T1 (work-classifier). Filed: #433 |
 | — | #424 | Fixer | Opus 5.5 | 2 | done | perpetual edits: pins without the edit; 77 replay tests pass | T2. Filed: #437 (prefix inside a subgame) |
 | — | #424 | work-verifier | Sonnet 5.5 | 1 | done | pass @ ec85e58: workspace 11270, full-recompute 11267, 270 scenarios, golden replays ×10 (also those recorded before the change), differential, guards, CR check | Coverage, wasm and .NET left to CI |
+| — | #424 | Fixer (triage fast path) | Sonnet 5.5 | 3 | done | bindings coverage 66.8% → at least 85.1% (floor 75%); 3 binding tests pass, clippy, guards clean | The bindings test included core test helpers, whose unused lines counted towards the crate. It has its own helper now, with the same assertions. Found by the verifier of #420 |
