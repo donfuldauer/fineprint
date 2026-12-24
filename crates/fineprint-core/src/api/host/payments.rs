@@ -2206,11 +2206,6 @@ impl World {
         };
         Ok((action, after))
     }
-    /// The top card of a library, unless it is only the card of a cast being reversed.
-    fn mana_reveal_top(&self, player: PlayerId) -> Option<ObjectId> {
-        let top = self.library(player).first().copied()?;
-        (self.play.returning != Some(top)).then_some(top)
-    }
     fn resolve_mana(
         &mut self,
         ctx: &mut ChoiceContext<'_>,
@@ -2261,7 +2256,7 @@ impl World {
             let players = self.players();
             let mut n = 0;
             for &player in &players {
-                if let Some(object) = self.mana_reveal_top(player) {
+                if let Some(&object) = self.library(player).first() {
                     self.play
                         .knowledge
                         .reveal_to_all(&self.zones, object)
@@ -2284,7 +2279,7 @@ impl World {
                 )?;
             }
             for player in players {
-                if self.mana_reveal_top(player).is_some() {
+                if !self.library(player).is_empty() {
                     crate::effects::EffectHost::emit(
                         self,
                         ctx,

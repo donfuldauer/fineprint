@@ -4,8 +4,8 @@
 
 //! Static permissions to cast spells and play lands from the top of the library, and who may look
 //! at that card (REQ-DSL-010, REQ-CAST-001, REQ-API-002, REQ-CORE-004, REQ-NET-001; CR 116.2a,
-//! 118.9, 305.2b, 305.3, 401.2, 401.5, 601.3, 601.3e, 702.8a, 702.103d, 734.1). Synthetic cards
-//! only.
+//! 118.9, 305.2b, 305.3, 400.7, 401.2, 401.5, 601.3, 601.3e, 702.8a, 702.103d, 704.5b, 734.1,
+//! 734.2). Synthetic cards only.
 
 #[path = "spec_api_casting_leads_support.rs"]
 mod support;
@@ -652,4 +652,232 @@ fn req_core_004_random_libraries_never_leak_and_every_offer_is_accepted() {
         }
     }
     assert!(from_library > 5, "{from_library}");
+}
+
+// ---------------------------------------------------------------------------------------------
+// A cast from the library that is cancelled after a mana ability that is not reversed.
+
+/// The card that is cast, and the cards below it from the top down.
+const CAST: &str = "test.cast_beast";
+const BELOW: [&str; 6] = [
+    "test.below_a",
+    "test.below_b",
+    "test.below_c",
+    "test.below_d",
+    "test.below_e",
+    "test.below_f",
+];
+const DEVICE: &str = "test.device";
+const REPLACER: &str = "test.replacer";
+
+/// Player 1's payment for [`CAST`]: `below` cards are left in the library, which held `CAST` on
+/// top unless it was cast from the hand. The mana ability of each device has been activated: it
+/// reveals the top card of each library, then each player draws a card. `instead`, if any,
+/// replaces each draw.
+struct Payment {
+    t: Table,
+    cast: ObjectId,
+    devices: Vec<ObjectId>,
+}
+
+fn payment(from_library: bool, instead: Option<&Value>, below: usize, devices: usize) -> Payment {
+    let mut make = activated(
+        "make",
+        json!([tap()]),
+        json!([{"op": "NATIVE_EFFECT", "id": "native.mana.reveal_top", "version": 1,
+            "params": {"mana": "{G}", "life": 0}}]),
+    );
+    make["isManaAbility"] = json!(true);
+    let mut cards = vec![
+        law(CREATURES, json!([spells(has_type("Creature"))])),
+        card(DEVICE, "Artifact", &[], "{0}", json!([make])),
+        card(CAST, "Creature", &[], "{2}", json!([])),
+        console(&[(
+            "dig",
+            json!([{"op": "MILL", "player": you(), "count": lit(50)}]),
+        )]),
+    ];
+    cards.extend(BELOW.map(|id| card(id, "Creature", &[], "{2}", json!([]))));
+    if let Some(instead) = instead {
+        cards.push(card(
+            REPLACER,
+            "Enchantment",
+            &[],
+            "{0}",
+            json!([{"kind": "REPLACEMENT", "abilityId": "rep", "functionsIn": ["BATTLEFIELD"],
+                "match": {"event": "DRAWN", "affected": {"players": "ALL_PLAYERS"}},
+                "replaceWith": [{"op": "INSTEAD", "instructions": [instead]}]}]),
+        ));
+    }
+    let mut t = game(cards);
+    let c = field(&mut t, CONSOLE);
+    activate(&mut t, c, "dig");
+    complete(&mut t);
+    assert_eq!(library(&t), Vec::<String>::new());
+    for id in BELOW[..below].iter().rev() {
+        on_top(&mut t, id);
+    }
+    let cast_card = if from_library {
+        on_top(&mut t, CAST)
+    } else {
+        in_hand(&mut t, CAST)
+    };
+    field(&mut t, CREATURES);
+    if instead.is_some() {
+        field(&mut t, REPLACER);
+    }
+    let devices: Vec<_> = (0..devices).map(|_| field(&mut t, DEVICE)).collect();
+    pool(&mut t, units(2, &[]));
+    cast(&mut t, cast_card, "NORMAL");
+    for device in &devices {
+        submit(
+            &mut t,
+            R::PayCosts {
+                mana_abilities: vec![(*device, "make".into())],
+                methods: vec![],
+                auto_pay: false,
+            },
+        );
+        // CR 404.3: the order of cards put into a graveyard together.
+        while let ChoicePayload::OrderCards { .. } = t.request().payload {
+            let order = t.request().default_on_timeout;
+            submit(&mut t, order);
+        }
+    }
+    Payment {
+        t,
+        cast: cast_card,
+        devices,
+    }
+}
+/// The definitions in player 1's library, top first.
+fn library(t: &Table) -> Vec<String> {
+    names(&t.view()["zones"]["libraries"]["PLAYER_1"])
+}
+fn names(zone: &Value) -> Vec<String> {
+    let cards = zone.as_array().unwrap().iter();
+    cards
+        .map(|o| o["cardDefId"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// Player 1's library, graveyard and hand, each without [`CAST`].
+fn remains(t: &Table) -> [Vec<String>; 3] {
+    let zones = t.view()["zones"].clone();
+    ["libraries", "graveyards", "hands"].map(|name| {
+        let mut cards = names(&zones[name]["PLAYER_1"]);
+        cards.retain(|id| id != CAST);
+        cards
+    })
+}
+/// Whether the next check of state-based actions ends the game (CR 704.5b).
+fn ends(t: &mut Table) -> bool {
+    // Player 1 has kept priority; the check comes when both have passed.
+    [P1, P2].into_iter().any(|p| {
+        assert_eq!(t.request().chooser, p);
+        submit(t, R::PassPriority).game_over.is_some()
+    })
+}
+/// What replaces a draw in the cases below.
+fn replaced_draws() -> [Option<Value>; 4] {
+    [
+        None,
+        Some(json!({"op": "MILL", "player": you(), "count": lit(2)})),
+        Some(json!({"op": "DRAW", "player": you(), "count": lit(2)})),
+        Some(json!({"op": "SHUFFLE", "player": you()})),
+    ]
+}
+
+/// REQ-DSL-010, REQ-CORE-005, REQ-CORE-004, REQ-CORE-002, CR 734.1, 734.2, 400.7, 401.5, 704.5b:
+/// a cast from the library is cancelled after mana abilities that are not reversed. Whatever
+/// they did to the library, they did it without the card that was on the stack, and it returns
+/// on top as the same object, known to its holder only.
+#[test]
+fn req_core_005_a_reversed_library_cast_survives_the_mana_abilities() {
+    let mut losses = 0;
+    for instead in replaced_draws() {
+        for below in [0, 1, 2, 3, 6] {
+            for devices in [1, 2] {
+                let what = format!("{instead:?}, {below} below, {devices} devices");
+                let run = |from_library| payment(from_library, instead.as_ref(), below, devices);
+                let Payment {
+                    mut t,
+                    cast: object,
+                    devices: used,
+                } = run(true);
+                submit(&mut t, R::CancelAndRollback);
+
+                // The same payment completed shows what the abilities left behind.
+                let mut done = run(true).t;
+                let pay = R::PayCosts {
+                    mana_abilities: vec![],
+                    methods: vec![],
+                    auto_pay: true,
+                };
+                let mut lost = submit(&mut done, pay).game_over.is_some();
+                while !lost && !has_priority(&done) {
+                    let q = done.request();
+                    lost = submit(&mut done, reply(&q, true)).game_over.is_some();
+                }
+                assert_eq!(remains(&t), remains(&done), "{what}: completed");
+                if !lost {
+                    assert_eq!(mana_left(&t), mana_left(&done) + 2, "{what}: completed");
+                }
+                // So does the same card cast from the hand.
+                let mut hand = run(false).t;
+                submit(&mut hand, R::CancelAndRollback);
+                assert_eq!(remains(&t), remains(&hand), "{what}: from the hand");
+                assert_eq!(mana_left(&t), mana_left(&hand), "{what}: from the hand");
+
+                let mut expected = library(&hand);
+                expected.insert(0, CAST.to_owned());
+                assert_eq!(library(&t), expected, "{what}: on top");
+                assert_eq!(found(&t, "libraries", CAST), object, "{what}: same object");
+                for id in [CAST, BELOW[0]] {
+                    let copies = ["libraries", "graveyards", "hands", "exile", "battlefield"]
+                        .map(|zone| t.count(zone, id));
+                    let expected = usize::from(id == CAST || below > 0);
+                    assert_eq!(copies.iter().sum::<usize>(), expected, "{what}: {id}");
+                }
+                for device in used {
+                    assert!(!ability_offered(&t, device, "make"), "{what}: tapped");
+                }
+
+                // The player keeps priority, sees the card on top and may cast it again.
+                assert!(has_priority(&t) && t.request().chooser == P1, "{what}");
+                assert_eq!(known_positions(&t), json!({"0": CAST}), "{what}");
+                assert_hidden(&t, CAST);
+                assert_eq!(modes(&t, object), ["NORMAL"], "{what}: offered again");
+
+                // A draw from the empty library counts, or not, as it did in the others.
+                assert_eq!(ends(&mut hand), lost, "{what}: from the hand");
+                losses += usize::from(lost);
+                if lost {
+                    assert!(ends(&mut t), "{what}: lost");
+                } else {
+                    cast(&mut t, object, "NORMAL");
+                    complete(&mut t);
+                    assert_eq!(t.count("battlefield", CAST), 1, "{what}: cast again");
+                }
+            }
+        }
+    }
+    assert!(losses > 0, "control: some draws are from an empty library");
+}
+
+/// REQ-DSL-010, REQ-CORE-005, REQ-CORE-001, CR 734.1: a cancelled cast after a shuffle gives the
+/// same state each time, the library order included.
+#[test]
+fn req_core_001_a_reversed_library_cast_after_a_shuffle_is_deterministic() {
+    let shuffle = json!({"op": "SHUFFLE", "player": you()});
+    let [a, b] = [(); 2].map(|()| {
+        let mut t = payment(true, Some(&shuffle), 6, 2).t;
+        submit(&mut t, R::CancelAndRollback);
+        (t.view()["stateHash"].clone(), library(&t))
+    });
+    assert!(a.0.is_string());
+    assert_eq!(a, b);
+    let mut unshuffled = vec![CAST];
+    unshuffled.extend(BELOW);
+    assert_ne!(a.1, unshuffled, "control: the library was shuffled");
 }

@@ -708,29 +708,18 @@ impl Transactional for World {
         // CR 734.1. Carry only the committed activation into the restored
         // world, independent of reversible payments made before it.
         use crate::casting::PayState;
-        // The spell was on the stack meanwhile, not on top of the library it was cast from.
+        // The spell was on the stack meanwhile, not on top of the library it was cast from:
+        // nothing the activation does may find it there.
         let cast = restored.zones.players().into_iter().find_map(|p| {
             let top = *restored.library(p).first()?;
             let card = restored.zones.object(top)?.card;
             let now = before.zones.object(before.zones.object_of_card(card)?)?;
-            (now.zone == ZoneId::Stack).then_some(top)
-        });
-        let place = |w: &mut Self, position| {
-            if let Some(top) = cast
-                && let Err(e) = w.zones.move_object(
-                    &mut w.ids,
-                    top,
-                    MoveRequest {
-                        position,
-                        ..MoveRequest::new(ZoneKind::Library)
-                    },
-                )
-            {
-                w.play.error = Some(failure(format!("reversed cast: {e}")));
+            if now.zone != ZoneId::Stack {
+                return None;
             }
-        };
-        place(&mut restored, Position::Bottom);
-        restored.play.returning = cast;
+            let record = restored.zones.set_aside(top)?;
+            Some((record, p, restored.library_state(p)))
+        });
         for ((id, name), uses) in &after.play.used_game {
             if before
                 .play
@@ -753,8 +742,19 @@ impl Transactional for World {
                 ));
             }
         }
-        restored.play.returning = None;
-        place(&mut restored, Position::Top);
+        if let Some((record, p, unchanged)) = cast {
+            let changed = restored.library_state(p) != unchanged;
+            restored.zones.put_back(record);
+            // The card shifted every position that was learned without it.
+            if changed
+                && let Err(e) = restored
+                    .play
+                    .knowledge
+                    .on_library_changed(&restored.zones, p)
+            {
+                restored.play.error = Some(failure(format!("reversed cast: {e:?}")));
+            }
+        }
         restored
     }
 }
@@ -1251,6 +1251,9 @@ impl HeartbeatHost for World {
         self.play.reversed = false;
         self.take_action(player, action, choices)?;
         Ok(if self.play.reversed {
+            // CR 734.1, 734.2. The player acts again at once, but a mana ability that was not
+            // reversed can have changed the top card they may look at.
+            self.refresh_library_look()?;
             crate::turn::ActionOutcome::RolledBack
         } else {
             crate::turn::ActionOutcome::Taken
@@ -1734,6 +1737,9 @@ mod interaction_tests;
 
 #[cfg(test)]
 mod state_tests;
+
+#[cfg(test)]
+mod token_entry_tests;
 
 #[cfg(test)]
 mod transformed_tests;

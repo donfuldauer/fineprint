@@ -149,9 +149,6 @@ pub(crate) struct Play {
     pub(super) waiting: Vec<(PendingTrigger, TriggeredAbilityAST)>,
     pub(super) cursor: usize,
     pub(super) hooks: super::instructions::Hooks,
-    /// The card of a reversed cast that waits for its place on top of its library while a mana
-    /// ability that is not reversed (CR 734.1) runs again without it. Never encoded or hashed.
-    pub(super) returning: Option<ObjectId>,
     pub(crate) knowledge: crate::knowledge::Knowledge,
     pub(super) state_triggers: crate::triggers::StateTriggers,
     pub(super) error: Option<Interrupt>,
@@ -1055,6 +1052,25 @@ impl World {
             }
         }
         Ok(())
+    }
+
+    /// [`World::refresh_rules`], only if some player may look at the top of their library.
+    pub(super) fn refresh_library_look(&mut self) -> Result<(), Interrupt> {
+        let mut players = self.zones.players().into_iter();
+        if players.any(|p| Self::looks_at_library_top(&self.play.rules, p)) {
+            self.refresh_rules()?;
+        }
+        Ok(())
+    }
+
+    /// The library of `p`, top first, and the positions in it that each player knows.
+    pub(super) fn library_state(
+        &self,
+        p: PlayerId,
+    ) -> (Vec<ObjectId>, Vec<BTreeMap<usize, ObjectId>>) {
+        let known = |viewer| self.play.knowledge.position_known(&self.zones, viewer, p);
+        let players = self.zones.players().into_iter();
+        (self.library(p).to_vec(), players.map(known).collect())
     }
 
     /// Whether `rules` let `p` cast spells or play lands from the top of their library.

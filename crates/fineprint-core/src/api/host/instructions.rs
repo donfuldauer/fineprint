@@ -1044,7 +1044,10 @@ impl EffectHost for World {
         self.ninja_entry(&before)?;
         self.finish_token_copies()?;
         self.apply_damage_results(&before, choices)?;
-        if entries.is_empty() {
+        // CR 603.6a, 603.6d. Tokens get their intrinsic counters and protector as part of the
+        // same entry as the planned cards, before anything observes it.
+        let tokens = self.token_entries(&report)?;
+        if entries.is_empty() && tokens.is_empty() {
             self.observe_batches(&before)?;
         } else {
             self.assemble_entry(&before, |w| {
@@ -1052,6 +1055,11 @@ impl EffectHost for World {
                     if let Some(id) = w.zones.object_of_card(card)
                         && w.permanents.get(id).is_some()
                     {
+                        w.complete_entry(choices, id, plan)?;
+                    }
+                }
+                for (id, plan) in tokens {
+                    if w.permanents.get(id).is_some() {
                         w.complete_entry(choices, id, plan)?;
                     }
                 }
