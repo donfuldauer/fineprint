@@ -34,16 +34,29 @@ pub(crate) struct Intervention {
     pub(crate) answers: Vec<ChoiceResponse>,
 }
 
-/// The memory table and last known information of an unfinished resolution.
-pub(super) type Unfinished = Arc<Mutex<Option<(MemoryTable, LkiStore)>>>;
+/// What the world of an unfinished resolution holds at the question it asks.
+#[derive(Clone, Debug)]
+pub(in crate::api) struct Unfinished {
+    /// The question. A cell written before it, for example by a trial, doesn't belong to it.
+    pub(super) request: crate::choice::PendingChoiceRequest,
+    pub(super) memories: MemoryTable,
+    pub(super) lki: LkiStore,
+    pub(in crate::api) zones: Zones,
+    pub(in crate::api) permanents: Permanents,
+    pub(in crate::api) knowledge: crate::knowledge::Knowledge,
+}
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Play {
     pub(super) child_checkpoint: Option<Tap>,
-    /// What the objects of a suspended resolution remember, recorded as the run unwinds: the
-    /// resolution itself runs on a clone it then drops. Each run has its own cell. Only
-    /// compared by sandbox edits: never encoded or hashed.
-    pub(super) unfinished: Option<Unfinished>,
+    /// The world of a suspended resolution, recorded as the run unwinds: the resolution itself
+    /// runs on a clone it then drops. Each run has its own cell. Read by sandbox edits and
+    /// determinized forks only: never encoded or hashed.
+    pub(super) unfinished: Option<Arc<Mutex<Option<Unfinished>>>>,
+    /// The request id of the latest ordinary decision: one whose state a later run can continue
+    /// from. A resolution runs on a clone, so its own questions never set it on the recorded
+    /// world. Never encoded or hashed.
+    pub(in crate::api) decision: Option<u64>,
     pub(crate) child_seed: Option<u64>,
     pub(crate) inline_subgames: bool,
     pub(crate) returned_children: std::collections::VecDeque<BTreeSet<CardId>>,

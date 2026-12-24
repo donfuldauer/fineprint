@@ -604,3 +604,74 @@ fn choice_advice_matches_legality_after_a_free_mulligan() {
     }
     panic!("expected to reach a request with no legal redraw");
 }
+
+/// REQ-API-005, REQ-API-002: the log of a match that created inline tokens loads through the
+/// binding, which reports what a prefix has not confirmed as `unconfirmedDefinitions`.
+#[test]
+fn req_api_005_replay_with_inline_tokens() {
+    let mut maker: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/cards/creatures/vanilla_green_2_2.json"
+    ))
+    .unwrap();
+    maker["cardDefId"] = json!("test.maker");
+    let face = &mut maker["faces"][0];
+    for (key, value) in [
+        ("cardTypes", json!(["Sorcery"])),
+        ("subtypes", json!([])),
+        ("manaCost", json!("{0}")),
+        (
+            "abilities",
+            json!([{"kind":"SPELL","abilityId":"run","effect":[{"op":"CREATE_TOKEN",
+                "count":{"LITERAL":1},"inline":{"name":"Thing","cardTypes":["Artifact"]}}]}]),
+        ),
+    ] {
+        face[key] = value;
+    }
+    let face = face.as_object_mut().unwrap();
+    face.remove("power");
+    face.remove("toughness");
+    let maker: CardDefinitionDSL = serde_json::from_value(maker).unwrap();
+    let maker = maker.seal().unwrap();
+
+    let (mut engine, mut cfg, _) = vector();
+    let r = engine
+        .call("registerCardDefinitions", json!([[maker]]))
+        .unwrap();
+    assert_eq!(r["accepted"], json!(["test.maker"]));
+    cfg["format"]["deck"]["maxCopies"] = json!(8);
+    for deck in cfg["decks"].as_array_mut().unwrap() {
+        deck["main"] = json!([{"cardDefId":"test.maker","count":8}]);
+    }
+    let id = engine.call("createMatch", json!([cfg, 5])).unwrap();
+    // Cast what is offered.
+    for _ in 0..20 {
+        let q = engine.call("getPendingChoice", json!([id])).unwrap();
+        let offered = q["payload"]["actions"].as_array().and_then(|actions| {
+            let cast = |a: &&Value| a.get("initiateCast").is_some();
+            actions.iter().find(cast)
+        });
+        let response = offered.unwrap_or(&q["defaultOnTimeout"]);
+        let answer = json!({"requestId":q["requestId"],"response":response});
+        engine
+            .call("submitAction", json!([id, q["chooser"], answer]))
+            .unwrap();
+    }
+    let log = engine.call("exportReplayLog", json!([id])).unwrap();
+    let bytes: Vec<u8> = decode(log.clone()).unwrap();
+    let pins = ReplayLog::decode(&bytes).unwrap().header.definition_hashes;
+    let derived: Vec<_> = pins.keys().filter(|id| *id != "test.maker").collect();
+    assert_eq!(derived.len(), 1, "{derived:?}");
+    let full = engine.call("loadReplayLog", json!([log])).unwrap();
+    assert!(full["session"].is_u64(), "{full}");
+    assert_eq!(full["drift"], json!([]));
+    assert_eq!(full["unconfirmedDefinitions"], json!([]));
+    assert_eq!(full["appliedActions"], 20);
+    let start = engine.call("loadReplayLog", json!([log, 0])).unwrap();
+    assert!(start["session"].is_u64(), "{start}");
+    assert_eq!(start["unconfirmedDefinitions"], json!(derived));
+    // Without the card that holds the template.
+    let refused = Engine::new().call("loadReplayLog", json!([log])).unwrap();
+    assert!(refused["session"].is_null());
+    assert_eq!(refused["drift"].as_array().unwrap().len(), 1);
+    assert_eq!(refused["unconfirmedDefinitions"], json!([]));
+}

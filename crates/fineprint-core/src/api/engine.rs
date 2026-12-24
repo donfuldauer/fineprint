@@ -11,7 +11,7 @@ pub(crate) mod inspect;
 mod shortcut;
 
 use core::fmt;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 use fineprint_base::ids::{IdGenerator, PlayerId};
@@ -290,8 +290,11 @@ pub trait IRulesEngine {
     /// Returns `NotRecorded` for unknown or restored sessions.
     fn export_replay_log(&self, session: MatchSessionId) -> Result<ReplayLog, ReplayError>;
 
-    /// Loads a complete log or a prefix of the given action count. Drift is reported
-    /// without playing the log. All applied checkpoints are verified.
+    /// Loads a complete log or a prefix of the given action count. Drift of the engine or
+    /// the supplied definitions is reported without playing the log. Definitions that the
+    /// engine derived during the match (inline tokens, copies) are compared after playback;
+    /// a prefix lists those it has not made yet in
+    /// [`ReplayLoadResult::unconfirmed_definitions`]. All applied checkpoints are verified.
     ///
     /// For VERIFIED cards or client overrides, first register the matching
     /// compiled database with its evidence or reproduce the original verification
@@ -339,6 +342,8 @@ type Chunk = ChoiceSession<World, (), Procedure>;
 struct Journal {
     // Definitions used by a now-rewound timeline still matter to strict replay.
     rewound: BTreeMap<String, String>,
+    // Every id and hash that timeline held, edited definitions included.
+    rewound_held: BTreeSet<(String, String)>,
     // The replay keeps all branches; the live state contains just the active one.
     native_archive: Vec<crate::native::NativeRecord>,
     native_start: usize,
@@ -1055,9 +1060,11 @@ impl Session {
     fn rerun_departure(&mut self, player: PlayerId, next: World) -> Result<Settled, ApiError> {
         let chunk = self.chunk.as_ref().ok_or(ApiError::NoPendingChoice)?;
         let mut base = chunk.base().clone();
-        let index = u64::try_from(chunk.answers().len()).map_err(internal)?;
-        if chunk.pending().is_some_and(|q| {
-            matches!(
+        let q = chunk.pending().ok_or(ApiError::NoPendingChoice)?;
+        // Not the number of answers: an edit resumes earlier answers under ids of this run.
+        let index = q.request_id.get();
+        if fork::ordinary(&self.live, q)
+            && matches!(
                 q.choice_type,
                 ChoiceType::PriorityAction
                     | ChoiceType::MulliganDecision
@@ -1065,7 +1072,7 @@ impl Session {
                     | ChoiceType::DeclareBlockers
                     | ChoiceType::PregameAction
             )
-        }) {
+        {
             base.play.checkpoints.insert(index, Arc::new(next));
         } else {
             base.play.nested_departures.push((index, player));
@@ -1683,6 +1690,43 @@ impl RulesEngine {
         s.sandbox.latch();
         Ok(())
     }
+
+    /// Every id and hash that a definition of the match has had, in the current state and before
+    /// each rewind. Unlike the pins, this includes definitions with perpetual edits.
+    pub(crate) fn replay_held(
+        &self,
+        id: MatchSessionId,
+    ) -> Result<BTreeSet<(String, String)>, ReplayError> {
+        let s = self.session(id).map_err(ReplayError::Api)?;
+        let journal = s.journal.as_ref().ok_or(ReplayError::NotRecorded)?;
+        let mut held = journal.rewound_held.clone();
+        held.extend(s.live.held_definitions());
+        Ok(held)
+    }
+}
+
+impl World {
+    /// `cardDefId -> definitionHash` of the definitions in this state, without perpetual edits.
+    /// An edit changes the definition of one card but keeps its id (docs/EXT-DIGITAL.md), so the
+    /// edited hash is not the one a database has. The catalog knows every definition but the
+    /// derived ones. Of those, the first card is not a copy of an edited one.
+    fn definition_pins(&self) -> BTreeMap<String, String> {
+        let mut pins = BTreeMap::new();
+        for (&card, def) in self.defs.iter() {
+            let id = &def.card_def_id;
+            let known = self.catalog.get(id).or_else(|| self.printed_card(card));
+            let hash = &known.unwrap_or(def).definition_hash;
+            pins.entry(id.clone()).or_insert_with(|| hash.clone());
+        }
+        pins
+    }
+
+    /// The id and hash of every definition in this state, edits included.
+    fn held_definitions(&self) -> impl Iterator<Item = (String, String)> {
+        self.defs
+            .values()
+            .map(|d| (d.card_def_id.clone(), d.definition_hash.clone()))
+    }
 }
 
 impl IRulesEngine for RulesEngine {
@@ -1769,9 +1813,8 @@ impl IRulesEngine for RulesEngine {
             .filter(|_| s.origin.format.format_id == "intrigue");
         let definition_hashes = s
             .live
-            .defs
-            .values()
-            .map(|d| (d.card_def_id.clone(), d.definition_hash.clone()))
+            .definition_pins()
+            .into_iter()
             .chain(
                 submitted
                     .chain(names)
@@ -1991,6 +2034,7 @@ impl IRulesEngine for RulesEngine {
         let mut session = Session::open(origin)?;
         session.journal = Some(Journal {
             rewound: BTreeMap::new(),
+            rewound_held: BTreeSet::new(),
             native_archive: Vec::new(),
             native_start: 0,
             actions: Vec::new(),

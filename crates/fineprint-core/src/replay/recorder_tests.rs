@@ -415,3 +415,29 @@ fn req_api_005_rejected_sandbox_boundary() {
             .is_err()
     );
 }
+
+/// REQ-API-005: the wrapper pins the tokens a match created and its log loads, on a bare engine and
+/// through a recorder, which exports it again.
+#[test]
+fn req_api_005_recorder_exports_derived_definitions() {
+    use super::load_tests::{makers, play_all, token_config, unknown_ids};
+    let cards = makers();
+    let mut rec = ReplayRecorder::new(RulesEngine::new());
+    rec.register_card_definitions(cards.clone());
+    let id = rec.create_match(token_config(&cards), 7).expect("match");
+    play_all(&mut rec, id, 60);
+    let log = rec.export_replay_log(id).expect("export");
+    assert_eq!(rec.engine().export_replay_log(id).as_ref(), Ok(&log));
+    assert_eq!(unknown_ids(&log, &cards).len(), 2);
+    let hash = Some(log.final_state_hash().to_owned());
+    let r = RulesEngine::new()
+        .load_replay_log(&log, &cards, None)
+        .expect("loads");
+    assert_eq!(r.state_hash, hash, "{}", r.drift);
+    let mut other = ReplayRecorder::new(RulesEngine::new());
+    let r = other.load_replay_log(&log, &cards, None).expect("loads");
+    assert_eq!(r.state_hash, hash, "{}", r.drift);
+    assert!(r.unconfirmed_definitions.is_empty());
+    let id = r.session.expect("session");
+    assert_eq!(other.export_replay_log(id), Ok(log));
+}
