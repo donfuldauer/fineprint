@@ -1040,13 +1040,22 @@ impl EffectHost for World {
         self.ninja_entry(&before)?;
         self.finish_token_copies()?;
         self.apply_damage_results(&before, choices)?;
-        // CR 603.6a, 603.6d. Tokens get their intrinsic counters and protector as part of the
-        // same entry as the planned cards, before anything observes it.
-        let tokens = self.token_entries(&report)?;
-        if entries.is_empty() && tokens.is_empty() {
+        // CR 603.6a, 603.6d, 614.12. Tokens are planned once they exist and complete the same
+        // entry as the planned cards, before anything observes it.
+        let created: Vec<_> = report
+            .executed
+            .iter()
+            .flat_map(|b| &b.events)
+            .filter_map(|e| match e.outcome {
+                crate::events::Outcome::TokenCreated { object } => Some(object),
+                _ => None,
+            })
+            .collect();
+        if entries.is_empty() && created.is_empty() {
             self.observe_batches(&before)?;
         } else {
             self.assemble_entry(&before, |w| {
+                let tokens = w.token_entries(choices, &before, created)?;
                 for (card, plan) in entries {
                     if let Some(id) = w.zones.object_of_card(card)
                         && w.permanents.get(id).is_some()

@@ -1041,6 +1041,14 @@ impl World {
             }
             for e in &mut events {
                 use fineprint_dsl::ability::{EventKind, FilterValue};
+                // CR 603.6a, 616.1b. A replacement can have changed who controls the token as it
+                // entered, after the logged event was carried out.
+                if e.kinds.contains(&EventKind::TokenCreated)
+                    && let Some(token) = e.subject_post.and_then(|id| self.permanents.get(id))
+                {
+                    e.fields
+                        .insert("controller".into(), EventField::Player(token.controller()));
+                }
                 // CR 702.55a. Only the last step of its resolution, not being countered.
                 if e.kinds.contains(&EventKind::ZoneChange)
                     && e.subject_pre.is_some()
