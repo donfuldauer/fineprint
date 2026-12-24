@@ -105,8 +105,8 @@ fn reason(e: Interrupt) -> String {
     }
 }
 
-/// Why play would leave out the continuous effect or the modification `map`, if it is one that would
-/// make a match impossible to save (REQ-ING-008).
+/// Why play would leave out the continuous effect or the modification `map`, if it is a granted
+/// keyword that can't work or an effect that would make a match impossible to save (REQ-ING-008).
 fn refused(map: &Map<String, Value>) -> Option<String> {
     let text = |key: &str| map.get(key).and_then(Value::as_str);
     if text("op") == Some("ADD_KEYWORD") {
@@ -136,7 +136,7 @@ fn expansion(map: &Map<String, Value>, seen: &mut Seen) -> Vec<Value> {
     }
     let mut k = KeywordInstanceAST::new(AbilityBase::new("search".to_owned()), name);
     k.params = params.and_then(|p| serde_json::from_value(p.clone()).ok());
-    // An unknown keyword is no matter of this check, and [`refused`] reports an invalid one.
+    // [`refused`] reports a grant that can't work, and planning a printed keyword that can't.
     super::combat::ALL_KEYWORDS
         .expand(&k)
         .map(|e| e.abilities)
@@ -172,8 +172,8 @@ fn check(ability: &AbilityAST, seen: &mut Seen) -> Result<Option<String>, String
 
 /// REQ-ING-007, REQ-ING-008, REQ-ING-010a, CR 111.3. Refuses a definition with a token instruction
 /// that play could not carry out, or with a granted keyword or an effect that play leaves out because
-/// the match could not be saved with it, on any face and in any ability. The fault names the ability
-/// of the card. A fault of a token is reported before the others.
+/// it can't work or the match could not be saved with it, on any face and in any ability. The fault
+/// names the ability of the card. A fault of a token is reported before the others.
 pub(crate) fn check_inline_tokens(d: &CardDefinitionDSL) -> Result<(), String> {
     let mut seen = Seen::new();
     let mut first = None;
