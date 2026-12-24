@@ -563,6 +563,7 @@ impl World {
     ) -> Result<Vec<fineprint_dsl::ability::StaticEffect>, Interrupt> {
         use fineprint_dsl::ability::{RuleKind, StaticEffect, StepId};
         use fineprint_dsl::effect::DurationAST;
+        let parts = &super::fixed_refs::card_parts(parts)[..];
         let mut out = Vec::new();
         for part in parts {
             if let StaticEffect::Char(c) = part

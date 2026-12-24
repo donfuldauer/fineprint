@@ -268,7 +268,7 @@ fn trigger_events(executed: &ExecutedEvent, lki: &LkiStore, out: &mut Vec<Trigge
 }
 
 /// The `UNATTACHED` occurrence of `attachment` (CR 701.3d, CR 603.10c).
-fn unattached_event(attachment: ObjectId) -> TriggerEvent {
+pub(crate) fn unattached_event(attachment: ObjectId) -> TriggerEvent {
     TriggerEvent::new(vec![EventKind::Unattached]).with_same_object(attachment)
 }
 

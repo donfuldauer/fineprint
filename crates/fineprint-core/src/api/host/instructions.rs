@@ -54,10 +54,7 @@ pub(super) struct Hooks {
     pub(super) grants: Vec<(PlayPermission, ExpiryHook)>,
 }
 
-// The internal binding of what `var` names for a MOVE once its object has changed zones.
-pub(super) fn moved_key(var: &str) -> String {
-    format!("{var}@moved")
-}
+pub(super) use crate::interp::moved_key;
 
 impl Hooks {
     // REQ-CORE-006, REQ-NFR-006. Scheduled returns (CR 610.3) and the ends of
@@ -201,6 +198,7 @@ impl World {
     ) -> Result<(), Interrupt> {
         self.check_flow_budget(choices)?;
         let mut local = ctx.clone();
+        local.bindings.insert(interp::CARRYING_OUT.into(), vec![]);
         self.install_links(&mut local);
         let old = self.play.hooks.current.replace(local.clone());
         let installed = |w: &World| {
@@ -515,12 +513,67 @@ impl World {
             .iter()
             .map(|item| match item {
                 interp::Referent::Object(id) if self.zones.object(*id).is_none() => {
-                    interp::Referent::Object(self.public_successor(*id).unwrap_or(*id))
+                    let first = self.moved_before_effect(*id).unwrap_or(*id);
+                    let now = self.moves_by_effect(first).0;
+                    interp::Referent::Object(self.public_object(now).unwrap_or(*id))
                 }
                 other => *other,
             })
             .collect();
         ctx.bindings.insert(moved_key(var), found);
+    }
+
+    /// The zone changes since the effect being carried out began.
+    pub(super) fn effect_moves(&self) -> impl Iterator<Item = crate::zones::Moved> {
+        let batches = self.events.log().batches();
+        let start = self.play.hooks.flow.effect_start.unwrap_or(batches.len());
+        let since = batches.get(start..).unwrap_or_default();
+        since
+            .iter()
+            .flat_map(|b| &b.events)
+            .filter_map(|e| match e.outcome {
+                crate::events::Outcome::ZoneChange(m) if m.old != m.new => Some(m),
+                _ => None,
+            })
+    }
+
+    /// CR 400.7j. What `id` became through public zones since the effect being carried out began,
+    /// and the last permanent that it was among those that the effect put onto the battlefield.
+    pub(super) fn moves_by_effect(&self, id: ObjectId) -> (ObjectId, Option<ObjectId>) {
+        let (mut now, mut permanent) = (id, None);
+        for m in self.effect_moves() {
+            if m.new == id && m.to == ZoneId::Battlefield {
+                permanent = Some(id);
+            }
+            if m.old == now {
+                if matches!(m.to.kind(), ZoneKind::Library | ZoneKind::Hand) {
+                    break;
+                }
+                now = m.new;
+                if m.to == ZoneId::Battlefield {
+                    permanent = Some(now);
+                }
+            }
+        }
+        (now, permanent)
+    }
+
+    /// What `id` became when it moved before the effect being carried out began.
+    pub(super) fn moved_before_effect(&self, id: ObjectId) -> Option<ObjectId> {
+        let batches = self.events.log().batches();
+        let start = self.play.hooks.flow.effect_start.unwrap_or(batches.len());
+        let before = batches.get(..start).unwrap_or(batches);
+        let mut moves = before.iter().rev().flat_map(|b| &b.events);
+        moves.find_map(|e| match e.outcome {
+            crate::events::Outcome::ZoneChange(m) if m.old == id && m.new != id => Some(m.new),
+            _ => None,
+        })
+    }
+
+    /// `id`, if it is in a public zone.
+    pub(super) fn public_object(&self, id: ObjectId) -> Option<ObjectId> {
+        let zone = self.zones.object(id)?.zone.kind();
+        (!matches!(zone, ZoneKind::Library | ZoneKind::Hand)).then_some(id)
     }
 
     // The object `old` became in the public zone it moved to, unless that has moved again.
@@ -565,7 +618,7 @@ impl World {
             && let Some(found) = local.bindings.remove(&moved_key(SELF_VAR))
             && let [interp::Referent::Object(id)] = found.as_slice()
         {
-            local.source = Some(*id);
+            super::activated_keywords::follow_to(&mut local, *id);
         }
         if *transformed == Some(true) {
             return self.enter_transformed(choices, &local, i);
