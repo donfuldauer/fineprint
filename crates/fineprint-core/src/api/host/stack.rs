@@ -19,6 +19,7 @@ pub(super) struct StormSnapshot {
     back: bool,
     mode: Option<String>,
     memory: Option<crate::memory::Memory>,
+    awaken: Option<String>,
 }
 
 impl World {
@@ -49,6 +50,7 @@ impl World {
             back: self.play.back_faces.contains(&id),
             mode: self.play.cost_layers.get(&id).map(|(mode, _)| mode.clone()),
             memory: self.memories.get(id).cloned(),
+            awaken: self.play.awaken.get(&id).cloned(),
         })
     }
 
@@ -292,6 +294,13 @@ impl World {
             .cloned()
         {
             *self.memories.get_mut_or_default(id) = memory;
+        }
+        // CR 707.10. The copy was cast for the same awaken cost.
+        let awaken = self.play.awaken.get(&original).cloned();
+        if let Some(chosen) =
+            awaken.or_else(|| self.storm_snapshot(original).and_then(|s| s.awaken.clone()))
+        {
+            self.play.awaken.insert(id, chosen);
         }
         entry.targets.clear();
         entry.id = id;

@@ -218,6 +218,7 @@ impl World {
         {
             if *clear_stack {
                 self.play.stack.clear();
+                self.play.awaken.clear();
             }
             if *clear_combat {
                 self.finish_combat();

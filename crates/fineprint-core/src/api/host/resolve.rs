@@ -230,6 +230,10 @@ impl World {
         }
     }
     pub(super) fn script(&self, req: &CastRequest) -> Script {
+        self.script_with(req, self.awaken_instance(req, None).as_deref())
+    }
+    /// The script of `req`. Of several awaken abilities only `awaken` applies (CR 118.9a).
+    fn script_with(&self, req: &CastRequest, awaken: Option<&str>) -> Script {
         if face_down_cast(req).is_some() {
             return Script::default();
         }
@@ -239,6 +243,7 @@ impl World {
             return Script::new(a.targets.unwrap_or_default(), a.modes, a.effect);
         }
         let mut out = Script::default();
+        let mut awakened = false;
         if let Some(face) = self.request_face(req) {
             for a in &face.abilities {
                 match (a, &req.kind) {
@@ -254,6 +259,14 @@ impl World {
                     (AbilityAST::Keyword(k), CastKind::Spell { cast_mode, .. })
                         if spell_facts(face).permanent.is_none() =>
                     {
+                        if let Some(chosen) = awaken
+                            && super::awaken::is_awaken(k)
+                        {
+                            if awakened || k.base.ability_id != chosen {
+                                continue;
+                            }
+                            awakened = true;
+                        }
                         for a in keyword_spell_abilities(k, cast_mode) {
                             out.push_keyword_ability(a);
                         }
@@ -686,7 +699,15 @@ impl World {
         proposal: &Proposal,
     ) -> Result<(), Interrupt> {
         self.check_action()?;
-        let mut script = self.script(req).select(&proposal.modes);
+        let awaken = self
+            .play
+            .awaken
+            .get(&id)
+            .cloned()
+            .or_else(|| self.awaken_instance(req, proposal.costs.alternative));
+        let mut script = self
+            .script_with(req, awaken.as_deref())
+            .select(&proposal.modes);
         if let CastKind::Spell { cast_mode, .. } = &req.kind
             && matches!(cast_mode.as_str(), "OVERLOAD" | "BESTOW" | "CLEAVE")
         {
@@ -1141,6 +1162,7 @@ impl World {
 
     pub(super) fn pop_entry(&mut self, id: ObjectId) {
         self.play.sneak.remove(&id);
+        self.play.awaken.remove(&id);
         let mut storm_source = None;
         if let Some(e) = self.play.stack.iter().find(|e| e.id == id)
             && let EntryKind::Triggered(t) = &e.kind
@@ -1259,7 +1281,8 @@ impl CastState for World {
         }
         let mut ctx = context(req.caster, req.object);
         ctx.x = costs.x.and_then(|n| i64::try_from(n).ok());
-        let script = self.script(req).select(modes);
+        let awaken = self.awaken_instance(req, costs.alternative);
+        let script = self.script_with(req, awaken.as_deref()).select(modes);
         let spell = matches!(req.kind, CastKind::Spell { .. });
         script
             .slots
@@ -1282,7 +1305,8 @@ impl CastState for World {
     fn division_groups(&self, req: &CastRequest, proposal: &Proposal) -> Vec<(Option<usize>, u64)> {
         let mut ctx = context(req.caster, req.object);
         ctx.x = proposal.costs.x.and_then(|x| i64::try_from(x).ok());
-        self.script(req)
+        let awaken = self.awaken_instance(req, proposal.costs.alternative);
+        self.script_with(req, awaken.as_deref())
             .select(&proposal.modes)
             .divisions(self, &ctx)
             .into_iter()

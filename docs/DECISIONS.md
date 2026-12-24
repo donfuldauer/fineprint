@@ -18054,3 +18054,67 @@ No native effect reads an expression with X as a count, so there is no such case
 **Rationale:** CR 121.7 for draws; the CR has no timing rule for other actions, and one rule for all keeps printed order among them. The move itself must be in the one event (CR 704.3).
 
 **Alternatives:** running the body before the batch, as for an effect (the move leaves the event); putting tokens, counters and life changes into the batch (they would happen before a draw printed first, and each kind needs its own translation).
+
+## #382 — Keywords the host cannot play are found wherever they are granted
+
+**Decision:** a definition that has or grants AURA_SWAP, POWER_UP, MAX_SPEED or INFINITY anywhere is UNSUPPORTED, with a fault that names the keyword. The whole definition is searched at registration and for overrides: every face, static and resolved effects (`ADD_KEYWORD`, `ADD_ABILITY`, `ADD_ABILITIES`), abilities inside keyword parameters and expansions, modes, delayed and reflexive triggers, emblems, and the ability phrases of inline tokens. A keyword that is only named (`HAS_KEYWORD`, `REMOVE_KEYWORD`, an event filter, a rule parameter) is not a grant.
+
+- A token phrase counts in any spelling: case, spaces, hyphens, "∞", and text after the keyword don't matter.
+- A token made from another definition (`tokenDef`) is judged by that definition's own report.
+- Keywords nested in keywords are searched once, so the work doesn't double at each level. Nesting beyond 512 levels is refused.
+
+This closes the AURA_SWAP and POWER_UP part of "Bug sweep — activated abilities of keywords in the live host", which found only a keyword the card itself has. Playing them is follow-up work: #387 (POWER_UP), #388 (AURA_SWAP), #386 (MAX_SPEED and INFINITY).
+
+**Rationale:** the engine never silently runs a missing ability (R11). POWER_UP has no parameter for its effect (CR 702.193a), an aura swap is all or nothing (CR 702.65b), and "as long as [condition], it has [ability]" (CR 702.178a, 702.186b) needs conditional static abilities, which the layers don't have.
+
+**Alternatives:** detecting a grant only when it applies in a match (too late); resolving with no effect (silently wrong); offering just the activated abilities that MAX_SPEED and INFINITY grant (triggered and static ones would still be missing).
+
+## #382 — Cycling is one occurrence, both DISCARDED and CYCLED
+
+**Decision:** paying a cycling or typecycling cost by discarding the card gives one occurrence that is both `DISCARDED` and `CYCLED`, as the cost is paid. A "cycles or discards" ability is written with `DISCARDED` alone. No other discard is `CYCLED`, including another card discarded for the same activation.
+
+- What makes it cycling is the keyword the activated ability comes from, printed or granted, noted at the announcement.
+- "When you cycle this card" (`CYCLED` with subject SELF) triggers from whatever zone the card is in afterwards, without `functionsIn`, and once if `functionsIn` names that zone.
+- If an effect does something else instead of the discard (an `INSTEAD` body or `SKIP`), the occurrence still happens once, after that, and is still both kinds.
+- If the card is in a library when it triggers, no request names it: `reason.source` is empty and the trigger's label is `hidden card ability <id>` instead of `object <n> ability <id>` (REQ-CORE-004). Views and events already withheld it. This holds for every request whose source is in a library.
+
+This closes a gap of "Bug sweep — activated abilities of keywords in the live host" that its list doesn't name.
+
+**Rationale:** CR 702.29c, 702.29d, 702.29f. The cost is paid even if an effect changes what is done to pay it (CR 118.11). That the occurrence stays a discard then is an inference: a "cycles or discards" ability triggers when a card is cycled, and it is written with `DISCARDED`.
+
+**Alternatives:** two events (double triggers); an event as the ability resolves (too late, and missing if it is countered); recognizing cycling by the shape of the cost (transmute has the same one).
+
+## #382 — Printed level bands are static abilities with a selector
+
+**Decision:** the supported form of a level band is one STATIC ability for each band, without a `condition`:
+
+```json
+{"kind": "STATIC", "abilityId": "band1", "effects": [
+  {"type": "CHAR", "layer": "6",
+   "affected": {"zones": ["BATTLEFIELD"], "op": "AND", "conditions": [
+     {"pred": "SAME_AS", "ref": "SELF"},
+     {"pred": "HAS_COUNTER", "kind": "level", "cmp": "GE", "value": {"LITERAL": 1}},
+     {"pred": "HAS_COUNTER", "kind": "level", "cmp": "LE", "value": {"LITERAL": 4}}]},
+   "modification": {"op": "ADD_ABILITY", "ability": {"kind": "...", "abilityId": "..."}}},
+  {"type": "CHAR", "layer": "7b", "affected": {"sameAsLayer": "6"},
+   "modification": {"op": "SET_BASE_PT", "power": 4, "toughness": 4}}]}
+```
+
+`{LEVEL N3+}` leaves out the `LE` part. A band with several abilities uses `ADD_ABILITIES` with `abilities`; one without abilities puts the selector on the layer 7b effect. The face has the uppermost power and toughness and the level up ability. A band written with a `condition` stays UNSUPPORTED until conditional static abilities exist. This closes a gap of "Bug sweep — activated abilities of keywords in the live host" that its list doesn't name; no engine code was needed.
+
+**Rationale:** CR 711.2a and 711.2b define a band as a static ability, CR 613.4b puts its size in layer 7b, and CR 711.4, 711.5 and 711.6 leave the rest to the printed face.
+
+**Alternatives:** a level-band keyword or DSL node (a contract change for something already expressible).
+
+## #382 — A spell with several awaken abilities is cast for one of them
+
+**Decision:** each awaken ability is an alternative cost of its own, in printed order in `CHOOSE_COSTS_AND_X`. Only the chosen one's cost, target, counters and land effect apply. Its ability id is kept with the spell from the choice until the spell leaves the stack, and copies have it too, also those storm makes after the original left. It is in the checkpoint (`awaken-chosen`, then the map from object to ability id) only while a spell with several awaken abilities, cast for one, is on the stack.
+
+- Before the choice, the first ability whose cost is offered stands for all of them: each asks for the same target. A cast is offered if any of the costs can be paid.
+- The ability is fixed before costs are paid, because paying can change which costs a condition allows.
+
+This narrows "Bug sweep — spell keywords in the live host", under which every awaken ability of the spell ran.
+
+**Rationale:** CR 118.9a and 601.2b allow one alternative cost for a spell; CR 702.113b gives the target only if that awaken cost was paid.
+
+**Alternatives:** reporting two abilities UNSUPPORTED (the choice already exists); running both (wrong); keeping only the index of the cost (its meaning changes with the conditions).

@@ -298,6 +298,11 @@ impl World {
         self.face_rules(id, face)
     }
 
+    fn face_rules(&self, id: ObjectId, face: &CardFaceDSL) -> Vec<RuleModification> {
+        let rules = self.stated_rules(id, face).into_iter();
+        rules.map(|(_, r)| r).collect()
+    }
+
     /// The cost rules of the spell that casting `id` with this face and mode makes: those of its
     /// face and, for a transformed cast, the alternative cost of the front face that allows it
     /// (CR 712.8c, 712.8d).
@@ -324,7 +329,12 @@ impl World {
         out
     }
 
-    fn face_rules(&self, id: ObjectId, face: &CardFaceDSL) -> Vec<RuleModification> {
+    /// The cost rules that `face` of `id` states now, each with the id of its ability.
+    pub(super) fn stated_rules(
+        &self,
+        id: ObjectId,
+        face: &CardFaceDSL,
+    ) -> Vec<(String, RuleModification)> {
         let mut out = vec![];
         // CR 601.2b. A condition on the ability gates the cost change itself.
         let holds = |pred: &PredicateAST| {
@@ -368,7 +378,8 @@ impl World {
                                 holds(pred)
                             })
                         });
-                        out.extend(e.rules().into_iter().cloned());
+                        let name = &k.base.ability_id;
+                        out.extend(e.rules().into_iter().map(|r| (name.clone(), r.clone())));
                     }
                 }
                 // CR 113.6b. An ability stated to function only on the battlefield changes
@@ -382,7 +393,7 @@ impl World {
                 {
                     for e in &a.effects {
                         if let StaticEffect::Rule(r) = e {
-                            out.push(r.clone());
+                            out.push((a.base.ability_id.clone(), r.clone()));
                         }
                     }
                 }
@@ -2347,7 +2358,11 @@ impl World {
         };
         if !batch.is_empty() {
             if let Some(ctx) = choices {
+                let cycled = self.begin_cycled_discard(action, objects);
                 crate::effects::EffectHost::emit(self, ctx, EventBatch::from_events(batch))?;
+                if let Some(card) = cycled {
+                    self.end_cycled_discard(card)?;
+                }
             } else if self.execute(batch).is_err() {
                 return Ok(Err(PayError::Unpayable));
             }

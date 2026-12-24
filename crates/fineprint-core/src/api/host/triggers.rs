@@ -341,6 +341,28 @@ impl TriggerEnv for Views<'_> {
                 }
             }
         }
+        // CR 702.29c. "When you cycle this card" triggers from whatever zone the card is in now.
+        if let Some(source) = w.just_cycled()
+            && let Some(o) = w.zones.object(source)
+        {
+            let evaluated = w.combat_object(source);
+            let controller = evaluated.as_ref().and_then(|e| e.controller);
+            for ability in scan.combat_triggers(w, source, evaluated.as_ref()) {
+                let listed = |r: &TriggerRegistration| {
+                    r.source == source && r.ability.base.ability_id == ability.base.ability_id
+                };
+                if super::cycling::on_cycling_self(&ability)
+                    && !regs.iter().any(listed)
+                    && ability.effect.iter().all(super::instructions::supported)
+                {
+                    regs.push(TriggerRegistration {
+                        source,
+                        controller: controller.unwrap_or(o.owner),
+                        ability,
+                    });
+                }
+            }
+        }
         regs
     }
     fn object_matches(
@@ -470,6 +492,9 @@ impl PlacementEnv for World {
         self.zones.object(id).is_some_and(|o| {
             !o.face_down && !matches!(o.zone.kind(), ZoneKind::Library | ZoneKind::Hand)
         })
+    }
+    fn hides_source(&self, source: ObjectId) -> bool {
+        self.in_library(source)
     }
 }
 
@@ -1072,6 +1097,7 @@ impl World {
             }
             for e in &mut events {
                 use fineprint_dsl::ability::{EventKind, FilterValue};
+                self.mark_cycled(e);
                 // CR 603.6a, 616.1b. A replacement can have changed who controls the token as it
                 // entered, after the logged event was carried out.
                 if e.kinds.contains(&EventKind::TokenCreated)

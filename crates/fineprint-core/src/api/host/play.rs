@@ -137,6 +137,11 @@ pub(crate) struct Play {
     /// CR 702.142a. The creatures declared as attackers this turn, kept only in a match with a
     /// card that asks for it.
     pub(super) attacked: BTreeSet<ObjectId>,
+    /// CR 118.9a, 702.113a. The awaken ability whose cost each spell on the stack was cast for,
+    /// kept only for a spell that has several.
+    pub(super) awaken: BTreeMap<ObjectId, String>,
+    /// The activation of a cycling ability. Never encoded or hashed.
+    pub(super) cycling: super::cycling::Cycling,
     pub(crate) rules: RuleSet,
     pub(super) costs: CostStages,
     // Zones stores card-backed spells. This list orders both spells and cardless abilities.
@@ -239,6 +244,10 @@ impl Play {
         if !self.attacked.is_empty() {
             out.extend_from_slice(b"attacked-this-turn");
             self.attacked.encode_canonical(out);
+        }
+        if !self.awaken.is_empty() {
+            out.extend_from_slice(b"awaken-chosen");
+            self.awaken.encode_canonical(out);
         }
         self.lands.encode_canonical(out);
         self.pools.encode_canonical(out);
@@ -551,17 +560,27 @@ impl World {
     /// Whether the activated ability offered as `name`, printed or granted, is an "equip
     /// luminary" ability (CR 702.6d, 702.6e).
     pub(super) fn equips_luminary(&self, id: ObjectId, name: &str) -> bool {
-        self.marked_abilities(id, None)
-            .iter()
-            .any(|(a, luminary)| *luminary && a.base.ability_id == name)
+        self.has_marked(id, name, activated_keywords::Mark::Luminary)
     }
 
-    /// [`World::activated_abilities`], each with whether it is an "equip luminary" ability.
+    /// Whether `id` has an activated ability, printed or granted, offered as `name` with `mark`.
+    pub(super) fn has_marked(
+        &self,
+        id: ObjectId,
+        name: &str,
+        mark: activated_keywords::Mark,
+    ) -> bool {
+        self.marked_abilities(id, None)
+            .iter()
+            .any(|(a, m)| *m == mark && a.base.ability_id == name)
+    }
+
+    /// [`World::activated_abilities`], each with its mark.
     fn marked_abilities(
         &self,
         id: ObjectId,
         live: Option<&crate::layers::Evaluated>,
-    ) -> Vec<(ActivatedAbilityAST, bool)> {
+    ) -> Vec<(ActivatedAbilityAST, activated_keywords::Mark)> {
         let Some(abilities) = self.modified_abilities(id, live) else {
             return self
                 .active_faces(id)
@@ -938,6 +957,7 @@ impl World {
                     // CR 113.7a, 602.2a. The ability no longer depends on its source.
                     let previous = self.play.activating.take();
                     self.play.activating = self.activation_with_key(*object, ability_id);
+                    let cycling = self.begin_cycling(*object, ability_id);
                     // CR 608.2h. The cost can remove what the source is attached to.
                     let host = crate::interp::InterpEnv::attached_to(self, *object);
                     let outcome = casting::activate(self, choices, &req);
@@ -956,6 +976,7 @@ impl World {
                         other => return Err(failure(format!("activation: {other:?}"))),
                     }
                     self.play.activating = previous;
+                    self.play.cycling = cycling;
                 }
             }
             ChoiceResponse::SpecialAction { kind, object } => {
@@ -1329,6 +1350,7 @@ impl World {
             self.play.reversed = true;
             return Ok(());
         }
+        txn.state_mut().note_awaken(req, stack_object, &proposal);
         // CR 702.48a, 608.2g. Require offering only if it supplied timing.
         if !during_resolution
             && let CastKind::Spell {
