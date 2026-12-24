@@ -21,6 +21,7 @@ use crate::choice::{
 };
 use crate::events::{Phase, Step};
 use crate::format::{FirstTurnDrawRule, FormatConfig, PRESET_IDS, preset};
+use crate::loops::LoopVerdict;
 use crate::replacement::BusInterrupt;
 use crate::sba::SbaOutcome;
 use crate::state::GameState;
@@ -923,6 +924,7 @@ struct Fake {
     waiting: Vec<PendingTrigger>,
     /// The next `n` SBA passes perform something.
     sba_performs: u32,
+    halts: Vec<LoopVerdict>,
     /// The next SBA pass makes a trigger wait.
     sba_triggers: bool,
     /// The current step (set by `begin_step`, cleared by `begin_phase`).
@@ -950,6 +952,7 @@ impl Fake {
             stack: Vec::new(),
             waiting: Vec::new(),
             sba_performs: 0,
+            halts: vec![],
             sba_triggers: false,
             step: None,
             attackers: true,
@@ -1013,6 +1016,9 @@ impl PlacementEnv for NoTargets {
 }
 
 impl HeartbeatHost for Fake {
+    fn loop_halt(&mut self, verdict: LoopVerdict) {
+        self.halts.push(verdict);
+    }
     fn phase_and_step(&self) -> (Option<Phase>, Option<Step>) {
         (None, self.step)
     }
@@ -1392,15 +1398,36 @@ fn req_turn_003_cr_725_1f_triggers_during_the_process_stack_in_cleanup() {
 
 #[test]
 fn req_turn_003_cr_725_1c_sba_check_is_bounded() {
-    // REQ-TURN-003, CR 725.1c: a check that never settles is a procedure error.
-    let mut w = world(2);
-    w.host.sba_performs = u32::MAX;
-    let err = ChoiceSession::start(w, |w: &mut World, c: &mut ChoiceContext<'_>| {
-        end_the_turn(&mut w.host, &mut w.sched, c)
-    })
-    .err()
-    .unwrap();
-    assert!(matches!(err, ChoiceError::Procedure(_)));
+    // REQ-TURN-003, CR 725.1c: a check that never settles pauses the match for the host and
+    // nothing more is done (docs/DECISIONS.md #409).
+    for (at, what) in [
+        (Step::Upkeep, "ending the turn"),
+        (Step::BeginningOfCombat, "ending the combat phase"),
+    ] {
+        let (mut w, halted, _) = run(world(2), move |w, c| {
+            run_until(w, seg(at), c, &mut Vec::new())?;
+            w.host.log.clear();
+            w.host.sba_performs = u32::MAX;
+            if at == Step::Upkeep {
+                end_the_turn(&mut w.host, &mut w.sched, c)?;
+            } else {
+                assert!(!end_the_combat_phase(&mut w.host, &mut w.sched, c)?);
+            }
+            Ok(c.loop_halted)
+        });
+        assert!(halted);
+        let [LoopVerdict::StepBudgetExceeded(fault)] = &w.host.halts[..] else {
+            panic!("{:?}", w.host.halts)
+        };
+        assert_eq!(fault.kind, crate::loops::STEP_BUDGET_EXCEEDED);
+        assert!(fault.details.contains(what), "{fault:?}");
+        let passes = w.host.log.iter().filter(|e| **e == Ev::Sba).count();
+        assert_eq!(passes, MAX_SETTLE_ITERATIONS);
+        assert!(!w.host.log.contains(&Ev::RemoveCombat));
+        // The rest of the turn is still planned.
+        let next = w.sched.next_item();
+        assert!(matches!(next, Some(PlanItem::Segment(_))), "{next:?}");
+    }
 }
 
 #[test]
@@ -2855,4 +2882,182 @@ fn pending_turn_changes_encode_distinctly() {
     ];
     let distinct: std::collections::BTreeSet<_> = all.iter().collect();
     assert_eq!(distinct.len(), all.len());
+}
+
+// ---------------------------------------------------------------------------------------------
+// The rest of the turn in the match checkpoint
+// ---------------------------------------------------------------------------------------------
+
+/// What the match checkpoint covers of `s`.
+fn covered(s: &TurnScheduler) -> Vec<u8> {
+    let mut out = Vec::new();
+    s.encode_pending(&mut out);
+    out
+}
+
+/// The first turn of player 1, up to and including `item`.
+fn turn_at(item: PlanItem) -> TurnScheduler {
+    let mut s = TurnScheduler::new(p(1));
+    take(&mut s, &seats(2));
+    advance_to(&mut s, item);
+    s
+}
+
+type Addition = fn(&mut TurnScheduler) -> bool;
+
+/// The four ways to add to the current turn, each valid during the upkeep step.
+const ADDITIONS: [Addition; 4] = [
+    |s| s.add_extra_phase(Phase::Combat, Phase::Combat, None),
+    |s| s.add_extra_step_after(Step::Draw, Step::Upkeep, None),
+    |s| s.add_extra_step_before(Step::Draw, Step::Upkeep, None),
+    |s| s.add_extra_step_after_phase(Phase::Combat, Step::End, None),
+];
+
+#[test]
+fn req_nfr_006_ordinary_turns_write_no_turn_plan() {
+    // REQ-NFR-006, REQ-CORE-006: with nothing added, the bytes are those of before.
+    for first_strike in [false, true] {
+        let mut s = TurnScheduler::new(p(1));
+        s.next_turn(&seats(2), &all_in, first_strike).unwrap();
+        while let Some(item) = s.next_item() {
+            assert!(covered(&s).is_empty(), "{item:?}");
+            // CR 510.4. The first-strike damage step is no addition of an effect.
+            s.set_first_strike_damage_step(!first_strike);
+            assert!(covered(&s).is_empty(), "{item:?}");
+        }
+        assert!(covered(&s).is_empty());
+    }
+    // CR 508.8.
+    let mut s = turn_at(seg(Step::DeclareAttackers));
+    assert!(s.skip_blockers_and_damage());
+    assert!(covered(&s).is_empty());
+    // CR 725.1d, CR 725.2d.
+    let mut ended = s.clone();
+    ended.end_turn_now();
+    assert!(s.end_combat_phase_now());
+    for mut s in [s, ended] {
+        assert!(covered(&s).is_empty());
+        while s.next_item().is_some() {
+            assert!(covered(&s).is_empty());
+        }
+    }
+}
+
+#[test]
+fn req_nfr_006_each_addition_writes_the_turn_plan() {
+    // REQ-NFR-006, CR 500.8, CR 500.9, CR 500.10: each kind of addition counts, until the
+    // added phase or step has begun or was discarded.
+    let mut seen = BTreeSet::new();
+    for (i, add) in ADDITIONS.iter().enumerate() {
+        let mut s = turn_at(seg(Step::Upkeep));
+        assert!(add(&mut s), "{i}");
+        let bytes = covered(&s);
+        assert!(bytes.starts_with(b"turn-plan"), "{i}");
+        assert!(seen.insert(bytes), "{i}");
+        let mut ended = s.clone();
+        ended.end_turn_now();
+        assert!(covered(&ended).is_empty(), "{i}");
+        while s.next_item().is_some() {}
+        assert!(covered(&s).is_empty(), "{i}");
+        take(&mut s, &seats(2));
+        assert!(
+            covered(&s).is_empty(),
+            "{i}: the next turn is an ordinary one"
+        );
+    }
+}
+
+#[test]
+fn req_nfr_006_begun_additions_leave_the_turn_plan() {
+    // REQ-NFR-006, CR 500.8: an added phase counts until its last step has begun.
+    let mut s = turn_at(PlanItem::EndPhase(Phase::Combat));
+    assert!(s.add_extra_phase(Phase::Combat, Phase::Combat, None));
+    advance_to(&mut s, PlanItem::BeginPhase(Phase::Combat));
+    for step in [
+        Step::BeginningOfCombat,
+        Step::DeclareAttackers,
+        Step::DeclareBlockers,
+        Step::CombatDamage,
+        Step::EndOfCombat,
+    ] {
+        assert!(covered(&s).starts_with(b"turn-plan"), "before {step:?}");
+        assert_eq!(s.next_item(), Some(seg(step)));
+    }
+    assert!(covered(&s).is_empty());
+    // CR 500.9: an added step has left the plan once it began.
+    let mut s = turn_at(seg(Step::Upkeep));
+    assert!(s.add_extra_step_after(Step::Upkeep, Step::Upkeep, None));
+    assert!(!covered(&s).is_empty());
+    assert_eq!(s.next_item(), Some(seg(Step::Upkeep)));
+    assert!(covered(&s).is_empty());
+}
+
+#[test]
+fn req_nfr_006_the_position_of_an_addition_counts() {
+    // REQ-NFR-006, CR 500.8, CR 500.9: the same addition at another place is another turn.
+    let with = |adds: &[Addition]| {
+        let mut s = turn_at(seg(Step::Untap));
+        assert!(adds.iter().all(|add| add(&mut s)));
+        covered(&s)
+    };
+    let pairs: [[Addition; 2]; 3] = [
+        [
+            |s| s.add_extra_phase(Phase::Beginning, Phase::Combat, None),
+            |s| s.add_extra_phase(Phase::PostcombatMain, Phase::Combat, None),
+        ],
+        [
+            |s| s.add_extra_step_after(Step::Untap, Step::Upkeep, None),
+            |s| s.add_extra_step_after(Step::Draw, Step::Upkeep, None),
+        ],
+        [
+            |s| s.add_extra_step_before(Step::DeclareAttackers, Step::EndOfCombat, None),
+            |s| s.add_extra_step_before(Step::DeclareBlockers, Step::EndOfCombat, None),
+        ],
+    ];
+    for [a, b] in pairs {
+        assert_ne!(with(&[a]), with(&[b]));
+        // Insertions at different places give one turn, whatever their order.
+        assert_eq!(with(&[a, b]), with(&[b, a]));
+    }
+    // CR 500.9: the most recently created step occurs first.
+    let steps: [Addition; 2] = [
+        |s| s.add_extra_step_after(Step::Draw, Step::Upkeep, None),
+        |s| s.add_extra_step_after(Step::Draw, Step::Draw, None),
+    ];
+    assert_ne!(with(&steps), with(&[steps[1], steps[0]]));
+}
+
+#[test]
+fn req_nfr_006_relabelled_main_phases_stay_added() {
+    // REQ-NFR-006, CR 500.8, CR 505.1a: an extra main phase before the normal one becomes the
+    // precombat main phase. It still counts as added, and the normal one does not.
+    let mut s = turn_at(seg(Step::Upkeep));
+    assert!(s.add_extra_phase(Phase::Beginning, Phase::PostcombatMain, None));
+    // A second addition relabels every main phase again.
+    assert!(s.add_extra_phase(Phase::Beginning, Phase::Combat, None));
+    advance_to(&mut s, PlanItem::EndPhase(Phase::Combat));
+    assert!(covered(&s).starts_with(b"turn-plan"));
+    assert_eq!(
+        s.next_item(),
+        Some(PlanItem::BeginPhase(Phase::PrecombatMain))
+    );
+    assert!(covered(&s).starts_with(b"turn-plan"));
+    assert_eq!(
+        s.next_item(),
+        Some(PlanItem::Segment(Segment::PrecombatMain))
+    );
+    assert!(covered(&s).is_empty());
+}
+
+#[test]
+fn req_nfr_006_draw_step_to_come_follows_the_plan() {
+    // REQ-NFR-006, CR 103.8a, CR 500.9.
+    let mut s = turn_at(seg(Step::Upkeep));
+    assert!(s.draw_step_to_come());
+    advance_to(&mut s, seg(Step::Draw));
+    assert!(!s.draw_step_to_come());
+    assert!(s.add_extra_step_after(Step::Draw, Step::Draw, None));
+    assert!(s.draw_step_to_come());
+    s.end_turn_now();
+    assert!(!s.draw_step_to_come());
 }

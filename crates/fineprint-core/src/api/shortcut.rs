@@ -70,6 +70,16 @@ impl Session {
         request_id: RequestId,
     ) -> PendingChoiceRequest {
         request.request_id = request_id;
+        // REQ-CORE-004, CR 400.2. A cycled card can trigger from a library (CR 702.29c). The
+        // player asked learns neither its id nor, later, which card it is.
+        if let Some(id) = request.reason.source.filter(|&id| self.live.in_library(id)) {
+            request.reason.source = None;
+            if let ChoicePayload::ChooseOptionalTrigger { description } = &mut request.payload
+                && let Some(ability) = description.strip_prefix(&format!("object {} ", id.get()))
+            {
+                *description = format!("hidden card {ability}");
+            }
+        }
         if !self.parents.is_empty() {
             request.reason.cr = format!("Subgame {} · {}", self.parents.len(), request.reason.cr);
         }

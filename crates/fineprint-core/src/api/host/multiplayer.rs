@@ -297,6 +297,8 @@ impl World {
                 self.fire_hooks(event)?;
             }
         }
+        self.play.knowledge.prune_reveals(&self.zones);
+        self.prune_keyword_links();
         Ok(())
     }
     /// CR 701.3d, 800.4a. Ends the attachment `links` of a departure, each with its host, and

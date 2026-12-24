@@ -241,6 +241,24 @@ pub trait PlacementEnv {
         let _ = object;
         false
     }
+
+    /// Whether the id of `source` is hidden from the player asked about its trigger
+    /// (REQ-CORE-004): a card that went to a library as it was cycled still triggers there
+    /// (CR 702.29c). Its label then names no object.
+    ///
+    /// Default: `false`.
+    fn hides_source(&self, source: ObjectId) -> bool {
+        let _ = source;
+        false
+    }
+}
+
+/// [`PendingTrigger::description`], without the id of a source that `env` hides.
+fn label<E: PlacementEnv + ?Sized>(env: &E, t: &PendingTrigger) -> String {
+    if t.source.is_some_and(|o| env.hides_source(o)) {
+        return format!("hidden card ability {}", t.ability_id);
+    }
+    t.description()
 }
 
 fn procedure_error(text: String) -> Interrupt {
@@ -360,7 +378,7 @@ impl SlotChoice<'_> {
 /// Values and non-public objects are never shown; with nothing to show the label stays the
 /// description.
 fn order_labels<E: PlacementEnv + ?Sized>(env: &E, group: &[PendingTrigger]) -> Vec<String> {
-    let base: Vec<String> = group.iter().map(PendingTrigger::description).collect();
+    let base: Vec<String> = group.iter().map(|t| label(env, t)).collect();
     let mut uses: BTreeMap<&str, usize> = BTreeMap::new();
     for b in &base {
         *uses.entry(b.as_str()).or_insert(0) += 1;

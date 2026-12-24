@@ -36,7 +36,10 @@ use fineprint_base::ids::{ObjectId, PlayerId};
 
 use crate::choice::{ChoiceContext, ChoiceError, Interrupt, PendingChoiceRequest};
 use crate::events::{GameEvent, Phase, Step};
-use crate::turn::heartbeat::{HeartbeatHost, MAX_SETTLE_ITERATIONS};
+use crate::loops::{EngineFault, LoopVerdict};
+use crate::turn::heartbeat::{
+    HeartbeatHost, MAX_SETTLE_ITERATIONS, Observed, observe_loop, players_in_game,
+};
 use crate::turn::start::{GameStartHost, StartOptions, StartReport, run_game_start};
 use crate::turn::steps::{
     ExpiryPoint, Segment, TurnBasedRegistry, TurnHost, TurnReport, TurnState,
@@ -116,6 +119,8 @@ struct PlanSegment {
     segment: Segment,
     /// Whether step skips may apply (false for the cleanup step reached by ending the turn).
     skippable: bool,
+    /// Whether an effect added it to its phase (CR 500.9).
+    added: bool,
 }
 
 /// One phase of the plan.
@@ -129,6 +134,8 @@ struct PlanPhase {
     begun: bool,
     /// Whether phase skips may apply (false for the ending phase reached by ending the turn).
     skippable: bool,
+    /// Whether an effect added it, with all its segments, to the turn (CR 500.8, CR 500.10).
+    added: bool,
 }
 
 impl PlanPhase {
@@ -141,10 +148,12 @@ impl PlanPhase {
                 .map(|segment| PlanSegment {
                     segment,
                     skippable: true,
+                    added: false,
                 })
                 .collect(),
             begun: false,
             skippable: true,
+            added: false,
         }
     }
 
@@ -156,10 +165,19 @@ impl PlanPhase {
             segments: vec![PlanSegment {
                 segment: Segment::Step(Step::Cleanup),
                 skippable: false,
+                added: false,
             }],
             begun,
             skippable: false,
+            added: false,
         }
+    }
+
+    /// Whether the phase itself or a segment of it is still to come because an effect added it.
+    /// Only the end of an added phase without segments left is not.
+    fn addition_to_come(&self) -> bool {
+        (self.added && !(self.begun && self.segments.is_empty()))
+            || self.segments.iter().any(|s| s.added)
     }
 }
 
@@ -290,7 +308,9 @@ fineprint_base::impl_canonical_struct!(TurnSkip {
 
 impl TurnScheduler {
     /// REQ-CORE-006, REQ-NFR-006. Appends the turns to come that effects added (CR 500.7) or
-    /// skip (CR 614.10) and the actions bound to skips. Writes nothing when there are none.
+    /// skip (CR 614.10), the actions bound to skips and, while a phase or step that an effect
+    /// added to the current turn (CR 500.8, CR 500.9, CR 500.10) is still to come, the rest of
+    /// the turn in order. Writes nothing when there are none.
     pub(crate) fn encode_pending(&self, out: &mut Vec<u8>) {
         if !self.extra_turns.is_empty() {
             out.extend_from_slice(b"extra-turns");
@@ -319,6 +339,33 @@ impl TurnScheduler {
                 crate::layers::put_typed(out, effect);
             }
         }
+        if self.plan.iter().any(PlanPhase::addition_to_come) {
+            out.extend_from_slice(b"turn-plan");
+            (self.plan.len() as u64).encode_canonical(out);
+            for phase in &self.plan {
+                phase.phase.encode_canonical(out);
+                phase.begun.encode_canonical(out);
+                phase.skippable.encode_canonical(out);
+                (phase.segments.len() as u64).encode_canonical(out);
+                for s in &phase.segments {
+                    // The phase tells a main phase from a step.
+                    match s.segment {
+                        Segment::Step(step) => Some(step),
+                        Segment::PrecombatMain | Segment::PostcombatMain => None,
+                    }
+                    .encode_canonical(out);
+                    s.skippable.encode_canonical(out);
+                }
+            }
+        }
+    }
+
+    /// Whether a draw step is still to come in the current turn (CR 103.8a, CR 500.9).
+    pub(crate) fn draw_step_to_come(&self) -> bool {
+        self.plan
+            .iter()
+            .flat_map(|p| &p.segments)
+            .any(|s| s.segment == Segment::Step(Step::Draw))
     }
 
     // CR 614.10b. Bind a follow-up to its generating skip, not to the
@@ -676,9 +723,11 @@ impl TurnScheduler {
                     (Phase::PrecombatMain, Segment::PrecombatMain)
                 };
                 phase.phase = label;
+                // The flag of the phase stays, and covers the new segment.
                 phase.segments = vec![PlanSegment {
                     segment,
                     skippable: true,
+                    added: false,
                 }];
             }
             seen = true;
@@ -920,7 +969,7 @@ impl TurnScheduler {
     fn insert_phase_after(
         &mut self,
         after: Phase,
-        inserted: PlanPhase,
+        mut inserted: PlanPhase,
         you_get: Option<PlayerId>,
     ) -> bool {
         if !self.you_get_allows(you_get) {
@@ -931,6 +980,7 @@ impl TurnScheduler {
                 // CR 500.8: "If multiple extra phases are created after the same phase, the
                 // most recently created phase will occur first": inserting directly after the
                 // anchor puts the newest in front of the older ones.
+                inserted.added = true;
                 self.plan.insert(i, inserted);
                 self.relabel_main_phases();
                 true
@@ -994,7 +1044,7 @@ impl TurnScheduler {
         self.find_step(anchor)
     }
 
-    /// Inserts a skippable `step` at `(pi, si)`.
+    /// Inserts a skippable `step` that an effect adds at `(pi, si)`.
     fn insert_step(&mut self, pi: usize, si: usize, step: Step) {
         if let Some(phase) = self.plan.get_mut(pi) {
             phase.segments.insert(
@@ -1002,6 +1052,7 @@ impl TurnScheduler {
                 PlanSegment {
                     segment: Segment::Step(step),
                     skippable: true,
+                    added: true,
                 },
             );
         }
@@ -1162,6 +1213,7 @@ impl TurnScheduler {
                 PlanSegment {
                     segment: first_strike_seg,
                     skippable: true,
+                    added: false,
                 },
             );
             true
@@ -1229,9 +1281,11 @@ pub struct EndTurnReport {
 /// combat, then [`TurnScheduler::end_turn_now`]. The cleanup step then runs through
 /// `run_segment`, which stacks those triggers and repeats cleanup (CR 725.1f, CR 514.3a).
 ///
+/// If the state-based-action check ends the game or halts (CR 104.4b, or more than
+/// [`MAX_SETTLE_ITERATIONS`] passes, which pauses the match), nothing more is done.
+///
 /// # Errors
-/// Any host interrupt; [`ChoiceError::Procedure`] if the state-based-action check does not
-/// settle within [`MAX_SETTLE_ITERATIONS`] passes.
+/// Any host interrupt.
 pub fn end_the_turn<H: EndTurnHost + ?Sized>(
     host: &mut H,
     scheduler: &mut TurnScheduler,
@@ -1243,7 +1297,9 @@ pub fn end_the_turn<H: EndTurnHost + ?Sized>(
     // CR 725.1b.
     host.exile_stack()?;
     // CR 725.1c: no priority, no trigger placement.
-    check_sba_without_priority(host, choices, "ending the turn")?;
+    if !check_sba_without_priority(host, choices, "ending the turn")? {
+        return Ok(EndTurnReport { phase_ended });
+    }
     // CR 725.1d.
     if phase_ended == Some(Phase::Combat) {
         host.remove_all_from_combat()?;
@@ -1254,25 +1310,58 @@ pub fn end_the_turn<H: EndTurnHost + ?Sized>(
 
 /// CR 725.1c, CR 725.2c: "Check state-based actions. No player gets priority, and no triggered
 /// abilities are put onto the stack." [`HeartbeatHost::sba_pass`] repeats while it performs
-/// something; [`HeartbeatHost::place_triggers`] is never called.
+/// something; [`HeartbeatHost::place_triggers`] is never called. Returns whether the game goes on.
+///
+/// The loop detector sees every pass, as in the heartbeat: a position that repeats is a
+/// mandatory loop (CR 104.4b). A chain that never repeats halts after
+/// [`MAX_SETTLE_ITERATIONS`] passes: the match pauses for the host (SRS 12.1; docs/DECISIONS.md
+/// "#409 — What a match does when a work limit is exceeded").
 fn check_sba_without_priority<H: EndTurnHost + ?Sized>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
     what: &str,
-) -> Result<(), Interrupt> {
+) -> Result<bool, Interrupt> {
+    let limit = settle_limit();
     let mut passes = 0usize;
     loop {
-        if passes >= MAX_SETTLE_ITERATIONS {
-            return Err(procedure_error(&format!(
-                "the state-based-action check of {what} does not settle"
-            )));
+        if choices.loop_halted || observe_loop(host, choices, None)? == Observed::Halted {
+            return Ok(false);
+        }
+        if passes >= limit {
+            let wide = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
+            let mut fault = EngineFault::step_budget_exceeded(wide(limit), wide(passes));
+            fault.details = format!(
+                "MAX_SETTLE_ITERATIONS={limit}: the state-based-action check of {what} did not \
+                 settle within {passes} passes"
+            );
+            host.loop_halt(LoopVerdict::StepBudgetExceeded(fault));
+            choices.loop_halted = true;
+            return Ok(false);
         }
         passes += 1;
         let outcome = host.sba_pass(choices).map_err(Interrupt::from)?;
         if !outcome.performed {
-            return Ok(());
+            return Ok(players_in_game(host) > 0);
         }
     }
+}
+
+/// The passes one check may take: [`MAX_SETTLE_ITERATIONS`].
+#[cfg(not(test))]
+fn settle_limit() -> usize {
+    MAX_SETTLE_ITERATIONS
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A smaller limit for tests, because a full chain takes minutes in a debug build.
+    pub(crate) static SETTLE_LIMIT: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(MAX_SETTLE_ITERATIONS) };
+}
+
+#[cfg(test)]
+fn settle_limit() -> usize {
+    SETTLE_LIMIT.get()
 }
 
 /// Ends the combat phase (REQ-TURN-003; CR 725.2: "follow these steps in order").
@@ -1285,11 +1374,11 @@ fn check_sba_without_priority<H: EndTurnHost + ?Sized>(
 /// phase, CR 725.2f); CR 725.2d [`EndTurnHost::remove_all_from_combat`], then
 /// [`TurnScheduler::end_combat_phase_now`] discards the remaining combat steps, so the end of
 /// combat step never begins (CR 725.2e) and "until end of combat" effects expire at the kept
-/// `EndPhase(Combat)` through the sequencer. Returns true.
+/// `EndPhase(Combat)` through the sequencer. Returns true. If the check ends the game or halts,
+/// nothing more is done, as in [`end_the_turn`], and the result is false.
 ///
 /// # Errors
-/// Any host interrupt; [`ChoiceError::Procedure`] if the state-based-action check does not
-/// settle within [`MAX_SETTLE_ITERATIONS`] passes.
+/// Any host interrupt.
 pub fn end_the_combat_phase<H: EndTurnHost + ?Sized>(
     host: &mut H,
     scheduler: &mut TurnScheduler,
@@ -1304,7 +1393,9 @@ pub fn end_the_combat_phase<H: EndTurnHost + ?Sized>(
     // CR 725.2b.
     host.exile_stack()?;
     // CR 725.2c.
-    check_sba_without_priority(host, choices, "ending the combat phase")?;
+    if !check_sba_without_priority(host, choices, "ending the combat phase")? {
+        return Ok(false);
+    }
     // CR 725.2d.
     host.remove_all_from_combat()?;
     scheduler.end_combat_phase_now();

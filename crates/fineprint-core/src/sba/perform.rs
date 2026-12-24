@@ -17,7 +17,7 @@ use super::registry::{
 use super::types::{LOST_THE_GAME, SPEED, SbaEnvironment, SbaFinding, SbaOutcome, SbaSubject};
 use crate::choice::{
     ChoiceContext, ChoiceError, ChoiceOption, ChoiceOptions, ChoicePayload, ChoiceReason,
-    ChoiceResponse, ChoiceType, PendingChoiceRequest, RequestId,
+    ChoiceResponse, ChoiceType, PendingChoiceRequest, RequestId, WorkLimit,
 };
 use crate::events::{
     CounterTarget, EventBatch, EventContext, EventError, EventState, ExecutedBatch, GameEvent,
@@ -31,7 +31,7 @@ use crate::objects::Characteristics;
 use crate::permanent::{AttachTarget, Permanents};
 use crate::replacement::{
     BusError, BusInterrupt, BusReport, ProviderRefresh, ReplacementRegistry, process_batch,
-    process_batch_refreshing,
+    process_batch_leaving_out, process_batch_refreshing,
 };
 use crate::state::{DesignationValue, GameState};
 use crate::zones::{MoveRequest, OutsidePool, ZoneId, ZoneKind, Zones};
@@ -591,6 +591,11 @@ pub(crate) trait PassReplacements {
     /// Removes the effects again. Whether one of them was applied: a replaced state-based
     /// action counts as performed, so the check is repeated (CR 704.3).
     fn settle(&mut self, registry: &mut ReplacementRegistry, report: &BusReport) -> bool;
+
+    /// Notes the work limits that made the bus leave out an effect of the batch. A host with
+    /// this trait plays a live match, so the pass goes on without such an effect
+    /// (docs/DECISIONS.md "#409 — What a match does when a work limit is exceeded").
+    fn left_out(&mut self, limits: &[WorkLimit]);
 }
 
 /// [`perform_all_post_batch`] with the replacement effects `live` offered on its batch.
@@ -891,8 +896,9 @@ fn perform_findings(
     let mut replaced = false;
     if !moves.is_empty() {
         // CR 614.1, 614.4: the host's effects are read from the state before the event.
-        live = live.filter(|_| !moving.is_empty());
-        if let Some(live) = live.as_deref_mut() {
+        let moves_objects = !moving.is_empty();
+        let leaves_out = live.is_some();
+        if moves_objects && let Some(live) = live.as_deref_mut() {
             live.install(replacements)?;
         }
         // CR 704.3, CR 704.7, CR 704.8: one simultaneous event through the bus.
@@ -907,12 +913,20 @@ fn perform_findings(
             let refresh = PostBatchRefresh {
                 inputs: RefCell::new(&mut *post_batch),
             };
-            process_batch_refreshing(ctx, replacements, &batch, true, choices, &refresh)?
+            if leaves_out {
+                let refresh = Some(&refresh as &dyn ProviderRefresh);
+                process_batch_leaving_out(ctx, replacements, &batch, true, choices, refresh)?
+            } else {
+                process_batch_refreshing(ctx, replacements, &batch, true, choices, &refresh)?
+            }
         } else {
             process_batch(ctx, replacements, &batch, true, choices)?
         };
         if let Some(live) = live {
-            replaced = live.settle(replacements, &report);
+            if moves_objects {
+                replaced = live.settle(replacements, &report);
+            }
+            live.left_out(&report.left_out);
         }
         executed = report.executed;
     }

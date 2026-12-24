@@ -202,6 +202,9 @@ impl World {
         }
         if let Some(EventField::Value(FilterValue::Int(n))) = t.bindings.get("$storm") {
             // CR 702.40a, 707.10. The captured count excludes the storm spell and later responses.
+            if self.copy_entry(source).is_some() {
+                self.reserve_objects(usize::try_from(*n).unwrap_or(0))?;
+            }
             for _ in 0..*n {
                 let req = CopyRequest {
                     original: source,

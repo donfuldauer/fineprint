@@ -249,9 +249,6 @@ fn plan_face(d: &CardDefinitionDSL, index: u32) -> Result<Plan, String> {
                     .get_or_insert_with(KeywordRegistry::with_all)
                     .expand(&normalized)
                     .map_err(|e| e.to_string())?;
-                if let Some(why) = crate::api::unsupported_keyword(&normalized) {
-                    return Err(why);
-                }
             }
         }
         for zone in a.base().functions_in.iter().flatten() {
@@ -271,6 +268,9 @@ fn plan_face(d: &CardDefinitionDSL, index: u32) -> Result<Plan, String> {
                 return Err(format!("{} unavailable in {zone:?}", a.base().ability_id));
             }
         }
+    }
+    if let Some(why) = crate::api::unplayable_keyword(d) {
+        return Err(why);
     }
     if let Some(destination) = initial {
         let mut result = chars(destination)?;

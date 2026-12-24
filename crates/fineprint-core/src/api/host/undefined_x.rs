@@ -9,7 +9,6 @@
 //! resolution belongs to that resolution alone: it is kept in [`super::instructions::Hooks`],
 //! which no copy reads (CR 707.10), and never becomes part of the object.
 use super::resolve::Script;
-use super::undefined_x_bound::greatest_x;
 use super::undefined_x_limits::casting_cost_has_x;
 use super::*;
 use crate::choice::*;
@@ -23,7 +22,8 @@ use serde_json::Value;
 
 /// The greatest value that can be chosen for such an X. The rules set no bound (CR 107.1b only
 /// excludes negative numbers). This one is below the announcement probe budget, so every value is
-/// searched. Until #409, [`super::undefined_x_bound`] can lower it.
+/// searched. Every value is offered: an instruction that exceeds a work limit with it is left out
+/// ([`super::work_limits`]).
 pub(super) const MAX_CHOSEN_X: u64 = 255;
 
 /// The rule named by the question for such an X.
@@ -31,6 +31,15 @@ pub(super) const UNDEFINED_X_RULE: &str = "CR 107.3f";
 
 /// The trigger field that holds the X of a triggered ability.
 pub(super) const TRIGGER_X: &str = "$entryX";
+
+/// CR 107.3f, 603.3d. The X of the triggered ability `t`, unless it is 0: an undetermined number
+/// is 0 too, so the two play alike.
+pub(super) fn nonzero_trigger_x(t: &PendingTrigger) -> Option<i64> {
+    match t.bindings.get(TRIGGER_X) {
+        Some(EventField::Value(FilterValue::Int(x))) if *x != 0 => Some(*x),
+        _ => None,
+    }
+}
 
 /// Marks the evaluation contexts of the resolving object while its X is not known.
 const UNDEFINED: &str = "$undefinedX";
@@ -42,8 +51,6 @@ pub(super) struct ResolvingX {
     chooser: PlayerId,
     source: ObjectId,
     value: Option<i64>,
-    // #409: always MAX_CHOSEN_X then.
-    max: u64,
 }
 
 /// Whether evaluating `node` reads the X of the object it belongs to. An ability inside it has
@@ -280,7 +287,6 @@ impl World {
                 chooser: e.controller,
                 source,
                 value: None,
-                max: greatest_x(&e.instructions),
             });
         }
         ctx.chosen.insert(UNDEFINED.into(), ChosenValue::Number(0));
@@ -305,8 +311,8 @@ impl World {
             if !needs_x(i) {
                 return Ok(());
             }
-            known.value =
-                Some(ask_x(choices, known.chooser, Some(known.source), (0, known.max))?.1);
+            let range = (0, MAX_CHOSEN_X);
+            known.value = Some(ask_x(choices, known.chooser, Some(known.source), range)?.1);
         }
         ctx.x = known.value;
         ctx.chosen.remove(UNDEFINED);
@@ -324,11 +330,11 @@ impl World {
         if !self.trigger_needs_x(t, modes) {
             return Ok(XAnnouncement::NotNeeded);
         }
-        let max = self.greatest_trigger_x(t, modes);
-        let Some(min) = (0..=max).find(|&x| self.trigger_with_x(t, modes, x).is_some()) else {
+        let mut every = 0..=MAX_CHOSEN_X;
+        let Some(min) = every.find(|&x| self.trigger_with_x(t, modes, x).is_some()) else {
             return Ok(XAnnouncement::NoLegalValue);
         };
-        let (request_id, x) = ask_x(choices, t.controller, t.source, (min, max))?;
+        let (request_id, x) = ask_x(choices, t.controller, t.source, (min, MAX_CHOSEN_X))?;
         // The answer is refused, and the question stays, like an illegal set of targets.
         match self.trigger_with_x(t, modes, x as u64) {
             Some(t) => Ok(XAnnouncement::Chosen(Box::new(t))),
@@ -342,8 +348,7 @@ impl World {
     /// Whether the mode `mode` of `t` can be chosen with some X (CR 603.3c).
     pub(super) fn trigger_mode_opens(&self, t: &PendingTrigger, mode: u32) -> bool {
         self.trigger_needs_x(t, &[mode])
-            && (0..=self.greatest_trigger_x(t, &[mode]))
-                .any(|x| self.trigger_with_x(t, &[mode], x).is_some())
+            && (0..=MAX_CHOSEN_X).any(|x| self.trigger_with_x(t, &[mode], x).is_some())
     }
 
     pub(super) fn trigger_needs_x(&self, t: &PendingTrigger, modes: &[u32]) -> bool {

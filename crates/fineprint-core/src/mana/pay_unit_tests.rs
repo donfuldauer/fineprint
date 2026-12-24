@@ -69,6 +69,8 @@ enum ItemRule {
     Unpayable,
     /// Second pass, can't be paid.
     LateUnpayable,
+    /// Second pass, exceeds a work limit of the engine.
+    LateLimited,
 }
 
 /// How the payment method behaves.
@@ -97,6 +99,8 @@ struct Table {
     method_mode: MethodMode,
     purpose_tags: Vec<&'static str>,
     log: Vec<String>,
+    /// The limits noted (not in the state hash).
+    limits: Vec<crate::choice::WorkLimit>,
     history: Option<SpellHistory>,
     cast: bool,
     queued: Vec<u64>,
@@ -199,6 +203,7 @@ impl Table {
             method_mode: MethodMode::Reduce(1),
             purpose_tags: vec!["spell"],
             log: Vec::new(),
+            limits: Vec::new(),
             history: None,
             cast: false,
             queued: Vec::new(),
@@ -442,6 +447,23 @@ impl Transactional for Table {
 }
 
 impl PayState for Table {
+    fn note_work_limit(&mut self, limit: &crate::choice::WorkLimit) {
+        self.limits.push(limit.clone());
+    }
+
+    fn pay_cost_item_with_choices(
+        &mut self,
+        _ctx: &mut ChoiceContext<'_>,
+        player: PlayerId,
+        stack_object: ObjectId,
+        item: &CostAST,
+    ) -> Result<Result<ManaActivation, PayError>, Interrupt> {
+        if self.items.contains(&(item.clone(), ItemRule::LateLimited)) {
+            return Err(too_much().into());
+        }
+        Ok(self.pay_cost_item(player, stack_object, item))
+    }
+
     fn mana_pool(&self, player: PlayerId) -> &ManaPool {
         &self.pools[slot(player)]
     }
@@ -554,7 +576,9 @@ impl PayState for Table {
             .find(|(c, _)| c == item)
             .map_or(ItemRule::Plain, |(_, r)| *r);
         match rule {
-            ItemRule::Unpayable | ItemRule::LateUnpayable => Err(PayError::Unpayable),
+            ItemRule::Unpayable | ItemRule::LateUnpayable | ItemRule::LateLimited => {
+                Err(PayError::Unpayable)
+            }
             ItemRule::Plain | ItemRule::Late => {
                 self.log.push(item.name().to_owned());
                 Ok(ManaActivation::default())
@@ -2095,4 +2119,37 @@ fn req_core_005_durable_restore_replays_spent_occurrence() {
             "the last red is the new one: {after:?}"
         );
     }
+}
+
+fn too_much() -> crate::choice::WorkLimit {
+    crate::choice::WorkLimit::new(crate::choice::WorkLimitKind::BusEvents, 5000, 4096)
+}
+
+/// REQ-CAST-001, REQ-API-002, REQ-CORE-005; CR 601.2h, 734.1: a payment that exceeds a work limit
+/// reverses the cast as an unpayable one does: the player keeps priority, a library-touching
+/// activation stays, and the host is told on the restored state.
+#[test]
+fn req_cast_001_payment_above_a_work_limit_is_reversed() {
+    let mut results = Vec::new();
+    for rule in [ItemRule::LateLimited, ItemRule::LateUnpayable] {
+        let mut t = Table::new().with(tap_red()).with(dig());
+        t.items = vec![(CostAST::UntapSource, rule)];
+        let cost = locked(mana(|c| c.red = 1), 0, vec![CostAST::UntapSource]);
+        let (s, out) = run(
+            &t,
+            &cost,
+            &[pay(&[(10, "tap_red"), (12, "dig")], Vec::new()), plain()],
+        );
+        let r = rolled(&out);
+        assert_eq!(r.priority_player, Some(p(1)));
+        assert_eq!(r.state_hash, s.state_hash());
+        assert_eq!(s.graveyard, vec![4]);
+        assert_eq!(s.tapped, BTreeSet::from([12]));
+        not_cast(&s);
+        let limited = rule == ItemRule::LateLimited;
+        assert_eq!(r.reason == PayStopReason::WorkLimit, limited);
+        assert_eq!(s.limits, if limited { vec![too_much()] } else { vec![] });
+        results.push(s.state_hash());
+    }
+    assert_eq!(results[0], results[1]);
 }

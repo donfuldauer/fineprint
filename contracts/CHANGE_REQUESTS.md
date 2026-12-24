@@ -1911,3 +1911,142 @@ Consumers affected: Rust code that builds an EventMatcher literal adds
 `batch_by: None`. There is no JSON schema, binding or TypeScript/.NET mirror of
 EventMatcher. By the owner's decision this lands with #381, not in a separate
 contract pull request.
+
+## CR-091 — Resolved effects and the rest of the turn in the trusted match checkpoint
+Requested by: #391   Kind: additive   Status: open
+
+Change: extend the V1 transactional digest of CR-075 in the style of CR-085.
+Each part below is written only when its condition holds, as literal bytes
+followed by its canonical encoding, so the bytes of a state without any of them
+are unchanged. The counts named below are canonical u64; sets, lists and maps
+inside a value use their canonical encoding. DSL values use their canonical
+JSON bytes, tagged as in the layer encoding.
+
+At the end of the play encoding, after `delayed-triggers`, in this order, each
+written when there is at least one entry:
+- `player-effects`: count, then per resolved effect on players (CR 613.10) in
+  id order its effect id, source, controller, timestamp, origin, affected
+  players and modification (DSL value).
+- `rule-effects`: count, then per resolved effect on the rules (CR 613.11) in
+  id order its effect id, source, controller, timestamp, origin, players and
+  modification (DSL value). The parameters that the engine stores while the
+  effect resolves (`fixed:references`, `bound:*`, `boundPlayers:*`) are written
+  as they are.
+- `live-player-selectors`: count, then per effect in id order its effect id,
+  the player selector it still reads (DSL value) and the evaluation context it
+  resolved in, as in CR-085.
+- `base-controllers`: count, then per permanent in id order the object and the
+  player who controls it without the resolved control effects.
+- `control-effects`: count, then per effect in id order its effect id and the
+  object whose control it changes (CR 611.2a).
+- `linked-names`: count of all names, then per object in id order and per name
+  in ascending order the object, the name and the link id (CR 607.1).
+- `trigger-x`: count, then per triggered ability on the stack, bottom first,
+  whose X was determined as it was put there (CR 107.3f, 603.3d) and is not 0,
+  the stack object and X (i64). An X of 0 is not written: an undetermined
+  number is 0 as well, so the two play alike.
+
+After the play encoding, after `skip-follow-ups`, in this order:
+- `turn-plan`: written while a phase or step that an effect added to the
+  current turn (CR 500.8, 500.9, 500.10) is still to come. A step of an added
+  phase counts as added; the first-strike combat damage step does not. It holds
+  the rest of the turn: the number of phases, then per phase in turn order the
+  phase, whether it has begun, whether skips apply to it, the number of its
+  steps still to come, and per step the step (none for a main phase) and
+  whether skips apply to it. A step that has begun has left the plan.
+- `first-draw-skip`: the value true, written when the skip of the first draw
+  step (CR 103.8a) was used this turn and a draw step is still to come in it.
+
+Tags: affected players are 0 for a fixed set or 1 for a selector; the origin
+uses the tags of the layer encoding; the context uses the tags of CR-085.
+
+Not added, because they follow from data already hashed (#391, decision 7): the
+previous active player (the event log) and the set of players who passed (the
+pass count, which the player with priority and the hashed traces of the last
+action determine; the count itself is not a field of the digest). Not added,
+because they live only within one resolution: the instruction count, the
+resolving flag, the life lost this way and the position in the event log at
+which the effect began.
+
+Why: REQ-NFR-006, REQ-CORE-006 and REQ-API-005. Two states that differ only in
+one of these parts play out differently, but had equal checkpoints: after "you
+can't gain life" and "opponents can't gain life", for example, the later life
+totals differ.
+
+Consumers affected: trusted replay verification. A `matchHashesV1` stream
+recorded while one of these parts was written no longer matches; record it
+again. Client hashes, views and saves are unaffected. The golden corpus is
+regenerated on every run, so no committed hash changes.
+
+## CR-096 — Keyword choices, links and reveals in the trusted match checkpoint
+Requested by: #382   Kind: additive   Status: open
+
+Change: extend the V1 transactional digest of CR-075 in the style of CR-085 and
+CR-091. Each part below is written only when it is not empty, as literal bytes
+followed by its canonical encoding, so the bytes of a state without any of them
+are unchanged. Maps, lists and strings use their canonical encoding.
+
+At the end of the play encoding, after `trigger-x`, in this order:
+- `awaken-chosen`: the map from spell on the stack to the id of the awaken
+  ability whose cost it was cast for, only for a spell that has several
+  (CR 118.9a, 702.113b).
+- `craft-costs`: count (canonical u64), then per craft ability on the stack
+  that names a link, in id order, the stack object, the link names and the
+  cards exiled to pay for it (CR 702.167c).
+- `craft-links`: the map from crafted permanent to link name to those cards.
+- `haunt-links`: the map from haunting card in exile to link name to the
+  object it haunts (CR 702.55b).
+
+At the end of the knowledge encoding:
+- `revealed-until`: count, then per card in a hand that stays revealed for a
+  time, in id order, the card, its object in that hand, the number of reasons
+  that still last and per reason its tag: 0 until the upkeep step ends
+  (CR 702.57b), 1 until its triggered ability is put on the stack (CR 701.20a),
+  or 2 and a stack object until that ability leaves the stack (CR 702.49b,
+  702.94b).
+
+`linked-names` of CR-091 is a different store: what an effect remembered with
+`REMEMBER ... into LINKED`. Neither part repeats the other.
+
+Why: REQ-NFR-006, REQ-CORE-006 and REQ-API-005. Two states that differ only in
+one of these parts play out differently, or show players different cards.
+
+Consumers affected: trusted replay verification. A `matchHashesV1` stream
+recorded while one of these parts was written no longer matches; record it
+again. Client hashes, views and saves are unaffected.
+
+## CR-094 — Work limits in a live match: fault kind and typed error (#409)
+Requested by: #409   Kind: additive   Status: open
+
+Change: `EngineFaultEvent.kind` (SRS §15.4, REQ-NET-004) gains the value
+`"WORK_LIMIT_EXCEEDED"` (`loops::WORK_LIMIT_EXCEEDED`). The match goes on after
+it, unlike after `"STEP_BUDGET_EXCEEDED"`. `details` stays null for every
+viewer. The schema does not change: `kind` is already free text.
+`"STEP_BUDGET_EXCEEDED"` is now also raised by the cleanup-step guard and by the
+state-based-action check of ending the turn or the combat phase, which returned
+an error before.
+
+In fineprint-core:
+- `ChoiceError::WorkLimit(Box<WorkLimit>)` is new, with `choice::WorkLimit`
+  (kind, instruction, effect, object, count, limit) and `choice::WorkLimitKind`.
+- `BusError::DepthExceeded`, `RepeatLimit` and `WorkLimit` have members (the
+  effect that crossed the limit, and the count and limit), and
+  `BusError::CreationLimit` is new. All four become `ChoiceError::WorkLimit`,
+  no longer `ChoiceError::Procedure`. `BusReport::left_out` lists the limits
+  that made a live match leave out an effect.
+- `replacement::bus_budget` and `MAX_CREATED_OBJECTS` are new. The budget of a
+  bus call is `max(4096, 4 * submitted events)`.
+- `PayStopReason::WorkLimit` and `ActivateStopReason::WorkLimit` are new.
+- Provided trait methods: `EffectHost::reserve_objects`,
+  `EffectHost::draw_could_be_replaced`, `FlowHost::work_exhausted` and
+  `PayState::note_work_limit`.
+- `ApiError` does not change.
+
+Why: REQ-API-002, REQ-DSL-010, REQ-EVENT-001, REQ-LOOP-001. An error for a limit
+refused every answer, so the match could not continue (docs/DECISIONS.md "#409 —
+What a match does when a work limit is exceeded").
+
+Consumers affected: Rust code that matches these enums exhaustively or builds a
+`BusReport` literal. Clients that show engine faults can meet the new kind and
+must not treat it as a pause. Saves and replays keep their format: no part of
+the counts is stored.

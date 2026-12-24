@@ -41,6 +41,8 @@ pub(in crate::api::host) struct LiveRedirects<'w> {
     added: BTreeMap<EffectId, Option<Followup>>,
     /// The bodies of the applied abilities, in the order the bus applied them.
     pub(in crate::api::host) followups: Vec<Followup>,
+    /// The work limits that made the bus leave out an effect of the pass.
+    pub(in crate::api::host) limits: Vec<crate::choice::WorkLimit>,
 }
 
 impl<'w> LiveRedirects<'w> {
@@ -49,6 +51,7 @@ impl<'w> LiveRedirects<'w> {
             world,
             added: BTreeMap::new(),
             followups: vec![],
+            limits: vec![],
         }
     }
 }
@@ -151,6 +154,10 @@ impl PassReplacements for LiveRedirects<'_> {
             .collect();
         !report.applications.is_empty()
     }
+
+    fn left_out(&mut self, limits: &[crate::choice::WorkLimit]) {
+        self.limits.extend_from_slice(limits);
+    }
 }
 
 impl Rule {
@@ -167,7 +174,7 @@ impl Rule {
             if let ObjectSelectorAST::Filter(filter) = &mut sel {
                 filter.zones.get_or_insert_with(|| vec![Zone::Battlefield]);
             }
-            let ctx = environment::context(self.controller, self.source);
+            let ctx = w.linked_context(self.controller, self.source);
             crate::interp::select_objects(w, &ctx, &sel)
                 .map(|set| set.items.into_iter().collect())
                 .unwrap_or_default()
@@ -266,7 +273,7 @@ impl World {
         followups: Vec<Followup>,
     ) -> Result<(), Interrupt> {
         for Followup { rule, steps } in followups {
-            if self.game_over.is_some() {
+            if self.game_over.is_some() || self.work_spent() {
                 break;
             }
             // CR 800.4a. Nothing of a player who left the game happens any more.

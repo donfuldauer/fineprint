@@ -63,6 +63,8 @@ pub mod control;
 #[cfg(test)]
 mod control_tests;
 
+#[cfg(test)]
+pub(crate) use control::SETTLE_LIMIT;
 pub use control::{
     ControlError, EndTurnHost, EndTurnReport, FollowUpId, InfoScope, PlanItem, PlannedTurn,
     PlayerControl, RestartHost, RestartReport, RoutedRequest, SkippedTurn, TurnScheduler,

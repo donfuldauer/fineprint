@@ -36,6 +36,9 @@ impl World {
                     if child.play.loop_paused {
                         return Err(unsupported("subgame loop"));
                     }
+                    if let Some(fault) = child.work_fault() {
+                        return Err(failure(fault.to_owned()));
+                    }
                 }
                 Ok(())
             })();

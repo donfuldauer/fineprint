@@ -177,6 +177,10 @@ impl SpellTrial {
         if let Some(err) = &state.play.error {
             return Err(format!("resolution failed: {err:?}"));
         }
+        // REQ-ING-008. A match leaves out what exceeds a work limit; registration refuses it.
+        if let Some(fault) = state.work_fault() {
+            return Err(fault.to_owned());
+        }
         if !state.zones.is_empty(ZoneId::Stack) {
             return Err("trial spell remained on stack".into());
         }

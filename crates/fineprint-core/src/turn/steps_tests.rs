@@ -21,6 +21,7 @@ use crate::choice::{
 };
 use crate::events::{Phase, Step};
 use crate::format::FirstTurnDrawRule;
+use crate::loops::LoopVerdict;
 use crate::replacement::BusInterrupt;
 use crate::sba::SbaOutcome;
 use crate::state::GameState;
@@ -79,6 +80,8 @@ struct Fake {
     cleanup_sbas: u32,
     /// Every `end_of_turn_cleanup` makes an SBA wait (the cleanup never ends).
     always_work: bool,
+    /// The verdicts of `loop_halt`.
+    halts: Vec<LoopVerdict>,
     eot_calls: u32,
     /// Resolving a trigger puts a new card into the active player's hand.
     resolve_draws: bool,
@@ -125,6 +128,7 @@ impl Fake {
             cleanup_triggers: 0,
             cleanup_sbas: 0,
             always_work: false,
+            halts: vec![],
             eot_calls: 0,
             resolve_draws: false,
             next_card: 1000,
@@ -210,6 +214,10 @@ impl PlacementEnv for NoTargets {
 }
 
 impl HeartbeatHost for Fake {
+    fn loop_halt(&mut self, verdict: LoopVerdict) {
+        self.halts.push(verdict);
+    }
+
     fn game(&self) -> &GameState {
         &self.game
     }
@@ -1368,12 +1376,24 @@ fn req_turn_002_req_turn_003_first_turn_skip_covers_the_first_draw_step_only() {
             cleanup_steps: 0
         }
     );
+    // REQ-NFR-006. The match checkpoint reads the used skip.
+    assert!(w.ts.first_turn_draw_skip_used());
     // Only the second segment left calls: exactly one draw step's worth.
     assert_eq!(w.host.log, plain_step(Step::Draw, &[Ev::Draw(a)]));
     assert_eq!(d.asked.len(), 2);
     assert_eq!(d.asked[0].chooser, a);
     // The query is pure: it still says the turn's normal draw step is skipped.
     assert!(first_turn_draw_skipped(&w.host, a));
+}
+
+#[test]
+fn req_nfr_006_a_recorded_turn_clears_the_used_draw_skip() {
+    // REQ-NFR-006, CR 103.8a.
+    let mut state = TurnState::with_draw_skip_used();
+    assert!(state.first_turn_draw_skip_used());
+    state.record_turn_taken(PlayerId::new(1));
+    assert!(!state.first_turn_draw_skip_used());
+    assert!(!TurnState::new().first_turn_draw_skip_used());
 }
 
 #[test]
@@ -1907,8 +1927,8 @@ fn req_turn_002_cleanup_live_endless_cycle_repeats_one_step_per_pass_cycle() {
 fn req_turn_002_cleanup_live_endless_cycle_hits_the_guard() {
     // REQ-TURN-002, CR 514.3a: a live endless cleanup cycle (players still in the game, the
     // host always has work, every priority request answered with a pass) begins exactly
-    // MAX_CLEANUP_STEPS cleanup steps and then fails with ChoiceError::Procedure instead of
-    // looping forever. Driven in one run through the auto-default test hook (F95).
+    // MAX_CLEANUP_STEPS cleanup steps and then pauses for the host instead of looping
+    // forever (docs/DECISIONS.md #409). Driven in one run through the auto-default test hook (F95).
     let mut h = Fake::new(2).at_turn(3, 0);
     h.always_work = true;
     let mut ts = TurnState::new();
@@ -1920,12 +1940,13 @@ fn req_turn_002_cleanup_live_endless_cycle_hits_the_guard() {
         Segment::Step(Step::Cleanup),
         &mut c,
     );
-    match r {
-        Err(Interrupt::Error(ChoiceError::Procedure(m))) => {
-            assert!(m.contains("MAX_CLEANUP_STEPS"), "{m}");
-        }
-        other => panic!("expected the MAX_CLEANUP_STEPS error, got {other:?}"),
-    }
+    assert_eq!(r.expect("no error").cleanup_steps, MAX_CLEANUP_STEPS);
+    assert!(c.loop_halted);
+    let [LoopVerdict::StepBudgetExceeded(fault)] = &h.halts[..] else {
+        panic!("{:?}", h.halts)
+    };
+    assert_eq!(fault.kind, crate::loops::STEP_BUDGET_EXCEEDED);
+    assert!(fault.details.contains("MAX_CLEANUP_STEPS"), "{fault:?}");
     let begun = h
         .log
         .iter()

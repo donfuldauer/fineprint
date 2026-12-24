@@ -140,7 +140,7 @@ fn req_api_002_control_reverts_at_cleanup() {
 }
 
 #[test]
-fn req_loop_001_nested_instruction_fault_restores_parent_context() {
+fn req_loop_001_nested_budget_leaves_out_the_rest_without_a_pause() {
     let (w, id) = world(3, 0);
     with_choices(w, |w, c| {
         c.loops = Some(crate::loops::LoopDetector::new(
@@ -150,15 +150,18 @@ fn req_loop_001_nested_instruction_fault_restores_parent_context() {
             times: ValueExpressionAST::Literal(2),
             body: vec![gain()],
         };
-        let error = w
-            .instruction(c, &environment::context(P1, id), &repeat)
-            .expect_err("budget exceeded");
-        assert!(
-            matches!(error,Interrupt::Error(ChoiceError::Procedure(s)) if s.contains(crate::loops::STEP_BUDGET_EXCEEDED))
-        );
+        // The REPEAT and one gain fit the budget of two (docs/DECISIONS.md #409).
+        w.instruction(c, &environment::context(P1, id), &repeat)
+            .expect("not refused");
+        assert_eq!(w.player_stat(P1, &PlayerStat::Life), Some(22));
         assert!(w.play.hooks.current.is_none());
-        assert!(w.play.loop_paused);
+        assert!(!w.play.loop_paused && !c.loop_halted);
         assert!(w.game_over.is_none());
+        let fault = w.work_fault().expect("reported");
+        assert!(
+            fault.contains("instruction=GAIN_LIFE count=3 limit=2"),
+            "{fault}"
+        );
     });
 }
 
@@ -226,12 +229,12 @@ fn req_dsl_010_repeat_while_is_never_silently_truncated() {
             "maxIter":1,"body":[gain()]
         }))
         .expect("loop");
-        let fault = w
-            .instruction(c, &environment::context(P1, id), &i)
-            .expect_err("fault");
-        assert!(
-            matches!(fault,Interrupt::Error(ChoiceError::Procedure(m)) if m.contains("maxIter 1"))
-        );
+        w.instruction(c, &environment::context(P1, id), &i)
+            .expect("goes on");
+        // The completed iteration stays and the fault tells about the rest.
+        assert_eq!(w.player_stat(P1, &PlayerStat::Life), Some(22));
+        let fault = w.work_fault().expect("reported");
+        assert!(fault.contains("maxIter 1"), "{fault}");
         assert!(w.play.hooks.current.is_none());
     });
 }
@@ -290,16 +293,14 @@ fn req_loop_001_replayed_may_counts_each_instruction_once() {
         let first = session.pending().expect("first May").request_id;
         session.submit(first, ChoiceResponse::No).expect("decline");
         let second = session.pending().expect("second May").request_id;
-        let result = session.submit(second, ChoiceResponse::No);
-        if n == 2 {
-            result.expect("exactly three instructions");
-            assert!(session.pending().is_none());
-        } else {
-            assert!(
-                matches!(result,Err(ChoiceError::Procedure(s)) if s.contains(crate::loops::STEP_BUDGET_EXCEEDED))
-            );
-            assert_eq!(session.pending().expect("rolled back").request_id, second);
-        }
+        session
+            .submit(second, ChoiceResponse::No)
+            .expect("never refused");
+        let Status::Done { state, .. } = session.status() else {
+            panic!("the third May is not asked");
+        };
+        // Exactly three instructions fit; the fourth is reported.
+        assert_eq!(state.work_fault().is_some(), n == 3);
     }
 }
 
