@@ -184,7 +184,8 @@ pub enum DriftEntry {
         /// [`format_hash`] of the header's format.
         computed: String,
     },
-    /// The loaded database defines the card with another `definitionHash`.
+    /// The loaded database defines the card with another `definitionHash`, or the replayed match
+    /// derived the definition with another one.
     DefinitionChanged {
         /// The card.
         card_def_id: String,
@@ -193,7 +194,8 @@ pub enum DriftEntry {
         /// The loaded definition's hash.
         loaded: String,
     },
-    /// The loaded database has no definition of the card.
+    /// The loaded database has no definition of the card, or the replayed match never derived
+    /// the definition.
     DefinitionMissing {
         /// The card.
         card_def_id: String,
@@ -285,6 +287,10 @@ pub struct ReplayLoadResult {
     pub applied_actions: usize,
     /// The omniscient state hash after the applied actions, when `session` is `Some`.
     pub state_hash: Option<String>,
+    /// The ids, ascending, of the definitions the log says the engine derived during the match
+    /// (inline tokens, copies) that the replayed prefix has not made yet, so nothing confirms
+    /// their recorded hashes. Empty when every action was replayed and on any drift.
+    pub unconfirmed_definitions: Vec<String>,
 }
 
 /// An error of the replay module (REQ-API-005, R12).

@@ -18276,3 +18276,18 @@ A well-formed name that no keyword has, such as "x", is accepted as before. A ma
 **Rationale:** REQ-ING-007, REQ-ING-008, REQ-ING-010a. The trial resolves only the spell, whose costs are paid beforehand. It never resolves an activated ability, or a triggered ability that the resolution doesn't trigger, and it returns earlier for lands and placed cards. Resolving those abilities would need costs, targets, conditions and zones for each of them.
 
 **Alternatives:** resolving every ability in the smoke test (a separate, much larger item); a second validator of keyword names (it could disagree with play); refusing the name in the DSL schema (`inline` is opaque there, and this would be a contract change); only returning the error in play (the card would be reported as usable).
+
+## #424 — Definitions the engine derived are confirmed by playback
+
+**Decision:** `load_replay_log` leaves the definitions that the engine derived during the match out of the drift check before playback and confirms them after it.
+
+1. An id is derived only if it is exactly `inline.` and 64 lowercase hex digits, the supplied database does not have it, and no deck of the log names it (main deck, sideboard, command zone). `replay/derived.rs` owns the format, and the places that build ids use it. Everything else is compared as before.
+2. After playback the derived pins are compared with the pins of the replayed match. Another hash is `DefinitionChanged`. After a full replay, one that was never made is `DefinitionMissing`. Both give the ordinary drift result. This comes before the check that every pin of the replayed match is in the header, so a wrong hash is drift and not `Malformed`.
+3. After a prefix, an id not made yet can't be judged. The load succeeds and lists it in `ReplayLoadResult::unconfirmed_definitions` (CR-101).
+4. If something else drifted, that report is returned before playback and lists no derived id. An error of the playback stays that error. The file format and the exported header don't change, so existing logs load.
+5. A changed template changes the hash of the card that holds it, so it is drift of that card.
+6. Malformed `inline.` ids (upper-case digits, wrong length, no suffix) are ordinary ids and `DefinitionMissing` before playback.
+
+**Rationale:** REQ-API-005 pins every definition instantiated in the match, but a host can't supply one that the engine made up. The replayed match makes the same definitions from the pinned cards, so its own hashes are the right thing to compare with (R11: nothing unconfirmed is accepted silently).
+
+**Alternatives:** deriving the definitions from the templates of the supplied cards before the drift check (incomplete: a token copy depends on the board and on copy exceptions, and other tokens come from the vocabulary); skipping derived ids without confirming them (a bogus pin would be accepted silently); leaving them out of the header (REQ-API-005 asks for them, and existing logs have them); refusing prefixes with unmade tokens (stepping through a replay would fail until the last token is made).

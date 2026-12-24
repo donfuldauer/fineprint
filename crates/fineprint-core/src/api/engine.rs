@@ -290,8 +290,11 @@ pub trait IRulesEngine {
     /// Returns `NotRecorded` for unknown or restored sessions.
     fn export_replay_log(&self, session: MatchSessionId) -> Result<ReplayLog, ReplayError>;
 
-    /// Loads a complete log or a prefix of the given action count. Drift is reported
-    /// without playing the log. All applied checkpoints are verified.
+    /// Loads a complete log or a prefix of the given action count. Drift of the engine or
+    /// the supplied definitions is reported without playing the log. Definitions that the
+    /// engine derived during the match (inline tokens, copies) are compared after playback;
+    /// a prefix lists those it has not made yet in
+    /// [`ReplayLoadResult::unconfirmed_definitions`]. All applied checkpoints are verified.
     ///
     /// For VERIFIED cards or client overrides, first register the matching
     /// compiled database with its evidence or reproduce the original verification

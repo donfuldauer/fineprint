@@ -681,7 +681,7 @@ impl World {
                 }],
             ),
         ];
-        d.card_def_id = format!("inline.{}", d.compute_hash().map_err(err)?);
+        d.card_def_id = crate::replay::derived_id(&d.compute_hash().map_err(err)?);
         Arc::make_mut(&mut self.defs).insert(card, d.seal().map_err(err)?);
         Ok(card)
     }
