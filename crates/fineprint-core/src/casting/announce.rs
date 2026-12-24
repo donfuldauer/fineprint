@@ -783,7 +783,7 @@ fn request(
 /// The most [`CastState::target_slots`] calls the legality check of one mode may make before the
 /// costs are chosen, over the full product of alternative cost, additional-cost subset and X
 /// (CR-013, CR-014; R12: untrusted card data cannot force more).
-const PROBE_BUDGET: usize = 4096;
+pub(crate) const PROBE_BUDGET: usize = 4096;
 
 /// The number of X values the mode probe tries for `x_range` (CR 601.2b, 107.3a; CR-014):
 /// `hi - lo + 1` for `Some((lo, hi))` with `lo <= hi`, and 1 for `None` (the probe has no X) or

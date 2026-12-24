@@ -125,7 +125,7 @@ pub(super) fn zone(kind: ZoneKind) -> EventZone {
     }
 }
 
-fn attachment(target: AttachTarget) -> Holder {
+pub(super) fn attachment(target: AttachTarget) -> Holder {
     match target {
         AttachTarget::Player(p) => Holder::Player(p),
         AttachTarget::Permanent(o) => Holder::Object(o),

@@ -9,7 +9,7 @@ use super::instructions::moved_key;
 use super::*;
 use crate::choice::{ChoiceContext, Interrupt};
 use crate::events::Step;
-use crate::interp::{EvalContext, InterpEnv, Referent};
+use crate::interp::{EvalContext, FORMER_HOST, InterpEnv, Referent, SOURCE_OBJECTS};
 use crate::memory::ChoiceValue;
 use crate::resolve::{EntryKind, StackEntry};
 use fineprint_dsl::ability::{
@@ -26,6 +26,26 @@ pub(super) const ATTACKED_THIS_TURN: &str = "attackedThisTurn";
 
 /// Entry memory: the source of the ability that its own cost or effect moved (CR 400.7j).
 const MOVED_SOURCE: &str = "source.moved";
+
+/// Entry memory: what the source of the ability was last attached to (CR 608.2h).
+const HOST: &str = "source.host";
+
+/// Whether `effect` reads a characteristic of what its source is attached to.
+pub(super) fn reads_host(effect: &impl serde::Serialize) -> bool {
+    fn reads(v: &serde_json::Value) -> bool {
+        match v {
+            serde_json::Value::Object(m) => {
+                m.get("ATTR")
+                    .and_then(|a| a.get("ref")?.as_str())
+                    .is_some_and(|r| matches!(r, "ENCHANTED" | "EQUIPPED" | "ATTACHED_TO"))
+                    || m.values().any(reads)
+            }
+            serde_json::Value::Array(a) => a.iter().any(reads),
+            _ => false,
+        }
+    }
+    serde_json::to_value(effect).is_ok_and(|v| reads(&v))
+}
 
 /// The binding under which the source of a leaves-the-battlefield trigger is followed.
 pub(super) const SELF_VAR: &str = "SELF";
@@ -71,10 +91,22 @@ pub(crate) fn names_activated_keyword(id: &str) -> bool {
 
 /// The activated abilities `printed` states, itself or through a keyword.
 pub(super) fn activations(printed: &[AbilityAST]) -> Vec<ActivatedAbilityAST> {
+    marked_activations(printed)
+        .into_iter()
+        .map(|(a, _)| a)
+        .collect()
+}
+
+/// [`activations`], each with whether it is an "equip luminary" ability (CR 702.6e).
+pub(super) fn marked_activations(printed: &[AbilityAST]) -> Vec<(ActivatedAbilityAST, bool)> {
+    marked(printed, false)
+}
+
+fn marked(printed: &[AbilityAST], luminary: bool) -> Vec<(ActivatedAbilityAST, bool)> {
     let mut abilities = Vec::new();
     for ability in printed {
         match ability {
-            AbilityAST::Activated(a) => abilities.push(a.clone()),
+            AbilityAST::Activated(a) => abilities.push((a.clone(), luminary)),
             AbilityAST::Keyword(k) => abilities.extend(of_keyword(k)),
             _ => {}
         }
@@ -82,15 +114,21 @@ pub(super) fn activations(printed: &[AbilityAST]) -> Vec<ActivatedAbilityAST> {
     abilities
 }
 
-fn of_keyword(k: &KeywordInstanceAST) -> Vec<ActivatedAbilityAST> {
+fn of_keyword(k: &KeywordInstanceAST) -> Vec<(ActivatedAbilityAST, bool)> {
     if !ACTIVATED.contains(&k.keyword.as_str()) {
         return vec![];
     }
+    let luminary = k.keyword == "EQUIP"
+        && k.params
+            .as_ref()
+            .and_then(|p| p.get("luminary"))
+            .and_then(serde_json::Value::as_bool)
+            == Some(true);
     super::combat::ALL_KEYWORDS
         .expand(k)
         // CR 702.169a. The ability that SOLVED wraps can be a keyword itself. The expansion
         // depth is bounded by the parameters, which nest strictly.
-        .map(|e| activations(&e.abilities))
+        .map(|e| marked(&e.abilities, luminary))
         .unwrap_or_default()
 }
 
@@ -115,6 +153,21 @@ pub(crate) fn unsupported_keyword(keyword: &KeywordInstanceAST) -> Option<String
         }
     };
     Some(format!("{} is unsupported: {why}", keyword.keyword))
+}
+
+/// CR 400.7j. Makes `ctx` follow its source to `new`. `ATTR` still reads the source as the ability
+/// had it (CR 608.2h, 113.7a).
+pub(super) fn follow_to(ctx: &mut EvalContext, new: ObjectId) {
+    if let Some(old) = ctx.source {
+        note_source_objects(ctx, old, new);
+    }
+    ctx.source = Some(new);
+}
+
+fn note_source_objects(ctx: &mut EvalContext, old: ObjectId, followed: ObjectId) {
+    ctx.bindings
+        .entry(SOURCE_OBJECTS.into())
+        .or_insert_with(|| vec![Referent::Object(old), Referent::Object(followed)]);
 }
 
 /// Whether `i` moves the source of its ability.
@@ -266,11 +319,44 @@ impl World {
         }
     }
 
+    /// CR 608.2h, 113.7a. Notes the object `host` that the source of the ability `entry` is
+    /// attached to, if the ability reads it.
+    pub(super) fn note_host(&mut self, entry: ObjectId, host: Option<Referent>) {
+        if let Some(Referent::Object(host)) = host
+            && let Ok(host) = i64::try_from(host.get())
+            && let Some(e) = self.play.stack.iter().find(|e| e.id == entry)
+            && reads_host(&e.instructions)
+        {
+            self.memories
+                .get_mut_or_default(entry)
+                .set_choice(HOST, ChoiceValue::Number(host));
+        }
+    }
+
+    /// CR 608.2h. Before an instruction of `e`, binds what its source is attached to now, else
+    /// what it was attached to when that was last noted.
+    pub(super) fn follow_host(&mut self, ctx: &mut EvalContext, e: &StackEntry) {
+        self.note_host(
+            e.id,
+            e.source.and_then(|id| InterpEnv::attached_to(self, id)),
+        );
+        if let Some(ChoiceValue::Number(host)) =
+            self.memories.get(e.id).and_then(|m| m.choice(HOST))
+            && let Ok(host) = u64::try_from(*host)
+        {
+            ctx.bindings.insert(
+                FORMER_HOST.into(),
+                vec![Referent::Object(ObjectId::new(host))],
+            );
+        }
+    }
+
     /// CR 400.7e, 400.7j. Before instruction `index` of `e`, finds the object that the source
     /// became: for an activated ability, when its own cost or effect moved it; for a triggered
     /// ability, only for an instruction that moves or casts the source, since the others refer
     /// to it as it last existed, and only when an earlier instruction of the ability moved it or
     /// (to move it) when leaving the battlefield is what it triggered on.
+    /// `ATTR` reads the source that [`SOURCE_OBJECTS`] keeps (CR 608.2h, 113.7a).
     pub(super) fn follow_source(&mut self, ctx: &mut EvalContext, e: &StackEntry, index: usize) {
         use crate::triggers::{LookBackKind, look_back_kind};
         let Some(source) = e.source else {
@@ -290,8 +376,13 @@ impl World {
                     .memories
                     .get(e.id)
                     .is_some_and(|m| m.choice(MOVED_SOURCE).is_some());
-                if let Some(new) = self.public_successor(source).filter(|_| ours) {
-                    ctx.source = Some(new);
+                if ours {
+                    // What the cost made of the source, else the source itself.
+                    let first = self.moved_before_effect(source).unwrap_or(source);
+                    note_source_objects(ctx, source, first);
+                    if let Some(new) = self.public_object(self.moves_by_effect(first).0) {
+                        follow_to(ctx, new);
+                    }
                 }
             }
             EntryKind::Triggered(t) => {
@@ -306,6 +397,10 @@ impl World {
                             Some(LookBackKind::LeavesBattlefield | LookBackKind::Sacrificed)
                         )
                 );
+                // CR 400.7j. What the event that this triggered on made of the source.
+                if left && let Some(first) = self.moved_before_effect(source) {
+                    note_source_objects(ctx, source, first);
+                }
                 // The object whose move is the ability's own, once it made one.
                 let ours = self
                     .memories

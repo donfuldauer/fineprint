@@ -1384,7 +1384,7 @@ fn attr_every_object_attr() {
         val(&env, &c, &at(ReferenceAST::SelfRef, ObjectAttr::Power)),
         3
     );
-    // A bound list sums; a gone member contributes 0.
+    // CR 608.2h: a bound list sums; a gone member gives its last known information.
     let mut cb = ctx(1);
     cb.bindings.insert(
         "$all".into(),
@@ -1395,6 +1395,9 @@ fn attr_every_object_attr() {
         ReferenceAST::Bound { var: "$all".into() },
         ObjectAttr::Power,
     );
+    assert_eq!(val(&env, &cb, &bound), 13);
+    // Without information it contributes 0.
+    env.lki.remove(&o(1));
     assert_eq!(val(&env, &cb, &bound), 10);
 }
 

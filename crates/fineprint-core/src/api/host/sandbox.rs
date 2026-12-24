@@ -391,7 +391,7 @@ impl World {
                             },
                         )
                         .map_err(reject)?;
-                    self.play.rules = self.live_rules().map_err(reject)?;
+                    self.refresh_rules().map_err(reject)?;
                 }
                 StaticEffect::Char(c) => {
                     let Affected::Selector(selector) = &c.affected else {

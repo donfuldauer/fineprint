@@ -48,6 +48,7 @@ pub(crate) use layouts::room_base;
 mod control_host;
 mod designation;
 mod environment;
+mod fixed_refs;
 mod flow;
 #[cfg(test)]
 mod flow_tests;
@@ -405,7 +406,8 @@ impl World {
         &mut self,
         choices: &mut ChoiceContext<'_>,
     ) -> Result<crate::resolve::ResolveOutcome, Interrupt> {
-        self.play.hooks.flow.begin_resolution();
+        let log = self.events.log().len();
+        self.play.hooks.flow.begin_resolution(log);
         let result = self.resolve_entry(choices);
         self.play.hooks.flow.end_resolution();
         result
@@ -705,6 +707,18 @@ impl Transactional for World {
         // CR 734.1. Carry only the committed activation into the restored
         // world, independent of reversible payments made before it.
         use crate::casting::PayState;
+        // The spell was on the stack meanwhile, not on top of the library it was cast from:
+        // nothing the activation does may find it there.
+        let cast = restored.zones.players().into_iter().find_map(|p| {
+            let top = *restored.library(p).first()?;
+            let card = restored.zones.object(top)?.card;
+            let now = before.zones.object(before.zones.object_of_card(card)?)?;
+            if now.zone != ZoneId::Stack {
+                return None;
+            }
+            let record = restored.zones.set_aside(top)?;
+            Some((record, p, restored.library_state(p)))
+        });
         for ((id, name), uses) in &after.play.used_game {
             if before
                 .play
@@ -725,6 +739,19 @@ impl Transactional for World {
                 restored.play.error = Some(failure(
                     "durable mana activation could not be restored".into(),
                 ));
+            }
+        }
+        if let Some((record, p, unchanged)) = cast {
+            let changed = restored.library_state(p) != unchanged;
+            restored.zones.put_back(record);
+            // The card shifted every position that was learned without it.
+            if changed
+                && let Err(e) = restored
+                    .play
+                    .knowledge
+                    .on_library_changed(&restored.zones, p)
+            {
+                restored.play.error = Some(failure(format!("reversed cast: {e:?}")));
             }
         }
         restored
@@ -1189,7 +1216,7 @@ impl HeartbeatHost for World {
         choices: &mut ChoiceContext<'_>,
     ) -> Result<TriggerPlacement, Interrupt> {
         self.check_action()?;
-        self.play.rules = self.live_rules()?;
+        self.refresh_rules()?;
         self.stack_waiting(apnap, choices)
     }
 
@@ -1223,6 +1250,9 @@ impl HeartbeatHost for World {
         self.play.reversed = false;
         self.take_action(player, action, choices)?;
         Ok(if self.play.reversed {
+            // CR 734.1, 734.2. The player acts again at once, but a mana ability that was not
+            // reversed can have changed the top card they may look at.
+            self.refresh_library_look()?;
             crate::turn::ActionOutcome::RolledBack
         } else {
             crate::turn::ActionOutcome::Taken
@@ -1697,6 +1727,8 @@ pub(super) fn procedure(tap: Tap) -> Procedure {
 #[cfg(test)]
 #[path = "host_tests.rs"]
 mod host_tests;
+#[cfg(test)]
+mod lead_tests;
 
 #[cfg(test)]
 mod symbols_tests;
@@ -1715,3 +1747,6 @@ mod token_entry_replacement_tests;
 
 #[cfg(test)]
 mod transformed_tests;
+
+#[cfg(test)]
+mod casting_leads_tests;

@@ -575,9 +575,9 @@ impl StateHost for World {
     ) -> Result<bool, Interrupt> {
         use crate::choice::*;
         if !self.object(card).is_some_and(|o| o.mana_value <= limit)
-            || !self
-                .face(card)
-                .is_some_and(|f| !play::has_type(f, "Land") && self.spell_supported(p, card, f))
+            || !self.face(card).is_some_and(|f| {
+                !play::has_type(f, "Land") && self.free_spell_supported(p, card, f)
+            })
         {
             return Ok(false);
         }
