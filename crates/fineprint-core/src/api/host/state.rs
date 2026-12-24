@@ -542,7 +542,7 @@ impl StateHost for World {
                         tapped -= count;
                     }
                 }
-                *mana = ManaCostDSL::new(symbols).map_err(|e| failure(format!("mana: {e:?}")))?;
+                *mana = ManaCostDSL::new(symbols).map_err(|e| broken(format!("mana: {e:?}")))?;
             }
         }
         self.pay_unless_cost(

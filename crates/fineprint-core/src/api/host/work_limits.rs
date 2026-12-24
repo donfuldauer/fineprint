@@ -4,11 +4,12 @@
 
 //! What a live match does when a work limit is exceeded (REQ-API-002, REQ-DSL-010,
 //! REQ-EVENT-001, REQ-EVENT-002; docs/DECISIONS.md "#409 — What a match does when a work limit is
-//! exceeded"): what exceeds the limit is left out whole, one public fault says so, and the match
-//! goes on.
+//! exceeded"), or when a definition can't be carried out (docs/DECISIONS.md "#412 — What a match
+//! does when a definition can't be carried out"): the smallest unit concerned is left out whole,
+//! one public fault says so, and the match goes on.
 use super::*;
-use crate::choice::{WorkLimit, WorkLimitKind};
-use crate::loops::WORK_LIMIT_EXCEEDED;
+use crate::choice::{DefinitionError, WorkLimit, WorkLimitKind};
+use crate::loops::{DEFINITION_ERROR, WORK_LIMIT_EXCEEDED};
 use crate::replacement::MAX_CREATED_OBJECTS;
 use crate::view::OmniscientEvent;
 use fineprint_dsl::effect::Instruction;
@@ -29,8 +30,10 @@ pub(super) struct Work {
     steps: u64,
     /// Whether the instruction budget is used up.
     spent: bool,
-    /// Whether a fault was published.
+    /// Whether a fault for a work limit was published.
     reported: bool,
+    /// Whether a fault for a definition was published.
+    definition_reported: bool,
     /// New objects: tokens, copies and conjured cards. An object that only changes zones is not
     /// one.
     created: u64,
@@ -40,12 +43,53 @@ fn wide(n: usize) -> u64 {
     u64::try_from(n).unwrap_or(u64::MAX)
 }
 
-/// The work limit in `result`, or `result` unchanged.
-fn work_limit<T>(result: Result<T, Interrupt>) -> Result<Result<T, Interrupt>, WorkLimit> {
+/// Why something is left out: an error that never says that an answer is wrong.
+#[derive(Clone, Debug)]
+pub(super) enum Fault {
+    /// A work limit is exceeded.
+    Limit(WorkLimit),
+    /// A definition can't be carried out.
+    Definition(DefinitionError),
+}
+
+impl Fault {
+    /// With the instruction and the object concerned, unless they are known.
+    fn within(self, name: Option<&'static str>, object: Option<ObjectId>) -> Fault {
+        match self {
+            Fault::Limit(mut limit) => {
+                limit.instruction = limit.instruction.or(name);
+                limit.object = limit.object.or(object);
+                Fault::Limit(limit)
+            }
+            Fault::Definition(mut e) => {
+                e.instruction = e.instruction.or(name);
+                e.object = e.object.or(object);
+                Fault::Definition(e)
+            }
+        }
+    }
+}
+
+/// The fault in `result`, or `result` unchanged. A plain procedure error is a broken invariant
+/// and stays an error.
+pub(super) fn fault_in<T>(result: Result<T, Interrupt>) -> Result<Result<T, Interrupt>, Fault> {
     match result {
-        Err(Interrupt::Error(ChoiceError::WorkLimit(limit))) => Err(*limit),
+        Err(Interrupt::Error(ChoiceError::WorkLimit(limit))) => Err(Fault::Limit(*limit)),
+        Err(Interrupt::Error(ChoiceError::Definition(e))) => Err(Fault::Definition(*e)),
         other => Ok(other),
     }
+}
+
+/// Whether `kind` is a fault after which the match goes on.
+pub(in crate::api) fn goes_on(kind: &str) -> bool {
+    kind == WORK_LIMIT_EXCEEDED || kind == DEFINITION_ERROR
+}
+
+/// What to go back to when an instruction is left out: the world and the turns, phases and steps
+/// planned so far (CR 500.7, 500.8, 500.9).
+pub(super) struct Guard {
+    world: World,
+    plan: Option<crate::turn::TurnScheduler>,
 }
 
 impl World {
@@ -127,89 +171,151 @@ impl World {
         });
     }
 
-    /// The details of the first work-limit fault published since the last decision.
+    /// Reports that a number reached the end of its range, where it stays (docs/DECISIONS.md
+    /// "#412", point 11).
+    pub(super) fn report_number(&mut self) {
+        let limit = i64::MAX.unsigned_abs();
+        self.report_limit(&WorkLimit::new(
+            WorkLimitKind::Number,
+            limit.saturating_add(1),
+            limit,
+        ));
+    }
+
+    /// [`World::report_number`], if an executed event made a number reach that end.
+    pub(super) fn report_saturation(&mut self) {
+        if self.events.take_saturated() {
+            self.report_number();
+        }
+    }
+
+    /// Publishes the fault of the definition error `e`, at most once in a scope (REQ-NET-004), and
+    /// tells whether it did. Its details reach only the trusted host (REQ-CORE-004).
+    pub(super) fn report_definition(&mut self, e: &DefinitionError) -> bool {
+        let work = &mut self.play.hooks.flow.work;
+        if work.depth > 0 && std::mem::replace(&mut work.definition_reported, true) {
+            return false;
+        }
+        self.publish(OmniscientEvent::EngineFault {
+            kind: DEFINITION_ERROR.to_owned(),
+            details: e.details(),
+        });
+        true
+    }
+
+    /// Publishes `fault`.
+    pub(super) fn report(&mut self, fault: &Fault) {
+        match fault {
+            Fault::Limit(limit) => self.report_limit(limit),
+            Fault::Definition(e) => {
+                self.report_definition(e);
+            }
+        }
+    }
+
+    /// The details of the first fault after which the match went on, of those published since the
+    /// last decision.
     pub(super) fn work_fault(&self) -> Option<&str> {
         self.play.domain.iter().find_map(|(_, event)| match event {
-            OmniscientEvent::EngineFault { kind, details } if kind == WORK_LIMIT_EXCEEDED => {
+            OmniscientEvent::EngineFault { kind, details } if goes_on(kind) => {
                 Some(details.as_str())
             }
             _ => None,
         })
     }
 
-    /// A copy to go back to if `i` is left out, for an instruction that can find out only after
-    /// a change that it creates too many objects: a replacement effect of the bus adds some.
-    /// Every other limit is tested before anything changes.
-    pub(super) fn creation_guard(&self, i: &Instruction) -> Option<Box<World>> {
-        (self.replacements.creates_objects() && !is_flow(i)).then(|| Box::new(self.clone()))
+    /// A copy to go back to if what comes next is left out.
+    pub(super) fn guard(&self, choices: &ChoiceContext<'_>) -> Box<Guard> {
+        Box::new(Guard {
+            world: self.clone(),
+            plan: choices.plan.clone(),
+        })
+    }
+
+    /// [`World::guard`] for `i`, unless `i` only runs other instructions, each of which has its
+    /// own.
+    pub(super) fn instruction_guard(
+        &self,
+        choices: &ChoiceContext<'_>,
+        i: &Instruction,
+    ) -> Option<Box<Guard>> {
+        (!is_flow(i)).then(|| self.guard(choices))
     }
 
     /// CR 101.3, 609.3 by analogy: the instruction does nothing. Its costs, the answers already
     /// given and the random generator stay as they are.
     pub(super) fn leave_out(
         &mut self,
-        guard: Option<Box<World>>,
-        mut limit: WorkLimit,
-        name: &'static str,
+        choices: &mut ChoiceContext<'_>,
+        guard: Option<Box<Guard>>,
+        fault: Fault,
+        name: Option<&'static str>,
         object: Option<ObjectId>,
     ) {
         if let Some(guard) = guard {
-            self.go_back(*guard);
+            choices.plan = guard.plan;
+            self.go_back(guard.world);
         }
-        limit.instruction = limit.instruction.or(Some(name));
-        limit.object = limit.object.or(object);
-        self.report_limit(&limit);
+        self.report(&fault.within(name, object));
     }
 
     /// Restores `earlier` except for what must never be undone: the position of the random
-    /// generator, the work done and the faults already published.
+    /// generator, the work done, a chosen X and the faults already published.
     fn go_back(&mut self, earlier: World) {
         let prng = self.game.prng().clone();
         let work = self.play.hooks.flow.work;
+        let skipped = std::mem::take(&mut self.play.hooks.skipped_statics);
+        let x = self.play.hooks.resolving_x.take();
         let faults: Vec<_> = self
             .play
             .domain
             .iter()
             .skip(earlier.play.domain.len())
-            .filter(|(_, e)| {
-                matches!(e, OmniscientEvent::EngineFault { kind, .. } if kind == WORK_LIMIT_EXCEEDED)
-            })
+            .filter(
+                |(_, e)| matches!(e, OmniscientEvent::EngineFault { kind, .. } if goes_on(kind)),
+            )
             .map(|(_, e)| e.clone())
             .collect();
         *self = earlier;
         *self.game.prng_mut() = prng;
         let created = self.play.hooks.flow.work.created;
         self.play.hooks.flow.work = Work { created, ..work };
+        self.play.hooks.skipped_statics = skipped;
+        self.forget_skipped();
+        // CR 107.3f. An X already chosen for this resolution is not asked again.
+        self.play.hooks.resolving_x = x;
         for fault in faults {
             self.publish(fault);
         }
     }
 
-    /// CR 734.1. An action that exceeds a work limit is reversed, not refused: the player keeps
-    /// priority and can pass.
+    /// CR 734.1. An action that exceeds a work limit or that its definition makes impossible is
+    /// reversed, not refused: the player keeps priority and can pass.
     pub(super) fn reversing(
         &mut self,
         f: impl FnOnce(&mut Self) -> Result<(), Interrupt>,
     ) -> Result<(), Interrupt> {
         let before = self.clone();
-        work_limit(f(self)).unwrap_or_else(|limit| {
+        fault_in(f(self)).unwrap_or_else(|fault| {
             self.go_back(before);
-            self.report_limit(&limit);
+            self.report(&fault);
             self.play.reversed = true;
             Ok(())
         })
     }
 
-    /// One step of a resolution that is not an instruction of its own. It tests its limits before
-    /// it changes anything.
+    /// Runs `f`, a unit smaller than an instruction or outside of one, which is left out whole if
+    /// it fails for a fault. Any other error propagates.
     pub(super) fn leaving_out(
         &mut self,
-        name: &'static str,
+        choices: &mut ChoiceContext<'_>,
+        name: Option<&'static str>,
         object: Option<ObjectId>,
-        f: impl FnOnce(&mut Self) -> Result<(), Interrupt>,
+        f: impl FnOnce(&mut Self, &mut ChoiceContext<'_>) -> Result<(), Interrupt>,
     ) -> Result<(), Interrupt> {
-        work_limit(f(self)).unwrap_or_else(|limit| {
-            self.leave_out(None, limit, name, object);
+        let guard = self.guard(choices);
+        fault_in(f(self, choices)).unwrap_or_else(|fault| {
+            self.leave_out(choices, Some(guard), fault, name, object);
             Ok(())
         })
     }
@@ -253,16 +359,6 @@ fn is_flow(i: &Instruction) -> bool {
             | Instruction::Remember { .. }
             | Instruction::ReflexiveTrigger { .. }
     )
-}
-
-/// `result`, with a work limit taken out of it.
-pub(super) fn split_limit(
-    result: Result<(), Interrupt>,
-) -> (Result<(), Interrupt>, Option<WorkLimit>) {
-    match work_limit(result) {
-        Ok(result) => (result, None),
-        Err(limit) => (Ok(()), Some(limit)),
-    }
 }
 
 #[cfg(test)]

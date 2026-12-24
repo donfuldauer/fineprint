@@ -335,6 +335,11 @@ pub struct EventState {
     /// The caller puts the counters that result from damage itself (CR 120.4c). Set before
     /// every live execution, so it is not game state and is never encoded.
     damage_counters_deferred: bool,
+    /// Whether a number that leaves the 64-bit range stays at its end instead of failing. Set
+    /// before every live execution, so it is not game state and is never encoded.
+    saturates: bool,
+    /// Whether that happened since [`EventState::take_saturated`]. Read right after the execution.
+    saturated: bool,
 }
 
 impl EventState {
@@ -346,6 +351,27 @@ impl EventState {
 
     pub(crate) fn damage_counters_deferred(&self) -> bool {
         self.damage_counters_deferred
+    }
+
+    /// From now on a life total, a number of counters and marked damage stay at the end of the
+    /// 64-bit range instead of failing with `Overflow` (docs/DECISIONS.md "#412", point 11).
+    pub(crate) fn saturate(&mut self) {
+        self.saturates = true;
+    }
+
+    /// Whether a number stayed at the end of its range since the last call.
+    pub(crate) fn take_saturated(&mut self) -> bool {
+        std::mem::take(&mut self.saturated)
+    }
+
+    /// `a + b`, or the end of the range it leaves if this state saturates.
+    pub(super) fn sum(&mut self, a: i64, b: i64) -> Option<i64> {
+        let sum = a.checked_add(b);
+        if sum.is_none() && self.saturates {
+            self.saturated = true;
+            return Some(a.saturating_add(b));
+        }
+        sum
     }
 
     /// An empty event state: no markers, no log, no history, no phase or step.

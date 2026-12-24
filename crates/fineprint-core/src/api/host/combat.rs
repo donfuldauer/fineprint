@@ -17,8 +17,8 @@ use super::{Board, Domain, World, failure};
 use crate::casting::{CostAction, CostHost, PayError};
 use crate::choice::{
     ChoiceContext, ChoiceError, ChoiceOptions, ChoicePayload, ChoiceReason, ChoiceResponse,
-    ChoiceTarget, ChoiceType, Interrupt, PendingChoiceRequest, TargetSlot, ValidatorContract,
-    ValidatorRule,
+    ChoiceTarget, ChoiceType, DefinitionError, Interrupt, PendingChoiceRequest, TargetSlot,
+    ValidatorContract, ValidatorRule,
 };
 use crate::combat::{
     self, AttackCandidate, AttackHost, AttackOutcome, AttackState, Attacked, BlockCandidate,
@@ -462,10 +462,12 @@ impl World {
 
     // CR 702.16e, 615.1: compile prevention only for this batch. Register it
     // on the replacement bus so other applicable effects still compete.
+    /// A prevention whose amount can't be evaluated is left out alone and noted in `faults`.
     pub(super) fn protection_effects(
         &self,
         batch: &EventBatch,
         registry: &mut crate::replacement::ReplacementRegistry,
+        faults: &mut Vec<DefinitionError>,
     ) -> Result<Vec<EffectId>, Interrupt> {
         use crate::replacement::{Action, BusEventKind, EventMatcher, ReplacementEffect};
         use fineprint_dsl::ability::{EventSubject, ReplacementOp};
@@ -545,8 +547,17 @@ impl World {
                     let shields: Vec<(BTreeSet<ObjectId>, Option<i64>)> = match amount {
                         None => vec![(sources, None)],
                         Some(n) => {
-                            let n = crate::interp::eval_value(self, &ctx, n)
-                                .map_err(|e| failure(format!("prevention amount: {e:?}")))?;
+                            let n = match crate::interp::eval_value(self, &ctx, n) {
+                                Ok(n) => n,
+                                Err(e) => {
+                                    faults.push(
+                                        DefinitionError::new(format!("prevention amount: {e:?}"))
+                                            .of_ability(&r.base.ability_id)
+                                            .of_object(Some(id)),
+                                    );
+                                    continue;
+                                }
+                            };
                             if n <= 0 {
                                 continue;
                             }
@@ -1777,17 +1788,15 @@ impl World {
         let events = damage
             .iter()
             .filter(|d| !matches!(d.target,DamageTarget::Player(p) if self.has_lost(p)))
-            .map(|d| {
-                Ok(GameEvent::Damage {
-                    source: Some(d.source),
-                    source_controller: self.combat_object(d.source).and_then(|c| c.controller),
-                    target: d.target,
-                    amount: i64::try_from(d.amount)
-                        .map_err(|_| failure("combat damage overflow".into()))?,
-                    combat: true,
-                })
+            .map(|d| GameEvent::Damage {
+                source: Some(d.source),
+                source_controller: self.combat_object(d.source).and_then(|c| c.controller),
+                target: d.target,
+                // An amount comes from a signed number, so it always fits.
+                amount: i64::try_from(d.amount).unwrap_or(i64::MAX),
+                combat: true,
             })
-            .collect::<Result<Vec<_>, Interrupt>>()?;
+            .collect();
         self.emit(choices, EventBatch::from_events(events))?;
         Ok(())
     }
@@ -1809,6 +1818,7 @@ impl World {
         let provider = crate::layers::CachedProvider::new(before.game.effects(), &env);
         // CR 702.15b, 702.15e. The life gain of each source in each batch, by index in `results`.
         let mut gains = BTreeMap::new();
+        let mut saturated = false;
         for (batch, event) in self
             .events
             .log()
@@ -1862,15 +1872,14 @@ impl World {
                 let (target, kind, count) = match target {
                     DamageTarget::Player(p) => {
                         let toxic = if combat {
-                            i64::try_from(dealt.toxic)
-                                .map_err(|_| failure("toxic overflow".into()))?
+                            i64::try_from(dealt.toxic).unwrap_or(i64::MAX)
                         } else {
                             0
                         };
                         let poison = if dealt.infect {
-                            amount
-                                .checked_add(toxic)
-                                .ok_or_else(|| failure("poison overflow".into()))?
+                            let sum = amount.checked_add(toxic);
+                            saturated |= sum.is_none();
+                            sum.unwrap_or(i64::MAX)
                         } else {
                             toxic
                         };
@@ -1947,7 +1956,9 @@ impl World {
                     .entry((batch, source, player))
                     .or_insert(results.len());
                 if let Some(GameEvent::LifeChange { delta, .. }) = results.get_mut(gain) {
-                    *delta = delta.saturating_add(amount);
+                    let sum = delta.checked_add(amount);
+                    saturated |= sum.is_none();
+                    *delta = sum.unwrap_or(i64::MAX);
                 } else {
                     results.push(GameEvent::LifeChange {
                         player,
@@ -1955,6 +1966,9 @@ impl World {
                     });
                 }
             }
+        }
+        if saturated {
+            self.report_number();
         }
         if !counters.is_empty() {
             // CR 120.4c. No counter event enters a zone or returns a leader.
@@ -1972,14 +1986,16 @@ impl World {
             let batch = EventBatch::from_events(results);
             // CR 120.4c. Resolve replacements on results in this same damage
             // resolution without recursively observing damage triggers.
-            use crate::replacement::{BusInterrupt, process_batch_leaving_out};
+            use crate::replacement::{BusError, BusInterrupt, process_batch_leaving_out};
             let mut registry = self.replacements.clone();
             let report = self
                 .with_context(|ctx| {
                     process_batch_leaving_out(ctx, &mut registry, &batch, false, choices, None)
                 })
                 .map_err(|e| match e {
-                    BusInterrupt::Error(e) if e.work_limit().is_none() => {
+                    BusInterrupt::Error(e)
+                        if e.work_limit().is_none() && !matches!(e, BusError::Choice(_)) =>
+                    {
                         failure(format!("damage result: {e}"))
                     }
                     e => e.into(),

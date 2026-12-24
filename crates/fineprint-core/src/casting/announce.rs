@@ -15,8 +15,8 @@ use serde_json::Value;
 use crate::actions::{ACTION_ACTIVATE, ACTION_CAST};
 use crate::choice::{
     ChoiceContext, ChoiceError, ChoiceOption, ChoiceOptions, ChoicePayload, ChoiceReason,
-    ChoiceResponse, ChoiceTarget, ChoiceType, ENUMERATION_LIMIT, Interrupt, PendingChoiceRequest,
-    TargetSlot, ValidatorContract, ValidatorRule,
+    ChoiceResponse, ChoiceTarget, ChoiceType, DefinitionError, ENUMERATION_LIMIT, Interrupt,
+    PendingChoiceRequest, TargetSlot, ValidatorContract, ValidatorRule,
 };
 use crate::layers::{RuleEntry, RuleSet};
 use crate::txn::{Transactional, Transactions, TxnId};
@@ -174,6 +174,12 @@ pub trait CastState: Transactional {
         Ok(())
     }
 
+    /// Whether [`CastState::choose_cost_objects`] found nothing left for a cost that was
+    /// announced. The whole action is then reversed (CR 601.2h, 734.1).
+    fn cost_objects_missing(&self, _stack_object: ObjectId) -> bool {
+        false
+    }
+
     /// The target slots once `modes` and `costs` are chosen (CR 601.2c, 700.2c): one entry per
     /// instance of the word "target".
     ///
@@ -314,6 +320,9 @@ pub enum StopReason {
     },
     /// The chosen targets are illegal together ([`CastState::proposal_combination_legal`]).
     CombinationIllegal,
+    /// Nothing is left to pay an announced cost with
+    /// ([`CastState::cost_objects_missing`], CR 601.2b, 601.2h).
+    UnpayableCost,
 }
 
 /// An illegal action, reversed (CR 734.1, 734.2).
@@ -460,6 +469,9 @@ fn run<S: CastState>(
     txn.state_mut()
         .choose_cost_objects(ctx, req, stack_object, &costs)?;
     let state = txn.state();
+    if state.cost_objects_missing(stack_object) {
+        return Ok(Err((CastStep::Choices, StopReason::UnpayableCost)));
+    }
 
     // CR 601.2c: step 3, the targets.
     let mut slots = Vec::new();
@@ -472,10 +484,11 @@ fn run<S: CastState>(
             )));
         }
         if slot.max < slot.min {
-            return Err(procedure_error(format!(
+            return Err(DefinitionError::new(format!(
                 "target slot {i} has max {} below min {}",
                 slot.max, slot.min
-            )));
+            ))
+            .into());
         }
         slots.push(TargetSlot {
             min: slot.min,
@@ -1106,12 +1119,10 @@ fn ask_costs(
     if let Some((lo, hi)) = spec.x_range
         && lo > hi
     {
-        return Err(procedure_error(format!("the X range {lo}..={hi} is empty")));
+        return Err(DefinitionError::new(format!("the X range {lo}..={hi} is empty")).into());
     }
     if spec.symbol_slots.iter().any(Vec::is_empty) {
-        return Err(procedure_error(
-            "a cost-symbol slot has no option".to_owned(),
-        ));
+        return Err(DefinitionError::new("a cost-symbol slot has no option").into());
     }
     let default = ChoiceResponse::ConfigureCosts {
         alternative: None,

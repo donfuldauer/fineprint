@@ -62,6 +62,7 @@ mod types;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use procedure::abandon_top;
 pub use procedure::{ResolveState, recheck_targets, resolve_top, spell_route};
 pub use types::{
     EntryKind, EntryMode, ExileInstead, ExileReason, FinalRoute, NoResolveReason,

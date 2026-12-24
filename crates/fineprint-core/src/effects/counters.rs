@@ -23,6 +23,7 @@ use super::{
     EffectHost, ObjectChoice, Prohibited, apnap, choose_objects, chooser_of, effective_spec, env,
     failure, in_apnap_order, interp_err, reveal_to_of, value_of, wrong_family,
 };
+use crate::choice::definition_errors;
 use crate::choice::{
     ChoiceContext, ChoiceReason, ChoiceResponse, Generated, Interrupt, ResolvedCandidates,
     ResolvedChoice, generate_request,
@@ -54,6 +55,17 @@ const RAD: &str = "rad";
 /// `ChoiceError::Procedure("wrong instruction family: <OP> is not a counter instruction")` for
 /// an instruction that is not in this family, or any host, interpreter or bus failure.
 pub fn execute_counter_instruction<H: TokenHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    instruction: &Instruction,
+) -> Result<(), Interrupt> {
+    let result = dispatch(host, choices, ctx, instruction);
+    let typed = host.reports_definition_errors();
+    definition_errors(typed, Some(instruction.name()), result)
+}
+
+fn dispatch<H: TokenHost>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
     ctx: &EvalContext,

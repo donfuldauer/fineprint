@@ -221,8 +221,7 @@ impl World {
             command,
             SandboxCommand::MutatePermanent { .. } | SandboxCommand::SpawnCard { .. }
         ) {
-            self.game = crate::layers::statics::rebuild(&Board::of(self).static_inputs(), false)
-                .map_err(reject)?;
+            self.rebuild_statics().map_err(reject)?;
         }
         if let SandboxCommand::JumpToPhaseStep {
             step,

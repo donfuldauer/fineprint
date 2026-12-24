@@ -729,9 +729,8 @@ impl World {
                     let kind = args
                         .raw("kind")
                         .and_then(|v| v.as_str())
-                        .ok_or_else(|| failure("gift kind".into()))?;
-                    let mut effect = crate::keywords::gift_effect(&args, kind)
-                        .map_err(|e| failure(e.to_string()))?;
+                        .ok_or_else(|| broken("gift kind"))?;
+                    let mut effect = crate::keywords::gift_effect(&args, kind).map_err(broken)?;
                     if let Instruction::NativeEffect(n) = &mut effect {
                         n.params
                             .insert("player".into(), serde_json::Value::from(player.get()));
@@ -995,7 +994,7 @@ impl World {
                     },
                 )
             }
-            _ => return Err(failure("unsupported cost effect".into())),
+            _ => return Err(broken("unsupported cost effect")),
         };
         if self.game.timestamps().object_timestamp(id).is_none() {
             self.game
@@ -1022,7 +1021,7 @@ impl World {
                 },
                 None,
             )
-            .map_err(|e| failure(e.to_string()))?;
+            .map_err(broken)?;
         self.play.cost_layers.insert(id, (mode.into(), effect));
         Ok(())
     }
@@ -1249,6 +1248,12 @@ impl CastState for World {
         costs: &CostChoice,
     ) -> Result<(), Interrupt> {
         self.announce_sacrifices(ctx, req, stack_object, costs)
+    }
+    fn cost_objects_missing(&self, stack_object: ObjectId) -> bool {
+        self.play
+            .announced_sacrifices
+            .get(&stack_object)
+            .is_some_and(Vec::is_empty)
     }
     fn paid_x(&self, req: &CastRequest, modes: &[u32], costs: &CostChoice) -> Option<u64> {
         let x = costs.x.filter(|x| *x > 0)?;
@@ -1510,7 +1515,7 @@ impl World {
         for t in &check.legal {
             let i = t.slot as usize;
             if i > 4096 {
-                return Err(failure("target slot exceeds limit".into()));
+                return Err(broken("target slot exceeds limit"));
             }
             if ctx.targets.len() <= i {
                 ctx.targets.resize(i + 1, None);
@@ -1771,7 +1776,8 @@ impl ResolveState for World {
             return Ok(());
         }
         let name = e.instructions[index].name();
-        self.leaving_out(name, e.source.or(Some(e.id)), |w| {
+        let source = e.source.or(Some(e.id));
+        self.leaving_out(choices, Some(name), source, |w, choices| {
             w.carry_out_step(choices, e, index, check)
         })
     }

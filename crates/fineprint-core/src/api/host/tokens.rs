@@ -5,6 +5,7 @@
 //! Resolve token references against the session catalog. The shared effect
 //! executor assigns fresh objects and submits creation and modifier batches.
 use super::*;
+use crate::choice::DefinitionError;
 use crate::effects::{TokenFaceSpec, TokenHost, TokenSpec};
 use crate::layers::{CopiableValues, CopyException, EffectOrigin, copiable_values};
 use fineprint_dsl::ability::{AbilityAST, AbilityBase, KeywordInstanceAST};
@@ -249,7 +250,9 @@ fn definition(
 ) -> Result<CardDefinitionDSL, ChoiceError> {
     // Definition data can hold what the DSL refuses to write, such as the keyword name of an inline
     // ability phrase. Hashing and sealing report it (REQ-DSL-010).
-    let error = |e: CanonicalError| ChoiceError::Procedure(format!("invalid token: {e}"));
+    let error = |e: CanonicalError| -> ChoiceError {
+        DefinitionError::new(format!("invalid token: {e}")).into()
+    };
     let colors = front.color_indicator.unwrap_or(ColorBitmask::NONE);
     let mut def = CardDefinitionDSL {
         card_def_id: "inline".into(),
@@ -279,6 +282,13 @@ fn definition(
         def.layout = LayoutBehavior::DfcNonmodal;
         def.faces.push(other);
     }
+    // CR 205.2a. A copy exception can say a type that no object can have.
+    let vocabulary =
+        RulesVocabulary::bundled().map_err(|e| ChoiceError::Procedure(e.to_string()))?;
+    for face in &def.faces {
+        crate::objects::Characteristics::from_face(face, vocabulary)
+            .map_err(|e| DefinitionError::new(format!("invalid token: {e}")))?;
+    }
     def.card_def_id = crate::replay::derived_id(&def.compute_hash().map_err(error)?);
     def.seal().map_err(error)
 }
@@ -291,6 +301,29 @@ pub(super) fn token_card(spec: &TokenSpec) -> Result<CardDefinitionDSL, ChoiceEr
         inline(&spec.front)?,
         spec.back.as_ref().map(inline).transpose()?,
     )
+}
+
+/// Whether a copy with these exceptions can have a definition. Play copies some object; the check at
+/// registration, which knows none, copies a plain creature (REQ-ING-010a, CR 707.9).
+pub(super) fn check_copy(exceptions: &[CopyException]) -> Result<(), ChoiceError> {
+    let original = token_card(&TokenSpec {
+        front: TokenFaceSpec {
+            name: "Token".into(),
+            colors: vec![],
+            supertypes: vec![],
+            card_types: vec!["Creature".into()],
+            subtypes: vec![],
+            power: Some(1),
+            toughness: Some(1),
+            abilities: vec![],
+        },
+        back: None,
+    })?;
+    let characteristics = crate::support::smoke::characteristics(&original, ZoneKind::Battlefield)
+        .map_err(ChoiceError::Procedure)?;
+    let values = CopiableValues::plain(characteristics);
+    let copy = values.copy_with(&values.characteristics, exceptions);
+    definition(LayoutBehavior::Token, copy_face(&copy), None).map(|_| ())
 }
 
 impl TokenHost for World {
@@ -369,7 +402,7 @@ impl TokenHost for World {
                 .catalog
                 .get(id)
                 .cloned()
-                .ok_or_else(|| ChoiceError::Procedure("unknown token".into()))?,
+                .ok_or_else(|| DefinitionError::new("unknown token"))?,
             None => token_card(spec)?,
         };
         self.issue_token(def)
@@ -496,8 +529,7 @@ impl World {
             .map_err(|e| failure(e.to_string()))?;
         // CR 707.10f. A spell copy needs a stack-capable layout. Resolution
         // marks its battlefield incarnation as a token.
-        definition(LayoutBehavior::Normal, copy_face(&values), None)
-            .map_err(|e| failure(e.to_string()))
+        definition(LayoutBehavior::Normal, copy_face(&values), None).map_err(Interrupt::Error)
     }
 
     /// CR 202.3b, 707.8a, 707.10g. Records that `card` is a copy, if it has both faces of a
@@ -546,9 +578,7 @@ impl World {
                     timestamp,
                     [id].into(),
                 );
-                self.game
-                    .register_effect(effect, None)
-                    .map_err(|e| failure(e.to_string()))?;
+                self.game.register_effect(effect, None).map_err(broken)?;
             }
         }
         Ok(())

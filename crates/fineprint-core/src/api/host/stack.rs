@@ -392,7 +392,7 @@ impl World {
             return Ok(false);
         };
         let ids = interp::select_objects(self, &Self::moved_source(ctx, objects), objects)
-            .map_err(|e| failure(e.to_string()))?
+            .map_err(broken)?
             .items;
         for id in ids {
             let Some(record) = self
@@ -605,7 +605,7 @@ impl World {
             vec![spell]
         } else {
             interp::select_objects(self, ctx, objects)
-                .map_err(|e| failure(e.to_string()))?
+                .map_err(broken)?
                 .items
         };
         if matches!(i, Instruction::CopySpellOrAbility { .. }) {
@@ -641,8 +641,8 @@ impl World {
                 }
                 Instruction::ChangeTargets { choice, .. } => {
                     let (chooser, mode) = if let Some(choice) = choice {
-                        let players = interp::resolve_players(self, ctx, &choice.chooser)
-                            .map_err(|e| failure(e.to_string()))?;
+                        let players =
+                            interp::resolve_players(self, ctx, &choice.chooser).map_err(broken)?;
                         let Some(&p) = players.items.first() else {
                             continue;
                         };
@@ -709,20 +709,20 @@ impl World {
             call.params
                 .get("objects")
                 .cloned()
-                .ok_or_else(|| failure("missing copy selector".into()))?,
+                .ok_or_else(|| broken("missing copy selector"))?,
         )
-        .map_err(|e| failure(e.to_string()))?;
+        .map_err(broken)?;
         let free = match call.params.get("withoutPaying") {
             None => false,
             Some(v) => v
                 .as_bool()
-                .ok_or_else(|| failure("expected withoutPaying boolean".into()))?,
+                .ok_or_else(|| broken("expected withoutPaying boolean"))?,
         };
         let originals = match self.encoded_card(call) {
             Some(card) => vec![card],
             None => {
                 interp::select_objects(self, &ctx, &selector)
-                    .map_err(|e| failure(e.to_string()))?
+                    .map_err(broken)?
                     .items
             }
         };

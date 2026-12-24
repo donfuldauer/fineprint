@@ -132,8 +132,8 @@ impl SpellTrial {
             }
             Ok(())
         })();
-        // REQ-ING-008. A match leaves out what exceeds a work limit; a scripted scenario, like the
-        // smoke test of a registration, refuses it.
+        // REQ-ING-008. A match leaves out what exceeds a work limit or can't be carried out; a
+        // scripted scenario, like the smoke test of a registration, refuses it.
         let result = match world.work_fault() {
             Some(fault) => Err(failure(fault.to_owned())),
             None => result,

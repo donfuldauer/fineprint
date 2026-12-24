@@ -2,19 +2,21 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
-//! The check that every inline token of a definition can be built, whatever kind of ability
-//! creates it (REQ-ING-007, REQ-ING-009, REQ-ING-010a).
+//! The check that every token instruction of a definition can be read and its token built, as
+//! far as the definition alone tells, whatever kind of ability holds it (REQ-ING-007, REQ-ING-009,
+//! REQ-ING-010a).
 //!
 //! The trial of the smoke test resolves only the spell, so it never creates the tokens of the
 //! other abilities. This check builds each token with the functions that play uses and has no
 //! rules of its own about what a token may say.
-use super::tokens::token_card;
-use crate::choice::{ChoiceError, Interrupt};
-use crate::effects::inline_spec;
+use super::tokens::{check_copy, token_card};
+use crate::choice::{DefinitionError, Interrupt};
+use crate::effects::{check_modifiers, copy_exceptions, inline_spec};
 use fineprint_dsl::ability::{AbilityBase, KeywordInstanceAST};
 use fineprint_dsl::card::{AbilityAST, CardDefinitionDSL};
+use fineprint_dsl::vocab::RulesVocabulary;
 use serde_json::{Map, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The deepest nesting that is searched, as in [`super::keyword_grants`]. The parser allows 127
 /// levels of JSON; an expansion adds a few for each keyword inside another.
@@ -41,27 +43,65 @@ fn anonymous(params: Option<&Value>) -> String {
     out.to_string()
 }
 
-/// Builds the token that the instruction `map` describes, if it is one that does (CR 111.3).
-fn build(map: &Map<String, Value>) -> Result<(), String> {
-    if map.get("op").and_then(Value::as_str) != Some("CREATE_TOKEN") {
-        return Ok(());
+/// What `map` says in its member `key`, if that is an object.
+fn member(map: &Map<String, Value>, key: &str) -> Option<BTreeMap<String, Value>> {
+    let members = map.get(key)?.as_object()?;
+    Some(
+        members
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
+    )
+}
+
+/// Whether the instruction `map` copies the object that a paradigm ability captured
+/// (`World::resolve_spell_keyword`).
+fn of_paradigm(map: &Map<String, Value>) -> bool {
+    map.get("of")
+        .and_then(|of| of.get("var"))
+        .and_then(Value::as_str)
+        == Some(super::spell_keywords::PARADIGM_OBJECT)
+}
+
+/// Reads the instruction `map` as play does, if it is one that creates tokens, and builds the
+/// token that it describes (CR 111.3, 111.10, 707.9). A `tokenDef` depends on what else is
+/// registered, so it is left to play.
+fn build(map: &Map<String, Value>) -> Result<(), Interrupt> {
+    match map.get("op").and_then(Value::as_str) {
+        Some("CREATE_TOKEN") => {
+            if let Some(modifiers) = member(map, "modifiers") {
+                check_modifiers(&modifiers)?;
+            }
+            if let Some(spec) = member(map, "inline") {
+                token_card(&inline_spec(&spec)?)?;
+            }
+        }
+        Some("CREATE_PREDEFINED_TOKEN") => {
+            if let Some(kind) = map.get("kind").and_then(Value::as_str)
+                && let Ok(vocabulary) = RulesVocabulary::bundled()
+                && vocabulary.token(kind).is_none()
+            {
+                let why = format!("unknown predefined token `{kind}`");
+                return Err(DefinitionError::new(why).into());
+            }
+        }
+        // CR 702.192a. Its own procedure makes the copy of a paradigm spell, which is no token.
+        Some("CREATE_COPY_TOKEN") if !of_paradigm(map) => {
+            if let Some(except) = member(map, "except") {
+                check_copy(&copy_exceptions(&except)?)?;
+            }
+        }
+        _ => {}
     }
-    let Some(spec) = map.get("inline").and_then(Value::as_object) else {
-        return Ok(());
-    };
-    let spec = spec.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-    let error = match inline_spec(&spec) {
-        Ok(spec) => match token_card(&spec) {
-            Ok(_) => return Ok(()),
-            Err(e) => e,
-        },
-        Err(Interrupt::Error(e)) => e,
-        Err(Interrupt::Pending(_)) => return Err("a token definition asks for a choice".into()),
-    };
-    Err(match error {
-        ChoiceError::Procedure(why) => why,
-        other => other.to_string(),
-    })
+    Ok(())
+}
+
+/// Why `build` failed.
+fn reason(e: Interrupt) -> String {
+    match e {
+        Interrupt::Error(e) => e.explain(),
+        Interrupt::Pending(_) => "a token definition asks for a choice".into(),
+    }
 }
 
 /// The abilities that a keyword stands for, if `map` has or grants one that wasn't expanded yet.
@@ -99,7 +139,7 @@ fn check(ability: &AbilityAST, seen: &mut Seen) -> Result<(), String> {
         }
         match v {
             Value::Object(map) => {
-                build(&map)?;
+                build(&map).map_err(reason)?;
                 todo.extend(expansion(&map, seen).into_iter().map(|v| (v, depth + 1)));
                 todo.extend(map.into_iter().map(|(_, v)| (v, depth + 1)));
             }
@@ -110,8 +150,8 @@ fn check(ability: &AbilityAST, seen: &mut Seen) -> Result<(), String> {
     Ok(())
 }
 
-/// REQ-ING-007, REQ-ING-010a, CR 111.3. Refuses a definition with an inline token that play could
-/// not build, on any face and in any ability. The fault names the ability of the card.
+/// REQ-ING-007, REQ-ING-010a, CR 111.3. Refuses a definition with a token instruction that play
+/// could not carry out, on any face and in any ability. The fault names the ability of the card.
 pub(crate) fn check_inline_tokens(d: &CardDefinitionDSL) -> Result<(), String> {
     let mut seen = Seen::new();
     d.faces.iter().flat_map(|f| &f.abilities).try_for_each(|a| {

@@ -1409,8 +1409,9 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
             })
             .collect();
         // CR 615.7
+        let request_id = self.choices.next_request_id();
         let request = PendingChoiceRequest {
-            request_id: self.choices.next_request_id(),
+            request_id,
             chooser,
             choice_type: ChoiceType::DivideValue,
             reason: ChoiceReason {
@@ -1439,9 +1440,12 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
                         if share > cap {
                             // CR 615.7: a source's share can't exceed the damage it deals.
                             return Err(BusInterrupt::Error(BusError::Choice(
-                                ChoiceError::Procedure(format!(
-                                    "share {share} for {target} exceeds its damage {cap}"
-                                )),
+                                ChoiceError::Invalid {
+                                    request_id,
+                                    explanation: format!(
+                                        "share {share} for {target} exceeds its damage {cap}"
+                                    ),
+                                },
                             )));
                         }
                         Ok((s, share))

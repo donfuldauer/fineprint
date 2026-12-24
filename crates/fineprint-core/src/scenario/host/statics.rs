@@ -29,6 +29,8 @@ pub(super) fn refresh(world: &mut World) -> Result<(), String> {
     refresh_with_rules(world, true)
 }
 pub(super) fn refresh_with_rules(world: &mut World, strict: bool) -> Result<(), String> {
-    world.game = shared::rebuild(&inputs(&Board::of(world)), strict).map_err(unsupported)?;
+    world.game = shared::rebuild(&inputs(&Board::of(world)), strict)
+        .map_err(unsupported)?
+        .0;
     Ok(())
 }

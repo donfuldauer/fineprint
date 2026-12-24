@@ -742,19 +742,6 @@ impl ReplacementRegistry {
         self.effects.is_empty()
     }
 
-    /// Whether an effect replaces an event with one that creates an object, or adds one.
-    pub(crate) fn creates_objects(&self) -> bool {
-        let creates = |events: &[GameEvent]| {
-            events
-                .iter()
-                .any(|e| matches!(e, GameEvent::CreateToken { .. }))
-        };
-        self.effects.values().any(|e| match &e.action {
-            Action::Instead(events) | Action::Prevent { then: events } => creates(events),
-            Action::Modify(_) | Action::Skip => false,
-        })
-    }
-
     /// Whether an effect could replace a draw of `player` (CR 121.6), now or later.
     pub(crate) fn replaces_draws_of(&self, player: PlayerId) -> bool {
         self.effects.values().any(|e| {

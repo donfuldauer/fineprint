@@ -12,7 +12,7 @@ use crate::native::{NativeCall, NativeOutput};
 use fineprint_dsl::expr::PlayerSelectorAST;
 
 fn invalid() -> Interrupt {
-    failure("invalid keyword action parameter".into())
+    broken("invalid keyword action parameter")
 }
 
 impl World {
@@ -120,7 +120,7 @@ impl World {
             value: ChoiceValue::Text(text),
         } = reply
         else {
-            return Err(invalid());
+            return Err(failure("expected a lesson choice".into()));
         };
         let index = options
             .iter()
@@ -357,7 +357,7 @@ impl World {
                             .validate(&answer)
                             .map_err(|e| Interrupt::Error(ChoiceError::Procedure(e)))?;
                         let ChoiceResponse::SubmitPlayer { player } = answer else {
-                            return Err(invalid());
+                            return Err(failure("expected a player".into()));
                         };
                         player
                     }
@@ -698,7 +698,7 @@ impl World {
                 _ => return effects::execute_zone_instruction(self, choices, ctx, i),
             };
             let viewers = interp::resolve_players(self, ctx, player)
-                .map_err(|e| failure(e.to_string()))?
+                .map_err(broken)?
                 .items;
             effects::execute_zone_instruction(self, choices, ctx, i)?;
             let events = viewers

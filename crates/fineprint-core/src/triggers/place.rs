@@ -152,6 +152,9 @@ pub enum RemovedReason {
     /// be chosen (CR 603.3c, CR 603.3d, CR 700.2b). Maps to `TriggerRemovedEvent` with reason
     /// `NO_LEGAL_TARGETS` (SRS 15.4).
     NoLegalTargets,
+    /// Its definition asks for something no choice can give, such as a target slot whose maximum
+    /// is below its minimum (docs/DECISIONS.md "#412", point 7).
+    DefinitionError,
 }
 
 /// A trigger removed during placement (REQ-EVENT-002, CR 603.3c-d).
@@ -707,6 +710,17 @@ fn slot_choices<'a, E: PlacementEnv + ?Sized>(
         .collect()
 }
 
+/// A slot whose maximum is below its minimum can't be asked.
+fn check_slots(slots: &[TargetSlotAST]) -> Result<(), Interrupt> {
+    match slots.iter().find(|s| s.max < s.min) {
+        None => Ok(()),
+        Some(s) => {
+            let text = format!("a target slot has max {} below min {}", s.max, s.min);
+            Err(crate::choice::DefinitionError::new(text).into())
+        }
+    }
+}
+
 /// Puts one trigger on the stack with its modes and targets, or finds it has no legal choice
 /// (CR 603.3c, CR 603.3d, CR 700.2b, CR 700.2c).
 fn put_one<E: PlacementEnv + ?Sized>(
@@ -720,6 +734,7 @@ fn put_one<E: PlacementEnv + ?Sized>(
         XAnnouncement::Chosen(announced) => *announced,
         XAnnouncement::NoLegalValue => return remove(placement, trigger),
     };
+    check_slots(&trigger.targets)?;
     // (a) Ability-level slots: CR 603.3d, an unfillable required slot removes the ability.
     if slot_choices(env, &trigger, &[], &placement.stacked)
         .iter()
@@ -732,8 +747,15 @@ fn put_one<E: PlacementEnv + ?Sized>(
     let mut chosen_modes: Vec<usize> = Vec::new();
     if let Some(set) = &trigger.modes {
         let mut legal_modes = Vec::new();
+        if set.max < set.min {
+            return Err(crate::choice::DefinitionError::new(
+                "a set of modes has a maximum below its minimum",
+            )
+            .into());
+        }
         for (i, mode) in set.modes.iter().enumerate() {
             let asts = mode.targets.as_deref().unwrap_or_default();
+            check_slots(asts)?;
             let filled = asts.iter().enumerate().all(|(j, ast)| {
                 let legal = legal_for(env, &trigger, Some(i), j, &placement.stacked);
                 legal.len() >= to_usize(ast.min)
@@ -866,7 +888,16 @@ pub fn place_triggers<E: PlacementEnv + ?Sized>(
             let mut slots: Vec<Option<PendingTrigger>> = group.into_iter().map(Some).collect();
             for i in order {
                 if let Some(trigger) = slots.get_mut(i).and_then(Option::take) {
-                    put_one(env, ctx, trigger, &mut placement)?;
+                    match put_one(env, ctx, trigger.clone(), &mut placement) {
+                        // Only this trigger is left out; the others are put on the stack.
+                        Err(Interrupt::Error(ChoiceError::Definition(_))) => {
+                            placement.removed.push(RemovedTrigger {
+                                trigger,
+                                reason: RemovedReason::DefinitionError,
+                            });
+                        }
+                        other => other?,
+                    }
                 }
             }
         }

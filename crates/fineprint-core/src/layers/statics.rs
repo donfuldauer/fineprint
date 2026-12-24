@@ -625,16 +625,22 @@ fn graveyard_selector(part: &StaticEffect) -> Option<Affected> {
     )))
 }
 
+/// The static abilities that can't be carried out, by object and ability id, with the reason.
+/// Each was left out alone.
+pub(crate) type Skipped = BTreeMap<(ObjectId, String), String>;
+
 // CR 611.3, 613.6, 613.7a: install each ability as a group with its source's final stamp.
 // Rebuild after SBA batches so departed sources, text changes and counts never go stale.
-pub(crate) fn rebuild(board: &Board<'_>, strict: bool) -> Result<GameState, String> {
-    let game = install(board, strict, None)?;
+// With `strict` the first ability that can't be carried out is the error. Otherwise only a
+// broken invariant is one, and such abilities are left out one by one.
+pub(crate) fn rebuild(board: &Board<'_>, strict: bool) -> Result<(GameState, Skipped), String> {
+    let (game, mut skipped) = install(board, strict, None)?;
     if !game
         .effect_generators()
         .values()
         .any(|link| counts_objects(&link.ability))
     {
-        return Ok(game);
+        return Ok((game, skipped));
     }
     // CR 613.1, 613.4: a count applied in layer 7 reads its objects after layers 1-6 with every
     // static ability installed. Both installs start from `board.game`, so the ids are the same.
@@ -642,7 +648,9 @@ pub(crate) fn rebuild(board: &Board<'_>, strict: bool) -> Result<GameState, Stri
         game: &game,
         ..*board
     });
-    install(board, strict, Some(&values))
+    let (game, more) = install(board, strict, Some(&values))?;
+    skipped.extend(more);
+    Ok((game, skipped))
 }
 
 /// Whether a static ability has a P/T operand that counts objects.
@@ -663,14 +671,14 @@ fn counts_objects(ability: &AbilityAST) -> bool {
 /// CR 611.3a, 613.5: a static count is never locked in. Recompiles when a control, type or
 /// counter change without a zone change left an installed count out of date; `None` if every
 /// installed effect is still correct (the state, its ids included, then stays as it is).
-pub(crate) fn recount(board: &Board<'_>) -> Result<Option<GameState>, String> {
+pub(crate) fn recount(board: &Board<'_>) -> Result<(Option<GameState>, Skipped), String> {
     if !board
         .game
         .effect_generators()
         .values()
         .any(|link| counts_objects(&link.ability))
     {
-        return Ok(None);
+        return Ok((None, Skipped::new()));
     }
     reinstall(board)
 }
@@ -682,7 +690,7 @@ pub(crate) fn recount(board: &Board<'_>) -> Result<Option<GameState>, String> {
 pub(crate) fn refresh(
     board: &Board<'_>,
     changed: &[ObjectId],
-) -> Result<Option<GameState>, String> {
+) -> Result<(Option<GameState>, Skipped), String> {
     let had = board.game.effects().iter().any(|(_, e)| {
         matches!(e.origin, EffectOrigin::Static { granted_at: None })
             && e.source.is_some_and(|s| changed.contains(&s))
@@ -701,7 +709,7 @@ pub(crate) fn refresh(
 }
 
 /// [`rebuild`], or `None` if that installs exactly the effects installed now.
-fn reinstall(board: &Board<'_>) -> Result<Option<GameState>, String> {
+fn reinstall(board: &Board<'_>) -> Result<(Option<GameState>, Skipped), String> {
     let installed = |game: &GameState| -> Vec<ContinuousEffect> {
         game.effects()
             .iter()
@@ -709,8 +717,9 @@ fn reinstall(board: &Board<'_>) -> Result<Option<GameState>, String> {
             .map(|(_, e)| e.clone())
             .collect()
     };
-    let game = rebuild(board, false)?;
-    Ok((installed(&game) != installed(board.game)).then_some(game))
+    let (game, skipped) = rebuild(board, false)?;
+    let changed = installed(&game) != installed(board.game);
+    Ok((changed.then_some(game), skipped))
 }
 
 /// Installs every static ability, reading counted objects from `values` (their base if absent).
@@ -718,7 +727,8 @@ fn install(
     board: &Board<'_>,
     strict: bool,
     values: Option<&CountValues>,
-) -> Result<GameState, String> {
+) -> Result<(GameState, Skipped), String> {
+    let mut skipped = Skipped::new();
     let mut game = board.game.clone();
     for (id, effect) in board.game.effects().iter() {
         if matches!(effect.origin, EffectOrigin::Static { granted_at: None }) {
@@ -786,6 +796,14 @@ fn install(
                 {
                     continue;
                 }
+                // An ability that can't be carried out is left out alone.
+                let mut leave_out = |why: String| {
+                    if strict {
+                        return Err(why);
+                    }
+                    skipped.insert((source, a.base.ability_id.clone()), why);
+                    Ok(())
+                };
                 if a.base.condition.is_some()
                     || a.base
                         .functions_in
@@ -793,7 +811,8 @@ fn install(
                         .is_some_and(|z| z != [source_zone])
                     || a.effects.is_empty()
                 {
-                    return Err(unsupported("STATIC condition, zone or empty effects"));
+                    leave_out(unsupported("STATIC condition, zone or empty effects"))?;
+                    continue;
                 }
                 let is_text =
                     |p: &StaticEffect| matches!(p, StaticEffect::Char(c) if c.layer==Layer::L3);
@@ -812,65 +831,108 @@ fn install(
                     .timestamps()
                     .object_timestamp(source)
                     .ok_or_else(|| unsupported("unstamped STATIC source"))?;
-                let mut parts = Vec::new();
-                for p in &a.effects {
-                    if zone_effect && let Some(affected) = graveyard_selector(p) {
-                        parts.push((
-                            ContinuousEffect {
-                                source: Some(source),
-                                controller: ctx.controller,
-                                timestamp,
-                                layer: Layer::L6,
-                                is_cda: false,
-                                origin: EffectOrigin::Static { granted_at: None },
-                                affected,
-                                modification: LayerModification::RemoveAllAbilities,
-                            },
-                            Some(GeneratingAbility::new(source, ability.clone())),
-                        ));
-                        continue;
-                    }
-                    let StaticEffect::Char(c) = p else {
-                        if strict {
-                            return Err(unsupported("non-CHAR STATIC effect"));
-                        }
-                        continue;
-                    };
-                    if is_text(p) != text_pass {
-                        return Err(unsupported("STATIC group mixing text and other effects"));
-                    }
-                    let affected = match &c.affected {
-                        DslAffected::SameAsLayer(l) => Affected::SameAsLayer(*l),
-                        DslAffected::Selector(sel) => {
-                            let resolved = selector(sel, Zone::Battlefield, &text)?;
-                            if text_pass && &resolved != sel {
-                                return Err(unsupported("text-dependent STATIC layer 3 selector"));
-                            }
-                            Affected::Selector(resolved)
-                        }
-                    };
-                    for modification in compile_parts(board, &ctx, &text, values, c)? {
-                        parts.push((
-                            ContinuousEffect {
-                                source: Some(source),
-                                controller: ctx.controller,
-                                timestamp,
-                                layer: c.layer,
-                                is_cda: c.is_cda.unwrap_or(false),
-                                origin: EffectOrigin::Static { granted_at: None },
-                                affected: affected.clone(),
-                                modification,
-                            },
-                            Some(GeneratingAbility::new(source, ability.clone())),
-                        ));
-                    }
+                let parts = group_parts(
+                    board,
+                    &ctx,
+                    &text,
+                    values,
+                    Group {
+                        ability,
+                        effects: &a.effects,
+                        source,
+                        timestamp,
+                        zone_effect,
+                        text_pass,
+                        strict,
+                    },
+                );
+                let registered = parts.and_then(|parts| {
+                    game.register_effect_group(&env, parts)
+                        .map_err(|e| unsupported(format!("STATIC group: {e}")))
+                });
+                if let Err(why) = registered {
+                    leave_out(why)?;
                 }
-                game.register_effect_group(&env, parts)
-                    .map_err(|e| unsupported(format!("STATIC group: {e}")))?;
             }
         }
     }
-    Ok(game)
+    Ok((game, skipped))
+}
+
+/// One static ability whose effects are installed together (CR 613.6).
+struct Group<'a> {
+    ability: &'a AbilityAST,
+    effects: &'a [StaticEffect],
+    source: ObjectId,
+    timestamp: fineprint_base::ids::Timestamp,
+    zone_effect: bool,
+    text_pass: bool,
+    strict: bool,
+}
+
+/// The continuous effects of the static ability `g` (CR 611.3, 613.6, 613.7a), or why it can't be
+/// carried out.
+fn group_parts(
+    board: &Board<'_>,
+    ctx: &EvalContext,
+    text: &TextTokenStream,
+    values: Option<&CountValues>,
+    g: Group<'_>,
+) -> Result<Vec<(ContinuousEffect, Option<GeneratingAbility>)>, String> {
+    let is_text = |p: &StaticEffect| matches!(p, StaticEffect::Char(c) if c.layer == Layer::L3);
+    let part = |layer, is_cda, affected, modification| {
+        (
+            ContinuousEffect {
+                source: Some(g.source),
+                controller: ctx.controller,
+                timestamp: g.timestamp,
+                layer,
+                is_cda,
+                origin: EffectOrigin::Static { granted_at: None },
+                affected,
+                modification,
+            },
+            Some(GeneratingAbility::new(g.source, g.ability.clone())),
+        )
+    };
+    let mut parts = Vec::new();
+    for p in g.effects {
+        if g.zone_effect
+            && let Some(affected) = graveyard_selector(p)
+        {
+            parts.push(part(
+                Layer::L6,
+                false,
+                affected,
+                LayerModification::RemoveAllAbilities,
+            ));
+            continue;
+        }
+        let StaticEffect::Char(c) = p else {
+            if g.strict {
+                return Err(unsupported("non-CHAR STATIC effect"));
+            }
+            continue;
+        };
+        if is_text(p) != g.text_pass {
+            return Err(unsupported("STATIC group mixing text and other effects"));
+        }
+        let affected = match &c.affected {
+            DslAffected::SameAsLayer(l) => Affected::SameAsLayer(*l),
+            DslAffected::Selector(sel) => {
+                let resolved = selector(sel, Zone::Battlefield, text)?;
+                if g.text_pass && &resolved != sel {
+                    return Err(unsupported("text-dependent STATIC layer 3 selector"));
+                }
+                Affected::Selector(resolved)
+            }
+        };
+        for modification in compile_parts(board, ctx, text, values, c)? {
+            let is_cda = c.is_cda.unwrap_or(false);
+            parts.push(part(c.layer, is_cda, affected.clone(), modification));
+        }
+    }
+    Ok(parts)
 }
 
 /// REQ-DSL-014, CR 702.148b. A bracketed span can cross token boundaries.

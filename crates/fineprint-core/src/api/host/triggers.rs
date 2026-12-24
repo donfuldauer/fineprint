@@ -6,7 +6,7 @@
 use super::environment::context;
 use super::resolve::Script;
 use super::*;
-use crate::choice::ChoiceTarget;
+use crate::choice::{ChoiceTarget, DefinitionError};
 use crate::interp::{self, EvalContext, InterpEnv, Referent};
 use crate::resolve::{EntryKind, StackEntry};
 use crate::triggers::*;
@@ -809,11 +809,12 @@ impl World {
     /// CR 611.3a, 613.5. Bring the P/T counts of static abilities up to date after a change
     /// that moved no object, such as the start or end of a control or type effect.
     pub(super) fn refresh_counts(&mut self) -> Result<(), Interrupt> {
-        let game = crate::layers::statics::recount(&Board::of(self).static_inputs())
-            .map_err(|e| unsupported(&e))?;
+        let (game, skipped) =
+            crate::layers::statics::recount(&Board::of(self).static_inputs()).map_err(failure)?;
         if let Some(game) = game {
             self.game = game;
         }
+        self.report_skipped(skipped);
         Ok(())
     }
 
@@ -828,12 +829,52 @@ impl World {
         if self.permanents.ids().into_iter().any(unstamped) {
             return Ok(());
         }
-        let game = crate::layers::statics::refresh(&Board::of(self).static_inputs(), changed)
-            .map_err(|e| unsupported(&e))?;
+        let (game, skipped) =
+            crate::layers::statics::refresh(&Board::of(self).static_inputs(), changed)
+                .map_err(failure)?;
         if let Some(game) = game {
             self.game = game;
         }
+        self.report_skipped(skipped);
         self.check_ascend()
+    }
+
+    /// CR 611.3a. Installs the static abilities of the current objects. One that can't be carried
+    /// out is left out alone and reported.
+    pub(super) fn rebuild_statics(&mut self) -> Result<(), Interrupt> {
+        let (game, skipped) =
+            crate::layers::statics::rebuild(&Board::of(self).static_inputs(), false)
+                .map_err(failure)?;
+        self.game = game;
+        self.report_skipped(skipped);
+        Ok(())
+    }
+
+    /// Reports each of `skipped` once while its object exists (REQ-NET-004). What the fault of
+    /// the open scope already covers is reported by a later one.
+    fn report_skipped(&mut self, skipped: crate::layers::statics::Skipped) {
+        self.forget_skipped();
+        for ((object, ability), why) in skipped {
+            let key = (object, ability);
+            if self.play.hooks.skipped_statics.contains(&key) {
+                continue;
+            }
+            let e = crate::choice::DefinitionError::new(format!("{UNSUPPORTED}{why}"))
+                .of_ability(&key.1)
+                .of_object(Some(object));
+            if self.report_definition(&e) {
+                self.play.hooks.skipped_statics.insert(key);
+            }
+        }
+    }
+
+    /// Forgets the skipped static abilities of objects that no longer exist.
+    pub(super) fn forget_skipped(&mut self) {
+        let zones = &self.zones;
+        self.play
+            .hooks
+            .skipped_statics
+            .retain(|(object, _)| zones.object(*object).is_some());
     }
 
     pub(super) fn observe_batches(&mut self, before: &World) -> Result<(), Interrupt> {
@@ -1003,8 +1044,7 @@ impl World {
             self.grant_suspend_haste(id, p)?;
         }
         if refresh {
-            self.game = crate::layers::statics::rebuild(&Board::of(self).static_inputs(), false)
-                .map_err(|e| unsupported(&e))?;
+            self.rebuild_statics()?;
         } else if !attached.is_empty() {
             self.refresh_statics(&attached)?;
         } else {
@@ -1208,6 +1248,20 @@ impl World {
         Ok(())
     }
 
+    /// Reports that one ability of `keyword` on `object` is left out alone.
+    fn report_keyword(
+        &mut self,
+        object: ObjectId,
+        keyword: &fineprint_dsl::ability::KeywordInstanceAST,
+        why: &str,
+    ) {
+        self.report_definition(
+            &DefinitionError::new(format!("keyword {}: {why}", keyword.keyword))
+                .of_ability(&keyword.base.ability_id)
+                .of_object(Some(object)),
+        );
+    }
+
     // CR 614.12. Project keyword entry replacements against the spell before
     // the zone change. The chosen counters belong to the new object.
     pub(super) fn cost_entry_counters(
@@ -1238,20 +1292,26 @@ impl World {
                         .flatten()
                         .map(|n| ("time".into(), n as i64))
                 } else {
-                    crate::keywords::escape_counters(&args).map_err(|e| failure(e.to_string()))?
+                    match crate::keywords::escape_counters(&args) {
+                        Ok(counters) => counters,
+                        Err(e) => {
+                            self.report_keyword(id, k, &e.to_string());
+                            continue;
+                        }
+                    }
                 };
                 if let Some((kind, amount)) = counters {
                     let effect = self
                         .game
                         .issue_effect_id()
                         .map_err(|e| failure(e.to_string()))?;
-                    effects
-                        .add(
-                            EtbEffect::new(effect, EtbAction::EntersWithCounters { kind, amount })
-                                .with_source(id)
-                                .with_scope(EtbScope::ThisPermanent),
-                        )
-                        .map_err(|e| failure(e.to_string()))?;
+                    let entry =
+                        EtbEffect::new(effect, EtbAction::EntersWithCounters { kind, amount })
+                            .with_source(id)
+                            .with_scope(EtbScope::ThisPermanent);
+                    if let Err(e) = effects.add(entry) {
+                        self.report_keyword(id, k, &e.to_string());
+                    }
                 }
             }
         }
@@ -1325,9 +1385,13 @@ impl World {
             if !matches!(k.keyword.as_str(), "DASH" | "BLITZ" | "WARP") {
                 continue;
             }
-            let expansion = crate::keywords::KeywordRegistry::with_costs()
-                .expand(k)
-                .map_err(|e| failure(e.to_string()))?;
+            let expansion = match crate::keywords::KeywordRegistry::with_costs().expand(k) {
+                Ok(expansion) => expansion,
+                Err(e) => {
+                    self.report_keyword(id, k, &e.to_string());
+                    continue;
+                }
+            };
             for t in expansion.triggered() {
                 if let [
                     fineprint_dsl::effect::Instruction::CreateDelayedTrigger {
@@ -1363,9 +1427,14 @@ impl World {
         }) else {
             return Ok(());
         };
-        let expansion = crate::keywords::KeywordRegistry::with_costs()
-            .expand(keyword)
-            .map_err(|e| failure(e.to_string()))?;
+        let expansion = match crate::keywords::KeywordRegistry::with_costs().expand(keyword) {
+            Ok(expansion) => expansion,
+            Err(e) => {
+                let keyword = keyword.clone();
+                self.report_keyword(source, &keyword, &e.to_string());
+                return Ok(());
+            }
+        };
         for a in expansion.triggered() {
             let w = WaitingTrigger {
                 source,
@@ -1643,14 +1712,16 @@ impl World {
             bind_fields(&mut ctx, &t.bindings);
             self.install_links(&mut ctx);
             let mut division = Vec::new();
+            let mut fault = None;
             for (index, total) in script.divisions(self, &ctx) {
                 let Some(targets) = s.targets.get(index).filter(|ts| !ts.is_empty()) else {
                     continue;
                 };
                 if total < targets.len() as u64 {
-                    return Err(failure("division needs one per recipient".into()));
+                    fault = Some(DefinitionError::new("division needs one per recipient"));
+                    break;
                 }
-                division.extend(crate::effects::choose_division(
+                let chosen = crate::effects::choose_division(
                     self,
                     choices,
                     &ctx,
@@ -1658,7 +1729,23 @@ impl World {
                     t.controller,
                     total,
                     targets,
-                )?);
+                );
+                match chosen {
+                    Ok(part) => division.extend(part),
+                    Err(Interrupt::Error(ChoiceError::Definition(e))) => {
+                        fault = Some(*e);
+                        break;
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+            if let Some(e) = fault {
+                // Only this trigger is left out. A state trigger stays used, or it would trigger
+                // again at once.
+                self.report_definition(&e.of_ability(&t.ability_id).of_object(t.source));
+                self.play.state_keys.remove(&id);
+                self.play.flip_snapshot.remove(&id);
+                continue;
             }
             if !division.is_empty() {
                 self.play.proposals.insert(
@@ -1695,6 +1782,14 @@ impl World {
             }
         }
         for removed in &placement.removed {
+            if removed.reason == crate::triggers::RemovedReason::DefinitionError {
+                self.report_definition(
+                    &DefinitionError::new("its choices as it is put on the stack are malformed")
+                        .of_ability(&removed.trigger.ability_id)
+                        .of_object(removed.trigger.source),
+                );
+                continue;
+            }
             if let Some(id) = removed.trigger.source {
                 self.publish(Domain::TriggerRemoved {
                     controller: removed.trigger.controller,

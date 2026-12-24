@@ -90,8 +90,31 @@ where
     v.expect("ran")
 }
 
+/// The details of the engine faults that `w` reported since its last decision.
+pub(in crate::api) fn faults(w: &World) -> Vec<(String, String)> {
+    let fault = |(_, event): &(_, Domain)| match event {
+        Domain::EngineFault { kind, details } => Some((kind.clone(), details.clone())),
+        _ => None,
+    };
+    w.play.domain.iter().filter_map(fault).collect()
+}
+
+/// Whether `run` was left out for a definition error: one new fault and no other change.
+pub(in crate::api) fn left_out(
+    w: &mut World,
+    run: impl FnOnce(&mut World) -> Result<(), Interrupt>,
+) -> bool {
+    let (before, hash) = (faults(w).len(), w.state_hash());
+    run(w).expect("the match goes on");
+    let new = faults(w).split_off(before);
+    let one = matches!(&new[..], [(kind, _)] if kind == crate::loops::DEFINITION_ERROR);
+    one && w.state_hash() == hash
+}
+
 fn is_unsupported(r: &Result<(), Interrupt>) -> bool {
-    matches!(r, Err(Interrupt::Error(ChoiceError::Procedure(m))) if m.starts_with(UNSUPPORTED))
+    matches!(r, Err(Interrupt::Error(
+        ChoiceError::Procedure(m) | ChoiceError::Invalid { explanation: m, .. }
+    )) if m.starts_with(UNSUPPORTED))
 }
 
 /// REQ-API-002: the operations the host cannot perform yet fail loudly with the

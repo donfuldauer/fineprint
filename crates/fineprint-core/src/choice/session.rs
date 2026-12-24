@@ -214,6 +214,15 @@ impl ChoiceContext<'_> {
         )
     }
 
+    /// The id of the last question this run asked, whose answer is the one to refuse.
+    pub(crate) fn last_request_id(&self) -> RequestId {
+        let last = self.position.saturating_sub(1);
+        if let Some(&id) = self.replay_ids.get(last) {
+            return id;
+        }
+        RequestId::new(u64::try_from(last.saturating_add(self.resumed)).unwrap_or(u64::MAX))
+    }
+
     /// Asks a player to decide (REQ-NET-003).
     ///
     /// If this ask already has a recorded answer, returns it (after checking that `request`

@@ -6,7 +6,7 @@
 
 use core::fmt;
 
-use super::{RequestId, WorkLimit};
+use super::{DefinitionError, RequestId, WorkLimit};
 
 /// An error of request generation, answer validation or the session driver (REQ-NET-003).
 ///
@@ -44,6 +44,10 @@ pub enum ChoiceError {
     /// never says that an answer is wrong (docs/DECISIONS.md "#409 — What a match does when a
     /// work limit is exceeded").
     WorkLimit(Box<WorkLimit>),
+    /// A definition can't be carried out. A live match leaves out the smallest unit that contains
+    /// it, so this never says that an answer is wrong (docs/DECISIONS.md "#412 — What a match
+    /// does when a definition can't be carried out").
+    Definition(Box<DefinitionError>),
     /// The choice spec is malformed (its own validation failed, or the resolved candidates have
     /// the wrong kind or shape).
     InvalidSpec(String),
@@ -66,6 +70,18 @@ pub enum ChoiceError {
     },
 }
 
+impl ChoiceError {
+    /// What can't be carried out, or the text of any other error. For the trusted host only: the
+    /// [`Display`](fmt::Display) text of a definition error names nothing (REQ-CORE-004).
+    #[must_use]
+    pub fn explain(&self) -> String {
+        match self {
+            ChoiceError::Definition(e) => e.message.clone(),
+            other => other.to_string(),
+        }
+    }
+}
+
 impl fmt::Display for ChoiceError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -84,6 +100,7 @@ impl fmt::Display for ChoiceError {
             ),
             ChoiceError::Procedure(m) => write!(f, "procedure error: {m}"),
             ChoiceError::WorkLimit(e) => write!(f, "{e}"),
+            ChoiceError::Definition(e) => write!(f, "{e}"),
             ChoiceError::InvalidSpec(m) => write!(f, "invalid choice spec: {m}"),
             ChoiceError::MissingCandidates => f.write_str(
                 "the resolved candidates do not match what the choice kind needs (missing or extra)",

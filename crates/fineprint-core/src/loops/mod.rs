@@ -117,6 +117,7 @@ pub use shortcut::{
     fast_forward_iterative, fast_forward_linear, fragmented_loop_chooser, propose_shortcut,
 };
 pub use types::{
-    AnswerRelation, ChoiceAnswer, ChoiceClass, DEFAULT_K_MAX, EngineFault, LoopComponents,
-    LoopConfig, LoopDraw, LoopError, LoopVerdict, STEP_BUDGET_EXCEEDED, WORK_LIMIT_EXCEEDED,
+    AnswerRelation, ChoiceAnswer, ChoiceClass, DEFAULT_K_MAX, DEFINITION_ERROR, EngineFault,
+    LoopComponents, LoopConfig, LoopDraw, LoopError, LoopVerdict, STEP_BUDGET_EXCEEDED,
+    WORK_LIMIT_EXCEEDED,
 };

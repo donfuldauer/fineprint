@@ -123,6 +123,19 @@ fn err(e: impl std::fmt::Debug) -> ChoiceError {
     ChoiceError::Procedure(format!("flow: {e:?}"))
 }
 
+/// Part of a definition can't be carried out.
+fn undone(e: impl std::fmt::Debug) -> ChoiceError {
+    crate::choice::DefinitionError::new(format!("flow: {e:?}")).into()
+}
+
+/// The error in `e`, unchanged, where nobody can be asked.
+pub(super) fn unasked(e: Interrupt) -> ChoiceError {
+    match e {
+        Interrupt::Error(e) => e,
+        Interrupt::Pending(_) => err("a question where nobody can be asked"),
+    }
+}
+
 impl World {
     // A registry receives only fixed player sets. An unlocked PLAYER part
     // keeps its resolving bindings while observing the current game.
@@ -131,12 +144,11 @@ impl World {
         for (id, player) in self.play.hooks.flow.post.player_effects() {
             let mut player = player.clone();
             if let Some((selector, ctx)) = self.play.hooks.flow.unlocked.get(&id) {
+                // Installing it resolved the selector. If that fails later, it names nobody.
                 player.affected = PlayerAffected::Fixed(
                     interp::resolve_players(self, ctx, selector)
-                        .map_err(|e| failure(e.to_string()))?
-                        .items
-                        .into_iter()
-                        .collect(),
+                        .map(|found| found.items.into_iter().collect())
+                        .unwrap_or_default(),
                 );
             }
             effects
@@ -266,6 +278,7 @@ impl World {
         let mut changed = std::collections::BTreeSet::new();
         loop {
             let mut remove = Vec::new();
+            let mut broken = Vec::new();
             // CR 800.4a. Expire control even when the original effect had no duration.
             remove.extend(
                 self.game
@@ -278,9 +291,15 @@ impl World {
             );
             for (&id, (hook, ctx)) in &self.play.hooks.flow.expiry {
                 let expired = match hook {
+                    // A condition that can't be evaluated doesn't hold.
                     ExpiryHook::WhilePredicateHolds(pred) => {
-                        !interp::eval_predicate_player(self, ctx, pred, ctx.controller)
-                            .map_err(|e| failure(e.to_string()))?
+                        match interp::eval_predicate_player(self, ctx, pred, ctx.controller) {
+                            Ok(holds) => !holds,
+                            Err(e) => {
+                                broken.push((id, e.to_string()));
+                                true
+                            }
+                        }
                     }
                     ExpiryHook::SourceLeavesBattlefield(source) => {
                         self.permanents.get(*source).is_none()
@@ -299,6 +318,11 @@ impl World {
             }
             if remove.is_empty() {
                 break;
+            }
+            for (id, why) in broken {
+                self.report_definition(
+                    &crate::choice::DefinitionError::new(why).of_effect(Some(id)),
+                );
             }
             for id in remove {
                 if let Some(object) = self.play.hooks.flow.control_effects.remove(&id) {
@@ -362,7 +386,7 @@ impl World {
     ) -> Result<(), ChoiceError> {
         let mut ctx = self.flow_context()?.clone();
         ctx.source = source;
-        let hook = effects::expiry_hook(self, &ctx, duration).map_err(err)?;
+        let hook = effects::expiry_hook(self, &ctx, duration).map_err(unasked)?;
         let timestamp = self.game.stamp_resolved_effect().map_err(err)?;
         for &(object, player) in changes {
             if !self.influence(ctx.controller, player) {
@@ -405,7 +429,7 @@ impl World {
                 .insert(id, (hook.clone(), ctx.clone()));
         }
         // CR 611.3a, 613.5. Counts of "creatures you control" change at once.
-        self.refresh_statics(&[]).map_err(err)
+        self.refresh_statics(&[]).map_err(unasked)
     }
 }
 
@@ -428,7 +452,7 @@ impl FlowHost for World {
         into: MemoryStore,
         value: Remembered,
     ) -> Result<(), ChoiceError> {
-        let source = source.ok_or_else(|| err("missing memory source"))?;
+        let source = source.ok_or_else(|| undone("missing memory source"))?;
         let mut entries = Vec::new();
         let memory = self.memories.get_mut_or_default(source);
         match value {
@@ -501,7 +525,7 @@ impl ContinuousHost for World {
             if let Affected::Selector(sel) = &e.affected {
                 e.affected = Affected::Objects(
                     interp::select_objects(self, ctx, sel)
-                        .map_err(err)?
+                        .map_err(undone)?
                         .items
                         .into_iter()
                         .collect(),
@@ -514,12 +538,12 @@ impl ContinuousHost for World {
         if let Some(w) = window {
             if !registry
                 .register_group_for_as_long_as(&env, w, parts)
-                .map_err(err)?
+                .map_err(undone)?
             {
                 return Ok(false);
             }
         } else {
-            registry.register_group(&env, parts).map_err(err)?;
+            registry.register_group(&env, parts).map_err(undone)?;
         }
         *self.game.effects_mut() = registry;
         self.expire_pairs();
@@ -532,7 +556,7 @@ impl ContinuousHost for World {
     ) -> Result<(), ChoiceError> {
         if let PlayerAffected::Selector(selector) = &effect.affected {
             let ctx = self.flow_context()?.clone();
-            let initial = interp::resolve_players(self, &ctx, selector).map_err(err)?;
+            let initial = interp::resolve_players(self, &ctx, selector).map_err(undone)?;
             self.play
                 .hooks
                 .flow
@@ -545,7 +569,7 @@ impl ContinuousHost for World {
             .flow
             .post
             .register_player(id, effect)
-            .map_err(err)
+            .map_err(undone)
     }
     fn register_rule_effect(
         &mut self,
@@ -621,7 +645,7 @@ impl ContinuousHost for World {
             .flow
             .post
             .register_rule(id, effect)
-            .map_err(err)
+            .map_err(undone)
     }
     fn compile_modification(
         &self,
@@ -633,7 +657,7 @@ impl ContinuousHost for World {
         for v in [&mut modification.power, &mut modification.toughness] {
             if let Some(PtValue::Expr(expr)) = v {
                 *v = Some(PtValue::Int(
-                    interp::eval_value(self, ctx, expr).map_err(err)?,
+                    interp::eval_value(self, ctx, expr).map_err(undone)?,
                 ));
             }
         }
@@ -650,7 +674,7 @@ impl ContinuousHost for World {
             None,
             &frozen,
         )
-        .map_err(ChoiceError::Procedure)
+        .map_err(|e| crate::choice::DefinitionError::new(e).into())
     }
     fn rule_effect_players(
         &self,
@@ -672,7 +696,7 @@ impl ContinuousHost for World {
             // CR 608.2h. Who any other reference names is known only now.
             PlayerSelectorAST::Ref(_) => PlayerAffected::Fixed(
                 interp::resolve_players(self, ctx, &selector)
-                    .map_err(err)?
+                    .map_err(undone)?
                     .items
                     .into_iter()
                     .collect(),

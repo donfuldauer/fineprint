@@ -3,7 +3,7 @@
 // https://mozilla.org/MPL/2.0/.
 
 //! Inline tokens with ability phrases that name no keyword. Synthetic definitions only.
-use super::host_tests::{with_choices, world};
+use super::host_tests::{faults, with_choices, world};
 use super::inline_tokens::check_inline_tokens;
 use super::*;
 use crate::api::test_support::{P1, config, defs};
@@ -277,8 +277,8 @@ fn req_ing_007_nested_keywords_are_bounded() {
     }
 }
 
-/// REQ-DSL-010, REQ-API-002: a token that reaches play without the check is an error. The names
-/// are refused for a new token and for a copy.
+/// REQ-DSL-010, REQ-API-002: a token that reaches play without the check is not created, and the
+/// trusted host learns why. The names are refused for a new token and for a copy.
 #[test]
 fn req_dsl_010_creating_a_malformed_token_is_an_error() {
     let create = |phrase: &str| -> Result<Vec<String>, String> {
@@ -286,10 +286,16 @@ fn req_dsl_010_creating_a_malformed_token_is_an_error() {
         let (w, id) = world(0, 0);
         with_choices(w, move |w, c| {
             let ctx = super::environment::context(P1, id);
-            match w.instruction(c, &ctx, &i) {
-                Ok(()) => Ok(w.defs.values().map(|d| d.card_def_id.clone()).collect()),
-                Err(Interrupt::Error(e)) => Err(e.to_string()),
-                Err(e) => panic!("{e:?}"),
+            let hash = w.state_hash();
+            w.instruction(c, &ctx, &i).expect("the match goes on");
+            match &faults(w)[..] {
+                [] => Ok(w.defs.values().map(|d| d.card_def_id.clone()).collect()),
+                [(kind, details)] => {
+                    assert_eq!(kind, crate::loops::DEFINITION_ERROR);
+                    assert_eq!(w.state_hash(), hash);
+                    Err(details.clone())
+                }
+                more => panic!("{more:?}"),
             }
         })
     };
@@ -314,12 +320,12 @@ fn req_dsl_010_creating_a_malformed_token_is_an_error() {
         .faces[0]
         .abilities
         .push(AbilityAST::Keyword(k));
-    let why = w.copy_token_card(id, &[]).expect_err("copy").to_string();
+    let why = w.copy_token_card(id, &[]).expect_err("copy").explain();
     assert!(why.contains("invalid token: "), "{why}");
     let Err(Interrupt::Error(why)) = w.public_copy_definition(id) else {
         panic!("copied")
     };
-    assert!(why.to_string().contains("invalid token: "), "{why}");
+    assert!(why.explain().contains("invalid token: "), "{why}");
 }
 
 /// Plays a match with `cards` for up to `decisions` decisions, taking every offered action, and calls
@@ -369,14 +375,21 @@ fn play(
     None
 }
 
-/// REQ-API-002, REQ-DSL-010: a host that plays an unsupported card gets an error from the engine
-/// for each kind of ability that resolves.
+/// REQ-API-002, REQ-DSL-010: a match with an unsupported card goes on, for each kind of ability
+/// that resolves. The token is not created.
 #[test]
-fn req_api_002_playing_an_unsupported_token_maker_is_an_error() {
+fn req_api_002_playing_an_unsupported_token_maker_goes_on() {
     for (kind, ability) in holders(&token("")).into_iter().take(3) {
         let d = card("test.maker", kind, json!([ability]));
-        let why = play(&[d], 60, |_, _| {}).expect("the token is created");
-        assert!(why.contains("invalid token: "), "{ability}: {why}");
+        let mut resolved = false;
+        let ended = play(&[d], 60, |e, id| {
+            let state = e.get_omniscient_state(id).expect("state");
+            let board = &state.zones;
+            let used = board.graveyards.values().any(|g| !g.is_empty());
+            resolved |= used || !board.battlefield.is_empty();
+        });
+        assert_eq!(ended, None, "{ability}");
+        assert!(resolved, "{ability}");
     }
 }
 
@@ -407,12 +420,8 @@ fn req_api_002_malformed_granted_keyword_does_not_panic() {
                 e.deserialize_state(&saved).expect("restored");
             }
         });
-        if name.is_empty() {
-            let why = ended.expect("no empty name");
-            assert!(why.contains("STATIC modification ADD_KEYWORD"), "{why}");
-        } else {
-            assert_eq!(ended, None);
-            assert!(most > 1, "{name}: a copy was made");
-        }
+        // An effect without a name is left out; the copy is made all the same.
+        assert_eq!(ended, None);
+        assert!(most > 1, "{name}: a copy was made");
     }
 }

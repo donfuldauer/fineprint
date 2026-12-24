@@ -11,7 +11,8 @@ use std::collections::BTreeMap;
 use fineprint_base::ids::{CardId, IdGenerator, ObjectId, PlayerId};
 
 use super::{
-    DesignationChange, DesignationHost, DungeonLayout, DungeonProgress, choose_string, failure,
+    DesignationChange, DesignationHost, DungeonLayout, DungeonProgress, broken, choose_string,
+    failure,
 };
 use crate::choice::{ChoiceContext, Interrupt};
 use crate::interp::EvalContext;
@@ -113,7 +114,7 @@ fn enter_new_dungeon<H: DesignationHost>(
     };
     let layout = checked_layout(host, &dungeon)?;
     let Some(top) = layout.topmost().map(|r| r.id.clone()) else {
-        return Err(failure(format!("dungeon {dungeon} has no rooms")));
+        return Err(bad_layout(host, format!("dungeon {dungeon} has no rooms")));
     };
     if record_venture {
         host.record(DesignationChange::Venture { player });
@@ -129,14 +130,23 @@ fn enter_new_dungeon<H: DesignationHost>(
     Ok(())
 }
 
+/// A dungeon whose definition can't be used.
+fn bad_layout<H: DesignationHost>(host: &H, message: String) -> Interrupt {
+    if host.reports_definition_errors() {
+        broken(message)
+    } else {
+        failure(message)
+    }
+}
+
 /// The host's layout of `dungeon`, checked (R12).
 fn checked_layout<H: DesignationHost>(host: &H, dungeon: &str) -> Result<DungeonLayout, Interrupt> {
     let Some(layout) = host.dungeon_layout(dungeon) else {
-        return Err(failure(format!("unknown dungeon {dungeon}")));
+        return Err(bad_layout(host, format!("unknown dungeon {dungeon}")));
     };
     layout
         .validate()
-        .map_err(|e| failure(format!("invalid dungeon layout: {e}")))?;
+        .map_err(|e| bad_layout(host, format!("invalid dungeon layout: {e}")))?;
     Ok(layout)
 }
 

@@ -334,8 +334,9 @@ fn req_obj_002_type_from_another_effect_gives_no_counters() {
             w.game
                 .stamp_object(id, crate::layers::StampReason::EntersZone)
                 .unwrap();
-            w.game =
-                crate::layers::statics::rebuild(&Board::of(&w).static_inputs(), false).unwrap();
+            w.game = crate::layers::statics::rebuild(&Board::of(&w).static_inputs(), false)
+                .unwrap()
+                .0;
             let except = if others { vec!["Artifact"] } else { vec![ty] };
             with_choices(w, move |w, c| {
                 let mut script = copy();

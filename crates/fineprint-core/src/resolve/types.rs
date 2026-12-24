@@ -223,6 +223,9 @@ pub enum NoResolveReason {
     AllTargetsIllegal,
     /// The controller declined an optional triggered ability (CR 603.5).
     OptionalDeclined,
+    /// Its definition can't be carried out and no smaller part of it could be left out. The
+    /// object isn't countered (docs/DECISIONS.md "#412", point 9).
+    NotCarriedOut,
 }
 
 /// The result of [`resolve_top`](super::resolve_top).

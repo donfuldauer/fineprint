@@ -767,7 +767,7 @@ impl EventContext<'_> {
                 };
                 let poison = if facts.infect {
                     outcome = Outcome::DamageWithoutLifeLoss;
-                    amount.checked_add(toxic).ok_or(EventError::Overflow)?
+                    self.events.sum(amount, toxic).ok_or(EventError::Overflow)?
                 } else {
                     if self.life_change(p, -amount)?.is_none() {
                         outcome = Outcome::DamageWithoutLifeLoss;
@@ -797,11 +797,10 @@ impl EventContext<'_> {
                             self.add_counters(CounterTarget::Object(o), "-1/-1", amount)?;
                         }
                     } else {
+                        let before = self.events.markers().damage(o);
                         let marked = self
                             .events
-                            .markers()
-                            .damage(o)
-                            .checked_add(amount)
+                            .sum(before, amount)
                             .ok_or(EventError::Overflow)?;
                         self.events.markers_mut().set_damage(o, marked);
                     }
@@ -816,16 +815,16 @@ impl EventContext<'_> {
         Ok(Some(outcome))
     }
 
-    /// Adds `delta` to `player`'s life total with checked arithmetic (CR 119.3); a total
+    /// Adds `delta` to `player`'s life total (CR 119.3); a sum outside the 64-bit range fails or
+    /// stays at its end ([`EventState::saturate`](super::EventState)). A total
     /// below 0 is allowed (CR 119.6 is a state-based action).
     fn adjust_life(&mut self, player: PlayerId, delta: i64) -> Result<(), EventError> {
         let life = self
             .game
             .player(player)
             .ok_or(EventError::UnknownPlayer(player))?
-            .life()
-            .checked_add(delta)
-            .ok_or(EventError::Overflow)?;
+            .life();
+        let life = self.events.sum(life, delta).ok_or(EventError::Overflow)?;
         if let Some(mut p) = self.game.player_mut(player) {
             p.set_life(life);
         }
@@ -894,7 +893,7 @@ impl EventContext<'_> {
             return Ok(None);
         }
         let held = self.held_counters(target, kind)?;
-        let total = held.checked_add(amount).ok_or(EventError::Overflow)?;
+        let total = self.events.sum(held, amount).ok_or(EventError::Overflow)?;
         // CR 613.7c: every counter of the kind there takes the new counter's timestamp.
         self.game.stamp_counters(counter_holder(target), kind)?;
         self.set_counters(target, kind, total);
