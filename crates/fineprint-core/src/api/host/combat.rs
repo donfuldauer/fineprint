@@ -160,7 +160,7 @@ impl World {
     ) -> Vec<fineprint_dsl::ability::RuleModification> {
         let holds = |base: &fineprint_dsl::ability::AbilityBase| {
             base.condition.as_ref().is_none_or(|predicate| {
-                let ctx = super::environment::context(controller, id);
+                let ctx = self.linked_context(controller, id);
                 crate::interp::InterpEnv::object(self, id).is_some_and(|subject| {
                     crate::interp::eval_predicate_object(self, &ctx, predicate, &subject)
                         .unwrap_or(false)

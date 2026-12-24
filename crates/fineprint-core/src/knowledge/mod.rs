@@ -96,6 +96,7 @@ mod error;
 mod known_to;
 mod positions;
 mod projection;
+mod windows;
 
 #[cfg(test)]
 mod tests;
@@ -110,6 +111,7 @@ use crate::zones::{ObjectRecord, ZoneId, Zones};
 
 pub use error::KnowledgeError;
 pub use projection::{HandView, LibraryView, ObjectView, PlayerZonesView, ZonesView};
+pub(crate) use windows::RevealedUntil;
 
 /// Per (viewer, library owner): library index (0 is the top) to the object known to be there.
 type PositionMap = BTreeMap<(PlayerId, PlayerId), BTreeMap<usize, ObjectId>>;
@@ -129,6 +131,8 @@ pub struct Knowledge {
     known: Arc<BTreeMap<CardId, BTreeSet<PlayerId>>>,
     /// `KnownPositions` per (viewer, library owner). Empty inner maps are never stored.
     positions: Arc<PositionMap>,
+    /// The cards in a hand that stay revealed (CR 701.20a), each with at least one reason.
+    revealed: Arc<BTreeMap<CardId, windows::Revealed>>,
 }
 
 impl Knowledge {
@@ -165,7 +169,8 @@ impl CanonicalEncode for Knowledge {
     /// The `KnownTo` map (a count, then per card in ascending order the card id and its
     /// ascending player set), then the position map (a count, then per (viewer, library owner)
     /// in ascending order both player ids, a count and per ascending index the index as a
-    /// length-style prefix and the object id). Appends only (REQ-NFR-006).
+    /// length-style prefix and the object id), then the cards that stay revealed, if there are
+    /// any. Appends only (REQ-NFR-006).
     fn encode_canonical(&self, out: &mut Vec<u8>) {
         put_len(out, self.known.len());
         for (card, players) in self.known.iter() {
@@ -182,5 +187,6 @@ impl CanonicalEncode for Knowledge {
                 object.encode_canonical(out);
             }
         }
+        self.encode_reveals(out);
     }
 }

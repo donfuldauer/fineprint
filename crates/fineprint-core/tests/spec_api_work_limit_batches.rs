@@ -39,7 +39,10 @@ fn crowd(effect: Value) -> Live {
     pool(&mut l.t, vec![]);
     cast(&mut l.t, last, "NORMAL");
     finish(&mut l.t);
-    l.both_pass();
+    // The cards reach their owner's graveyard at once, so the owner orders them.
+    let asked = l.resolve();
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(asked[0].reason.cr, "CR 404.3");
     l
 }
 fn assert_all_gone(l: &Live) {

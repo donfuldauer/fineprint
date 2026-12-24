@@ -18076,6 +18076,155 @@ Building without running, without debug info: 167 s at opt-level 0, 576 s at opt
 
 **Alternatives:** running the body before the batch, as for an effect (the move leaves the event); putting tokens, counters and life changes into the batch (they would happen before a draw printed first, and each kind needs its own translation).
 
+## #391 — Resolved effects and the rest of the turn in the match checkpoint
+
+**Decision:** the trusted match checkpoint gains the parts of CR-091, each written only when it is not empty. Choices the issue left open:
+
+- The rest of the turn is written whole, and only while something an effect added is still to come. An added phase carries one flag for all its steps, so relabelling the main phases cannot lose it. The end of an added phase without steps left adds nothing.
+- The flag itself is not written: it decides whether the plan is written, not how the turn goes on.
+- The X of a triggered ability on the stack is written only if it is not 0. A missing X counts as 0, so both states play alike.
+- An object whose list of link names is empty writes nothing.
+
+**Rationale:** REQ-NFR-006, REQ-CORE-006. States that play on differently need different checkpoints, and all other states keep their hash.
+
+**Alternatives:** writing only the added phases and steps (their place among the normal ones would be lost); always writing the plan (every recorded stream would change).
+
+## #391 — The event-log position is a counter within one resolution
+
+**Decision:** `Flow::effect_start`, the position in the event log at which the current effect began, stays out of the checkpoint, like the instruction count, the resolving flag and the life lost this way.
+
+**Rationale:** no world of which a checkpoint is taken has a position.
+
+- Stack resolution: the instructions run on a clone that is dropped when a choice is open, and `resolve_host_top` clears the position on every outcome.
+- An "instead" body, inside or outside a resolution, a payment or a state-based action: `run_instead` restores the outer position on every outcome. Outside a resolution that is none.
+- Subgames: `start_subgame` does record a world in the middle of a resolution. The session finds its `child_seed` and starts the child game before the call returns, so the checkpoint is that of the child, whose world is new. If the child cannot start, the call is undone.
+
+The resolution runs again from its beginning after each answer and finds the same position, because the event log before it is hashed. Unit tests cover a waiting resolution and a waiting "instead" body.
+
+**Alternatives:** hashing the position (it would always be absent).
+
+## #382 — Keywords the host cannot play are found wherever they are granted
+
+**Decision:** a definition that has or grants AURA_SWAP, POWER_UP, MAX_SPEED or INFINITY anywhere is UNSUPPORTED, with a fault that names the keyword. The whole definition is searched at registration and for overrides: every face, static and resolved effects (`ADD_KEYWORD`, `ADD_ABILITY`, `ADD_ABILITIES`), abilities inside keyword parameters and expansions, modes, delayed and reflexive triggers, emblems, and the ability phrases of inline tokens. A keyword that is only named (`HAS_KEYWORD`, `REMOVE_KEYWORD`, an event filter, a rule parameter) is not a grant.
+
+- A token phrase counts in any spelling: case, spaces, hyphens, "∞", and text after the keyword don't matter.
+- A token made from another definition (`tokenDef`) is judged by that definition's own report.
+- Keywords nested in keywords are searched once, so the work doesn't double at each level. Nesting beyond 512 levels is refused.
+
+This closes the AURA_SWAP and POWER_UP part of "Bug sweep — activated abilities of keywords in the live host", which found only a keyword the card itself has. Playing them is follow-up work: #387 (POWER_UP), #388 (AURA_SWAP), #386 (MAX_SPEED and INFINITY).
+
+**Rationale:** the engine never silently runs a missing ability (R11). POWER_UP has no parameter for its effect (CR 702.193a), an aura swap is all or nothing (CR 702.65b), and "as long as [condition], it has [ability]" (CR 702.178a, 702.186b) needs conditional static abilities, which the layers don't have.
+
+**Alternatives:** detecting a grant only when it applies in a match (too late); resolving with no effect (silently wrong); offering just the activated abilities that MAX_SPEED and INFINITY grant (triggered and static ones would still be missing).
+
+## #382 — Cycling is one occurrence, both DISCARDED and CYCLED
+
+**Decision:** paying a cycling or typecycling cost by discarding the card gives one occurrence that is both `DISCARDED` and `CYCLED`, as the cost is paid. A "cycles or discards" ability is written with `DISCARDED` alone. No other discard is `CYCLED`, including another card discarded for the same activation.
+
+- What makes it cycling is the keyword the activated ability comes from, printed or granted, noted at the announcement.
+- "When you cycle this card" (`CYCLED` with subject SELF) triggers from whatever zone the card is in afterwards, without `functionsIn`, and once if `functionsIn` names that zone.
+- If an effect does something else instead of the discard (an `INSTEAD` body or `SKIP`), the occurrence still happens once, after that, and is still both kinds.
+- If the card is in a library when it triggers, no request names it: `reason.source` is empty and the trigger's label is `hidden card ability <id>` instead of `object <n> ability <id>` (REQ-CORE-004). Views and events already withheld it. This holds for every request whose source is in a library.
+
+This closes a gap of "Bug sweep — activated abilities of keywords in the live host" that its list doesn't name.
+
+**Rationale:** CR 702.29c, 702.29d, 702.29f. The cost is paid even if an effect changes what is done to pay it (CR 118.11). That the occurrence stays a discard then is an inference: a "cycles or discards" ability triggers when a card is cycled, and it is written with `DISCARDED`.
+
+**Alternatives:** two events (double triggers); an event as the ability resolves (too late, and missing if it is countered); recognizing cycling by the shape of the cost (transmute has the same one).
+
+## #382 — Printed level bands are static abilities with a selector
+
+**Decision:** the supported form of a level band is one STATIC ability for each band, without a `condition`:
+
+```json
+{"kind": "STATIC", "abilityId": "band1", "effects": [
+  {"type": "CHAR", "layer": "6",
+   "affected": {"zones": ["BATTLEFIELD"], "op": "AND", "conditions": [
+     {"pred": "SAME_AS", "ref": "SELF"},
+     {"pred": "HAS_COUNTER", "kind": "level", "cmp": "GE", "value": {"LITERAL": 1}},
+     {"pred": "HAS_COUNTER", "kind": "level", "cmp": "LE", "value": {"LITERAL": 4}}]},
+   "modification": {"op": "ADD_ABILITY", "ability": {"kind": "...", "abilityId": "..."}}},
+  {"type": "CHAR", "layer": "7b", "affected": {"sameAsLayer": "6"},
+   "modification": {"op": "SET_BASE_PT", "power": 4, "toughness": 4}}]}
+```
+
+`{LEVEL N3+}` leaves out the `LE` part. A band with several abilities uses `ADD_ABILITIES` with `abilities`; one without abilities puts the selector on the layer 7b effect. The face has the uppermost power and toughness and the level up ability. A band written with a `condition` stays UNSUPPORTED until conditional static abilities exist. This closes a gap of "Bug sweep — activated abilities of keywords in the live host" that its list doesn't name; no engine code was needed.
+
+**Rationale:** CR 711.2a and 711.2b define a band as a static ability, CR 613.4b puts its size in layer 7b, and CR 711.4, 711.5 and 711.6 leave the rest to the printed face.
+
+**Alternatives:** a level-band keyword or DSL node (a contract change for something already expressible).
+
+## #382 — A spell with several awaken abilities is cast for one of them
+
+**Decision:** each awaken ability is an alternative cost of its own, in printed order in `CHOOSE_COSTS_AND_X`. Only the chosen one's cost, target, counters and land effect apply. Its ability id is kept with the spell from the choice until the spell leaves the stack, and copies have it too, also those storm makes after the original left. It is in the checkpoint (`awaken-chosen`, then the map from object to ability id) only while a spell with several awaken abilities, cast for one, is on the stack.
+
+- Before the choice, the first ability whose cost is offered stands for all of them: each asks for the same target. A cast is offered if any of the costs can be paid.
+- The ability is fixed before costs are paid, because paying can change which costs a condition allows.
+
+This narrows "Bug sweep — spell keywords in the live host", under which every awaken ability of the spell ran.
+
+**Rationale:** CR 118.9a and 601.2b allow one alternative cost for a spell; CR 702.113b gives the target only if that awaken cost was paid.
+
+**Alternatives:** reporting two abilities UNSUPPORTED (the choice already exists); running both (wrong); keeping only the index of the cost (its meaning changes with the conditions).
+
+## #382 — Craft: the exiled materials
+
+**Decision:** the returned permanent remembers the cards exiled to pay the craft cost, except itself. The definition puts `linkIds` on its CRAFT ability and reads the cards with `{"ref":"LINKED","linkId":…}`.
+
+- Only cards still in that exile visit count. Tokens and copies of cards never count, nor does a card that a replacement sent elsewhere.
+- Every card exiled for the activation cost counts, also one exiled for the [cost] part. Each card of a merged permanent counts.
+- The link ends when the permanent leaves the battlefield. A permanent that entered in another way, or a permanent that is a copy of the crafted one, has none. Two CRAFT abilities have separate links.
+- The permanent has the link while it enters, so its own entry replacements and enters triggers can read it.
+
+**Rationale:** CR 702.167c: the reference is to "cards in exile that were exiled to pay the activation cost of the craft ability that put this permanent onto the battlefield." This closes "craft references to the exiled materials" of "Bug sweep — activated abilities of keywords in the live host".
+
+**Alternatives:** a new reference kind (a contract change for the same meaning); remembering the characteristics of the materials (wrong once a card leaves exile).
+
+**Copies of the ability:** a copy of a craft ability on the stack uses the cards exiled for the original. If the copy returns the card, the permanent has the link, and the original leaving the stack does not change that. CR 707.10: "If an effect of the copy refers to objects used to pay its costs, it uses the objects used to pay the costs of the original spell or ability." The alternative, no link because nothing was paid for the copy, contradicts that rule.
+
+## #382 — Haunt: triggers from exile
+
+**Decision:** the same convention: `linkIds` on the HAUNT ability names the haunted object. The card's own trigger is written with `functionsIn: ["EXILE"]` and that `LINKED` reference as its subject.
+
+- It matches also if the object is no longer a creature, and uses last known information once the object has gone, whenever it went.
+- The link ends when the haunting card leaves exile. An ability that triggered before that still reads it.
+- Only the ability that put the card into exile links it. With two instances, the one that resolves second finds no card to exile and links nothing.
+
+**Rationale:** CR 702.55b: the object targeted, "regardless of whether or not that object is still a creature"; CR 702.55c: such abilities "can trigger in the exile zone"; CR 603.10a. This closes "haunt abilities that trigger from exile" of "Bug sweep — activated abilities of keywords in the live host".
+
+**Alternatives:** generating the trigger in the macro (the effect belongs to the card, not the keyword).
+
+## #382 — Links are read wherever an ability of the source is evaluated
+
+**Decision:** the live host installs the links of the source also when it matches a trigger event, checks a condition, finds or rechecks targets, computes a cost or a division, and evaluates a replacement ability. Before, only the instructions of an effect read them. The craft and haunt links are kept apart from the general `REMEMBER … into LINKED` store and are written into the match checkpoint as parts of their own (CR-096; `linked-names` of CR-091 is the general store) and into the loop position.
+
+**Rationale:** CR 607.1: linked abilities refer to the same objects in all their parts. The links decide what a mandatory trigger does, so two positions with different links are not the same (REQ-LOOP-001).
+
+**Alternatives:** installing links only for trigger subjects (a condition or target of the same ability would read nothing); writing into the general store (its links stay readable after an object of a link has gone, which craft must not do, and it belongs to effects that remember something). LINKED in a static ability stays unsupported, as before.
+
+## #382 — Forecast, miracle and ninjutsu: how long the card stays revealed
+
+**Decision:** `Knowledge` keeps a "revealed until" record for a card in a hand, with one or more reasons. While there is one, every player identifies the card, and other cards that leave that hand unseen do not make them forget it. If the card itself leaves the hand, everyone sees which card left, and the record ends. Otherwise a reason ends when:
+
+- forecast: a phase, or a step that isn't an upkeep step, begins;
+- miracle and ninjutsu: the ability leaves the stack for any reason. A miracle trigger that is not on the stack when a player would next receive priority ends it then.
+
+After the last reason ordinary knowledge rules apply. No event is sent.
+
+**Rationale:** CR 702.57b, 702.94b, 702.49b, 701.20a. This closes "forecast's reveal lasting for the step" of "Bug sweep — activated abilities of keywords in the live host" and "How long the card stays revealed" of "Bug sweep — miracle, triggers in a hand, tapped entry and captured successors".
+
+**Alternatives:** hiding the card again when the window ends (players do not forget, SRS 2.4); never forgetting revealed cards (leaks which copy left, R12).
+
+## #382 — Revealed-until: where the record lives
+
+**Decision:** the record is part of `Knowledge`, so sandbox edits, forks and rollbacks carry it with what the players know. A determinized fork that resumes inside an action takes the records of the state it replays from, because the replay makes later ones again. The record names the object in the hand (CR 400.7), so it cannot apply to a later visit. It is not in the loop position, which does not cover what players know.
+
+The keyword of an activation is taken from the ability itself, printed or granted. So a granted forecast keeps its upkeep restriction when its identifier was changed because of a duplicate, and granted ninjutsu now enters attacking like printed ninjutsu.
+
+**Rationale:** REQ-CORE-006, REQ-API-004. A second store would have to be copied in each of those places.
+
+**Alternatives:** a record beside `Knowledge` in the host state; matching ability identifiers against the printed face (misses granted abilities).
+
 ## #409 — What a match does when a work limit is exceeded
 
 **Decision:** a work limit never refuses a player's answer. The unit of work that exceeds it is left out whole, a public fault is reported, and the match goes on.

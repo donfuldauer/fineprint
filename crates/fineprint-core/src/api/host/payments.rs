@@ -298,6 +298,11 @@ impl World {
         self.face_rules(id, face)
     }
 
+    fn face_rules(&self, id: ObjectId, face: &CardFaceDSL) -> Vec<RuleModification> {
+        let rules = self.stated_rules(id, face).into_iter();
+        rules.map(|(_, r)| r).collect()
+    }
+
     /// The cost rules of the spell that casting `id` with this face and mode makes: those of its
     /// face and, for a transformed cast, the alternative cost of the front face that allows it
     /// (CR 712.8c, 712.8d).
@@ -324,7 +329,12 @@ impl World {
         out
     }
 
-    fn face_rules(&self, id: ObjectId, face: &CardFaceDSL) -> Vec<RuleModification> {
+    /// The cost rules that `face` of `id` states now, each with the id of its ability.
+    pub(super) fn stated_rules(
+        &self,
+        id: ObjectId,
+        face: &CardFaceDSL,
+    ) -> Vec<(String, RuleModification)> {
         let mut out = vec![];
         // CR 601.2b. A condition on the ability gates the cost change itself.
         let holds = |pred: &PredicateAST| {
@@ -368,7 +378,8 @@ impl World {
                                 holds(pred)
                             })
                         });
-                        out.extend(e.rules().into_iter().cloned());
+                        let name = &k.base.ability_id;
+                        out.extend(e.rules().into_iter().map(|r| (name.clone(), r.clone())));
                     }
                 }
                 // CR 113.6b. An ability stated to function only on the battlefield changes
@@ -382,7 +393,7 @@ impl World {
                 {
                     for e in &a.effects {
                         if let StaticEffect::Rule(r) = e {
-                            out.push(r.clone());
+                            out.push((a.base.ability_id.clone(), r.clone()));
                         }
                     }
                 }
@@ -1179,7 +1190,7 @@ impl World {
             per_turn: v.iter().filter_map(|l| l.per_turn).min(),
             per_game: v.iter().filter_map(|l| l.per_game).min(),
         });
-        let ctx = context(p, id);
+        let ctx = self.linked_context(p, id);
         let only_if_met = a
             .activate_only_if
             .iter()
@@ -1660,7 +1671,9 @@ impl PayState for World {
         if sneak {
             self.play.sneak.insert(id, self.sneak_target(objects[0]));
         }
+        let materials = self.craft_materials(id, &action, &objects);
         let paid = self.apply_with_replacements(p, source, &action, &objects, Some(ctx))?;
+        self.note_craft_payment(id, materials);
         if paid.is_ok()
             && matches!(action, CostAction::Tap)
             && let [object] = objects.as_slice()
@@ -1851,7 +1864,7 @@ impl World {
         source: ObjectId,
         part: &impl serde::Serialize,
     ) -> Option<EvalContext> {
-        let mut ctx = context(p, source);
+        let mut ctx = self.linked_context(p, source);
         if self.play.paying_on_resolution {
             ctx.x = self.payment_x();
         }
@@ -2108,7 +2121,11 @@ impl World {
             Err(error) => return Ok(Err(error)),
         };
         for (action, objects) in actions.unwrap_or_default() {
-            match self.apply_with_replacements(p, source, &action, &objects, Some(&mut *ctx))? {
+            let materials = self.craft_materials(id, &action, &objects);
+            let paid =
+                self.apply_with_replacements(p, source, &action, &objects, Some(&mut *ctx))?;
+            self.note_craft_payment(id, materials);
+            match paid {
                 Ok(paid) => done.library_touching |= paid.library_touching,
                 Err(error) => return Ok(Err(error)),
             }
@@ -2350,7 +2367,11 @@ impl World {
         };
         if !batch.is_empty() {
             if let Some(ctx) = choices {
+                let cycled = self.begin_cycled_discard(action, objects);
                 crate::effects::EffectHost::emit(self, ctx, EventBatch::from_events(batch))?;
+                if let Some(card) = cycled {
+                    self.end_cycled_discard(card)?;
+                }
             } else if self.execute(batch).is_err() {
                 return Ok(Err(PayError::Unpayable));
             }

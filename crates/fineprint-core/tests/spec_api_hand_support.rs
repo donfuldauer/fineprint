@@ -12,15 +12,18 @@
 pub mod support;
 
 use fineprint_base::ids::PlayerId;
-use fineprint_core::api::{IRulesEngine, MatchSessionId, RulesEngine};
+use fineprint_core::api::{ForkOptions, IRulesEngine, MatchSessionId, RulesEngine};
 use fineprint_core::choice::{
     ChoicePayload, ChoiceResponse as R, ChoiceTarget, PendingChoiceRequest,
 };
+use fineprint_core::fork::UnknownCardPrior;
 use fineprint_core::format::preset;
+use fineprint_core::sandbox::{SandboxCommand, SandboxRequest};
 use fineprint_core::view::Viewer;
 use fineprint_dsl::card::CardDefinitionDSL;
 use fineprint_dsl::mana::ManaCostDSL;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use support::*;
 
 pub const P1: PlayerId = PlayerId::new(1);
@@ -86,6 +89,19 @@ impl Table {
         library: u32,
         seed: u64,
     ) -> Table {
+        Table::configured(cards, seats, library, seed, false)
+    }
+    /// [`Table::seeded`] in a match that can be rewound.
+    pub fn rewindable(cards: &[(CardDefinitionDSL, u32)], seats: usize, library: u32) -> Table {
+        Table::configured(cards, seats, library, 7, true)
+    }
+    fn configured(
+        cards: &[(CardDefinitionDSL, u32)],
+        seats: usize,
+        library: u32,
+        seed: u64,
+        undo: bool,
+    ) -> Table {
         let mut engine = RulesEngine::new();
         let report = engine.register_card_definitions(cards.iter().map(|c| c.0.clone()).collect());
         assert!(report.rejected.is_empty(), "{report:?}");
@@ -101,6 +117,9 @@ impl Table {
         config.format.deck.max_main = Some(100);
         config.format.starting_hand_size = total - library;
         config.starting_player = Some(P1);
+        if undo {
+            config.format.allow_engine_undo = true;
+        }
         let faults: Vec<_> = engine
             .get_card_support_report()
             .into_iter()
@@ -121,6 +140,68 @@ impl Table {
         };
         table.advance_to(1, "MAIN");
         table
+    }
+    /// Runs a sandbox command.
+    pub fn sandbox(&mut self, command: SandboxCommand) {
+        self.engine
+            .execute_sandbox_command(
+                self.session,
+                &SandboxRequest {
+                    command,
+                    run_sba_and_triggers_after: false,
+                },
+            )
+            .unwrap();
+    }
+    /// The trusted V1 checkpoint of the match.
+    pub fn checkpoint(&self) -> String {
+        self.engine
+            .replay_checkpoint(self.session)
+            .unwrap()
+            .unwrap()
+    }
+    /// A copy of the match restored from its save.
+    pub fn restored(&mut self) -> MatchSessionId {
+        let saved = bytes(&self.engine, self.session);
+        self.engine.deserialize_state(&saved).unwrap()
+    }
+    /// A copy of the match, or a determinization for `viewer` in which every seat has `deck`.
+    pub fn fork(&mut self, viewer: Option<PlayerId>, deck: &[(&str, u32)]) -> MatchSessionId {
+        self.salted_fork(viewer, deck, 1)
+    }
+    /// [`Table::fork`] with another sample.
+    pub fn salted_fork(
+        &mut self,
+        viewer: Option<PlayerId>,
+        deck: &[(&str, u32)],
+        salt: u64,
+    ) -> MatchSessionId {
+        let list: BTreeMap<_, _> = deck.iter().map(|&(k, n)| (k.to_owned(), n)).collect();
+        let seats = self.view()["players"].as_array().unwrap().len() as u64;
+        let others = (1..=seats)
+            .map(PlayerId::new)
+            .filter(|&p| Some(p) != viewer);
+        let options = match viewer {
+            None => ForkOptions::default(),
+            Some(_) => ForkOptions {
+                determinize_for: viewer,
+                fork_salt: Some(salt),
+                unknown_card_prior: UnknownCardPrior {
+                    lists: others.map(|p| (p, list.clone())).collect(),
+                },
+            },
+        };
+        self.engine.fork_match(self.session, options).unwrap()
+    }
+    /// How many cards in the hand of `owner` `viewer` identifies as `name`.
+    pub fn seen_in_hand(&self, viewer: PlayerId, owner: PlayerId, name: &str) -> usize {
+        let hand = &self.hand_view(viewer)["zones"]["hands"][format!("PLAYER_{}", owner.get())];
+        let cards = hand.as_array().into_iter().flatten();
+        cards.filter(|o| o["cardDefId"] == name).count()
+    }
+    /// The number of spells and abilities on the stack.
+    pub fn stack_len(&self) -> usize {
+        self.view()["zones"]["stack"].as_array().unwrap().len()
     }
     pub fn view(&self) -> Value {
         json!(self.engine.get_omniscient_state(self.session).unwrap())

@@ -462,6 +462,12 @@ pub(crate) fn moved_key(var: &str) -> String {
     format!("{var}@moved")
 }
 
+/// The internal binding that marks the link `link_id` as naming its object also once it has gone
+/// (CR 608.2h, 702.55b). As with [`CARRYING_OUT`], card data cannot bind it.
+pub(crate) fn last_known_key(link_id: &str) -> String {
+    format!("$link.{link_id}")
+}
+
 /// The `[old, followed]` pair of [`SOURCE_OBJECTS`], if the source was followed.
 fn followed_source(ctx: &EvalContext) -> Option<(ObjectId, ObjectId)> {
     match ctx.bindings.get(SOURCE_OBJECTS)?.as_slice() {
@@ -472,14 +478,18 @@ fn followed_source(ctx: &EvalContext) -> Option<(ObjectId, ObjectId)> {
 
 /// CR 607.2a, 607.3, 400.7, 604.7: whether `ATTR` through `reference` uses the last known
 /// information of the object `id` that has gone. A link refers only to an object that was still
-/// there when the effect began, or that was linked during it; other references always do.
+/// there when the effect began, or that was linked during it, unless [`last_known_key`] marks it;
+/// other references always do.
 fn uses_last_known(
     env: &dyn InterpEnv,
     ctx: &EvalContext,
     reference: &ReferenceAST,
     id: ObjectId,
 ) -> bool {
-    !matches!(reference, ReferenceAST::Linked { .. })
+    let ReferenceAST::Linked { link_id } = reference else {
+        return true;
+    };
+    ctx.bindings.contains_key(&last_known_key(link_id))
         || (ctx.bindings.contains_key(CARRYING_OUT) && env.left_during_effect(id))
 }
 

@@ -32,6 +32,15 @@ pub(super) const UNDEFINED_X_RULE: &str = "CR 107.3f";
 /// The trigger field that holds the X of a triggered ability.
 pub(super) const TRIGGER_X: &str = "$entryX";
 
+/// CR 107.3f, 603.3d. The X of the triggered ability `t`, unless it is 0: an undetermined number
+/// is 0 too, so the two play alike.
+pub(super) fn nonzero_trigger_x(t: &PendingTrigger) -> Option<i64> {
+    match t.bindings.get(TRIGGER_X) {
+        Some(EventField::Value(FilterValue::Int(x))) if *x != 0 => Some(*x),
+        _ => None,
+    }
+}
+
 /// Marks the evaluation contexts of the resolving object while its X is not known.
 const UNDEFINED: &str = "$undefinedX";
 

@@ -196,6 +196,12 @@ impl World {
         if !data.is_empty() {
             out.insert("combat".into(), data);
         }
+        let stack = self.play.stack.iter().map(|e| e.id);
+        let objects = ordered.iter().copied().chain(stack);
+        let data = self.play.links.position(objects, rank);
+        if !data.is_empty() {
+            out.insert("keyword-links".into(), data);
+        }
         let data = self.condition_position(&ordered);
         if !data.is_empty() {
             out.insert("conditions".into(), data);

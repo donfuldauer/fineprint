@@ -800,6 +800,8 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         }
         ("api/host/play.rs", "casts_transformed") => kind == "AltCostGrant",
         ("api/host/payments.rs", "cost_nodes" | "spell_rules") => kind == "AltCostGrant",
+        // Read while the cost is being chosen, before it is locked (CR 601.2b).
+        ("api/host/awaken.rs", "awaken_instance") => kind == "AltCostGrant",
         ("api/host/payments.rs", "imposed_costs") => kind == "AdditionalCostRequire",
         ("api/host/payments.rs", "keyword_cost_spec" | "additional_rules") => {
             matches!(kind, "AdditionalCostRequire" | "AltCostGrant")
@@ -1388,6 +1390,12 @@ mod tests {
                 "spell_rules",
                 "AltCostGrant",
                 "cost_rules",
+            ),
+            (
+                "api/host/awaken.rs",
+                "awaken_instance",
+                "AltCostGrant",
+                "note_awaken",
             ),
             (
                 "api/host/payments.rs",

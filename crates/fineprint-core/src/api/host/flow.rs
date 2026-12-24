@@ -28,7 +28,7 @@ pub(super) struct Flow {
     // Layer two still starts with the original controller after we update
     // the permanent's combat and continuous-control tracking.
     pub(super) base_controllers: BTreeMap<ObjectId, PlayerId>,
-    control_effects: BTreeMap<EffectId, ObjectId>,
+    pub(super) control_effects: BTreeMap<EffectId, ObjectId>,
     // The work of the running scope; see `Work` for why it is not part of the state hash.
     pub(super) work: super::work_limits::Work,
     // Life lost to the latest LOSE_LIFE of this resolution. Each resolution starts at 0, so
@@ -37,9 +37,9 @@ pub(super) struct Flow {
     // Where in the event log the effect being carried out began. A choice restarts the
     // resolution, which finds the same position again: never encoded or hashed.
     pub(super) effect_start: Option<usize>,
-    unlocked: BTreeMap<EffectId, (PlayerSelectorAST, EvalContext)>,
+    pub(super) unlocked: BTreeMap<EffectId, (PlayerSelectorAST, EvalContext)>,
     expiry: BTreeMap<EffectId, (ExpiryHook, EvalContext)>,
-    links: BTreeMap<ObjectId, BTreeMap<String, LinkId>>,
+    pub(super) links: BTreeMap<ObjectId, BTreeMap<String, LinkId>>,
 }
 
 impl Flow {
@@ -51,8 +51,10 @@ impl Flow {
         self.life_lost = 0;
     }
 
-    /// REQ-CORE-006, REQ-NFR-006. When resolved effects end (CR 611.2a) and the delayed
-    /// triggers (CR 603.7) change how the match goes on. Written only when there are any.
+    /// REQ-CORE-006, REQ-NFR-006. When resolved effects end (CR 611.2a), the delayed triggers
+    /// (CR 603.7), the resolved effects on players and rules (CR 611.2c, 613.10, 613.11), the
+    /// controllers behind changes of control and the names of links (CR 607.1) change how the
+    /// match goes on. Each part is written only when there are any.
     pub(super) fn encode_pending(&self, out: &mut Vec<u8>) {
         if !self.expiry.is_empty() {
             out.extend_from_slice(b"effect-expiry");
@@ -69,6 +71,45 @@ impl Flow {
         if !self.delayed.is_empty() {
             out.extend_from_slice(b"delayed-triggers");
             self.delayed.encode_canonical(out);
+        }
+        let count = |tag: &[u8], len: usize, out: &mut Vec<u8>| {
+            if len > 0 {
+                out.extend_from_slice(tag);
+                (len as u64).encode_canonical(out);
+            }
+        };
+        count(b"player-effects", self.post.player_effects().count(), out);
+        for entry in self.post.player_effects() {
+            entry.encode_canonical(out);
+        }
+        count(b"rule-effects", self.post.rule_effects().count(), out);
+        for entry in self.post.rule_effects() {
+            entry.encode_canonical(out);
+        }
+        count(b"live-player-selectors", self.unlocked.len(), out);
+        for (effect, (selector, ctx)) in &self.unlocked {
+            effect.encode_canonical(out);
+            crate::layers::put_typed(out, selector);
+            ctx.encode_canonical(out);
+        }
+        count(b"base-controllers", self.base_controllers.len(), out);
+        for (object, controller) in &self.base_controllers {
+            object.encode_canonical(out);
+            controller.encode_canonical(out);
+        }
+        count(b"control-effects", self.control_effects.len(), out);
+        for (effect, object) in &self.control_effects {
+            effect.encode_canonical(out);
+            object.encode_canonical(out);
+        }
+        let named = self.links.values().map(BTreeMap::len).sum();
+        count(b"linked-names", named, out);
+        for (object, names) in &self.links {
+            for (name, link) in names {
+                object.encode_canonical(out);
+                name.encode_canonical(out);
+                link.encode_canonical(out);
+            }
         }
     }
 
@@ -134,8 +175,10 @@ impl World {
             && old != source
         {
             self.install_links_of(ctx, old);
+            self.install_keyword_links(ctx, old);
         }
         self.install_links_of(ctx, source);
+        self.install_keyword_links(ctx, source);
     }
 
     fn install_links_of(&self, ctx: &mut EvalContext, source: ObjectId) {

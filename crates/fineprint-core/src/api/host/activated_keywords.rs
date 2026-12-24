@@ -97,16 +97,25 @@ pub(super) fn activations(printed: &[AbilityAST]) -> Vec<ActivatedAbilityAST> {
         .collect()
 }
 
-/// [`activations`], each with whether it is an "equip luminary" ability (CR 702.6e).
-pub(super) fn marked_activations(printed: &[AbilityAST]) -> Vec<(ActivatedAbilityAST, bool)> {
-    marked(printed, false)
+/// What the keyword that an activated ability comes from says about it.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Mark {
+    /// An "equip luminary" ability (CR 702.6e).
+    pub(super) luminary: bool,
+    /// The keyword, one of [`ACTIVATED`].
+    pub(super) keyword: Option<&'static str>,
 }
 
-fn marked(printed: &[AbilityAST], luminary: bool) -> Vec<(ActivatedAbilityAST, bool)> {
+/// [`activations`], each with its [`Mark`].
+pub(super) fn marked_activations(printed: &[AbilityAST]) -> Vec<(ActivatedAbilityAST, Mark)> {
+    marked(printed, Mark::default())
+}
+
+fn marked(printed: &[AbilityAST], mark: Mark) -> Vec<(ActivatedAbilityAST, Mark)> {
     let mut abilities = Vec::new();
     for ability in printed {
         match ability {
-            AbilityAST::Activated(a) => abilities.push((a.clone(), luminary)),
+            AbilityAST::Activated(a) => abilities.push((a.clone(), mark)),
             AbilityAST::Keyword(k) => abilities.extend(of_keyword(k)),
             _ => {}
         }
@@ -114,45 +123,26 @@ fn marked(printed: &[AbilityAST], luminary: bool) -> Vec<(ActivatedAbilityAST, b
     abilities
 }
 
-fn of_keyword(k: &KeywordInstanceAST) -> Vec<(ActivatedAbilityAST, bool)> {
-    if !ACTIVATED.contains(&k.keyword.as_str()) {
+fn of_keyword(k: &KeywordInstanceAST) -> Vec<(ActivatedAbilityAST, Mark)> {
+    let Some(&keyword) = ACTIVATED.iter().find(|&&id| id == k.keyword) else {
         return vec![];
-    }
+    };
     let luminary = k.keyword == "EQUIP"
         && k.params
             .as_ref()
             .and_then(|p| p.get("luminary"))
             .and_then(serde_json::Value::as_bool)
             == Some(true);
+    let mark = Mark {
+        luminary,
+        keyword: Some(keyword),
+    };
     super::combat::ALL_KEYWORDS
         .expand(k)
         // CR 702.169a. The ability that SOLVED wraps can be a keyword itself. The expansion
         // depth is bounded by the parameters, which nest strictly.
-        .map(|e| marked(&e.abilities, luminary))
+        .map(|e| marked(&e.abilities, mark))
         .unwrap_or_default()
-}
-
-/// Why the host cannot play a card with `keyword`, itself or inside another keyword. Such a card
-/// is reported as unsupported instead of being offered without the ability.
-pub(crate) fn unsupported_keyword(keyword: &KeywordInstanceAST) -> Option<String> {
-    let why = match keyword.keyword.as_str() {
-        // CR 701.12a, 702.65a. The two Auras change places at once or not at all.
-        "AURA_SWAP" => "an exchange of an attached Aura with a card in hand",
-        // The macro cannot carry the effect of the ability.
-        "POWER_UP" => "the effect of a power-up ability",
-        _ => {
-            return super::combat::ALL_KEYWORDS
-                .expand(keyword)
-                .ok()?
-                .abilities
-                .iter()
-                .find_map(|a| match a {
-                    AbilityAST::Keyword(k) => unsupported_keyword(k),
-                    _ => None,
-                });
-        }
-    };
-    Some(format!("{} is unsupported: {why}", keyword.keyword))
 }
 
 /// CR 400.7j. Makes `ctx` follow its source to `new`. `ATTR` still reads the source as the ability
@@ -219,17 +209,8 @@ impl World {
     /// CR 702.57b. A forecast ability can be activated only during an upkeep step; its timing
     /// already limits it to the turn of the card's owner. `true` for every other ability.
     pub(super) fn keyword_step_allows(&self, id: ObjectId, ability_id: &str) -> bool {
-        let forecast = |abilities: &[AbilityAST]| {
-            abilities.iter().any(|a| {
-                matches!(a, AbilityAST::Keyword(k) if k.keyword == "FORECAST"
-                    && ability_id.strip_suffix(".k0") == Some(k.base.ability_id.as_str()))
-            })
-        };
         self.events.step() == Some(Step::Upkeep)
-            || !match self.modified_abilities(id, None) {
-                Some(abilities) => forecast(&abilities),
-                None => self.face(id).is_some_and(|f| forecast(&f.abilities)),
-            }
+            || !self.is_keyword_activation(id, ability_id, "FORECAST")
     }
 
     /// CR 702.142a. Remembers the creatures declared as attackers, when a card in the match
@@ -483,6 +464,7 @@ impl World {
         let before = self.clone();
         // CR 614.12. The entry reads the face that will be up.
         self.play.back_faces.insert(old);
+        self.craft_returns(card);
         let entered = self.assemble_entry(&before, |w| {
             let moved = w.move_action(choices, ctx, &step);
             w.play.back_faces.remove(&old);
@@ -491,11 +473,13 @@ impl World {
                 w.play.back_faces.remove(&new);
                 if w.permanents.get(new).is_some() {
                     w.show_back(new)?;
+                    w.craft_returned(new);
                 }
             }
             Ok(())
         });
         self.play.back_faces.remove(&old);
+        self.play.links.entry_ended();
         entered?;
         self.place_entry_lore(choices)
     }
