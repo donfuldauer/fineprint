@@ -652,6 +652,79 @@ fn req_cast_002_gained_ability_has_x_zero() {
     assert_eq!(m.life(P1), 21);
 }
 
+/// REQ-CAST-002, REQ-DSL-010; CR 107.2, 107.3f, 107.3j, 608.2h, 611.2c: the filter of a resolved
+/// rule effect keeps the X that was chosen, also for a creature that arrives later. It keeps 0
+/// for the X of an ability that its object gained.
+#[test]
+fn req_dsl_010_resolved_rule_effect_keeps_its_x() {
+    let stop = tap(
+        "stop",
+        None,
+        json!([{"op":"CREATE_CONTINUOUS_EFFECT","duration":{"kind":"UNTIL_END_OF_TURN"},
+            "effects":[{"type":"RULE","kind":"ATTACK_RESTRICTION","attackers":
+                {"zones":["BATTLEFIELD"],"op":"AND","conditions":[{"pred":"IS_CREATURE"},
+                    {"pred":"POWER","cmp":"EQ","value":"X"}]}}]}]),
+    );
+    let grant = json!([{"kind":"STATIC","abilityId":"grant","effects":[{"type":"CHAR","layer":"6",
+        "affected":{"zones":["BATTLEFIELD"],"pred":"HAS_CARD_TYPE","value":{"name":"Artifact"}},
+        "modification":{"op":"ADD_ABILITY","ability":stop}}]}]);
+    let runner = |id: &str, power: i64| {
+        let haste = json!([{"kind":"KEYWORD","abilityId":"haste","keyword":"HASTE"}]);
+        let mut d = card(id, "Creature", "{0}", haste);
+        d.faces[0].power = Some(ValueExpressionAST::Literal(power));
+        d.faces[0].toughness = Some(ValueExpressionAST::Literal(4));
+        d.seal().expect("seals")
+    };
+    let names = ["test.zero", "test.two", "test.zero2", "test.two2"];
+    // Those that can attack: all but the ones whose power is the X of the effect.
+    for (gained, can_attack) in [
+        (false, ["test.zero", "test.zero2"]),
+        (true, ["test.two", "test.two2"]),
+    ] {
+        let (device, aura) = if gained {
+            (json!([]), grant.clone())
+        } else {
+            (json!([stop]), json!([]))
+        };
+        let mut m = Match::new(&[
+            card("test.device", "Artifact", "{0}", device),
+            card("test.aura", "Enchantment", "{0}", aura),
+            runner(names[0], 0),
+            runner(names[1], 2),
+            runner(names[2], 0),
+            runner(names[3], 2),
+        ]);
+        for name in ["test.device", "test.aura", names[0], names[1]] {
+            m.cast(name);
+            assert_eq!(m.until_x(), None);
+        }
+        m.activate("test.device");
+        if !gained {
+            m.until_x().expect("asked");
+            m.answer(number(2));
+        }
+        assert_eq!(m.until_x(), None);
+        for name in &names[2..] {
+            m.cast(name);
+            assert_eq!(m.until_x(), None);
+        }
+        let mut eligible = None;
+        for _ in 0..20 {
+            if let ChoicePayload::DeclareAttackers { attackers, .. } = m.question().payload {
+                eligible = Some(attackers);
+                break;
+            }
+            m.default();
+        }
+        let eligible = eligible.expect("an attack is possible");
+        let found: Vec<_> = names
+            .into_iter()
+            .filter(|n| eligible.iter().any(|(id, _)| m.named(*id, n)))
+            .collect();
+        assert_eq!(found, can_attack, "gained: {gained}");
+    }
+}
+
 /// REQ-ING-008, REQ-ING-016; CR 107.3f: a format can let an UNSUPPORTED definition into a match.
 /// Its X is chosen all the same, so it doesn't stop the match.
 #[test]
