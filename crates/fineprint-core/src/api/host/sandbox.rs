@@ -20,13 +20,26 @@ impl World {
     pub(in crate::api) fn remembers_like(&self, other: &World) -> bool {
         let unfinished = |w: &World| {
             let cell = w.play.unfinished.as_ref()?;
-            cell.lock().unwrap_or_else(PoisonError::into_inner).clone()
+            let cell = cell.lock().unwrap_or_else(PoisonError::into_inner);
+            cell.as_ref().map(|u| (u.memories.clone(), u.lki.clone()))
         };
         self.memories == other.memories
             && self.lki == other.lki
             && unfinished(self) == unfinished(other)
     }
 
+    /// The world of the unfinished resolution that asks `request`, if one does.
+    pub(in crate::api) fn unfinished(
+        &self,
+        request: &crate::choice::PendingChoiceRequest,
+    ) -> Option<super::play::Unfinished> {
+        let cell = self.play.unfinished.as_ref()?;
+        let cell = cell.lock().unwrap_or_else(PoisonError::into_inner);
+        cell.as_ref().filter(|u| u.request == *request).cloned()
+    }
+
+    /// Starts the ordinary decision `index`: the match can continue from the world as it is now,
+    /// or as an edit or a departure at this decision left it (REQ-API-003, REQ-API-004).
     pub(super) fn restore_edit(&mut self, index: u64) {
         if let Some(snapshot) = self.play.checkpoints.remove(&index) {
             let later = std::mem::take(&mut self.play.checkpoints);
@@ -44,6 +57,7 @@ impl World {
             self.scheduler = None;
             self.turn_state = TurnState::new();
         }
+        self.play.decision = Some(index);
     }
 
     // CR 400.5, 608.2c. A sandbox insertion has no cast or cast-trigger

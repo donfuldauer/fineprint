@@ -1055,9 +1055,11 @@ impl Session {
     fn rerun_departure(&mut self, player: PlayerId, next: World) -> Result<Settled, ApiError> {
         let chunk = self.chunk.as_ref().ok_or(ApiError::NoPendingChoice)?;
         let mut base = chunk.base().clone();
-        let index = u64::try_from(chunk.answers().len()).map_err(internal)?;
-        if chunk.pending().is_some_and(|q| {
-            matches!(
+        let q = chunk.pending().ok_or(ApiError::NoPendingChoice)?;
+        // Not the number of answers: an edit resumes earlier answers under ids of this run.
+        let index = q.request_id.get();
+        if fork::ordinary(&self.live, q)
+            && matches!(
                 q.choice_type,
                 ChoiceType::PriorityAction
                     | ChoiceType::MulliganDecision
@@ -1065,7 +1067,7 @@ impl Session {
                     | ChoiceType::DeclareBlockers
                     | ChoiceType::PregameAction
             )
-        }) {
+        {
             base.play.checkpoints.insert(index, Arc::new(next));
         } else {
             base.play.nested_departures.push((index, player));

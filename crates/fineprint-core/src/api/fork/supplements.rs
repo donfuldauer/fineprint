@@ -12,7 +12,6 @@
 //! in the fork does not depend on the parent's order. A prior too small for the deck leaves
 //! those cards without a definition: they stay unavailable to the search.
 use super::*;
-use std::collections::BTreeSet;
 
 /// Per owner, `cardDefId` to believed copies of supplementary cards.
 type Lists = BTreeMap<PlayerId, BTreeMap<String, u32>>;
@@ -100,20 +99,22 @@ impl Decks {
 }
 
 /// Resamples the hidden cards of every supplementary deck of `world`, the sampled copy of
-/// `live`, with its forked PRNG: owners ascending, then piles, then cards by ascending id.
+/// `live`, with its forked PRNG: owners ascending, then piles, then cards by ascending id. The
+/// cards in `shown` were turned up by an unfinished resolution and are not hidden.
 pub(super) fn sample(
     world: &mut World,
     live: &World,
     viewer: PlayerId,
     prior: &Lists,
     ctx: &ForkContext,
+    shown: &BTreeSet<CardId>,
 ) -> Decks {
     let mut decks = BTreeMap::new();
     for (&owner, deck) in &live.play.variants.decks {
         let mut cards: Vec<CardId> = deck
             .iter()
             .copied()
-            .filter(|card| !live.play.variants.seen.contains(card))
+            .filter(|card| !live.play.variants.seen.contains(card) && !shown.contains(card))
             .collect();
         cards.sort_unstable();
         let mut sizes = [0usize; 2];

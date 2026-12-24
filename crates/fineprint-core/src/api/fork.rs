@@ -12,9 +12,14 @@ use crate::txn::Transactional;
 use fineprint_base::encode::CanonicalEncode;
 use fineprint_base::hash::sha256;
 use fineprint_base::ids::{CardId, ObjectId};
+use std::collections::BTreeSet;
 
 #[path = "fork/supplements.rs"]
 mod supplements;
+
+/// How many samples are drawn to find one that shows the viewer the same cards as the match. Only
+/// a random result of the unfinished resolution can take more than one.
+const SHOWN_ATTEMPTS: u32 = 16;
 
 /// Options of `forkMatch`. Default is a plain copy, with no resampling.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -105,7 +110,9 @@ impl RulesEngine {
             .iter()
             .map(|chunk| suspended_parent(chunk.base(), chunk.answers()).map(|(_, world)| world))
             .collect::<Result<Vec<_>, _>>()?;
-        let mut linked = Assignments::new();
+        // A child also shows cards that its unfinished resolution brought out.
+        let pending = parent.chunk.as_ref().and_then(Chunk::pending);
+        let mut linked: Assignments = Shown::of(&parent.live, pending, viewer).definitions();
         for child in suspended
             .iter()
             .skip(1)
@@ -206,11 +213,15 @@ impl RulesEngine {
             }
         }
         let supplementary = supplements::split_prior(&live.format, &mut context);
+        let shown = Shown::of(live, chunk.and_then(Chunk::pending), viewer);
+        let mut linked = linked.clone();
+        linked.extend(shown.definitions());
+        let linked = &linked;
         let request = ForkRequest {
             determinize_for: Some(viewer),
             fork_salt: opts.fork_salt.unwrap_or_default(),
         };
-        let (sampled, hidden) =
+        let (sampled, mut hidden) =
             fork_assignments(&parts, &request, &context, &live.play.control, linked)
                 .map_err(fork_error)?;
         let residences = residences(live);
@@ -222,6 +233,7 @@ impl RulesEngine {
                 return Err(inconsistent_links());
             }
         }
+        hidden.retain(|card| !shown.cards.contains_key(card));
         let mut world = live.clone();
         world.game = sampled.game;
         world.zones = sampled.zones;
@@ -229,7 +241,15 @@ impl RulesEngine {
         world.lki = sampled.lki;
         world.play.knowledge = sampled.knowledge;
         world.defs = Arc::new(sampled.defs);
-        let decks = supplements::sample(&mut world, live, viewer, &supplementary, &context);
+        shown.keep_positions(&mut world, live)?;
+        let decks = supplements::sample(
+            &mut world,
+            live,
+            viewer,
+            &supplementary,
+            &context,
+            &shown.decks,
+        );
         let names = SecretNames::sample(&mut world, live, &hidden);
         prune_departed(&mut world, viewer);
         world.prune_digital(&hidden);
@@ -261,7 +281,7 @@ impl RulesEngine {
             cards.extend(live.catalog.iter().map(|(k, d)| (k.clone(), d.clone())));
         }
         world.catalog = Arc::new(cards);
-        continuation(chunk, world, viewer, &hidden, &decks, &names)
+        continuation(chunk, world, viewer, &hidden, &decks, &names, &shown)
     }
 }
 
@@ -273,11 +293,7 @@ struct SecretNames(BTreeMap<ObjectId, Vec<String>>);
 impl SecretNames {
     /// Draws distinct names with the forked PRNG and stores them in `world`, the sampled copy
     /// of `live`. Objects ascending; draws nothing if there is no such object.
-    fn sample(
-        world: &mut World,
-        live: &World,
-        hidden: &std::collections::BTreeSet<CardId>,
-    ) -> SecretNames {
+    fn sample(world: &mut World, live: &World, hidden: &BTreeSet<CardId>) -> SecretNames {
         let mut objects = live.zones.contents(crate::zones::ZoneId::Command);
         objects.retain(|&id| {
             live.zones
@@ -332,15 +348,177 @@ impl SecretNames {
 
 type Assignments = BTreeMap<CardId, CardDefinitionDSL>;
 
+/// The question before each search and the search itself (CR 701.23a, CR 734.1): the chooser
+/// looks at the library cards that it offers.
+const SEARCHES: [&str; 2] = ["CR 701.23a", "CR 734.1"];
+
+/// What an unfinished resolution showed the viewer that the recorded world, which is the one
+/// before the resolution, still hides (REQ-API-004). A sample keeps these cards as they are, so
+/// that the replay shows them again.
+#[derive(Default)]
+struct Shown {
+    /// Cards that were in a zone, with their definition and the zone they are in now.
+    cards: BTreeMap<CardId, (CardDefinitionDSL, crate::zones::ZoneId)>,
+    /// Cards that were in a supplementary deck.
+    decks: BTreeSet<CardId>,
+}
+
+impl Shown {
+    fn of(live: &World, pending: Option<&PendingChoiceRequest>, viewer: PlayerId) -> Shown {
+        let mut shown = Shown::default();
+        let Some((request, now)) = pending.and_then(|r| Some((r, live.unfinished(r)?))) else {
+            return shown;
+        };
+        let subjects = live.play.control.viewing_players(viewer);
+        let partner = crate::format::paired::partner(&live.game, viewer);
+        let knows = |knowledge, permanents, record: crate::zones::ObjectRecord, card| {
+            partner.is_some_and(|p| record.zone == crate::zones::ZoneId::Hand(p))
+                || identifies_card(knowledge, permanents, record, card, &subjects)
+        };
+        let offered = if subjects.contains(&request.chooser)
+            && SEARCHES.contains(&request.reason.cr.as_str())
+        {
+            offered(request)
+        } else {
+            BTreeSet::new()
+        };
+        let before = residences(live);
+        for (card, record) in residences_in(&now.zones, &now.permanents) {
+            if !offered.contains(&record.id)
+                && !knows(&now.knowledge, &now.permanents, record, card)
+            {
+                continue;
+            }
+            match before.get(&card) {
+                Some(&old) => {
+                    if !knows(&live.play.knowledge, &live.permanents, old, card)
+                        && let Some(def) = live.printed_card(card)
+                    {
+                        shown.cards.insert(card, (def.clone(), record.zone));
+                    }
+                }
+                None => {
+                    if live
+                        .play
+                        .variants
+                        .decks
+                        .values()
+                        .flatten()
+                        .any(|&c| c == card)
+                    {
+                        shown.decks.insert(card);
+                    }
+                }
+            }
+        }
+        shown
+    }
+
+    fn definitions(&self) -> Assignments {
+        let cards = self.cards.iter();
+        cards.map(|(&card, (def, _))| (card, def.clone())).collect()
+    }
+
+    /// Puts the library cards among them back at the index they have in `live`. The card that
+    /// was sampled there takes the place of the shown one, so known positions don't move.
+    fn keep_positions(&self, world: &mut World, live: &World) -> Result<(), ApiError> {
+        for owner in live.zones.players() {
+            let library = crate::zones::ZoneId::Library(owner);
+            let mut order = world.zones.contents(library);
+            let sampled = order.clone();
+            for (index, id) in live.zones.contents(library).into_iter().enumerate() {
+                if live
+                    .zones
+                    .object(id)
+                    .is_some_and(|o| self.cards.contains_key(&o.card))
+                    && let Some(at) = order.iter().position(|&o| o == id)
+                {
+                    order.swap(index, at);
+                }
+            }
+            if order != sampled {
+                set_order(world, order)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether `answer` picked cards from a hidden zone of `anchor` that are shown by now.
+    fn brought_out(&self, anchor: &World, answer: &ChoiceResponse) -> bool {
+        let ChoiceResponse::SubmitObjectSelection { objects } = answer else {
+            return false;
+        };
+        !objects.is_empty()
+            && objects.iter().all(|&id| {
+                anchor
+                    .zones
+                    .object(id)
+                    .is_some_and(|o| !o.zone.kind().is_public() && self.cards.contains_key(&o.card))
+            })
+    }
+
+    /// Whether the resolution that `world` leaves unfinished at `pending` shows the same cards.
+    fn reached(&self, world: &World, pending: Option<&PendingChoiceRequest>) -> bool {
+        if self.cards.is_empty() {
+            return true;
+        }
+        let Some(now) = pending.and_then(|r| world.unfinished(r)) else {
+            return false;
+        };
+        let zones = residences_in(&now.zones, &now.permanents);
+        self.cards
+            .iter()
+            .all(|(card, (_, zone))| zones.get(card).map(|o| o.zone) == Some(*zone))
+    }
+}
+
+/// The objects a priority window or a selection offers.
+fn offered(request: &PendingChoiceRequest) -> BTreeSet<ObjectId> {
+    use crate::choice::ChoicePayload;
+    match &request.payload {
+        ChoicePayload::PriorityAction { actions, .. } => actions
+            .iter()
+            .filter_map(|a| match a {
+                ChoiceResponse::InitiateCast { object, .. } => Some(*object),
+                _ => None,
+            })
+            .collect(),
+        ChoicePayload::SelectObjectsFromZone { candidates } => candidates.iter().copied().collect(),
+        _ => BTreeSet::new(),
+    }
+}
+
+/// Rebuilds a library in `order`, top first. No object changes zones.
+fn set_order(world: &mut World, order: Vec<ObjectId>) -> Result<(), ApiError> {
+    for id in order {
+        let request = crate::zones::MoveRequest {
+            position: crate::zones::Position::Bottom,
+            face_down: world.zones.object(id).is_some_and(|o| o.face_down),
+            ..crate::zones::MoveRequest::new(crate::zones::ZoneKind::Library)
+        };
+        world
+            .zones
+            .move_object(&mut world.ids, id, request)
+            .map_err(internal)?;
+    }
+    Ok(())
+}
+
 /// Every card in a zone with the object it represents, components included (CR 731.2).
 fn residences(world: &World) -> BTreeMap<CardId, crate::zones::ObjectRecord> {
-    world
-        .zones
+    residences_in(&world.zones, &world.permanents)
+}
+
+fn residences_in(
+    zones: &Zones,
+    permanents: &Permanents,
+) -> BTreeMap<CardId, crate::zones::ObjectRecord> {
+    zones
         .all_object_ids()
         .into_iter()
-        .filter_map(|id| world.zones.object(id).copied())
+        .filter_map(|id| zones.object(id).copied())
         .flat_map(|record| {
-            physical_cards(&record, &world.permanents)
+            physical_cards(&record, permanents)
                 .into_iter()
                 .map(move |card| (card, record))
         })
@@ -455,7 +633,7 @@ fn prune_departed(world: &mut World, viewer: PlayerId) {
     use crate::zones::ZoneId;
     let subjects = world.play.control.viewing_players(viewer);
     let partner = crate::format::paired::partner(&world.game, viewer);
-    let mut retained = std::collections::BTreeSet::new();
+    let mut retained = BTreeSet::new();
     // Components have no zone record of their own, and hidden ones were resampled.
     retained.extend(residences(world).into_keys());
     // So were the supplementary decks: only defined cards the fork may use are left.
@@ -504,14 +682,22 @@ fn prune_departed(world: &mut World, viewer: PlayerId) {
     Arc::make_mut(&mut world.defs).retain(|card, _| retained.contains(card));
 }
 
+/// Whether `request`, asked in the recorded world `world`, is an ordinary decision: one that
+/// started from the recorded world. Every other question belongs to an unfinished action or
+/// resolution, whatever its type is.
+pub(super) fn ordinary(world: &World, request: &PendingChoiceRequest) -> bool {
+    world.play.decision == Some(request.request_id.get())
+}
+
 // These are the boundaries that have a direct resume adapter. In particular
-// a selection inside a resolving spell is not the cleanup discard.
-pub(super) fn boundary(request: &PendingChoiceRequest) -> bool {
-    matches!(
-        request.choice_type,
-        ChoiceType::PriorityAction | ChoiceType::DeclareAttackers | ChoiceType::DeclareBlockers
-    ) || (request.choice_type == ChoiceType::SelectObjectsFromZone
-        && request.reason.cr == "CR 514.1")
+// a priority window inside a resolving spell is not a grant of priority.
+pub(super) fn boundary(world: &World, request: &PendingChoiceRequest) -> bool {
+    ordinary(world, request)
+        && (matches!(
+            request.choice_type,
+            ChoiceType::PriorityAction | ChoiceType::DeclareAttackers | ChoiceType::DeclareBlockers
+        ) || (request.choice_type == ChoiceType::SelectObjectsFromZone
+            && request.reason.cr == "CR 514.1"))
 }
 
 // Recover the procedure immediately before the unfinished action. Never keep
@@ -535,8 +721,12 @@ pub(super) fn before_action(chunk: &Chunk) -> Result<(World, usize), ApiError> {
             &answers[..index],
         )
         .map_err(internal)?;
-        if let Some(request) = previous.pending().filter(|r| boundary(r)) {
-            let mut anchor = read_tap(&tap).ok_or(ApiError::NoPendingChoice)?;
+        let mut anchor = read_tap(&tap).ok_or(ApiError::NoPendingChoice)?;
+        if let Some(request) = previous.pending().filter(|r| boundary(&anchor, r)) {
+            // The new run counts its questions from here.
+            for (at, _) in &mut anchor.play.nested_departures {
+                *at = at.saturating_sub(request.request_id.get());
+            }
             anchor.play.suspended = Some(request.choice_type);
             anchor.play.checkpoints.clear();
             return Ok((anchor, index));
@@ -549,9 +739,10 @@ fn continuation(
     chunk: Option<&Chunk>,
     sampled: World,
     viewer: PlayerId,
-    hidden: &std::collections::BTreeSet<CardId>,
+    hidden: &BTreeSet<CardId>,
     decks: &supplements::Decks,
     names: &SecretNames,
+    shown: &Shown,
 ) -> Result<(World, Vec<ChoiceResponse>), ApiError> {
     let Some(chunk) = chunk else {
         return Ok((sampled, vec![]));
@@ -564,11 +755,15 @@ fn continuation(
         && sampled.play.child_seed.is_none()
         && chunk.base().play.interventions.is_empty())
         || sampled.game_over.is_some()
-        || chunk.pending().is_some_and(boundary)
+        || chunk.pending().is_some_and(|r| boundary(&sampled, r))
     {
         return Ok((sampled, vec![]));
     }
     let (mut anchor, index) = before_action(chunk)?;
+    let asked = chunk
+        .pending()
+        .map(|r| (r.chooser, r.choice_type, ordinary(&sampled, r)));
+    let mut source = anchor.clone();
     anchor.play.checkpoints.clear();
     anchor.play.resume = None;
     anchor.play.domain.clear();
@@ -594,29 +789,18 @@ fn continuation(
             .copied()
             .collect::<Vec<_>>()
             .into_iter();
-        for id in anchor.zones.contents(library) {
-            let id = if target.contains(&id) {
-                order.next().ok_or(ApiError::NoPendingChoice)?
-            } else {
-                id
-            };
-            let face_down = anchor.zones.object(id).is_some_and(|o| o.face_down);
-            let request = crate::zones::MoveRequest {
-                position: crate::zones::Position::Bottom,
-                face_down,
-                ..crate::zones::MoveRequest::new(crate::zones::ZoneKind::Library)
-            };
-            anchor
-                .zones
-                .move_object(&mut anchor.ids, id, request)
-                .map_err(internal)?;
+        let mut slots = anchor.zones.contents(library);
+        for id in &mut slots {
+            if target.contains(id) {
+                *id = order.next().ok_or(ApiError::NoPendingChoice)?;
+            }
         }
+        set_order(&mut anchor, slots)?;
     }
     // The replay from the anchor makes the reveals that began after it (CR 701.20a) again.
     let mut knowledge = sampled.play.knowledge;
     knowledge.copy_reveals(&anchor.play.knowledge);
     anchor.play.knowledge = knowledge;
-    let mut source = chunk.base().clone();
     source.play.interventions.clear();
     for mut edit in std::mem::take(&mut anchor.play.interventions) {
         let original = edit.clone();
@@ -624,7 +808,7 @@ fn continuation(
             edit.answers = if setup {
                 setup_prefix(&anchor, &source, viewer, &edit.answers, names)?
             } else {
-                sampled_prefix(&anchor, viewer, &edit.answers)?
+                sampled_prefix(&mut anchor, &source, viewer, &edit.answers, shown)?.0
             }
             .answers()
             .to_vec();
@@ -632,17 +816,41 @@ fn continuation(
         source.play.interventions.push(original);
         anchor.play.interventions.push(edit);
     }
-    let probe = if setup {
-        setup_prefix(&anchor, chunk.base(), viewer, chunk.answers(), names)?
-    } else {
-        sampled_prefix(&anchor, viewer, &chunk.answers()[index..])?
-    };
     let invalid = || ApiError::IllegalResponse("sample cannot resume this action".into());
-    let decision = |r: &PendingChoiceRequest| (r.chooser, r.choice_type);
-    if probe.pending().map(decision) != chunk.pending().map(decision) {
-        return Err(invalid());
+    if setup {
+        let probe = setup_prefix(&anchor, &source, viewer, chunk.answers(), names)?;
+        return Ok((anchor, probe.answers().to_vec()));
     }
-    Ok((anchor, probe.answers().to_vec()))
+    let subjects = source.play.control.viewing_players(viewer);
+    let hidden = |r: &PendingChoiceRequest| hidden_window(r, &subjects);
+    let secret = chunk.pending().is_some_and(hidden);
+    // A random result of the unfinished resolution that the viewer saw should come out again. If
+    // it never does, the last sample that asks the same question is used.
+    let mut last = Err(invalid());
+    for _ in 0..SHOWN_ATTEMPTS {
+        let mut start = anchor.clone();
+        let answers = &chunk.answers()[index..];
+        if let Ok((probe, world)) = sampled_prefix(&mut start, &source, viewer, answers, shown) {
+            let reached = probe
+                .pending()
+                .map(|r| (r.chooser, r.choice_type, ordinary(&world, r)));
+            // The viewer can't notice that the sample has no such window. It goes on.
+            let without = secret && !probe.pending().is_some_and(hidden);
+            if without || reached == asked {
+                let same = without || shown.reached(&world, probe.pending());
+                last = Ok((start, probe.answers().to_vec()));
+                if same {
+                    break;
+                }
+            }
+        }
+        if shown.cards.is_empty() {
+            // Another draw is of no use.
+            break;
+        }
+        anchor.game.prng_mut().next_u64();
+    }
+    last
 }
 
 /// Whether the game start waits for a choice made before the opening hands were dealt.
@@ -665,9 +873,8 @@ fn setup_prefix(
     names: &SecretNames,
 ) -> Result<Chunk, ApiError> {
     let invalid = || ApiError::IllegalResponse("sample cannot resume this action".into());
-    let private = |r: &PendingChoiceRequest| {
-        r.hidden && r.chooser != viewer && !r.reveal_to.contains(&viewer)
-    };
+    let subjects = BTreeSet::from([viewer]);
+    let private = |r: &PendingChoiceRequest| private(r, &subjects);
     let secret =
         |r: &PendingChoiceRequest| r.choice_type == ChoiceType::ChooseCardName && private(r);
     let decision = |r: &PendingChoiceRequest| (r.chooser, r.choice_type, r.reason.source);
@@ -716,20 +923,83 @@ fn setup_prefix(
     }
 }
 
+/// Whether `r` is the window of CR 734.1 of another player: only the searcher learns whether the
+/// library holds a card that can be cast now.
+fn hidden_window(r: &PendingChoiceRequest, subjects: &BTreeSet<PlayerId>) -> bool {
+    r.choice_type == ChoiceType::PriorityAction && r.reason.cr == "CR 734.1" && private(r, subjects)
+}
+
+/// Whether a viewer who sees what `subjects` see doesn't see `r`.
+fn private(r: &PendingChoiceRequest, subjects: &BTreeSet<PlayerId>) -> bool {
+    r.hidden && !subjects.contains(&r.chooser) && r.reveal_to.iter().all(|p| !subjects.contains(p))
+}
+
+/// Re-derives the unfinished action in the sampled world: from `anchor`, the sampled copy of
+/// `source`, to the question at which `answers` leave `source`. A priority declaration has to
+/// occur on its new menu. Other private selections of another seat are regenerated from the
+/// sampled request. Returns the run and the world it recorded.
 fn sampled_prefix(
-    anchor: &World,
+    anchor: &mut World,
+    source: &World,
     viewer: PlayerId,
     answers: &[ChoiceResponse],
-) -> Result<Chunk, ApiError> {
-    // Re-derive the unfinished action in the sampled world. A priority
-    // declaration has to occur on its new menu. Other private selections
-    // from a different seat are regenerated from the sampled request.
+    shown: &Shown,
+) -> Result<(Chunk, World), ApiError> {
     let invalid = || ApiError::IllegalResponse("sample cannot resume this action".into());
-    let mut probe = ChoiceSession::start(anchor.clone(), procedure(Arc::new(Mutex::new(None))))
-        .map_err(|_| invalid())?;
-    for input in answers {
+    let tap = Arc::new(Mutex::new(None));
+    let open = |world: &World, answers: &[ChoiceResponse], tap: &Tap| {
+        ChoiceSession::replay(world.clone(), procedure(Arc::clone(tap)), answers)
+            .map_err(|_| invalid())
+    };
+    let mut original = open(source, &[], &Arc::new(Mutex::new(None)))?;
+    let mut probe = open(anchor, &[], &tap)?;
+    let subjects = source.play.control.viewing_players(viewer);
+    let window = |r: &PendingChoiceRequest| hidden_window(r, &subjects);
+    // The sample can have a window more or less than the match. Every later departure then
+    // happens at another question id.
+    let shift = |anchor: &mut World, probe: Chunk, from: u64, more: bool| {
+        let mut moved = false;
+        let departures = anchor.play.nested_departures.iter_mut();
+        for (at, _) in departures.filter(|d| d.0 >= from) {
+            *at = if more { *at + 1 } else { *at - 1 };
+            moved = true;
+        }
+        if moved {
+            open(anchor, probe.answers(), &tap)
+        } else {
+            Ok(probe)
+        }
+    };
+    for input in answers.iter().map(Some).chain([None]) {
+        let asked = original.pending().ok_or_else(invalid)?.clone();
+        if let Some(input) = input {
+            original
+                .submit(asked.request_id, input.clone())
+                .map_err(|_| invalid())?;
+        }
+        let pass = matches!(input, Some(ChoiceResponse::PassPriority));
+        // Pass every window that only the sample has.
+        while let Some(id) = probe
+            .pending()
+            .filter(|r| window(r) && !(window(&asked) && (pass || r.chooser == asked.chooser)))
+            .map(|r| r.request_id)
+        {
+            probe = shift(anchor, probe, id.get(), true)?;
+            probe
+                .submit(id, ChoiceResponse::PassPriority)
+                .map_err(|_| invalid())?;
+        }
+        let Some(input) = input else { break };
         let r = probe.pending().ok_or_else(invalid)?;
-        let answer = if matches!(input, ChoiceResponse::PassPriority) {
+        if window(&asked) && !(window(r) && r.chooser == asked.chooser) {
+            if !pass {
+                return Err(invalid());
+            }
+            let id = r.request_id.get();
+            probe = shift(anchor, probe, id + 1, false)?;
+            continue;
+        }
+        let answer = if pass {
             // Passing is represented by can_pass, outside the action list.
             ChoiceResponse::PassPriority
         } else if let crate::choice::ChoicePayload::PriorityAction { actions, .. } = &r.payload {
@@ -744,14 +1014,19 @@ fn sampled_prefix(
         {
             // A card that was revealed as it was drawn is public.
             ChoiceResponse::Yes
-        } else if r.hidden && r.chooser != viewer && !r.reveal_to.contains(&viewer) {
-            r.default_on_timeout.clone()
+        } else if private(r, &subjects) {
+            if shown.brought_out(anchor, input) && r.validate(input).is_ok() {
+                input.clone()
+            } else {
+                r.default_on_timeout.clone()
+            }
         } else {
             input.clone()
         };
         probe.submit(r.request_id, answer).map_err(|_| invalid())?;
     }
-    Ok(probe)
+    let world = read_tap(&tap).ok_or_else(invalid)?;
+    Ok((probe, world))
 }
 
 /// A local save key, separate from the network state hash. Include private
@@ -817,6 +1092,10 @@ fn root_key(
     }
     Ok(sha256(&bytes).to_hex())
 }
+
+#[cfg(test)]
+#[path = "fork_resolution_tests.rs"]
+mod resolution_tests;
 
 #[cfg(test)]
 mod tests {
