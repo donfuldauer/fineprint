@@ -1822,11 +1822,9 @@ impl World {
         for (batch, event) in self
             .events
             .log()
-            .batches()
+            .batches_since(before.events.log().len() as u64)
             .iter()
-            .enumerate()
-            .skip(before.events.log().len())
-            .flat_map(|(i, b)| b.events.iter().map(move |e| (i, e)))
+            .flat_map(|b| b.events.iter().map(move |e| (b.index, e)))
         {
             let GameEvent::Damage {
                 source,

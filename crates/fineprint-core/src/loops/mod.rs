@@ -35,6 +35,13 @@
 //!          Continue
 //! ```
 //!
+//! **Growing numbers.** A chain of state-based actions that only gains life or puts counters on
+//! objects never repeats its hash. If nothing reads those numbers, it is a mandatory loop all
+//! the same (CR 104.4b): while the state-based actions are checked again and again, the
+//! heartbeat keeps a [`GrowthRun`] and asks the host through
+//! [`HeartbeatHost::loop_growth`](crate::turn::HeartbeatHost::loop_growth) (docs/DECISIONS.md
+//! "#422 — Endless chains of state-based actions").
+//!
 //! **Choices.** When a player must answer a choice, the host lists every possible answer as a
 //! [`ChoiceAnswer`] (the hash of the state it leads to, from [`LoopDetector::hash_of`] on a
 //! sandbox copy, and its [`AnswerRelation`]) and calls [`LoopDetector::choice_answered`]. The
@@ -99,6 +106,7 @@
 #![deny(missing_docs)]
 
 mod detector;
+mod growth;
 mod hash;
 mod shortcut;
 mod types;
@@ -109,6 +117,8 @@ mod detector_tests;
 mod hash_tests;
 
 pub use detector::LoopDetector;
+pub use growth::GrowthRun;
+pub(crate) use growth::Seen;
 pub use hash::{rules_relevant_hash, rules_relevant_tree};
 pub use shortcut::{
     FastForwardError, MAX_NESTING_DEPTH, MustDiffer, PolicyViolation, RoundStatus, ShortcutCursor,

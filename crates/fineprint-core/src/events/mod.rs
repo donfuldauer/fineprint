@@ -66,6 +66,7 @@
 mod error;
 mod exec;
 mod history;
+mod log;
 mod order;
 pub(crate) use order::order_arrivals;
 mod state;
@@ -78,8 +79,9 @@ pub use error::EventError;
 pub use exec::EventContext;
 pub(crate) use exec::damage_keywords;
 pub use history::{History, HistoryQuery, HistoryScope, HistoryStat};
+pub use log::{BatchIter, Batches, EventLog};
 pub use order::{GraveyardOrder, GraveyardOrderGroup};
-pub use state::{EventLog, EventState, ObjectMarkers};
+pub use state::{EventState, ObjectMarkers};
 pub use types::{
     AppliedEffects, CounterTarget, DamageTarget, EventBatch, EventInstance, ExecutedBatch,
     ExecutedEvent, GameEvent, Outcome, Phase, Step, UnattachRecord, ZoneChangeCause,

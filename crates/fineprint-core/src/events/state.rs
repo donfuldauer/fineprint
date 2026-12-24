@@ -34,7 +34,8 @@ impl CanonicalEncode for CopyStatus {
         }
     }
 }
-use super::types::{ExecutedBatch, Phase, Step};
+use super::log::EventLog;
+use super::types::{Phase, Step};
 
 /// Per-object state that events change and no other container holds yet (REQ-EVENT-001):
 /// counters on objects (CR 122.1), damage marked on permanents (CR 120.3e), which card ids are
@@ -223,6 +224,23 @@ impl ObjectMarkers {
         Arc::make_mut(&mut self.copies).insert(id, copied);
     }
 
+    /// These markers without the counters that `left_out` names by holder and kind
+    /// (REQ-LOOP-001; docs/DECISIONS.md "#422 — Endless chains of state-based actions").
+    pub(crate) fn without_counters(
+        &self,
+        left_out: impl Fn(ObjectId, &str) -> bool,
+    ) -> ObjectMarkers {
+        let mut counters = BTreeMap::clone(&self.counters);
+        for (id, kinds) in &mut counters {
+            kinds.retain(|kind, _| !left_out(*id, kind));
+        }
+        counters.retain(|_, kinds| !kinds.is_empty());
+        ObjectMarkers {
+            counters: Arc::new(counters),
+            ..self.clone()
+        }
+    }
+
     /// Forgets every marker of `id`: it changed zones (CR 122.2, CR 400.7). Token marks are
     /// per card and stay.
     pub(super) fn forget(&mut self, id: ObjectId) {
@@ -263,59 +281,6 @@ impl CanonicalEncode for ObjectMarkers {
             out.extend_from_slice(b"double-faced-copies");
             self.double_faced_copies.encode_canonical(out);
         }
-    }
-}
-
-/// The executed-event log (REQ-EVENT-001): every batch in which at least one event occurred,
-/// in execution order. Trigger detection reads it (CR 603.2, CR 603.10).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct EventLog {
-    batches: Arc<Vec<ExecutedBatch>>,
-}
-
-impl EventLog {
-    /// Every logged batch; the batch at position `i` has `index == i`.
-    #[must_use]
-    pub fn batches(&self) -> &[ExecutedBatch] {
-        &self.batches
-    }
-
-    /// The number of logged batches.
-    #[must_use]
-    pub fn len(&self) -> usize {
-        self.batches.len()
-    }
-
-    /// Whether no batch was logged.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.batches.is_empty()
-    }
-
-    /// The batches whose index is at least `index`; empty if none.
-    #[must_use]
-    pub fn batches_since(&self, index: u64) -> &[ExecutedBatch] {
-        let start =
-            usize::try_from(index).map_or(self.batches.len(), |i| i.min(self.batches.len()));
-        &self.batches[start..]
-    }
-
-    /// The index the next logged batch gets.
-    pub(super) fn next_index(&self) -> u64 {
-        // `usize` is at most 64 bits on every supported target, so this is lossless.
-        self.batches.len() as u64
-    }
-
-    /// Appends a batch.
-    pub(super) fn push(&mut self, batch: ExecutedBatch) {
-        Arc::make_mut(&mut self.batches).push(batch);
-    }
-}
-
-impl CanonicalEncode for EventLog {
-    /// The batch count, then each batch (index, turn, events) in order (REQ-NFR-006).
-    fn encode_canonical(&self, out: &mut Vec<u8>) {
-        self.batches.encode_canonical(out);
     }
 }
 

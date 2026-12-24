@@ -18423,3 +18423,41 @@ The unit test `req_api_002_malformed_granted_keyword_does_not_panic` of #426 ass
 **Cost:** the copy before an instruction, measured again after the change (optimisation level 1, one run, plain artifact tokens on the battlefield). It is copied and dropped in 3 µs with 1 permanent, 9 µs with 21 and 229 µs with 1001. One `GAIN_LIFE` takes 141 µs, 742 µs and 82 ms, so the copy is 2 % of it at most. An earlier run, before the change, measured 7 µs, 12 µs and 277 µs for the copy, and 350 µs, 1.6 ms and 163 ms for the instruction. Instructions that only run others get no copy.
 
 **Alternatives:** treating every procedure error as a definition error (see above); reading what can't be evaluated as 0 (see above); a copy only for instructions that are known to fail late (the list would have to follow every change); refusing at registration everything that can fail (much depends on the state of the match, and a casual host may let in a card with faults); no longer offering costs that can't be paid now (a mana ability could still make them payable); a pause for the host (the match can't continue by itself).
+
+## #422 — Endless chains of state-based actions
+
+**Decision:** a chain of state-based actions in which only numbers grow that nothing reads is a mandatory loop, so the game is a draw. The event log no longer copies itself at each step.
+
+1. *When it is a draw.* In a run of consecutive checks of state-based actions, a check starts from the same position as an earlier one of that run, and since then:
+   - no player was asked anything, and nothing went on the stack or resolved;
+   - every logged event is a life gain, or counters put on an object;
+   - the positions are equal apart from those numbers. Waiting triggers are compared as a set, and limited-use effects by their exact remaining uses;
+   - nothing that functions now reads life, history, memory or that kind of counter: no static ability, no replacement effect (its "instead" part included), no live effect. Native code and expressions the check doesn't know count as reading;
+   - the kind of counter has no meaning in the rules.
+
+   The check for a repeated hash stays. In doubt it is not a draw: the chain goes on until it ends or its budget is spent, and then the match pauses as in #409.
+2. *Budget.* A smaller budget for such runs is #436.
+3. *Event log.* Sealed, shared blocks of 64 batches and a short tail. An append copies at most the tail, also while a snapshot is held, and each snapshot keeps its own value. The canonical bytes are the same. `batches()` and `batches_since(index)` return a view instead of a slice.
+4. *SRS.* The wording for §12.1 item 2 is in `docs/HUMAN_QUEUE.md`.
+5. *Scope.* The heartbeat and the check while an effect ends the turn or the combat phase (#409) use the same detection.
+
+**Readings where the decision is silent:**
+
+- *Where the memory lives.* It is a local value of one settlement, so it is neither saved nor hashed. A restored, forked or replayed match runs the settlement again and reaches the same verdict. A question, also a replayed one, advances the request number, which ends the run. The placement of triggers begins a new one.
+- *First check.* The run begins with the first check, but its position is remembered only from the second on, when an event has shown that a number grows. A game without such a chain pays nothing, and the draw comes one check later.
+- *The position without the numbers.* Every part of the match that can decide the next check is compared whole, without the caps of the loop hash. A life total counts only up to 1, because CR 704.5a reads no more of it. A chain that lifts a player from below 1 is therefore not cut short. Object ids are compared as they are, because no object is created or moves during a run.
+- *Counter kinds with a meaning:* those of the vocabulary with all variants, everything that begins with a sign or contains "/", `lore`, `level`, `time`, `age` and `fade`, whatever their case, and `charge` on an object with the station layout or keyword. `energy`, `ticket` and `experience` are excluded too, because they belong to players and nothing clears them for objects.
+- *A counter with a limit (CR 122.4)* on any permanent counts as a reader, whatever its kind.
+- *Any reader of a life total counts*, even if only counters grow.
+- *Triggered, activated and spell abilities aren't readers.* They do nothing until a check performs nothing.
+- *Power and toughness aren't readers.* What sets them is an effect or a counter that is looked at itself.
+- *Free-form parameters* of static abilities pass if they are plain values or decode as a typed part of the DSL. A word that names a life total, counters, history, memory or native code counts as reading, except for the known actions and events.
+- *Hidden cards are not looked at* (hands, libraries, face-down objects). No ability of theirs takes part in a check, and a verdict that depended on one would reveal it (REQ-CORE-004).
+- *Several players.* With a limited range of influence, a growing chain ends for the players of `exit_loop_group`, as a repeating one does.
+- *A printed replacement ability with a number of uses* (`shield`). The host never counts its uses: `rules_for_entrant` hands it out each time without reading `shield`, which only registered effects and sandbox injections honour. A chain that may use one up is therefore never a draw, not even if its position repeats. This holds while any such ability functions, also one that has nothing to do with the chain. Counting the uses is a separate defect.
+
+**Probe of the caps in the loop position:** the position counts equal shields and equal one-shot delayed triggers only up to 32, which looked as if a chain that uses up more of them could be a wrong draw. It can't, and the tests written before any change passed. If two or more equal shields apply to an event, a player chooses one, which clears the window; 40 of them ask 39 times. Equal delayed triggers have the same condition and all trigger on the same event, so they are never used up one by one; two or more of them also ask for their order. The detector now compares the exact numbers above 32 anyway, because that is cheap: a hash that repeats with fewer of them left is recorded again and is no repeat. As many or more is still one, so a chain that keeps adding them is a draw as before.
+
+**Rationale:** CR 104.4b asks for "repeating a sequence of events with no way to stop", not for an identical position. No official ruling on growing numbers was found, so this is a judgement: if nothing reads the number, the next check does the same again. Triggers can't end the run, because under CR 704.3 they are put on the stack only after a check that performs nothing. A wrong draw is worse than a missed one, hence a whitelist whose matches list every variant. Undoing a pass restores the snapshot, log included, so the log needs only cheap snapshots.
+
+**Alternatives:** a draw after N similar steps (a threshold may lie beyond N); a general proof; covering chains that use the stack; leaving the log out of the snapshot; one shared buffer with a length (an undo would mix two branches); a hash of the position with coarser numbers in the detector itself (it would change the loop hash of every match).
