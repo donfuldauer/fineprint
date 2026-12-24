@@ -2050,3 +2050,37 @@ Consumers affected: Rust code that matches these enums exhaustively or builds a
 `BusReport` literal. Clients that show engine faults can meet the new kind and
 must not treat it as a pause. Saves and replays keep their format: no part of
 the counts is stored.
+
+## CR-101 — Replay load: definitions the engine derived, and `unconfirmedDefinitions` (#424)
+Requested by: #424   Kind: additive   Status: open
+
+Change: `ReplayLoadResult` (SRS §13.2, REQ-API-005) gains
+`unconfirmed_definitions: Vec<String>`. In the binding result of
+`loadReplayLog` it is `unconfirmedDefinitions`, an array of strings
+(TypeScript: optional member of `ReplayResult`; C#: init property
+`UnconfirmedDefinitions` of `ReplayResult`, empty by default; its constructor
+does not change).
+
+`loadReplayLog` no longer reports the definitions that the engine derived during
+the match (inline tokens, predefined tokens, copies) as missing before playback.
+An id is derived if it is `inline.` and 64 lowercase hex digits, the supplied
+database does not have it, and no deck of the log names it. After playback its
+pin is compared with the replayed match: another hash is `DefinitionChanged`;
+one that was never made is `DefinitionMissing` after a full replay. After a
+prefix, the ids not made yet are listed, ascending, in the new member. It is
+empty after a full replay and on any drift.
+
+The replay format and the drift entries do not change. The exported header
+changes only for a match with perpetual edits (EXT-DIGITAL): it pins the
+definition without the edit, where it could pin the edited hash under the same
+id. Such a pin of a derived id in an older log is accepted if playback made a
+definition with that id and hash. One of an ordinary card is `DefinitionChanged`
+as before; record the match again.
+
+Why: REQ-API-005, REQ-API-002. A host cannot supply derived definitions, so the
+log of any match that created such a token was refused.
+
+Consumers affected: Rust code that builds a `ReplayLoadResult` literal or
+destructures it exhaustively must add the field. Binding clients that load a
+prefix can read the new member; those that ignore it keep working. Existing logs
+load.

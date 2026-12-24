@@ -40,6 +40,8 @@
 //! is SRS 13.2 `exportReplayLog`. [`load_replay_log`] is `loadReplayLog`: it compares the
 //! header with the engine and the loaded database and refuses strict replay on any drift
 //! (there is no non-strict mode), then replays and checks every state-hash checkpoint.
+//! Definitions that the engine derived during the match (inline tokens, copies) are in no
+//! database: the replayed match makes them again, and its own hashes are compared instead.
 //!
 //! The module does no I/O, reads no clock and no environment, and keeps no global state (R3);
 //! the host (for example `cargo xtask golden`) reads and writes the files.
@@ -47,6 +49,7 @@
 #![deny(missing_docs)]
 
 mod codec;
+mod derived;
 pub mod golden;
 mod load;
 mod recorder;
@@ -65,6 +68,7 @@ mod recorder_tests;
 #[cfg(test)]
 mod test_support;
 
+pub(crate) use derived::derived_id;
 pub use golden::{GoldenReport, check_golden, record_scripted_game};
 pub use load::load_replay_log;
 pub(crate) use load::stage_replay;
