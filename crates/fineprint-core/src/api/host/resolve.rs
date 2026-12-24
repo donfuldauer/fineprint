@@ -711,7 +711,7 @@ impl World {
             if cast_mode == "OVERLOAD" {
                 script.effect =
                     crate::layers::overload::instructions(&script.effect, &script.slots)
-                        .map_err(failure)?;
+                        .map_err(broken)?;
                 script.slots.clear();
             }
         }
@@ -969,7 +969,7 @@ impl World {
             "CLEAVE" => (
                 Layer::L3,
                 LayerModification::SetText(
-                    crate::layers::statics::cleaved_text(&base.rules_text).map_err(failure)?,
+                    crate::layers::statics::cleaved_text(&base.rules_text).map_err(broken)?,
                 ),
             ),
             "OVERLOAD" => (

@@ -6,7 +6,8 @@
 //! The host compiles DSL payloads, never the layer ordering or the lock-in rules.
 
 use fineprint_dsl::ability::{
-    Affected as DslAffected, CharacteristicEffect, Layer, Modification, PtValue, StaticEffect,
+    AbilityBase, Affected as DslAffected, CharacteristicEffect, KeywordInstanceAST, Layer,
+    Modification, PtValue, StaticEffect,
 };
 use fineprint_dsl::card::{ColorBitmask, TextTokenStream};
 use fineprint_dsl::expr::{
@@ -540,6 +541,34 @@ pub(super) fn cda_reads_board(abilities: &[AbilityAST]) -> bool {
     })
 }
 
+/// REQ-ING-007, REQ-ING-008. The keyword ability that an `ADD_KEYWORD` with the members `members`
+/// (all but `op`) grants, or why it is refused. Play and the check at registration
+/// ([`crate::api::check_inline_tokens`]) both use it, so neither accepts what the other refuses.
+///
+/// Whether the name and the parameters are valid is the DSL's decision: the ability is serialized,
+/// as saving the match would do.
+pub(crate) fn granted_keyword(
+    members: &BTreeMap<String, serde_json::Value>,
+) -> Result<KeywordInstanceAST, String> {
+    if let Some(extra) = members.keys().find(|k| *k != "keyword" && *k != "params") {
+        return Err(format!("a granted keyword has no member {extra:?}"));
+    }
+    let name = members
+        .get("keyword")
+        .and_then(|v| v.as_str())
+        .ok_or("a granted keyword needs a name")?;
+    let mut k = KeywordInstanceAST::new(AbilityBase::new(format!("grant.{name}")), name);
+    k.params = members
+        .get("params")
+        .map(|v| serde_json::from_value(v.clone()))
+        .transpose()
+        .map_err(|_| format!("the params of keyword {name:?} are not an object"))?;
+    match serde_json::to_value(&k) {
+        Ok(_) => Ok(k),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 // CR 613.1c-f, 613.4: the registry also checks that each op belongs to its declared layer.
 pub(crate) fn compile(
     board: &Board<'_>,
@@ -558,26 +587,9 @@ pub(crate) fn compile(
         Modification::REPLACE_TEXT_WORD => {
             compile_text_effect(part).map_err(|e| unsupported(format!("STATIC: {e}")))
         }
-        "ADD_KEYWORD" if only(&["keyword", "params"]) => {
-            use fineprint_dsl::ability::{AbilityBase, KeywordInstanceAST};
-            let keyword = m
-                .params
-                .get("keyword")
-                .and_then(|v| v.as_str())
-                .filter(|s| !s.is_empty())
-                .ok_or_else(invalid)?;
-            let mut k =
-                KeywordInstanceAST::new(AbilityBase::new(format!("grant.{keyword}")), keyword);
-            k.params = m
-                .params
-                .get("params")
-                .map(|v| serde_json::from_value(v.clone()))
-                .transpose()
-                .map_err(|_| invalid())?;
-            Ok(LayerModification::AddAbility(
-                fineprint_dsl::card::AbilityAST::Keyword(k),
-            ))
-        }
+        "ADD_KEYWORD" => granted_keyword(&m.params)
+            .map(|k| LayerModification::AddAbility(AbilityAST::Keyword(k)))
+            .map_err(|why| unsupported(format!("STATIC modification {}: {why}", m.op))),
         "ADD_ABILITY" if only(&["ability"]) => Ok(LayerModification::AddAbility(
             serde_json::from_value(m.params.get("ability").ok_or_else(invalid)?.clone())
                 .map_err(|_| invalid())?,

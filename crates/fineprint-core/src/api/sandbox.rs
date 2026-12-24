@@ -3,8 +3,11 @@
 // https://mozilla.org/MPL/2.0/.
 
 //! Decision-boundary sandbox checkpoints (SRS 13.3).
+use super::super::domain::Marker;
+use super::super::host::goes_on;
 use super::*;
 use crate::sandbox::{SandboxCommand, SandboxRequest};
+use crate::view::OmniscientEvent as Event;
 
 fn rejected(error: impl fmt::Display) -> ApiError {
     ApiError::IllegalResponse(error.to_string())
@@ -60,6 +63,27 @@ fn check_resumed(
     if same { Ok(()) } else { Err(changed()) }
 }
 
+/// REQ-NET-004. The faults after which the match goes on that an edit of `before` added. The edit
+/// can run answers again, which repeats the faults that were reported with them. The next call
+/// takes all of them as reported.
+fn new_faults(before: &World, after: &World) -> Vec<Marker> {
+    let is_fault = |event: &Event| match event {
+        Event::EngineFault { kind, .. } => goes_on(kind),
+        _ => false,
+    };
+    let faults = |w: &World| -> Vec<Marker> {
+        let all = w.play.domain.iter();
+        all.filter(|(_, event)| is_fault(event)).cloned().collect()
+    };
+    let mut known = faults(before);
+    let mut new = faults(after);
+    new.retain(|(_, event)| {
+        let same = known.iter().position(|(_, e)| e == event);
+        same.map(|i| known.remove(i)).is_none()
+    });
+    new
+}
+
 impl RulesEngine {
     pub(super) fn sandbox_command(
         &mut self,
@@ -67,6 +91,9 @@ impl RulesEngine {
         request: &SandboxRequest,
     ) -> Result<StepResult, ApiError> {
         let json = serde_json::to_string(request).map_err(rejected)?;
+        // REQ-NFR-006, R12. A save and a replay read the command back from this text, which has
+        // limits of its own, such as the nesting of a node.
+        serde_json::from_str::<SandboxRequest>(&json).map_err(rejected)?;
         let s = self.sessions.get_mut(&id).ok_or(ApiError::UnknownSession)?;
         let cards = Arc::clone(&s.origin.cards);
         let mut late = Vec::new();
@@ -273,6 +300,7 @@ impl Session {
             journal.rewound.extend(self.live.definition_pins());
             journal.rewound_held.extend(self.live.held_definitions());
         }
+        let faults = new_faults(&self.live, &next);
         self.excluded = None;
         self.chunk = chunk;
         self.tap = tap;
@@ -286,7 +314,7 @@ impl Session {
         self.delta = if rewind {
             Vec::new()
         } else {
-            super::super::domain::collect(&self.live, logged, Vec::new(), Vec::new())
+            super::super::domain::collect(&self.live, logged, faults, Vec::new())
         };
         let events = if rewind {
             Vec::new()

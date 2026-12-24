@@ -18297,9 +18297,9 @@ Local run with the new settings (4 cores, no cached `target/`): build 14.7 min, 
 
 ## #426 — Inline tokens are built statically at registration
 
-**Decision:** the smoke test builds every inline token that a definition states, on every face and in every kind of ability, before the trial resolution. It walks the serialized abilities with an explicit stack and expands keywords, as the search for unplayable keywords does. Each token is built by the two functions that play uses (`inline_spec` and `token_card`), so the check has no rules of its own about what a token may say. Any failure is a fault that names the ability of the card. A parsed definition becomes UNSUPPORTED and an override is refused. The check is not narrowed to malformed names: a token without card types, with an unknown member or with an unknown color can't be created either, and no fixture, existing test or ingested definition that was run needs one. Faults that planning finds (duplicate ids, zones, unplayable keywords) are still reported first. A token that reaches play without the check is an error, not a panic.
+**Decision:** the smoke test builds every inline token that a definition states, on every face and in every kind of ability, before the trial resolution. It walks the serialized abilities with an explicit stack and expands keywords, as the search for unplayable keywords does. Each token is built by the two functions that play uses (`inline_spec` and `token_card`), so the check has no rules of its own about what a token may say. Any failure is a fault that names the ability of the card. A parsed definition becomes UNSUPPORTED and an override is refused. The check is not narrowed to malformed names: a token without card types, with an unknown member or with an unknown color can't be created either, and no fixture, existing test or ingested definition that was run needs one. Faults that planning finds (duplicate ids, zones, unplayable keywords) are still reported first. A token that reaches play without the check is an error, not a panic. Since #412 it is left out with a fault, and the match goes on.
 
-A well-formed name that no keyword has, such as "x", is accepted as before. A malformed name in `ADD_KEYWORD` is outside this check: it causes errors but no panic.
+A well-formed name that no keyword has, such as "x", is accepted as before. A malformed name in `ADD_KEYWORD` was outside this check; since #429 it is a fault too (see "#429 — Keyword names of ADD_KEYWORD are checked at registration").
 
 **Rationale:** REQ-ING-007, REQ-ING-008, REQ-ING-010a. The trial resolves only the spell, whose costs are paid beforehand. It never resolves an activated ability, or a triggered ability that the resolution doesn't trigger, and it returns earlier for lands and placed cards. Resolving those abilities would need costs, targets, conditions and zones for each of them.
 
@@ -18357,6 +18357,26 @@ A well-formed name that no keyword has, such as "x", is accepted as before. A ma
 
 **Alternatives:** recording the world in the middle of a resolution (the rest of the instructions is not part of it); a list of the reasons of nested windows (each new window repeats the defect, and questions after a window are missed); refusing forks and edits inside a resolution (they work at every other nested question); telling the host that a sample has no window (it reveals the library); sampling shown cards anew (it contradicts what the viewer saw); refusing the fork when a random result doesn't come out again (forks at such questions worked before, and a random discard from 7 cards would fail for about 8% of the salts, a shuffle followed by a reveal far more often).
 
+## #429 — Keyword names of ADD_KEYWORD are checked at registration
+
+**Decision:** one function, `granted_keyword` in `layers/statics.rs`, turns the members of an `ADD_KEYWORD` into the keyword ability or says why it is refused. Play (static abilities, resolved effects and `InjectContinuousEffect`) and registration both use it.
+
+- *What is refused:* a missing name or one that isn't a string, a name that doesn't match `[A-Z][A-Z0-9_]*`, `params` that aren't an object or that the serializer refuses (such as an empty key), and any member other than `keyword` and `params`. Play already refused other members, which stopped the match while the card counted as usable.
+- *Who decides:* the DSL. The function serializes the ability, which is the check that saving the match runs.
+- *Where:* the walk of #426 over every ability of every face, with keyword expansions. The fault names the ability of the card. Faults of planning come first, then those of inline tokens, then these, and then those of the trial.
+- *In play:* a refused modification is an error, as for the inline tokens of #426, and not ignored. The step that would apply it fails each time, so a match that runs an UNSUPPORTED card under the `Warn` policy can't get past it without a concession or a sandbox edit. It can be saved and restored. #412 changes this: the modification is left out with a `DEFINITION_ERROR` fault, and the match goes on.
+
+Two other things were accepted and could not be saved, and are refused now:
+
+- A resolved effect in layer 7a that doesn't define a characteristic (`isCDA`). The host registered it without the check of `GameState::register_effect`. Registration reports it, and play returns an error. Since #412 play leaves it out and reports the fault.
+- A sandbox command whose text is nested deeper than the JSON reader allows. The DSL limits only the injected node, and the command adds levels around it. The command is rejected.
+
+A well-formed name that no keyword has is accepted as before.
+
+**Rationale:** REQ-ING-007, REQ-ING-008, REQ-ING-010a. With one function, registration, play and saving can't disagree. Ignoring the modification would silently run an incomplete card, which REQ-ING-008 forbids.
+
+**Alternatives:** a second validator of names, or making the one of the DSL public (not needed, as serializing runs it); typing `ADD_KEYWORD` in the DSL schema (a contract change); saving malformed names (the DSL refuses to read them back); compiling every modification at registration (this would also find the errors that stop a match but don't affect saving, such as an unknown operation in a resolved effect, and is a separate item). Since #412 those errors no longer stop a match.
+
 ## #412 — What a match does when a definition can't be carried out
 
 **Decision:** no registered definition refuses a player's answer. What it can't do is left out in the smallest unit, a public fault is reported, and the match goes on. An answer that is really invalid is still refused, keeps the same question open and cancels nothing.
@@ -18388,6 +18408,8 @@ A well-formed name that no keyword has, such as "x", is accepted as before. A ma
 - *A permanent with a static ability and an entry rule of its own* could not be planned, because its projection had no timestamp. The projection gives it one (CR 613.7d). The trial of a land found this.
 - *A copy exception with a card type that no object can have* is refused when the token is defined, in play and at registration. Such a token had no characteristics, which failed later.
 - *A duration* (`FOR_AS_LONG_AS`) whose condition can't be evaluated any more has ended.
+- *A cast mode that rewrites the text* (overload, cleave) and can't, because a target names no slot or a bracket isn't opened, reverses the casting with a fault (point 8). The ordinary mode stays available.
+- *A sandbox command* reports the faults that it causes in its own step. The faults that were reported before it aren't repeated.
 
 **Rationale:** by analogy with CR 101.3, 609.3 and 608.2c, as in #409, and with CR 614.6 for point 4. Point 13 follows CR 601.2 and 734.1. CR 608.2n and 608.3e are the model for where the object of point 9 goes. No rule covers text that an engine can't evaluate, or the range of its numbers. CR 107.2 is not the basis: it speaks of a number that can't be determined, and a broken definition is no such number. Reading it as 0 would hide the defect and could make a cost free.
 

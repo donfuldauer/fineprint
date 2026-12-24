@@ -448,8 +448,8 @@ fn check(d: &CardDefinitionDSL) -> Result<(), String> {
     crate::api::check_event_subjects(d)?;
     let modal = d.layout == LayoutBehavior::DfcModal;
     let plan = plan_face(d, 0)?;
-    // REQ-ING-010a. The trial resolves only the spell, so the tokens of every other ability are
-    // built here. A fault that planning either face finds is reported first.
+    // REQ-ING-010a. The trial resolves only the spell, so the tokens and the granted keywords of
+    // every other ability are built here. A fault that planning either face finds is reported first.
     if let Err(why) = crate::api::check_inline_tokens(d) {
         if modal {
             plan_face(d, 1)?;

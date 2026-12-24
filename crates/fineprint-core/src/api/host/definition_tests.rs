@@ -228,16 +228,21 @@ impl Match {
         own
     }
 
-    /// The offered action of player 1 that `step` names: a card, or a permanent after "!".
+    /// The offered action of player 1 that `step` names: a card, a card and a cast mode after "@",
+    /// or a permanent after "!".
     fn action(&self, q: &PendingChoiceRequest, step: &str) -> Option<R> {
         let ChoicePayload::PriorityAction { actions, .. } = &q.payload else {
             return None;
         };
         let state = self.state();
         let wanted = |a: &&R| match a {
-            R::InitiateCast { object, .. } | R::PlayLand { object, .. } => {
-                Self::name(&state, *object) == step
+            R::InitiateCast {
+                object, cast_mode, ..
+            } => {
+                let name = Self::name(&state, *object);
+                name == step || format!("{name}@{cast_mode}") == step
             }
+            R::PlayLand { object, .. } => Self::name(&state, *object) == step,
             R::Activate { object, .. } => {
                 step.strip_prefix('!') == Some(&Self::name(&state, *object))
             }
@@ -453,6 +458,82 @@ fn req_api_002_granted_ability_with_a_bad_name_never_stops_the_match() {
         assert_eq!(m.life(0), 23, "{name}");
         assert_eq!(faults, [[BROKEN]], "{name}");
         assert_eq!(m.permanents("test.next").len(), 1);
+    }
+}
+
+// REQ-API-002, REQ-DSL-010, REQ-NET-004. CR 101.3, 609.3. The amount is read after the token was
+// made, and the token goes back too.
+#[test]
+fn req_api_002_empowering_with_a_bad_number_is_left_out() {
+    for n in unknown() {
+        let x = json!({"op":"EMPOWER_ALLY","n":n});
+        left_out("EMPOWER_ALLY", &x, BROKEN);
+        let maker = thing("test.maker", json!([enters(between(&x))]));
+        let (m, _) = play(&[maker], &["test.maker"], 1);
+        assert_eq!(
+            m.state()["zones"]["battlefield"].as_array().map(Vec::len),
+            Some(1)
+        );
+    }
+}
+
+// REQ-CAST-001, REQ-NET-004. CR 734.1, 702.96c, 702.148b. A cast mode that rewrites the text of the
+// spell reverses the casting if the definition makes that impossible. The ordinary mode is unharmed.
+#[test]
+fn req_cast_001_cast_mode_with_an_impossible_text_is_reversed() {
+    let mode = |name: &str| {
+        json!({"kind":"KEYWORD","abilityId":"mode","keyword":name,
+            "params":{"cost":[{"cost":"PAY_MANA","mana":"{0}"}]}})
+    };
+    // A target of a slot that the ability doesn't have.
+    let lost = json!({"op":"DESTROY","objects":{"ref":"TARGET","slot":9}});
+    let run = |effect: Value| json!({"kind":"SPELL","abilityId":"run","effect":effect});
+    let overload = card(
+        "test.maker",
+        "Sorcery",
+        "{0}",
+        json!([mode("OVERLOAD"), run(json!([gain(&lit(1)), lost]))]),
+    );
+    let mut cleave = card(
+        "test.maker",
+        "Sorcery",
+        "{0}",
+        json!([mode("CLEAVE"), run(json!([gain(&lit(1))]))]),
+    );
+    cleave.faces[0].text = serde_json::from_value(json!([
+        {"id":"t","kind":"LITERAL","text":"one] two"}]))
+    .expect("text");
+    let cleave = cleave.seal().expect("seals");
+    for (d, name) in [(overload, "OVERLOAD"), (cleave, "CLEAVE")] {
+        let mut m = Match::new(&[d], 6);
+        let step = format!("test.maker@{name}");
+        for _ in 0..200 {
+            let q = m.pending().expect("question");
+            if let Some(a) = Some(())
+                .filter(|()| m.is_open(&q))
+                .and_then(|()| m.action(&q, &step))
+            {
+                let before = m.state()["zones"]["hands"].clone();
+                m.answer(a).expect("an offered action is accepted");
+                // The modes, targets and costs of the casting, if it asks for them.
+                while m.faults().is_empty() {
+                    let q = m.pending().expect("question");
+                    let mut a = Match::usual(&q);
+                    if let R::ConfigureCosts { alternative, .. } = &mut a {
+                        *alternative = Some(0);
+                    }
+                    m.answer(a).expect("no refusal");
+                }
+                assert_eq!(m.faults(), [BROKEN], "{name}");
+                assert_eq!(m.state()["zones"]["stack"], json!([]), "{name}");
+                assert_eq!(m.state()["zones"]["hands"], before, "{name}");
+                assert_eq!(m.life(0), 20, "{name}");
+                assert!(m.is_open(&m.pending().expect("priority")), "{name}");
+                break;
+            }
+            m.answer(Match::usual(&q)).expect("no refusal");
+        }
+        assert!(!m.faults().is_empty(), "{name} was not offered");
     }
 }
 

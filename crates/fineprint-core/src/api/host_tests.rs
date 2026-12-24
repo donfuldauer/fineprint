@@ -419,3 +419,11 @@ fn req_sba_001_paired_shared_thresholds() {
         });
     }
 }
+
+impl World {
+    /// REQ-API-002. Whether the next step of this world ends with a hard error, as after a broken
+    /// invariant.
+    pub(in crate::api) fn break_invariant(&mut self, broken: bool) {
+        self.play.error = broken.then(|| failure("invariant".into()));
+    }
+}

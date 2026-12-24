@@ -55,6 +55,8 @@ use crate::zones::{MoveRequest, Position, ZoneKind, Zones, ZonesConfig};
 mod advice;
 mod demo_stack;
 #[cfg(test)]
+mod failed_call_tests;
+#[cfg(test)]
 mod paused_tests;
 #[cfg(feature = "simulation")]
 mod simulation;

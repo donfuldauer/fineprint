@@ -2,17 +2,18 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
-//! The check that every token instruction of a definition can be read and its token built, as
-//! far as the definition alone tells, whatever kind of ability holds it (REQ-ING-007, REQ-ING-009,
-//! REQ-ING-010a).
+//! The check that every token instruction of a definition can be read and its token built, and that
+//! every granted keyword can be built, as far as the definition alone tells, whatever kind of
+//! ability holds it (REQ-ING-007, REQ-ING-009, REQ-ING-010a).
 //!
-//! The trial of the smoke test resolves only the spell, so it never creates the tokens of the
-//! other abilities. This check builds each token with the functions that play uses and has no
-//! rules of its own about what a token may say.
+//! The trial of the smoke test resolves only the spell, so it never creates the tokens and the
+//! grants of the other abilities. This check builds each of them with the functions that play uses
+//! and has no rules of its own about what a token or a keyword may say.
 use super::tokens::{check_copy, token_card};
 use crate::choice::{DefinitionError, Interrupt};
 use crate::effects::{check_modifiers, copy_exceptions, inline_spec};
-use fineprint_dsl::ability::{AbilityBase, KeywordInstanceAST};
+use crate::layers::statics::granted_keyword;
+use fineprint_dsl::ability::{AbilityBase, KeywordInstanceAST, Layer};
 use fineprint_dsl::card::{AbilityAST, CardDefinitionDSL};
 use fineprint_dsl::vocab::RulesVocabulary;
 use serde_json::{Map, Value};
@@ -104,6 +105,22 @@ fn reason(e: Interrupt) -> String {
     }
 }
 
+/// Why play would leave out the continuous effect or the modification `map`, if it is one that would
+/// make a match impossible to save (REQ-ING-008).
+fn refused(map: &Map<String, Value>) -> Option<String> {
+    let text = |key: &str| map.get(key).and_then(Value::as_str);
+    if text("op") == Some("ADD_KEYWORD") {
+        let members = map.iter().filter(|(k, _)| *k != "op");
+        let members = members.map(|(k, v)| (k.clone(), v.clone())).collect();
+        return granted_keyword(&members).err();
+    }
+    // As `GameState::register_effect`.
+    (text("type") == Some("CHAR")
+        && text("layer") == Some(Layer::L7a.as_str())
+        && map.get("isCDA") != Some(&Value::Bool(true)))
+    .then(|| "an effect in layer 7a must define a characteristic".into())
+}
+
 /// The abilities that a keyword stands for, if `map` has or grants one that wasn't expanded yet.
 fn expansion(map: &Map<String, Value>, seen: &mut Seen) -> Vec<Value> {
     let text = |key: &str| map.get(key).and_then(Value::as_str);
@@ -119,7 +136,7 @@ fn expansion(map: &Map<String, Value>, seen: &mut Seen) -> Vec<Value> {
     }
     let mut k = KeywordInstanceAST::new(AbilityBase::new("search".to_owned()), name);
     k.params = params.and_then(|p| serde_json::from_value(p.clone()).ok());
-    // An invalid or unknown keyword is no matter of this check.
+    // An unknown keyword is no matter of this check, and [`refused`] reports an invalid one.
     super::combat::ALL_KEYWORDS
         .expand(&k)
         .map(|e| e.abilities)
@@ -129,9 +146,11 @@ fn expansion(map: &Map<String, Value>, seen: &mut Seen) -> Vec<Value> {
         .collect()
 }
 
-/// Builds every inline token that `ability` states or a keyword in it stands for.
-fn check(ability: &AbilityAST, seen: &mut Seen) -> Result<(), String> {
+/// Reads every token instruction that `ability` states or a keyword in it stands for. The result is why
+/// play would leave out another part of it, if it would.
+fn check(ability: &AbilityAST, seen: &mut Seen) -> Result<Option<String>, String> {
     let root = serde_json::to_value(ability).map_err(|e| e.to_string())?;
+    let mut fault = None;
     let mut todo = vec![(root, 0)];
     while let Some((v, depth)) = todo.pop() {
         if depth > MAX_DEPTH {
@@ -140,6 +159,7 @@ fn check(ability: &AbilityAST, seen: &mut Seen) -> Result<(), String> {
         match v {
             Value::Object(map) => {
                 build(&map).map_err(reason)?;
+                fault = fault.or_else(|| refused(&map));
                 todo.extend(expansion(&map, seen).into_iter().map(|v| (v, depth + 1)));
                 todo.extend(map.into_iter().map(|(_, v)| (v, depth + 1)));
             }
@@ -147,14 +167,20 @@ fn check(ability: &AbilityAST, seen: &mut Seen) -> Result<(), String> {
             _ => {}
         }
     }
-    Ok(())
+    Ok(fault)
 }
 
-/// REQ-ING-007, REQ-ING-010a, CR 111.3. Refuses a definition with a token instruction that play
-/// could not carry out, on any face and in any ability. The fault names the ability of the card.
+/// REQ-ING-007, REQ-ING-008, REQ-ING-010a, CR 111.3. Refuses a definition with a token instruction
+/// that play could not carry out, or with a granted keyword or an effect that play leaves out because
+/// the match could not be saved with it, on any face and in any ability. The fault names the ability
+/// of the card. A fault of a token is reported before the others.
 pub(crate) fn check_inline_tokens(d: &CardDefinitionDSL) -> Result<(), String> {
     let mut seen = Seen::new();
-    d.faces.iter().flat_map(|f| &f.abilities).try_for_each(|a| {
-        check(a, &mut seen).map_err(|why| format!("{}: {why}", a.base().ability_id))
-    })
+    let mut first = None;
+    for a in d.faces.iter().flat_map(|f| &f.abilities) {
+        let named = |why: String| format!("{}: {why}", a.base().ability_id);
+        let fault = check(a, &mut seen).map_err(named)?;
+        first = first.or_else(|| fault.map(named));
+    }
+    first.map_or(Ok(()), Err)
 }

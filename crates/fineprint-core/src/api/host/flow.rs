@@ -13,6 +13,7 @@ use crate::layers::{
     PlayerPassEffect, PostLayerEffects, RuleEffect,
 };
 use crate::memory::{ChoiceValue, DurableRef, LinkEntry};
+use crate::state::StateError;
 use crate::triggers::{DelayedTriggerId, DelayedTriggers, EventField, PendingTrigger};
 use fineprint_base::ids::{EffectId, LinkId, Timestamp};
 use fineprint_dsl::ability::{
@@ -520,6 +521,13 @@ impl ContinuousHost for World {
         mut parts: Vec<(EffectId, ContinuousEffect)>,
         window: Option<ForAsLongAsWindow>,
     ) -> Result<bool, ChoiceError> {
+        // REQ-LAYER-001. As `GameState::register_effect`: a state that has one can't be saved.
+        if parts
+            .iter()
+            .any(|(_, e)| e.layer == Layer::L7a && !e.is_cda)
+        {
+            return Err(undone(StateError::NonCdaInLayer7a));
+        }
         let ctx = self.flow_context()?;
         for (_, e) in &mut parts {
             if let Affected::Selector(sel) = &e.affected {
