@@ -182,6 +182,7 @@ impl World {
             }
         }
         let mut left = Vec::new();
+        let mut unattached = Vec::new();
         for &p in &seats {
             if !self.has_lost(p) || !self.play.departed.insert(p) {
                 continue;
@@ -217,6 +218,11 @@ impl World {
                 self.pop_entry(id);
                 if let Some(permanent) = self.permanents.get(id) {
                     left.push((id, permanent.status().phased_out));
+                    let own = self.permanents.attached_to(id).map(|host| (id, host));
+                    let host = AttachTarget::Permanent(id);
+                    let others = self.permanents.attachments_of(host);
+                    let links = own.into_iter().chain(others.into_iter().map(|a| (a, host)));
+                    self.end_links(links.collect(), &mut unattached)?;
                     self.permanents
                         .leave(id)
                         .map_err(|e| failure(format!("departure: {e:?}")))?;
@@ -225,6 +231,13 @@ impl World {
                     .cease_to_exist(id)
                     .map_err(|e| failure(format!("departure: {e:?}")))?;
             }
+            // CR 701.3d. What was attached to the player is not when that player leaves.
+            let host = AttachTarget::Player(p);
+            let links = self.permanents.attachments_of(host);
+            self.end_links(
+                links.into_iter().map(|a| (a, host)).collect(),
+                &mut unattached,
+            )?;
             self.expire_flow(None)?;
             let abilities: Vec<_> = self
                 .play
@@ -259,6 +272,12 @@ impl World {
             .iter()
             .filter(|(_, phased_out)| !phased_out)
             .map(|&(id, _)| left_the_game(id))
+            // CR 603.10c, 701.3d.
+            .chain(
+                unattached
+                    .into_iter()
+                    .map(crate::triggers::unattached_event),
+            )
             .collect();
         if !events.is_empty() && !self.play.suppress_triggers {
             self.observe(&before, &events)?;
@@ -280,6 +299,36 @@ impl World {
         }
         Ok(())
     }
+    /// CR 701.3d, 800.4a. Ends the attachment `links` of a departure, each with its host, and
+    /// reports them. CR 702.26k: a link of a phased-out permanent ends in silence.
+    fn end_links(
+        &mut self,
+        links: Vec<(ObjectId, AttachTarget)>,
+        unattached: &mut Vec<ObjectId>,
+    ) -> Result<(), Interrupt> {
+        let phased_out = |w: &World, id| {
+            let permanent = w.permanents.get(id);
+            permanent.is_some_and(|p| p.status().phased_out)
+        };
+        for (attachment, host) in links {
+            self.permanents
+                .detach(attachment)
+                .map_err(|e| failure(format!("departure: {e:?}")))?;
+            if phased_out(self, attachment)
+                || matches!(host, AttachTarget::Permanent(id) if phased_out(self, id))
+            {
+                continue;
+            }
+            self.publish(crate::view::OmniscientEvent::AttachmentChanged {
+                attachment,
+                from: Some(crate::api::domain::attachment(host)),
+                to: None,
+            });
+            unattached.push(attachment);
+        }
+        Ok(())
+    }
+
     /// CR 608.2h. Keep the last known information of the phased-in permanents among `owned` from
     /// `before` the departures (CR 704.8: nothing that left with them has changed them yet).
     fn remember_departing_permanents(

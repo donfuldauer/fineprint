@@ -30,6 +30,20 @@ fn names_that_player(ability: &TriggeredAbilityAST) -> bool {
     serde_json::to_value(ability).is_ok_and(|v| refers(&v))
 }
 
+/// CR 608.2h, 113.7a. Keeps the object `host` that the source of a triggered `ability` is attached
+/// to, if the ability reads it.
+pub(super) fn bind_host(
+    bindings: &mut BTreeMap<String, EventField>,
+    ability: &TriggeredAbilityAST,
+    host: Option<Referent>,
+) {
+    if let Some(Referent::Object(host)) = host
+        && super::activated_keywords::reads_host(ability)
+    {
+        bindings.insert(interp::FORMER_HOST.into(), EventField::Object(host));
+    }
+}
+
 pub(super) fn bind_fields(ctx: &mut EvalContext, fields: &BTreeMap<String, EventField>) {
     for (k, v) in fields {
         let item = match v {
@@ -560,6 +574,7 @@ impl World {
         for mut t in waiting {
             if let Some(a) = self.triggered(t.source, &t.ability_id) {
                 self.default_trigger_x(t.source, &a, &mut t.bindings);
+                bind_host(&mut t.bindings, &a, self.attached_to(t.source));
                 self.play
                     .waiting
                     .push((PendingTrigger::from_waiting(t, &a, origin), a));
@@ -689,6 +704,9 @@ impl World {
                 &*self
             };
             if let Some((a, op)) = registered.trigger_with_origin(t.source, &t.ability_id) {
+                let host = registered.attached_to(t.source);
+                let host = host.or_else(|| before.attached_to(t.source));
+                bind_host(&mut t.bindings, &a, host);
                 if let Some(x) = self
                     .trigger_source_x(t.source)
                     .or_else(|| before.trigger_source_x(t.source))
@@ -1521,6 +1539,11 @@ impl World {
                 .chain(inherent)
                 .collect(),
         )?;
+        // CR 603.8, 113.2c. The board is still the one on which the state triggers triggered.
+        let state_key = |w: &World, t: &PendingTrigger| {
+            let source = t.source.filter(|_| t.origin == TriggerOrigin::State)?;
+            Some(w.limit_key(source, &t.ability_id))
+        };
         for s in &placement.stacked {
             let t = &s.trigger;
             let a = t
@@ -1537,6 +1560,9 @@ impl World {
                 a.map(|a| a.effect.clone()).unwrap_or_default(),
             )
             .select(&s.modes);
+            if let Some(key) = state_key(self, t) {
+                self.play.state_keys.insert(id, key);
+            }
             if let Some(source) = t.source {
                 self.play.flip_snapshot.insert(
                     id,
@@ -1610,9 +1636,9 @@ impl World {
                     ability_id: removed.trigger.ability_id.clone(),
                     reason: crate::view::TriggerRemovedReason::NoLegalTargets,
                 });
-                self.play
-                    .state_triggers
-                    .instance_left_stack(id, &removed.trigger.ability_id);
+                if let Some(key) = state_key(self, &removed.trigger) {
+                    self.play.state_triggers.instance_left_stack(id, &key);
+                }
             }
         }
         Ok(placement)

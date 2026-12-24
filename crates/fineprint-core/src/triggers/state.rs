@@ -19,8 +19,9 @@ use crate::memory::MemoryTable;
 /// The state-trigger tracker (REQ-EVENT-002, CR 603.8): which state-trigger instances are
 /// outstanding.
 ///
-/// An instance is (source, ability id), as listed by [`TriggerEnv::registrations`]; separate
-/// instances are independent (CR 113.2c). An instance is **outstanding** from the moment it
+/// An instance is (source, [`TriggerEnv::limit_key`]), as listed by
+/// [`TriggerEnv::registrations`]; the key is the ability id unless the environment names the
+/// copies of one ability apart. Separate instances are independent (CR 113.2c). An instance is **outstanding** from the moment it
 /// triggers until the caller reports with [`StateTriggers::instance_left_stack`] that it
 /// resolved, was countered, was removed (including at placement for having no legal choice)
 /// or otherwise left the stack; while outstanding it does not trigger again (CR 603.8).
@@ -78,7 +79,9 @@ impl StateTriggers {
             let Trigger::State(pred) = &reg.ability.trigger else {
                 continue;
             };
-            let key = (reg.source, reg.ability.base.ability_id.clone());
+            // CR 113.2c: a copy is told from the others by what granted it, not by its place
+            // among them, which changes as they come and go.
+            let key = (reg.source, env.limit_key(StateView::PostEvent, reg));
             // CR 603.8: no new instance while the existing one has not left the stack.
             if self.outstanding.contains(&key) {
                 continue;
@@ -94,18 +97,18 @@ impl StateTriggers {
                 continue;
             }
             if let Some(limit) = &reg.ability.limit {
-                let name = env.limit_key(StateView::PostEvent, reg);
-                let used = super::detect::counts(memory, reg.source, &name, turn);
+                let name = &key.1;
+                let used = super::detect::counts(memory, reg.source, name, turn);
                 if !super::detect::within(limit, used) {
                     continue;
                 }
-                super::detect::record(memory, reg.source, &name, turn, used);
+                super::detect::record(memory, reg.source, name, turn, used);
             }
-            self.outstanding.insert(key.clone());
+            self.outstanding.insert(key);
             out.push(WaitingTrigger {
                 source: reg.source,
                 controller: reg.controller,
-                ability_id: key.1,
+                ability_id: reg.ability.base.ability_id.clone(),
                 look_back: None,
                 event_indices: Vec::new(),
                 bindings: BTreeMap::new(),
@@ -114,7 +117,8 @@ impl StateTriggers {
         out
     }
 
-    /// Reports that the instance (`source`, `ability_id`) resolved, was countered, was removed
+    /// Reports that the instance (`source`, `ability_id`; its [`TriggerEnv::limit_key`] from when
+    /// it triggered, if that differs) resolved, was countered, was removed
     /// (including at placement for having no legal choice) or otherwise left the stack
     /// (CR 603.8). Returns true iff it was outstanding. The next [`StateTriggers::check`]
     /// re-checks it: it triggers again only if its object is still listed (still in the same

@@ -351,16 +351,19 @@ impl World {
             .replacing
             .push((rule.source, rule.ability.base.ability_id.clone()));
         let mut ctx = environment::context(rule.controller, rule.source);
+        let log = self.events.log().len();
+        let outer = self.play.hooks.flow.effect_start.replace(log);
         let outcome = instructions.iter().try_for_each(|i| {
             self.instruction(choices, &ctx, i)?;
             if let Some(old) = ctx.source
                 && self.zones.object(old).is_none()
                 && let Some(new) = self.public_successor(old)
             {
-                ctx.source = Some(new);
+                super::activated_keywords::follow_to(&mut ctx, new);
             }
             Ok(())
         });
+        self.play.hooks.flow.effect_start = outer;
         self.play.hooks.replacing.pop();
         outcome
     }
