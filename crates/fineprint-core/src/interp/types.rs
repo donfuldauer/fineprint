@@ -217,6 +217,11 @@ pub trait InterpEnv {
     /// The object or player `object` is attached to, if any (an Aura or similar can be
     /// attached to a player). `ENCHANTED`, `EQUIPPED` and `ATTACHED_TO` all read this.
     fn attached_to(&self, object: ObjectId) -> Option<Referent>;
+    /// What an object that has gone was attached to when it left (CR 608.2h), for `ATTR` only.
+    /// `None` for an object that is still there. The default knows no such host.
+    fn last_attached_to(&self, _object: ObjectId) -> Option<Referent> {
+        None
+    }
     /// The defending player `attacker`'s abilities refer to (CR 508.5): the player `attacker`
     /// is attacking, the controller of the luminary it is attacking, or the protector of
     /// the battle it is attacking; and, if `attacker` is no longer attacking (removed from
@@ -245,6 +250,16 @@ pub trait InterpEnv {
     /// division by zero. `None` makes it an error. A host on the real game state uses 0
     /// (CR 107.2), so that no definition can stop a match.
     fn undetermined(&self) -> Option<i64> {
+        None
+    }
+    /// Whether `object` has left its zone since the effect being carried out began (CR 608.2h),
+    /// for `ATTR` only. The default knows no such effect.
+    fn left_during_effect(&self, _object: ObjectId) -> bool {
+        false
+    }
+    /// The permanent that `object` became, if the effect being carried out put it onto the
+    /// battlefield (CR 400.7j), for `ATTR` only. The default knows no such effect.
+    fn put_onto_battlefield(&self, _object: ObjectId) -> Option<ObjectId> {
         None
     }
     /// The current value of a rewritable word token of `source` (SRS §14.5).

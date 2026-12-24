@@ -49,6 +49,7 @@ pub(crate) use undefined_x_limits::check_chosen_x;
 mod control_host;
 mod designation;
 mod environment;
+mod fixed_refs;
 mod flow;
 #[cfg(test)]
 mod flow_tests;
@@ -409,7 +410,8 @@ impl World {
         &mut self,
         choices: &mut ChoiceContext<'_>,
     ) -> Result<crate::resolve::ResolveOutcome, Interrupt> {
-        self.play.hooks.flow.begin_resolution();
+        let log = self.events.log().len();
+        self.play.hooks.flow.begin_resolution(log);
         self.play.hooks.resolving_x = None;
         let result = self.resolve_entry(choices);
         self.play.hooks.flow.end_resolution();
@@ -1731,6 +1733,8 @@ pub(super) fn procedure(tap: Tap) -> Procedure {
 #[cfg(test)]
 #[path = "host_tests.rs"]
 mod host_tests;
+#[cfg(test)]
+mod lead_tests;
 
 #[cfg(test)]
 mod symbols_tests;

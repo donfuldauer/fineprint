@@ -29,7 +29,8 @@ fn two_targets() -> (Env, EvalContext) {
 }
 
 // REQ-ARCH-002, CR 101.3: a two-target selector with one target gone selects the survivor (count
-// 1), reports the gone one, and ATTR sums over the survivor only.
+// 1) and reports the gone one, while ATTR also reads the last known information of the gone one
+// (CR 608.2h).
 #[test]
 fn req_arch_002_two_targets_one_gone() {
     let (mut env, c) = two_targets();
@@ -39,7 +40,8 @@ fn req_arch_002_two_targets_one_gone() {
         val(&env, &c, &attr(bound("$targets"), ObjectAttr::Power)),
         8
     );
-    // Target 1 leaves the battlefield (LKI captured: still gone for a target, CR 608.2b).
+    // Target 1 leaves the battlefield during the resolution (LKI captured): the slot stays filled.
+    // A target that was illegal before it would be an empty slot (CR 608.2b).
     env.vanish_with_lki(oid(1));
     assert_eq!(
         select_objects(&env, &c, &sel),
@@ -51,19 +53,19 @@ fn req_arch_002_two_targets_one_gone() {
     assert_eq!(val(&env, &c, &count(sel)), 1);
     assert_eq!(
         val(&env, &c, &attr(bound("$targets"), ObjectAttr::Power)),
-        5
+        8
     );
     assert_eq!(
         val(&env, &c, &attr(bound("$targets"), ObjectAttr::Toughness)),
-        6
+        10
     );
-    // The same via the two slots: the gone slot contributes 0, the other still counts.
+    // The same via the two slots.
     let sum = math(
         MathOp::Add,
         attr(target(0), ObjectAttr::Power),
         attr(target(1), ObjectAttr::Power),
     );
-    assert_eq!(val(&env, &c, &sum), 5);
+    assert_eq!(val(&env, &c, &sum), 8);
     assert_eq!(
         resolve_reference(&env, &c, &target(0)),
         Ok(Resolution {
@@ -78,7 +80,7 @@ fn req_arch_002_two_targets_one_gone() {
             ignored: Vec::new(),
         })
     );
-    // Both gone: nothing left, still no error.
+    // Both gone: nothing to select, still no error. Only target 1 has last known information.
     env.vanish(oid(2));
     assert_eq!(
         select_objects(&env, &c, &ObjectSelectorAST::Ref(bound("$targets"))),
@@ -87,7 +89,7 @@ fn req_arch_002_two_targets_one_gone() {
             ignored: vec![Ignored::Gone(obj(1)), Ignored::Gone(obj(2))],
         })
     );
-    assert_eq!(val(&env, &c, &sum), 0);
+    assert_eq!(val(&env, &c, &sum), 3);
 }
 
 fn val(env: &Env, c: &EvalContext, v: &ValueExpressionAST) -> i64 {

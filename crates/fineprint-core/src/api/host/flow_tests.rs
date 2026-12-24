@@ -7,7 +7,7 @@ use super::super::test_support::{P1, P2};
 use super::host_tests::{with_choices, world};
 use super::*;
 use crate::choice::{ChoiceSession, Status};
-use crate::interp::{InterpEnv, PlayerStat};
+use crate::interp::{self, InterpEnv, PlayerStat};
 use fineprint_dsl::effect::{DurationAST, Instruction, MemoryStore, RememberSource, TapAction};
 use fineprint_dsl::expr::{PlayerSelectorAST, ReferenceAST, ValueExpressionAST};
 use serde_json::json;
@@ -72,7 +72,12 @@ fn req_dsl_010_remembered_lists_follow_live_generations() {
             .expect("move");
         let mut local = ctx.clone();
         w.install_links(&mut local);
-        assert!(local.linked["seen"].is_empty());
+        // CR 400.7, 608.2h: the list names the object that has gone, not the card in the
+        // graveyard, so an action finds nothing and only its information is read.
+        assert_eq!(local.linked["seen"], [interp::Referent::Object(id)]);
+        let seen = ObjectSelectorAST::Ref(ReferenceAST::Remembered { key: "seen".into() });
+        let found = interp::select_objects(w, &local, &seen).expect("selects");
+        assert!(found.items.is_empty());
     });
 }
 

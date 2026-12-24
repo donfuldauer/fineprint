@@ -1149,9 +1149,11 @@ impl World {
             if t.bindings.contains_key("$storm") {
                 storm_source = Some(source);
             }
-            self.play
-                .state_triggers
-                .instance_left_stack(source, &t.ability_id);
+            // CR 603.8, 113.2c. The copy that triggered can trigger again, whatever copies the
+            // source has now. A copy of the triggered ability itself has no key.
+            if let Some(key) = self.play.state_keys.remove(&id) {
+                self.play.state_triggers.instance_left_stack(source, &key);
+            }
         }
         self.play.stack.retain(|e| e.id != id);
         if let Some(source) = storm_source
@@ -1532,6 +1534,7 @@ impl ResolveState for World {
         }
         self.begin_undefined_x(choices, &mut ctx, e, &e.instructions[index])?;
         self.follow_source(&mut ctx, e, index);
+        self.follow_host(&mut ctx, e);
         for t in &check.legal {
             let i = t.slot as usize;
             if i > 4096 {

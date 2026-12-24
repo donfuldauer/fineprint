@@ -30,7 +30,7 @@ use super::{
     EffectHost, env, failure, first_player, interp_err, objects_of, players_of, wrong_family,
 };
 use crate::choice::{ChoiceContext, ChoiceError, Interrupt};
-use crate::interp::{EvalContext, eval_predicate_player};
+use crate::interp::{EvalContext, Ignored, Referent, eval_predicate_player, resolve_reference};
 use crate::layers::{
     Affected, ContinuousEffect, EffectOrigin, ForAsLongAsWindow, LayerModification, PlayerAffected,
     PlayerPassEffect, RuleEffect, compile_text_effect,
@@ -531,6 +531,20 @@ fn create_delayed<H: ContinuousHost>(
     for (name, sel) in captures.into_iter().flatten() {
         let mut objects = objects_of(host, ctx, sel)?;
         objects.sort_unstable();
+        // CR 603.7c, CR 608.2h: an object that has gone stays the one referred to, for its last
+        // known information. Those that are still there come first.
+        if let ObjectSelectorAST::Ref(r) = sel {
+            let named = resolve_reference(env(host), ctx, r).map_err(interp_err)?;
+            let gone: BTreeSet<ObjectId> = named
+                .ignored
+                .into_iter()
+                .filter_map(|i| match i {
+                    Ignored::Gone(Referent::Object(id)) if host.lki(id).is_some() => Some(id),
+                    _ => None,
+                })
+                .collect();
+            objects.extend(gone);
+        }
         for (k, object) in objects.into_iter().enumerate() {
             let key = if k == 0 {
                 name.clone()
