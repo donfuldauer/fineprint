@@ -244,6 +244,8 @@ fn req_event_002_triggers_of_other_batches_stay() {
         }
         assert_eq!((l.tokens(), l.faults), (65, 1));
         assert_eq!(stack(&l.t), triggers);
+        // A new save point: the large batch is not made again for each answer.
+        pool(&mut l.t, vec![]);
         l.resolve();
         let lost = i64::try_from(triggers).unwrap();
         assert_eq!(l.t.life(1), if after { 22 } else { 21 });
