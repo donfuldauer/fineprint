@@ -127,11 +127,6 @@ pub trait HeartbeatHost {
     fn loop_reserves(&self) -> std::collections::BTreeMap<Vec<u8>, u64> {
         Default::default()
     }
-    /// REQ-LOOP-001. Whether something may have been used up that the position doesn't show, so
-    /// that a repeated position proves no loop. Asked only about a position that repeats.
-    fn loop_in_doubt(&self) -> bool {
-        false
-    }
     /// REQ-LOOP-001; CR 104.4b, 704.3. Judges a run of consecutive checks of state-based actions
     /// in which only numbers grow: called at each check whose position did not repeat, with the
     /// memory of the run, the next request id and the step of the loop detector. The draw, if
@@ -573,9 +568,6 @@ pub(super) fn observe_loop<H: HeartbeatHost + ?Sized>(
     let mut verdict = detector
         .observe(game, &components)
         .map_err(|e| procedure_error(e.to_string()))?;
-    if matches!(verdict, LoopVerdict::MandatoryLoop(_)) && host.loop_in_doubt() {
-        verdict = detector.record_in_doubt();
-    }
     if verdict == LoopVerdict::Continue {
         let request = choices.next_request_id().get();
         // The step that `observe` has just recorded.

@@ -1010,9 +1010,6 @@ impl HeartbeatHost for World {
     fn loop_reserves(&self) -> BTreeMap<Vec<u8>, u64> {
         self.reserves()
     }
-    fn loop_in_doubt(&self) -> bool {
-        self.has_untracked_uses()
-    }
     fn loop_growth(
         &self,
         run: &mut crate::loops::GrowthRun,

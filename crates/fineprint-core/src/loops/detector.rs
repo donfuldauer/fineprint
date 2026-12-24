@@ -168,23 +168,6 @@ impl LoopDetector {
                 repeated_at_step: self.steps,
             }));
         }
-        Ok(self.record(hash))
-    }
-
-    /// Whether less is left of something than at `visit`. What isn't listed is within the cap.
-    fn used_up_since(&self, visit: &Visit) -> bool {
-        let left = |key| self.reserves.get(key).copied().unwrap_or(0);
-        visit.reserves.iter().any(|(key, &n)| left(key) < n)
-    }
-
-    /// Records the position last observed although its hash repeats, because the host can't show
-    /// that nothing was used up since: the chain goes on until the step budget is spent.
-    pub(crate) fn record_in_doubt(&mut self) -> LoopVerdict {
-        let hash = self.tree.root_digest();
-        self.record(hash)
-    }
-
-    fn record(&mut self, hash: Digest) -> LoopVerdict {
         let visit = Visit {
             step: self.steps,
             reserves: self.reserves.clone(),
@@ -195,9 +178,15 @@ impl LoopDetector {
         if self.steps > self.config.k_max() {
             let fault = EngineFault::step_budget_exceeded(self.config.k_max(), self.steps);
             self.reset();
-            return LoopVerdict::StepBudgetExceeded(fault);
+            return Ok(LoopVerdict::StepBudgetExceeded(fault));
         }
-        LoopVerdict::Continue
+        Ok(LoopVerdict::Continue)
+    }
+
+    /// Whether less is left of something than at `visit`. What isn't listed is within the cap.
+    fn used_up_since(&self, visit: &Visit) -> bool {
+        let left = |key| self.reserves.get(key).copied().unwrap_or(0);
+        visit.reserves.iter().any(|(key, &n)| left(key) < n)
     }
 
     /// Classifies a pending choice by its possible `answers` (CR 733.5, CR 733.6).

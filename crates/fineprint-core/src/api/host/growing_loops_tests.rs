@@ -350,15 +350,21 @@ fn req_loop_001_toughness_that_depends_on_life_ends_the_chain() {
 }
 
 /// REQ-LOOP-001; CR 104.4b: the uses of a printed replacement ability aren't counted yet, so a
-/// chain that may use one up is never a draw, whether its position repeats or a number grows.
+/// chain in which a number grows is never a draw while one functions. It says nothing about a
+/// position that repeats: an unrelated one doesn't stop that draw.
 #[test]
-fn req_loop_001_a_printed_shield_is_no_draw() {
-    for instead in [gain(1), gain(0), put("charge", me())] {
+fn req_loop_001_a_printed_shield_is_no_draw_while_a_number_grows() {
+    for instead in [gain(1), put("charge", me())] {
         for shield in [json!({"uses":1}), json!({"uses":40})] {
             let abilities = json!([stay(instead.clone(), json!({"shield":shield}))]);
             assert_ne!(chain(abilities), End::Draw, "{instead} {shield}");
         }
         assert_eq!(chain(json!([stay(instead.clone(), json!({}))])), End::Draw);
+    }
+    for (instead, expected) in [(gain(0), End::Draw), (gain(1), End::Pause)] {
+        let (mut w, _) = hurt(json!([stay(instead.clone(), json!({}))]));
+        permanent(&mut w, json!([stay(gain(1), json!({"shield":{"uses":1}}))]));
+        assert_eq!(end(w).0, expected, "{instead}");
     }
 }
 

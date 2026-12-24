@@ -95,19 +95,6 @@ impl World {
         })
     }
 
-    /// Whether a replacement ability with a limited number of uses functions now. The host
-    /// doesn't count the uses of such an ability, only those of a registered effect, so a chain
-    /// that seems to repeat may be one that uses it up (docs/DECISIONS.md "#422").
-    pub(super) fn has_untracked_uses(&self) -> bool {
-        let limited = |a: &ReplacementAbilityAST| a.shield.is_some();
-        self.any_functioning(|a| matches!(a, AbilityAST::Replacement(r) if limited(r)))
-            || self
-                .play
-                .injected_replacements
-                .iter()
-                .any(|(_, _, a)| limited(a))
-    }
-
     /// The abilities of `id` as printed on the faces in use and as the layers give them (CR
     /// 613.1f). None of a face-down object but those it has face down.
     pub(super) fn functioning_abilities(&self, id: ObjectId) -> Vec<AbilityAST> {
@@ -288,7 +275,8 @@ impl Reads<'_> {
             // A player who is asked ends the run.
             optional: _,
             overrides_614_5: _,
-            // Its remaining uses are not tracked: see `World::has_untracked_uses`.
+            // The host doesn't count its uses, so the chain may be using it up (docs/DECISIONS.md
+            // "#422").
             shield,
         } = a;
         self.base(base)
