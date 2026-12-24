@@ -445,15 +445,24 @@ fn required_permanents(abilities: &[AbilityAST]) -> Vec<Wanted> {
 
 fn check(d: &CardDefinitionDSL) -> Result<(), String> {
     crate::api::check_chosen_x(d)?;
-    check_face(d, 0)?;
-    if d.layout == LayoutBehavior::DfcModal {
-        check_face(d, 1)?;
+    let modal = d.layout == LayoutBehavior::DfcModal;
+    let plan = plan_face(d, 0)?;
+    // REQ-ING-010a. The trial resolves only the spell, so the tokens of every other ability are
+    // built here. A fault that planning either face finds is reported first.
+    if let Err(why) = crate::api::check_inline_tokens(d) {
+        if modal {
+            plan_face(d, 1)?;
+        }
+        return Err(why);
+    }
+    check_face(d, 0, plan)?;
+    if modal {
+        check_face(d, 1, plan_face(d, 1)?)?;
     }
     Ok(())
 }
 
-fn check_face(d: &CardDefinitionDSL, face_index: u32) -> Result<(), String> {
-    let plan = plan_face(d, face_index)?;
+fn check_face(d: &CardDefinitionDSL, face_index: u32, plan: Plan) -> Result<(), String> {
     let (target_owner, target_controller) = plan.target_seats();
     let Plan {
         placement,

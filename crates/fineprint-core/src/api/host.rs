@@ -31,6 +31,7 @@ mod ability_copies;
 mod action_native;
 mod activated_keywords;
 pub(crate) use activated_keywords::names_activated_keyword;
+pub(crate) use inline_tokens::check_inline_tokens;
 pub(crate) use keyword_grants::unplayable_keyword;
 mod awaken;
 mod carnival;
@@ -58,6 +59,7 @@ mod fixed_refs;
 mod flow;
 #[cfg(test)]
 mod flow_tests;
+mod inline_tokens;
 mod instructions;
 mod keyword_grants;
 mod keyword_links;
@@ -1805,5 +1807,7 @@ mod transformed_tests;
 
 #[cfg(test)]
 mod casting_leads_tests;
+#[cfg(test)]
+mod inline_tokens_tests;
 #[cfg(test)]
 mod undefined_x_tests;
