@@ -105,7 +105,12 @@ fn req_event_001_unbounded_override_is_repeat_limit() {
     .with_shield(fineprint_core::replacement::Shield::Uses(1));
     let bus = Bus::new(w, vec![spent, add_one(2, None, true)]);
     let r = run_batch(bus, vec![dmg_player(P2, 1), life_change(P1, 2)], false, &[]);
-    assert_eq!(r.error(), &BusError::RepeatLimit);
+    assert_eq!(
+        r.error(),
+        &BusError::RepeatLimit {
+            effect: Some(eid(2))
+        }
+    );
     assert_unchanged(&r);
     assert_eq!(MAX_REPEATS, 256);
 }
@@ -182,6 +187,11 @@ fn req_event_001_regression_903_9b_zone_change_keeps_matching() {
         zone_change(obj, ZoneKind::Graveyard, ZoneChangeCause::Destroy),
         &[],
     );
-    assert_eq!(r.error(), &BusError::RepeatLimit);
+    assert_eq!(
+        r.error(),
+        &BusError::RepeatLimit {
+            effect: Some(eid(1))
+        }
+    );
     assert_unchanged(&r);
 }

@@ -323,7 +323,7 @@ fn rp1_repeat_counts_req_dsl_010_cr_608_2c() {
 #[test]
 fn rp2_repeat_limit_4096_req_dsl_010() {
     let r = frun(CHost::new(), &ctx(P1), &repeat(lit(4097), vec![gain(1)]));
-    let msg = r.procedure_error();
+    let msg = r.work_limit_error();
     assert!(msg.contains("above the limit 4096"), "{msg}");
     assert_eq!(msg, "REPEAT count 4097 is above the limit 4096");
     assert!(r.nested().is_empty());
@@ -334,7 +334,7 @@ fn rp2_repeat_limit_4096_req_dsl_010() {
         &ctx(P1),
         &repeat(lit(i64::MAX), vec![gain(1)]),
     );
-    assert!(r.procedure_error().contains("above the limit 4096"));
+    assert!(r.work_limit_error().contains("above the limit 4096"));
     assert!(r.nested().is_empty());
 
     // gain(0) emits no event, so 4096 runs stay cheap.
@@ -396,10 +396,8 @@ fn rw2_exceeding_max_iter_is_an_engine_fault_req_dsl_010() {
     for (k, m) in [(6i64, 5u32), (100, 1), (3, 2)] {
         let r = frun(CHost::new(), &ctx(P1), &counting_loop(k, m));
         assert_eq!(
-            r.out,
-            Err(ChoiceError::Procedure(format!(
-                "engine fault: REPEAT_WHILE exceeded maxIter {m}"
-            ))),
+            r.work_limit_error(),
+            format!("engine fault: REPEAT_WHILE exceeded maxIter {m}"),
             "k {k}"
         );
         assert_eq!(r.nested().len(), m as usize, "k {k}");
@@ -412,7 +410,7 @@ fn rw2_exceeding_max_iter_is_an_engine_fault_req_dsl_010() {
         &repeat_while(truth(), 7, vec![gain(0)]),
     );
     assert_eq!(
-        r.procedure_error(),
+        r.work_limit_error(),
         "engine fault: REPEAT_WHILE exceeded maxIter 7"
     );
     assert_eq!(r.nested().len(), 7);

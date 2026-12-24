@@ -131,6 +131,7 @@ impl Knowledge {
     /// The entitlement rule on a validated record.
     pub(super) fn identifies(&self, record: &ObjectRecord, viewer: PlayerId) -> bool {
         implicitly_identifies(record, viewer)
+            || self.stays_revealed(record)
             || self
                 .known
                 .get(&record.card)
@@ -237,7 +238,8 @@ impl Knowledge {
     ///   entry for that library: such a player knows a set but cannot tell which member moved,
     ///   so any of them could be the moved one (a design decision, see `docs/DECISIONS.md`,
     ///   "#25 FP-024: Unobserved hidden moves forget the candidates"). An observer's knowledge
-    ///   is kept as it was.
+    ///   is kept as it was. A card that stays revealed in the hand is never a candidate, and
+    ///   everyone observes its own move, which ends its record.
     /// - (a) `before` was in a public zone and face up: every player saw it and keeps tracking
     ///   it (it is revealed to all).
     /// - (b) `before` was in its owner's hand: the owner knows it.
@@ -284,6 +286,13 @@ impl Knowledge {
             require_player(zones, player)?;
         }
         let card = record.card;
+        // CR 701.20a. Everyone sees a card leave the hand it is revealed in.
+        let shown = before.zone.kind() == ZoneKind::Hand
+            && moved.from != moved.to
+            && self.take_reveal(before);
+        if shown {
+            self.add_players(card, zones.players());
+        }
         // (0) Design decision (not CR-derived): an unobserved move out of a hidden zone makes
         // every candidate of that zone ambiguous to the players who did not watch it.
         if matches!(before.zone.kind(), ZoneKind::Library | ZoneKind::Hand)
@@ -296,7 +305,8 @@ impl Knowledge {
                     // Every condition depends only on the observers, the destination record and
                     // the source zone, never on which candidate moved: knowing a position is not
                     // observation (a secret selection would otherwise leak).
-                    observers.contains(&v)
+                    shown
+                        || observers.contains(&v)
                         || implicitly_identifies(&record, v)
                         || before.zone == ZoneId::Hand(v)
                 })
@@ -341,8 +351,9 @@ impl Knowledge {
     /// [`Knowledge::on_removed_from_hidden_zone`]: every player of `zones` not in `observed`
     /// forgets every card now in `source` and `card` (the moved or removed card), and, when
     /// `source` is a library, loses every position entry for that library. Emptied `KnownTo`
-    /// sets are dropped. Design decision, not CR-derived (see `docs/DECISIONS.md`, "#25 FP-024:
-    /// Unobserved hidden moves forget the candidates").
+    /// sets are dropped. A card that stays revealed is no candidate. Design decision, not
+    /// CR-derived (see `docs/DECISIONS.md`, "#25 FP-024: Unobserved hidden moves forget the
+    /// candidates").
     fn forget_unobserved(
         &mut self,
         zones: &Zones,
@@ -361,7 +372,10 @@ impl Knowledge {
         let candidates: BTreeSet<CardId> = zones
             .contents(source)
             .into_iter()
-            .filter_map(|id| zones.object(id).map(|r| r.card))
+            .filter_map(|id| zones.object(id))
+            // CR 701.20a. A card that is still revealed in the hand is not the one that left.
+            .filter(|r| !self.stays_revealed(r))
+            .map(|r| r.card)
             .chain([card])
             .collect();
         let touched = candidates.iter().any(|c| {
@@ -425,8 +439,9 @@ impl Knowledge {
     /// the source is a library, loses every position entry for that library: such a player
     /// knows a set but cannot tell which member left (a design decision, see
     /// `docs/DECISIONS.md`, "#25 FP-024: on_removed_from_hidden_zone"). Observers keep their
-    /// identity knowledge. When the source is a library, every viewer NOT in `index_known_by`
-    /// then loses every position entry for that library (see `docs/DECISIONS.md`, "#25 FP-024:
+    /// identity knowledge. A card that stays revealed is treated as in
+    /// [`Knowledge::on_move_indexed`]. When the source is a library, every viewer NOT in
+    /// `index_known_by` then loses every position entry for that library (see `docs/DECISIONS.md`, "#25 FP-024:
     /// Position knowledge survives a library change only for viewers who know the index"); for
     /// a viewer in it the entries are pruned against the live library (the entry naming
     /// `before.id` goes, entries whose objects shifted go).
@@ -455,12 +470,17 @@ impl Knowledge {
         for &player in index_known_by {
             require_player(zones, player)?;
         }
+        // CR 701.20a. Everyone sees a card leave the hand it is revealed in.
+        let shown = before.zone.kind() == ZoneKind::Hand && self.take_reveal(before);
+        if shown {
+            self.add_players(before.card, zones.players());
+        }
         // Design decision (not CR-derived): an unobserved removal from a hidden zone makes every
         // candidate of that zone ambiguous to the players who did not watch it.
         let observed: BTreeSet<PlayerId> = zones
             .players()
             .into_iter()
-            .filter(|&v| observers.contains(&v) || before.zone == ZoneId::Hand(v))
+            .filter(|&v| shown || observers.contains(&v) || before.zone == ZoneId::Hand(v))
             .collect();
         self.forget_unobserved(zones, before.zone, before.card, &observed);
         // CR 401.2: a library is one face-down pile whose order players can't look at; keeping

@@ -30,13 +30,17 @@ use fineprint_dsl::vocab::RulesVocabulary;
 mod ability_copies;
 mod action_native;
 mod activated_keywords;
-pub(crate) use activated_keywords::{names_activated_keyword, unsupported_keyword};
+pub(crate) use activated_keywords::names_activated_keyword;
+pub(crate) use inline_tokens::check_inline_tokens;
+pub(crate) use keyword_grants::unplayable_keyword;
+mod awaken;
 mod carnival;
 mod casual;
 #[cfg(test)]
 mod checkpoint_tests;
 mod combat;
 mod companion;
+mod cycling;
 mod digital;
 mod leader;
 mod subgame;
@@ -55,14 +59,20 @@ mod fixed_refs;
 mod flow;
 #[cfg(test)]
 mod flow_tests;
+mod inline_tokens;
 mod instructions;
+mod keyword_grants;
+mod keyword_links;
 mod keywords_payments;
 mod payments;
 mod play;
+mod player_subjects;
 pub(super) use play::Intervention;
+pub(crate) use player_subjects::check_event_subjects;
 mod puzzle;
 mod replacement;
 mod resolve;
+mod reveal_windows;
 mod rules;
 #[cfg(test)]
 mod rules_tests;
@@ -79,8 +89,8 @@ mod tokens;
 mod trigger_keywords;
 mod triggers;
 mod undefined_x;
-mod undefined_x_bound;
 mod undefined_x_limits;
+mod work_limits;
 use super::types::{GameOver, GameOverReason};
 use crate::choice::{ChoiceContext, ChoiceError, ChoiceResponse, Interrupt};
 use crate::events::{
@@ -414,13 +424,15 @@ impl World {
         &mut self,
         choices: &mut ChoiceContext<'_>,
     ) -> Result<crate::resolve::ResolveOutcome, Interrupt> {
-        let log = self.events.log().len();
-        self.play.hooks.flow.begin_resolution(log);
-        self.play.hooks.resolving_x = None;
-        let result = self.resolve_entry(choices);
-        self.play.hooks.flow.end_resolution();
-        self.play.hooks.resolving_x = None;
-        result
+        self.work_scope(|w| {
+            let log = w.events.log().len();
+            w.play.hooks.flow.begin_resolution(log);
+            w.play.hooks.resolving_x = None;
+            let result = w.resolve_entry(choices);
+            w.play.hooks.flow.end_resolution();
+            w.play.hooks.resolving_x = None;
+            result
+        })
     }
 
     fn resolve_entry(
@@ -1003,6 +1015,67 @@ impl HeartbeatHost for World {
     /// One real state-based-action pass through [`perform_all_replaced`], then the game-end
     /// check. Nothing once the game is over.
     fn sba_pass(&mut self, choices: &mut ChoiceContext<'_>) -> Result<SbaOutcome, BusInterrupt> {
+        self.work_scope(|w| w.run_sba_pass(choices))
+    }
+
+    fn place_triggers(
+        &mut self,
+        apnap: &[PlayerId],
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<TriggerPlacement, Interrupt> {
+        self.check_action()?;
+        self.refresh_rules()?;
+        let placement = self.stack_waiting(apnap, choices)?;
+        self.priority_nears();
+        Ok(placement)
+    }
+
+    fn stack_is_empty(&self) -> bool {
+        self.play.stack.is_empty()
+    }
+
+    fn resolve_top(&mut self, choices: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
+        self.resolve_host_top(choices).map(|_| ())
+    }
+
+    fn priority_actions(&self, player: PlayerId) -> Vec<ChoiceResponse> {
+        crate::actions::priority_actions(self, player)
+    }
+
+    fn take_action(
+        &mut self,
+        player: PlayerId,
+        action: &ChoiceResponse,
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<(), Interrupt> {
+        self.perform(player, action, choices)?;
+        self.return_exiled(choices)
+    }
+    fn try_take_action(
+        &mut self,
+        player: PlayerId,
+        action: &ChoiceResponse,
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<crate::turn::ActionOutcome, Interrupt> {
+        self.play.reversed = false;
+        self.take_action(player, action, choices)?;
+        Ok(if self.play.reversed {
+            // CR 734.1, 734.2. The player acts again at once, but a mana ability that was not
+            // reversed can have changed the top card they may look at.
+            self.refresh_library_look()?;
+            crate::turn::ActionOutcome::RolledBack
+        } else {
+            crate::turn::ActionOutcome::Taken
+        })
+    }
+}
+
+impl World {
+    fn run_sba_pass(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<SbaOutcome, BusInterrupt> {
+        use replacement::LiveRedirects;
         if self.game_over.is_some() {
             return Ok(idle_sba());
         }
@@ -1119,7 +1192,7 @@ impl HeartbeatHost for World {
             vec![]
         };
         // CR 614.1, 614.4. The live zone-change abilities, as they were before the pass.
-        let mut live = replacement::LiveRedirects::new(&snap);
+        let mut live = LiveRedirects::new(&snap);
         let out = {
             let mut ctx = EventContext {
                 game: &mut self.game,
@@ -1143,7 +1216,12 @@ impl HeartbeatHost for World {
                 &mut live,
             )
         };
-        let followups = live.followups;
+        let LiveRedirects {
+            followups, limits, ..
+        } = live;
+        for limit in &limits {
+            self.report_limit(limit);
+        }
         self.replacements.command_choices.clear();
         // An applied effect used itself up; the others last for this pass only.
         for (id, healed) in destruction {
@@ -1237,55 +1315,6 @@ impl HeartbeatHost for World {
         }
         out
     }
-
-    fn place_triggers(
-        &mut self,
-        apnap: &[PlayerId],
-        choices: &mut ChoiceContext<'_>,
-    ) -> Result<TriggerPlacement, Interrupt> {
-        self.check_action()?;
-        self.refresh_rules()?;
-        self.stack_waiting(apnap, choices)
-    }
-
-    fn stack_is_empty(&self) -> bool {
-        self.play.stack.is_empty()
-    }
-
-    fn resolve_top(&mut self, choices: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
-        self.resolve_host_top(choices).map(|_| ())
-    }
-
-    fn priority_actions(&self, player: PlayerId) -> Vec<ChoiceResponse> {
-        crate::actions::priority_actions(self, player)
-    }
-
-    fn take_action(
-        &mut self,
-        player: PlayerId,
-        action: &ChoiceResponse,
-        choices: &mut ChoiceContext<'_>,
-    ) -> Result<(), Interrupt> {
-        self.perform(player, action, choices)?;
-        self.return_exiled(choices)
-    }
-    fn try_take_action(
-        &mut self,
-        player: PlayerId,
-        action: &ChoiceResponse,
-        choices: &mut ChoiceContext<'_>,
-    ) -> Result<crate::turn::ActionOutcome, Interrupt> {
-        self.play.reversed = false;
-        self.take_action(player, action, choices)?;
-        Ok(if self.play.reversed {
-            // CR 734.1, 734.2. The player acts again at once, but a mana ability that was not
-            // reversed can have changed the top card they may look at.
-            self.refresh_library_look()?;
-            crate::turn::ActionOutcome::RolledBack
-        } else {
-            crate::turn::ActionOutcome::Taken
-        })
-    }
 }
 
 impl TurnHost for World {
@@ -1339,6 +1368,7 @@ impl TurnHost for World {
         if self.game_over.is_some() {
             return Ok(());
         }
+        self.end_upkeep_reveals(None);
         self.execute_one(GameEvent::PhaseBegins { phase })?;
         self.scheme_phase(phase)?;
         self.carnival_phase(phase)
@@ -1348,6 +1378,7 @@ impl TurnHost for World {
         if self.game_over.is_some() {
             return Ok(());
         }
+        self.end_upkeep_reveals(Some(step));
         self.execute_one(GameEvent::StepBegins { step })?;
         self.carnival_step(step);
         Ok(())
@@ -1778,5 +1809,7 @@ mod transformed_tests;
 
 #[cfg(test)]
 mod casting_leads_tests;
+#[cfg(test)]
+mod inline_tokens_tests;
 #[cfg(test)]
 mod undefined_x_tests;

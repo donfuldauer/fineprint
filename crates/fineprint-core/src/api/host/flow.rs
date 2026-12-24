@@ -29,8 +29,8 @@ pub(super) struct Flow {
     // the permanent's combat and continuous-control tracking.
     pub(super) base_controllers: BTreeMap<ObjectId, PlayerId>,
     pub(super) control_effects: BTreeMap<EffectId, ObjectId>,
-    steps: u64,
-    resolving: bool,
+    // The work of the running scope; see `Work` for why it is not part of the state hash.
+    pub(super) work: super::work_limits::Work,
     // Life lost to the latest LOSE_LIFE of this resolution. Each resolution starts at 0, so
     // it never outlives one and is not part of the state hash.
     pub(super) life_lost: i64,
@@ -44,11 +44,10 @@ pub(super) struct Flow {
 
 impl Flow {
     // A pending choice restarts the resolution from its original snapshot.
-    // Changes of request ID within that replay do not open fresh budgets.
+    // Changes of request ID within that replay do not open fresh budgets: `World::work_scope`
+    // around the resolution starts the budget.
     pub(super) fn begin_resolution(&mut self, log: usize) {
         self.effect_start = Some(log);
-        self.steps = 0;
-        self.resolving = true;
         self.life_lost = 0;
     }
 
@@ -115,7 +114,6 @@ impl Flow {
     }
 
     pub(super) fn end_resolution(&mut self) {
-        self.resolving = false;
         self.effect_start = None;
         self.life_lost = 0;
     }
@@ -126,32 +124,6 @@ fn err(e: impl std::fmt::Debug) -> ChoiceError {
 }
 
 impl World {
-    // SRS §12.1. Nested instructions can spend an entire window inside one
-    // stack resolution, before the outer heartbeat gets another observation.
-    pub(super) fn check_flow_budget(
-        &mut self,
-        choices: &mut ChoiceContext<'_>,
-    ) -> Result<(), Interrupt> {
-        let limit = choices
-            .loops
-            .as_ref()
-            .map_or(crate::loops::DEFAULT_K_MAX, |d| d.config().k_max());
-        let hooks = &mut self.play.hooks;
-        let flow = &mut hooks.flow;
-        if hooks.current.is_none() && !flow.resolving {
-            flow.steps = 0;
-        }
-        flow.steps += 1;
-        if flow.steps > limit {
-            let fault = crate::loops::EngineFault::step_budget_exceeded(limit, flow.steps);
-            let message = format!("{}: {}", fault.kind, fault.details);
-            self.loop_halt(crate::loops::LoopVerdict::StepBudgetExceeded(fault));
-            choices.loop_halted = true;
-            return Err(failure(message));
-        }
-        Ok(())
-    }
-
     // A registry receives only fixed player sets. An unlocked PLAYER part
     // keeps its resolving bindings while observing the current game.
     pub(super) fn live_player_effects(&self) -> Result<PostLayerEffects, Interrupt> {
@@ -203,8 +175,10 @@ impl World {
             && old != source
         {
             self.install_links_of(ctx, old);
+            self.install_keyword_links(ctx, old);
         }
         self.install_links_of(ctx, source);
+        self.install_keyword_links(ctx, source);
     }
 
     fn install_links_of(&self, ctx: &mut EvalContext, source: ObjectId) {
@@ -443,6 +417,9 @@ impl FlowHost for World {
         instruction: &Instruction,
     ) -> Result<(), Interrupt> {
         self.instruction(choices, ctx, instruction)
+    }
+    fn work_exhausted(&self) -> bool {
+        self.work_spent()
     }
     fn remember(
         &mut self,

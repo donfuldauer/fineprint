@@ -249,9 +249,6 @@ fn plan_face(d: &CardDefinitionDSL, index: u32) -> Result<Plan, String> {
                     .get_or_insert_with(KeywordRegistry::with_all)
                     .expand(&normalized)
                     .map_err(|e| e.to_string())?;
-                if let Some(why) = crate::api::unsupported_keyword(&normalized) {
-                    return Err(why);
-                }
             }
         }
         for zone in a.base().functions_in.iter().flatten() {
@@ -271,6 +268,9 @@ fn plan_face(d: &CardDefinitionDSL, index: u32) -> Result<Plan, String> {
                 return Err(format!("{} unavailable in {zone:?}", a.base().ability_id));
             }
         }
+    }
+    if let Some(why) = crate::api::unplayable_keyword(d) {
+        return Err(why);
     }
     if let Some(destination) = initial {
         let mut result = chars(destination)?;
@@ -445,15 +445,25 @@ fn required_permanents(abilities: &[AbilityAST]) -> Vec<Wanted> {
 
 fn check(d: &CardDefinitionDSL) -> Result<(), String> {
     crate::api::check_chosen_x(d)?;
-    check_face(d, 0)?;
-    if d.layout == LayoutBehavior::DfcModal {
-        check_face(d, 1)?;
+    crate::api::check_event_subjects(d)?;
+    let modal = d.layout == LayoutBehavior::DfcModal;
+    let plan = plan_face(d, 0)?;
+    // REQ-ING-010a. The trial resolves only the spell, so the tokens of every other ability are
+    // built here. A fault that planning either face finds is reported first.
+    if let Err(why) = crate::api::check_inline_tokens(d) {
+        if modal {
+            plan_face(d, 1)?;
+        }
+        return Err(why);
+    }
+    check_face(d, 0, plan)?;
+    if modal {
+        check_face(d, 1, plan_face(d, 1)?)?;
     }
     Ok(())
 }
 
-fn check_face(d: &CardDefinitionDSL, face_index: u32) -> Result<(), String> {
-    let plan = plan_face(d, face_index)?;
+fn check_face(d: &CardDefinitionDSL, face_index: u32, plan: Plan) -> Result<(), String> {
     let (target_owner, target_controller) = plan.target_seats();
     let Plan {
         placement,

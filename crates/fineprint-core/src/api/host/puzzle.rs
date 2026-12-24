@@ -132,6 +132,12 @@ impl SpellTrial {
             }
             Ok(())
         })();
+        // REQ-ING-008. A match leaves out what exceeds a work limit; a scripted scenario, like the
+        // smoke test of a registration, refuses it.
+        let result = match world.work_fault() {
+            Some(fault) => Err(failure(fault.to_owned())),
+            None => result,
+        };
         // A pending choice is an observable state too. ChoiceSession re-executes
         // from the original exact setup whenever a new answer is submitted.
         self.game = world.game;

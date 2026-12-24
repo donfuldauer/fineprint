@@ -69,7 +69,7 @@ impl Rule {
         let EventSubject::Object(sel) = &self.ability.matcher.affected else {
             return false;
         };
-        let ctx = environment::context(self.controller, self.source);
+        let ctx = w.linked_context(self.controller, self.source);
         // CR 614.12. A replacement's affected subject is bound by the
         // event, including an entrant currently on the stack. Only an
         // explicit zone filter restricts the proposed object's residency.
@@ -436,7 +436,7 @@ impl World {
     /// Whether the condition of `rule` holds for its source now.
     fn rule_condition_holds(&self, rule: &Rule) -> bool {
         rule.ability.base.condition.as_ref().is_none_or(|pred| {
-            let ctx = environment::context(rule.controller, rule.source);
+            let ctx = self.linked_context(rule.controller, rule.source);
             crate::interp::InterpEnv::object(self, rule.source).is_some_and(|o| {
                 crate::interp::eval_predicate_object(self, &ctx, pred, &o).unwrap_or(false)
             })
@@ -460,6 +460,9 @@ impl World {
         let log = self.events.log().len();
         let outer = self.play.hooks.flow.effect_start.replace(log);
         let outcome = instructions.iter().try_for_each(|i| {
+            if self.work_spent() {
+                return Ok(());
+            }
             self.instruction(choices, &ctx, i)?;
             if let Some(old) = ctx.source
                 && self.zones.object(old).is_none()
@@ -540,7 +543,7 @@ impl World {
             {
                 continue;
             }
-            let ctx = environment::context(rule.controller, rule.source);
+            let ctx = self.linked_context(rule.controller, rule.source);
             let mut healed = vec![];
             let mut events = vec![];
             let mut known = true;
@@ -873,6 +876,17 @@ impl World {
         Ok(Some(request))
     }
 
+    /// CR 121.6. Whether something could replace a draw of `p` during an instruction that draws
+    /// many cards, whatever its condition is now: "your library is empty" can become true on the
+    /// way.
+    pub(super) fn draw_could_be_replaced(&self, p: PlayerId) -> bool {
+        self.replacements.replaces_draws_of(p)
+            || self
+                .rules_for(EventKind::Drawn)
+                .iter()
+                .any(|r| r.matches_player(self, p))
+    }
+
     // CR 121.6. A replacement completes before the next draw, without
     // generating an artificial draw for the card put into the player's hand.
     fn replace_draw(
@@ -1165,9 +1179,9 @@ impl World {
         else {
             return Err(unsupported("missing entry choice selector"));
         };
-        let ctx = environment::context(controller, object);
+        let ctx = self.linked_context(controller, object);
         let (world, entrant) = view.unwrap_or((&*self, object));
-        let seen = environment::context(controller, entrant);
+        let seen = world.linked_context(controller, entrant);
         let mut candidates = crate::interp::select_objects(world, &seen, selector)
             .map_err(|e| failure(format!("entry candidates: {e:?}")))?
             .items;
@@ -1464,7 +1478,7 @@ impl World {
                     } else {
                         (r.controller, r.source)
                     };
-                    let ctx = environment::context(player, source);
+                    let ctx = projected.linked_context(player, source);
                     if !crate::interp::InterpEnv::object(&projected, source).is_some_and(|o| {
                         crate::interp::eval_predicate_object(&projected, &ctx, pred, &o)
                             .unwrap_or(false)

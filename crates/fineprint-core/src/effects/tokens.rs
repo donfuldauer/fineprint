@@ -356,7 +356,7 @@ fn counters_of(what: &str, key: &str, v: &Value) -> Result<BTreeMap<String, i64>
 /// An inline token definition (CR 111.3, CR 111.4): `name`, `colors`, `supertypes`,
 /// `cardTypes` (required, non-empty), `subtypes`, `power`, `toughness`, `abilities`. Without a
 /// name, the name is the subtypes plus the word "Token" (CR 111.4).
-fn inline_spec(map: &BTreeMap<String, Value>) -> Result<TokenSpec, Interrupt> {
+pub(crate) fn inline_spec(map: &BTreeMap<String, Value>) -> Result<TokenSpec, Interrupt> {
     const WHAT: &str = "CREATE_TOKEN inline";
     let mut name = None;
     let mut face = TokenFaceSpec {
@@ -527,15 +527,18 @@ fn token_count<H: EffectHost>(
     host: &H,
     ctx: &EvalContext,
     count: Option<&ValueExpressionAST>,
+    instruction: &'static str,
 ) -> Result<usize, Interrupt> {
     let n = match count {
         Some(c) => value_of(host, ctx, c)?,
         None => 1,
     };
     if n > MAX_REPEATED_EVENTS {
-        return Err(failure(format!(
-            "token count {n} is above the limit of {MAX_REPEATED_EVENTS}"
-        )));
+        return Err(super::above_limit(
+            crate::choice::WorkLimitKind::TokenCount,
+            instruction,
+            n,
+        ));
     }
     Ok(super::count_of(n))
 }
@@ -654,6 +657,8 @@ fn create_from_spec<H: TokenHost>(
     if count == 0 {
         return Ok(Vec::new());
     }
+    // Before a definition or a card id is registered: a limit leaves no trace.
+    host.reserve_objects(count)?;
     let mut cards = Vec::with_capacity(count);
     for _ in 0..count {
         cards.push(host.register_token_card(spec).map_err(Interrupt::Error)?);
@@ -681,7 +686,7 @@ fn create_token<H: TokenHost>(
             .ok_or_else(|| failure(format!("unknown token definition `{id}`")))?,
     };
     let extras = modifiers_of(modifiers)?;
-    let n = token_count(host, ctx, Some(count))?;
+    let n = token_count(host, ctx, Some(count), "CREATE_TOKEN")?;
     // CR 111.2: the creator owns the token; it enters under the named player's control.
     let under = match controller {
         Some(sel) => first_player(host, ctx, sel)?,
@@ -713,7 +718,7 @@ fn create_predefined<H: TokenHost>(
     count: Option<&ValueExpressionAST>,
 ) -> Result<(), Interrupt> {
     let spec = predefined(host, kind)?;
-    let n = token_count(host, ctx, count)?;
+    let n = token_count(host, ctx, count, "CREATE_PREDEFINED_TOKEN")?;
     create_from_spec(host, choices, ctx, None, &spec, n, &Extras::default())?;
     Ok(())
 }
@@ -729,20 +734,25 @@ fn create_copies<H: TokenHost>(
     exceptions: &[CopyException],
     extras: &Extras,
 ) -> Result<Vec<ObjectId>, Interrupt> {
+    let copied: Vec<ObjectId> = sources
+        .iter()
+        .copied()
+        .filter(|&src| {
+            // CR 111.12: a copy of a nonexistent object is not created, but an object that left
+            // its zone is copied from its last known information (CR 608.2h).
+            // CR 111.5: no token copy of an instant or sorcery.
+            host.object(src)
+                .or_else(|| host.lki(src))
+                .is_some_and(|view| !has_type(&view, "Instant") && !has_type(&view, "Sorcery"))
+        })
+        .collect();
+    // Before a definition or a card id is registered: a limit leaves no trace.
+    host.reserve_objects(copied.len())?;
     let mut cards = Vec::new();
-    for src in sources {
-        // CR 111.12: a copy of a nonexistent object is not created, but an object that left its
-        // zone is copied from its last known information (CR 608.2h).
-        let Some(view) = host.object(*src).or_else(|| host.lki(*src)) else {
-            continue;
-        };
-        // CR 111.5: no token copy of an instant or sorcery.
-        if has_type(&view, "Instant") || has_type(&view, "Sorcery") {
-            continue;
-        }
+    for src in copied {
         // CR 707.2: the host copies the copiable values only (no counters, status, damage).
         if let Some(card) = host
-            .copy_token_card(*src, exceptions)
+            .copy_token_card(src, exceptions)
             .map_err(Interrupt::Error)?
         {
             cards.push(card);

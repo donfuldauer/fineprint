@@ -1,0 +1,120 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! The check that every inline token of a definition can be built, whatever kind of ability
+//! creates it (REQ-ING-007, REQ-ING-009, REQ-ING-010a).
+//!
+//! The trial of the smoke test resolves only the spell, so it never creates the tokens of the
+//! other abilities. This check builds each token with the functions that play uses and has no
+//! rules of its own about what a token may say.
+use super::tokens::token_card;
+use crate::choice::{ChoiceError, Interrupt};
+use crate::effects::inline_spec;
+use fineprint_dsl::ability::{AbilityBase, KeywordInstanceAST};
+use fineprint_dsl::card::{AbilityAST, CardDefinitionDSL};
+use serde_json::{Map, Value};
+use std::collections::BTreeSet;
+
+/// The deepest nesting that is searched, as in [`super::keyword_grants`]. The parser allows 127
+/// levels of JSON; an expansion adds a few for each keyword inside another.
+const MAX_DEPTH: usize = 512;
+
+/// The keywords that were expanded. The parameters of a keyword occur in its expansion too, so
+/// without this record nested keywords would double the work at each level.
+type Seen = BTreeSet<(String, String)>;
+
+/// `params` as text, without the ability ids, which an expansion rewrites.
+fn anonymous(params: Option<&Value>) -> String {
+    let mut out = params.cloned().unwrap_or_default();
+    let mut todo = vec![&mut out];
+    while let Some(v) = todo.pop() {
+        match v {
+            Value::Object(map) => {
+                map.remove("abilityId");
+                todo.extend(map.values_mut());
+            }
+            Value::Array(items) => todo.extend(items),
+            _ => {}
+        }
+    }
+    out.to_string()
+}
+
+/// Builds the token that the instruction `map` describes, if it is one that does (CR 111.3).
+fn build(map: &Map<String, Value>) -> Result<(), String> {
+    if map.get("op").and_then(Value::as_str) != Some("CREATE_TOKEN") {
+        return Ok(());
+    }
+    let Some(spec) = map.get("inline").and_then(Value::as_object) else {
+        return Ok(());
+    };
+    let spec = spec.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    let error = match inline_spec(&spec) {
+        Ok(spec) => match token_card(&spec) {
+            Ok(_) => return Ok(()),
+            Err(e) => e,
+        },
+        Err(Interrupt::Error(e)) => e,
+        Err(Interrupt::Pending(_)) => return Err("a token definition asks for a choice".into()),
+    };
+    Err(match error {
+        ChoiceError::Procedure(why) => why,
+        other => other.to_string(),
+    })
+}
+
+/// The abilities that a keyword stands for, if `map` has or grants one that wasn't expanded yet.
+fn expansion(map: &Map<String, Value>, seen: &mut Seen) -> Vec<Value> {
+    let text = |key: &str| map.get(key).and_then(Value::as_str);
+    if text("kind") != Some("KEYWORD") && text("op") != Some("ADD_KEYWORD") {
+        return vec![];
+    }
+    let Some(name) = text("keyword") else {
+        return vec![];
+    };
+    let params = map.get("params");
+    if !seen.insert((name.to_owned(), anonymous(params))) {
+        return vec![];
+    }
+    let mut k = KeywordInstanceAST::new(AbilityBase::new("search".to_owned()), name);
+    k.params = params.and_then(|p| serde_json::from_value(p.clone()).ok());
+    // An invalid or unknown keyword is no matter of this check.
+    super::combat::ALL_KEYWORDS
+        .expand(&k)
+        .map(|e| e.abilities)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|a| serde_json::to_value(a).ok())
+        .collect()
+}
+
+/// Builds every inline token that `ability` states or a keyword in it stands for.
+fn check(ability: &AbilityAST, seen: &mut Seen) -> Result<(), String> {
+    let root = serde_json::to_value(ability).map_err(|e| e.to_string())?;
+    let mut todo = vec![(root, 0)];
+    while let Some((v, depth)) = todo.pop() {
+        if depth > MAX_DEPTH {
+            return Err("abilities are nested too deeply".into());
+        }
+        match v {
+            Value::Object(map) => {
+                build(&map)?;
+                todo.extend(expansion(&map, seen).into_iter().map(|v| (v, depth + 1)));
+                todo.extend(map.into_iter().map(|(_, v)| (v, depth + 1)));
+            }
+            Value::Array(items) => todo.extend(items.into_iter().map(|v| (v, depth + 1))),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// REQ-ING-007, REQ-ING-010a, CR 111.3. Refuses a definition with an inline token that play could
+/// not build, on any face and in any ability. The fault names the ability of the card.
+pub(crate) fn check_inline_tokens(d: &CardDefinitionDSL) -> Result<(), String> {
+    let mut seen = Seen::new();
+    d.faces.iter().flat_map(|f| &f.abilities).try_for_each(|a| {
+        check(a, &mut seen).map_err(|why| format!("{}: {why}", a.base().ability_id))
+    })
+}

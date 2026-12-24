@@ -12,7 +12,7 @@ use fineprint_base::encode::{CanonicalEncode, put_variant};
 use fineprint_base::ids::{CardId, EffectId, ObjectId, PlayerId};
 use fineprint_dsl::ability::TierHint;
 
-use crate::choice::{ChoiceError, Interrupt, PendingChoiceRequest};
+use crate::choice::{ChoiceError, Interrupt, PendingChoiceRequest, WorkLimit, WorkLimitKind};
 use crate::events::{CounterTarget, DamageTarget, EventError, GameEvent, ZoneChangeCause};
 use crate::permanent::AttachTarget;
 use crate::zones::ZoneKind;
@@ -742,6 +742,27 @@ impl ReplacementRegistry {
         self.effects.is_empty()
     }
 
+    /// Whether an effect replaces an event with one that creates an object, or adds one.
+    pub(crate) fn creates_objects(&self) -> bool {
+        let creates = |events: &[GameEvent]| {
+            events
+                .iter()
+                .any(|e| matches!(e, GameEvent::CreateToken { .. }))
+        };
+        self.effects.values().any(|e| match &e.action {
+            Action::Instead(events) | Action::Prevent { then: events } => creates(events),
+            Action::Modify(_) | Action::Skip => false,
+        })
+    }
+
+    /// Whether an effect could replace a draw of `player` (CR 121.6), now or later.
+    pub(crate) fn replaces_draws_of(&self, player: PlayerId) -> bool {
+        self.effects.values().any(|e| {
+            e.matcher.kind == Some(BusEventKind::Draw)
+                && e.matcher.affected_player.is_none_or(|p| p == player)
+        })
+    }
+
     /// The effects, ascending id.
     pub(super) fn iter(&self) -> impl Iterator<Item = &ReplacementEffect> + '_ {
         self.effects.values()
@@ -773,12 +794,71 @@ pub enum BusError {
     /// The choice protocol failed.
     Choice(ChoiceError),
     /// Child events nested deeper than [`MAX_CHILD_DEPTH`](super::MAX_CHILD_DEPTH).
-    DepthExceeded,
+    DepthExceeded {
+        /// The effect that queued the event that is too deep. If several effects queued the
+        /// events of a follow-up batch, the one applied most often in the call, then the one
+        /// with the lowest id.
+        effect: Option<EffectId>,
+    },
     /// More than [`MAX_REPEATS`](super::MAX_REPEATS) applications to one event.
-    RepeatLimit,
-    /// More than [`MAX_BUS_EVENTS`](super::MAX_BUS_EVENTS) event instances taken up in one
-    /// call (the submitted batch and every child event).
-    WorkLimit,
+    RepeatLimit {
+        /// The effect that would be applied once more.
+        effect: Option<EffectId>,
+    },
+    /// More event instances taken up in one call (the submitted batch and every child event)
+    /// than [`bus_budget`](super::bus_budget) allows.
+    WorkLimit {
+        /// The effect whose events crossed the limit.
+        effect: Option<EffectId>,
+        /// The event instances taken up, those included.
+        count: usize,
+        /// The budget of the call.
+        limit: usize,
+    },
+    /// More than [`MAX_CREATED_OBJECTS`](super::MAX_CREATED_OBJECTS) objects created by one
+    /// call, replacements included.
+    CreationLimit {
+        /// The effect that raised the number above the limit; `None` if the submitted events
+        /// alone exceed it.
+        effect: Option<EffectId>,
+        /// The objects the call would create.
+        count: usize,
+    },
+}
+
+impl BusError {
+    /// The work limit this error reports, if it is one.
+    #[must_use]
+    pub fn work_limit(&self) -> Option<WorkLimit> {
+        let wide = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
+        let (kind, effect, count, limit) = match *self {
+            BusError::DepthExceeded { effect } => (
+                WorkLimitKind::BusDepth,
+                effect,
+                super::MAX_CHILD_DEPTH + 1,
+                super::MAX_CHILD_DEPTH,
+            ),
+            BusError::RepeatLimit { effect } => (
+                WorkLimitKind::BusRepeats,
+                effect,
+                super::MAX_REPEATS + 1,
+                super::MAX_REPEATS,
+            ),
+            BusError::WorkLimit {
+                effect,
+                count,
+                limit,
+            } => (WorkLimitKind::BusEvents, effect, count, limit),
+            BusError::CreationLimit { effect, count } => (
+                WorkLimitKind::BatchObjects,
+                effect,
+                count,
+                super::MAX_CREATED_OBJECTS,
+            ),
+            _ => return None,
+        };
+        Some(WorkLimit::new(kind, wide(count), wide(limit)).of_effect(effect))
+    }
 }
 
 impl fmt::Display for BusError {
@@ -788,21 +868,13 @@ impl fmt::Display for BusError {
             BusError::InvalidEffect(m) => write!(f, "invalid effect: {m}"),
             BusError::Event(e) => write!(f, "event error: {e}"),
             BusError::Choice(e) => write!(f, "choice error: {e}"),
-            BusError::DepthExceeded => write!(
-                f,
-                "child events nested deeper than {}",
-                super::MAX_CHILD_DEPTH
-            ),
-            BusError::RepeatLimit => write!(
-                f,
-                "more than {} replacement applications to one event",
-                super::MAX_REPEATS
-            ),
-            BusError::WorkLimit => write!(
-                f,
-                "more than {} events taken up by one bus call",
-                super::MAX_BUS_EVENTS
-            ),
+            BusError::DepthExceeded { .. }
+            | BusError::RepeatLimit { .. }
+            | BusError::WorkLimit { .. }
+            | BusError::CreationLimit { .. } => match self.work_limit() {
+                Some(limit) => write!(f, "{limit}"),
+                None => f.write_str("work limit"),
+            },
         }
     }
 }
@@ -857,7 +929,10 @@ impl From<BusInterrupt> for Interrupt {
             // A choice error keeps its class (for example `ChoiceError::Invalid`, which a
             // session rejects without recording the answer; decision #42 FP-041, round 2).
             BusInterrupt::Error(BusError::Choice(e)) => Interrupt::Error(e),
-            BusInterrupt::Error(e) => Interrupt::Error(ChoiceError::Procedure(e.to_string())),
+            BusInterrupt::Error(e) => Interrupt::Error(match e.work_limit() {
+                Some(limit) => limit.into(),
+                None => ChoiceError::Procedure(e.to_string()),
+            }),
         }
     }
 }

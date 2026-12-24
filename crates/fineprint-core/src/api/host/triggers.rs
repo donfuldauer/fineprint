@@ -11,7 +11,7 @@ use crate::interp::{self, EvalContext, InterpEnv, Referent};
 use crate::resolve::{EntryKind, StackEntry};
 use crate::triggers::*;
 use fineprint_dsl::ability::{AbilityAST, StepId, Trigger, TriggeredAbilityAST};
-use fineprint_dsl::expr::{PlayerGroup, PlayerSelectorAST, PredicateAST};
+use fineprint_dsl::expr::{PlayerGroup, PlayerSelectorAST, PredicateAST, ReferenceAST};
 
 /// The binding of the player `THAT_PLAYER` names in a beginning-of-step ability.
 const STEP_PLAYER: &str = "$stepPlayer";
@@ -72,11 +72,12 @@ pub(super) fn bind_fields(ctx: &mut EvalContext, fields: &BTreeMap<String, Event
         };
         ctx.bindings.insert(k.clone(), vec![item]);
     }
-    // CR 603.7c. A delayed trigger that captured several objects stores the later ones
+    // CR 603.7c. A delayed trigger that captured several objects or players stores the later ones
     // under `name#1`, `name#2` and so on. The variable names all of them.
     for name in fields.keys() {
         let mut later = (1u64..).map_while(|k| match fields.get(&format!("{name}#{k}")) {
             Some(EventField::Object(o)) => Some(Referent::Object(*o)),
+            Some(EventField::Player(p)) => Some(Referent::Player(*p)),
             _ => None,
         });
         if let Some(first) = later.next()
@@ -212,6 +213,8 @@ fn matcher_context(w: &World, r: &TriggerRegistration) -> EvalContext {
     if let Some(captured) = delayed.captured(r.source, &r.ability.base.ability_id) {
         bind_fields(&mut ctx, captured);
     }
+    // CR 702.55c. The event can be about what a link of the source names.
+    w.install_links(&mut ctx);
     ctx
 }
 struct Views<'a> {
@@ -341,6 +344,28 @@ impl TriggerEnv for Views<'_> {
                 }
             }
         }
+        // CR 702.29c. "When you cycle this card" triggers from whatever zone the card is in now.
+        if let Some(source) = w.just_cycled()
+            && let Some(o) = w.zones.object(source)
+        {
+            let evaluated = w.combat_object(source);
+            let controller = evaluated.as_ref().and_then(|e| e.controller);
+            for ability in scan.combat_triggers(w, source, evaluated.as_ref()) {
+                let listed = |r: &TriggerRegistration| {
+                    r.source == source && r.ability.base.ability_id == ability.base.ability_id
+                };
+                if super::cycling::on_cycling_self(&ability)
+                    && !regs.iter().any(listed)
+                    && ability.effect.iter().all(super::instructions::supported)
+                {
+                    regs.push(TriggerRegistration {
+                        source,
+                        controller: controller.unwrap_or(o.owner),
+                        ability,
+                    });
+                }
+            }
+        }
         regs
     }
     fn object_matches(
@@ -375,6 +400,19 @@ impl TriggerEnv for Views<'_> {
             &PlayerSelectorAST::Players(*g),
         )
         .is_ok_and(|s| s.items.contains(&p))
+    }
+    // CR 603.2, 109.5.
+    fn player_reference_matches(
+        &self,
+        v: StateView,
+        r: &TriggerRegistration,
+        p: PlayerId,
+        reference: &ReferenceAST,
+    ) -> bool {
+        let w = self.at(v);
+        let selector = PlayerSelectorAST::Ref(reference.clone());
+        interp::resolve_players(w, &matcher_context(w, r), &selector)
+            .is_ok_and(|s| s.items.contains(&p))
     }
     fn predicate_holds(
         &self,
@@ -423,6 +461,7 @@ impl TriggerEnv for Views<'_> {
             _ => w.trigger_x(r.source, &r.ability),
         };
         bind_fields(&mut ctx, fields);
+        w.install_links(&mut ctx);
         w.object(r.source)
             .or_else(|| w.lki(r.source))
             .is_some_and(|o| interp::eval_predicate_object(w, &ctx, pred, &o) == Ok(true))
@@ -452,6 +491,7 @@ impl PlacementEnv for World {
         let mut ctx = EvalContext::new(t.controller);
         ctx.source = t.source;
         bind_fields(&mut ctx, &t.bindings);
+        self.install_links(&mut ctx);
         s.filter(|s| s.min <= s.max)
             .map_or_else(Vec::new, |s| self.candidates(&ctx, s))
     }
@@ -470,6 +510,9 @@ impl PlacementEnv for World {
         self.zones.object(id).is_some_and(|o| {
             !o.face_down && !matches!(o.zone.kind(), ZoneKind::Library | ZoneKind::Hand)
         })
+    }
+    fn hides_source(&self, source: ObjectId) -> bool {
+        self.in_library(source)
     }
 }
 
@@ -636,7 +679,12 @@ impl World {
         before: &World,
         events: &[TriggerEvent],
     ) -> Result<(), Interrupt> {
-        self.observe_counted(before, &mut before.memories.clone(), events)
+        self.work_scope(|w| {
+            let waiting = w.waiting_triggers();
+            w.observe_counted(before, &mut before.memories.clone(), events)?;
+            w.judge_triggers(waiting);
+            Ok(())
+        })
     }
     // CR 603.2c, 400.7. `counted` holds the uses of limited triggers, also of
     // sources that have left, over every batch observed against one `before`.
@@ -741,9 +789,6 @@ impl World {
                     .push((PendingTrigger::from_waiting(t, &a, TriggerOrigin::Event), a));
             }
         }
-        if self.play.waiting.len() > 4096 {
-            return Err(failure("trigger limit exceeded".into()));
-        }
         Ok(())
     }
     // CR 603.6a, 603.10. Nested counter/copy batches must not advance the
@@ -795,6 +840,10 @@ impl World {
         if self.play.hooks.assembling_entry {
             return Ok(());
         }
+        self.work_scope(|w| w.observe_logged(before))
+    }
+
+    fn observe_logged(&mut self, before: &World) -> Result<(), Interrupt> {
         // Recompile when a source or one of the supported graveyard counts can change.
         // Match timestamps come from entry order, never the order of inspection.
         self.expire_flow(None)?;
@@ -1072,6 +1121,7 @@ impl World {
             }
             for e in &mut events {
                 use fineprint_dsl::ability::{EventKind, FilterValue};
+                self.mark_cycled(e);
                 // CR 603.6a, 616.1b. A replacement can have changed who controls the token as it
                 // entered, after the logged event was carried out.
                 if e.kinds.contains(&EventKind::TokenCreated)
@@ -1096,6 +1146,7 @@ impl World {
                     && self.play.hooks.revealed_on_draw.remove(&id)
                 {
                     self.show_action_object(id)?;
+                    self.begin_miracle_reveal(id)?;
                     e.fields
                         .insert("miracle".into(), EventField::Value(FilterValue::Bool(true)));
                 }
@@ -1139,10 +1190,12 @@ impl World {
                 crate::effects::ensure_counter_rules(self, id, &kind)?;
             }
             if !self.play.suppress_triggers {
+                let waiting = self.waiting_triggers();
                 self.observe_counted(before, &mut counted, &events)?;
                 for (id, old, new) in crossings {
                     self.crossed(id, old, new);
                 }
+                self.judge_triggers(waiting);
             }
             self.play.cursor = i + 1;
             for id in left {
@@ -1472,6 +1525,7 @@ impl World {
         let mut ctx = EvalContext::new(trigger.controller);
         ctx.source = trigger.source;
         bind_fields(&mut ctx, &trigger.bindings);
+        self.install_links(&mut ctx);
         let cap = |slots: &mut [fineprint_dsl::ability::TargetSlotAST],
                    effect: &[fineprint_dsl::effect::Instruction]| {
             if slots.is_empty() {
@@ -1587,6 +1641,7 @@ impl World {
                 ctx.x = Some(*x);
             }
             bind_fields(&mut ctx, &t.bindings);
+            self.install_links(&mut ctx);
             let mut division = Vec::new();
             for (index, total) in script.divisions(self, &ctx) {
                 let Some(targets) = s.targets.get(index).filter(|ts| !ts.is_empty()) else {
@@ -1627,6 +1682,9 @@ impl World {
                 targets: vec![],
             });
             self.bind(id, script, &s.targets)?;
+            if let (Some(source), Some(ability)) = (t.source, a) {
+                self.begin_trigger_reveal(source, ability, id)?;
+            }
             if let Some(source) = t.source {
                 self.publish(Domain::TriggerPutOnStack {
                     controller: t.controller,

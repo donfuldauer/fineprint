@@ -52,8 +52,8 @@ mod host;
 pub(crate) use host::smoke::SpellTrial;
 #[cfg_attr(not(test), allow(unused_imports))]
 pub(crate) use host::{
-    check_chosen_x, mana_value_source, modal_query, names_activated_keyword, room_base,
-    unsupported_keyword,
+    check_chosen_x, check_event_subjects, check_inline_tokens, mana_value_source, modal_query,
+    names_activated_keyword, room_base, unplayable_keyword,
 };
 mod types;
 mod wire;

@@ -118,5 +118,5 @@ pub use shortcut::{
 };
 pub use types::{
     AnswerRelation, ChoiceAnswer, ChoiceClass, DEFAULT_K_MAX, EngineFault, LoopComponents,
-    LoopConfig, LoopDraw, LoopError, LoopVerdict, STEP_BUDGET_EXCEEDED,
+    LoopConfig, LoopDraw, LoopError, LoopVerdict, STEP_BUDGET_EXCEEDED, WORK_LIMIT_EXCEEDED,
 };
