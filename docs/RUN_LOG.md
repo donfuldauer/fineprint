@@ -1176,3 +1176,5 @@ merges get their own rows. Fable uses carry the classifier's evidence in Notes.
 | — | #420 | Implementer | Opus 5.5 | 1 | done | 4040 core unit tests pass; clippy and guards clean | T2 (work-classifier): determinized forking. A departure at a nested question was lost too |
 | — | #420 | Independent Tester | Opus 5.5 | 1 | done | 21 black-box tests pass; 16 failed before the change | T2 (work-classifier) |
 | — | #420 | Fixer | Opus 5.5 | 2 | done | 4041 core unit tests pass | T2. A random result that does not recur no longer refuses the fork. Filed: #438 |
+| — | #429 | Implementer | T2 | 1 | done | 4014 core unit tests, 91 spec targets and the ingest suite pass; fmt, clippy, guards clean | T2 (work-classifier), very-high: validation of overrides. Also refused now: a resolved non-CDA effect in layer 7a, and sandbox commands nested too deeply to read back. Other shapes that stop a match but can be saved are left to #428 and #412. Owner-requested bug without a plan ID; routine PR. No Fable (allowance unknown) |
+| — | #429 | Independent Tester | T1 | 1 | done | 22 black-box tests pass; 19 failed before the change | T1 (work-classifier) |
