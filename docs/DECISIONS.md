@@ -18054,3 +18054,61 @@ No native effect reads an expression with X as a count, so there is no such case
 **Rationale:** CR 121.7 for draws; the CR has no timing rule for other actions, and one rule for all keeps printed order among them. The move itself must be in the one event (CR 704.3).
 
 **Alternatives:** running the body before the batch, as for an effect (the move leaves the event); putting tokens, counters and life changes into the batch (they would happen before a draw printed first, and each kind needs its own translation).
+
+## #382 — Craft: the exiled materials
+
+**Decision:** the returned permanent remembers the cards exiled to pay the craft cost, except itself. The definition puts `linkIds` on its CRAFT ability and reads the cards with `{"ref":"LINKED","linkId":…}`.
+
+- Only cards still in that exile visit count. Tokens and copies of cards never count, nor does a card that a replacement sent elsewhere.
+- Every card exiled for the activation cost counts, also one exiled for the [cost] part. Each card of a merged permanent counts.
+- The link ends when the permanent leaves the battlefield. A permanent that entered in another way, or a copy of the crafted one, has none. Two CRAFT abilities have separate links.
+- The permanent has the link while it enters, so its own entry replacements and enters triggers can read it.
+
+**Rationale:** CR 702.167c: the reference is to "cards in exile that were exiled to pay the activation cost of the craft ability that put this permanent onto the battlefield." This closes "craft references to the exiled materials" of "Bug sweep — activated abilities of keywords in the live host".
+
+**Alternatives:** a new reference kind (a contract change for the same meaning); remembering the characteristics of the materials (wrong once a card leaves exile).
+
+**Known limit:** a copy of a craft ability on the stack links nothing, because no cost was paid for it.
+
+## #382 — Haunt: triggers from exile
+
+**Decision:** the same convention: `linkIds` on the HAUNT ability names the haunted object. The card's own trigger is written with `functionsIn: ["EXILE"]` and that `LINKED` reference as its subject.
+
+- It matches also if the object is no longer a creature, and uses last known information once the object has gone, whenever it went.
+- The link ends when the haunting card leaves exile. An ability that triggered before that still reads it.
+- Only the ability that put the card into exile links it. With two instances, the one that resolves second finds no card to exile and links nothing.
+
+**Rationale:** CR 702.55b: the object targeted, "regardless of whether or not that object is still a creature"; CR 702.55c: such abilities "can trigger in the exile zone"; CR 603.10a. This closes "haunt abilities that trigger from exile" of "Bug sweep — activated abilities of keywords in the live host".
+
+**Alternatives:** generating the trigger in the macro (the effect belongs to the card, not the keyword).
+
+## #382 — Links are read wherever an ability of the source is evaluated
+
+**Decision:** the live host installs the links of the source also when it matches a trigger event, checks a condition, finds or rechecks targets, computes a cost or a division, and evaluates a replacement ability. Before, only the instructions of an effect read them. The craft and haunt links are kept apart from the general `REMEMBER … into LINKED` store and are part of the match checkpoint and of the loop position; the general store stays outside the checkpoint as before.
+
+**Rationale:** CR 607.1: linked abilities refer to the same objects in all their parts. The links decide what a mandatory trigger does, so two positions with different links are not the same (REQ-LOOP-001). Encoding every existing link would change the bytes of existing states (REQ-NFR-006).
+
+**Alternatives:** installing links only for trigger subjects (a condition or target of the same ability would read nothing); writing into the general store (not in the checkpoint). LINKED in a static ability stays unsupported, as before.
+
+## #382 — Forecast, miracle and ninjutsu: how long the card stays revealed
+
+**Decision:** `Knowledge` keeps a "revealed until" record for a card in a hand, with one or more reasons. While there is one, every player identifies the card, and other cards that leave that hand unseen do not make them forget it. If the card itself leaves the hand, everyone sees which card left, and the record ends. Otherwise a reason ends when:
+
+- forecast: a phase, or a step that isn't an upkeep step, begins;
+- miracle and ninjutsu: the ability leaves the stack for any reason. A miracle trigger that is not on the stack when a player would next receive priority ends it then.
+
+After the last reason ordinary knowledge rules apply. No event is sent.
+
+**Rationale:** CR 702.57b, 702.94b, 702.49b, 701.20a. This closes "forecast's reveal lasting for the step" of "Bug sweep — activated abilities of keywords in the live host" and "How long the card stays revealed" of "Bug sweep — miracle, triggers in a hand, tapped entry and captured successors".
+
+**Alternatives:** hiding the card again when the window ends (players do not forget, SRS 2.4); never forgetting revealed cards (leaks which copy left, R12).
+
+## #382 — Revealed-until: where the record lives
+
+**Decision:** the record is part of `Knowledge`, so sandbox edits, forks and rollbacks carry it with what the players know. A determinized fork that resumes inside an action takes the records of the state it replays from, because the replay makes later ones again. The record names the object in the hand (CR 400.7), so it cannot apply to a later visit. It is not in the loop position, which does not cover what players know.
+
+The keyword of an activation is taken from the ability itself, printed or granted. So a granted forecast keeps its upkeep restriction when its identifier was changed because of a duplicate, and granted ninjutsu now enters attacking like printed ninjutsu.
+
+**Rationale:** REQ-CORE-006, REQ-API-004. A second store would have to be copied in each of those places.
+
+**Alternatives:** a record beside `Knowledge` in the host state; matching ability identifiers against the printed face (misses granted abilities).

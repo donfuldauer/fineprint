@@ -155,6 +155,8 @@ pub(crate) struct Play {
     /// Like `state_triggers`, it is not encoded.
     pub(super) state_keys: BTreeMap<ObjectId, String>,
     pub(super) error: Option<Interrupt>,
+    /// CR 702.55b, 702.167c. What CRAFT and HAUNT linked to cards and permanents.
+    pub(super) links: super::keyword_links::KeywordLinks,
 }
 impl Play {
     #[cfg(test)]
@@ -302,6 +304,7 @@ impl Play {
         }
         self.hooks.encode_pending(out);
         self.hooks.flow.encode_pending(out);
+        self.links.encode(out);
     }
 }
 
@@ -553,15 +556,22 @@ impl World {
     pub(super) fn equips_luminary(&self, id: ObjectId, name: &str) -> bool {
         self.marked_abilities(id, None)
             .iter()
-            .any(|(a, luminary)| *luminary && a.base.ability_id == name)
+            .any(|(a, mark)| mark.luminary && a.base.ability_id == name)
     }
 
-    /// [`World::activated_abilities`], each with whether it is an "equip luminary" ability.
+    /// Whether the activated ability offered as `name`, printed or granted, is that of `keyword`.
+    pub(super) fn is_keyword_activation(&self, id: ObjectId, name: &str, keyword: &str) -> bool {
+        self.marked_abilities(id, None)
+            .iter()
+            .any(|(a, mark)| mark.keyword == Some(keyword) && a.base.ability_id == name)
+    }
+
+    /// [`World::activated_abilities`], each with what its keyword says about it.
     fn marked_abilities(
         &self,
         id: ObjectId,
         live: Option<&crate::layers::Evaluated>,
-    ) -> Vec<(ActivatedAbilityAST, bool)> {
+    ) -> Vec<(ActivatedAbilityAST, activated_keywords::Mark)> {
         let Some(abilities) = self.modified_abilities(id, live) else {
             return self
                 .active_faces(id)

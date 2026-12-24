@@ -59,8 +59,7 @@ impl World {
         let CastKind::Ability { ability_id } = &req.kind else {
             return false;
         };
-        self.active_faces(req.object).iter().flat_map(|f| &f.abilities).any(|a|
-            matches!(a,fineprint_dsl::ability::AbilityAST::Keyword(k) if k.keyword=="NINJUTSU" && *ability_id==format!("{}.k0",k.base.ability_id)))
+        self.is_keyword_activation(req.object, ability_id, "NINJUTSU")
     }
 
     // CR 702.49a–d, 508.4d. The selector asks for one attacker, but the
@@ -98,6 +97,8 @@ impl World {
         let CastKind::Ability { ability_id } = &req.kind else {
             return Ok(());
         };
+        self.begin_activation_reveal(req.caster, req.object, ability_id, id)?;
+        self.begin_craft(id, req.object, ability_id);
         if self.is_ninjutsu(req) {
             self.play.sneak.insert(id, None);
             if self

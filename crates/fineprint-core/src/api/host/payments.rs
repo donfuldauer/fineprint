@@ -1179,7 +1179,7 @@ impl World {
             per_turn: v.iter().filter_map(|l| l.per_turn).min(),
             per_game: v.iter().filter_map(|l| l.per_game).min(),
         });
-        let ctx = context(p, id);
+        let ctx = self.linked_context(p, id);
         let only_if_met = a
             .activate_only_if
             .iter()
@@ -1657,7 +1657,9 @@ impl PayState for World {
         if sneak {
             self.play.sneak.insert(id, self.sneak_target(objects[0]));
         }
+        let materials = self.craft_materials(id, &action, &objects);
         let paid = self.apply_with_replacements(p, source, &action, &objects, Some(ctx))?;
+        self.note_craft_payment(id, materials);
         if paid.is_ok()
             && matches!(action, CostAction::Tap)
             && let [object] = objects.as_slice()
@@ -1848,7 +1850,7 @@ impl World {
         source: ObjectId,
         part: &impl serde::Serialize,
     ) -> Option<EvalContext> {
-        let mut ctx = context(p, source);
+        let mut ctx = self.linked_context(p, source);
         if self.play.paying_on_resolution {
             ctx.x = self.payment_x();
         }
@@ -2105,7 +2107,11 @@ impl World {
             Err(error) => return Ok(Err(error)),
         };
         for (action, objects) in actions.unwrap_or_default() {
-            match self.apply_with_replacements(p, source, &action, &objects, Some(&mut *ctx))? {
+            let materials = self.craft_materials(id, &action, &objects);
+            let paid =
+                self.apply_with_replacements(p, source, &action, &objects, Some(&mut *ctx))?;
+            self.note_craft_payment(id, materials);
+            match paid {
                 Ok(paid) => done.library_touching |= paid.library_touching,
                 Err(error) => return Ok(Err(error)),
             }

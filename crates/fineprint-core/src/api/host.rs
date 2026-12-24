@@ -54,6 +54,7 @@ mod flow;
 #[cfg(test)]
 mod flow_tests;
 mod instructions;
+mod keyword_links;
 mod keywords_payments;
 mod payments;
 mod play;
@@ -61,6 +62,7 @@ pub(super) use play::Intervention;
 mod puzzle;
 mod replacement;
 mod resolve;
+mod reveal_windows;
 mod rules;
 #[cfg(test)]
 mod rules_tests;
@@ -1238,7 +1240,9 @@ impl HeartbeatHost for World {
     ) -> Result<TriggerPlacement, Interrupt> {
         self.check_action()?;
         self.refresh_rules()?;
-        self.stack_waiting(apnap, choices)
+        let placement = self.stack_waiting(apnap, choices)?;
+        self.priority_nears();
+        Ok(placement)
     }
 
     fn stack_is_empty(&self) -> bool {
@@ -1332,6 +1336,7 @@ impl TurnHost for World {
         if self.game_over.is_some() {
             return Ok(());
         }
+        self.end_upkeep_reveals(None);
         self.execute_one(GameEvent::PhaseBegins { phase })?;
         self.scheme_phase(phase)?;
         self.carnival_phase(phase)
@@ -1341,6 +1346,7 @@ impl TurnHost for World {
         if self.game_over.is_some() {
             return Ok(());
         }
+        self.end_upkeep_reveals(Some(step));
         self.execute_one(GameEvent::StepBegins { step })?;
         self.carnival_step(step);
         Ok(())

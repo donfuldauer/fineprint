@@ -211,13 +211,17 @@ impl World {
                 .map_err(reject)?;
         }
         if let SandboxCommand::JumpToPhaseStep {
+            step,
             clear_stack,
             clear_combat,
             ..
         } = command
         {
+            self.end_upkeep_reveals(*step);
             if *clear_stack {
                 self.play.stack.clear();
+                self.play.links.stack_cleared();
+                self.end_stack_reveals();
             }
             if *clear_combat {
                 self.finish_combat();
