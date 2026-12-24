@@ -1749,6 +1749,9 @@ mod state_tests;
 mod token_entry_tests;
 
 #[cfg(test)]
+mod token_entry_replacement_tests;
+
+#[cfg(test)]
 mod transformed_tests;
 
 #[cfg(test)]

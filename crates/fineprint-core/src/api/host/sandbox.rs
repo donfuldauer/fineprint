@@ -487,6 +487,7 @@ impl World {
                             ("copyFrom", FilterValue::Name(n)) => {
                                 n == "SOURCE" && ctx.source.is_some()
                             }
+                            ("tapped", FilterValue::Bool(tapped)) => *tapped,
                             ("counterKind", _) => counter,
                             ("amount" | "counterCount", FilterValue::Int(n)) => *n > 0,
                             ("counterCountFrom", FilterValue::Name(n)) => {
@@ -522,6 +523,7 @@ impl World {
                     set.contains_key("counterKind")
                         || set.contains_key("copyFrom")
                         || set.contains_key("controller")
+                        || set.contains_key("tapped")
                 }
                 _ => false,
             }),
@@ -786,12 +788,19 @@ mod tests {
             json!({"controller":"unknown"}),
             json!({"copyFrom":"unknown"}),
             json!({"counterKind":"charge","amount":-1}),
+            json!({"tapped":false}),
+            json!({"tapped":"unknown"}),
         ] {
             assert!(w.inject_replacement(&ctx, &entry(set)).is_err());
             assert!(w.play.injected_replacements.is_empty());
         }
         w.inject_replacement(&ctx, &entry(json!({"counterKind":"charge","amount":2})))
             .unwrap();
+        // CR 614.1d. Entering tapped is one of the modifications a live entry carries out.
+        let mut tapped = entry(json!({"tapped":true}));
+        tapped["abilityId"] = json!("slow");
+        w.inject_replacement(&ctx, &tapped).unwrap();
+        assert_eq!(w.play.injected_replacements.len(), 2);
         let mut shield = json!({
             "kind":"REPLACEMENT","abilityId":"shield",
             "shield":{"uses":"COUNTER_BACKED","counterKind":"shield"},
