@@ -632,9 +632,10 @@ impl ContinuousHost for World {
         source: ObjectId,
         controller: PlayerId,
         ability: TriggeredAbilityAST,
-        captured: BTreeMap<String, EventField>,
+        mut captured: BTreeMap<String, EventField>,
         one_shot: bool,
     ) -> Result<DelayedTriggerId, ChoiceError> {
+        self.pass_on_x(&ability, &mut captured);
         Ok(self
             .play
             .hooks
@@ -658,9 +659,12 @@ impl ContinuousHost for World {
         }
         count
     }
-    fn queue_triggers(&mut self, pending: Vec<PendingTrigger>) -> Result<(), ChoiceError> {
-        if pending.iter().any(|p| p.snapshot.is_none()) {
-            return Err(err("missing reflexive snapshot"));
+    fn queue_triggers(&mut self, mut pending: Vec<PendingTrigger>) -> Result<(), ChoiceError> {
+        for p in &mut pending {
+            let Some(ability) = &p.snapshot else {
+                return Err(err("missing reflexive snapshot"));
+            };
+            self.pass_on_x(ability, &mut p.bindings);
         }
         self.queue_snapshots(pending);
         Ok(())

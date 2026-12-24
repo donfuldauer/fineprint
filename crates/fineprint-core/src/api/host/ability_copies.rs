@@ -18,7 +18,7 @@ const ORIGIN: char = '@';
 impl World {
     /// The abilities of `id` after the layers, in order, each with the origin of the effect that
     /// granted it. `None` for an ability of the object itself or of a keyword counter.
-    fn ability_origins(&self, id: ObjectId) -> Vec<(AbilityAST, Option<String>)> {
+    pub(super) fn ability_origins(&self, id: ObjectId) -> Vec<(AbilityAST, Option<String>)> {
         let board = Board::of(self);
         let mut values = crate::layers::evaluate_live(&board.static_inputs(), &[id], Some(id));
         let Some((value, steps)) = values.remove(&id) else {

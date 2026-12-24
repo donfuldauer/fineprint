@@ -645,7 +645,7 @@ fn req_ing_010a_smoke_rejects_unsupported_targets() {
 }
 
 /// REQ-ING-010a, REQ-CAST-001; CR 601.2b, 601.2c, 608.2b. The registration smoke test announces
-/// X = 1, and X = 0 if that has no legal target. The helper has power 1 and mana value 0.
+/// X = 1, and X = 0 if that has no legal target, and the greatest X that no cost has. The helper has power 1 and mana value 0.
 #[test]
 fn req_ing_010a_smoke_announces_x_for_targets() {
     let compare = |what: &str, cmp: &str| {
@@ -661,7 +661,9 @@ fn req_ing_010a_smoke_announces_x_for_targets() {
         (compare("POWER", "EQ"), "{X}{G}", true),
         (compare("MANA_VALUE", "EQ"), "{X}{G}", true),
         (compare("POWER", "LT"), "{X}{G}", false),
-        (compare("POWER", "LE"), "{1}{G}", false),
+        // CR 107.3f. No cost limits the X that the controller chooses then.
+        (compare("POWER", "LE"), "{1}{G}", true),
+        (compare("POWER", "LT"), "{1}{G}", true),
     ] {
         let mut d = targeting(selector.clone(), destroy.clone());
         d.faces[0].mana_cost = fineprint_dsl::mana::ManaCostDSL::parse(cost).ok();

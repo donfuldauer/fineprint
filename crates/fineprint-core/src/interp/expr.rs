@@ -298,7 +298,7 @@ fn sat_sum(values: impl IntoIterator<Item = i64>) -> i64 {
 ///
 /// [`InterpError::MissingX`] for `X` without a value; [`InterpError::DivisionByZero`] for a
 /// division by zero; [`InterpError::UnboundVariable`] and [`InterpError::UnknownTextToken`]
-/// from references and words.
+/// from references and words. The first two only where [`InterpEnv::undetermined`] is `None`.
 pub fn eval_value(
     env: &dyn InterpEnv,
     ctx: &EvalContext,
@@ -306,7 +306,10 @@ pub fn eval_value(
 ) -> Result<i64, InterpError> {
     match v {
         ValueExpressionAST::Literal(n) => Ok(*n),
-        ValueExpressionAST::X => ctx.x.ok_or(InterpError::MissingX),
+        ValueExpressionAST::X => ctx
+            .x
+            .or_else(|| env.undetermined())
+            .ok_or(InterpError::MissingX),
         ValueExpressionAST::Count(sel) => Ok(len_i64(select_objects(env, ctx, sel)?.items.len())),
         ValueExpressionAST::Attr { reference, attr } => {
             let items = resolve_reference(env, ctx, reference)?.items;
@@ -354,7 +357,7 @@ pub fn eval_value(
         ValueExpressionAST::Math { op, lhs, rhs } => {
             let l = eval_value(env, ctx, lhs)?;
             let r = eval_value(env, ctx, rhs)?;
-            math(*op, l, r)
+            math(*op, l, r).or_else(|e| env.undetermined().ok_or(e))
         }
         ValueExpressionAST::Distinct { attr, selector } => {
             // The same lookup policy as ATTR: a SOURCE_LKI selector reads the captured view of

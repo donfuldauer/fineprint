@@ -17806,3 +17806,22 @@ host changes for one caller).
 **Rationale:** a one-shot delayed trigger is used up (CR 603.7b), so a chain of them ends by itself and is not a mandatory loop (CR 104.4b). A number that only grows would hide real loops.
 
 **Alternatives:** an uncapped count or the registration numbers (a chain that keeps creating delayed triggers never repeats); renumbering registrations (changes hashed state); the snapshot of first strikers (not needed to tell whether damage has begun).
+
+## #394 — X that no cost announces
+
+**Decision:** an X that no cost has and nothing defines is chosen by the controller of the spell or ability (D1, D4).
+
+1. *When (D1).* If a target, the legality of a mode or a division needs X, a cast or an activation chooses it on announcement (`CHOOSE_COSTS_AND_X` with an `x_range`), and a triggered ability as it is put on the stack. Otherwise the first instruction that needs X asks while the object resolves. There is one question per resolution, and every later use has the same value.
+2. *Range (D2).* 0 to 255 (`MAX_CHOSEN_X`), default the smallest legal value. An X without a legal target is refused and the question stays. If no X in the range has one, a cast or an activation is not offered and a trigger is removed.
+3. *Copies (D3).* A copy has the X that was announced. An X chosen on resolution belongs to that resolution only: it is not stored in the object, not hashed and not copied, and the controller of a copy chooses again.
+4. *No choice (D4).* X is 0 for an ability its object gained (107.3j), for an {X} in the source's mana cost that was not announced (107.3m), and wherever no spell or ability on the stack is concerned: static abilities, the intervening "if" as an ability triggers, and definitions the smoke test would refuse. A delayed or reflexive trigger has the X of the object that creates it (107.3n). A cost paid on resolution uses the X of the resolving object. A division by zero in a live match is 0 as well.
+5. *Registration (D5).* The smoke test resolves the spell with X = 1 and, if X is undefined, again with 255. What fails is UNSUPPORTED with a fault, or, as an override, refused. A format with `on_unsupported: WARN` can still let an UNSUPPORTED definition into a match, from a deck or a sandbox spawn. There the question and rule 4, which do not look at the support status, keep X from stopping the match.
+6. *Question (D6).* On resolution and for triggers it is the existing `NUMBER` question with reason "CR 107.3f". No contract changes.
+7. *Old test (D7).* `req_ing_010_smoke_test_still_rejects_unsupported_x_spells` now expects cost "{1}" with "gain X life" to register. An unknown native is still refused.
+8. The reference bot answers a refused number question with its default, because few values can be legal.
+
+**Rationale:** CR 107.3f gives the choice to the controller, 601.2b-d and 603.3d fix what has to be known on announcement, 608.2d places the other choices in the resolution, 107.2 gives 0 for a number that can't be determined, and 707.10 copies only what was chosen on announcement. These points are inference, not rules text: the upper bound (107.1b only excludes negative numbers), the split between announcement and resolution where 107.3f allows either, 0 outside stack objects (D4), 0 for an unannounced {X} of the mana cost, and the question used for triggers.
+
+**Alternatives:** always asking on announcement (asks for an X that is never used, and copies would keep it); refusing such definitions (against 107.3f); X = 0 without a question (takes the choice away). A greater bound was considered, up to the 4096 announcement probes: rejected, because an instruction may cause at most 4096 events, so an effect with a small multiple of X would fail in a match, and every offer of such a spell could try thousands of values.
+
+**Consequences:** a target filter such as "power X" can't reach a permanent whose value is above 255. The smoke test runs spells, not activated or triggered abilities, so an ability that causes more than 4096 events for a great X (X times X tokens, or X for each of many permanents) is still found only in the match.

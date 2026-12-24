@@ -35,6 +35,9 @@ pub(super) struct Hooks {
     pub(super) resolved_spell: Option<ObjectId>,
     pub(super) revealed_on_draw: std::collections::BTreeSet<ObjectId>,
     pub(super) current: Option<EvalContext>,
+    // The X chosen for the object that is resolving (CR 107.3f). Empty between two decisions, so
+    // it is never encoded or hashed.
+    pub(super) resolving_x: Option<super::undefined_x::ResolvingX>,
     pub(super) flow: super::flow::Flow,
     // Lore counters of entered Sagas, waiting for the caller that holds the choices.
     pub(super) entry_lore: Vec<GameEvent>,
@@ -202,6 +205,7 @@ impl World {
         self.check_flow_budget(choices)?;
         let mut local = ctx.clone();
         self.install_links(&mut local);
+        self.determine_x(choices, &mut local, i)?;
         let old = self.play.hooks.current.replace(local.clone());
         let installed = |w: &World| {
             let effects = w.game.effects();
@@ -1160,7 +1164,11 @@ impl EffectHost for World {
             super::symbols::labels(items, false),
             "CR 118.12a",
         )?;
-        let extra = super::symbols::bases(items.to_vec(), None, &mut answers.iter());
+        let extra = super::symbols::bases(
+            items.to_vec(),
+            self.payment_x().and_then(|x| u64::try_from(x).ok()),
+            &mut answers.iter(),
+        );
         let cost = determine_total_cost(
             &CostBasis::free(vec![]),
             &extra,

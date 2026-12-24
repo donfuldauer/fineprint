@@ -173,9 +173,39 @@ pub struct TriggerPlacement {
     pub removed: Vec<RemovedTrigger>,
 }
 
+/// What [`PlacementEnv::announce_x`] did (REQ-CAST-001, CR 107.3f).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum XAnnouncement {
+    /// Nothing announced needs an X that isn't defined.
+    NotNeeded,
+    /// The trigger with the X its controller chose.
+    Chosen(Box<PendingTrigger>),
+    /// No X leaves a legal choice of targets: the ability is removed (CR 603.3d).
+    NoLegalValue,
+}
+
 /// The game state as seen by trigger placement (REQ-EVENT-002, REQ-ARCH-002). The integration
 /// unit implements it on the real state; tests implement it with fakes.
 pub trait PlacementEnv {
+    /// Chooses the X that the targets or the division of `trigger` need and nothing defines: of
+    /// the ability itself for no `modes`, otherwise of these chosen modes too (CR 107.3f, 603.3d).
+    ///
+    /// # Errors
+    /// The suspension of the question, or an X without a legal choice.
+    fn announce_x(
+        &self,
+        _choices: &mut ChoiceContext<'_>,
+        _trigger: &PendingTrigger,
+        _modes: &[u32],
+    ) -> Result<XAnnouncement, Interrupt> {
+        Ok(XAnnouncement::NotNeeded)
+    }
+
+    /// Whether some X opens a mode that has too few legal targets without one (CR 603.3c).
+    fn x_opens_mode(&self, _trigger: &PendingTrigger, _mode: u32) -> bool {
+        false
+    }
+
     /// Whether the complete choice is legal together (CR 115.3). Distinct
     /// uses of target may ordinarily share a target.
     fn target_combination_legal(
@@ -638,6 +668,27 @@ fn remove(placement: &mut TriggerPlacement, trigger: PendingTrigger) -> Result<(
     Ok(())
 }
 
+/// The ability-level slots, then the slots of each of these modes, with their legal targets.
+fn slot_choices<'a, E: PlacementEnv + ?Sized>(
+    env: &E,
+    trigger: &'a PendingTrigger,
+    modes: &[usize],
+    stacked: &[StackedTrigger],
+) -> Vec<SlotChoice<'a>> {
+    let mode_slots = |i: usize| {
+        let mode = trigger.modes.as_ref().and_then(|set| set.modes.get(i));
+        mode.and_then(|m| m.targets.as_deref()).unwrap_or_default()
+    };
+    std::iter::once((None, trigger.targets.as_slice()))
+        .chain(modes.iter().map(|&i| (Some(i), mode_slots(i))))
+        .flat_map(|(mode, asts)| asts.iter().enumerate().map(move |(j, ast)| (mode, j, ast)))
+        .map(|(mode, j, ast)| SlotChoice {
+            ast,
+            legal: legal_for(env, trigger, mode, j, stacked),
+        })
+        .collect()
+}
+
 /// Puts one trigger on the stack with its modes and targets, or finds it has no legal choice
 /// (CR 603.3c, CR 603.3d, CR 700.2b, CR 700.2c).
 fn put_one<E: PlacementEnv + ?Sized>(
@@ -646,35 +697,31 @@ fn put_one<E: PlacementEnv + ?Sized>(
     trigger: PendingTrigger,
     placement: &mut TriggerPlacement,
 ) -> Result<(), Interrupt> {
+    let trigger = match env.announce_x(ctx, &trigger, &[])? {
+        XAnnouncement::NotNeeded => trigger,
+        XAnnouncement::Chosen(announced) => *announced,
+        XAnnouncement::NoLegalValue => return remove(placement, trigger),
+    };
     // (a) Ability-level slots: CR 603.3d, an unfillable required slot removes the ability.
-    let mut slots: Vec<SlotChoice<'_>> = Vec::new();
-    for (i, ast) in trigger.targets.iter().enumerate() {
-        let legal = legal_for(env, &trigger, None, i, &placement.stacked);
-        slots.push(SlotChoice { ast, legal });
-    }
-    if slots.iter().any(SlotChoice::unfillable) {
+    if slot_choices(env, &trigger, &[], &placement.stacked)
+        .iter()
+        .any(SlotChoice::unfillable)
+    {
         return remove(placement, trigger);
     }
     // (b) Modes: CR 603.3c, CR 700.2b; a mode whose own required targets cannot be chosen can't
     // be chosen. CR 700.2c: a mode's targets are needed only if that mode is chosen.
     let mut chosen_modes: Vec<usize> = Vec::new();
-    let mut mode_slots: BTreeMap<usize, Vec<Vec<ChoiceTarget>>> = BTreeMap::new();
     if let Some(set) = &trigger.modes {
         let mut legal_modes = Vec::new();
         for (i, mode) in set.modes.iter().enumerate() {
             let asts = mode.targets.as_deref().unwrap_or_default();
-            let mut lists = Vec::with_capacity(asts.len());
-            let mut ok = true;
-            for (j, ast) in asts.iter().enumerate() {
+            let filled = asts.iter().enumerate().all(|(j, ast)| {
                 let legal = legal_for(env, &trigger, Some(i), j, &placement.stacked);
-                if legal.len() < to_usize(ast.min) {
-                    ok = false;
-                }
-                lists.push(legal);
-            }
-            if ok {
+                legal.len() >= to_usize(ast.min)
+            });
+            if filled || u32::try_from(i).is_ok_and(|i| env.x_opens_mode(&trigger, i)) {
                 legal_modes.push(i);
-                mode_slots.insert(i, lists);
             }
         }
         if legal_modes.is_empty() || legal_modes.len() < to_usize(set.min) {
@@ -686,18 +733,17 @@ fn put_one<E: PlacementEnv + ?Sized>(
             return remove(placement, trigger);
         }
     }
+    let modes: Vec<u32> = chosen_modes
+        .iter()
+        .filter_map(|&i| u32::try_from(i).ok())
+        .collect();
+    let trigger = match env.announce_x(ctx, &trigger, &modes)? {
+        XAnnouncement::NotNeeded => trigger,
+        XAnnouncement::Chosen(announced) => *announced,
+        XAnnouncement::NoLegalValue => return remove(placement, trigger),
+    };
     // (c) Targets: CR 603.3d, the ability-level slots then each chosen mode's slots.
-    let modes_set = trigger.modes.as_ref();
-    for &i in &chosen_modes {
-        let asts = modes_set
-            .and_then(|s| s.modes.get(i))
-            .and_then(|m| m.targets.as_deref())
-            .unwrap_or_default();
-        let lists = mode_slots.remove(&i).unwrap_or_default();
-        for (ast, legal) in asts.iter().zip(lists) {
-            slots.push(SlotChoice { ast, legal });
-        }
-    }
+    let slots = slot_choices(env, &trigger, &chosen_modes, &placement.stacked);
     let targets = if slots.is_empty() {
         Vec::new()
     } else {
@@ -710,10 +756,6 @@ fn put_one<E: PlacementEnv + ?Sized>(
         answer
     };
     // (d) CR 603.3: it becomes the topmost object on the stack. No optional ask (CR 603.5).
-    let modes = chosen_modes
-        .into_iter()
-        .filter_map(|i| u32::try_from(i).ok())
-        .collect();
     placement.stacked.push(StackedTrigger {
         trigger,
         modes,
@@ -732,7 +774,7 @@ fn put_one<E: PlacementEnv + ?Sized>(
 /// two or more triggers in a part orders them with one `ORDER_SIMULTANEOUS_TRIGGERS` request
 /// (the first answer index goes on the stack first); with fewer, nothing is asked (a recorded
 /// inference). Then each trigger in that order, as it goes on the stack: an unfillable required
-/// ability-level target slot removes it (CR 603.3d); if modal, only modes whose own required
+/// ability-level target slot removes it (CR 603.3d, after [`PlacementEnv::announce_x`]); if modal, only modes whose own required
 /// slots can be filled are offered (CR 603.3c, CR 700.2b), too few removes it, otherwise one
 /// `CHOOSE_MODES` request; then one `CHOOSE_TARGETS` request for the ability-level slots and the
 /// chosen modes' slots (CR 700.2c), if there are any. The optional "may" is not asked here

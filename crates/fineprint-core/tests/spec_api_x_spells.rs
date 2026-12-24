@@ -91,12 +91,11 @@ fn req_ing_010_spell_with_x_registers_and_resolves() {
     assert_eq!(t.life(1), 23);
 }
 
-/// REQ-ING-010, CR 107.3a: an X that no cost announces has no value, and an unsupported
-/// instruction after a use of X is still found.
+/// REQ-ING-010, CR 107.3f: an X that no cost announces is chosen by the controller, so the spell
+/// registers. An unsupported instruction after a use of X is still found.
 #[test]
 fn req_ing_010_smoke_test_still_rejects_unsupported_x_spells() {
-    let (ok, faults) = registered(with_cost("{1}", gain_x()));
-    assert!(!ok && faults[0].contains("X has no value"), "{faults:?}");
+    assert_eq!(registered(with_cost("{1}", gain_x())), (true, vec![]));
     let mut effect = gain_x();
     effect.as_array_mut().unwrap().push(json!(
         {"op": "NATIVE_EFFECT", "id": "native.test.unknown", "version": 1, "params": {}}

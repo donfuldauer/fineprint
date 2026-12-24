@@ -74,6 +74,7 @@ mod symbols;
 mod tokens;
 mod trigger_keywords;
 mod triggers;
+mod undefined_x;
 use super::types::{GameOver, GameOverReason};
 use crate::choice::{ChoiceContext, ChoiceError, ChoiceResponse, Interrupt};
 use crate::events::{
@@ -406,8 +407,10 @@ impl World {
         choices: &mut ChoiceContext<'_>,
     ) -> Result<crate::resolve::ResolveOutcome, Interrupt> {
         self.play.hooks.flow.begin_resolution();
+        self.play.hooks.resolving_x = None;
         let result = self.resolve_entry(choices);
         self.play.hooks.flow.end_resolution();
+        self.play.hooks.resolving_x = None;
         result
     }
 
@@ -1737,3 +1740,5 @@ mod transformed_tests;
 
 #[cfg(test)]
 mod casting_leads_tests;
+#[cfg(test)]
+mod undefined_x_tests;
