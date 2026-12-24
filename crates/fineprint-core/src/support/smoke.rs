@@ -444,6 +444,7 @@ fn required_permanents(abilities: &[AbilityAST]) -> Vec<Wanted> {
 }
 
 fn check(d: &CardDefinitionDSL) -> Result<(), String> {
+    crate::api::check_chosen_x(d)?;
     check_face(d, 0)?;
     if d.layout == LayoutBehavior::DfcModal {
         check_face(d, 1)?;

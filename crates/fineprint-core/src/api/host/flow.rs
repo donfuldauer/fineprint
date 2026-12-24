@@ -34,6 +34,9 @@ pub(super) struct Flow {
     // Life lost to the latest LOSE_LIFE of this resolution. Each resolution starts at 0, so
     // it never outlives one and is not part of the state hash.
     pub(super) life_lost: i64,
+    // Where in the event log the effect being carried out began. A choice restarts the
+    // resolution, which finds the same position again: never encoded or hashed.
+    pub(super) effect_start: Option<usize>,
     unlocked: BTreeMap<EffectId, (PlayerSelectorAST, EvalContext)>,
     expiry: BTreeMap<EffectId, (ExpiryHook, EvalContext)>,
     links: BTreeMap<ObjectId, BTreeMap<String, LinkId>>,
@@ -42,7 +45,8 @@ pub(super) struct Flow {
 impl Flow {
     // A pending choice restarts the resolution from its original snapshot.
     // Changes of request ID within that replay do not open fresh budgets.
-    pub(super) fn begin_resolution(&mut self) {
+    pub(super) fn begin_resolution(&mut self, log: usize) {
+        self.effect_start = Some(log);
         self.steps = 0;
         self.resolving = true;
         self.life_lost = 0;
@@ -71,6 +75,7 @@ impl Flow {
 
     pub(super) fn end_resolution(&mut self) {
         self.resolving = false;
+        self.effect_start = None;
         self.life_lost = 0;
     }
 }
@@ -135,7 +140,8 @@ impl World {
             .ok_or_else(|| err("missing instruction context"))
     }
 
-    // CR 607.1. Resolve durable links against current generations on each read.
+    // CR 607.1. A linked object is named by its generation (CR 400.7), so the interpreter sees
+    // that it has gone: it is then read for information only (CR 608.2h).
     pub(super) fn install_links(&self, ctx: &mut EvalContext) {
         let Some(source) = ctx.source else { return };
         // CR 702.95b. LINKED PAIRED follows the current partner, never LKI.
@@ -146,6 +152,21 @@ impl World {
                 vec![Referent::Object(other)],
             );
         }
+        // CR 113.7a, 607.2a. The links of the source as the ability had it, then those of the
+        // object that the ability follows.
+        if let Some(Referent::Object(old)) = ctx
+            .bindings
+            .get(interp::SOURCE_OBJECTS)
+            .and_then(|b| b.first())
+            .copied()
+            && old != source
+        {
+            self.install_links_of(ctx, old);
+        }
+        self.install_links_of(ctx, source);
+    }
+
+    fn install_links_of(&self, ctx: &mut EvalContext, source: ObjectId) {
         let Some(names) = self.play.hooks.flow.links.get(&source) else {
             return;
         };
@@ -163,12 +184,17 @@ impl World {
                 .into_iter()
                 .flatten()
                 .filter_map(|item| match item {
-                    LinkEntry::Object(r) => r.resolve(&self.zones, None).map(Referent::Object),
+                    LinkEntry::Object(r) => Some(Referent::Object(r.generation())),
                     LinkEntry::Player(p) => Some(Referent::Player(*p)),
                     _ => None,
                 })
                 .collect::<Vec<_>>();
-            if let Some(first) = objects.first() {
+            // The choice is the first that is still there, if any is.
+            let there = |r: &&Referent| match r {
+                Referent::Object(id) => self.zones.object(*id).is_some(),
+                Referent::Player(_) => true,
+            };
+            if let Some(first) = objects.iter().find(there).or(objects.first()) {
                 ctx.chosen.insert(
                     name.clone(),
                     match first {
@@ -182,8 +208,18 @@ impl World {
     }
 
     pub(super) fn queue_snapshots(&mut self, pending: Vec<PendingTrigger>) {
-        for t in pending {
+        for mut t in pending {
             if let Some(snapshot) = t.snapshot.as_deref().cloned() {
+                // A reflexive trigger can follow the instruction that removed the host.
+                let noted = |ctx: &EvalContext| {
+                    let host = ctx.bindings.get(interp::FORMER_HOST)?.first().copied();
+                    host.filter(|_| ctx.source == t.source)
+                };
+                let host = t
+                    .source
+                    .and_then(|id| interp::InterpEnv::attached_to(self, id))
+                    .or_else(|| self.play.hooks.current.as_ref().and_then(noted));
+                super::triggers::bind_host(&mut t.bindings, &snapshot, host);
                 self.play.waiting.push((t, snapshot));
             }
         }
@@ -203,7 +239,10 @@ impl World {
             return Ok(false);
         }
         if !matches!(hook, ExpiryHook::Never) {
-            let ctx = self.flow_context()?.clone();
+            let mut ctx = self.flow_context()?.clone();
+            // The duration is read after the effect was carried out.
+            ctx.bindings.remove(interp::CARRYING_OUT);
+            ctx.bindings.remove(interp::SOURCE_OBJECTS);
             self.play.hooks.flow.expiry.insert(id, (hook.clone(), ctx));
         }
         Ok(true)
@@ -496,6 +535,7 @@ impl ContinuousHost for World {
         mut effect: RuleEffect,
     ) -> Result<(), ChoiceError> {
         let ctx = self.flow_context()?;
+        self.fix_references(ctx, &mut effect.modification);
         for (key, value) in effect.modification.params.clone() {
             let Ok(ObjectSelectorAST::Ref(reference)) = serde_json::from_value(value) else {
                 continue;
@@ -632,9 +672,10 @@ impl ContinuousHost for World {
         source: ObjectId,
         controller: PlayerId,
         ability: TriggeredAbilityAST,
-        captured: BTreeMap<String, EventField>,
+        mut captured: BTreeMap<String, EventField>,
         one_shot: bool,
     ) -> Result<DelayedTriggerId, ChoiceError> {
+        self.pass_on_x(&ability, &mut captured);
         Ok(self
             .play
             .hooks
@@ -658,9 +699,12 @@ impl ContinuousHost for World {
         }
         count
     }
-    fn queue_triggers(&mut self, pending: Vec<PendingTrigger>) -> Result<(), ChoiceError> {
-        if pending.iter().any(|p| p.snapshot.is_none()) {
-            return Err(err("missing reflexive snapshot"));
+    fn queue_triggers(&mut self, mut pending: Vec<PendingTrigger>) -> Result<(), ChoiceError> {
+        for p in &mut pending {
+            let Some(ability) = &p.snapshot else {
+                return Err(err("missing reflexive snapshot"));
+            };
+            self.pass_on_x(ability, &mut p.bindings);
         }
         self.queue_snapshots(pending);
         Ok(())

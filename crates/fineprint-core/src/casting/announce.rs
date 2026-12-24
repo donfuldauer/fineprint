@@ -156,6 +156,12 @@ pub trait CastState: Transactional {
     /// The cost options once `modes` (original indices) are chosen (CR 601.2b).
     fn cost_spec(&self, req: &CastRequest, modes: &[u32]) -> CostSpec;
 
+    /// The X of `costs`, which is 0 if an {X} was offered only in costs that `costs` doesn't pay
+    /// (CR 107.2, 107.3f). `None` leaves it unchanged.
+    fn paid_x(&self, _req: &CastRequest, _modes: &[u32], _costs: &CostChoice) -> Option<u64> {
+        None
+    }
+
     /// Choose objects that affect the total before announcing targets.
     /// Hosts without such costs do not issue any extra prompts.
     fn choose_cost_objects(
@@ -448,7 +454,8 @@ fn run<S: CastState>(
 
     // CR 601.2b, 118.9: step 2, the costs, X and the symbols of the costs that will be paid.
     let spec = state.cost_spec(req, &modes);
-    let costs = choose_costs(state, ctx, req, stack_object, &modes, &spec)?;
+    let mut costs = choose_costs(state, ctx, req, stack_object, &modes, &spec)?;
+    costs.x = state.paid_x(req, &modes, &costs).or(costs.x);
 
     txn.state_mut()
         .choose_cost_objects(ctx, req, stack_object, &costs)?;

@@ -153,6 +153,13 @@ impl<W: ObjectWorld> StateInterpEnv<'_, W> {
     }
 }
 
+fn referent(target: AttachTarget) -> Referent {
+    match target {
+        AttachTarget::Permanent(o) => Referent::Object(o),
+        AttachTarget::Player(p) => Referent::Player(p),
+    }
+}
+
 impl<W: ObjectWorld> InterpEnv for StateInterpEnv<'_, W> {
     fn opponents(&self, first: PlayerId, second: PlayerId) -> bool {
         !crate::format::paired::allied(self.game, first, second)
@@ -260,10 +267,14 @@ impl<W: ObjectWorld> InterpEnv for StateInterpEnv<'_, W> {
         self.events.history()
     }
     fn attached_to(&self, id: ObjectId) -> Option<Referent> {
-        Some(match self.permanents.get(id)?.attached_to()? {
-            AttachTarget::Permanent(o) => Referent::Object(o),
-            AttachTarget::Player(p) => Referent::Player(p),
-        })
+        Some(referent(self.permanents.get(id)?.attached_to()?))
+    }
+    fn last_attached_to(&self, id: ObjectId) -> Option<Referent> {
+        if self.permanents.get(id).is_some() {
+            return None;
+        }
+        // CR 608.2h, 113.7a.
+        Some(referent(self.lki.get(id)?.permanent()?.attached_to()?))
     }
     fn defending_player(&self, id: ObjectId) -> Option<PlayerId> {
         self.permanents.defending_player(id)

@@ -230,8 +230,7 @@ impl World {
                     Ok(fineprint_dsl::expr::ObjectSelectorAST::Filter(filter))
                         if !params.contains_key("bound:creatures") =>
                     {
-                        let mut ctx = crate::interp::EvalContext::new(e.controller);
-                        ctx.source = e.source;
+                        let ctx = Self::rule_context(e);
                         crate::interp::select_filtered(self, &ctx, &filter, Some(&card))
                             .is_ok_and(|r| r.items.contains(&tapped))
                     }

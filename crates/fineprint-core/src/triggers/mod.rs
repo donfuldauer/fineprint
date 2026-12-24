@@ -73,11 +73,12 @@ pub use detect::{
     BATCH_PLAYER, TriggerEnv, TriggerRegistration, WaitingTrigger, detect,
     detect_with_pre_event_memory,
 };
+pub(crate) use event::unattached_event;
 pub use event::{EventField, TriggerEvent, events_from_batch, events_from_batch_with_lki};
 pub use lookback::{LookBackKind, StateView, look_back_kind};
 pub use place::{
     PendingTrigger, PlacementEnv, RemovedReason, RemovedTrigger, StackedTrigger, TriggerOrigin,
-    TriggerPlacement, ask_optional_trigger, place_triggers,
+    TriggerPlacement, XAnnouncement, ask_optional_trigger, place_triggers,
 };
 pub use queue::WaitingTriggers;
 pub use sourceless::{SourcelessAbility, SourcelessKind, SourcelessTriggers};

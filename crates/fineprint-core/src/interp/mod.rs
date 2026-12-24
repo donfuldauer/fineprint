@@ -37,8 +37,11 @@ mod types;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use expr::{
+    CARRYING_OUT, FORMER_HOST, SOURCE_OBJECTS, eval_of_x, mana_color_key, moved_key,
+    symbol_has_color,
+};
 pub use expr::{compare, eval_predicate_object, eval_predicate_player, eval_value};
-pub(crate) use expr::{mana_color_key, symbol_has_color};
 pub(crate) use resolve::select_filtered;
 pub use resolve::{partition_possible, resolve_players, resolve_reference, select_objects};
 pub use types::{

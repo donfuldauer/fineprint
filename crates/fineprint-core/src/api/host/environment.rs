@@ -69,6 +69,10 @@ impl World {
 use super::activated_keywords::ATTACKED_THIS_TURN;
 
 impl InterpEnv for World {
+    // CR 107.2, 107.3j. The controller of a resolving object has chosen its X by now (107.3f).
+    fn undetermined(&self) -> Option<i64> {
+        Some(0)
+    }
     fn opponents(&self, first: PlayerId, second: PlayerId) -> bool {
         !crate::format::paired::allied(&self.game, first, second)
     }
@@ -158,6 +162,9 @@ impl InterpEnv for World {
     fn attached_to(&self, id: ObjectId) -> Option<Referent> {
         self.interp_env().attached_to(id)
     }
+    fn last_attached_to(&self, id: ObjectId) -> Option<Referent> {
+        self.interp_env().last_attached_to(id)
+    }
     fn defending_player(&self, id: ObjectId) -> Option<PlayerId> {
         self.interp_env().defending_player(id)
     }
@@ -189,6 +196,12 @@ impl InterpEnv for World {
     }
     fn life_lost_this_way(&self) -> i64 {
         self.play.hooks.flow.life_lost
+    }
+    fn left_during_effect(&self, id: ObjectId) -> bool {
+        self.effect_moves().any(|m| m.old == id)
+    }
+    fn put_onto_battlefield(&self, id: ObjectId) -> Option<ObjectId> {
+        self.moves_by_effect(id).1
     }
     fn text_token_value(&self, id: ObjectId, key: &str) -> Option<String> {
         self.interp_env().text_token_value(id, key)

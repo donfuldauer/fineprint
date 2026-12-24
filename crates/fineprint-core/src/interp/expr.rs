@@ -13,7 +13,9 @@ use fineprint_dsl::expr::{
 };
 
 use super::resolve::{resolve_players, resolve_reference, select_objects, view_of};
-use super::types::{EvalContext, InterpEnv, InterpError, ObjectView, PlayerStat, Referent};
+use super::types::{
+    EvalContext, Ignored, InterpEnv, InterpError, ObjectView, PlayerStat, Referent,
+};
 use crate::events::{HistoryQuery as LedgerQuery, HistoryScope, HistoryStat};
 use crate::memory::ChoiceValue;
 
@@ -298,7 +300,7 @@ fn sat_sum(values: impl IntoIterator<Item = i64>) -> i64 {
 ///
 /// [`InterpError::MissingX`] for `X` without a value; [`InterpError::DivisionByZero`] for a
 /// division by zero; [`InterpError::UnboundVariable`] and [`InterpError::UnknownTextToken`]
-/// from references and words.
+/// from references and words. The first two only where [`InterpEnv::undetermined`] is `None`.
 pub fn eval_value(
     env: &dyn InterpEnv,
     ctx: &EvalContext,
@@ -306,10 +308,13 @@ pub fn eval_value(
 ) -> Result<i64, InterpError> {
     match v {
         ValueExpressionAST::Literal(n) => Ok(*n),
-        ValueExpressionAST::X => ctx.x.ok_or(InterpError::MissingX),
+        ValueExpressionAST::X => ctx
+            .x
+            .or_else(|| env.undetermined())
+            .ok_or(InterpError::MissingX),
         ValueExpressionAST::Count(sel) => Ok(len_i64(select_objects(env, ctx, sel)?.items.len())),
         ValueExpressionAST::Attr { reference, attr } => {
-            let items = resolve_reference(env, ctx, reference)?.items;
+            let items = information_sources(env, ctx, reference)?;
             // CR 608.2h, CR 113.7a, CR 608.2b: SOURCE_LKI reads the source's captured last
             // known information first; every other reference reads current information first.
             let source_lki = *reference == ReferenceAST::SourceLki;
@@ -354,7 +359,7 @@ pub fn eval_value(
         ValueExpressionAST::Math { op, lhs, rhs } => {
             let l = eval_value(env, ctx, lhs)?;
             let r = eval_value(env, ctx, rhs)?;
-            math(*op, l, r)
+            math(*op, l, r).or_else(|e| env.undetermined().ok_or(e))
         }
         ValueExpressionAST::Distinct { attr, selector } => {
             // The same lookup policy as ATTR: a SOURCE_LKI selector reads the captured view of
@@ -403,6 +408,25 @@ pub fn eval_value(
     }
 }
 
+/// The value of an expression of literals, X = `x` and operators alone, as [`eval_value`] gives it
+/// in a match, where a division by zero is 0 (CR 107.2). `None` if it reads anything else or is
+/// nested deeper than any document can be (R12).
+pub(crate) fn eval_of_x(v: &ValueExpressionAST, x: i64) -> Option<i64> {
+    fn eval(v: &ValueExpressionAST, x: i64, depth: usize) -> Option<i64> {
+        match v {
+            ValueExpressionAST::Literal(n) => Some(*n),
+            ValueExpressionAST::X => Some(x),
+            ValueExpressionAST::Math { op, lhs, rhs } => {
+                let depth = depth.checked_sub(1)?;
+                let (l, r) = (eval(lhs, x, depth)?, eval(rhs, x, depth)?);
+                Some(math(*op, l, r).unwrap_or(0))
+            }
+            _ => None,
+        }
+    }
+    eval(v, x, fineprint_dsl::canonical::MAX_DEPTH)
+}
+
 /// The source's captured last known information, falling back to its current information when
 /// none was captured (REQ-DSL-003, CR 608.2h, CR 113.7a, CR 608.2b): the view `SOURCE_LKI` reads.
 fn lki_first_view(env: &dyn InterpEnv, id: ObjectId) -> Option<ObjectView> {
@@ -423,6 +447,136 @@ fn reference_view(
     } else {
         view_of(env, id)
     }
+}
+
+/// Marks the context of an instruction that is being carried out. The DSL allows no `.` in a
+/// variable name, so card data cannot bind the names that hold one (R12).
+pub(crate) const CARRYING_OUT: &str = "$effect.running";
+
+/// The binding `[old, followed]` of an ability whose source moved: the source as the ability had
+/// it, and the object that it was when the resolution began or that the effect follows now.
+pub(crate) const SOURCE_OBJECTS: &str = "$source.objects";
+
+/// The internal binding of what `var` names for a MOVE once its object has changed zones.
+pub(crate) fn moved_key(var: &str) -> String {
+    format!("{var}@moved")
+}
+
+/// The `[old, followed]` pair of [`SOURCE_OBJECTS`], if the source was followed.
+fn followed_source(ctx: &EvalContext) -> Option<(ObjectId, ObjectId)> {
+    match ctx.bindings.get(SOURCE_OBJECTS)?.as_slice() {
+        [Referent::Object(old), Referent::Object(followed)] => Some((*old, *followed)),
+        _ => None,
+    }
+}
+
+/// CR 607.2a, 607.3, 400.7, 604.7: whether `ATTR` through `reference` uses the last known
+/// information of the object `id` that has gone. A link refers only to an object that was still
+/// there when the effect began, or that was linked during it; other references always do.
+fn uses_last_known(
+    env: &dyn InterpEnv,
+    ctx: &EvalContext,
+    reference: &ReferenceAST,
+    id: ObjectId,
+) -> bool {
+    !matches!(reference, ReferenceAST::Linked { .. })
+        || (ctx.bindings.contains_key(CARRYING_OUT) && env.left_during_effect(id))
+}
+
+/// CR 400.7j: the permanent that the object `id`, which has gone, became because the effect being
+/// carried out put it onto the battlefield. `ATTR` reads it instead of `id`. `SOURCE_LKI` asks for
+/// the object as it last existed, so it never does.
+fn permanent_by_effect(
+    env: &dyn InterpEnv,
+    ctx: &EvalContext,
+    reference: &ReferenceAST,
+    id: ObjectId,
+) -> Option<ObjectId> {
+    if *reference == ReferenceAST::SourceLki || !ctx.bindings.contains_key(CARRYING_OUT) {
+        return None;
+    }
+    // The object that the effect followed `id` to before or during this resolution.
+    let followed = match reference {
+        ReferenceAST::SelfRef => followed_source(ctx).map(|(_, followed)| followed),
+        ReferenceAST::Bound { var } => ctx
+            .bindings
+            .get(var)
+            .and_then(|all| all.iter().position(|r| *r == Referent::Object(id)))
+            .and_then(|at| match ctx.bindings.get(&moved_key(var))?.get(at)? {
+                Referent::Object(followed) => Some(*followed),
+                Referent::Player(_) => None,
+            }),
+        _ => None,
+    };
+    env.put_onto_battlefield(followed.unwrap_or(id))
+}
+
+/// The objects whose information `ATTR` reads through `reference`. CR 608.2h, 113.7a, 400.7: an
+/// object that has gone gives its last known information, not that of the object it became, unless
+/// [`permanent_by_effect`]. Only information: the reference itself names nothing for an action.
+fn information_sources(
+    env: &dyn InterpEnv,
+    ctx: &EvalContext,
+    reference: &ReferenceAST,
+) -> Result<Vec<Referent>, InterpError> {
+    let own = matches!(reference, ReferenceAST::SelfRef | ReferenceAST::SourceLki);
+    let mut items = if let Some((old, _)) = followed_source(ctx).filter(|_| own) {
+        vec![Referent::Object(old)]
+    } else {
+        let resolved = resolve_reference(env, ctx, reference)?;
+        let gone = resolved.ignored.into_iter().filter_map(|i| match i {
+            Ignored::Gone(item @ Referent::Object(id))
+                if uses_last_known(env, ctx, reference, id) =>
+            {
+                Some(item)
+            }
+            _ => None,
+        });
+        let mut items = resolved.items;
+        items.extend(gone);
+        items.extend(former_host(env, ctx, reference));
+        items
+    };
+    for item in &mut items {
+        if let Referent::Object(id) = item
+            && env.object(*id).is_none()
+            && let Some(new) = permanent_by_effect(env, ctx, reference, *id)
+        {
+            *id = new;
+        }
+    }
+    Ok(items)
+}
+
+/// The binding that holds the last object which the source of a resolving ability was attached
+/// to. The DSL allows no `.` in a variable name, so card data cannot bind it (R12).
+pub(crate) const FORMER_HOST: &str = "$attached.host";
+
+/// Whether `reference` names what the source is attached to.
+fn names_host(reference: &ReferenceAST) -> bool {
+    matches!(
+        reference,
+        ReferenceAST::Enchanted | ReferenceAST::Equipped | ReferenceAST::AttachedTo
+    )
+}
+
+/// The host of a source that is attached to nothing now (CR 608.2h, CR 113.7a): what a source
+/// that has gone was last attached to, else the object that has gone and that [`FORMER_HOST`]
+/// holds.
+fn former_host(
+    env: &dyn InterpEnv,
+    ctx: &EvalContext,
+    reference: &ReferenceAST,
+) -> Option<Referent> {
+    let source = ctx.source.filter(|_| names_host(reference))?;
+    if env.attached_to(source).is_some() {
+        return None;
+    }
+    let old = followed_source(ctx).map_or(source, |(old, _)| old);
+    env.last_attached_to(old).or_else(|| {
+        let held = ctx.bindings.get(FORMER_HOST)?.first().copied()?;
+        matches!(held, Referent::Object(id) if env.object(id).is_none()).then_some(held)
+    })
 }
 
 /// One characteristic of an object as an integer (a missing power or toughness counts as 0,

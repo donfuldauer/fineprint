@@ -44,10 +44,12 @@ mod layouts;
 mod loop_state;
 mod multiplayer;
 pub(crate) use layouts::room_base;
+pub(crate) use undefined_x_limits::check_chosen_x;
 #[path = "../turn/control_host.rs"]
 mod control_host;
 mod designation;
 mod environment;
+mod fixed_refs;
 mod flow;
 #[cfg(test)]
 mod flow_tests;
@@ -74,6 +76,9 @@ mod symbols;
 mod tokens;
 mod trigger_keywords;
 mod triggers;
+mod undefined_x;
+mod undefined_x_bound;
+mod undefined_x_limits;
 use super::types::{GameOver, GameOverReason};
 use crate::choice::{ChoiceContext, ChoiceError, ChoiceResponse, Interrupt};
 use crate::events::{
@@ -407,9 +412,12 @@ impl World {
         &mut self,
         choices: &mut ChoiceContext<'_>,
     ) -> Result<crate::resolve::ResolveOutcome, Interrupt> {
-        self.play.hooks.flow.begin_resolution();
+        let log = self.events.log().len();
+        self.play.hooks.flow.begin_resolution(log);
+        self.play.hooks.resolving_x = None;
         let result = self.resolve_entry(choices);
         self.play.hooks.flow.end_resolution();
+        self.play.hooks.resolving_x = None;
         result
     }
 
@@ -1740,6 +1748,8 @@ pub(super) fn procedure(tap: Tap) -> Procedure {
 #[cfg(test)]
 #[path = "host_tests.rs"]
 mod host_tests;
+#[cfg(test)]
+mod lead_tests;
 
 #[cfg(test)]
 mod symbols_tests;
@@ -1758,3 +1768,5 @@ mod transformed_tests;
 
 #[cfg(test)]
 mod casting_leads_tests;
+#[cfg(test)]
+mod undefined_x_tests;

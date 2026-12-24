@@ -30,6 +30,20 @@ fn names_that_player(ability: &TriggeredAbilityAST) -> bool {
     serde_json::to_value(ability).is_ok_and(|v| refers(&v))
 }
 
+/// CR 608.2h, 113.7a. Keeps the object `host` that the source of a triggered `ability` is attached
+/// to, if the ability reads it.
+pub(super) fn bind_host(
+    bindings: &mut BTreeMap<String, EventField>,
+    ability: &TriggeredAbilityAST,
+    host: Option<Referent>,
+) {
+    if let Some(Referent::Object(host)) = host
+        && super::activated_keywords::reads_host(ability)
+    {
+        bindings.insert(interp::FORMER_HOST.into(), EventField::Object(host));
+    }
+}
+
 pub(super) fn bind_fields(ctx: &mut EvalContext, fields: &BTreeMap<String, EventField>) {
     for (k, v) in fields {
         let item = match v {
@@ -406,7 +420,7 @@ impl TriggerEnv for Views<'_> {
         let mut ctx = context(r.controller, r.source);
         ctx.x = match fields.get("$entryX") {
             Some(EventField::Value(fineprint_dsl::ability::FilterValue::Int(n))) => Some(*n),
-            _ => w.trigger_source_x(r.source),
+            _ => w.trigger_x(r.source, &r.ability),
         };
         bind_fields(&mut ctx, fields);
         w.object(r.source)
@@ -441,6 +455,17 @@ impl PlacementEnv for World {
         s.filter(|s| s.min <= s.max)
             .map_or_else(Vec::new, |s| self.candidates(&ctx, s))
     }
+    fn announce_x(
+        &self,
+        choices: &mut ChoiceContext<'_>,
+        t: &PendingTrigger,
+        modes: &[u32],
+    ) -> Result<XAnnouncement, Interrupt> {
+        self.announce_trigger_x(choices, t, modes)
+    }
+    fn x_opens_mode(&self, t: &PendingTrigger, mode: u32) -> bool {
+        self.trigger_mode_opens(t, mode)
+    }
     fn is_public_object(&self, id: ObjectId) -> bool {
         self.zones.object(id).is_some_and(|o| {
             !o.face_down && !matches!(o.zone.kind(), ZoneKind::Library | ZoneKind::Hand)
@@ -451,14 +476,14 @@ impl PlacementEnv for World {
 impl World {
     // CR 701.37c. Snapshot X when the ability triggers, before the
     // permanent can leave or change in response.
-    fn trigger_source_x(&self, source: ObjectId) -> Option<i64> {
+    pub(super) fn monstrous_x(&self, source: ObjectId) -> Option<i64> {
         match self
             .permanents
             .get(source)
             .and_then(|p| p.designation("Monstrous"))
         {
             Some(crate::state::DesignationValue::Int(x)) => Some(*x),
-            _ => self.play.entry_x.get(&source).copied(),
+            _ => None,
         }
     }
 
@@ -546,8 +571,10 @@ impl World {
         self.queue_snapshots(pending);
     }
     fn enqueue(&mut self, waiting: Vec<WaitingTrigger>, origin: TriggerOrigin) {
-        for t in waiting {
+        for mut t in waiting {
             if let Some(a) = self.triggered(t.source, &t.ability_id) {
+                self.default_trigger_x(t.source, &a, &mut t.bindings);
+                bind_host(&mut t.bindings, &a, self.attached_to(t.source));
                 self.play
                     .waiting
                     .push((PendingTrigger::from_waiting(t, &a, origin), a));
@@ -677,15 +704,19 @@ impl World {
                 &*self
             };
             if let Some((a, op)) = registered.trigger_with_origin(t.source, &t.ability_id) {
+                let host = registered.attached_to(t.source);
+                let host = host.or_else(|| before.attached_to(t.source));
+                bind_host(&mut t.bindings, &a, host);
                 if let Some(x) = self
-                    .trigger_source_x(t.source)
-                    .or_else(|| before.trigger_source_x(t.source))
+                    .trigger_x(t.source, &a)
+                    .or_else(|| before.trigger_x(t.source, &a))
                 {
                     t.bindings.insert(
                         "$entryX".into(),
                         EventField::Value(fineprint_dsl::ability::FilterValue::Int(x)),
                     );
                 }
+                registered.default_trigger_x(t.source, &a, &mut t.bindings);
                 // CR 702.40a. Store the count before priority can change it.
                 if matches!(op, Some(CastKeyword::Gravestorm)) {
                     t.bindings.insert(
@@ -1425,7 +1456,11 @@ impl World {
     }
     // CR 603.3d, 601.2d. Cap the request before the chooser sees it.
     // A cap below the minimum makes the slot unfillable in legal_targets.
-    fn cap_trigger_divisions(&self, trigger: &mut PendingTrigger, ability: &TriggeredAbilityAST) {
+    pub(super) fn cap_trigger_divisions(
+        &self,
+        trigger: &mut PendingTrigger,
+        ability: &TriggeredAbilityAST,
+    ) {
         let mut ctx = EvalContext::new(trigger.controller);
         ctx.source = trigger.source;
         bind_fields(&mut ctx, &trigger.bindings);
@@ -1481,6 +1516,16 @@ impl World {
         }
         let mut pending = std::mem::take(&mut self.play.waiting);
         for (trigger, ability) in &mut pending {
+            // CR 107.3f. An X that is chosen on placement gives the total then.
+            if self.trigger_needs_x(trigger, &[])
+                || trigger.modes.as_ref().is_some_and(|set| {
+                    (0u32..)
+                        .take(set.modes.len())
+                        .any(|i| self.trigger_needs_x(trigger, &[i]))
+                })
+            {
+                continue;
+            }
             self.cap_trigger_divisions(trigger, ability);
         }
         let inherent = std::mem::take(&mut self.play.inherent);
@@ -1494,6 +1539,11 @@ impl World {
                 .chain(inherent)
                 .collect(),
         )?;
+        // CR 603.8, 113.2c. The board is still the one on which the state triggers triggered.
+        let state_key = |w: &World, t: &PendingTrigger| {
+            let source = t.source.filter(|_| t.origin == TriggerOrigin::State)?;
+            Some(w.limit_key(source, &t.ability_id))
+        };
         for s in &placement.stacked {
             let t = &s.trigger;
             let a = t
@@ -1510,6 +1560,9 @@ impl World {
                 a.map(|a| a.effect.clone()).unwrap_or_default(),
             )
             .select(&s.modes);
+            if let Some(key) = state_key(self, t) {
+                self.play.state_keys.insert(id, key);
+            }
             if let Some(source) = t.source {
                 self.play.flip_snapshot.insert(
                     id,
@@ -1583,9 +1636,9 @@ impl World {
                     ability_id: removed.trigger.ability_id.clone(),
                     reason: crate::view::TriggerRemovedReason::NoLegalTargets,
                 });
-                self.play
-                    .state_triggers
-                    .instance_left_stack(id, &removed.trigger.ability_id);
+                if let Some(key) = state_key(self, &removed.trigger) {
+                    self.play.state_triggers.instance_left_stack(id, &key);
+                }
             }
         }
         Ok(placement)
