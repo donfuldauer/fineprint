@@ -15,7 +15,6 @@ use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 
 const NO_OBJECT: &str = "the event has no object";
-const UNNAMED: &str = "it names nothing before the ability triggers";
 
 /// Why no event of its kind can match `subject`, if so. `captured` tells whether the delayed
 /// trigger with this subject captures a variable (CR 603.7c).
@@ -42,11 +41,13 @@ fn unmatched(
             (!named).then_some("a player is not its subject")
         }
         R::ThatPlayer => Some("no player is named before the event"),
-        // Nothing is targeted or chosen for an ability that has yet to trigger.
-        R::Target { .. } | R::Chosen { .. } => Some(UNNAMED),
-        R::Linked { .. } => named.then_some(UNNAMED),
+        // Nothing is targeted for an ability that has yet to trigger.
+        R::Target { .. } => Some("it names nothing before the ability triggers"),
+        // The matcher knows the links of the source (CR 607.1), and CHOSEN is the first object of
+        // a link. The engine links objects only. Whether the card ever fills the link isn't judged.
+        R::Chosen { .. } | R::Linked { .. } => (!object).then_some(NO_OBJECT),
         R::Bound { var } => (!captured(var)).then_some("the variable is not captured"),
-        // The host of an attachment, and what an object remembers, can be a player.
+        // The host of an attachment, and what an object remembers, can be an object or a player.
         R::Enchanted | R::AttachedTo | R::Remembered { .. } => None,
     }
 }
@@ -161,16 +162,18 @@ pub(crate) fn check_event_subjects(d: &CardDefinitionDSL) -> Result<(), String> 
 mod tests {
     use super::super::environment::context;
     use super::super::host_tests::{with_choices, world};
-    use super::super::{World, ZoneKind};
+    use super::super::*;
     use super::*;
     use crate::api::test_support::{P1, P2, config, deck_of, defs, scripted};
     use crate::api::{IRulesEngine, MatchSessionId, PlayerAction, RulesEngine};
     use crate::choice::{ChoicePayload, ChoiceResponse, ChoiceTarget};
+    use crate::designations::DesignationHost as _;
     use crate::format::TimeoutPolicy;
     use crate::interp::{ChosenValue, EvalContext, Referent};
     use crate::keywords::{ParamKind, ParamSpec, action_macro, expand_action};
     use crate::memory::ChoiceValue;
     use crate::permanent::{AttachTarget, AttackState, AttackTarget};
+    use crate::state::DesignationValue;
     use crate::triggers::{EventField, TriggerEvent};
     use crate::view::Viewer;
     use fineprint_base::ids::{ObjectId, PlayerId};
@@ -184,7 +187,7 @@ mod tests {
 
     const P3: PlayerId = PlayerId::new(3);
     /// The references that nothing supplies to an ability that has yet to trigger.
-    const UNSUPPLIED: [&str; 4] = ["THAT_PLAYER", "TARGET", "CHOSEN", "BOUND"];
+    const UNSUPPLIED: [&str; 3] = ["THAT_PLAYER", "TARGET", "BOUND"];
 
     fn reference(word: &str) -> Value {
         match word {
@@ -238,7 +241,7 @@ mod tests {
             "EACH_OPPONENT",
         ];
         let either = ["ENCHANTED", "ATTACHED_TO", "REMEMBERED"];
-        let objects = ["SELF", "SOURCE_LKI", "EQUIPPED"];
+        let objects = ["SELF", "SOURCE_LKI", "EQUIPPED", "LINKED", "CHOSEN"];
         for &kind in EventKind::ALL {
             let shape = subject_shape(kind);
             let named = shape.player == PlayerSubject::Named;
@@ -248,7 +251,6 @@ mod tests {
             assert!(either.iter().all(|r| ok(r)), "{id}");
             assert!(objects.iter().all(|r| ok(r) == shape.object), "{id}");
             assert!(!UNSUPPLIED.iter().any(|r| ok(r)), "{id}");
-            assert_eq!(ok("LINKED"), !named, "{id}");
             let filter = json!({"pred": "IS_CREATURE"});
             assert_eq!(accepts(id, filter), shape.object, "{id}");
             for group in ["ALL_PLAYERS", "TEAMMATES"] {
@@ -319,9 +321,12 @@ mod tests {
         later["effect"] = json!([token]);
         let solved = json!({"kind": "KEYWORD", "abilityId": "case", "keyword": "SOLVED",
             "params": {"ability": a}});
+        let keyword = json!([{"type": "CHAR", "layer": "6", "affected": {"ref": "SELF"},
+            "modification": {"op": "ADD_KEYWORD", "keyword": "SOLVED", "params": {"ability": a}}}]);
         vec![
             a.clone(),
             json!({"kind": "STATIC", "abilityId": "s", "effects": grant}),
+            json!({"kind": "STATIC", "abilityId": "s", "effects": keyword}),
             triggered(phase.clone(), apply.clone()),
             triggered(phase.clone(), token),
             triggered(phase.clone(), later),
@@ -689,9 +694,10 @@ mod tests {
         ctx
     }
 
-    /// REQ-ING-010, REQ-EVENT-002; CR 603.2, 603.7c: on every event kind, no ability in play and
-    /// no delayed trigger hears an object through a reference that nothing supplies, although the
-    /// source has linked that object and the creating effect targeted, chose and bound it.
+    /// REQ-ING-010, REQ-EVENT-002; CR 603.2, 603.7c, 607.1: on every event kind, no ability in play
+    /// and no delayed trigger hears an object through a reference that nothing supplies, although
+    /// the source has linked that object and the creating effect targeted, chose and bound it. The
+    /// link itself is heard on exactly the kinds that accept it.
     #[test]
     fn req_event_002_unsupplied_references_match_no_object() {
         let hears = |kind: EventKind, word: &str, later: bool| {
@@ -716,17 +722,26 @@ mod tests {
                     w.instruction(c, &ctx, &create).expect("delayed");
                 }
                 let before = w.play.waiting.len();
-                let happened = TriggerEvent::new(vec![kind])
-                    .with_object(Some(id), Some(id))
-                    .with_player(P1);
+                let mut happened = TriggerEvent::new(vec![kind]).with_player(P1);
+                if subject_shape(kind).object {
+                    happened = happened.with_object(Some(id), Some(id));
+                }
                 w.detect_events(&[happened]).expect("detect");
                 w.play.waiting.len() > before
             })
         };
         for &kind in EventKind::ALL {
             for later in [false, true] {
+                for word in ["SELF", "LINKED", "CHOSEN"] {
+                    let accepted = accepts(kind.as_str(), reference(word));
+                    assert_eq!(
+                        hears(kind, word, later),
+                        accepted,
+                        "{kind:?} {word} {later}"
+                    );
+                }
                 if subject_shape(kind).object {
-                    assert!(hears(kind, "SELF", later), "{kind:?} {later}");
+                    assert!(hears(kind, "REMEMBERED", later), "{kind:?} {later}");
                 }
                 for word in UNSUPPLIED {
                     assert!(!hears(kind, word, later), "{kind:?} {word} {later}");
@@ -857,6 +872,206 @@ mod tests {
                     assert_eq!(life, want, "{word} {target:?} {hit}");
                 }
             }
+        }
+    }
+
+    /// Gives the card `id` these abilities.
+    fn set_abilities(w: &mut World, id: ObjectId, abilities: Value) {
+        let card = w.zones.object(id).expect("object").card;
+        let defs = Arc::make_mut(&mut w.defs);
+        defs.get_mut(&card).expect("definition").faces[0].abilities =
+            serde_json::from_value(abilities).expect("abilities");
+    }
+
+    /// Another permanent of P1, without abilities.
+    fn permanent(w: &mut World) -> ObjectId {
+        let card = w.game.issue_card_id().expect("card");
+        let mut def = defs().remove(0);
+        def.faces[0].abilities.clear();
+        Arc::make_mut(&mut w.defs).insert(card, def);
+        let to = crate::zones::MoveRequest::new(ZoneKind::Battlefield);
+        let id = w
+            .zones
+            .create_object(&mut w.ids, card, P1, to)
+            .expect("object");
+        w.permanents.enter(id, P1, 1).expect("enters");
+        id
+    }
+
+    /// REQ-EVENT-002, REQ-ING-010; CR 603.2, 607.1, 603.10a: a subject that names a link of the
+    /// source hears what happens to the linked object, and to no other, also on a kind with a
+    /// subject player.
+    #[test]
+    fn req_event_002_linked_objects_are_heard() {
+        let target = || reference("TARGET");
+        let events = [
+            (
+                "TAPPED",
+                json!({"op": "TAP_OR_UNTAP", "objects": target(), "action": "TAP"}),
+            ),
+            ("DIES", json!({"op": "DESTROY", "objects": target()})),
+            (
+                "COUNTERS_PUT",
+                json!({"op": "PUT_COUNTERS", "objects": target(), "kind": "charge",
+                    "count": {"LITERAL": 1}}),
+            ),
+            (
+                "LIFE_LOST",
+                json!({"op": "DEAL_DAMAGE", "source": target(),
+                    "recipients": {"ref": "CONTROLLER"}, "amount": {"LITERAL": 1}}),
+            ),
+        ];
+        for (kind, instruction) in events {
+            for word in ["LINKED", "CHOSEN", "REMEMBERED"] {
+                let ability = triggered(event(kind, reference(word)), gain());
+                assert_eq!(check(ability.clone()), Ok(()), "{kind} {word}");
+                for (linked, want) in [(true, 1), (false, 0)] {
+                    let (mut w, id) = world(0, 0);
+                    set_abilities(&mut w, id, json!([ability]));
+                    let (one, two) = (permanent(&mut w), permanent(&mut w));
+                    let instruction = decode(instruction.clone());
+                    let heard = with_choices(w, move |w, c| {
+                        let link = json!({"op": "REMEMBER", "into": "LINKED", "key": "k",
+                            "objects": reference("TARGET")});
+                        w.instruction(c, &supplied(id, Referent::Object(one)), &decode(link))
+                            .expect("link");
+                        let object = if linked { one } else { two };
+                        w.instruction(c, &supplied(id, Referent::Object(object)), &instruction)
+                            .expect("event");
+                        w.play.waiting.len()
+                    });
+                    assert_eq!(heard, want, "{kind} {word} {linked}");
+                }
+            }
+        }
+    }
+
+    /// REQ-EVENT-002, REQ-ING-010; CR 603.2, 702.95b: a creature hears its partner through
+    /// LINKED PAIRED, as long as they are paired.
+    #[test]
+    fn req_event_002_partner_of_a_pair_is_heard() {
+        let partner = json!({"ref": "LINKED", "linkId": "PAIRED"});
+        let ability = triggered(event("TAPPED", partner), gain());
+        assert_eq!(check(ability.clone()), Ok(()));
+        for (paired, want) in [(true, 1), (false, 0)] {
+            let (mut w, _) = world(0, 0);
+            let (one, two) = (permanent(&mut w), permanent(&mut w));
+            set_abilities(&mut w, one, json!([ability]));
+            if paired {
+                for (id, other) in [(one, two), (two, one)] {
+                    let link = format!("{}:{}", P1.get(), other.get());
+                    w.set_object_designation(
+                        id,
+                        super::super::designation::PAIRED,
+                        Some(DesignationValue::Text(link)),
+                    );
+                }
+                assert_eq!(w.paired_with(one), Some(two));
+            }
+            let heard = with_choices(w, move |w, c| {
+                let tap = json!({"op": "TAP_OR_UNTAP", "objects": reference("TARGET"),
+                    "action": "TAP"});
+                w.instruction(c, &supplied(one, Referent::Object(two)), &decode(tap))
+                    .expect("tap");
+                w.play.waiting.len()
+            });
+            assert_eq!(heard, want, "{paired}");
+        }
+    }
+
+    /// REQ-EVENT-002, REQ-ING-010; CR 603.2, 119.9: REMEMBERED names a player whom an effect of
+    /// the source stored, here a voter, also on a kind without an object.
+    #[test]
+    fn req_event_002_remembered_player_is_heard() {
+        for kind in ["LIFE_GAINED", "LIFE_LOST"] {
+            let voter = json!({"ref": "REMEMBERED", "key": "v.1.voter"});
+            let ability = triggered(event(kind, voter), gain());
+            assert_eq!(check(ability.clone()), Ok(()));
+            let (mut w, id) = world(0, 0);
+            set_abilities(&mut w, id, json!([ability]));
+            let heard = with_choices(w, move |w, c| {
+                let vote = json!({"op": "VOTE", "voters": {"players": "ALL_PLAYERS"},
+                    "choice": {"chooser": {"ref": "CONTROLLER"}, "kind": "YES_NO"},
+                    "store": "v"});
+                let ctx = supplied(id, Referent::Object(id));
+                w.instruction(&mut ChoiceContext::auto_default(), &ctx, &decode(vote))
+                    .expect("vote");
+                let op = if kind == "LIFE_LOST" {
+                    "LOSE_LIFE"
+                } else {
+                    "GAIN_LIFE"
+                };
+                [P1, P2].map(|p| {
+                    let before = w.play.waiting.len();
+                    let change = json!({"op": op, "player": reference("TARGET"),
+                        "amount": {"LITERAL": 1}});
+                    w.instruction(c, &supplied(id, Referent::Player(p)), &decode(change))
+                        .expect("life");
+                    w.play.waiting.len() - before
+                })
+            });
+            // P1 votes first, P2 second.
+            assert_eq!(heard, [0, 1], "{kind}");
+        }
+    }
+
+    /// REQ-TRG-001, REQ-EVENT-002, REQ-ING-010; CR 702.29c, 702.29d, 109.5, 102.2: P1 cycles a
+    /// card. Its own ability hears that, and so does the ability of a permanent whose subject
+    /// names P1: "you" if P1 controls it, "an opponent" if P2 does.
+    #[test]
+    fn req_trg_001_cycled_names_the_player_who_cycled() {
+        let words = [
+            "CONTROLLER",
+            "EACH_OPPONENT",
+            "OWNER",
+            "ACTIVE_PLAYER",
+            "SELF",
+        ];
+        let on = |word: &str| {
+            let mut a = triggered(event("CYCLED", reference(word)), gain());
+            a["abilityId"] = json!(word);
+            a
+        };
+        for word in words {
+            assert_eq!(check(on(word)), Ok(()), "{word}");
+        }
+        for (controller, want) in [
+            (P1, ["ACTIVE_PLAYER", "CONTROLLER", "OWNER", "own"]),
+            (P2, ["ACTIVE_PLAYER", "EACH_OPPONENT", "OWNER", "own"]),
+        ] {
+            let (mut w, watcher) = world(2, 1);
+            let hand = w.zones.contents(ZoneId::Hand(P1))[0];
+            set_abilities(&mut w, watcher, Value::Array(words.map(on).to_vec()));
+            let mut own = on("SELF");
+            own["abilityId"] = json!("own");
+            let cycling = json!({"kind": "KEYWORD", "abilityId": "c", "keyword": "CYCLING",
+                "params": {"cost": {"cost": "PAY_MANA", "mana": "{0}"}}});
+            set_abilities(&mut w, hand, json!([cycling, own]));
+            w.game
+                .stamp_object(watcher, crate::layers::StampReason::EntersZone)
+                .expect("stamp");
+            w.permanents
+                .set_controller(watcher, controller, 1)
+                .expect("control");
+            w.game.set_active_player(Some(P1)).expect("player");
+            w.game.set_turn_number(1);
+            w.begin_turn(P1).expect("turn");
+            w.begin_phase(Phase::PrecombatMain).expect("phase");
+            w.play.rules = w.live_rules().expect("rules");
+            let cycle = ChoiceResponse::Activate {
+                object: hand,
+                ability_id: "c.k0".into(),
+            };
+            let mut c = ChoiceContext::auto_default();
+            w.take_action(P1, &cycle, &mut c).expect("cycled");
+            let mut heard: Vec<_> = w
+                .play
+                .waiting
+                .iter()
+                .map(|(t, _)| t.ability_id.as_str())
+                .collect();
+            heard.sort_unstable();
+            assert_eq!(heard, want, "{controller:?}");
         }
     }
 }

@@ -166,6 +166,8 @@ pub(crate) fn subject_shape(kind: EventKind) -> SubjectShape {
     let (player, object) = match kind {
         // CR 121.1, 701.9a, 701.17a, 701.21a: who drew, discarded, milled or sacrificed.
         K::Drawn | K::Discarded | K::Milled | K::Sacrificed => (PlayerSubject::Named, true),
+        // CR 702.29c, 702.29d: who cycled the card. It is one occurrence with the discard.
+        K::Cycled => (PlayerSubject::Named, true),
         // CR 111.2: the creator of the token.
         K::TokenCreated => (PlayerSubject::Named, true),
         // CR 112.2: who cast the spell or activated the ability, or controlled the ability that
@@ -218,8 +220,7 @@ pub(crate) fn subject_shape(kind: EventKind) -> SubjectShape {
         | K::Attached
         | K::Unattached => (PlayerSubject::Never, true),
         // Nothing builds these occurrences yet, so whether they will have an object is open.
-        K::Cycled
-        | K::Copied
+        K::Copied
         | K::Triggered
         | K::DamageDealtBatch
         | K::SearchedLibrary
