@@ -1,0 +1,75 @@
+[gd_scene format=3 uid="uid://bgb53kbev60m8"]
+
+[ext_resource type="Script" path="res://vfx/particles/spray.gd" id="layer"]
+[ext_resource type="QuadMesh" path="res://vfx/particles/matter_quad.tres" id="matter"]
+[ext_resource type="Script" path="res://vfx/particles/puff.gd" id="puff"]
+[ext_resource type="Shader" path="res://vfx/particles/spray.gdshader" id="spray"]
+
+[sub_resource type="ShaderMaterial" id="Paper"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 24
+shader_parameter/mode = 3
+shader_parameter/color_a = Color(1.022, 0.8296, 0.3613, 1)
+shader_parameter/color_b = Color(1.022, 0.8296, 0.3613, 1)
+shader_parameter/palette_size = 5
+shader_parameter/palette = PackedColorArray(1.022, 0.8296, 0.3613, 1, 1.022, 0.4894, 0.4254, 1, 0.4254, 0.7375, 1.022, 1, 0.5734, 0.8976, 0.5534, 1, 0.8536, 0.6255, 1.022, 1)
+shader_parameter/glows = false
+shader_parameter/size = Vector2(0.055, 0.1)
+shader_parameter/spin = 8.0
+shader_parameter/life = Vector2(2.2, 4)
+shader_parameter/cone = 0.42
+shader_parameter/speed = Vector2(7, 14)
+shader_parameter/drag = 1.7
+shader_parameter/gravity = 3.0
+shader_parameter/turbulence = 0.55
+shader_parameter/floor_mode = 2
+
+[sub_resource type="ShaderMaterial" id="Stars"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 31
+shader_parameter/mode = 3
+shader_parameter/color_a = Color(1.022, 1.022, 1.022, 1)
+shader_parameter/color_b = Color(1.022, 1.022, 1.022, 1)
+shader_parameter/glows = false
+shader_parameter/size = Vector2(0.055, 0.1)
+shader_parameter/spin = 8.0
+shader_parameter/life = Vector2(2.2, 4)
+shader_parameter/cone = 0.42
+shader_parameter/speed = Vector2(7, 14)
+shader_parameter/drag = 1.7
+shader_parameter/gravity = 3.0
+shader_parameter/turbulence = 0.55
+shader_parameter/floor_mode = 2
+
+[node name="Volley" type="Node3D"]
+script = ExtResource("puff")
+
+[node name="Paper" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 85
+lifetime = 4
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Paper")
+draw_pass_1 = ExtResource("matter")
+script = ExtResource("layer")
+
+[node name="Stars" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 17
+lifetime = 4
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Stars")
+draw_pass_1 = ExtResource("matter")
+script = ExtResource("layer")

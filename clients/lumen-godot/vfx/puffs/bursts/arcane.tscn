@@ -1,0 +1,64 @@
+[gd_scene format=3 uid="uid://bc8u2eslg1hba"]
+
+[ext_resource type="Script" path="res://vfx/particles/spray.gd" id="layer"]
+[ext_resource type="QuadMesh" path="res://vfx/particles/light_quad.tres" id="light"]
+[ext_resource type="Script" path="res://vfx/particles/puff.gd" id="puff"]
+[ext_resource type="Shader" path="res://vfx/particles/spray.gdshader" id="spray"]
+
+[sub_resource type="ShaderMaterial" id="Runes"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 33
+shader_parameter/color_a = Color(1.203, 0.9364, 1.41, 1)
+shader_parameter/color_b = Color(0.657, 0.3325, 1.275, 1)
+shader_parameter/size = Vector2(0.1125, 0.2)
+shader_parameter/life = Vector2(0.7, 1.4)
+shader_parameter/delay = Vector2(0, 0.18)
+shader_parameter/radius = 0.5
+shader_parameter/rise = Vector2(0.5, 1.6)
+shader_parameter/drag = 1.4
+shader_parameter/turbulence = 0.12
+
+[sub_resource type="ShaderMaterial" id="Embers"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 2
+shader_parameter/color_a = Color(1.335, 1.101, 1.516, 1)
+shader_parameter/color_b = Color(0.657, 0.2487, 1.353, 1)
+shader_parameter/size = Vector2(0.025, 0.0625)
+shader_parameter/life = Vector2(0.5, 1.1)
+shader_parameter/cone = 1.6
+shader_parameter/speed = Vector2(0.8, 2.6)
+shader_parameter/drag = 2.0
+shader_parameter/turbulence = 0.4
+
+[node name="Arcane" type="Node3D"]
+script = ExtResource("puff")
+
+[node name="Runes" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 11
+lifetime = 1.58
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Runes")
+draw_pass_1 = ExtResource("light")
+script = ExtResource("layer")
+
+[node name="Embers" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 18
+lifetime = 1.1
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Embers")
+draw_pass_1 = ExtResource("light")
+script = ExtResource("layer")

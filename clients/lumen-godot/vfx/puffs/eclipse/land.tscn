@@ -1,0 +1,43 @@
+[gd_scene format=3 uid="uid://xtuccuktnnen"]
+
+[ext_resource type="Script" path="res://vfx/particles/spray.gd" id="layer"]
+[ext_resource type="QuadMesh" path="res://vfx/particles/matter_quad.tres" id="matter"]
+[ext_resource type="Script" path="res://vfx/particles/puff.gd" id="puff"]
+[ext_resource type="Shader" path="res://vfx/particles/spray.gdshader" id="spray"]
+
+[sub_resource type="ShaderMaterial" id="Smoke"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 9
+shader_parameter/sprite_b = 10
+shader_parameter/sprite_c = 11
+shader_parameter/color_a = Color(0.3529, 0.298, 0.5804, 1)
+shader_parameter/color_b = Color(0.1098, 0.0902, 0.2196, 1)
+shader_parameter/alpha = 0.55
+shader_parameter/glows = false
+shader_parameter/size = Vector2(0.2, 0.36)
+shader_parameter/grow = 2.3
+shader_parameter/spin = 0.8
+shader_parameter/life = Vector2(0.6, 1.1)
+shader_parameter/radius = 0.7
+shader_parameter/inner = 1.0
+shader_parameter/outward = Vector2(2, 4.6)
+shader_parameter/rise = Vector2(0, 0.4)
+shader_parameter/drag = 3.0
+
+[node name="Land" type="Node3D"]
+script = ExtResource("puff")
+
+[node name="Smoke" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 26
+lifetime = 1.1
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Smoke")
+draw_pass_1 = ExtResource("matter")
+script = ExtResource("layer")

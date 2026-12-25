@@ -1,0 +1,75 @@
+[gd_scene format=3 uid="uid://basmwgvb22548"]
+
+[ext_resource type="Script" path="res://vfx/particles/spray.gd" id="layer"]
+[ext_resource type="QuadMesh" path="res://vfx/particles/light_quad.tres" id="light"]
+[ext_resource type="QuadMesh" path="res://vfx/particles/matter_quad.tres" id="matter"]
+[ext_resource type="Script" path="res://vfx/particles/puff.gd" id="puff"]
+[ext_resource type="Shader" path="res://vfx/particles/spray.gdshader" id="spray"]
+
+[sub_resource type="ShaderMaterial" id="Petals"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 13
+shader_parameter/sprite_b = 14
+shader_parameter/mode = 3
+shader_parameter/color_a = Color(1.022, 0.8456, 0.8176, 1)
+shader_parameter/color_b = Color(1, 0.9412, 0.8314, 1)
+shader_parameter/glows = false
+shader_parameter/size = Vector2(0.07, 0.13)
+shader_parameter/spin = 4.0
+shader_parameter/life = Vector2(1.1, 2.1)
+shader_parameter/radius = 0.95
+shader_parameter/inner = 1.0
+shader_parameter/around = 2.4
+shader_parameter/rise = Vector2(0.8, 2.4)
+shader_parameter/drag = 1.6
+shader_parameter/gravity = 1.5
+shader_parameter/turbulence = 0.2
+shader_parameter/floor_mode = 2
+
+[sub_resource type="ShaderMaterial" id="Glints"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 4
+shader_parameter/color_a = Color(1.702, 1.538, 1.134, 1)
+shader_parameter/color_b = Color(1.612, 0.5898, 0.2055, 1)
+shader_parameter/size = Vector2(0.06, 0.17)
+shader_parameter/life = Vector2(0.6, 1.4)
+shader_parameter/delay = Vector2(0, 0.3)
+shader_parameter/radius = 0.9
+shader_parameter/rise = Vector2(0.7, 2.6)
+shader_parameter/drag = 1.0
+
+[node name="FlourishW" type="Node3D"]
+script = ExtResource("puff")
+
+[node name="Petals" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 26
+lifetime = 2.1
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Petals")
+draw_pass_1 = ExtResource("matter")
+script = ExtResource("layer")
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.27, 0)
+
+[node name="Glints" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 22
+lifetime = 1.7
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Glints")
+draw_pass_1 = ExtResource("light")
+script = ExtResource("layer")
+tone_a = 1
+tone_b = 2

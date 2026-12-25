@@ -1,0 +1,142 @@
+[gd_scene format=3 uid="uid://dldkunbr6eanr"]
+
+[ext_resource type="PackedScene" path="res://vfx/arrows/arrow.tscn" id="arrow"]
+[ext_resource type="Resource" path="res://vfx/hues/black.tres" id="hue_black"]
+[ext_resource type="Resource" path="res://vfx/hues/blue.tres" id="hue_blue"]
+[ext_resource type="Script" path="res://vfx/hue.gd" id="hue_class"]
+[ext_resource type="Resource" path="res://vfx/hues/colorless.tres" id="hue_colorless"]
+[ext_resource type="Resource" path="res://vfx/hues/green.tres" id="hue_green"]
+[ext_resource type="Resource" path="res://vfx/hues/many.tres" id="hue_many"]
+[ext_resource type="Resource" path="res://vfx/hues/red.tres" id="hue_red"]
+[ext_resource type="Resource" path="res://vfx/hues/white.tres" id="hue_white"]
+[ext_resource type="Script" path="res://vfx/kit.gd" id="kit"]
+[ext_resource type="Resource" path="res://vfx/arrows/attack.tres" id="look_attack"]
+[ext_resource type="Resource" path="res://vfx/arrows/block.tres" id="look_block"]
+[ext_resource type="Script" path="res://vfx/arrows/arrow_look.gd" id="look_class"]
+[ext_resource type="Resource" path="res://vfx/arrows/stack.tres" id="look_stack"]
+[ext_resource type="Resource" path="res://vfx/arrows/target.tres" id="look_target"]
+[ext_resource type="Material" path="res://vfx/particles/matter.tres" id="matter"]
+[ext_resource type="Resource" path="res://vfx/default_mood.tres" id="mood"]
+[ext_resource type="PackedScene" path="res://vfx/numbers/number.tscn" id="number"]
+[ext_resource type="PackedScene" path="res://vfx/pieces/bell.tscn" id="piece_bell"]
+[ext_resource type="PackedScene" path="res://vfx/pieces/cage.tscn" id="piece_cage"]
+[ext_resource type="PackedScene" path="res://vfx/pieces/crack.tscn" id="piece_crack"]
+[ext_resource type="PackedScene" path="res://vfx/pieces/curtain.tscn" id="piece_curtain"]
+[ext_resource type="PackedScene" path="res://vfx/pieces/dim.tscn" id="piece_dim"]
+[ext_resource type="PackedScene" path="res://vfx/pieces/flare.tscn" id="piece_flare"]
+[ext_resource type="PackedScene" path="res://vfx/pieces/glow.tscn" id="piece_glow"]
+[ext_resource type="PackedScene" path="res://vfx/pieces/hole.tscn" id="piece_hole"]
+[ext_resource type="PackedScene" path="res://vfx/pieces/moon.tscn" id="piece_moon"]
+[ext_resource type="PackedScene" path="res://vfx/pieces/pillar.tscn" id="piece_pillar"]
+[ext_resource type="PackedScene" path="res://vfx/pieces/rays.tscn" id="piece_rays"]
+[ext_resource type="PackedScene" path="res://vfx/pieces/rays_front.tscn" id="piece_rays_front"]
+[ext_resource type="PackedScene" path="res://vfx/pieces/ripple.tscn" id="piece_ripple"]
+[ext_resource type="PackedScene" path="res://vfx/pieces/seal.tscn" id="piece_seal"]
+[ext_resource type="PackedScene" path="res://vfx/pieces/shock.tscn" id="piece_shock"]
+[ext_resource type="PackedScene" path="res://vfx/pieces/shock_front.tscn" id="piece_shock_front"]
+[ext_resource type="PackedScene" path="res://vfx/pieces/slash.tscn" id="piece_slash"]
+[ext_resource type="PackedScene" path="res://vfx/pieces/sun.tscn" id="piece_sun"]
+[ext_resource type="PackedScene" path="res://vfx/pieces/wraith.tscn" id="piece_wraith"]
+[ext_resource type="PackedScene" path="res://vfx/pieces/wraith_shadow.tscn" id="piece_wraith_shadow"]
+[ext_resource type="Material" path="res://vfx/ribbons/ribbon.tres" id="ribbon"]
+[ext_resource type="Script" path="res://vfx/ribbons/ribbons.gd" id="ribbons"]
+[ext_resource type="Material" path="res://vfx/rocks/rock.tres" id="rock"]
+[ext_resource type="Script" path="res://vfx/rocks/rocks.gd" id="rocks"]
+[ext_resource type="ArrayMesh" path="res://vfx/rocks/rock.res" id="stone"]
+[ext_resource type="Resource" path="res://vfx/numbers/buff.tres" id="tone_buff"]
+[ext_resource type="Script" path="res://vfx/numbers/number_tone.gd" id="tone_class"]
+[ext_resource type="Resource" path="res://vfx/numbers/damage.tres" id="tone_damage"]
+[ext_resource type="Resource" path="res://vfx/numbers/heal.tres" id="tone_heal"]
+[ext_resource type="Resource" path="res://vfx/numbers/neutral.tres" id="tone_neutral"]
+[ext_resource type="Script" path="res://vfx/vfx.gd" id="vfx"]
+
+[sub_resource type="MultiMesh" id="stones"]
+transform_format = 1
+use_colors = true
+instance_count = 72
+visible_instance_count = 0
+mesh = ExtResource("stone")
+
+[node name="Vfx" type="Node3D" node_paths=PackedStringArray("kit")]
+script = ExtResource("vfx")
+kit = NodePath("Kit")
+number_scene = ExtResource("number")
+arrow_scene = ExtResource("arrow")
+tones = Dictionary[String, ExtResource("tone_class")]({
+"buff": ExtResource("tone_buff"),
+"damage": ExtResource("tone_damage"),
+"heal": ExtResource("tone_heal"),
+"neutral": ExtResource("tone_neutral")
+})
+arrows = Dictionary[String, ExtResource("look_class")]({
+"attack": ExtResource("look_attack"),
+"block": ExtResource("look_block"),
+"stack": ExtResource("look_stack"),
+"target": ExtResource("look_target")
+})
+
+[node name="Kit" type="Node3D" parent="." node_paths=PackedStringArray("ribbons", "rocks", "glows")]
+script = ExtResource("kit")
+hues = Dictionary[String, ExtResource("hue_class")]({
+"B": ExtResource("hue_black"),
+"C": ExtResource("hue_colorless"),
+"G": ExtResource("hue_green"),
+"M": ExtResource("hue_many"),
+"R": ExtResource("hue_red"),
+"U": ExtResource("hue_blue"),
+"W": ExtResource("hue_white")
+})
+pieces = Dictionary[StringName, PackedScene]({
+&"bell": ExtResource("piece_bell"),
+&"cage": ExtResource("piece_cage"),
+&"crack": ExtResource("piece_crack"),
+&"curtain": ExtResource("piece_curtain"),
+&"dim": ExtResource("piece_dim"),
+&"flare": ExtResource("piece_flare"),
+&"glow": ExtResource("piece_glow"),
+&"hole": ExtResource("piece_hole"),
+&"moon": ExtResource("piece_moon"),
+&"pillar": ExtResource("piece_pillar"),
+&"rays": ExtResource("piece_rays"),
+&"rays_front": ExtResource("piece_rays_front"),
+&"ripple": ExtResource("piece_ripple"),
+&"seal": ExtResource("piece_seal"),
+&"shock": ExtResource("piece_shock"),
+&"shock_front": ExtResource("piece_shock_front"),
+&"slash": ExtResource("piece_slash"),
+&"sun": ExtResource("piece_sun"),
+&"wraith": ExtResource("piece_wraith"),
+&"wraith_shadow": ExtResource("piece_wraith_shadow")
+})
+lit_materials = Array[ShaderMaterial]([ExtResource("rock"), ExtResource("matter")])
+default_mood = ExtResource("mood")
+ribbons = NodePath("Ribbons")
+rocks = NodePath("Rocks")
+glows = [NodePath("GlowA"), NodePath("GlowB")]
+
+[node name="Ribbons" type="MeshInstance3D" parent="Kit"]
+material_override = ExtResource("ribbon")
+cast_shadow = 0
+custom_aabb = AABB(-40, -20, -40, 80, 60, 80)
+script = ExtResource("ribbons")
+
+[node name="Rocks" type="MultiMeshInstance3D" parent="Kit"]
+visible = false
+material_override = ExtResource("rock")
+custom_aabb = AABB(-40, -20, -40, 80, 60, 80)
+multimesh = SubResource("stones")
+script = ExtResource("rocks")
+
+[node name="GlowA" type="OmniLight3D" parent="Kit"]
+visible = false
+light_specular = 0.5
+light_energy = 0.0
+omni_range = 11.0
+omni_attenuation = 1.8
+
+[node name="GlowB" type="OmniLight3D" parent="Kit"]
+visible = false
+light_specular = 0.5
+light_energy = 0.0
+omni_range = 11.0
+omni_attenuation = 1.8

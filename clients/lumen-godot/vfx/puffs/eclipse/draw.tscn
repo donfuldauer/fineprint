@@ -1,0 +1,74 @@
+[gd_scene format=3 uid="uid://chni3252dv510"]
+
+[ext_resource type="Script" path="res://vfx/particles/spray.gd" id="layer"]
+[ext_resource type="QuadMesh" path="res://vfx/particles/light_quad.tres" id="light"]
+[ext_resource type="QuadMesh" path="res://vfx/particles/matter_quad.tres" id="matter"]
+[ext_resource type="Script" path="res://vfx/particles/puff.gd" id="puff"]
+[ext_resource type="Shader" path="res://vfx/particles/spray.gdshader" id="spray"]
+
+[sub_resource type="ShaderMaterial" id="Threads"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 3
+shader_parameter/mode = 1
+shader_parameter/color_a = Color(0.6177, 0.4507, 1.228, 1)
+shader_parameter/color_b = Color(0.9364, 1.176, 1.41, 1)
+shader_parameter/size = Vector2(0.018, 0.034)
+shader_parameter/stretch = 0.035
+shader_parameter/fade_in = 0.25
+shader_parameter/life = Vector2(0.65, 0.95)
+shader_parameter/radius = 3.0
+shader_parameter/around = 1.0
+shader_parameter/rise = Vector2(0.1, 0.8)
+shader_parameter/pull = 2.6
+shader_parameter/swirl = 3.4
+
+[sub_resource type="ShaderMaterial" id="Debris"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 20
+shader_parameter/sprite_b = 21
+shader_parameter/sprite_c = 18
+shader_parameter/mode = 3
+shader_parameter/color_a = Color(0.6588, 0.7059, 0.9412, 1)
+shader_parameter/color_b = Color(0.3529, 0.2902, 0.6902, 1)
+shader_parameter/glows = false
+shader_parameter/size = Vector2(0.04, 0.09)
+shader_parameter/grow = 0.3
+shader_parameter/spin = 9.0
+shader_parameter/life = Vector2(0.75, 1)
+shader_parameter/radius = 3.0
+shader_parameter/rise = Vector2(0.2, 1)
+shader_parameter/pull = 2.8
+shader_parameter/swirl = 3.0
+
+[node name="Draw" type="Node3D"]
+script = ExtResource("puff")
+
+[node name="Threads" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 100
+lifetime = 0.95
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Threads")
+draw_pass_1 = ExtResource("light")
+script = ExtResource("layer")
+
+[node name="Debris" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 22
+lifetime = 1
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Debris")
+draw_pass_1 = ExtResource("matter")
+script = ExtResource("layer")

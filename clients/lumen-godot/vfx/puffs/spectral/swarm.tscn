@@ -1,0 +1,42 @@
+[gd_scene format=3 uid="uid://bmy4gidqchhru"]
+
+[ext_resource type="Script" path="res://vfx/particles/spray.gd" id="layer"]
+[ext_resource type="QuadMesh" path="res://vfx/particles/matter_quad.tres" id="matter"]
+[ext_resource type="Script" path="res://vfx/particles/puff.gd" id="puff"]
+[ext_resource type="Shader" path="res://vfx/particles/spray.gdshader" id="spray"]
+
+[sub_resource type="ShaderMaterial" id="Bats"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 26
+shader_parameter/mode = 4
+shader_parameter/color_a = Color(0.5412, 0.1647, 0.3608, 1)
+shader_parameter/color_b = Color(0.1647, 0.03922, 0.1725, 1)
+shader_parameter/glows = false
+shader_parameter/size = Vector2(0.16, 0.3)
+shader_parameter/grow = 0.4
+shader_parameter/spin = 28.0
+shader_parameter/fade_in = 0.15
+shader_parameter/life = Vector2(0.45, 0.7)
+shader_parameter/radius = 1.5
+shader_parameter/inner = 1.0
+shader_parameter/around = 5.0
+shader_parameter/pull = 1.6
+shader_parameter/swirl = 4.0
+
+[node name="Swarm" type="Node3D"]
+script = ExtResource("puff")
+
+[node name="Bats" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 34
+lifetime = 0.7
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Bats")
+draw_pass_1 = ExtResource("matter")
+script = ExtResource("layer")
