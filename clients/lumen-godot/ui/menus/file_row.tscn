@@ -1,0 +1,31 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ui/menus/file_row.gd" id="1_file_row"]
+[ext_resource type="Script" path="res://ui/parts/ui_icon.gd" id="2_ui_icon"]
+
+[node name="File" type="Button"]
+script = ExtResource("1_file_row")
+theme_type_variation = &"FileButton"
+
+[node name="Row" type="HBoxContainer" parent="."]
+theme_override_constants/separation = 13
+
+[node name="Icon" type="TextureRect" parent="Row"]
+script = ExtResource("2_ui_icon")
+symbol = "upload"
+pixels = 16
+modulate = Color(0.894, 0.765, 0.525, 1)
+size_flags_vertical = 4
+
+[node name="Words" type="VBoxContainer" parent="Row"]
+theme_override_constants/separation = 0
+size_flags_horizontal = 3
+
+[node name="Title" type="Label" parent="Row/Words"]
+unique_name_in_owner = true
+theme_type_variation = &"Strong"
+
+[node name="Hint" type="Label" parent="Row/Words"]
+unique_name_in_owner = true
+theme_type_variation = &"Small"
+text_overrun_behavior = 3

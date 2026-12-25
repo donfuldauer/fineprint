@@ -1,0 +1,18 @@
+[gd_resource type="FontVariation" format=3]
+
+[ext_resource type="FontFile" path="res://ui/fonts/cinzel.woff2" id="1_mxwqq"]
+[ext_resource type="FontFile" path="res://ui/fonts/cinzel_ext.woff2" id="2_250hd"]
+
+[sub_resource type="FontVariation" id="FontVariation_y7lfl"]
+base_font = ExtResource("2_250hd")
+variation_opentype = {
+2003265652: 600
+}
+
+[resource]
+fallbacks = Array[Font]([SubResource("FontVariation_y7lfl")])
+base_font = ExtResource("1_mxwqq")
+variation_opentype = {
+2003265652: 600
+}
+spacing_glyph = 1

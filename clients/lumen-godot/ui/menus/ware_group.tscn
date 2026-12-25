@@ -1,0 +1,26 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ui/menus/ware_group.gd" id="1_ware_group"]
+[ext_resource type="PackedScene" path="res://ui/parts/divider.tscn" id="2_divider"]
+[ext_resource type="Script" path="res://ui/parts/auto_grid.gd" id="3_auto_grid"]
+
+[node name="Wares" type="VBoxContainer"]
+script = ExtResource("1_ware_group")
+theme_override_constants/separation = 9
+
+[node name="Title" parent="." instance=ExtResource("2_divider")]
+unique_name_in_owner = true
+
+[node name="Caption" type="Label" parent="."]
+unique_name_in_owner = true
+theme_type_variation = &"Hint"
+horizontal_alignment = 1
+autowrap_mode = 3
+
+[node name="Pad" type="MarginContainer" parent="."]
+unique_name_in_owner = true
+
+[node name="Grid" type="Container" parent="Pad"]
+unique_name_in_owner = true
+script = ExtResource("3_auto_grid")
+gap = Vector2(14.4, 14.4)

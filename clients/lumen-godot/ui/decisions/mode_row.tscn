@@ -1,0 +1,74 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ui/decisions/option_row.gd" id="1_option_row"]
+[ext_resource type="Script" path="res://ui/parts/glass_panel.gd" id="2_glass_panel"]
+[ext_resource type="ShaderMaterial" path="res://ui/materials/glass.tres" id="3_glass"]
+[ext_resource type="Script" path="res://ui/parts/ui_icon.gd" id="4_ui_icon"]
+
+[node name="Mode" type="Button"]
+script = ExtResource("1_option_row")
+theme_type_variation = &"Flat"
+least = Vector2(0, 67)
+sfx = "ui.click"
+
+[node name="Glass" type="PanelContainer" parent="."]
+script = ExtResource("2_glass_panel")
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+show_behind_parent = true
+mouse_filter = 2
+material = ExtResource("3_glass")
+
+[node name="Row" type="MarginContainer" parent="."]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/margin_left = 19
+theme_override_constants/margin_top = 12
+theme_override_constants/margin_right = 22
+theme_override_constants/margin_bottom = 12
+
+[node name="Line" type="HBoxContainer" parent="Row"]
+theme_override_constants/separation = 10
+
+[node name="Lead" type="PanelContainer" parent="Row/Line"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(32, 37.6)
+size_flags_vertical = 4
+visible = false
+
+[node name="Words" type="VBoxContainer" parent="Row/Line"]
+unique_name_in_owner = true
+size_flags_horizontal = 3
+size_flags_vertical = 4
+theme_override_constants/separation = 0
+
+[node name="End" type="HBoxContainer" parent="Row/Line"]
+unique_name_in_owner = true
+size_flags_vertical = 4
+visible = false
+
+[node name="Mark" type="PanelContainer" parent="Row/Line"]
+unique_name_in_owner = true
+theme_type_variation = &"MarkBox"
+custom_minimum_size = Vector2(23.2, 23.2)
+size_flags_vertical = 4
+visible = false
+
+[node name="Number" type="Label" parent="Row/Line/Mark"]
+unique_name_in_owner = true
+theme_type_variation = &"MarkText"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="Check" type="TextureRect" parent="Row/Line/Mark"]
+unique_name_in_owner = true
+script = ExtResource("4_ui_icon")
+symbol = "check"
+pixels = 14
+modulate = Color(0.169, 0.09, 0.016, 1)

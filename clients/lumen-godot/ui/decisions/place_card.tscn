@@ -1,0 +1,57 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ui/decisions/place_card.gd" id="1_place_card"]
+[ext_resource type="Script" path="res://ui/parts/ui_button.gd" id="2_ui_button"]
+
+[node name="PlaceCard" type="VBoxContainer"]
+script = ExtResource("1_place_card")
+theme_override_constants/separation = 8
+mouse_default_cursor_shape = 6
+focus_mode = 2
+
+[node name="Slot" type="Control" parent="."]
+unique_name_in_owner = true
+mouse_filter = 2
+
+[node name="Mark" type="PanelContainer" parent="Slot"]
+unique_name_in_owner = true
+theme_type_variation = &"MarkBox"
+mouse_filter = 2
+z_index = 1
+layout_mode = 1
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -13.6
+offset_right = 13.6
+offset_top = -17.6
+offset_bottom = 9.6
+
+[node name="Number" type="Label" parent="Slot/Mark"]
+unique_name_in_owner = true
+theme_type_variation = &"MarkText"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="Tools" type="HFlowContainer" parent="."]
+unique_name_in_owner = true
+alignment = 1
+theme_override_constants/h_separation = 3.2
+theme_override_constants/v_separation = 3.2
+
+[node name="Left" type="Button" parent="Tools"]
+unique_name_in_owner = true
+script = ExtResource("2_ui_button")
+theme_type_variation = &"RoundButton"
+symbol_size = 13
+symbol = "left"
+least = Vector2(26.4, 26.4)
+icon_alignment = 1
+
+[node name="Right" type="Button" parent="Tools"]
+unique_name_in_owner = true
+script = ExtResource("2_ui_button")
+theme_type_variation = &"RoundButton"
+symbol_size = 13
+symbol = "right"
+least = Vector2(26.4, 26.4)
+icon_alignment = 1

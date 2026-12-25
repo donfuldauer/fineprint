@@ -1,0 +1,122 @@
+[gd_resource type="Resource" script_class="UiCatalog" format=3]
+
+[ext_resource type="Script" path="res://ui/ui_catalog.gd" id="1"]
+[ext_resource type="Script" path="res://ui/ui_choice.gd" id="2"]
+[ext_resource type="Texture2D" path="res://ui/pictures/place_ziggurat.webp" id="place_ziggurat"]
+[ext_resource type="Texture2D" path="res://ui/pictures/place_vesper.webp" id="place_vesper"]
+[ext_resource type="Texture2D" path="res://ui/pictures/place_neon.webp" id="place_neon"]
+[ext_resource type="Texture2D" path="res://ui/pictures/place_meridian.webp" id="place_meridian"]
+[ext_resource type="Texture2D" path="res://ui/pictures/sleeve_ember.webp" id="sleeve_ember"]
+[ext_resource type="Texture2D" path="res://ui/pictures/sleeve_umbral.webp" id="sleeve_umbral"]
+[ext_resource type="Texture2D" path="res://ui/pictures/sleeve_prism.webp" id="sleeve_prism"]
+[ext_resource type="Texture2D" path="res://ui/pictures/sleeve_gilded.webp" id="sleeve_gilded"]
+[ext_resource type="Texture2D" path="res://ui/pictures/sleeve_tidal.webp" id="sleeve_tidal"]
+[ext_resource type="Texture2D" path="res://ui/pictures/sleeve_static.webp" id="sleeve_static"]
+
+[sub_resource type="Resource" id="b_ziggurat"]
+script = ExtResource("2")
+id = "ziggurat"
+name = "The Drowsing Sun"
+note = "Golden haze, wet leaves and a temple that never quite fell asleep."
+picture = ExtResource("place_ziggurat")
+
+[sub_resource type="Resource" id="b_vesper"]
+script = ExtResource("2")
+id = "vesper"
+name = "Vesper Court"
+note = "Candle smoke, wet slate and a moon that leans in to listen."
+picture = ExtResource("place_vesper")
+
+[sub_resource type="Resource" id="b_neon"]
+script = ExtResource("2")
+id = "neon"
+name = "Rain-slick Rooftops"
+note = "Forty floors up, the storm runs on borrowed current."
+picture = ExtResource("place_neon")
+
+[sub_resource type="Resource" id="b_meridian"]
+script = ExtResource("2")
+id = "meridian"
+name = "Crystalline Void"
+note = "A chart of dead stars, still keeping time."
+picture = ExtResource("place_meridian")
+
+[sub_resource type="Resource" id="c_ember"]
+script = ExtResource("2")
+id = "ember"
+name = "Ember"
+note = "Kindled from the last spark of a campfire"
+icon = "flame"
+hue = Color(1.000, 0.541, 0.271, 1)
+
+[sub_resource type="Resource" id="c_tock"]
+script = ExtResource("2")
+id = "tock"
+name = "Tock"
+note = "Keeps perfect time and very poor secrets"
+icon = "clock"
+hue = Color(0.910, 0.753, 0.416, 1)
+
+[sub_resource type="Resource" id="c_pip"]
+script = ExtResource("2")
+id = "pip"
+name = "Pip"
+note = "A very small mountain with a very big flower"
+icon = "sprout"
+hue = Color(0.494, 0.831, 0.478, 1)
+
+[sub_resource type="Resource" id="c_umbra"]
+script = ExtResource("2")
+id = "umbra"
+name = "Umbra"
+note = "Fell out of the night sky and liked the snacks"
+icon = "moon"
+hue = Color(0.647, 0.545, 1.000, 1)
+
+[sub_resource type="Resource" id="s_ember"]
+script = ExtResource("2")
+id = "ember"
+name = "Cinderhide"
+note = "Charred leather that never went out"
+picture = ExtResource("sleeve_ember")
+
+[sub_resource type="Resource" id="s_umbral"]
+script = ExtResource("2")
+id = "umbral"
+name = "Moth Hour"
+note = "Something flutters behind the dark"
+picture = ExtResource("sleeve_umbral")
+
+[sub_resource type="Resource" id="s_prism"]
+script = ExtResource("2")
+id = "prism"
+name = "Prismfold"
+note = "Every angle is another color"
+picture = ExtResource("sleeve_prism")
+
+[sub_resource type="Resource" id="s_gilded"]
+script = ExtResource("2")
+id = "gilded"
+name = "High Noon"
+note = "A sun engraved in soft gold"
+picture = ExtResource("sleeve_gilded")
+
+[sub_resource type="Resource" id="s_tidal"]
+script = ExtResource("2")
+id = "tidal"
+name = "Undertow"
+note = "Light on the floor of a warm sea"
+picture = ExtResource("sleeve_tidal")
+
+[sub_resource type="Resource" id="s_static"]
+script = ExtResource("2")
+id = "static"
+name = "Ghost Signal"
+note = "A circuit that dreams in color"
+picture = ExtResource("sleeve_static")
+
+[resource]
+script = ExtResource("1")
+battlefields = Array[ExtResource("2")]([SubResource("b_ziggurat"), SubResource("b_vesper"), SubResource("b_neon"), SubResource("b_meridian")])
+companions = Array[ExtResource("2")]([SubResource("c_ember"), SubResource("c_tock"), SubResource("c_pip"), SubResource("c_umbra")])
+sleeves = Array[ExtResource("2")]([SubResource("s_ember"), SubResource("s_umbral"), SubResource("s_prism"), SubResource("s_gilded"), SubResource("s_tidal"), SubResource("s_static")])

@@ -1,0 +1,11 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://ui/materials/rays.gdshader" id="1"]
+
+[resource]
+shader = ExtResource("1")
+shader_parameter/warm = Color(1, 0.84, 0.55, 0.5)
+shader_parameter/warm_thin = Color(1, 0.84, 0.55, 0.22)
+shader_parameter/rays = Vector3(0.5, 7.5, 7.9)
+shader_parameter/hole = 0.18
+shader_parameter/period = 160.0

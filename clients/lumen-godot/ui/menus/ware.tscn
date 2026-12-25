@@ -1,0 +1,75 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ui/menus/ware.gd" id="1_ware"]
+[ext_resource type="Script" path="res://ui/parts/art_picture.gd" id="2_art_picture"]
+[ext_resource type="ShaderMaterial" path="res://ui/materials/art_picture.tres" id="3_art_picture"]
+[ext_resource type="ShaderMaterial" path="res://ui/materials/medallion.tres" id="4_medallion"]
+[ext_resource type="Script" path="res://ui/parts/ui_icon.gd" id="5_ui_icon"]
+
+[node name="Ware" type="Button"]
+script = ExtResource("1_ware")
+theme_type_variation = &"Tile"
+grow = 1.03
+
+[node name="Column" type="VBoxContainer" parent="."]
+theme_override_constants/separation = 6
+
+[node name="View" type="Control" parent="Column"]
+unique_name_in_owner = true
+mouse_filter = 2
+custom_minimum_size = Vector2(60, 34)
+size_flags_horizontal = 4
+
+[node name="Picture" type="Control" parent="Column/View"]
+unique_name_in_owner = true
+script = ExtResource("2_art_picture")
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+material = ExtResource("3_art_picture")
+radius = 5.0
+
+[node name="Token" type="ColorRect" parent="Column/View"]
+unique_name_in_owner = true
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+visible = false
+mouse_filter = 2
+material = ExtResource("4_medallion")
+
+[node name="Middle" type="CenterContainer" parent="Column/View"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="Icon" type="TextureRect" parent="Column/View/Middle"]
+unique_name_in_owner = true
+script = ExtResource("5_ui_icon")
+symbol = ""
+pixels = 22
+modulate = Color(0.894, 0.765, 0.525, 1)
+
+[node name="Rim" type="Panel" parent="Column/View"]
+unique_name_in_owner = true
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_type_variation = &"Rim"
+mouse_filter = 2
+
+[node name="Name" type="Label" parent="Column"]
+unique_name_in_owner = true
+theme_type_variation = &"Caption"
+horizontal_alignment = 1
+autowrap_mode = 3

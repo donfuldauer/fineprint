@@ -1,0 +1,33 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ui/menus/slide_row.gd" id="1_slide_row"]
+
+[node name="Slide" type="HBoxContainer"]
+script = ExtResource("1_slide_row")
+theme_override_constants/separation = 14
+custom_minimum_size = Vector2(0, 35)
+
+[node name="Label" type="Label" parent="."]
+unique_name_in_owner = true
+theme_type_variation = &"Label"
+custom_minimum_size = Vector2(99, 0)
+
+[node name="BarBox" type="Control" parent="."]
+size_flags_horizontal = 3
+size_flags_vertical = 4
+custom_minimum_size = Vector2(60, 26)
+mouse_filter = 2
+
+[node name="Bar" type="HSlider" parent="BarBox"]
+unique_name_in_owner = true
+layout_mode = 1
+anchor_top = 0.5
+anchor_right = 1.0
+anchor_bottom = 0.5
+grow_vertical = 2
+
+[node name="Value" type="Label" parent="."]
+unique_name_in_owner = true
+theme_type_variation = &"Value"
+custom_minimum_size = Vector2(51, 0)
+horizontal_alignment = 2
