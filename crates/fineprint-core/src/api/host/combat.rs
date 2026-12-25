@@ -17,8 +17,8 @@ use super::{Board, Domain, World, failure};
 use crate::casting::{CostAction, CostHost, PayError};
 use crate::choice::{
     ChoiceContext, ChoiceError, ChoiceOptions, ChoicePayload, ChoiceReason, ChoiceResponse,
-    ChoiceTarget, ChoiceType, DefinitionError, Interrupt, PendingChoiceRequest, TargetSlot,
-    ValidatorContract, ValidatorRule,
+    ChoiceTarget, ChoiceType, Interrupt, PendingChoiceRequest, TargetSlot, ValidatorContract,
+    ValidatorRule,
 };
 use crate::combat::{
     self, AttackCandidate, AttackHost, AttackOutcome, AttackState, Attacked, BlockCandidate,
@@ -462,12 +462,10 @@ impl World {
 
     // CR 702.16e, 615.1: compile prevention only for this batch. Register it
     // on the replacement bus so other applicable effects still compete.
-    /// A prevention whose amount can't be evaluated is left out alone and noted in `faults`.
     pub(super) fn protection_effects(
         &self,
         batch: &EventBatch,
         registry: &mut crate::replacement::ReplacementRegistry,
-        faults: &mut Vec<DefinitionError>,
     ) -> Result<Vec<EffectId>, Interrupt> {
         use crate::replacement::{Action, BusEventKind, EventMatcher, ReplacementEffect};
         use fineprint_dsl::ability::{EventSubject, ReplacementOp};
@@ -547,17 +545,8 @@ impl World {
                     let shields: Vec<(BTreeSet<ObjectId>, Option<i64>)> = match amount {
                         None => vec![(sources, None)],
                         Some(n) => {
-                            let n = match crate::interp::eval_value(self, &ctx, n) {
-                                Ok(n) => n,
-                                Err(e) => {
-                                    faults.push(
-                                        DefinitionError::new(format!("prevention amount: {e:?}"))
-                                            .of_ability(&r.base.ability_id)
-                                            .of_object(Some(id)),
-                                    );
-                                    continue;
-                                }
-                            };
+                            let n = crate::interp::eval_value(self, &ctx, n)
+                                .map_err(|e| failure(format!("prevention amount: {e:?}")))?;
                             if n <= 0 {
                                 continue;
                             }
@@ -1350,7 +1339,7 @@ impl AttackHost for World {
 impl AttackState for World {
     fn tap_creature(&mut self, id: ObjectId) -> Result<(), PayError> {
         self.execute_one(GameEvent::Tap { object: id })
-            .map_err(|e| PayError::Illegal(format!("tap: {e:?}")))
+            .map_err(|e| PayError::Illegal(format!("tap: {e}")))
     }
 
     fn offer_optional_cost(

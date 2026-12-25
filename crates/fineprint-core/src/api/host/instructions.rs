@@ -1047,11 +1047,7 @@ impl World {
         registry.command_choices = self.command_choices();
         registry.declined_returns = refused;
         let cost_effects = self.cost_replacements(&mut registry, &batch)?;
-        let mut faults = Vec::new();
-        let protection = self.protection_effects(&batch, &mut registry, &mut faults)?;
-        for e in &faults {
-            self.report_definition(e);
-        }
+        let protection = self.protection_effects(&batch, &mut registry)?;
         let destroys = batch.events().iter().any(|e| {
             matches!(
                 e.event(),

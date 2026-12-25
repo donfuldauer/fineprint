@@ -777,7 +777,7 @@ fn instead_of_sacrifice(object: ObjectId, events: Vec<GameEvent>) -> Replacement
 }
 
 /// What every viewer gets of the faults in this world.
-fn redacted_faults(w: &World) -> Vec<Value> {
+pub(in crate::api::host) fn redacted_faults(w: &World) -> Vec<Value> {
     let all: Vec<_> = w.play.domain.iter().map(|(_, e)| e.clone()).collect();
     let source = crate::view::ViewSource::new(
         &w.game,

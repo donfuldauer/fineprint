@@ -592,9 +592,7 @@ fn req_dsl_010_flow_instructions_leave_out_the_smallest_part() {
         let maker = thing("test.maker", json!([enters(between(&x))]));
         let (m, faults) = play(&[maker], &["test.maker"], 1);
         assert_eq!(m.life(0), life, "{x}");
-        if !faults.is_empty() {
-            assert_eq!(faults, [[BROKEN]], "{x}");
-        }
+        assert_eq!(faults, [[BROKEN]], "{x}");
     }
 }
 
@@ -745,7 +743,10 @@ fn req_api_002_replaced_untapping_never_stops_the_match() {
     let (m, faults) = play(&[card], &["test.maker", "!test.maker"], 3);
     assert!(faults.is_empty(), "{faults:?}");
     assert_eq!(m.life(0), 21);
-    assert_eq!(m.permanents("test.maker").len(), 1);
+    // It was tapped in turn 1.
+    let maker = m.permanents("test.maker");
+    assert_eq!(maker.len(), 1);
+    assert_eq!(maker[0]["status"]["tapped"], json!(false));
 }
 
 // REQ-CAST-002, REQ-EVENT-001, REQ-NET-004. CR 614.1c. One entry rule that can't be carried out is
@@ -832,11 +833,17 @@ fn req_event_002_only_the_broken_trigger_is_left_out() {
     odd["abilityId"] = json!("odd");
     odd["effect"][1]["divided"] = json!(true);
     odd["targets"] = json!([{"slot":0,"min":2,"max":2,"selector":{"pred":"IS_PLAYER"}}]);
-    for order in [[0, 1], [1, 0]] {
+    // The same division in a mode is found only when the targets are chosen.
+    let mut late = enters(json!([]));
+    late["abilityId"] = json!("odd");
+    late["targets"] = odd["targets"].clone();
+    late["modes"] = json!({"min":1,"max":1,"modes":[{"id":"m","effect":odd["effect"]}]});
+    for (odd, order) in [&odd, &late].map(|a| [(a, [0, 1]), (a, [1, 0])]).concat() {
         let both = [odd.clone(), enters(json!([gain(&lit(1))]))];
         let abilities = json!(order.map(|i: usize| both[i].clone()));
         let (m, faults) = play(&[thing("test.maker", abilities)], &["test.maker"], 1);
-        assert_eq!((m.life(0), faults), (21, vec![vec![BROKEN.to_owned()]]));
+        assert_eq!((m.life(0), m.life(1)), (21, 20), "{odd}");
+        assert_eq!(faults, [[BROKEN]], "{odd}");
     }
 }
 
@@ -856,12 +863,15 @@ fn req_event_002_conditions_that_cannot_be_evaluated_are_false() {
         skip["condition"] = at_least_zero(&v);
         let mut restricted = taps(json!([gain(&lit(1))]));
         restricted["activateOnlyIf"] = at_least_zero(&v);
-        for ability in [conditional, state, aimed, skip, restricted] {
+        for ability in [conditional, state, aimed, skip, restricted.clone()] {
             let card = thing("test.maker", json!([ability]));
             let (m, _) = play(&[card], &["test.maker"], 3);
             assert_eq!(m.life(0), 20, "{ability}");
             assert_eq!(m.permanents("test.maker").len(), 1);
         }
+        assert!(!offered(&restricted), "{restricted}");
+        restricted["activateOnlyIf"] = at_least_zero(&lit(0));
+        assert!(offered(&restricted), "{restricted}");
         let unless = json!({"op":"UNLESS","payer":me(),
             "cost":[{"cost":"PAY_LIFE","amount":v}],"body":[gain(&lit(5))]});
         let card = thing("test.maker", json!([enters(between(&unless))]));
@@ -975,8 +985,30 @@ fn req_cast_001_costs_that_cannot_be_evaluated_are_not_offered() {
                 json!({"kind":"ACTIVATED","abilityId":"x","cost":[cost],"effect":[gain(&lit(1))]});
             let (m, faults) = play(&[thing("test.maker", json!([a]))], &["test.maker"], 1);
             assert_eq!((m.life(0), faults.len()), (20, 0));
+            assert!(!offered(&a), "{a}");
         }
     }
+    let a = json!({"kind":"ACTIVATED","abilityId":"x",
+        "cost":[{"cost":"PAY_LIFE","amount":lit(1)}],"effect":[gain(&lit(1))]});
+    assert!(offered(&a), "a cost that can be evaluated");
+}
+
+/// Whether player 1 is offered the activated ability of a permanent in the main phase.
+fn offered(ability: &Value) -> bool {
+    let mut m = Match::new(&[thing("test.maker", json!([ability]))], 6);
+    for _ in 0..40 {
+        let q = m.pending().expect("question");
+        let here = m.permanents("test.maker").len();
+        if here == 0 && m.is_open(&q) {
+            let cast = m.action(&q, "test.maker").expect("offered");
+            m.answer(cast).expect("cast");
+        } else if m.is_open(&q) {
+            return m.action(&q, "!test.maker").is_some();
+        } else {
+            m.answer(Match::usual(&q)).expect("answer");
+        }
+    }
+    panic!("no main phase with the permanent")
 }
 
 /// `wrong` is refused, and the same question stays open with nothing changed.
@@ -1183,6 +1215,63 @@ fn req_api_002_wrong_secret_names_are_asked_again() {
     assert_eq!(asked, 6);
 }
 
+// REQ-API-002, REQ-NET-004. CR 702.106a. If too few different names are registered for a secret name, the
+// match begins all the same, and that is one fault without details.
+#[test]
+fn req_api_002_match_begins_with_too_few_secret_names() {
+    let mut agenda = thing("test.same", json!([keyword("agenda", "DOUBLE_AGENDA")]));
+    agenda.layout = LayoutBehavior::Intrigue;
+    agenda.faces[0].card_types = vec!["Intrigue".into()];
+    agenda.faces[0].mana_cost = None;
+    let agenda = agenda.seal().expect("seals");
+    for enough in [false, true] {
+        let mut filler = thing("test.filler", json!([]));
+        if !enough {
+            filler.faces[0].name = "test.same".into();
+        }
+        let mut e = RulesEngine::new();
+        let filler = filler.seal().expect("seals");
+        let report = e.register_card_definitions(vec![agenda.clone(), filler]);
+        assert!(report.rejected.is_empty(), "{report:?}");
+        let entry = |id: &str, count| DeckEntry {
+            card_def_id: id.into(),
+            count,
+        };
+        let mut c = config(TimeoutPolicy::AutoPass);
+        c.format = crate::format::preset("intrigue").expect("format");
+        c.format.deck.min_main = 15;
+        c.format.deck.max_copies = 60;
+        c.format.card_policy.on_unsupported = PolicyAction::Warn;
+        let deck = |agendas| DeckSubmission {
+            command_zone: vec![],
+            main: vec![entry("test.filler", 15)],
+            sideboard: vec![entry("test.same", agendas)],
+        };
+        c.decks = vec![deck(1), deck(0), deck(0)];
+        for d in &mut c.decks[1..] {
+            d.sideboard.clear();
+        }
+        let id = e.create_match(c, 3).expect("match");
+        let mut m = Match { e, id };
+        let (mut asked, mut faults) = (0, vec![]);
+        // The faults of the start belong to the first question.
+        faults.extend(m.faults());
+        let begun = (0..40).any(|_| {
+            let q = m.pending().expect("question");
+            if matches!(q.payload, ChoicePayload::PriorityAction { .. }) {
+                return true;
+            }
+            asked += usize::from(matches!(q.payload, ChoicePayload::ChooseCardName));
+            m.answer(Match::usual(&q)).expect("answer");
+            faults.extend(m.faults());
+            false
+        });
+        assert!(begun);
+        assert_eq!(asked, if enough { 2 } else { 1 });
+        assert_eq!(faults, if enough { vec![] } else { vec![BROKEN] });
+    }
+}
+
 /// The status of `d` and its faults after registration.
 fn registered(d: &CardDefinitionDSL) -> (SupportStatus, Vec<String>) {
     let mut e = RulesEngine::new();
@@ -1249,6 +1338,189 @@ fn req_ing_008_token_instructions_are_read_at_registration() {
     }
 }
 
+// REQ-API-002, REQ-ING-008. CR 205.3d, 707.9. The copied object and the exceptions together decide
+// whether a subtype fits.
+#[test]
+fn req_api_002_copy_exceptions_join_the_types_of_the_copied_object() {
+    let animated = json!({"addCardTypes":["Creature"],"addSubtypes":["Equipment"],
+        "power":1,"toughness":1});
+    for (types, except, made) in [
+        (
+            vec!["Artifact"],
+            animated,
+            json!([["ARTIFACT", "CREATURE"], ["Equipment"]]),
+        ),
+        (
+            vec!["Artifact", "Land"],
+            json!({"addSubtypes":["Forest","Equipment"]}),
+            json!([["ARTIFACT", "LAND"], ["Equipment", "Forest"]]),
+        ),
+        (
+            vec!["Creature", "Enchantment"],
+            json!({"subtypes":["Cartouche","Bird"]}),
+            json!([["CREATURE", "ENCHANTMENT"], ["Bird", "Cartouche"]]),
+        ),
+    ] {
+        let mut original = card("test.original", types[0], "{0}", json!([]));
+        original.faces[0].card_types = types.iter().map(|t| (*t).to_owned()).collect();
+        if types.contains(&"Land") {
+            original.faces[0].mana_cost = None;
+        }
+        let original = original.seal().expect("seals");
+        let i = copying(json!({"zones":["BATTLEFIELD"]}), except);
+        let maker = spell("test.maker", between(&i));
+        assert_ne!(registered(&maker).0, SupportStatus::Unsupported, "{i}");
+        let (m, faults) = play(&[original, maker], &["test.original", "test.maker"], 1);
+        assert_eq!(copies(&m), [made], "{i}");
+        assert_eq!(faults, Vec::<Vec<String>>::new(), "{i}");
+        assert_eq!(m.life(0), 23, "{i}");
+    }
+}
+
+/// The card types and subtypes of each permanent that isn't "test.original", of which there is one.
+fn copies(m: &Match) -> Vec<Value> {
+    let state = m.state();
+    let all = state["zones"]["battlefield"].as_array();
+    let all = all.expect("battlefield").iter();
+    let (originals, made): (Vec<_>, Vec<_>) = all.partition(|o| o["cardDefId"] == "test.original");
+    assert_eq!(originals.len(), 1);
+    let types = made.iter().map(|o| &o["evaluatedCharacteristics"]);
+    types
+        .map(|t| json!([t["cardTypes"], t["subtypes"]]))
+        .collect()
+}
+
+/// The first subtype of each list with a card type that it belongs to, for every such pair.
+fn subtypes() -> Vec<(&'static str, &'static str)> {
+    let vocabulary = fineprint_dsl::vocab::RulesVocabulary::bundled().expect("vocabulary");
+    let lists = vocabulary.subtype_groups.iter();
+    lists
+        .flat_map(|g| g.card_types.iter().map(|t| (&t[..], &g.subtypes[0][..])))
+        .collect()
+}
+
+fn copying(of: Value, except: Value) -> Value {
+    json!({"op":"CREATE_COPY_TOKEN","of":of,"except":except})
+}
+
+// REQ-ING-008, REQ-ING-010a. CR 205.3d, 707.9. Registration doesn't know what will be copied, so it
+// refuses only the exceptions that make no valid token of any object.
+#[test]
+fn req_ing_008_copy_exceptions_that_fit_some_object_are_accepted() {
+    let vocabulary = fineprint_dsl::vocab::RulesVocabulary::bundled().expect("vocabulary");
+    let mut fine = vec![
+        json!({"addSubtypes":["Equipment"]}),
+        json!({"subtypes":["Forest"]}),
+        json!({"addSubtypes":["Forest"]}),
+        json!({"addSubtypes":["Equipment","Forest"]}),
+        // An enchantment creature.
+        json!({"addSubtypes":["Bird","Cartouche"]}),
+        // An artifact: what is added needn't match what is added with it.
+        json!({"addCardTypes":["Creature"],"addSubtypes":["Equipment"],"power":1,"toughness":1}),
+        json!({"power":1,"toughness":1,"names":["Other"],"colors":["green"],"noManaCost":true}),
+    ];
+    let mut odd = vec![
+        json!({"cardTypes":[""]}),
+        json!({"cardTypes":["Nonsense"]}),
+        json!({"addCardTypes":["Nonsense"]}),
+        json!({"supertypes":["Nonsense"]}),
+        json!({"addSupertypes":[""]}),
+        json!({"subtypes":["Nonsense"]}),
+        json!({"addSubtypes":["Equipment",""]}),
+        json!({"cardTypes":["Artifact"],"addSubtypes":["Forest"]}),
+        json!({"cardTypes":["Creature"],"subtypes":["Equipment"]}),
+    ];
+    let pairs = subtypes();
+    assert!(pairs.len() >= 11, "{pairs:?}");
+    for (card_type, subtype) in pairs {
+        fine.push(json!({"addSubtypes":[subtype]}));
+        fine.push(json!({"subtypes":[subtype]}));
+        fine.push(json!({"cardTypes":[card_type],"addSubtypes":[subtype]}));
+        // The card types that the exceptions set decide.
+        let other = if card_type == "Artifact" {
+            "Land"
+        } else {
+            "Artifact"
+        };
+        odd.push(json!({"cardTypes":[other],"subtypes":[subtype]}));
+    }
+    for card_type in &vocabulary.card_types {
+        fine.push(json!({"cardTypes":[card_type]}));
+        fine.push(json!({"addCardTypes":[card_type]}));
+    }
+    for supertype in &vocabulary.supertypes {
+        fine.push(json!({"supertypes":[supertype]}));
+        fine.push(json!({"addSupertypes":[supertype]}));
+    }
+    // Every subtype, not only the first of each list.
+    for subtype in vocabulary.subtype_groups.iter().flat_map(|g| &g.subtypes) {
+        for key in ["addSubtypes", "subtypes"] {
+            let i = copying(itself(), json!({key:[subtype]}));
+            let (status, faults) = registered(&spell("test.maker", json!([i])));
+            assert_ne!(status, SupportStatus::Unsupported, "{i} {faults:?}");
+        }
+    }
+    for (all, accepted) in [(fine, true), (odd, false)] {
+        for except in all {
+            let i = copying(json!({"zones":["BATTLEFIELD"]}), except);
+            for d in [
+                spell("test.maker", json!([i])),
+                thing("test.maker", json!([taps(json!([i]))])),
+                land("test.maker", json!([enters(json!([i]))])),
+            ] {
+                let (status, faults) = registered(&d);
+                let got = status != SupportStatus::Unsupported;
+                assert_eq!(got, accepted, "{i} {faults:?}");
+                assert!(
+                    accepted || faults[0].contains("invalid token: "),
+                    "{i} {faults:?}"
+                );
+            }
+        }
+    }
+}
+
+// REQ-API-002, REQ-ING-008. CR 205.3d, 707.9. In play the object that is really copied decides. The
+// copy is made, or left out with one fault.
+#[test]
+fn req_api_002_copy_exceptions_are_tried_on_the_copied_object() {
+    let kinds = ["Artifact", "Creature", "Enchantment", "Land"];
+    for (card_type, subtype) in [
+        ("Artifact", "Equipment"),
+        ("Creature", "Bird"),
+        ("Enchantment", "Cartouche"),
+        ("Land", "Forest"),
+    ] {
+        for key in ["addSubtypes", "subtypes"] {
+            for kind in kinds {
+                let of =
+                    json!({"zones":["BATTLEFIELD"],"pred":"HAS_CARD_TYPE","value":{"name":kind}});
+                let i = copying(of, json!({key:[subtype]}));
+                let maker = spell("test.maker", between(&i));
+                assert_ne!(registered(&maker).0, SupportStatus::Unsupported, "{i}");
+                let original = match kind {
+                    "Land" => land("test.original", json!([])),
+                    _ => card("test.original", kind, "{0}", json!([])),
+                };
+                let (m, faults) = play(&[original, maker], &["test.original", "test.maker"], 1);
+                let made = copies(&m);
+                assert_eq!(m.life(0), 23, "{kind} {i}");
+                if kind == card_type {
+                    assert_eq!(
+                        made,
+                        [json!([[kind.to_uppercase()], [subtype]])],
+                        "{kind} {i}"
+                    );
+                    assert_eq!(faults, Vec::<Vec<String>>::new(), "{kind} {i}");
+                } else {
+                    assert_eq!(made, Vec::<Value>::new(), "{kind} {i}");
+                    assert_eq!(faults, [[BROKEN]], "{kind} {i}");
+                }
+            }
+        }
+    }
+}
+
 // REQ-ING-008. CR 702.192a. The copy that the keyword makes has members of its own.
 #[test]
 fn req_ing_008_copies_of_keywords_are_not_refused() {
@@ -1304,18 +1576,17 @@ fn req_ing_010_smoke_test_plays_a_land() {
     }
 }
 
+mod units;
+
 mod host {
     //! The boundaries themselves, on one world.
     use super::super::host_tests::{faults, with_choices, world};
     use super::super::*;
     use super::*;
-    use crate::choice::{ChoiceSession, DefinitionError, Status, WorkLimit, WorkLimitKind};
-    use crate::effects::EffectHost;
-    use crate::replacement::{Action, BusEventKind, EventMatcher, ReplacementEffect, Shield};
+    use crate::choice::{DefinitionError, WorkLimit, WorkLimitKind};
     use crate::resolve::{
         EntryKind, FinalRoute, NoResolveReason, PermanentSpellKind, ResolveOutcome, StackEntry,
     };
-    use fineprint_base::ids::EffectId;
     use fineprint_dsl::effect::Instruction;
 
     fn run(w: &mut World, c: &mut ChoiceContext<'_>, source: ObjectId, i: Value) {
@@ -1394,8 +1665,8 @@ mod host {
         }
     }
 
-    // REQ-NET-004, REQ-DSL-010. One outermost instruction reports each kind once, and what it left out
-    // leaves nothing behind, a planned turn included.
+    // REQ-NET-004, REQ-DSL-010. One outermost instruction reports each kind once, and the next one
+    // reports again.
     #[test]
     fn req_net_004_each_kind_is_reported_once_in_a_scope() {
         let (w, id) = world(3, 0);
@@ -1422,64 +1693,6 @@ mod host {
             assert_eq!(faults(w).len(), 4);
             assert!(faults(w)[3].1.contains("native.nope"));
         });
-    }
-
-    // REQ-CAST-002, REQ-EVENT-001. CR 615.7. An answer that the bus refuses inside an instruction is
-    // refused, not turned into a fault or a broken invariant.
-    #[test]
-    fn req_event_001_refused_division_passes_the_bus_unchanged() {
-        let (mut w, one) = world(0, 0);
-        let card = w.zones.object(one).expect("object").card;
-        let other = w.zones.create_object(
-            &mut w.ids,
-            card,
-            P1,
-            MoveRequest::new(ZoneKind::Battlefield),
-        );
-        let Ok(other) = other else {
-            return;
-        };
-        w.permanents.enter(other, P1, 0).expect("permanent");
-        let mut matcher = EventMatcher::new(BusEventKind::Damage);
-        matcher.affected_player = Some(P2);
-        let shield = ReplacementEffect::new(
-            EffectId::new(900),
-            matcher,
-            Action::Prevent { then: vec![] },
-        )
-        .with_shield(Shield::Pool(4));
-        w.replacements.add(shield).expect("shield");
-        let hit = |source, amount| GameEvent::Damage {
-            source: Some(source),
-            source_controller: Some(P1),
-            target: crate::events::DamageTarget::Player(P2),
-            amount,
-            combat: false,
-        };
-        let events = vec![hit(one, 1), hit(other, 5)];
-        let mut s = ChoiceSession::start(w, move |w, c| {
-            w.emit(c, EventBatch::from_events(events.clone())).map(drop)
-        })
-        .expect("asks");
-        let q = s.pending().expect("division").clone();
-        let share = |a, b| R::SubmitDivision {
-            assignments: vec![
-                (crate::choice::ChoiceTarget::Object(one), a),
-                (crate::choice::ChoiceTarget::Object(other), b),
-            ],
-        };
-        let refused = s.submit(q.request_id, share(4, 0));
-        assert!(
-            matches!(refused, Err(ChoiceError::Invalid { .. })),
-            "{refused:?}"
-        );
-        assert_eq!(s.pending(), Some(&q));
-        s.submit(q.request_id, share(0, 4)).expect("legal");
-        let Status::Done { state, .. } = s.status() else {
-            panic!("one question")
-        };
-        assert_eq!(life(state, P2), 18);
-        assert!(faults(state).is_empty());
     }
 
     // REQ-CAST-002, REQ-NET-004. CR 608.2n, 608.3e. If no smaller part can be left out, the resolution
@@ -1599,9 +1812,11 @@ mod host {
     #[test]
     fn req_dsl_010_property_exactly_the_broken_instructions_do_nothing() {
         let (w, id) = world(0, 0);
+        let mut left_out = 0;
         for seed in 0..300 {
             let mut d = Dice(seed);
-            let (i, gained, _) = script(&mut d, 3);
+            let (i, gained, odd) = script(&mut d, 3);
+            left_out += usize::from(odd);
             let results = [(); 2].map(|()| {
                 let i = i.clone();
                 with_choices(w.clone(), move |w, c| {
@@ -1616,10 +1831,11 @@ mod host {
             });
             let (now, reported, permanents, _) = &results[0];
             assert_eq!(*now, life(&w, P1) + gained, "{i}");
-            assert!(reported.len() <= 1, "{reported:?}");
+            assert_eq!(reported.len(), usize::from(odd), "{i} {reported:?}");
             assert_eq!(*permanents, w.permanents.ids().len());
             assert_eq!(results[0], results[1]);
         }
+        assert!((50..250).contains(&left_out), "both kinds: {left_out}");
     }
 
     // REQ-CORE-006, REQ-CORE-001. For any sequence of gains, losses and counters, a number is the sum

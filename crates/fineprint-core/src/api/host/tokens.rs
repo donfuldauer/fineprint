@@ -303,24 +303,25 @@ pub(super) fn token_card(spec: &TokenSpec) -> Result<CardDefinitionDSL, ChoiceEr
     )
 }
 
-/// Whether a copy with these exceptions can have a definition. Play copies some object; the check at
-/// registration, which knows none, copies a plain creature (REQ-ING-010a, CR 707.9).
+/// Whether a copy of some object with these exceptions can have a definition (REQ-ING-010a,
+/// CR 707.9). Registration doesn't know what will be copied, so the original has every card type:
+/// each subtype that some object can have is fine, unless the exceptions set the card types. Play
+/// leaves out a copy that is invalid for the object really copied.
 pub(super) fn check_copy(exceptions: &[CopyException]) -> Result<(), ChoiceError> {
-    let original = token_card(&TokenSpec {
-        front: TokenFaceSpec {
-            name: "Token".into(),
-            colors: vec![],
-            supertypes: vec![],
-            card_types: vec!["Creature".into()],
-            subtypes: vec![],
-            power: Some(1),
-            toughness: Some(1),
-            abilities: vec![],
-        },
-        back: None,
+    let vocabulary =
+        RulesVocabulary::bundled().map_err(|e| ChoiceError::Procedure(e.to_string()))?;
+    let original = inline(&TokenFaceSpec {
+        name: "Token".into(),
+        colors: vec![],
+        supertypes: vec![],
+        card_types: vocabulary.card_types.clone(),
+        subtypes: vec![],
+        power: None,
+        toughness: None,
+        abilities: vec![],
     })?;
-    let characteristics = crate::support::smoke::characteristics(&original, ZoneKind::Battlefield)
-        .map_err(ChoiceError::Procedure)?;
+    let characteristics = crate::objects::Characteristics::from_face(&original, vocabulary)
+        .map_err(|e| ChoiceError::Procedure(e.to_string()))?;
     let values = CopiableValues::plain(characteristics);
     let copy = values.copy_with(&values.characteristics, exceptions);
     definition(LayoutBehavior::Token, copy_face(&copy), None).map(|_| ())
