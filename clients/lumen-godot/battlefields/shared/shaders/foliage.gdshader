@@ -48,7 +48,7 @@ void fragment() {
 
 void light() {
 	vec3 fresnel, spec = glint(NORMAL, VIEW, LIGHT, ROUGHNESS, vec3(0.04), fresnel);
-	vec3 ray = clamp(dot(NORMAL, LIGHT), 0.0, 1.0) * ATTENUATION * LIGHT_COLOR * daylight;
+	vec3 ray = clamp(dot(NORMAL, LIGHT), 0.0, 1.0) * ATTENUATION * LIGHT_COLOR * shaded(daylight, LIGHT_IS_DIRECTIONAL);
 	DIFFUSE_LIGHT += ray * (1.0 - fresnel) / PI;
 	SPECULAR_LIGHT += ray * spec;
 	// Only the key light is strong enough to glow through, and it does so in the shade as well.
