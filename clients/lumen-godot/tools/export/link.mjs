@@ -34,7 +34,7 @@ for (const end of [".png.import", ".webp.import", ".exr.import"]) for (const fil
   const light = end === ".exr.import", data = file.includes("grain");
   // Half floats for reflections, exact bytes for the stone grain, block compression for the rest.
   writeFileSync(file, set(readFileSync(file, "utf8"), {
-    "compress/mode": light ? 3 : data ? 0 : 2, "compress/high_quality": !light && !data, "mipmaps/generate": !light, "detect_3d/compress_to": 0,
+    "compress/mode": light ? 3 : data ? 0 : 2, "compress/high_quality": !light && !data, "mipmaps/generate": !light, "detect_3d/compress_to": 0, "process/fix_alpha_border": false,
   }));
   console.log(file);
 }

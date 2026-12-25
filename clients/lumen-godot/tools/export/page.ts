@@ -338,11 +338,12 @@ function plain(v: unknown): unknown {
   return (v as { toArray?(): number[] })?.toArray?.() ?? v;
 }
 
-const LEVELS = 8;
 async function savePicture(renderer: WebGLRenderer, p: Picture): Promise<Record<string, unknown>> {
   const { texture: t } = p, cube = (t as { isCubeTexture?: boolean }).isCubeTexture, size = t.image as { width: number; height: number };
   const hdr = cube || t.type === HalfFloatType || t.type === FloatType, scale = p.scale ?? 1;
   // Prefiltered reflections become rows of a panorama, one per mip level, sharpest at the top.
+  // The generator of reflections stops at the level for roughness 1.
+  const LEVELS = cube ? t.mipmaps!.length : 1;
   const width = cube ? 256 : Math.round(size.width * scale), height = cube ? 128 * LEVELS : Math.round(size.height * scale);
   const target = new WebGLRenderTarget(width, height, { type: hdr ? FloatType : UnsignedByteType, minFilter: NearestFilter, magFilter: NearestFilter, depthBuffer: false });
   const quad = new FullScreenQuad(new ShaderMaterial({

@@ -43,7 +43,7 @@ uniforms of the shader materials with their values. Port from there instead of g
 | Skin and bones | Skin | `Skeleton3D` |
 | Morph targets | Morph targets | Blend shapes |
 | `InstancedMesh` | `EXT_mesh_gpu_instancing`, color as `_COLOR_0` | `.multimesh` |
-| PMREM reflections | — | `environment.exr`: eight rows, each a panorama. The upper one is sharp, the last one diffuse |
+| PMREM reflections | — | `environment.exr`: rows of panoramas, one per level. The first is a mirror, the last is diffuse |
 
 - Colors above 1 are divided by the largest value. The manifest says by how much
   (`divided by 1.1579`), and the material multiplies by it again.
