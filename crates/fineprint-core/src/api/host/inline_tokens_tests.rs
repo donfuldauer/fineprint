@@ -88,7 +88,7 @@ fn holders(t: &Value) -> Vec<(&'static str, Value)> {
 }
 
 /// An instruction that applies one modification of `layer` to every permanent.
-fn resolved(layer: &str, modification: Value) -> Value {
+pub(super) fn resolved(layer: &str, modification: Value) -> Value {
     json!({"op":"CREATE_CONTINUOUS_EFFECT","duration":{"kind":"UNTIL_END_OF_TURN"},
         "effects":[{"type":"CHAR","layer":layer,"affected":{"zones":["BATTLEFIELD"]},
             "modification":modification}]})
@@ -1271,8 +1271,9 @@ fn instances(
     all.into_iter().map(instance).collect()
 }
 
-/// REQ-ING-008, REQ-DSL-014, CR 701, 702: nothing that a keyword or a keyword action stands for is
-/// refused, the tokens it creates from phrases and the keywords it grants included.
+/// REQ-ING-008, REQ-DSL-014, REQ-DSL-015, CR 701, 702: nothing that a keyword or a keyword action stands
+/// for is refused, the tokens it creates from phrases, the keywords it grants and every instruction
+/// included. The exceptions are the actions whose native effect the host doesn't have.
 #[test]
 fn req_dsl_014_every_expansion_passes_the_check() {
     let holding = |abilities: Vec<AbilityAST>| {
@@ -1308,6 +1309,7 @@ fn req_dsl_014_every_expansion_passes_the_check() {
             untested.push(m.id);
         }
     }
+    let mut without_native = BTreeSet::new();
     for id in crate::keywords::ACTION_MACRO_IDS {
         let m = crate::keywords::action_macro(id).expect("macro");
         let mut expanded = 0;
@@ -1318,13 +1320,21 @@ fn req_dsl_014_every_expansion_passes_the_check() {
             expanded += 1;
             let ability = json!({"kind":"SPELL","abilityId":"held","effect":effect});
             let ability = serde_json::from_value(ability).expect("ability");
-            assert_eq!(holding(vec![ability]), Ok(()), "{k:?}");
+            if let Err(why) = holding(vec![ability]) {
+                let native = format!("native.action.{}@1", id.to_ascii_lowercase());
+                let expected = format!(
+                    "held: SPELL ability held: NATIVE_EFFECT: unknown native effect {native}"
+                );
+                assert_eq!(why, expected, "{k:?}");
+                without_native.insert(*id);
+            }
         }
         if expanded == 0 {
             untested.push(id);
         }
     }
     assert_eq!(untested, Vec::<&str>::new());
+    assert_eq!(without_native, ["ACTIVATE"].into());
 }
 
 /// REQ-ING-008, REQ-API-002, REQ-API-005, CR 111.3: under the Warn policy a match with such a card

@@ -9,13 +9,10 @@ use super::inline_tokens_tests::*;
 use super::instructions::supported;
 use super::play::NoMana;
 use super::*;
-use crate::keywords::{KeywordError, KeywordRegistry};
 use fineprint_base::prng::SplitMix64;
-use fineprint_dsl::ability::{AbilityBase, KeywordInstanceAST};
 use fineprint_dsl::card::{AbilityAST, FaceKind, LayoutBehavior, SupportStatus};
 use fineprint_dsl::effect::Instruction;
-use serde_json::{Map, Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use serde_json::{Value, json};
 
 fn native(id: &str, version: u32) -> Value {
     json!({"op":"NATIVE_EFFECT","id":id,"version":version,"params":{"mana":"{G}"}})
@@ -405,6 +402,12 @@ fn req_ing_008_unsupported_instructions_are_reported_last() {
     ]);
     let found = fault(&card("test.maker", "Artifact", two)).expect("fault");
     assert!(found.contains("native.nope@1"), "{found}");
+    // An ability is named before one that it grants.
+    let inner = json!({"op":"ADD_ABILITY","ability":triggered("inner", nope())});
+    let mut outer = triggered("held", resolved("6", inner));
+    outer["effect"] = json!([outer["effect"][0], native("native.nope", 2)]);
+    let found = fault_of(&outer).expect("fault");
+    assert!(found.contains("ability held: NATIVE_EFFECT"), "{found}");
 }
 
 /// REQ-ING-008, CR 111.3: the walk judges the abilities of an inline token. All that a phrase can name
@@ -449,204 +452,6 @@ fn req_ing_008_predefined_tokens_stay_accepted() {
         usable("Sorcery", &spell("held", make));
         for phrase in t.faces.iter().flat_map(|f| &f.abilities) {
             usable("Artifact", &activated("held", token(phrase)));
-        }
-    }
-}
-
-/// Values that some keyword accepts for a parameter, simple ones first.
-fn pool() -> Vec<Value> {
-    let me = json!({"ref":"CONTROLLER"});
-    let gain = json!({"op":"GAIN_LIFE","player":me,"amount":{"LITERAL":1}});
-    let on_entry = json!({"mode":"EVENT","event":{"kind":"ENTERS","subject":{"ref":"SELF"}}});
-    vec![
-        json!([{"cost":"PAY_MANA","mana":"{1}{G}"}]),
-        json!({"cost":"PAY_MANA","mana":"{1}"}),
-        json!("{1}"),
-        json!([{"cost":"PAY_LIFE","amount":{"LITERAL":1}}]),
-        json!([{"cost":"PAY_MANA","mana":"{X}{G}"}]),
-        json!([{"cost":"TAP_SOURCE"}]),
-        json!([{"cost":"SACRIFICE","selector":{"ref":"SELF"},"count":{"LITERAL":1}}]),
-        json!(2),
-        json!(1),
-        json!(0),
-        json!(-1),
-        json!({"LITERAL":2}),
-        json!({"X":true}),
-        json!(true),
-        json!(false),
-        json!({"pred":"IS_CREATURE"}),
-        json!({"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"}),
-        json!({"zones":["BATTLEFIELD"],"pred":"IS_LAND"}),
-        json!({"pred":"HAS_CARD_TYPE","value":{"name":"Artifact"}}),
-        json!([{"pred":"IS_CREATURE"}]),
-        json!({"ref":"SELF"}),
-        json!({"pred":"HAS_SUBTYPE","value":{"name":"Goblin"}}),
-        json!({"pred":"HAS_COLOR","color":"red"}),
-        json!({"player":{"players":"ALL_PLAYERS"}}),
-        me.clone(),
-        json!({"players":"ALL_PLAYERS"}),
-        json!({"players":"OPPONENTS"}),
-        json!({"pred":"IS_PLAYER"}),
-        json!("CREATURE"),
-        json!("PLAYER"),
-        json!("FOOD"),
-        json!("CARD"),
-        json!("TAPPED_FISH"),
-        json!("EXTRA_TURN"),
-        json!("TREASURE"),
-        json!("OCTOPUS"),
-        json!("Creature"),
-        json!("Artifact"),
-        json!("Goblin"),
-        json!("Human"),
-        json!("Forest"),
-        json!("test.partner"),
-        json!("red"),
-        json!("p1p1"),
-        json!("+1/+1"),
-        json!("time"),
-        json!(["Goblin"]),
-        json!(["Creature"]),
-        json!(["red"]),
-        json!(["Forest"]),
-        json!([1, 2]),
-        json!([2]),
-        json!([]),
-        json!([gain]),
-        gain.clone(),
-        json!({"kind":"ACTIVATED","abilityId":"in","cost":[{"cost":"PAY_MANA","mana":"{1}"}],"effect":[gain]}),
-        json!({"kind":"ACTIVATED","abilityId":"in","isManaAbility":true,"cost":[{"cost":"TAP_SOURCE"}],"effect":[{"op":"NATIVE_EFFECT","id":"native.mana.add","version":1,"params":{"mana":"{G}"}}]}),
-        json!({"kind":"TRIGGERED","abilityId":"in","trigger":on_entry,"effect":[gain]}),
-        json!({"kind":"TRIGGERED","abilityId":"in","trigger":{"mode":"PHASE_STEP","step":"END","whose":{"players":"ALL_PLAYERS"}},"effect":[gain]}),
-        json!({"kind":"STATIC","abilityId":"in","effects":[{"type":"CHAR","layer":"7c","affected":{"ref":"SELF"},"modification":{"op":"MODIFY_PT","power":1,"toughness":1}}]}),
-        json!({"kind":"SPELL","abilityId":"in","effect":[gain]}),
-        json!({"kind":"KEYWORD","abilityId":"in","keyword":"FLYING"}),
-        json!([{"kind":"KEYWORD","abilityId":"in","keyword":"FLYING"}]),
-        json!({"mode":"EVENT","event":{"kind":"ENTERS","subject":{"ref":"SELF"}}}),
-        json!({"kind":"UNTIL_END_OF_TURN"}),
-        json!({"pred":"COMPARE","cmp":"GE","lhs":{"LITERAL":1},"rhs":{"LITERAL":1}}),
-        json!([{"n":1,"abilities":[{"kind":"KEYWORD","abilityId":"in","keyword":"FLYING"}]}]),
-        json!("DAMAGE"),
-        json!("COMBAT"),
-        json!("SELF"),
-        json!("ANY"),
-        json!("HAND"),
-        json!("GRAVEYARD"),
-        json!(["GRAVEYARD"]),
-        json!(["HAND", "GRAVEYARD"]),
-        json!("VENTURE"),
-        json!("A"),
-        json!("SEVENTH"),
-        json!("FRIENDS_FOREVER"),
-        json!("END"),
-        json!("UPKEEP"),
-    ]
-}
-fn expands(reg: &KeywordRegistry, id: &str, p: &Map<String, Value>) -> Result<(), KeywordError> {
-    let mut k = KeywordInstanceAST::new(AbilityBase::new("s"), id);
-    k.params = Some(p.clone().into_iter().collect());
-    reg.expand(&k).map(|_| ())
-}
-/// Parameters with which each keyword expands: every value of the pool for each parameter.
-fn samples() -> Vec<(String, Value)> {
-    let reg = KeywordRegistry::with_all();
-    let pool = pool();
-    let mut out = vec![];
-    for m in reg.iter() {
-        // The required parameters, one by one; an error names the parameter that is wrong.
-        let mut found: Vec<Map<String, Value>> = vec![];
-        fn fill(
-            reg: &KeywordRegistry,
-            id: &str,
-            at: &Map<String, Value>,
-            names: &[&str],
-            pool: &[Value],
-            found: &mut Vec<Map<String, Value>>,
-            budget: &mut u32,
-        ) {
-            let Some((name, rest)) = names.split_first() else {
-                if expands(reg, id, at).is_ok() {
-                    found.push(at.clone());
-                }
-                return;
-            };
-            for v in pool {
-                if found.len() >= 40 || *budget == 0 {
-                    return;
-                }
-                *budget -= 1;
-                let mut p = at.clone();
-                p.insert((*name).into(), v.clone());
-                match expands(reg, id, &p) {
-                    Err(KeywordError::BadParam { param, .. }) if param == *name => {}
-                    _ => fill(reg, id, &p, rest, pool, found, budget),
-                }
-            }
-        }
-        let required: Vec<_> = m
-            .params
-            .iter()
-            .filter(|p| p.required)
-            .map(|p| p.name)
-            .collect();
-        let mut budget = 4000;
-        fill(
-            &reg,
-            m.id,
-            &Map::new(),
-            &required,
-            &pool,
-            &mut found,
-            &mut budget,
-        );
-        // Each optional one added to the first of them.
-        let bases: Vec<_> = if found.is_empty() {
-            vec![Map::new()]
-        } else {
-            found.iter().take(3).cloned().collect()
-        };
-        for base in bases {
-            for q in m.params.iter().filter(|p| !p.required) {
-                for v in &pool {
-                    let mut p = base.clone();
-                    p.insert(q.name.into(), v.clone());
-                    if expands(&reg, m.id, &p).is_ok() {
-                        found.push(p);
-                    }
-                }
-            }
-        }
-        let distinct: BTreeMap<String, Map<String, Value>> = found
-            .into_iter()
-            .map(|p| (Value::Object(p.clone()).to_string(), p))
-            .collect();
-        out.extend(
-            distinct
-                .into_values()
-                .map(|p| (m.id.to_owned(), Value::Object(p))),
-        );
-    }
-    out
-}
-
-/// REQ-ING-008, REQ-DSL-014: no keyword stands for an instruction or a mana ability that the host can't
-/// run, printed or granted, with any parameters of the pool. The host runs none of them by a procedure
-/// of its own that the check would have to know.
-#[test]
-fn req_ing_008_every_keyword_stays_accepted() {
-    let samples = samples();
-    let names: BTreeSet<_> = samples.iter().map(|(name, _)| name.as_str()).collect();
-    let missing: Vec<_> = KeywordRegistry::with_all()
-        .ids()
-        .into_iter()
-        .filter(|id| !names.contains(id))
-        .collect();
-    assert_eq!(missing, Vec::<&str>::new());
-    for (name, params) in &samples {
-        let printed = json!({"kind":"KEYWORD","abilityId":"held","keyword":name,"params":params});
-        let grant = json!({"op":"ADD_KEYWORD","keyword":name,"params":params});
-        for held in [printed, grants("held", grant)] {
-            assert_eq!(fault_of(&held), None, "{held}");
         }
     }
 }

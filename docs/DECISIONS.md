@@ -18686,6 +18686,7 @@ The sandbox still accepts an injected trigger with such a mode. It is placed lik
 - *The zone of a mana ability* (`functionsIn`) isn't part of the adapter's judgement. It is left to #449.
 - *Tokens.* The abilities of an inline token come from the engine's table or are keywords without parameters, and all of them work today. The walk judges them anyway, so an addition to the table can't escape it. `CREATE_PREDEFINED_TOKEN` isn't followed, because its abilities are the engine's own; a test covers all of them. `CREATE_COPY_TOKEN.except` has no key that adds an ability.
 - *Exemptions.* No keyword needs one: the host runs no unregistered instruction of a keyword by a procedure of its own.
+- *Keyword actions.* Of the action macros only `ACTIVATE` stands for an unregistered native effect (`native.action.activate`). An ability that uses it is refused; a spell with it already was.
 - *An unknown version that worked.* The procedure for `INSTEAD` on `DESTROYED` compares only the id of `native.damage.remove_all`, so on `main` it also runs another version of it. Such a definition is refused now, because an unregistered `id@version` has no meaning (REQ-DSL-015). The keywords use version 1.
 
 **Measured** (throwaway comparison of the registration of 4,036 definitions with the code before this change). 36 change from AUTO_PARSED to UNSUPPORTED, none the other way, and 6 that were UNSUPPORTED already get the new text.
