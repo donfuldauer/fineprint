@@ -257,6 +257,26 @@ impl Game {
         (view["zones"].clone(), view["players"].clone())
     }
 
+    /// The whole view of P1 with its state hash. Only the two numbers that count questions and
+    /// answers are left out: an undone activation still asked them.
+    fn whole_view(&self) -> Value {
+        fn strip(value: &mut Value) {
+            match value {
+                Value::Object(members) => {
+                    members.remove("requestId");
+                    members.remove("stateVersion");
+                    members.values_mut().for_each(strip);
+                }
+                Value::Array(items) => items.iter_mut().for_each(strip),
+                _ => {}
+            }
+        }
+        let mut view = self.view();
+        assert!(view["stateHash"].is_string());
+        strip(&mut view);
+        view
+    }
+
     fn offered(&self, id: ObjectId, ability: &str) -> bool {
         let ChoicePayload::PriorityAction { actions, .. } = self.request().payload else {
             panic!("not priority: {:?}", self.request())
@@ -914,11 +934,11 @@ fn req_cast_001_an_undone_payment_takes_the_early_tap_back() {
     let (mut g, id) = Game::probe(&cost);
     let other = g.spawn(OTHER);
     g.spawn(FONT);
-    let before = g.board_state();
+    let before = g.whole_view();
     g.begin(id);
     g.answer(R::CancelAndRollback);
     assert!(g.at_main());
-    assert_eq!(g.board_state(), before);
+    assert_eq!(g.whole_view(), before);
     // The source for the first pick: its {T} is paid, then no Food is left.
     g.begin(id);
     let mut asked = false;
@@ -945,7 +965,7 @@ fn req_cast_001_an_undone_payment_takes_the_early_tap_back() {
         });
     }
     assert!(asked && g.at_main(), "reversed: {:?}", g.request());
-    assert_eq!(g.board_state(), before);
+    assert_eq!(g.whole_view(), before);
     assert!(!g.tapped(id));
     g.pay(id);
     assert!(g.board(OTHER).is_empty() && g.board(PROBE).is_empty());
