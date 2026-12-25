@@ -17,7 +17,7 @@ use crate::loops::{LoopConfig, LoopDetector, LoopVerdict};
 use crate::replacement::{Action, BusEventKind, EventMatcher, ReplacementEffect, Shield};
 use crate::turn::settle_before_priority;
 use fineprint_base::ids::{EffectId, Timestamp};
-use fineprint_dsl::ability::Layer;
+use fineprint_dsl::ability::{AbilityAST, Layer};
 use fineprint_dsl::effect::Instruction;
 use serde_json::{Value, json};
 
@@ -1243,4 +1243,144 @@ fn req_loop_001_req_core_004_a_reader_moved_face_down_prevents_the_draw() {
         assert_eq!(over, expected, "{name}");
         assert_eq!(life(&w, P1) == 30, over == End::Itself, "{name}");
     }
+}
+
+/// The effects whose source is turned face down.
+#[derive(Clone, Copy, Debug)]
+enum Gives {
+    /// An ability that reads a life total, to no object: only the effect itself shows it.
+    Ability,
+    /// The toughness that the creature of the chain lacks, at 30 charge counters.
+    CopiedToughness,
+    /// +0/+1 to each permanent with 30 charge counters.
+    Bonus,
+}
+
+/// REQ-LOOP-001, REQ-CORE-004; CR 104.4b, 611.2c, 611.3a, 708.2: turning a permanent face down ends
+/// the effects of its printed static abilities, but neither the effect of an ability of it that
+/// has resolved nor that of a static ability that something gives it. One that reads the
+/// number that grows still prevents the draw, and where it acts, it ends the chain.
+///
+/// The engine doesn't yet register the effects of a granted static ability, so these are
+/// registered directly. The ability they are linked to reads nothing, so that only the effect does.
+#[test]
+fn req_loop_001_req_core_004_effects_of_a_face_down_source_still_count() {
+    use Gives::{Ability, Bonus, CopiedToughness};
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Origin {
+        Resolved,
+        Granted,
+        Printed,
+    }
+    use Origin::{Granted, Printed, Resolved};
+    let world = |origin: Origin, gives: Gives, reads: bool, face_down: bool| {
+        let instead = match gives {
+            Ability => gain(1),
+            CopiedToughness | Bonus => put("charge", me()),
+        };
+        let (mut w, creature) = hurt(json!([stay(instead, json!({}))]));
+        let linked: AbilityAST =
+            serde_json::from_value(rule("MAX_HAND_SIZE", json!({}))).expect("ability");
+        let printed = if origin == Printed {
+            json!([rule("MAX_HAND_SIZE", json!({}))])
+        } else {
+            json!([])
+        };
+        let source = permanent(&mut w, printed);
+        let count = rich(if reads { "charge" } else { "test" });
+        let (layer, affected, modification) = match gives {
+            Ability => {
+                let condition = json!({"condition":compare(my_life(), "GE", 1000)});
+                let extra = if reads { condition } else { json!({}) };
+                let ability = serde_json::from_value(rule("MAX_HAND_SIZE", extra));
+                (
+                    Layer::L6,
+                    Affected::Objects([].into()),
+                    LayerModification::AddAbility(ability.expect("ability")),
+                )
+            }
+            CopiedToughness => {
+                w.events.markers_mut().clear_all_damage();
+                let toughness = serde_json::from_value(count).expect("toughness");
+                (
+                    Layer::L1a,
+                    Affected::Objects([creature].into()),
+                    LayerModification::ApplyCopyExceptions(vec![
+                        crate::layers::CopyException::SetToughness(toughness),
+                    ]),
+                )
+            }
+            Bonus => (
+                Layer::L7c,
+                Affected::Selector(
+                    serde_json::from_value(count["COUNT"].clone()).expect("selector"),
+                ),
+                LayerModification::ModifyPt {
+                    power: 0,
+                    toughness: 1,
+                },
+            ),
+        };
+        let timestamp = w.game.issue_timestamp().expect("timestamp");
+        let effect = ContinuousEffect {
+            source: Some(source),
+            controller: P1,
+            timestamp,
+            layer,
+            is_cda: false,
+            origin: match origin {
+                Resolved => EffectOrigin::Resolved,
+                Granted => EffectOrigin::Static {
+                    granted_at: Some(timestamp),
+                },
+                Printed => STATIC,
+            },
+            affected,
+            modification,
+        };
+        if origin == Granted {
+            let grant = ContinuousEffect {
+                source: None,
+                layer: Layer::L6,
+                origin: EffectOrigin::Resolved,
+                affected: Affected::Objects([source].into()),
+                modification: LayerModification::AddAbility(linked.clone()),
+                ..effect.clone()
+            };
+            w.game.register_effect(grant, None).expect("grants");
+        }
+        let link = (origin != Resolved)
+            .then(|| crate::state::GeneratingAbility::new(source, linked.clone()));
+        let id = w.game.register_effect(effect, link).expect("registers");
+        if face_down {
+            w.permanents.set_face_down(source, true).expect("status");
+            w.set_face_down_profile(source, "DEFAULT").expect("profile");
+        }
+        (w, creature, id)
+    };
+    let mut wrong = Vec::new();
+    for (origin, gives, face_down, expected) in [
+        (Resolved, Ability, true, End::Pause),
+        (Resolved, CopiedToughness, true, End::Itself),
+        (Granted, Ability, true, End::Pause),
+        (Granted, Bonus, true, End::Itself),
+        // The permanent doesn't have its printed ability while it is face down.
+        (Printed, Ability, true, End::Draw),
+        (Printed, Bonus, true, End::Draw),
+        (Printed, Ability, false, End::Pause),
+        (Printed, Bonus, false, End::Itself),
+    ] {
+        for (reads, expected) in [(true, expected), (false, End::Draw)] {
+            let row = format!("{origin:?} {gives:?}, face down: {face_down}, reads: {reads}");
+            let (w, creature, id) = world(origin, gives, reads, face_down);
+            let (over, w) = end(w);
+            assert!(w.game.effects().get(id).is_some(), "{row}: no effect");
+            assert!(w.events.log().len() > 1, "{row}: no chain");
+            let charge = w.events.markers().counter(creature, "charge");
+            if over != expected || (charge == 30) != (over == End::Itself) {
+                wrong.push(format!("{row}: {over:?} at {charge} counters"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
