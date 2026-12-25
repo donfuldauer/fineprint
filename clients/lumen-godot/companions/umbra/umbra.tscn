@@ -1,0 +1,286 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://companions/umbra/umbra.gd" id="1"]
+[ext_resource type="PackedScene" path="res://companions/umbra/models/umbra.glb" id="2"]
+[ext_resource type="Script" path="res://companions/umbra/umbra_layer.gd" id="3"]
+[ext_resource type="AnimationLibrary" path="res://companions/umbra/acting.res" id="4"]
+[ext_resource type="Script" path="res://companions/shared/pets2/acting.gd" id="5"]
+[ext_resource type="Material" path="res://companions/shared/pets2/ground.tres" id="6"]
+[ext_resource type="PackedScene" path="res://companions/shared/pets2/motes/signs.tscn" id="7"]
+[ext_resource type="Script" path="res://battlefields/shared/burst.gd" id="8"]
+[ext_resource type="Material" path="res://companions/shared/pets2/motes/dust.tres" id="9"]
+[ext_resource type="QuadMesh" path="res://companions/shared/pets2/motes/speck.tres" id="10"]
+[ext_resource type="Material" path="res://companions/shared/pets2/motes/tear.tres" id="11"]
+[ext_resource type="Material" path="res://companions/umbra/motes/stars.tres" id="12"]
+[ext_resource type="Material" path="res://companions/umbra/motes/haze.tres" id="13"]
+[ext_resource type="Material" path="res://companions/umbra/motes/joy.tres" id="14"]
+[ext_resource type="Material" path="res://companions/umbra/motes/smoke.tres" id="15"]
+[ext_resource type="Material" path="res://companions/umbra/motes/melt.tres" id="16"]
+[ext_resource type="Material" path="res://companions/umbra/motes/rise.tres" id="17"]
+[ext_resource type="Material" path="res://companions/umbra/motes/glint.tres" id="18"]
+
+[sub_resource type="AnimationNodeAnimation" id="rest"]
+animation = &"RESET"
+
+[sub_resource type="AnimationNodeAnimation" id="clip0"]
+animation = &"hello"
+
+[sub_resource type="AnimationNodeOneShot" id="act0"]
+mix_mode = 1
+fadein_time = 0.07
+fadeout_time = 0.16
+
+[sub_resource type="AnimationNodeAnimation" id="clip1"]
+animation = &"hello"
+
+[sub_resource type="AnimationNodeOneShot" id="act1"]
+mix_mode = 1
+fadein_time = 0.07
+fadeout_time = 0.16
+
+[sub_resource type="AnimationNodeAnimation" id="clip2"]
+animation = &"hello"
+
+[sub_resource type="AnimationNodeOneShot" id="act2"]
+mix_mode = 1
+fadein_time = 0.07
+fadeout_time = 0.16
+
+[sub_resource type="AnimationNodeBlendTree" id="tree"]
+graph_offset = Vector2(-300, -100)
+nodes/output/position = Vector2(900, 0)
+nodes/Rest/node = SubResource("rest")
+nodes/Rest/position = Vector2(-200, 0)
+nodes/Clip0/node = SubResource("clip0")
+nodes/Clip0/position = Vector2(-60, 240)
+nodes/Act0/node = SubResource("act0")
+nodes/Act0/position = Vector2(100, 0)
+nodes/Clip1/node = SubResource("clip1")
+nodes/Clip1/position = Vector2(220, 240)
+nodes/Act1/node = SubResource("act1")
+nodes/Act1/position = Vector2(380, 0)
+nodes/Clip2/node = SubResource("clip2")
+nodes/Clip2/position = Vector2(500, 240)
+nodes/Act2/node = SubResource("act2")
+nodes/Act2/position = Vector2(660, 0)
+node_connections = [&"Act0", 0, &"Rest", &"Act0", 1, &"Clip0", &"Act1", 0, &"Act0", &"Act1", 1, &"Clip1", &"Act2", 0, &"Act1", &"Act2", 1, &"Clip2", &"output", 0, &"Act2"]
+
+[sub_resource type="CapsuleShape3D" id="shape"]
+radius = 0.52
+height = 1.55
+
+[sub_resource type="PlaneMesh" id="ground"]
+size = Vector2(2, 2)
+
+[node name="Umbra" type="Node3D" node_paths=PackedStringArray("tree", "acting", "layer", "skins", "eyes", "ground", "motes", "face", "heart", "stars", "haze")]
+script = ExtResource("1")
+pitch = 1.3
+glow = Color(0.42, 0.24, 1, 1)
+glow_amount = 0.2
+patience = 6.0
+breath = 1.5
+head_height = 0.92
+hover = 0.35
+tree = NodePath("AnimationTree")
+acting = NodePath("Acting")
+layer = NodePath("Model/Skeleton3D/Live")
+skins = [NodePath("Model/Skeleton3D/Body"), NodePath("Model/Skeleton3D/head/Eyes"), NodePath("Model/Skeleton3D/Shadow")]
+eyes = NodePath("Model/Skeleton3D/head/Eyes")
+ground = NodePath("Ground")
+motes = NodePath("Motes")
+face = NodePath("Model/Skeleton3D/Face/Cheek")
+heart = NodePath("Model/Skeleton3D/Breast/Heart")
+stars = NodePath("Motes/Stars")
+haze = NodePath("Motes/Haze")
+
+[node name="Model" parent="." instance=ExtResource("2")]
+
+[node name="Skeleton3D" parent="Model" index="0"]
+modifier_callback_mode_process = 2
+
+[node name="Eyes" parent="Model/Skeleton3D/head" index="0"]
+cast_shadow = 0
+
+[node name="Shadow" parent="Model/Skeleton3D" index="2"]
+cast_shadow = 0
+extra_cull_margin = 0.5
+
+[node name="Live" type="SkeletonModifier3D" parent="Model/Skeleton3D" node_paths=PackedStringArray("acting")]
+script = ExtResource("3")
+acting = NodePath("../../../Acting")
+
+[node name="Face" type="BoneAttachment3D" parent="Model/Skeleton3D"]
+bone_name = "head"
+bone_idx = 2
+
+[node name="Cheek" type="Marker3D" parent="Model/Skeleton3D/Face"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.05, 0.4)
+
+[node name="Breast" type="BoneAttachment3D" parent="Model/Skeleton3D"]
+bone_name = "body"
+bone_idx = 1
+
+[node name="Heart" type="Marker3D" parent="Model/Skeleton3D/Breast"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.3, 0)
+
+[node name="AnimationPlayer" type="AnimationPlayer" parent="."]
+libraries = {
+&"": ExtResource("4")
+}
+
+[node name="AnimationTree" type="AnimationTree" parent="."]
+callback_mode_process = 2
+callback_mode_method = 1
+tree_root = SubResource("tree")
+anim_player = NodePath("../AnimationPlayer")
+
+[node name="Acting" type="Node" parent="."]
+script = ExtResource("5")
+
+[node name="Ground" type="MeshInstance3D" parent="."]
+transform = Transform3D(1.35, 0, 0, 0, 1.35, 0, 0, 0, 1.35, 0, 0.022, 0)
+cast_shadow = 0
+mesh = SubResource("ground")
+material_override = ExtResource("6")
+
+[node name="Motes" type="Node3D" parent="."]
+
+[node name="Signs" parent="Motes" instance=ExtResource("7")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.72, 0.12)
+
+[node name="Dust" type="GPUParticles3D" parent="Motes"]
+script = ExtResource("8")
+emitting = false
+one_shot = true
+explosiveness = 1.0
+amount = 10
+lifetime = 0.8200000000000001
+visibility_aabb = AABB(-3, -2.5, -3, 6, 6, 6)
+process_material = ExtResource("9")
+draw_pass_1 = ExtResource("10")
+
+[node name="Tear" type="GPUParticles3D" parent="Motes"]
+script = ExtResource("8")
+emitting = false
+one_shot = true
+explosiveness = 1.0
+amount = 1
+lifetime = 0.92
+visibility_aabb = AABB(-3, -2.5, -3, 6, 6, 6)
+process_material = ExtResource("11")
+draw_pass_1 = ExtResource("10")
+
+[node name="Stars" type="GPUParticles3D" parent="Motes"]
+cast_shadow = 0
+fixed_fps = 0
+interpolate = false
+amount = 80
+lifetime = 2.62
+visibility_aabb = AABB(-3, -2.5, -3, 6, 6, 6)
+process_material = ExtResource("12")
+draw_pass_1 = ExtResource("10")
+
+[node name="Haze" type="GPUParticles3D" parent="Motes"]
+cast_shadow = 0
+fixed_fps = 0
+interpolate = false
+amount = 18
+lifetime = 1.42
+visibility_aabb = AABB(-3, -2.5, -3, 6, 6, 6)
+process_material = ExtResource("13")
+draw_pass_1 = ExtResource("10")
+
+[node name="Joy" type="GPUParticles3D" parent="Motes"]
+script = ExtResource("8")
+emitting = false
+one_shot = true
+explosiveness = 1.0
+amount = 28
+lifetime = 1.72
+visibility_aabb = AABB(-3, -2.5, -3, 6, 6, 6)
+process_material = ExtResource("14")
+draw_pass_1 = ExtResource("10")
+
+[node name="Smoke" type="GPUParticles3D" parent="Motes"]
+script = ExtResource("8")
+emitting = false
+one_shot = true
+explosiveness = 1.0
+amount = 5
+lifetime = 1.22
+visibility_aabb = AABB(-3, -2.5, -3, 6, 6, 6)
+process_material = ExtResource("15")
+draw_pass_1 = ExtResource("10")
+
+[node name="Melt" type="GPUParticles3D" parent="Motes"]
+script = ExtResource("8")
+emitting = false
+one_shot = true
+explosiveness = 1.0
+amount = 12
+lifetime = 1.22
+visibility_aabb = AABB(-3, -2.5, -3, 6, 6, 6)
+process_material = ExtResource("16")
+draw_pass_1 = ExtResource("10")
+
+[node name="Rise" type="Node3D" parent="Motes"]
+
+[node name="Puffs" type="GPUParticles3D" parent="Motes/Rise"]
+script = ExtResource("8")
+emitting = false
+one_shot = true
+explosiveness = 1.0
+amount = 12
+lifetime = 1.22
+visibility_aabb = AABB(-3, -2.5, -3, 6, 6, 6)
+process_material = ExtResource("17")
+draw_pass_1 = ExtResource("10")
+
+[node name="Stars" type="GPUParticles3D" parent="Motes/Rise"]
+script = ExtResource("8")
+emitting = false
+one_shot = true
+explosiveness = 1.0
+amount = 17
+lifetime = 1.72
+visibility_aabb = AABB(-3, -2.5, -3, 6, 6, 6)
+process_material = ExtResource("14")
+draw_pass_1 = ExtResource("10")
+
+[node name="Glints" type="Node3D" parent="Motes"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.08, 0.2)
+
+[node name="Left" type="GPUParticles3D" parent="Motes/Glints"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.13, 0, 0)
+script = ExtResource("8")
+emitting = false
+one_shot = true
+explosiveness = 1.0
+amount = 1
+lifetime = 0.5700000000000001
+visibility_aabb = AABB(-3, -2.5, -3, 6, 6, 6)
+process_material = ExtResource("18")
+draw_pass_1 = ExtResource("10")
+
+[node name="Right" type="GPUParticles3D" parent="Motes/Glints"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.13, 0, 0)
+script = ExtResource("8")
+emitting = false
+one_shot = true
+explosiveness = 1.0
+amount = 1
+lifetime = 0.5700000000000001
+visibility_aabb = AABB(-3, -2.5, -3, 6, 6, 6)
+process_material = ExtResource("18")
+draw_pass_1 = ExtResource("10")
+
+[node name="Touch" type="StaticBody3D" parent="."]
+collision_layer = 4
+collision_mask = 0
+metadata/label = "Umbra"
+
+[node name="Shape" type="CollisionShape3D" parent="Touch"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.8, 0)
+shape = SubResource("shape")
+
+[editable path="Model"]
