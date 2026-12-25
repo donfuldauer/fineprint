@@ -1983,12 +1983,15 @@ impl ActionHost for World {
                 {
                     continue;
                 }
-                // CR 107.5, 107.6. The first symbol decides: {T} makes a later {Q} payable.
-                let first = a
+                // CR 107.5, 107.6. The first symbol decides: {T} makes a later {Q} payable. In a
+                // cost with too many symbols each has to be payable now.
+                let own = casting::OwnSymbols::of(object, &a.cost);
+                let mut symbols = a
                     .cost
                     .iter()
-                    .find(|c| matches!(c, CostAST::TapSource | CostAST::UntapSource));
-                if first.is_some_and(|symbol| {
+                    .filter(|c| matches!(c, CostAST::TapSource | CostAST::UntapSource))
+                    .take(if own.over_limit() { usize::MAX } else { 1 });
+                if symbols.any(|symbol| {
                     perm.is_none_or(|p| p.status().tapped == (*symbol == CostAST::TapSource))
                 }) {
                     continue;

@@ -613,6 +613,99 @@ fn req_cast_001_a_source_whose_symbol_is_paid_keeps_its_place() {
     assert!(g.board(PROBE).is_empty() && g.board("test.both").is_empty());
 }
 
+/// The first `n` of {T}, {Q}, {T}, {Q}, ...
+fn symbols(n: usize) -> Vec<Value> {
+    [tap(), untap()].into_iter().cycle().take(n).collect()
+}
+
+/// REQ-CAST-001, REQ-API-002, CR 601.2h: a cost with up to four {T} and {Q} lets its source pay
+/// them early and move. One with more is offered, asked about and paid as if they could only be
+/// paid in their turn, which needs another object to move. At top level it is not offered if it
+/// has both, because one of them can't be paid now.
+#[test]
+fn req_cast_001_more_than_four_symbols_are_not_paid_early() {
+    for n in 2..=6 {
+        let within = n <= 4;
+        let direct = json!([vec![sacrifice()], symbols(n)].concat());
+        let nested = json!([composite(direct.clone())]);
+        let events: Vec<_> = ["tap", "untap"].into_iter().cycle().take(n).collect();
+        for cost in [&direct, &nested] {
+            assert_eq!(offered_alone(cost, false), within, "{n}");
+            let (mut g, id) = Game::probe(cost);
+            let one = g.spawn(OTHER);
+            if !within && cost == &direct {
+                assert!(!g.offered(id, "go"), "{n}");
+                continue;
+            }
+            if within {
+                assert_eq!(candidates(&g.begin(id)), [one, id], "{n}");
+                g.answer(pick(&[id]));
+                g.settle();
+                assert_eq!(g.events_of(id), [&events[..], &["move"]].concat(), "{n}");
+            } else {
+                g.pay(id);
+                assert_eq!(g.events_of(one), ["move"], "{n}");
+                assert_eq!(g.events_of(id), events, "{n}");
+            }
+            // Two others: a question on both sides of the limit, with the same default.
+            let (mut g, id) = Game::probe(cost);
+            let (one, two) = (g.spawn(OTHER), g.spawn(OTHER));
+            let r = g.begin(id);
+            let mut listed = vec![one, two];
+            if within {
+                listed.push(id);
+            }
+            assert_eq!(candidates(&r), listed, "{n}");
+            assert_eq!(r.default_on_timeout, pick(&[one]));
+            g.settle();
+            assert_eq!(g.life(), 21);
+            assert_eq!(g.events_of(id), events, "{n}");
+        }
+        // The symbols first: the source moves after them.
+        let cost = json!([composite(json!([symbols(n), vec![sacrifice()]].concat()))]);
+        let (mut g, id) = Game::probe(&cost);
+        g.pay(id);
+        assert_eq!(g.events_of(id), [&events[..], &["move"]].concat(), "{n}");
+    }
+}
+
+/// REQ-CAST-001, REQ-DSL-007, CR 601.2h: once "{T}, {Q}" is paid the source comes last too, so a
+/// later part of the cost that needs it still finds it. Such costs were always on offer.
+#[test]
+fn req_cast_001_a_source_untapped_again_is_kept_for_later_parts() {
+    let foods = json!({"zones":["BATTLEFIELD"],"pred":"HAS_SUBTYPE","value":{"name":"Food"}});
+    let counter = json!({"cost":"REMOVE_COUNTERS","from":foods,"kind":"charge","amount":lit(1)});
+    let untapped_food = json!({"zones":["BATTLEFIELD"],"op":"AND","conditions":[
+        {"pred":"HAS_SUBTYPE","value":{"name":"Food"}},{"pred":"UNTAPPED"}]});
+    let untapped = json!({"cost":"REMOVE_COUNTERS","from":untapped_food,"kind":"charge",
+        "amount":lit(1)});
+    for n in [2, 4, 6] {
+        for (using, later) in [(sacrifice(), &counter), (tap_artifact(), &untapped)] {
+            let items = [symbols(n), vec![using, later.clone()]].concat();
+            let cost = json!([composite(json!(items))]);
+            let (mut g, id) = Game::probe(&cost);
+            let other = g.spawn(OTHER);
+            let kind = "charge".to_owned();
+            g.mutate(id, PermanentMutation::SetCounter { kind, amount: 1 });
+            assert_eq!(candidates(&g.begin(id)), [other, id], "{cost}");
+            g.settle();
+            assert_eq!(g.life(), 21, "{cost}");
+            assert_eq!(g.board(PROBE), [id], "{cost}");
+        }
+    }
+    // An exile that names another zone lists the source by its id, as it always did.
+    let mut either = artifacts();
+    either["zones"] = json!(["BATTLEFIELD", "GRAVEYARD"]);
+    let exile = json!({"cost":"EXILE_FROM_ZONE","zone":"GRAVEYARD","selector":either,
+        "count":lit(1)});
+    let cost = json!([composite(json!([tap(), untap(), exile, sacrifice()]))]);
+    let (mut g, id) = Game::probe(&cost);
+    let other = g.spawn(OTHER);
+    assert_eq!(candidates(&g.begin(id)), [id, other]);
+    g.settle();
+    assert_eq!(g.life(), 21);
+}
+
 /// REQ-CAST-001, REQ-DSL-007, CR 601.2h, 701.26a, 701.67a: a cost that taps a permanent or pays
 /// waterbend never uses up the source that can still pay its own {T}, also next to a sacrifice.
 #[test]
