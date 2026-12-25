@@ -4,8 +4,9 @@
 extends SceneTree
 ## Turns the instanced nodes of an imported GLB (EXT_mesh_gpu_instancing, which Godot doesn't read)
 ## into MultiMesh resources beside it. The tint of an instance, or another instanced attribute, goes
-## into its custom data, so that the color of a vertex stays free.
-##   xvfb-run -a godot --path . --script res://tools/export/instances.gd -- res://x/models/foliage.glb [node=_ATTRIBUTE ...]
+## into its custom data, so that the color of a vertex stays free. A second attribute after a comma goes
+## into its color.
+##   xvfb-run -a godot --path . --script res://tools/export/instances.gd -- res://x/models/foliage.glb [node=_ATTRIBUTE[,_ATTRIBUTE] ...]
 
 func _initialize() -> void:
 	if DisplayServer.get_name() == "headless":
@@ -21,16 +22,20 @@ func _initialize() -> void:
 		var extension: Dictionary = node.get("extensions", {}).get("EXT_mesh_gpu_instancing", {})
 		if extension.is_empty(): continue
 		var attributes: Dictionary = extension["attributes"]
-		var custom: String = wanted.get(node["name"], "_COLOR_0")
+		var names := str(wanted.get(node["name"], "_COLOR_0")).split(",")
+		var custom := names[0]
+		var second := names[1] if names.size() > 1 else ""
 		var instance := scene.find_child(node["name"], true, false) as MeshInstance3D
 		var many := MultiMesh.new()
 		many.transform_format = MultiMesh.TRANSFORM_3D
 		many.use_custom_data = attributes.has(custom)
+		many.use_colors = attributes.has(second)
 		many.mesh = instance.mesh
 		var at := _floats(state, attributes.get("TRANSLATION", -1))
 		var turn := _floats(state, attributes.get("ROTATION", -1))
 		var size := _floats(state, attributes.get("SCALE", -1))
 		var extra := _floats(state, attributes.get(custom, -1))
+		var tint := _floats(state, attributes.get(second, -1))
 		var count := int(state.json["accessors"][attributes.values()[0]]["count"])
 		@warning_ignore("integer_division")
 		var width := extra.size() / count
@@ -45,6 +50,7 @@ func _initialize() -> void:
 				var c := Color.WHITE
 				for k in width: c[k] = extra[i * width + k]
 				many.set_instance_custom_data(i, c)
+			if many.use_colors: many.set_instance_color(i, Color(tint[i * 4], tint[i * 4 + 1], tint[i * 4 + 2], tint[i * 4 + 3]))
 		var path := args[0].get_base_dir().path_join((node["name"] as String).to_snake_case() + ".multimesh")
 		if ResourceSaver.save(many, path) != OK: quit(1)
 		print(path, "  ", count, " instances")

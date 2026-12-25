@@ -1,0 +1,73 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://battlefields/neon/props/robot.gd" id="1_w8ek0"]
+[ext_resource type="Script" path="res://battlefields/shared/handle.gd" id="2_uww33"]
+[ext_resource type="PackedScene" path="res://battlefields/neon/models/robot.glb" id="3_mn4cc"]
+[ext_resource type="PackedScene" path="res://battlefields/neon/models/cans.glb" id="4_r77sx"]
+[ext_resource type="Shader" path="res://battlefields/neon/particles/emit.gdshader" id="5_i7tf1"]
+[ext_resource type="QuadMesh" path="res://battlefields/neon/particles/spark.tres" id="6_v6syr"]
+[ext_resource type="Script" path="res://battlefields/shared/burst.gd" id="7_7crge"]
+[ext_resource type="Script" path="res://battlefields/neon/lamp.gd" id="8_7ogs1"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_3yj88"]
+size = Vector3(1.1, 1.9, 0.95)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_nre0j"]
+shader = ExtResource("5_i7tf1")
+shader_parameter/velocity = Vector3(0, 3, 0.5)
+shader_parameter/spread = 2.2
+shader_parameter/life = 1.1
+shader_parameter/size = 0.06
+shader_parameter/even_growth = true
+shader_parameter/gravity = 7.0
+shader_parameter/ground = -0.98
+shader_parameter/color_a = Color(0.65882355, 1, 0.3529412, 1)
+shader_parameter/brightness = 3.5
+
+[node name="Robot" type="Node3D" unique_id=1019470732]
+transform = Transform3D(0.8138785, 0, -0.58103514, 0, 1, 0, 0.58103514, 0, 0.8138785, 9.72, -0.6, -1.95)
+script = ExtResource("1_w8ek0")
+
+[node name="Body" type="Node3D" parent="." unique_id=2101350398]
+script = ExtResource("2_uww33")
+
+[node name="Model" parent="Body" unique_id=1348846242 instance=ExtResource("3_mn4cc")]
+
+[node name="Hit" type="StaticBody3D" parent="Body" unique_id=1801846472]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.95, 0)
+collision_layer = 4
+collision_mask = 0
+metadata/label = "Vending robot"
+
+[node name="Shape" type="CollisionShape3D" parent="Body/Hit" unique_id=420719449]
+shape = SubResource("BoxShape3D_3yj88")
+
+[node name="Slot" type="Marker3D" parent="." unique_id=1384713295]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.46, 0.46)
+gizmo_extents = 0.1
+
+[node name="Cans" parent="." unique_id=287200770 instance=ExtResource("4_r77sx")]
+top_level = true
+
+[node name="Jackpot" type="GPUParticles3D" parent="." unique_id=1964284662]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.0010242462, 1, 0.5521774)
+cast_shadow = 0
+emitting = false
+amount = 50
+lifetime = 1.2750000000000001
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-8, -8, -8, 16, 16, 16)
+process_material = SubResource("ShaderMaterial_nre0j")
+draw_pass_1 = ExtResource("6_v6syr")
+script = ExtResource("7_7crge")
+
+[node name="Lamp" type="Marker3D" parent="." unique_id=1841462625]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.018434048, 0.5, 0.6626167)
+gizmo_extents = 0.3
+script = ExtResource("8_7ogs1")
+color = Color(1, 0.6039216, 0.36078432, 1)
+gain = 0.5
+channel = 4

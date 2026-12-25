@@ -1,0 +1,1520 @@
+{
+ "id": "neon",
+ "kind": "battlefields",
+ "models": {
+  "models/deck": {
+   "nodes": [
+    {
+     "name": "Deck",
+     "materials": [
+      "deck"
+     ],
+     "vertices": 24,
+     "triangles": 22,
+     "channels": {
+      "uv": "TEXCOORD_0"
+     },
+     "castShadow": false,
+     "receiveShadow": true
+    },
+    {
+     "name": "Hull",
+     "materials": [
+      "paint"
+     ],
+     "vertices": 32761,
+     "triangles": 18828,
+     "channels": {
+      "surf": "TEXCOORD_0",
+      "glow": "TEXCOORD_1..2",
+      "color": "COLOR_0, sRGB encoded"
+     },
+     "castShadow": true,
+     "receiveShadow": true
+    }
+   ],
+   "triangles": 18850
+  },
+  "models/city": {
+   "nodes": [
+    {
+     "name": "Towers",
+     "materials": [
+      "towers"
+     ],
+     "vertices": 24,
+     "triangles": 12,
+     "instances": 431,
+     "channels": {
+      "uv": "TEXCOORD_0"
+     },
+     "castShadow": false,
+     "receiveShadow": false
+    },
+    {
+     "name": "Signs",
+     "materials": [
+      "signs"
+     ],
+     "vertices": 4,
+     "triangles": 2,
+     "instances": 600,
+     "channels": {
+      "uv": "TEXCOORD_0"
+     },
+     "castShadow": false,
+     "receiveShadow": false
+    },
+    {
+     "name": "Halos",
+     "materials": [
+      "halos"
+     ],
+     "vertices": 4,
+     "triangles": 2,
+     "instances": 34,
+     "channels": {
+      "uv": "TEXCOORD_0"
+     },
+     "castShadow": false,
+     "receiveShadow": false
+    }
+   ],
+   "triangles": 6440
+  },
+  "models/fish": {
+   "nodes": [
+    {
+     "name": "Fish",
+     "materials": [
+      "fish"
+     ],
+     "vertices": 1752,
+     "triangles": 860,
+     "channels": {
+      "uv": "TEXCOORD_0"
+     },
+     "castShadow": false,
+     "receiveShadow": false,
+     "renderOrder": 8
+    }
+   ],
+   "triangles": 860,
+   "place": {
+    "position": [
+     0,
+     0,
+     0
+    ],
+    "quaternion": [
+     0,
+     0,
+     0,
+     1
+    ],
+    "scale": [
+     1.15,
+     1.15,
+     1.15
+    ]
+   }
+  },
+  "models/sign_left": {
+   "nodes": [
+    {
+     "name": "SignLeft"
+    },
+    {
+     "name": "Sign0",
+     "materials": [
+      "paint"
+     ],
+     "vertices": 576,
+     "triangles": 264,
+     "channels": {
+      "surf": "TEXCOORD_0",
+      "glow": "TEXCOORD_1..2",
+      "color": "COLOR_0, sRGB encoded"
+     },
+     "castShadow": true,
+     "receiveShadow": true
+    }
+   ],
+   "triangles": 264,
+   "place": {
+    "position": [
+     -11,
+     0.78,
+     -5.3
+    ],
+    "quaternion": [
+     -0.20388022652978507,
+     0.20388022652978507,
+     0.04345552984384586,
+     0.9565444701561542
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   }
+  },
+  "models/sign_right": {
+   "nodes": [
+    {
+     "name": "SignRight"
+    },
+    {
+     "name": "Sign1",
+     "materials": [
+      "paint"
+     ],
+     "vertices": 576,
+     "triangles": 264,
+     "channels": {
+      "surf": "TEXCOORD_0",
+      "glow": "TEXCOORD_1..2",
+      "color": "COLOR_0, sRGB encoded"
+     },
+     "castShadow": true,
+     "receiveShadow": true
+    }
+   ],
+   "triangles": 264,
+   "place": {
+    "position": [
+     11,
+     0.78,
+     -5.3
+    ],
+    "quaternion": [
+     -0.20388022652978507,
+     -0.20388022652978507,
+     -0.04345552984384586,
+     0.9565444701561542
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   }
+  },
+  "models/sign_small": {
+   "nodes": [
+    {
+     "name": "SignSmall"
+    },
+    {
+     "name": "Sign2",
+     "materials": [
+      "paint"
+     ],
+     "vertices": 576,
+     "triangles": 264,
+     "channels": {
+      "surf": "TEXCOORD_0",
+      "glow": "TEXCOORD_1..2",
+      "color": "COLOR_0, sRGB encoded"
+     },
+     "castShadow": true,
+     "receiveShadow": true
+    }
+   ],
+   "triangles": 264,
+   "place": {
+    "position": [
+     6.4,
+     0.22,
+     -6.98
+    ],
+    "quaternion": [
+     -0.3050586364434435,
+     0,
+     0,
+     0.9523335698857134
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   }
+  },
+  "models/robot": {
+   "nodes": [
+    {
+     "name": "Robot"
+    },
+    {
+     "name": "Body",
+     "materials": [
+      "paint"
+     ],
+     "vertices": 2680,
+     "triangles": 1544,
+     "channels": {
+      "surf": "TEXCOORD_0",
+      "glow": "TEXCOORD_1..2",
+      "color": "COLOR_0, sRGB encoded, divided by 1.0500"
+     },
+     "castShadow": true,
+     "receiveShadow": true
+    },
+    {
+     "name": "Neck"
+    },
+    {
+     "name": "Head",
+     "materials": [
+      "paint"
+     ],
+     "vertices": 685,
+     "triangles": 504,
+     "channels": {
+      "surf": "TEXCOORD_0",
+      "glow": "TEXCOORD_1..2",
+      "color": "COLOR_0, sRGB encoded"
+     },
+     "castShadow": true,
+     "receiveShadow": true
+    },
+    {
+     "name": "Gaze"
+    },
+    {
+     "name": "Eyes",
+     "materials": [
+      "paint"
+     ],
+     "vertices": 192,
+     "triangles": 88,
+     "channels": {
+      "surf": "TEXCOORD_0",
+      "glow": "TEXCOORD_1..2",
+      "color": "COLOR_0, sRGB encoded"
+     },
+     "castShadow": false,
+     "receiveShadow": false
+    }
+   ],
+   "triangles": 2136,
+   "place": {
+    "position": [
+     9.72,
+     -0.5997800492929826,
+     -1.95
+    ],
+    "quaternion": [
+     0,
+     -0.3050586364434435,
+     0,
+     0.9523335698857134
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   }
+  },
+  "models/cans": {
+   "nodes": [
+    {
+     "name": "Can0",
+     "materials": [
+      "paint"
+     ],
+     "vertices": 363,
+     "triangles": 192,
+     "channels": {
+      "surf": "TEXCOORD_0",
+      "glow": "TEXCOORD_1..2",
+      "color": "COLOR_0, sRGB encoded, divided by 1.0500"
+     },
+     "castShadow": true,
+     "receiveShadow": true
+    },
+    {
+     "name": "Can1",
+     "materials": [
+      "paint"
+     ],
+     "vertices": 363,
+     "triangles": 192,
+     "channels": {
+      "surf": "TEXCOORD_0",
+      "glow": "TEXCOORD_1..2",
+      "color": "COLOR_0, sRGB encoded, divided by 1.0500"
+     },
+     "castShadow": true,
+     "receiveShadow": true
+    },
+    {
+     "name": "Can2",
+     "materials": [
+      "paint"
+     ],
+     "vertices": 363,
+     "triangles": 192,
+     "channels": {
+      "surf": "TEXCOORD_0",
+      "glow": "TEXCOORD_1..2",
+      "color": "COLOR_0, sRGB encoded, divided by 1.0500"
+     },
+     "castShadow": true,
+     "receiveShadow": true
+    },
+    {
+     "name": "Can3",
+     "materials": [
+      "paint"
+     ],
+     "vertices": 363,
+     "triangles": 192,
+     "channels": {
+      "surf": "TEXCOORD_0",
+      "glow": "TEXCOORD_1..2",
+      "color": "COLOR_0, sRGB encoded, divided by 1.0500"
+     },
+     "castShadow": true,
+     "receiveShadow": true
+    },
+    {
+     "name": "Can4",
+     "materials": [
+      "paint"
+     ],
+     "vertices": 363,
+     "triangles": 192,
+     "channels": {
+      "surf": "TEXCOORD_0",
+      "glow": "TEXCOORD_1..2",
+      "color": "COLOR_0, sRGB encoded, divided by 1.0500"
+     },
+     "castShadow": true,
+     "receiveShadow": true
+    },
+    {
+     "name": "Can5",
+     "materials": [
+      "paint"
+     ],
+     "vertices": 363,
+     "triangles": 192,
+     "channels": {
+      "surf": "TEXCOORD_0",
+      "glow": "TEXCOORD_1..2",
+      "color": "COLOR_0, sRGB encoded"
+     },
+     "castShadow": true,
+     "receiveShadow": true
+    }
+   ],
+   "triangles": 1152
+  },
+  "models/drone": {
+   "nodes": [
+    {
+     "name": "Courier"
+    },
+    {
+     "name": "Drone",
+     "materials": [
+      "paint"
+     ],
+     "vertices": 2344,
+     "triangles": 1652,
+     "channels": {
+      "surf": "TEXCOORD_0",
+      "glow": "TEXCOORD_1..2",
+      "color": "COLOR_0, sRGB encoded"
+     },
+     "castShadow": true,
+     "receiveShadow": true
+    },
+    {
+     "name": "Rotor0",
+     "materials": [
+      "paint"
+     ],
+     "vertices": 288,
+     "triangles": 132,
+     "channels": {
+      "surf": "TEXCOORD_0",
+      "glow": "TEXCOORD_1..2",
+      "color": "COLOR_0, sRGB encoded"
+     },
+     "castShadow": false,
+     "receiveShadow": false
+    },
+    {
+     "name": "Rotor1",
+     "materials": [
+      "paint"
+     ],
+     "vertices": 288,
+     "triangles": 132,
+     "channels": {
+      "surf": "TEXCOORD_0",
+      "glow": "TEXCOORD_1..2",
+      "color": "COLOR_0, sRGB encoded"
+     },
+     "castShadow": false,
+     "receiveShadow": false
+    },
+    {
+     "name": "Rotor2",
+     "materials": [
+      "paint"
+     ],
+     "vertices": 288,
+     "triangles": 132,
+     "channels": {
+      "surf": "TEXCOORD_0",
+      "glow": "TEXCOORD_1..2",
+      "color": "COLOR_0, sRGB encoded"
+     },
+     "castShadow": false,
+     "receiveShadow": false
+    },
+    {
+     "name": "Rotor3",
+     "materials": [
+      "paint"
+     ],
+     "vertices": 288,
+     "triangles": 132,
+     "channels": {
+      "surf": "TEXCOORD_0",
+      "glow": "TEXCOORD_1..2",
+      "color": "COLOR_0, sRGB encoded"
+     },
+     "castShadow": false,
+     "receiveShadow": false
+    },
+    {
+     "name": "Cone",
+     "materials": [
+      "cone"
+     ],
+     "vertices": 42,
+     "triangles": 40,
+     "channels": {
+      "uv": "TEXCOORD_0",
+      "wear": "TEXCOORD_1"
+     },
+     "castShadow": false,
+     "receiveShadow": false
+    }
+   ],
+   "triangles": 2220,
+   "place": {
+    "position": [
+     0.6002320034083419,
+     0.36158306872468726,
+     -7.098766674483472
+    ],
+    "quaternion": [
+     0.1197100731690413,
+     0.0014243096558091326,
+     -0.0013705697135766174,
+     0.9928069254706714
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   }
+  },
+  "models/lid": {
+   "nodes": [
+    {
+     "name": "Hinge"
+    },
+    {
+     "name": "Lid",
+     "materials": [
+      "paint"
+     ],
+     "vertices": 429,
+     "triangles": 220,
+     "channels": {
+      "surf": "TEXCOORD_0",
+      "glow": "TEXCOORD_1..2",
+      "color": "COLOR_0, sRGB encoded"
+     },
+     "castShadow": true,
+     "receiveShadow": true
+    }
+   ],
+   "triangles": 220,
+   "place": {
+    "position": [
+     -10.059999999999999,
+     0.4,
+     0.72
+    ],
+    "quaternion": [
+     0,
+     0,
+     0.002572599151324785,
+     0.9999966908613281
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   }
+  },
+  "models/blades": {
+   "nodes": [
+    {
+     "name": "Blades",
+     "materials": [
+      "paint"
+     ],
+     "vertices": 623,
+     "triangles": 300,
+     "channels": {
+      "surf": "TEXCOORD_0",
+      "glow": "TEXCOORD_1..2",
+      "color": "COLOR_0, sRGB encoded"
+     },
+     "castShadow": true,
+     "receiveShadow": true
+    }
+   ],
+   "triangles": 300,
+   "place": {
+    "position": [
+     9.7,
+     0.06500000000000006,
+     0.72
+    ],
+    "quaternion": [
+     0,
+     -0.018332306344419767,
+     0,
+     0.9998319491515033
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   }
+  },
+  "models/tank": {
+   "nodes": [
+    {
+     "name": "Sway"
+    },
+    {
+     "name": "Tank",
+     "materials": [
+      "paint"
+     ],
+     "vertices": 3192,
+     "triangles": 1528,
+     "channels": {
+      "surf": "TEXCOORD_0",
+      "glow": "TEXCOORD_1..2",
+      "color": "COLOR_0, sRGB encoded"
+     },
+     "castShadow": true,
+     "receiveShadow": true
+    }
+   ],
+   "triangles": 1528,
+   "place": {
+    "position": [
+     -9.7,
+     -0.6,
+     -2.05
+    ],
+    "quaternion": [
+     0,
+     0,
+     0,
+     1
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   }
+  },
+  "models/lantern0": {
+   "nodes": [
+    {
+     "name": "Hang0"
+    },
+    {
+     "name": "Lantern0",
+     "materials": [
+      "paint"
+     ],
+     "vertices": 501,
+     "triangles": 528,
+     "channels": {
+      "surf": "TEXCOORD_0",
+      "glow": "TEXCOORD_1..2",
+      "color": "COLOR_0, sRGB encoded, divided by 1.0500"
+     },
+     "castShadow": true,
+     "receiveShadow": true
+    }
+   ],
+   "triangles": 528,
+   "place": {
+    "position": [
+     -9.211259755008365,
+     1.2597305219308474,
+     -5.905373467070113
+    ],
+    "quaternion": [
+     0.0000028223623603168514,
+     -1.6428883114042473e-11,
+     0.000005820968754647904,
+     0.9999999999790753
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   }
+  },
+  "models/lantern1": {
+   "nodes": [
+    {
+     "name": "Hang1"
+    },
+    {
+     "name": "Lantern1",
+     "materials": [
+      "paint"
+     ],
+     "vertices": 501,
+     "triangles": 528,
+     "channels": {
+      "surf": "TEXCOORD_0",
+      "glow": "TEXCOORD_1..2",
+      "color": "COLOR_0, sRGB encoded, divided by 1.0500"
+     },
+     "castShadow": true,
+     "receiveShadow": true
+    }
+   ],
+   "triangles": 528,
+   "place": {
+    "position": [
+     -7.972898594358114,
+     0.991819032329682,
+     -6.099973078029439
+    ],
+    "quaternion": [
+     0.00020953671415575428,
+     -5.286665608236505e-8,
+     0.0002523025783435742,
+     0.9999999462188843
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   }
+  },
+  "models/lantern2": {
+   "nodes": [
+    {
+     "name": "Hang2"
+    },
+    {
+     "name": "Lantern2",
+     "materials": [
+      "paint"
+     ],
+     "vertices": 501,
+     "triangles": 528,
+     "channels": {
+      "surf": "TEXCOORD_0",
+      "glow": "TEXCOORD_1..2",
+      "color": "COLOR_0, sRGB encoded, divided by 1.0500"
+     },
+     "castShadow": true,
+     "receiveShadow": true
+    }
+   ],
+   "triangles": 528,
+   "place": {
+    "position": [
+     -6.738707414510384,
+     0.8350995863281689,
+     -6.293917406291225
+    ],
+    "quaternion": [
+     -0.00005681766569468885,
+     1.7491127852963503e-8,
+     0.0003078466315372142,
+     0.9999999510011008
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   }
+  },
+  "models/lantern3": {
+   "nodes": [
+    {
+     "name": "Hang3"
+    },
+    {
+     "name": "Lantern3",
+     "materials": [
+      "paint"
+     ],
+     "vertices": 501,
+     "triangles": 528,
+     "channels": {
+      "surf": "TEXCOORD_0",
+      "glow": "TEXCOORD_1..2",
+      "color": "COLOR_0, sRGB encoded, divided by 1.0500"
+     },
+     "castShadow": true,
+     "receiveShadow": true
+    }
+   ],
+   "triangles": 528,
+   "place": {
+    "position": [
+     -5.495611796473505,
+     0.7768668156197712,
+     -6.489261003411306
+    ],
+    "quaternion": [
+     -0.0001948954319583261,
+     2.541796805446319e-8,
+     0.0001304184869812155,
+     0.9999999725033937
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   }
+  },
+  "models/lantern4": {
+   "nodes": [
+    {
+     "name": "Hang4"
+    },
+    {
+     "name": "Lantern4",
+     "materials": [
+      "paint"
+     ],
+     "vertices": 501,
+     "triangles": 528,
+     "channels": {
+      "surf": "TEXCOORD_0",
+      "glow": "TEXCOORD_1..2",
+      "color": "COLOR_0, sRGB encoded, divided by 1.0500"
+     },
+     "castShadow": true,
+     "receiveShadow": true
+    }
+   ],
+   "triangles": 528,
+   "place": {
+    "position": [
+     -4.221933578977992,
+     0.8559088775848854,
+     -6.689410437589172
+    ],
+    "quaternion": [
+     0.0001070400745642935,
+     1.5596570702418317e-8,
+     -0.00014570776889862228,
+     0.9999999836558341
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   }
+  }
+ },
+ "textures": [
+  {
+   "file": "textures/environment",
+   "width": 256,
+   "height": 896,
+   "srgb": false,
+   "levels": 7
+  },
+  {
+   "file": "textures/skyline",
+   "width": 1536,
+   "height": 256,
+   "srgb": false
+  },
+  {
+   "file": "textures/glyphs",
+   "width": 1024,
+   "height": 1024,
+   "srgb": false
+  },
+  {
+   "file": "textures/deck_albedo",
+   "width": 2048,
+   "height": 1536,
+   "srgb": false
+  },
+  {
+   "file": "textures/deck_relief",
+   "width": 2048,
+   "height": 1536,
+   "srgb": false
+  },
+  {
+   "file": "textures/deck_lines",
+   "width": 2048,
+   "height": 1536,
+   "srgb": false
+  },
+  {
+   "file": "textures/deck_rough",
+   "width": 2048,
+   "height": 1536,
+   "srgb": false
+  }
+ ],
+ "shaderMaterials": {
+  "shader": {
+   "uTime": 0.016666666666666666,
+   "uSurge": 0,
+   "uWarm": 0,
+   "uDark": 0.0010525700258742,
+   "uPower": [
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    0,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1
+   ],
+   "uRush": 0.016666666666666666
+  },
+  "shader_2": {
+   "uTime": 0.016666666666666666,
+   "uSurge": 0,
+   "uWarm": 0,
+   "uDark": 0.0010525700258742,
+   "uPower": [
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    0,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1
+   ],
+   "uRush": 0.016666666666666666
+  },
+  "towers": {
+   "uTime": 0.016666666666666666,
+   "uSurge": 0,
+   "uWarm": 0,
+   "uDark": 0.0010525700258742,
+   "uPower": [
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    0,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1
+   ],
+   "uRush": 0.016666666666666666
+  },
+  "shader_3": {
+   "uTime": 0.016666666666666666,
+   "uSurge": 0,
+   "uWarm": 0,
+   "uDark": 0.0010525700258742,
+   "uPower": [
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    0,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1
+   ],
+   "uRush": 0.016666666666666666
+  },
+  "signs": {
+   "uTime": 0.016666666666666666,
+   "uSurge": 0,
+   "uWarm": 0,
+   "uDark": 0.0010525700258742,
+   "uPower": [
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    0,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1
+   ],
+   "uRush": 0.016666666666666666,
+   "uAtlas": {
+    "texture": "0baf34ac",
+    "size": [
+     1024,
+     1024
+    ],
+    "cube": false
+   }
+  },
+  "fish": {
+   "uTime": 0.016666666666666666,
+   "uSurge": 0,
+   "uWarm": 0,
+   "uDark": 0.0010525700258742,
+   "uPower": [
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    0,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1
+   ],
+   "uRush": 0.016666666666666666,
+   "uColor": {
+    "linear": [
+     0.035601314869097636,
+     0.4793201830913402,
+     1
+    ],
+    "srgb": "#35b8ff"
+   },
+   "uFade": 0.85
+  },
+  "paint": {
+   "uPower": [
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    0,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1
+   ]
+  },
+  "cone": {
+   "uTime": 0.016666666666666666,
+   "uPower": [
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    0,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1
+   ]
+  },
+  "deck": {
+   "uTime": 0.016666666666666666,
+   "uSurge": 0,
+   "uWarm": 0,
+   "uDark": 0.0010525700258742,
+   "uPower": [
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    0,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1
+   ],
+   "uRush": 0.016666666666666666,
+   "uAlbedo": {
+    "texture": "bfa02b48",
+    "size": [
+     2048,
+     1536
+    ],
+    "cube": false
+   },
+   "uRelief": {
+    "texture": "c1f1277a",
+    "size": [
+     2048,
+     1536
+    ],
+    "cube": false
+   },
+   "uCity": {
+    "texture": "e0de1ae3",
+    "size": [
+     null,
+     null
+    ],
+    "cube": true
+   },
+   "uLampAt": [
+    [
+     -10.8,
+     0.88,
+     -4.95,
+     0.62
+    ],
+    [
+     10.8,
+     0.88,
+     -4.95,
+     0.62
+    ],
+    [
+     6.2,
+     0.32,
+     -6.630000000000001,
+     0.35
+    ],
+    [
+     9.35,
+     -0.1,
+     -1.4,
+     0.3
+    ],
+    [
+     0.6,
+     0.36,
+     -7.1,
+     0.2
+    ],
+    [
+     -9.149999999999999,
+     0.30000000000000004,
+     -1.3499999999999999,
+     0.2
+    ],
+    [
+     -9.211259755008365,
+     0.9397305219308474,
+     -5.905373467070113,
+     0.24
+    ],
+    [
+     -6.738707414510384,
+     0.5150995863281689,
+     -6.293917406291225,
+     0.24
+    ],
+    [
+     -4.221933578977992,
+     0.5359088775848855,
+     -6.689410437589172,
+     0.24
+    ],
+    [
+     -9.5,
+     15,
+     -15,
+     1.5
+    ],
+    [
+     8.5,
+     19,
+     -17,
+     1.7
+    ],
+    [
+     3,
+     22,
+     -18,
+     6
+    ]
+   ],
+   "uLampColor": [
+    [
+     1.25,
+     0.0355325493738407,
+     0.3593010471451374
+    ],
+    [
+     0.01999536670180786,
+     0.858356640536108,
+     1.25
+    ],
+    [
+     0.7,
+     0.2633834860863254,
+     0.029617987430095003
+    ],
+    [
+     0.5,
+     0.16157160455111425,
+     0.053511551484592634
+    ],
+    [
+     0.006398517344578515,
+     0.2746741249715546,
+     0.4
+    ],
+    [
+     0.01068039446072929,
+     0.1732741321264372,
+     0.3
+    ],
+    [
+     0.55,
+     0.05623295319353218,
+     0.024852412408507746
+    ],
+    [
+     0.55,
+     0.037662993410145194,
+     0.10330142475962904
+    ],
+    [
+     0.55,
+     0.05623295319353218,
+     0.024852412408507746
+    ],
+    [
+     1,
+     0.028426039499072558,
+     0.2874408377161099
+    ],
+    [
+     0.01439666402530166,
+     0.6180167811859978,
+     0.9
+    ],
+    [
+     0,
+     0,
+     0
+    ]
+   ],
+   "uPulse": [
+    [
+     0,
+     0,
+     -99,
+     0
+    ],
+    [
+     0,
+     0,
+     -99,
+     0
+    ],
+    [
+     0,
+     0,
+     -99,
+     0
+    ],
+    [
+     0,
+     0,
+     -99,
+     0
+    ]
+   ],
+   "uPulseColor": [
+    {
+     "linear": [
+      0.015996293361446288,
+      0.6866853124288864,
+      1
+     ],
+     "srgb": "#22d8ff"
+    },
+    {
+     "linear": [
+      0.015996293361446288,
+      0.6866853124288864,
+      1
+     ],
+     "srgb": "#22d8ff"
+    },
+    {
+     "linear": [
+      0.015996293361446288,
+      0.6866853124288864,
+      1
+     ],
+     "srgb": "#22d8ff"
+    },
+    {
+     "linear": [
+      0.015996293361446288,
+      0.6866853124288864,
+      1
+     ],
+     "srgb": "#22d8ff"
+    }
+   ],
+   "uMine": {
+    "linear": [
+     0.015996293361446288,
+     0.6866853124288864,
+     1
+    ],
+    "srgb": "#22d8ff"
+   },
+   "uTheirs": {
+    "linear": [
+     1,
+     0.028426039499072558,
+     0.2874408377161099
+    ],
+    "srgb": "#ff2f92"
+   },
+   "uTurn": 0,
+   "uLine": 0.9871013970063236,
+   "uClock": 0.016666666666666666
+  },
+  "halos": {
+   "uPower": [
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    0,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1
+   ]
+  },
+  "shader_4": {
+   "uTime": 0.016666666666666666
+  },
+  "shader_5": {
+   "uTime": 0.016666666666666666,
+   "uSurge": 0,
+   "uWarm": 0,
+   "uDark": 0.0010525700258742,
+   "uPower": [
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    0,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1
+   ],
+   "uRush": 0.016666666666666666
+  },
+  "shader_6": {
+   "uBolt": [
+    0,
+    0,
+    0
+   ]
+  }
+ }
+}
