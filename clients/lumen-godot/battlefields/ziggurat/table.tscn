@@ -1,0 +1,19 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://battlefields/ziggurat/table.gd" id="1_cypiq"]
+[ext_resource type="PackedScene" path="res://battlefields/ziggurat/models/table.glb" id="2_rlbrl"]
+
+[node name="Table" type="Node3D" unique_id=701909305]
+script = ExtResource("1_cypiq")
+
+[node name="Model" parent="." unique_id=1585387532 instance=ExtResource("2_rlbrl")]
+
+[node name="Spark" type="OmniLight3D" parent="." unique_id=568551202]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.2, 0)
+visible = false
+light_color = Color(1, 0.627451, 0.2509804, 1)
+light_energy = 0.0
+omni_range = 13.0
+omni_attenuation = 1.7
+
+[editable path="Model"]
