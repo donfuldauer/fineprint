@@ -126,13 +126,29 @@ impl World {
             || (lowered == "charge" && self.is_station(id))
     }
 
-    /// CR 702.184a, 722.2a. By its layout or its keyword.
+    /// CR 702.184a, 722.2a. By the layout of a component that players can see, or by the keyword.
+    /// A face-down object has neither (CR 708.2, 406.3a), nor does a card in a hand or library
+    /// say so: that would tell the players about it (REQ-CORE-004). Nothing reads the counters
+    /// there, because both abilities are those of a permanent that has them.
     fn is_station(&self, id: ObjectId) -> bool {
-        let layout = self
-            .zones
-            .object(id)
-            .and_then(|o| self.defs.get(&o.card))
-            .is_none_or(|d| d.layout == fineprint_dsl::card::LayoutBehavior::Station);
+        use fineprint_dsl::card::LayoutBehavior;
+        let zone = self.zones.object(id).map(|o| o.zone);
+        if matches!(zone, Some(ZoneId::Hand(_) | ZoneId::Library(_))) {
+            return false;
+        }
+        let permanent = self.permanents.get(id);
+        // CR 731.2e. A face-up permanent can have face-down components.
+        let seen = |card: &CardId| permanent.is_none_or(|p| !p.hidden_parts.contains(card));
+        let layout = !self.is_face_down(id)
+            && self
+                .parts(id)
+                .iter()
+                .filter(|&card| seen(card))
+                .any(|card| {
+                    self.defs
+                        .get(card)
+                        .is_none_or(|d| d.layout == LayoutBehavior::Station)
+                });
         layout
             || self.functioning_abilities(id).iter().any(
                 |a| matches!(a, AbilityAST::Keyword(k) if k.keyword.eq_ignore_ascii_case("STATION")),
