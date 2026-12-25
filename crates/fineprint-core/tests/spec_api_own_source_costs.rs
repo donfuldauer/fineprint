@@ -640,6 +640,30 @@ fn req_cast_001_a_source_tapped_for_a_cost_pays_its_untap_symbol() {
     assert_eq!(g.events_of(id), ["tap", "untap"]);
 }
 
+/// REQ-DSL-007, REQ-DSL-014, CR 702.184a: an ability still knows the one creature tapped for its
+/// cost: a station ability puts as many counters as that creature has power.
+#[test]
+fn req_dsl_007_the_creature_tapped_for_a_cost_is_remembered() {
+    let station = json!({"kind":"KEYWORD","abilityId":"s","keyword":"STATION"});
+    let mut g = Game::new(vec![card(PROBE, &["Artifact"], &[], json!([station]))]);
+    let id = g.spawn(PROBE);
+    let crew = g.spawn(ID_GREEN_2_2);
+    let ChoicePayload::PriorityAction { actions, .. } = g.request().payload else {
+        panic!("not priority")
+    };
+    let station = actions
+        .into_iter()
+        .find(|a| matches!(a, R::Activate { object, .. } if *object == id))
+        .expect("offered");
+    g.answer(station);
+    g.settle();
+    assert!(g.tapped(crew));
+    let view = g.view();
+    let board = view["zones"]["battlefield"].as_array().unwrap();
+    let object = board.iter().find(|o| id_of(o) == id).unwrap();
+    assert_eq!(object["counters"]["charge"], 2, "{object}");
+}
+
 /// REQ-CAST-001, CR 601.2g, 601.2h, 605.3: next to a mana cost the source's own mana ability can't
 /// pay, because its {T} is needed; another source of mana can.
 #[test]
