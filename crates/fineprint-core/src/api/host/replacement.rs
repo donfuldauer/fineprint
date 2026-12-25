@@ -619,6 +619,21 @@ impl World {
         Ok(added)
     }
 
+    /// Whether `id` is a card being played as a land with its back face up (CR 712.9).
+    fn plays_back(&self, id: ObjectId) -> bool {
+        self.play.play_back == Some(id)
+    }
+
+    /// The face that the entrant `id` will have up on the battlefield (CR 614.12, 712.9). Until
+    /// it moves, [`World::face`] gives the front face of a played card (CR 712.6a).
+    fn entering_face(&self, id: ObjectId) -> Option<&fineprint_dsl::card::CardFaceDSL> {
+        if self.plays_back(id) {
+            self.face_at(id, 1)
+        } else {
+            self.face(id)
+        }
+    }
+
     /// `transformed`: `entrant` enters with its back face up, which supplies its abilities.
     fn rules_for_entrant(
         &self,
@@ -664,6 +679,8 @@ impl World {
             }
             let face = if transformed && Some(source) == entrant {
                 self.defs.get(&o.card).and_then(|d| d.faces.get(1))
+            } else if Some(source) == entrant {
+                self.entering_face(source)
             } else {
                 self.face(source)
             };
@@ -1175,7 +1192,8 @@ impl World {
     // CR 702.38a, CR 702.82a. Resolve the choice against this entrant's
     // proposed controller. Only actual sacrifices count toward devour.
     // CR 614.13a. For a created token, `view` is the projection it is planned in and its id
-    // there: nothing that enters or leaves together with the token can be chosen.
+    // there: nothing that enters or leaves together with the token can be chosen. For a played
+    // back face, only the entrant is read in `view` (CR 614.12); the candidates are live.
     fn entry_choice(
         &mut self,
         c: &mut ChoiceContext<'_>,
@@ -1191,6 +1209,8 @@ impl World {
             return Err(unsupported("missing entry choice selector"));
         };
         let ctx = self.linked_context(controller, object);
+        let shown = view;
+        let view = view.filter(|_| !self.plays_back(object));
         let (world, entrant) = view.unwrap_or((&*self, object));
         let seen = world.linked_context(controller, entrant);
         let mut candidates = crate::interp::select_objects(world, &seen, selector)
@@ -1201,7 +1221,8 @@ impl World {
             candidates.retain(|&id| id != entrant && card(self, id) == card(world, id));
         }
         if !sacrifice {
-            let entrant = world
+            let (after, entrant) = shown.unwrap_or((world, entrant));
+            let entrant = after
                 .object(entrant)
                 .ok_or_else(|| failure("missing entrant".into()))?;
             candidates.retain(|id| {
@@ -1262,7 +1283,7 @@ impl World {
         p: PlayerId,
     ) -> Result<i64, Interrupt> {
         let last = self
-            .face(source)
+            .entering_face(source)
             .into_iter()
             .flat_map(|f| &f.abilities)
             .filter_map(|a| match a {
@@ -1557,7 +1578,8 @@ impl World {
                         {
                             let sacrifice = matches!(rule.field("sacrifice"),Some(Field::Name(key)) if key == store);
                             let held = self.permanents.ids();
-                            let view = plan.token.then_some((&projected, entrant));
+                            let view = (plan.token || self.plays_back(object))
+                                .then_some((&projected, entrant));
                             let n =
                                 self.entry_choice(c, object, controller, choice, sacrifice, view)?;
                             if let Some(base) = base.as_deref_mut() {
@@ -1576,16 +1598,18 @@ impl World {
                                 plan.tapped = true;
                             }
                             if matches!(set.get("copyFrom"),Some(Field::Name(n)) if n=="SOURCE") {
-                                let world = match base.as_deref() {
-                                    Some(base) if rule.source != object => base,
-                                    _ => &*self,
+                                let (world, source) = match base.as_deref() {
+                                    Some(base) if rule.source != object => (base, rule.source),
+                                    // CR 614.12, 712.9. In its old zone it has its front face.
+                                    _ if self.plays_back(rule.source) => (&projected, entrant),
+                                    _ => (&*self, rule.source),
                                 };
                                 let board = Board::of(world);
                                 let env = GameEnvironment::new(&world.game, &board);
                                 let values = crate::layers::copiable_values(
                                     world.game.effects(),
                                     &env,
-                                    rule.source,
+                                    source,
                                 )
                                 .map_err(|e| failure(e.to_string()))?;
                                 // CR 616.1f, 707.5. The copied entry abilities apply from here on,
