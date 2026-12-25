@@ -1741,24 +1741,36 @@ fn discards_at_random() -> Value {
         "choice": {"chooser": foe, "kind": "OBJECTS", "random": true}})
 }
 
-/// REQ-API-004, CR 701.20a. The viewer knows two cards of the hand, and one of them is picked and
+/// REQ-API-004, CR 701.20a. The viewer knows the cards of the hand, and one of them is picked and
 /// revealed to them where it is. That changes nothing in their view. Only the reveal itself tells
-/// which one it was, and they saw it.
+/// which card it was, but not which of several equal ones: a fork picks an equal card, and doesn't
+/// depend on which copy it really was.
 #[test]
 fn req_api_004_reveal_of_a_known_card_is_kept_in_a_fork() {
-    for index in [0, 1] {
-        let reveal = json!({"op": "REVEAL", "to": you()});
-        let mut t = from_hand_after(&[], &reveal, &[], index, |t| {
-            for object in t.live().zones.contents(ZoneId::Hand(P2)) {
-                let viewers = vec![P1];
-                t.sandbox(SandboxCommand::RevealTo { object, viewers }, false);
-            }
-        });
-        let real = picks(&t);
-        for salt in 0..6 {
-            assert_eq!(sampled(&mut t, salt).2, real, "{index} {salt}");
+    let mut all: Vec<Table> = (0..5)
+        .map(|index| {
+            let reveal = json!({"op": "REVEAL", "to": you()});
+            from_hand_after(&[], &reveal, &[], index, |t| {
+                for object in t.live().zones.contents(ZoneId::Hand(P2)) {
+                    let viewers = vec![P1];
+                    t.sandbox(SandboxCommand::RevealTo { object, viewers }, false);
+                }
+            })
+        })
+        .collect();
+    let names: Vec<_> = all.iter().map(|t| picks(t)[0].1.clone()).collect();
+    assert_eq!(names.iter().collect::<BTreeSet<_>>().len(), 2);
+    let mut copies = BTreeSet::new();
+    for salt in 0..12 {
+        let forks: Vec<_> = all.iter_mut().map(|t| sampled(t, salt)).collect();
+        for (fork, name) in forks.iter().zip(&names) {
+            assert_eq!(fork.2[0].1, *name, "{salt}");
+            copies.insert(fork.2[0].0);
+            let same = names.iter().position(|n| n == name).unwrap();
+            assert_eq!(*fork, forks[same], "{salt}");
         }
     }
+    assert!(copies.len() > 2);
 }
 
 /// REQ-API-004, CR 701.20a. The viewer sees the whole hand, then a card of it is put into the
@@ -2230,8 +2242,6 @@ fn rows_with_known_leaks() -> Vec<Row> {
         )
         .kinds(4)
         .leaks("#476 case 3", ALL),
-        // Inside the resolution, the save and the keys told the pick before #421 too, but not the
-        // checkpoint, which now covers the answers of an unfinished action.
         row(
             "hidden pick that stays, look at the hand",
             Nothing,
@@ -2239,7 +2249,7 @@ fn rows_with_known_leaks() -> Vec<Row> {
             later(5),
         )
         .kinds(4)
-        .leaks("#476 case 4", ALL),
+        .leaks("#476 case 4", AFTER),
         row("draw", Order(60), vec![draw], first(2))
             .kinds(4)
             .leaks("#454", AFTER),

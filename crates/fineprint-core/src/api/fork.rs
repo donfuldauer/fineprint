@@ -487,17 +487,20 @@ impl Shown {
         Ok(())
     }
 
-    /// Whether `answer` picked cards from a hidden zone of `anchor` that are shown by now.
+    /// Whether `answer` picked cards from a hidden zone of `anchor` that are shown by now. A card
+    /// that the viewer sees as the object that was picked only stayed where it is, so nothing
+    /// brought it out, and the pick is still a secret.
     fn brought_out(&self, anchor: &World, answer: &ChoiceResponse) -> bool {
         let ChoiceResponse::SubmitObjectSelection { objects } = answer else {
             return false;
         };
         !objects.is_empty()
             && objects.iter().all(|&id| {
-                anchor
-                    .zones
-                    .object(id)
-                    .is_some_and(|o| !o.zone.kind().is_public() && self.cards.contains_key(&o.card))
+                anchor.zones.object(id).is_some_and(|o| {
+                    !o.zone.kind().is_public()
+                        && self.cards.contains_key(&o.card)
+                        && self.now.get(&o.card) != Some(&id)
+                })
             })
     }
 
