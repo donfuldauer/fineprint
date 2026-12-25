@@ -3,6 +3,7 @@
 # https://mozilla.org/MPL/2.0/.
 extends SceneTree
 ## Photographs a scene. The clock is stepped at 60 Hz, so pictures are repeatable. Use tools/shot.sh.
+## The option live=1 draws every frame, which particles on the graphics card need.
 ## The scene may have a method shot_setup(options: Dictionary), which may be a coroutine.
 
 func _initialize() -> void:
@@ -24,7 +25,7 @@ func _initialize() -> void:
 		var wanted := roundi(times[i].to_float() * 60.0)
 		while frame < wanted:
 			# Software rendering is slow, and only the last frames matter.
-			RenderingServer.render_loop_enabled = wanted - frame <= 3
+			RenderingServer.render_loop_enabled = options.has("live") or wanted - frame <= 3
 			await process_frame
 			frame += 1
 		RenderingServer.render_loop_enabled = true

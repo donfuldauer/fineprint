@@ -65,8 +65,8 @@ rules engine (Rust) ── rust/ GDExtension: match host, computer players, reda
 At `high`: 60 frames a second on an integrated GPU at 1080p, at most 250 draw calls and 600k
 triangles. `low` runs without shadows, glow or ambient occlusion and still looks good. `ultra` may
 use what a browser can't: volumetric fog, SSIL, more particles. It must keep the same design.
-Committed binary assets of this folder stay under 60 MB in total: at most 25 MB of audio and 6 MB
-for each battlefield.
+Committed binary assets of this folder stay under 65 MB in total: at most 25 MB of audio, 6 MB for
+each battlefield and 1 MB for each companion.
 
 ## Checking your work
 
