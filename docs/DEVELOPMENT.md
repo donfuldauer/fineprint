@@ -337,8 +337,16 @@ token definitions alongside the deck so the session can retain them for replay.
 The API host checks nested scripts and native calls in
 `api/host/instructions.rs::supported`. It excludes unsupported spell and
 activation scripts from offers and skips unsupported trigger scripts.
-Registration alone does not guarantee that every ability will run.
-It does refuse token instructions, characteristic modifications and granted
+Registration asks the same functions. It refuses a definition with an
+instruction that the host doesn't have, in any ability, mode, branch and face,
+and an activated mana ability that `World::fixed_production` can't run
+(`docs/DECISIONS.md`, "#446 — An ability with an instruction that the host can't
+run is a fault at registration"). Under `Warn` such a card can still be played,
+and the ability is dropped as described above.
+Registration still does not guarantee that every ability will run: it does not
+try abilities other than those of a spell, and it does not check which events a
+replacement can watch or the zone of a mana ability.
+It also refuses token instructions, characteristic modifications and granted
 keywords that play can never carry out, in every ability, branch and face
 (`api/host/inline_tokens.rs`; `docs/DECISIONS.md`, "#442 — Modifications that
 play refuses are faults at registration"). Extend the shared functions in

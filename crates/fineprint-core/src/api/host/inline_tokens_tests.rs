@@ -23,12 +23,12 @@ use std::collections::BTreeSet;
 /// Names that no keyword can have after a phrase was turned into an id.
 const MALFORMED: [&str; 4] = ["", "double-strike", "\u{221e}", "1st"];
 
-fn token(phrase: &str) -> Value {
+pub(super) fn token(phrase: &str) -> Value {
     json!({"op":"CREATE_TOKEN","count":{"LITERAL":1},
         "inline":{"abilities":[phrase],"cardTypes":["Artifact"]}})
 }
 
-fn card(id: &str, kind: &str, abilities: Value) -> CardDefinitionDSL {
+pub(super) fn card(id: &str, kind: &str, abilities: Value) -> CardDefinitionDSL {
     let mut d = defs().remove(0);
     d.card_def_id = id.into();
     let f = &mut d.faces[0];
@@ -42,22 +42,22 @@ fn card(id: &str, kind: &str, abilities: Value) -> CardDefinitionDSL {
     d.seal().expect("seals")
 }
 
-fn spell(id: &str, effect: Value) -> Value {
+pub(super) fn spell(id: &str, effect: Value) -> Value {
     json!({"kind":"SPELL","abilityId":id,"effect":[effect]})
 }
 
-fn activated(id: &str, effect: Value) -> Value {
+pub(super) fn activated(id: &str, effect: Value) -> Value {
     json!({"kind":"ACTIVATED","abilityId":id,"cost":[{"cost":"TAP_SOURCE"}],"effect":[effect]})
 }
 
-fn triggered(id: &str, effect: Value) -> Value {
+pub(super) fn triggered(id: &str, effect: Value) -> Value {
     json!({"kind":"TRIGGERED","abilityId":id,
         "trigger":{"mode":"EVENT","event":{"kind":"ENTERS","subject":{"ref":"SELF"}}},
         "effect":[effect]})
 }
 
 /// A static ability with one layer 6 modification of its source.
-fn grants(id: &str, modification: Value) -> Value {
+pub(super) fn grants(id: &str, modification: Value) -> Value {
     json!({"kind":"STATIC","abilityId":id,"effects":[{"type":"CHAR","layer":"6",
         "affected":{"ref":"SELF"},"modification":modification}]})
 }
@@ -95,7 +95,7 @@ fn resolved(layer: &str, modification: Value) -> Value {
 }
 
 /// Instructions that hold `t` at some depth.
-fn nestings(t: &Value) -> Vec<Value> {
+pub(super) fn nestings(t: &Value) -> Vec<Value> {
     let cond = json!({"pred":"COMPARE","cmp":"EQ","lhs":{"LITERAL":1},"rhs":{"LITERAL":1}});
     let one = json!({"LITERAL":1});
     let me = json!({"ref":"CONTROLLER"});
@@ -123,7 +123,7 @@ fn nestings(t: &Value) -> Vec<Value> {
     ]
 }
 
-fn fault(d: &CardDefinitionDSL) -> Option<String> {
+pub(super) fn fault(d: &CardDefinitionDSL) -> Option<String> {
     let why = check_inline_tokens(d).err();
     if let Some(why) = &why {
         assert!(why.starts_with("held: "), "{why}");
@@ -132,7 +132,7 @@ fn fault(d: &CardDefinitionDSL) -> Option<String> {
 }
 
 /// Registers `d` and returns its status and its faults.
-fn registered(d: &CardDefinitionDSL) -> (SupportStatus, Vec<String>) {
+pub(super) fn registered(d: &CardDefinitionDSL) -> (SupportStatus, Vec<String>) {
     let mut e = RulesEngine::new();
     let report = e.register_card_definitions(vec![d.clone()]);
     assert!(report.rejected.is_empty(), "{report:?}");
@@ -382,7 +382,7 @@ fn step(e: &mut RulesEngine, id: MatchSessionId) -> Option<Result<(), String>> {
 
 /// Plays a match with `cards` for up to `decisions` decisions, taking every offered action, and calls
 /// `seen` before each. Returns the match and the error that ended it, if one did.
-fn play(
+pub(super) fn play(
     cards: &[CardDefinitionDSL],
     decisions: usize,
     mut seen: impl FnMut(&mut RulesEngine, MatchSessionId),
@@ -419,7 +419,7 @@ fn save(e: &mut RulesEngine, id: MatchSessionId) -> Result<(), String> {
 
 /// The details of the faults that the latest accepted call reported, as only the trusted host gets
 /// them.
-fn reasons(e: &RulesEngine, id: MatchSessionId) -> Vec<String> {
+pub(super) fn reasons(e: &RulesEngine, id: MatchSessionId) -> Vec<String> {
     let all = e.trusted_events(id).iter().filter_map(|event| match event {
         crate::view::OmniscientEvent::EngineFault { details, .. } => Some(details.clone()),
         _ => None,
@@ -982,7 +982,7 @@ const PARAMETERS: [(&str, &str); 9] = [
 
 /// Asserts that the ability "held" makes the card UNSUPPORTED with a fault that names it and holds
 /// each of `parts`, and that an override with it is refused.
-fn unusable(kind: &'static str, ability: &Value, parts: &[&str]) {
+pub(super) fn unusable(kind: &'static str, ability: &Value, parts: &[&str]) {
     let d = card("test.maker", kind, json!([ability]));
     let why = fault(&d).unwrap_or_else(|| panic!("{ability}"));
     for part in parts {
@@ -2143,7 +2143,7 @@ fn req_ing_007_cards_of_the_layer_scenarios_stay_accepted() {
 /// The zones that nothing can send a card to.
 const NO_DESTINATIONS: [&str; 3] = ["STACK", "ANTE", "OUTSIDE_GAME"];
 
-fn moves(zone: &str) -> Value {
+pub(super) fn moves(zone: &str) -> Value {
     json!({"op":"MOVE","objects":{"ref":"SELF"},"toZone":zone})
 }
 
@@ -2174,7 +2174,7 @@ fn redirects(zone: &str) -> Value {
 }
 
 /// The fault of the ability `held` of a sorcery, or of an artifact if it is no spell ability.
-fn fault_of(held: &Value) -> Option<String> {
+pub(super) fn fault_of(held: &Value) -> Option<String> {
     let kind = if held["kind"] == "SPELL" {
         "Sorcery"
     } else {
@@ -2577,7 +2577,7 @@ fn paid(id: &str, gain: u64, costed: bool) -> Value {
 }
 
 /// `ability` with one of `modes` instead of an effect.
-fn modal(mut ability: Value, modes: &[Value]) -> Value {
+pub(super) fn modal(mut ability: Value, modes: &[Value]) -> Value {
     ability["effect"] = json!([]);
     ability["modes"] = json!({"min":1,"max":1,"modes":modes});
     ability
@@ -2675,11 +2675,11 @@ fn req_ing_008_lookalikes_of_triggered_abilities_are_no_faults() {
 }
 
 /// The labels and the costs of the modes in one question.
-type Offer = (Vec<String>, Vec<String>);
+pub(super) type Offer = (Vec<String>, Vec<String>);
 
 /// The life of the first player, the offered modes and the reasons of the faults of a match with
 /// only `ability` under the Warn policy.
-fn play_modes(kind: &str, ability: &Value) -> (BTreeSet<i64>, Vec<Offer>, Vec<String>) {
+pub(super) fn play_modes(kind: &str, ability: &Value) -> (BTreeSet<i64>, Vec<Offer>, Vec<String>) {
     let viewers = [Viewer::Player(P1), Viewer::Player(P2), Viewer::Spectator];
     let (mut lives, mut offered, mut why) = (BTreeSet::new(), vec![], vec![]);
     let d = card("test.maker", kind, json!([ability]));

@@ -27,6 +27,46 @@ use fineprint_dsl::card::CardFaceDSL;
 use fineprint_dsl::expr::Zone;
 use fineprint_dsl::mana::ManaCostDSL;
 
+/// The most mana that one activation of a mana ability adds. Definitions are untrusted.
+const MAX_MANA_UNITS: usize = 4096;
+
+/// Why the live host can't run an activated ability as a mana ability
+/// ([`World::fixed_production`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum NoMana<'a> {
+    /// It isn't declared as one.
+    NotMana,
+    Loyalty,
+    /// The cost item that can't be paid, or `None` if only their order or number is the problem.
+    Cost(Option<&'a CostAST>),
+    Target,
+    Mode,
+    /// The instruction that is the problem, if there is one, and what is wrong.
+    Output(Option<&'a fineprint_dsl::effect::Instruction>, &'static str),
+}
+
+impl NoMana<'_> {
+    /// The reason in words, for the support report (REQ-ING-008).
+    pub(super) fn describe(self) -> String {
+        use fineprint_dsl::effect::Instruction;
+        let what = match self {
+            NoMana::NotMana => "is not declared".into(),
+            NoMana::Loyalty => "can't be a loyalty ability".into(),
+            NoMana::Cost(Some(cost)) => format!("can't have the cost {}", cost.name()),
+            NoMana::Cost(None) => "can't have this combination of costs".into(),
+            NoMana::Target => "can't have a target".into(),
+            NoMana::Mode => "can't have a mode".into(),
+            NoMana::Output(None, why) => format!("can't run: its output {why}"),
+            NoMana::Output(Some(Instruction::NativeEffect(n)), why) => {
+                let key = n.registry_key();
+                format!("can't run: its output NATIVE_EFFECT {key} {why}")
+            }
+            NoMana::Output(Some(i), why) => format!("can't run: its output {} {why}", i.name()),
+        };
+        format!("a mana ability {what}")
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Intervention {
     pub(crate) movement: Option<crate::sandbox::SandboxCommand>,
@@ -695,72 +735,85 @@ impl World {
                 _ => return None,
             }]);
         }
-        Self::fixed_production(&self.activation(object, id)?)
+        Self::fixed_production(&self.activation(object, id)?).ok()
     }
 
-    fn fixed_production(a: &ActivatedAbilityAST) -> Option<Vec<ManaType>> {
-        if a.base.is_mana_ability != Some(true)
-            || a.is_loyalty == Some(true)
-            || !matches!(
-                a.cost.as_slice(),
-                [CostAST::TapSource]
-                    | [
-                        CostAST::TapSource,
-                        CostAST::Sacrifice {
-                            selector: ObjectSelectorAST::Ref(
-                                fineprint_dsl::expr::ReferenceAST::SelfRef
-                            ),
-                            count: fineprint_dsl::expr::ValueExpressionAST::Literal(1)
-                        }
-                    ]
-                    | [CostAST::Sacrifice {
-                        selector: ObjectSelectorAST::Ref(
-                            fineprint_dsl::expr::ReferenceAST::SelfRef
-                        ),
-                        count: fineprint_dsl::expr::ValueExpressionAST::Literal(1)
-                    }]
+    /// The mana that the activated mana ability `a` makes, one unit per symbol. This is the only
+    /// judge of such an ability, here and at registration (REQ-ING-008). It is asked very often, so
+    /// the reason is only described by [`NoMana::describe`].
+    pub(super) fn fixed_production(a: &ActivatedAbilityAST) -> Result<Vec<ManaType>, NoMana<'_>> {
+        if a.base.is_mana_ability != Some(true) {
+            return Err(NoMana::NotMana);
+        }
+        if a.is_loyalty == Some(true) {
+            return Err(NoMana::Loyalty);
+        }
+        let itself = |cost: &CostAST| {
+            matches!(
+                cost,
+                CostAST::Sacrifice {
+                    selector: ObjectSelectorAST::Ref(fineprint_dsl::expr::ReferenceAST::SelfRef),
+                    count: fineprint_dsl::expr::ValueExpressionAST::Literal(1)
+                }
             )
-            || a.targets.is_some()
-            || a.modes.is_some()
-        {
-            return None;
+        };
+        match a.cost.as_slice() {
+            [CostAST::TapSource] => {}
+            [cost] | [CostAST::TapSource, cost] if itself(cost) => {}
+            costs => {
+                let payable = |cost: &CostAST| *cost == CostAST::TapSource || itself(cost);
+                return Err(NoMana::Cost(costs.iter().find(|cost| !payable(cost))));
+            }
+        }
+        if a.targets.is_some() {
+            return Err(NoMana::Target);
+        }
+        if a.modes.is_some() {
+            return Err(NoMana::Mode);
         }
         let mut units = Vec::new();
         for instruction in &a.effect {
+            let refuse = |why| NoMana::Output(Some(instruction), why);
+            let unknown = refuse("is no fixed production of mana");
             let fineprint_dsl::effect::Instruction::NativeEffect(n) = instruction else {
-                return None;
+                return Err(unknown);
             };
-            let output = n.mana_production()?;
+            let output = n.mana_production().ok_or(unknown)?;
             if n.id == "native.mana.reveal_top" && a.effect.len() != 1 {
-                return None;
+                return Err(refuse("must be the only instruction"));
             }
             // This adapter only services fixed production paid to the controller.
             // Reveal production is a potential unit until activation, never a peek.
             if let Some(player) = n.params.get("player")
                 && player != &serde_json::json!({"ref":"CONTROLLER"})
             {
-                return None;
+                return Err(refuse("can only add mana for the controller"));
             }
-            let amount = usize::try_from(output.amount.get()).ok()?;
             let symbols = output.symbols.symbols();
             // Keep the expanded output bounded even for untrusted native parameters.
-            if units
-                .len()
-                .checked_add(symbols.len().checked_mul(amount)?)?
-                > 4096
-            {
-                return None;
-            }
+            let amount = usize::try_from(output.amount.get())
+                .ok()
+                .filter(|amount| {
+                    symbols
+                        .len()
+                        .checked_mul(*amount)
+                        .and_then(|n| n.checked_add(units.len()))
+                        .is_some_and(|n| n <= MAX_MANA_UNITS)
+                })
+                .ok_or(refuse("adds too much mana"))?;
             for symbol in (0..amount).flat_map(|_| symbols) {
                 use fineprint_dsl::mana::ManaSymbol;
                 units.push(match symbol {
                     ManaSymbol::Colored(c) => ManaType::from_color(*c),
                     ManaSymbol::Colorless => ManaType::Colorless,
-                    _ => return None,
+                    _ => return Err(unknown),
                 });
             }
         }
-        (!units.is_empty()).then_some(units)
+        if units.is_empty() {
+            return Err(NoMana::Output(None, "is missing"));
+        }
+        Ok(units)
     }
 
     pub(super) fn mana_abilities(&self, p: PlayerId) -> Vec<(ObjectId, String)> {
@@ -823,7 +876,7 @@ impl World {
             for a in self.activated_abilities(id, live.as_ref()) {
                 let name = &a.base.ability_id;
                 if (!perm.status().tapped || !a.cost.contains(&CostAST::TapSource))
-                    && Self::fixed_production(&a).is_some()
+                    && Self::fixed_production(&a).is_ok()
                     && casting::check_activation(
                         &CastRequest {
                             caster: p,
