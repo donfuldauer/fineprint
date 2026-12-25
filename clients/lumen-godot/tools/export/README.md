@@ -27,6 +27,8 @@ Ids: battlefields `vesper`, `neon`, `ziggurat`, `meridian`; companions `ember`, 
    saves a `.multimesh` for each instanced node beside the model. It needs a display: headless Godot
    forgets instance data. The tint of an instance is in its
    custom data. Another attribute goes there with `NodeName=_ATTRIBUTE`.
+5. Scenery that is one big mesh: `godot --headless --path . --script res://tools/export/meshes.gd --
+   res://…/court.glb` saves each mesh as a compressed `.mesh`, half as large. Then delete the GLB.
 
 `<id>.export.json` lists every node with its triangles, channels, shadow flags and place, and the
 uniforms of the shader materials with their values. Port from there instead of guessing.
