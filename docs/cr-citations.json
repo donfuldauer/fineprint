@@ -12168,6 +12168,7 @@
         "crates/fineprint-core/tests/spec_api_definition_error_costs.rs:274",
         "crates/fineprint-core/tests/spec_api_definition_error_costs.rs:298",
         "crates/fineprint-core/tests/spec_api_definition_error_costs.rs:6",
+        "crates/fineprint-core/tests/spec_api_definition_error_instructions.rs:382",
         "crates/fineprint-core/tests/spec_api_total_costs.rs:433",
         "crates/fineprint-core/tests/spec_api_total_costs.rs:448",
         "crates/fineprint-core/tests/spec_api_total_costs.rs:648",
@@ -12701,6 +12702,7 @@
         "crates/fineprint-core/tests/spec_actions_matrix.rs:344",
         "crates/fineprint-core/tests/spec_actions_matrix.rs:347",
         "crates/fineprint-core/tests/spec_actions_matrix.rs:6",
+        "crates/fineprint-core/tests/spec_api_definition_error_instructions.rs:382",
         "crates/fineprint-core/tests/spec_api_spell_statics.rs:440",
         "crates/fineprint-core/tests/spec_api_spell_statics.rs:7",
         "crates/fineprint-core/tests/spec_casting_activate.rs:1745",
@@ -15377,7 +15379,6 @@
         "crates/fineprint-core/src/resolve/tests.rs:975",
         "crates/fineprint-core/src/resolve/types.rs:119",
         "crates/fineprint-core/tests/spec_api_definition_error_instructions.rs:139",
-        "crates/fineprint-core/tests/spec_api_definition_error_instructions.rs:196",
         "crates/fineprint-core/tests/spec_api_definition_error_saves.rs:106",
         "crates/fineprint-core/tests/spec_api_definition_error_units.rs:301",
         "crates/fineprint-core/tests/spec_api_loop_conditions.rs:181",
@@ -19987,12 +19988,6 @@
         "crates/fineprint-core/tests/spec_api_token_entry_counters.rs:201",
         "crates/fineprint-core/tests/spec_api_token_entry_replacements.rs:845",
         "crates/fineprint-core/tests/spec_effects_tokens.rs:597"
-      ]
-    },
-    "614.17b": {
-      "sha256": "2f2f2a3e935a472cc49cdd390a496f691fae872f9fa69e4e91bcf489d69fb568",
-      "locations": [
-        "crates/fineprint-core/tests/spec_api_definition_error_instructions.rs:382"
       ]
     },
     "615": {
