@@ -5,12 +5,15 @@ class_name NeonKoi
 extends Path3D
 ## The secret of the three signs: a small fish of light swims once around the deck.
 
+## It passes this point of the rim.
+signal surfaced(at: Vector3)
+
 @export var seconds := 9.0
 
 var _run := 0.0
 var _wave := 0
 var _swimming := false
-@onready var _place := Place.of(self) as Neon
+@onready var _place := Place.of(self)
 @onready var _follow: PathFollow3D = $Follow
 @onready var _fish: MeshInstance3D = $Follow/Model/Fish
 @onready var _trail: GPUParticles3D = $Follow/Trail
@@ -33,7 +36,7 @@ func _swim(delta: float) -> void:
 	_fish.set_instance_shader_parameter(&"fade", 1.5 * minf(1.0, minf(_run * 8.0, (1.0 - _run) * 8.0)))
 	if int(_run * 10.0) > _wave:
 		_wave = int(_run * 10.0)
-		_place.deck.pulse(_follow.global_position * Vector3(0.85, 1, 1), Neon.light(Neon.CYAN), 0.5)
+		surfaced.emit(_follow.global_position * Vector3(0.85, 1, 1))
 	if _run < 1.0: return
 	_swimming = false
 	_trail.emitting = false

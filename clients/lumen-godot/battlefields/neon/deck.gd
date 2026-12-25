@@ -19,6 +19,8 @@ const LEDGE := Rect2(8.9, -2.95, 1.55, 5.0)
 const LEDGE_HEIGHT := -0.6
 
 @export var material: ShaderMaterial
+@export var power: NeonPower
+@export var city: NeonCity
 @export var light_left: OmniLight3D
 @export var light_right: OmniLight3D
 
@@ -30,7 +32,7 @@ var _lamps: Array[NeonLamp] = []
 var _next := 0
 var _wave_at := PackedVector4Array()
 var _wave_color := PackedVector3Array()
-@onready var _place := Place.of(self) as Neon
+@onready var _place := Place.of(self)
 
 ## Height below a point, or -INF over the drop.
 static func ground(x: float, z: float) -> float:
@@ -61,15 +63,15 @@ func pulse(at: Vector3, color: Color, strength: float) -> void:
 	_send_waves()
 
 func _process(delta: float) -> void:
-	_turn = Neon.damp(_turn, tide, 1.6, delta)
-	_seams = Neon.damp(_seams, 0.05, 12.0, delta) if _place.city.is_dark else Neon.damp(_seams, 0.8 + _place.city.surge * 0.9, 4.0, delta)
+	_turn = NeonKit.damp(_turn, tide, 1.6, delta)
+	_seams = NeonKit.damp(_seams, 0.05, 12.0, delta) if city.is_dark else NeonKit.damp(_seams, 0.8 + city.surge * 0.9, 4.0, delta)
 	material.set_shader_parameter(&"turn", _turn)
 	material.set_shader_parameter(&"seam_light", _seams)
 	var at := PackedVector4Array()
 	var color := PackedVector3Array()
 	for lamp in _lamps.slice(0, LAMPS):
 		var p: Vector3 = lamp.global_position
-		var c := Neon.light(lamp.color, lamp.gain * _place.power.value[lamp.channel])
+		var c := NeonKit.light(lamp.color, lamp.gain * power.value[lamp.channel])
 		at.append(Vector4(p.x, p.y, p.z, lamp.radius))
 		color.append(Vector3(c.r, c.g, c.b))
 	at.resize(LAMPS)
@@ -77,8 +79,8 @@ func _process(delta: float) -> void:
 	for i in range(_lamps.size(), LAMPS): at[i] = Vector4(0, -50, 0, 0.1)
 	material.set_shader_parameter(&"lamp_at", at)
 	material.set_shader_parameter(&"lamp_color", color)
-	light_left.light_energy = 15.0 / PI * _place.power.value[NeonPower.SIGN_LEFT] * (1.0 - 0.25 * _turn)
-	light_right.light_energy = 13.0 / PI * _place.power.value[NeonPower.SIGN_RIGHT] * (1.0 + 0.25 * _turn)
+	light_left.light_energy = 15.0 / PI * power.value[NeonPower.SIGN_LEFT] * (1.0 - 0.25 * _turn)
+	light_right.light_energy = 13.0 / PI * power.value[NeonPower.SIGN_RIGHT] * (1.0 + 0.25 * _turn)
 
 func _send_waves() -> void:
 	material.set_shader_parameter(&"wave_at", _wave_at)

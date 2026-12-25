@@ -31,7 +31,7 @@ func _process(delta: float) -> void:
 	var t := place.time
 	var before := _at.x
 	_at = Vector3(
-		Neon.damp(_at.x, anchor.x + sin(t * 0.23) * 2.3, 1.6, delta),
+		NeonKit.damp(_at.x, anchor.x + sin(t * 0.23) * 2.3, 1.6, delta),
 		anchor.y + sin(t * 1.9) * 0.05 + _lift.step(delta) * 0.35,
 		anchor.z + sin(t * 0.37) * 0.2)
 	var turned := minf(_flip, delta * (6.0 + _flip * 2.2))

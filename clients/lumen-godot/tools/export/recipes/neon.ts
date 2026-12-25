@@ -10,6 +10,14 @@ import { FullScreenQuad } from "three/addons/postprocessing/Pass.js";
 import type { Battlefield } from "@lumen/contracts";
 import type { Recipe } from "../page";
 
+// After `export.mjs neon`:
+// 1. godot --headless --path . --import, then node tools/export/link.mjs battlefields/neon.
+// 2. In the import settings: skyline.exr is a Cubemap (6x1, mipmaps); deck_relief, deck_lines and glyphs are
+//    lossless; deck_albedo has high quality. `git diff` shows what link.mjs reset. Import again.
+// 3. xvfb-run -a godot --path . --audio-driver Dummy --script res://tools/export/instances.gd --
+//    res://battlefields/neon/models/city.glb Towers=_ASEED Signs=_ALOOK,_ATINT Halos=_ALOOK
+//    This writes the .multimesh files. Delete city.glb and city.glb.import afterwards.
+
 // In the order in which the web version builds them. A material keeps the first name it gets.
 const CANS = Array.from({ length: 6 }, (_, i) => "Can" + i), LANTERNS = Array.from({ length: 5 }, (_, i) => "Lantern" + i);
 const ORDER: [string, string?][] = [

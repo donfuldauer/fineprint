@@ -54,7 +54,9 @@ materials = Array[ShaderMaterial]([ExtResource("4_1gver"), ExtResource("5_el86d"
 
 [node name="City" parent="." unique_id=1301646057 instance=ExtResource("8_3ckrv")]
 
-[node name="Deck" parent="." unique_id=1951162277 instance=ExtResource("9_wmie8")]
+[node name="Deck" parent="." unique_id=1951162277 node_paths=PackedStringArray("power", "city") instance=ExtResource("9_wmie8")]
+power = NodePath("../Power")
+city = NodePath("../City")
 
 [node name="Signs" parent="." unique_id=970626167 instance=ExtResource("10_7e4af")]
 
@@ -70,7 +72,9 @@ materials = Array[ShaderMaterial]([ExtResource("4_1gver"), ExtResource("5_el86d"
 
 [node name="Lanterns" parent="." unique_id=1167579063 instance=ExtResource("16_r2ccu")]
 
-[node name="Storm" parent="." unique_id=1800981683 instance=ExtResource("17_ouo8r")]
+[node name="Storm" parent="." unique_id=1800981683 node_paths=PackedStringArray("power", "city") instance=ExtResource("17_ouo8r")]
+power = NodePath("../Power")
+city = NodePath("../City")
 
 [node name="Koi" parent="." unique_id=1723999489 instance=ExtResource("18_llnkb")]
 

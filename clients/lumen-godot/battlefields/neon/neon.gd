@@ -5,16 +5,6 @@ class_name Neon
 extends Place
 ## Rain-slick Rooftops: a wet roof deck forty floors up, between towers that answer the match.
 
-const PINK := Color("ff2f92")
-const CYAN := Color("22d8ff")
-const AMBER := Color("ffa53a")
-const VIOLET := Color("8a5cff")
-const LIME := Color("a8ff5a")
-const RED := Color("ff4438")
-const MANA: Dictionary[String, Color] = {
-	"W": Color("f6e3a8"), "U": Color("4da3ff"), "B": Color("a06cd5"), "R": Color("ff6a3d"), "G": Color("5fce6b"),
-}
-
 ## The same surprises every time.
 var random := RandomNumberGenerator.new()
 var _over := 0
@@ -26,26 +16,11 @@ var _hum := 0
 @onready var storm: NeonStorm = $Storm
 @onready var _koi: NeonKoi = $Koi
 
-## A linear color for shaders. A gain above 1 glows.
-static func light(color: Color, gain := 1.0) -> Color:
-	var c := color.srgb_to_linear() * gain
-	c.a = 1.0
-	return c
-
-static func mana(colors: PackedStringArray) -> Color:
-	if colors.is_empty(): return light(Color("c9d2dc"))
-	var sum := Color(0, 0, 0)
-	for m in colors: sum += light(MANA.get(m, Color("c9d2dc")))
-	return sum / colors.size()
-
-## Eases toward a target at the same pace for every frame rate.
-static func damp(from: float, to: float, pace: float, delta: float) -> float:
-	return lerpf(from, to, 1.0 - exp(-pace * delta))
-
 func _ready() -> void:
 	super()
 	random.seed = 17
 	deck.adopt_lamps(self)
+	_koi.surfaced.connect(func(at: Vector3) -> void: deck.pulse(at, NeonKit.light(NeonKit.CYAN), 0.5))
 
 func _process(delta: float) -> void:
 	super(delta)
@@ -53,25 +28,20 @@ func _process(delta: float) -> void:
 	var beat := int(time * 1.7)
 	if beat == _hum: return
 	_hum = beat
-	if not is_calm() and random.randf() < 0.2 and not city.is_dark: power.value[random.randi_range(1, 3)] = 0.35
-
-## Reduced motion is on.
-func is_calm() -> bool:
-	var stage := Stage.of(self)
-	return stage != null and stage.reduced_motion
+	if not NeonKit.is_calm(self) and random.randf() < 0.2 and not city.is_dark: power.value[random.randi_range(1, 3)] = 0.35
 
 func react(event: StageEvent) -> void:
-	var ours := light(CYAN if event.mine else PINK)
+	var ours := NeonKit.light(NeonKit.CYAN if event.mine else NeonKit.PINK)
 	match event.type:
 		"turn":
 			deck.tide = 1.0 if event.mine else -1.0
 			deck.pulse(Vector3(0, 0, 7 if event.mine else -7), ours, 0.9)
 			city.hurry(3.0)
 		"cast":
-			deck.pulse(Vector3(0, 0, 2 if event.mine else -2), mana(event.colors), 0.7)
+			deck.pulse(Vector3(0, 0, 2 if event.mine else -2), NeonKit.mana(event.colors), 0.7)
 			city.flare(0.25)
 		"enter":
-			var color := mana(event.colors)
+			var color := NeonKit.mana(event.colors)
 			deck.pulse(event.at, color, 1.8 if event.id else 0.7)
 			if event.id:
 				surge_mains(1.0)
@@ -82,21 +52,21 @@ func react(event: StageEvent) -> void:
 			city.hurry(8.0)
 			deck.pulse(Vector3.ZERO, ours, 0.5 + minf(0.8, event.amount * 0.15))
 		"impact":
-			deck.pulse(event.at, light(Color("ffd0a0")), minf(1.6, 0.3 + event.amount * 0.16))
+			deck.pulse(event.at, NeonKit.light(Color("ffd0a0")), minf(1.6, 0.3 + event.amount * 0.16))
 			if event.amount >= 5:
 				surge_mains(0.6)
-				_sparks_along(4, light(AMBER, 5.0))
+				_sparks_along(4, NeonKit.light(NeonKit.AMBER, 5.0))
 				storm.strike(0.6)
 		"death":
-			deck.pulse(event.at, light(VIOLET), 0.6)
+			deck.pulse(event.at, NeonKit.light(NeonKit.VIOLET), 0.6)
 			power.value[random.randi_range(1, 3)] = 0.1
 		"life":
 			var hurt := event.amount < 0
 			if event.mine: city.embarrass(1.0 if hurt else -0.4)
-			deck.pulse(event.at, light(RED if hurt else Color("7dffb0")), minf(1.5, 0.5 + absf(event.amount) * 0.12))
+			deck.pulse(event.at, NeonKit.light(NeonKit.RED if hurt else Color("7dffb0")), minf(1.5, 0.5 + absf(event.amount) * 0.12))
 			if event.amount <= -5: for channel in [1, 2, 3]: power.value[channel] = 0.05
 		"sweep":
-			deck.pulse(event.at, light(Color("e8f2ff")), 2.4)
+			deck.pulse(event.at, NeonKit.light(Color("e8f2ff")), 2.4)
 			storm.strike(1.2)
 			after(0.16, blackout.bind(1.1))
 		"gameover":
@@ -118,7 +88,7 @@ func surge_mains(amount: float) -> void:
 
 ## Lights die outward, then come back block by block.
 func blackout(seconds: float) -> void:
-	if is_calm(): seconds *= 0.6
+	if NeonKit.is_calm(self): seconds *= 0.6
 	city.is_dark = true
 	power.cut(seconds)
 	after(seconds, func() -> void:

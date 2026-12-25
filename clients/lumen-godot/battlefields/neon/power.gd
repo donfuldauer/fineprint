@@ -35,7 +35,7 @@ func _init() -> void:
 	level = value.duplicate()
 
 func _process(delta: float) -> void:
-	for i in CHANNELS: value[i] = Neon.damp(value[i], level[i], 30.0 if i == LIGHTNING else 3.2, delta)
+	for i in CHANNELS: value[i] = NeonKit.damp(value[i], level[i], 30.0 if i == LIGHTNING else 3.2, delta)
 	for material in materials: material.set_shader_parameter(&"power", value)
 
 func flare(amount: float) -> void:

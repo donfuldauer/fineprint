@@ -19,6 +19,6 @@ func poke(_point: Vector3) -> void:
 	($Dust as Burst).fire()
 
 func _process(delta: float) -> void:
-	_speed = Neon.damp(_speed, CALM, 0.7, delta)
+	_speed = NeonKit.damp(_speed, CALM, 0.7, delta)
 	_blades.rotation.y = fposmod(_blades.rotation.y - _speed * delta, TAU)
 	_blades.position.y = _height + (sin(place.time * 90.0) * 0.004 if _speed > 12.0 else 0.0)

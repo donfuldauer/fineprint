@@ -42,14 +42,14 @@ func _ready() -> void:
 	($Signs as MultiMeshInstance3D).multimesh = _signs
 
 func _process(delta: float) -> void:
-	_hurry = Neon.damp(_hurry, 0.0, 1.4, delta)
-	_speed = Neon.damp(_speed, 1.0 + _hurry, 3.0, delta)
+	_hurry = NeonKit.damp(_hurry, 0.0, 1.4, delta)
+	_speed = NeonKit.damp(_speed, 1.0 + _hurry, 3.0, delta)
 	_travelled += delta * _speed
 	_lanes.set_shader_parameter(&"travelled", _travelled)
-	surge = Neon.damp(surge, 0.35 if rejoicing else 0.0, 1.7, delta)
-	_dark = Neon.damp(_dark, 0.94 if is_dark else 0.04, 9.0 if is_dark else 1.6, delta)
-	_warm = Neon.damp(_warm, 0.8 if mourning else 0.0, 0.25, delta)
-	_haze = Neon.damp(_haze, maxf(0.0, _warm), 2.0, delta)
+	surge = NeonKit.damp(surge, 0.35 if rejoicing else 0.0, 1.7, delta)
+	_dark = NeonKit.damp(_dark, 0.94 if is_dark else 0.04, 9.0 if is_dark else 1.6, delta)
+	_warm = NeonKit.damp(_warm, 0.8 if mourning else 0.0, 0.25, delta)
+	_haze = NeonKit.damp(_haze, maxf(0.0, _warm), 2.0, delta)
 	for material in materials:
 		material.set_shader_parameter(&"surge", surge)
 		material.set_shader_parameter(&"warm", _haze)

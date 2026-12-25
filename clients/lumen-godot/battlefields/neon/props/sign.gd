@@ -13,7 +13,7 @@ const CALM: PackedFloat32Array = [0.05, 1.0]
 ## Its number in the multimesh of the city, whose shader draws the tubes.
 @export_range(0, 2) var index := 0
 @export_range(0, 15) var picture := 5
-@export var color := Neon.PINK
+@export var color := NeonKit.PINK
 ## Where on the deck its light spills.
 @export var pulse_at := Vector3.ZERO
 
@@ -26,7 +26,7 @@ func poke(point: Vector3) -> void:
 	_sway.v += 2.6
 	($Sparks as Burst).fire(point)
 	($Smoke as Burst).fire(point)
-	var beats := CALM if _neon.is_calm() else STUTTER
+	var beats := CALM if NeonKit.is_calm(self) else STUTTER
 	for i in beats.size(): place.after(i * 0.055, _beat.bind(beats, i))
 	answered.emit(self)
 
@@ -37,6 +37,6 @@ func show_picture(next: int) -> void:
 func _beat(beats: PackedFloat32Array, i: int) -> void:
 	_neon.power.value[NeonPower.SIGN_LEFT + index] = beats[i]
 	if i == mini(4, beats.size() - 1): show_picture(picture + 3 + index)
-	if i == beats.size() - 2: _neon.deck.pulse(pulse_at, Neon.light(color), 0.8)
+	if i == beats.size() - 2: _neon.deck.pulse(pulse_at, NeonKit.light(color), 0.8)
 
 func _process(delta: float) -> void: _housing.rotation.x = _sway.step(delta) * 0.05

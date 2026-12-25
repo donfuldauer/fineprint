@@ -59,4 +59,4 @@ func _process(delta: float) -> void:
 	_shocked -= delta
 	if _blink < 0.0: _blink = 2.4 + absf(sin(t * 9.0)) * 2.6
 	var wide := 1.5 if _shocked > 0.0 else (0.12 if _blink < 0.12 else 1.0)
-	_gaze.scale = Vector3(Neon.damp(_gaze.scale.x, 1.15 if _shocked > 0.0 else 1.0, 20.0, delta), Neon.damp(_gaze.scale.y, wide, 30.0, delta), 1.0)
+	_gaze.scale = Vector3(NeonKit.damp(_gaze.scale.x, 1.15 if _shocked > 0.0 else 1.0, 20.0, delta), NeonKit.damp(_gaze.scale.y, wide, 30.0, delta), 1.0)
