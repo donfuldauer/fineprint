@@ -1,0 +1,69 @@
+{
+  "cardDefId": "lumen.cathedral_gargoyle",
+  "colorIdentity": 1,
+  "definitionHash": "44dbfb10af08c21f00929c1f2f299386d5cba5111390c9991a11b72f5a9e4b68",
+  "digitalOnly": false,
+  "dslVersion": "2.0",
+  "faces": [
+    {
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "keyword": "FLYING",
+          "kind": "KEYWORD",
+          "textSpan": [
+            0,
+            0
+          ]
+        },
+        {
+          "abilityId": "a1",
+          "keyword": "INDESTRUCTIBLE",
+          "kind": "KEYWORD",
+          "textSpan": [
+            1,
+            1
+          ]
+        }
+      ],
+      "cardTypes": [
+        "Creature"
+      ],
+      "faceKind": "MAIN",
+      "manaCost": "{3}{W}",
+      "name": "lumen.cathedral_gargoyle",
+      "power": {
+        "LITERAL": 2
+      },
+      "subtypes": [
+        "Gargoyle"
+      ],
+      "supertypes": [],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "lumen ability 0"
+        },
+        {
+          "id": "t1",
+          "kind": "LITERAL",
+          "text": "lumen ability 1"
+        }
+      ],
+      "toughness": {
+        "LITERAL": 4
+      }
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "supportStatus": "AUTO_PARSED"
+}

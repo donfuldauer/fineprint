@@ -1,0 +1,56 @@
+{
+  "cardDefId": "lumen.dawnpetal_scout",
+  "colorIdentity": 1,
+  "definitionHash": "6e2943790fd2dc9f326a5f8d040058b6d055265ff9a007def17af233a2d5fcc3",
+  "digitalOnly": false,
+  "dslVersion": "2.0",
+  "faces": [
+    {
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "keyword": "VIGILANCE",
+          "kind": "KEYWORD",
+          "textSpan": [
+            0,
+            0
+          ]
+        }
+      ],
+      "cardTypes": [
+        "Creature"
+      ],
+      "faceKind": "MAIN",
+      "manaCost": "{W}",
+      "name": "lumen.dawnpetal_scout",
+      "power": {
+        "LITERAL": 1
+      },
+      "subtypes": [
+        "Human",
+        "Scout"
+      ],
+      "supertypes": [],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "lumen ability 0"
+        }
+      ],
+      "toughness": {
+        "LITERAL": 2
+      }
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "supportStatus": "AUTO_PARSED"
+}

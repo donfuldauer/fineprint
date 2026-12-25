@@ -1,0 +1,56 @@
+{
+  "cardDefId": "lumen.voidglass_stalker",
+  "colorIdentity": 4,
+  "definitionHash": "8e932cf6ef2536a2acf271e1183238f01faa1608a4bdcc294e8be5c2b647c755",
+  "digitalOnly": false,
+  "dslVersion": "2.0",
+  "faces": [
+    {
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "keyword": "DEATHTOUCH",
+          "kind": "KEYWORD",
+          "textSpan": [
+            0,
+            0
+          ]
+        }
+      ],
+      "cardTypes": [
+        "Creature"
+      ],
+      "faceKind": "MAIN",
+      "manaCost": "{1}{B}",
+      "name": "lumen.voidglass_stalker",
+      "power": {
+        "LITERAL": 2
+      },
+      "subtypes": [
+        "Shade",
+        "Assassin"
+      ],
+      "supertypes": [],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "lumen ability 0"
+        }
+      ],
+      "toughness": {
+        "LITERAL": 1
+      }
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "supportStatus": "AUTO_PARSED"
+}
