@@ -1384,3 +1384,6 @@ fn req_loop_001_req_core_004_effects_of_a_face_down_source_still_count() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+#[path = "run_budget_tests.rs"]
+mod run_budget;
