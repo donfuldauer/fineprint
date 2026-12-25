@@ -295,7 +295,7 @@ fn req_sba_001_wipe_is_one_event_with_look_back() {
     let cards = [source, token, other].map(|id| card(&w, id));
     let mark = w.events.log().len();
     let w = checked(w, &[]);
-    let batches = &w.events.log().batches()[mark..];
+    let batches = w.events.log().batches_since(mark as u64);
     assert_eq!(batches.len(), 1);
     assert_eq!(batches[0].events.len(), 3);
     for c in cards {

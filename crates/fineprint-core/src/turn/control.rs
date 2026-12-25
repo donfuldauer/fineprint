@@ -1313,7 +1313,8 @@ pub fn end_the_turn<H: EndTurnHost + ?Sized>(
 /// something; [`HeartbeatHost::place_triggers`] is never called. Returns whether the game goes on.
 ///
 /// The loop detector sees every pass, as in the heartbeat: a position that repeats is a
-/// mandatory loop (CR 104.4b). A chain that never repeats halts after
+/// mandatory loop (CR 104.4b), and so is one that differs only in growing numbers that nothing
+/// reads (docs/DECISIONS.md "#422"). A chain that never repeats halts after
 /// [`MAX_SETTLE_ITERATIONS`] passes: the match pauses for the host (SRS 12.1; docs/DECISIONS.md
 /// "#409 — What a match does when a work limit is exceeded").
 fn check_sba_without_priority<H: EndTurnHost + ?Sized>(
@@ -1323,8 +1324,9 @@ fn check_sba_without_priority<H: EndTurnHost + ?Sized>(
 ) -> Result<bool, Interrupt> {
     let limit = settle_limit();
     let mut passes = 0usize;
+    let mut run = crate::loops::GrowthRun::default();
     loop {
-        if choices.loop_halted || observe_loop(host, choices, None)? == Observed::Halted {
+        if choices.loop_halted || observe_loop(host, choices, None, &mut run)? == Observed::Halted {
             return Ok(false);
         }
         if passes >= limit {

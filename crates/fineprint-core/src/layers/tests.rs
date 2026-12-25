@@ -2968,8 +2968,9 @@ fn req_layer_005_scoped_reads_preserve_dependencies_and_attachments() {
     assert_eq!(check(&env, &effects).1, Some((1, 2)));
 }
 
-/// REQ-ING-007, REQ-ING-008: the one function that builds a granted keyword returns the ability with
-/// its parameters, or a reason that says "keyword". Whatever it returns can be serialized.
+/// REQ-ING-007, REQ-ING-008, REQ-DSL-014, CR 702.21: the one function that builds a granted keyword
+/// returns the ability with its parameters, or a reason that says "keyword". Whatever it returns can
+/// be serialized.
 #[test]
 fn req_ing_007_granted_keyword_is_built_or_refused() {
     use super::statics::granted_keyword;
@@ -2980,8 +2981,13 @@ fn req_ing_007_granted_keyword_is_built_or_refused() {
     for (members, name) in [
         (json!({"keyword":"FLYING"}), "FLYING"),
         (json!({"keyword":"X2_Y"}), "X2_Y"),
-        (json!({"keyword":"WARD","params":{"n":2}}), "WARD"),
-        (json!({"keyword":"WARD","params":{}}), "WARD"),
+        (json!({"keyword":"FLYING","params":{}}), "FLYING"),
+        (
+            json!({"keyword":"WARD","params":{"cost":[{"cost":"PAY_MANA","mana":"{2}"}]}}),
+            "WARD",
+        ),
+        // Built as it was written, not in the form that the macro takes.
+        (json!({"keyword":"PLOT","params":{"cost":"{2}"}}), "PLOT"),
     ] {
         let k = build(members.clone()).expect("granted");
         assert_eq!(k.keyword, name);
@@ -3006,6 +3012,11 @@ fn req_ing_007_granted_keyword_is_built_or_refused() {
         json!({"keyword":"WARD","params":{"n":1.5}}),
         json!({"keyword":"WARD","params":{"n":u64::MAX}}),
         json!({"keyword":"FLYING","other":1}),
+        json!({"keyword":"WARD"}),
+        json!({"keyword":"WARD","params":{}}),
+        json!({"keyword":"WARD","params":{"n":2}}),
+        json!({"keyword":"WARD","params":{"cost":"two"}}),
+        json!({"keyword":"WARD_2"}),
     ] {
         let why = build(members.clone()).expect_err("refused");
         assert!(why.contains("keyword"), "{members}: {why}");

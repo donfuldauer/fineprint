@@ -18299,7 +18299,7 @@ Local run with the new settings (4 cores, no cached `target/`): build 14.7 min, 
 
 **Decision:** the smoke test builds every inline token that a definition states, on every face and in every kind of ability, before the trial resolution. It walks the serialized abilities with an explicit stack and expands keywords, as the search for unplayable keywords does. Each token is built by the two functions that play uses (`inline_spec` and `token_card`), so the check has no rules of its own about what a token may say. Any failure is a fault that names the ability of the card. A parsed definition becomes UNSUPPORTED and an override is refused. The check is not narrowed to malformed names: a token without card types, with an unknown member or with an unknown color can't be created either, and no fixture, existing test or ingested definition that was run needs one. Faults that planning finds (duplicate ids, zones, unplayable keywords) are still reported first. A token that reaches play without the check is an error, not a panic. Since #412 it is left out with a fault, and the match goes on.
 
-A well-formed name that no keyword has, such as "x", is accepted as before. A malformed name in `ADD_KEYWORD` was outside this check; since #429 it is a fault too (see "#429 — Keyword names of ADD_KEYWORD are checked at registration").
+A well-formed name that has nothing to do with a registered keyword, such as "x", is accepted as before. Since #433 a phrase that names a keyword which needs a parameter, or a keyword followed by text ("ward", "afterlife 1"), is a fault. A malformed name in `ADD_KEYWORD` was outside this check; since #429 it is a fault too (see "#429 — Keyword names of ADD_KEYWORD are checked at registration").
 
 **Rationale:** REQ-ING-007, REQ-ING-008, REQ-ING-010a. The trial resolves only the spell, whose costs are paid beforehand. It never resolves an activated ability, or a triggered ability that the resolution doesn't trigger, and it returns earlier for lands and placed cards. Resolving those abilities would need costs, targets, conditions and zones for each of them.
 
@@ -18371,7 +18371,7 @@ Two other things were accepted and could not be saved, and are refused now:
 - A resolved effect in layer 7a that doesn't define a characteristic (`isCDA`). The host registered it without the check of `GameState::register_effect`. Registration reports it, and play returns an error. Since #412 play leaves it out and reports the fault.
 - A sandbox command whose text is nested deeper than the JSON reader allows. The DSL limits only the injected node, and the command adds levels around it. The command is rejected.
 
-A well-formed name that no keyword has is accepted as before.
+A well-formed name that has nothing to do with a registered keyword is accepted as before. Since #433 the parameters of a registered keyword are checked too (see "#433 — Keywords that can't work without their parameters").
 
 The unit test `req_api_002_malformed_granted_keyword_does_not_panic` of #426 asserted that a match with a malformed grant plays on without an error, which is no longer allowed. `req_ing_008_match_with_a_refused_grant_can_be_saved` replaces it: for the same names, views, saving and restoring must succeed at every decision, without a panic. The old test also copied the permanent; a permanent with a malformed static grant can't enter the battlefield any more. #412 changes both again: such a match plays on with a fault, such a permanent enters without the bad ability, and the old test is back next to the new one.
 
@@ -18423,6 +18423,77 @@ The unit test `req_api_002_malformed_granted_keyword_does_not_panic` of #426 ass
 **Cost:** the copy before an instruction, measured again after the change (optimisation level 1, one run, plain artifact tokens on the battlefield). It is copied and dropped in 3 µs with 1 permanent, 9 µs with 21 and 229 µs with 1001. One `GAIN_LIFE` takes 141 µs, 742 µs and 82 ms, so the copy is 2 % of it at most. An earlier run, before the change, measured 7 µs, 12 µs and 277 µs for the copy, and 350 µs, 1.6 ms and 163 ms for the instruction. Instructions that only run others get no copy.
 
 **Alternatives:** treating every procedure error as a definition error (see above); reading what can't be evaluated as 0 (see above); a copy only for instructions that are known to fail late (the list would have to follow every change); refusing at registration everything that can fail (much depends on the state of the match, and a casual host may let in a card with faults); no longer offering costs that can't be paid now (a mana ability could still make them payable); a pause for the host (the match can't continue by itself).
+
+## #433 — Keywords that can't work without their parameters
+
+**Decision:** one function, `check_instance` in `keywords/instance.rs`, decides whether a keyword instance can work.
+
+1. A registered name is expanded by its macro. A missing, unknown or bad parameter is the reason.
+2. A name that isn't registered but is a registered keyword followed by `_` and more text (the longest match at a word boundary, `AFTERLIFE_1`, `PROTECTION_FROM_RED`) is refused: its parameters can't be given in a phrase or a name.
+3. Every other well-formed name ("x") is accepted as before. That includes names the host reads without a macro (`HOST`, `DOUBLE_AGENDA`) and the deferred keywords. A malformed name keeps the error of the DSL.
+
+*Inline tokens.* `token_abilities` applies it to phrases outside the table of predefined tokens. Registration and play share that code, so the definition is UNSUPPORTED or the override refused, and under the `Warn` policy play leaves the token out with a `DEFINITION_ERROR` fault (#412). Phrases aren't parsed into parameters, so the definition, hash and id of every accepted token stay the same. Copies of permanents aren't checked: their abilities come from a definition and not from phrases. Type lines were already checked by #412; only tests were added.
+
+*`ADD_KEYWORD`.* `granted_keyword` applies it, in play and at registration.
+
+**No working grant becomes a fault.** Every place that reads a keyword was examined.
+
+- *Most of the host* reads a granted keyword only through its macro, so a refused instance did nothing: combat and damage facts, triggers (ward included), rules, activated abilities, and the replacements while a permanent is on the battlefield.
+- *Read by name alone:* haste, indestructible, ascend, changeling, devoid, start your engines and space sculptor. None of them has a parameter.
+- *Read from the printed face only, so a grant never reaches them:* the special actions (morph, disguise, suspend, plot, foretell), the choice of what an Aura enchants, the costs of a spell, madness, gift, impending, escape and time travel. The special actions read a cost as a compact mana string, one cost or a list, whichever of them the macro takes. Those forms stay accepted for grants, as do the short forms of enchant, plot, foretell and equip that planning accepts in print. The function that writes the short forms out is now shared with the smoke test.
+- *Suspend without parameters:* refused. The one reader by name (`trigger_keywords.rs`) looks at the printed face, and without its parameters the macro gives no upkeep trigger and no cast trigger.
+- *`HEXPROOF_FROM_[quality]`:* refused as a grant and as a phrase. Only the removal of a keyword reads that name; nothing makes the object hexproof. Keyword counters don't use `ADD_KEYWORD` and stay as they are.
+- *Being counted* by a predicate such as `HAS_KEYWORD` isn't working. An object with a bare `WARD` was counted and had no ward.
+- *An unknown parameter* of a keyword that is read by name (`HASTE` with `{"n":1}`) is refused although the keyword worked. The definition says something that play ignores (REQ-ING-008), and the same keyword in print is already refused.
+
+**Rationale:** REQ-ING-007, REQ-ING-008, REQ-DSL-014. The macro is the only definition of what a keyword's parameters are, so expanding it can't disagree with play. The registry is built once and shared; a check costs one expansion.
+
+**Existing replays and saves:**
+
+- *Replays.* Loading a log registers the definitions again. A card that is refused now becomes UNSUPPORTED, which also changes its hash. Under the default policy the match can't be created and loading returns an `Api` error. Under `Warn` the match is played again; loading then fails with `Diverged` where the state differs, or else with `Malformed`, because the pinned hash is that of the usable definition. Such a log is never replayed with another meaning. Logs without such a card are unaffected.
+- *Saves.* Restoring uses the definitions in the save and doesn't register them, so the card keeps its status. The answers are played again without the refused token or grant. If the state then differs, the save is refused as corrupt; otherwise the match goes on without it.
+
+**Alternatives:** parsing phrases into parameters (a feature of its own; it would change the hashes and ids of these tokens in replay logs); refusing every unknown name (it would refuse definitions that are accepted on purpose); a list of the keywords that need parameters (it could disagree with the macros); refusing the short forms of a cost for grants, since no grant of a special action is read today (the parameters would be valid in print, and the missing part is the host's).
+
+**Not covered:** a keyword inside `ADD_ABILITY` or `ADD_ABILITIES` has the same gap. Play builds it with another function, so this is left to #442, which can use `check_instance`.
+
+## #422 — Endless chains of state-based actions
+
+**Decision:** a chain of state-based actions in which only numbers grow that nothing reads is a mandatory loop, so the game is a draw. The event log no longer copies itself at each step.
+
+1. *When it is a draw.* In a run of consecutive checks of state-based actions, a check starts from the same position as an earlier one of that run, and since then:
+   - no player was asked anything, and nothing went on the stack or resolved;
+   - every logged event is a life gain, or counters put on an object;
+   - the positions are equal apart from those numbers. Waiting triggers are compared as a set, and limited-use effects by their exact remaining uses;
+   - nothing that functions now reads life, history, memory or that kind of counter: no static ability, no replacement effect (its "instead" part included), no live effect. Native code and expressions the check doesn't know count as reading;
+   - the kind of counter has no meaning in the rules.
+
+   The check for a repeated hash stays. In doubt it is not a draw: the chain goes on until it ends or its budget is spent, and then the match pauses as in #409.
+2. *Budget.* A smaller budget for such runs is #436.
+3. *Event log.* Sealed, shared blocks of 64 batches and a short tail. An append copies at most the tail, also while a snapshot is held, and each snapshot keeps its own value. The canonical bytes are the same. `batches()` and `batches_since(index)` return a view instead of a slice.
+4. *SRS.* The wording for §12.1 item 2 is in `docs/HUMAN_QUEUE.md`.
+5. *Scope.* The heartbeat and the check while an effect ends the turn or the combat phase (#409) use the same detection.
+
+**Readings where the decision is silent:**
+
+- *Where the memory lives.* It is a local value of one settlement, so it is neither saved nor hashed. A restored, forked or replayed match runs the settlement again and reaches the same verdict. A question, also a replayed one, advances the request number, which ends the run. The placement of triggers begins a new one.
+- *First check.* The run begins with the first check, but its position is remembered only from the second on, when an event has shown that a number grows. A game without such a chain pays nothing, and the draw comes one check later.
+- *The position without the numbers.* Every part of the match that can decide the next check is compared whole, without the caps of the loop hash. A life total counts only up to 1, because CR 704.5a reads no more of it. A chain that lifts a player from below 1 is therefore not cut short. Object ids are compared as they are, because no object is created or moves during a run.
+- *Counter kinds with a meaning:* those of the vocabulary with all variants, everything that begins with a sign or contains "/", `lore`, `level`, `time`, `age` and `fade`, whatever their case, and `charge` on an object with the station layout or keyword. `energy`, `ticket` and `experience` are excluded too, because they belong to players and nothing clears them for objects.
+- *A counter with a limit (CR 122.4)* on any permanent counts as a reader, whatever its kind.
+- *Any reader of a life total counts*, even if only counters grow.
+- *Triggered, activated and spell abilities aren't readers.* They do nothing until a check performs nothing.
+- *Power and toughness aren't readers.* What sets them is an effect or a counter that is looked at itself.
+- *Free-form parameters* of static abilities pass if they are plain values or decode as a typed part of the DSL. A word that names a life total, counters, history, memory or native code counts as reading, except for the known actions and events.
+- *Hidden cards are not looked at* (hands, libraries, face-down objects). No ability of theirs takes part in a check, and a verdict that depended on one would reveal it (REQ-CORE-004).
+- *Several players.* With a limited range of influence, a growing chain ends for the players of `exit_loop_group`, as a repeating one does.
+- *A printed replacement ability with a number of uses* (`shield`). The host never counts its uses: `rules_for_entrant` hands it out each time without reading `shield`, which only registered effects and sandbox injections honour. While such an ability functions, a chain in which a number grows is therefore never a draw, because it may be one that uses the ability up. The check for a repeated hash is unchanged: a position that repeats is a draw, whatever else is on the battlefield. So "gain 0 life instead" with a limited number of uses is still drawn, although it should run out. That case belongs to the separate defect that the uses are never counted (#451).
+
+**Probe of the caps in the loop position:** the position counts equal shields and equal one-shot delayed triggers only up to 32, which looked as if a chain that uses up more of them could be a wrong draw. It can't, and the tests written before any change passed. If two or more equal shields apply to an event, a player chooses one, which clears the window; 40 of them ask 39 times. Equal delayed triggers have the same condition and all trigger on the same event, so they are never used up one by one; two or more of them also ask for their order. The detector now compares the exact numbers above 32 anyway, because that is cheap: a hash that repeats with fewer of them left is recorded again and is no repeat. As many or more is still one, so a chain that keeps adding them is a draw as before.
+
+**Rationale:** CR 104.4b asks for "repeating a sequence of events with no way to stop", not for an identical position. No official ruling on growing numbers was found, so this is a judgement: if nothing reads the number, the next check does the same again. Triggers can't end the run, because under CR 704.3 they are put on the stack only after a check that performs nothing. A wrong draw is worse than a missed one, hence a whitelist whose matches list every variant. Undoing a pass restores the snapshot, log included, so the log needs only cheap snapshots.
+
+**Alternatives:** a draw after N similar steps (a threshold may lie beyond N); a general proof; covering chains that use the stack; leaving the log out of the snapshot; one shared buffer with a length (an undo would mix two branches); a hash of the position with coarser numbers in the detector itself (it would change the loop hash of every match).
 
 ## #421 — Triggers, open actions, subgames and other live state in the match checkpoint
 

@@ -63,6 +63,18 @@ pub(super) struct Hooks {
 pub(super) use crate::interp::moved_key;
 
 impl Hooks {
+    /// What outlives one check of the state-based actions: all of it but the work, the context
+    /// and the marks of the instruction being carried out, and the faults already published
+    /// (REQ-LOOP-001).
+    pub(super) fn lasting(&self) -> Hooks {
+        let mut out = self.clone();
+        out.current = None;
+        out.skipped_statics.clear();
+        out.flow.work = Default::default();
+        out.flow.begin_resolution(0);
+        out
+    }
+
     // REQ-CORE-006, REQ-NFR-006. Scheduled returns (CR 610.3) and the ends of
     // shields change how the match goes on. Written only when there are any.
     pub(super) fn encode_pending(&self, out: &mut Vec<u8>) {
@@ -580,10 +592,9 @@ impl World {
 
     /// The zone changes since the effect being carried out began.
     pub(super) fn effect_moves(&self) -> impl Iterator<Item = crate::zones::Moved> {
-        let batches = self.events.log().batches();
-        let start = self.play.hooks.flow.effect_start.unwrap_or(batches.len());
-        let since = batches.get(start..).unwrap_or_default();
-        since
+        let log = self.events.log();
+        let start = self.play.hooks.flow.effect_start.unwrap_or(log.len());
+        log.batches_since(start as u64)
             .iter()
             .flat_map(|b| &b.events)
             .filter_map(|e| match e.outcome {
@@ -615,10 +626,11 @@ impl World {
 
     /// What `id` became when it moved before the effect being carried out began.
     pub(super) fn moved_before_effect(&self, id: ObjectId) -> Option<ObjectId> {
-        let batches = self.events.log().batches();
-        let start = self.play.hooks.flow.effect_start.unwrap_or(batches.len());
-        let before = batches.get(..start).unwrap_or(batches);
-        let mut moves = before.iter().rev().flat_map(|b| &b.events);
+        let log = self.events.log();
+        let start = self.play.hooks.flow.effect_start.unwrap_or(log.len());
+        let since = log.batches_since(start as u64).len();
+        let before = log.batches().iter().rev().skip(since);
+        let mut moves = before.flat_map(|b| &b.events);
         moves.find_map(|e| match e.outcome {
             crate::events::Outcome::ZoneChange(m) if m.old == id && m.new != id => Some(m.new),
             _ => None,
@@ -694,9 +706,8 @@ impl World {
             let entered: Vec<_> = w
                 .events
                 .log()
-                .batches()
+                .batches_since(mark as u64)
                 .iter()
-                .skip(mark)
                 .flat_map(|b| &b.events)
                 .filter_map(|e| match e.outcome {
                     crate::events::Outcome::ZoneChange(m)

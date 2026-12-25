@@ -1238,6 +1238,43 @@ fn req_loop_001_ending_the_turn_in_a_loop_is_a_draw() {
     }
 }
 
+/// REQ-LOOP-001, REQ-TURN-003, REQ-API-002, REQ-CORE-006; CR 104.4b, 725.1c, 725.2c: a chain in
+/// which only a number that nothing reads grows is a draw as well, after a few checks. A match
+/// that was saved, forked or left to a timeout ends the same way with the same state.
+#[test]
+fn req_loop_001_ending_the_turn_while_a_number_grows_is_a_draw() {
+    for end in ENDS {
+        for instead in [
+            gain(lit(1)),
+            json!({"op":"PUT_COUNTERS","objects":{"ref":"SELF"},"kind":"charge","count":lit(1)}),
+        ] {
+            let mut m = undying(instead, end);
+            let saved = m.e.serialize_state(m.id).expect("saved");
+            let restored = m.e.deserialize_state(&saved).expect("restored");
+            let late = m.e.deserialize_state(&saved).expect("restored");
+            let forked =
+                m.e.fork_match(m.id, ForkOptions::default())
+                    .expect("forked");
+            let mut seen = vec![];
+            for id in [m.id, restored, forked, late] {
+                m.id = id;
+                let over = if id == late {
+                    m.e.submit_timeout(id, P2).expect("accepted").game_over
+                } else {
+                    m.try_answer(R::PassPriority).expect("accepted")
+                };
+                let over = over.expect("drawn");
+                assert_eq!(over.reason, crate::api::GameOverReason::Draw, "{end}");
+                assert!(over.winners.is_empty() && over.losers.is_empty());
+                assert!(m.life(P1) < 25, "{}", m.life(P1));
+                assert_eq!(public_faults(&m), 0);
+                seen.push(m.hash());
+            }
+            assert!(seen.iter().all(|s| *s == seen[0]), "{seen:?}");
+        }
+    }
+}
+
 /// REQ-LOOP-001, REQ-TURN-002, REQ-TURN-003, REQ-API-002, REQ-CORE-006; CR 725.1c, 725.2c: a chain
 /// of state-based actions that never repeats pauses the match, with one fault, and nothing more is
 /// done. The answer is accepted, a timeout and a restored match do the same.
@@ -1246,7 +1283,10 @@ fn req_loop_001_ending_the_turn_in_an_endless_chain_pauses() {
     use crate::turn::SETTLE_LIMIT;
     SETTLE_LIMIT.set(12);
     for end in ENDS {
-        let mut m = undying(gain(lit(1)), end);
+        // The amount reads the life total, so nothing shows that the chain never ends.
+        let one = json!({"MATH":{"op":"MIN","lhs":lit(1),
+            "rhs":{"PLAYER_ATTR":{"ref":"CONTROLLER","attr":"LIFE"}}}});
+        let mut m = undying(gain(one), end);
         let saved = m.e.serialize_state(m.id).expect("saved");
         let restored = m.e.deserialize_state(&saved).expect("restored");
         let late = m.e.deserialize_state(&saved).expect("restored");

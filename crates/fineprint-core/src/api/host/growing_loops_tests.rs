@@ -1,0 +1,491 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! Chains of state-based actions that never end (docs/DECISIONS.md "#422 — Endless chains of
+//! state-based actions"). Synthetic definitions only.
+use super::host_tests::world;
+use super::*;
+use crate::api::test_support::P1;
+use crate::choice::ChoiceSession;
+use crate::loops::{LoopConfig, LoopDetector, LoopVerdict};
+use crate::replacement::{Action, BusEventKind, EventMatcher, ReplacementEffect, Shield};
+use crate::turn::settle_before_priority;
+use fineprint_dsl::effect::Instruction;
+use serde_json::{Value, json};
+
+fn lit(n: i64) -> Value {
+    json!({"LITERAL":n})
+}
+
+fn gain(n: i64) -> Value {
+    json!({"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":lit(n)})
+}
+
+fn life(w: &World, p: PlayerId) -> i64 {
+    w.game.player(p).expect("player").life()
+}
+
+/// A world in which the 2/2 of player 1 has `abilities` and 2 damage marked on it.
+fn hurt(abilities: Value) -> (World, ObjectId) {
+    let (mut w, id) = world(3, 0);
+    let card = w.zones.object(id).expect("object").card;
+    let def = Arc::make_mut(&mut w.defs).get_mut(&card);
+    def.expect("definition").faces[0].abilities =
+        serde_json::from_value(abilities).expect("abilities");
+    w.game.set_active_player(Some(P1)).expect("active");
+    w.execute_one(crate::events::GameEvent::Damage {
+        source: None,
+        source_controller: None,
+        target: crate::events::DamageTarget::Object(id),
+        amount: 2,
+        combat: false,
+    })
+    .expect("damage");
+    (w, id)
+}
+
+/// Settles with a budget of `budget` checks. A question is answered by its default.
+fn settled(mut w: World, budget: u64) -> World {
+    let mut c = ChoiceContext::auto_default();
+    c.loops = Some(LoopDetector::new(LoopConfig::new(budget).expect("budget")));
+    settle_before_priority(&mut w, &mut c).expect("settles");
+    w
+}
+
+/// "If this would be put into a graveyard, `instead`", with the members of `extra`.
+fn stay(instead: Value, extra: Value) -> Value {
+    let mut a = json!({"kind":"REPLACEMENT","abilityId":"stay",
+        "match":{"event":"ZONE_CHANGE","affected":{"ref":"SELF"},"filters":{"to":"GRAVEYARD"}},
+        "replaceWith":[{"op":"INSTEAD","instructions":[instead]}]});
+    for (key, value) in extra.as_object().into_iter().flatten() {
+        a[key] = value.clone();
+    }
+    a
+}
+
+fn put(kind: &str, objects: Value) -> Value {
+    json!({"op":"PUT_COUNTERS","objects":objects,"kind":kind,"count":lit(1)})
+}
+
+fn me() -> Value {
+    json!({"ref":"SELF"})
+}
+
+fn my_life() -> Value {
+    json!({"PLAYER_ATTR":{"ref":"CONTROLLER","attr":"LIFE"}})
+}
+
+fn compare(lhs: Value, cmp: &str, n: i64) -> Value {
+    json!({"pred":"COMPARE","cmp":cmp,"lhs":lhs,"rhs":lit(n)})
+}
+
+fn rule(kind: &str, extra: Value) -> Value {
+    let mut a = json!({"kind":"STATIC","abilityId":"rule",
+        "effects":[{"type":"RULE","kind":kind}]});
+    for (key, value) in extra.as_object().into_iter().flatten() {
+        a[key] = value.clone();
+    }
+    a
+}
+
+/// Another permanent of player 1 with `abilities`.
+fn permanent(w: &mut World, abilities: Value) -> ObjectId {
+    let mut def = w.defs.values().next().expect("definition").clone();
+    def.faces[0].abilities = serde_json::from_value(abilities).expect("abilities");
+    let card = w.game.issue_card_id().expect("card");
+    Arc::make_mut(&mut w.defs).insert(card, def);
+    let to = MoveRequest::new(ZoneKind::Battlefield);
+    let id = w.zones.create_object(&mut w.ids, card, P1, to).expect("id");
+    w.permanents.enter(id, P1, 0).expect("enters");
+    id
+}
+
+/// How a chain ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum End {
+    /// CR 104.4b.
+    Draw,
+    /// The budget is spent (SRS 12.1 item 5).
+    Pause,
+    /// By itself.
+    Itself,
+}
+
+/// Settles `w` with a budget of 60 checks.
+fn end(w: World) -> (End, World) {
+    let w = settled(w, 60);
+    let end = match &w.game_over {
+        Some(over) if over.reason == GameOverReason::Draw => End::Draw,
+        _ if w.play.loop_paused => End::Pause,
+        _ => End::Itself,
+    };
+    (end, w)
+}
+
+/// How the chain of a creature with `abilities` ends.
+fn chain(abilities: Value) -> End {
+    end(hurt(abilities).0).0
+}
+
+/// REQ-LOOP-001; CR 104.4b, 704.3, 704.5a: decision 1's draws. A number that grows without
+/// anything reading it doesn't hide the loop, and triggers only wait meanwhile.
+#[test]
+fn req_loop_001_growing_numbers_nothing_reads_are_a_draw() {
+    let whenever = json!({"kind":"TRIGGERED","abilityId":"when","trigger":{"mode":"EVENT",
+        "event":{"kind":"LIFE_GAINED","subject":{"players":"ALL_PLAYERS"}}},"effect":[gain(1)]});
+    let (over, w) = end(hurt(json!([stay(gain(1), json!({}))])).0);
+    assert_eq!(over, End::Draw);
+    assert!(w.events.log().len() < 5, "after a few checks");
+    assert!(life(&w, P1) < 25, "{}", life(&w, P1));
+    let over = w.game_over.expect("over");
+    assert!(over.winners.is_empty() && over.losers.is_empty());
+    for abilities in [
+        json!([stay(put("charge", me()), json!({}))]),
+        json!([stay(put("test", me()), json!({}))]),
+        json!([stay(gain(1), json!({})), whenever]),
+        // The life total may be large, or the chain may have both numbers grow.
+        json!([stay(
+            json!({"op":"REPEAT","times":lit(2),"body":[gain(7)]}),
+            json!({})
+        )]),
+        json!([stay(
+            json!({"op":"IF","cond":compare(lit(1), "EQ", 1),
+            "then":[gain(1), put("charge", me())]}),
+            json!({})
+        )]),
+        // Keywords, rules and abilities that read something else.
+        json!([stay(gain(1), json!({})),
+            {"kind":"KEYWORD","abilityId":"f","keyword":"FLYING"},
+            {"kind":"KEYWORD","abilityId":"p","keyword":"PROTECTION","params":{"from":"EVERYTHING"}},
+            rule("DRAW_RULE", json!({"condition":{"pred":"CONTROLS","selector":
+                {"zones":["BATTLEFIELD"],"pred":"IS_LAND"}}}))]),
+        // The gain itself is modified, by the same amount each time.
+        json!([stay(
+            put("charge", me()),
+            json!({"condition":{"op":"NOT","condition":
+            {"pred":"HAS_COUNTER","kind":"test"}}})
+        )]),
+    ] {
+        assert_eq!(chain(abilities.clone()), End::Draw, "{abilities}");
+    }
+}
+
+/// REQ-LOOP-001, REQ-SBA-001; CR 104.4b, 704.5a: a chain that ends by itself is played to its end.
+#[test]
+fn req_loop_001_chains_that_end_are_played_to_their_end() {
+    let lose = json!({"op":"LOSE_LIFE","player":{"ref":"CONTROLLER"},"amount":lit(1)});
+    let (over, w) = end(hurt(json!([stay(lose, json!({}))])).0);
+    assert_eq!((over, life(&w, P1)), (End::Itself, 0));
+    assert_eq!(w.game_over.expect("over").losers, [P1]);
+    // It applies only below 50 life, or until 50 life was gained this turn.
+    let gained = json!({"HISTORY":{"LIFE_GAINED_THIS_TURN":{"player":{"ref":"CONTROLLER"}}}});
+    for condition in [compare(my_life(), "LT", 50), compare(gained, "LT", 30)] {
+        let (over, w) = end(hurt(json!([stay(gain(1), json!({"condition":condition}))])).0);
+        assert_eq!((over, life(&w, P1)), (End::Itself, 50));
+        assert_eq!(w.zones.len(ZoneId::Graveyard(P1)), 1);
+    }
+    // It applies only while it has fewer than 30 counters.
+    let few = json!({"pred":"COMPARE","cmp":"LT","rhs":lit(30),
+        "lhs":{"ATTR":{"ref":"SELF","attr":{"COUNTERS":"charge"}}}});
+    let (over, w) = end(hurt(json!([stay(put("charge", me()), json!({"condition":few}))])).0);
+    assert_eq!(over, End::Itself);
+    assert_eq!(w.zones.len(ZoneId::Graveyard(P1)), 1);
+}
+
+/// REQ-LOOP-001; CR 104.4b, 122.1a-j, 702.184a, 711.2a, 704.5s: a counter with a meaning in the
+/// rules never makes a draw, whatever its spelling; nor does a player's counter.
+#[test]
+fn req_loop_001_counters_with_a_meaning_are_no_draw() {
+    let other = |w: &mut World| permanent(w, json!([]));
+    for kind in [
+        "level",
+        "Level",
+        "lore",
+        "time",
+        "age",
+        "fade",
+        "stun",
+        "hone",
+        "loyalty",
+        "defense",
+        "+1/+0",
+        "+0/+0",
+        "flying",
+        "hexproof from red",
+        "energy",
+        "ticket",
+        "rad",
+        "poison",
+    ] {
+        let (mut w, _) = hurt(json!([stay(
+            put(kind, json!({"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"})),
+            json!({})
+        )]));
+        other(&mut w);
+        let (over, _) = end(w);
+        assert_ne!(over, End::Draw, "{kind}");
+    }
+    // A charge counter on a station card, by the layout or by the keyword.
+    let station = json!({"kind":"KEYWORD","abilityId":"s","keyword":"STATION"});
+    assert_eq!(
+        chain(json!([stay(put("charge", me()), json!({})), station])),
+        End::Pause
+    );
+    let (mut w, id) = hurt(json!([stay(put("charge", me()), json!({}))]));
+    let card = w.zones.object(id).expect("object").card;
+    let def = Arc::make_mut(&mut w.defs)
+        .get_mut(&card)
+        .expect("definition");
+    def.layout = fineprint_dsl::card::LayoutBehavior::Station;
+    assert_eq!(end(w).0, End::Pause);
+    assert_eq!(
+        chain(json!([stay(
+            put("charge", json!({"ref":"CONTROLLER"})),
+            json!({})
+        )])),
+        End::Pause
+    );
+}
+
+/// REQ-LOOP-001; CR 104.4b: whatever reads the number, or may read it, prevents the draw, on
+/// whatever object and wherever it functions.
+#[test]
+fn req_loop_001_a_reader_prevents_the_draw() {
+    let reads = compare(my_life(), "GE", 1000);
+    let history = compare(
+        json!({"HISTORY":{"LIFE_GAINED_THIS_TURN":{"player":{"ref":"CONTROLLER"}}}}),
+        "GE",
+        1000,
+    );
+    let memory = compare(json!({"MEMORY":"n"}), "GE", 1000);
+    let elsewhere = |to: &str, replace: Value| {
+        json!([{"kind":"REPLACEMENT","abilityId":"other",
+        "match":{"event":"DRAWN","affected":{"players":"ALL_PLAYERS"}},"replaceWith":replace,
+        "functionsIn":[to]}])
+    };
+    let native = json!([{"op":"INSTEAD","instructions":[
+        {"op":"NATIVE_EFFECT","id":"native.turn.end_turn","version":1,"params":{}}]}]);
+    let amount = json!([{"op":"INSTEAD","instructions":[
+        {"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":my_life()}]}]);
+    let quiet = json!([{"op":"INSTEAD","instructions":[gain(1)]}]);
+    let given = json!({"kind":"STATIC","abilityId":"gives","effects":[{"type":"CHAR","layer":"6",
+        "affected":{"zones":["BATTLEFIELD"],"pred":"IS_LAND"},
+        "modification":{"op":"ADD_ABILITY",
+            "ability":rule("MAX_HAND_SIZE", json!({"condition":reads}))}}]});
+    let cases = [
+        (
+            json!([rule("MAX_HAND_SIZE", json!({"condition":reads}))]),
+            End::Pause,
+        ),
+        (
+            json!([rule("MAX_HAND_SIZE", json!({"condition":history}))]),
+            End::Pause,
+        ),
+        (
+            json!([rule("MAX_HAND_SIZE", json!({"condition":memory}))]),
+            End::Pause,
+        ),
+        (json!([rule("MAX_HAND_SIZE", json!({}))]), End::Draw),
+        (json!([given]), End::Pause),
+        (elsewhere("BATTLEFIELD", native), End::Pause),
+        (elsewhere("BATTLEFIELD", amount.clone()), End::Pause),
+        (elsewhere("BATTLEFIELD", quiet), End::Draw),
+        // It doesn't function there.
+        (elsewhere("GRAVEYARD", amount.clone()), End::Draw),
+    ];
+    for (abilities, expected) in cases {
+        let (mut w, _) = hurt(json!([stay(gain(1), json!({}))]));
+        permanent(&mut w, abilities.clone());
+        assert_eq!(end(w).0, expected, "{abilities}");
+    }
+    // The same in a graveyard and in exile, face up; a hidden card says nothing.
+    for (zone, expected) in [
+        (ZoneKind::Graveyard, End::Pause),
+        (ZoneKind::Hand, End::Draw),
+        (ZoneKind::Library, End::Draw),
+    ] {
+        let (mut w, _) = hurt(json!([stay(gain(1), json!({}))]));
+        let mut def = w.defs.values().next().expect("definition").clone();
+        def.faces[0].abilities =
+            serde_json::from_value(elsewhere("GRAVEYARD", amount.clone())).expect("abilities");
+        let card = w.game.issue_card_id().expect("card");
+        Arc::make_mut(&mut w.defs).insert(card, def);
+        let to = MoveRequest::new(zone);
+        w.zones.create_object(&mut w.ids, card, P1, to).expect("id");
+        assert_eq!(end(w).0, expected, "{zone:?}");
+    }
+    // Native code in the chain, and an amount that is read.
+    for instead in [
+        json!({"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"MATH":{"op":"MIN",
+            "lhs":my_life(),"rhs":lit(1)}}}),
+        json!({"op":"IF","cond":reads,"then":[gain(2)],"else":[gain(1)]}),
+    ] {
+        assert_eq!(
+            chain(json!([stay(instead.clone(), json!({}))])),
+            End::Pause,
+            "{instead}"
+        );
+    }
+}
+
+/// REQ-LOOP-001; CR 104.4b, 611.2b, 704.5g: a creature whose toughness an effect raises for as long
+/// as a life total is low, and one that a life total saves.
+#[test]
+fn req_loop_001_toughness_that_depends_on_life_ends_the_chain() {
+    // -1/-1 for as long as its controller has less than 40 life.
+    let (mut w, id) = hurt(json!([stay(gain(1), json!({}))]));
+    w.events.markers_mut().clear_all_damage();
+    let weaker: Instruction = serde_json::from_value(json!({"op":"CREATE_CONTINUOUS_EFFECT",
+        "effects":[{"type":"CHAR","layer":"7c","affected":{"ref":"SELF"},
+            "modification":{"op":"MODIFY_PT","power":-2,"toughness":-2}}],
+        "duration":{"kind":"FOR_AS_LONG_AS","predicate":compare(my_life(), "LT", 40)}}))
+    .expect("instruction");
+    let mut c = ChoiceContext::auto_default();
+    w.instruction(&mut c, &environment::context(P1, id), &weaker)
+        .expect("weaker");
+    let (over, w) = end(w);
+    assert_eq!((over, life(&w, P1)), (End::Itself, 40));
+    assert_eq!(w.zones.len(ZoneId::Graveyard(P1)), 0);
+}
+
+/// REQ-LOOP-001; CR 104.4b: the uses of a printed replacement ability aren't counted yet, so a
+/// chain in which a number grows is never a draw while one functions. It says nothing about a
+/// position that repeats: an unrelated one doesn't stop that draw.
+#[test]
+fn req_loop_001_a_printed_shield_is_no_draw_while_a_number_grows() {
+    for instead in [gain(1), put("charge", me())] {
+        for shield in [json!({"uses":1}), json!({"uses":40})] {
+            let abilities = json!([stay(instead.clone(), json!({"shield":shield}))]);
+            assert_ne!(chain(abilities), End::Draw, "{instead} {shield}");
+        }
+        assert_eq!(chain(json!([stay(instead.clone(), json!({}))])), End::Draw);
+    }
+    for (instead, expected) in [(gain(0), End::Draw), (gain(1), End::Pause)] {
+        let (mut w, _) = hurt(json!([stay(instead.clone(), json!({}))]));
+        permanent(&mut w, json!([stay(gain(1), json!({"shield":{"uses":1}}))]));
+        assert_eq!(end(w).0, expected, "{instead}");
+    }
+}
+
+/// REQ-LOOP-001; CR 104.4b, 603.7b, 615.7: the exact numbers of equal shields and one-shot delayed
+/// triggers are kept where the position stops counting them.
+#[test]
+fn req_loop_001_reserves_hold_what_the_position_caps() {
+    let with = |shields: u64, delayed: u64, one_shot: bool| {
+        let (mut w, id) = hurt(json!([]));
+        for n in 0..shields {
+            w.replacements.add(keeps(n + 1, id)).expect("effect");
+        }
+        let ability = json!({"kind":"TRIGGERED","abilityId":"d","trigger":{"mode":"PHASE_STEP",
+            "step":"END","whose":{"ref":"CONTROLLER"}},"effect":[gain(1)]});
+        for _ in 0..delayed {
+            let ability = serde_json::from_value(ability.clone()).expect("ability");
+            let fineprint_dsl::ability::AbilityAST::Triggered(ability) = ability else {
+                panic!("not a trigger");
+            };
+            let all = &mut w.play.hooks.flow.delayed;
+            all.register(id, P1, ability, BTreeMap::new(), one_shot);
+        }
+        let counts: Vec<u64> = w.reserves().into_values().collect();
+        (counts, w.loop_position())
+    };
+    assert_eq!(with(0, 0, true).0, [0; 0]);
+    assert_eq!(with(32, 32, true).0, [0; 0]);
+    assert_eq!(with(33, 0, true).0, [33]);
+    assert_eq!(with(40, 35, true).0.len(), 2);
+    // One with a duration isn't used up.
+    assert_eq!(with(0, 40, false).0, [0; 0]);
+    assert_eq!(with(40, 40, true).1, with(39, 38, true).1);
+
+    // Fewer of them than before is no repeat, as many or more is.
+    let (w, _) = hurt(json!([]));
+    let mut d = LoopDetector::new(LoopConfig::new(20).expect("budget"));
+    let position = w.loop_position();
+    let mut left = |n: Option<u64>| {
+        d.set_reserves(n.map(|n| (vec![1], n)).into_iter().collect());
+        d.observe(&w.game, &position).expect("observed")
+    };
+    for n in [Some(35), Some(34), Some(33), None] {
+        assert_eq!(left(n), LoopVerdict::Continue, "{n:?}");
+    }
+    assert!(matches!(left(Some(33)), LoopVerdict::MandatoryLoop(draw)
+        if (draw.first_seen_step, draw.repeated_at_step) == (3, 4)));
+}
+
+/// REQ-LOOP-001; CR 104.4b, 733.6: a player who is asked can stop the chain, so it never becomes a
+/// draw, also when the same answers are replayed.
+#[test]
+fn req_loop_001_an_optional_replacement_is_no_draw() {
+    for answer in [ChoiceResponse::Yes, ChoiceResponse::No] {
+        let (w, _) = hurt(json!([stay(gain(1), json!({"optional":true}))]));
+        let mut session = ChoiceSession::start(w, |w: &mut World, c: &mut ChoiceContext<'_>| {
+            c.loops = Some(LoopDetector::new(LoopConfig::new(60).expect("budget")));
+            settle_before_priority(w, c).map(|_| ())
+        })
+        .expect("starts");
+        for asked in 0..8 {
+            let Some(q) = session.pending() else {
+                assert_eq!((asked, &answer), (1, &ChoiceResponse::No));
+                break;
+            };
+            let id = q.request_id;
+            session.submit(id, answer.clone()).expect("accepted");
+        }
+        assert_eq!(session.pending().is_some(), answer == ChoiceResponse::Yes);
+    }
+}
+
+/// "The next time `id` would change zones, it doesn't."
+fn keeps(n: u64, id: ObjectId) -> ReplacementEffect {
+    let mut matcher = EventMatcher::new(BusEventKind::ZoneChange);
+    matcher.affected_object = Some(id);
+    let key = fineprint_base::ids::EffectId::new(n);
+    ReplacementEffect::new(key, matcher, Action::Instead(vec![]))
+        .with_shield(Shield::Uses(1))
+        .with_description("stay".to_owned())
+}
+
+/// REQ-LOOP-001; CR 104.4b, 616.1: a chain that uses up more than 32 equal one-use replacements
+/// ends by itself, so it is no draw. Whenever two or more of them could apply, a player chooses.
+#[test]
+fn req_loop_001_equal_shields_run_out() {
+    let (mut w, id) = hurt(json!([]));
+    for n in 0..40 {
+        w.replacements.add(keeps(n + 1, id)).expect("effect");
+    }
+    let mut c = ChoiceContext::auto_default();
+    c.loops = Some(LoopDetector::new(LoopConfig::new(100).expect("budget")));
+    settle_before_priority(&mut w, &mut c).expect("settles");
+    let asked = c.next_request_id().get() - ChoiceContext::auto_default().next_request_id().get();
+    assert_eq!(asked, 39, "one question for each but the last");
+    assert!(w.game_over.is_none(), "{:?}", w.game_over);
+    assert!(!w.play.loop_paused);
+    assert!(w.replacements.is_empty());
+    assert_eq!(w.zones.len(ZoneId::Graveyard(P1)), 1);
+}
+
+/// REQ-LOOP-001, REQ-EVENT-002; CR 104.4b, 603.3b, 603.7b: more than 32 equal one-shot delayed
+/// triggers all trigger on the same event, so no chain uses them up one by one.
+#[test]
+fn req_loop_001_req_event_002_equal_delayed_triggers_fire_together() {
+    let (mut w, id) = hurt(json!([
+        {"kind":"REPLACEMENT","abilityId":"stay",
+            "match":{"event":"ZONE_CHANGE","affected":{"ref":"SELF"},"filters":{"to":"GRAVEYARD"}},
+            "replaceWith":[{"op":"INSTEAD","instructions":[
+                {"op":"LOSE_LIFE","player":{"ref":"CONTROLLER"},"amount":lit(1)}]}]}]));
+    let mut c = ChoiceContext::auto_default();
+    let delayed: Instruction = serde_json::from_value(json!({"op":"CREATE_DELAYED_TRIGGER",
+            "oneShot":true,"trigger":{"mode":"EVENT","event":{"kind":"LIFE_LOST",
+                "subject":{"players":"ALL_PLAYERS"}}},"effect":[gain(1)]}))
+    .expect("instruction");
+    for _ in 0..40 {
+        w.instruction(&mut c, &environment::context(P1, id), &delayed)
+            .expect("registered");
+    }
+    w.sba_pass(&mut c).expect("passes");
+    assert_eq!(w.play.waiting.len(), 40);
+    assert!(w.play.hooks.flow.delayed.is_empty());
+    settle_before_priority(&mut w, &mut c).expect("settles");
+    assert_eq!(w.game_over.expect("over").losers, [P1]);
+}

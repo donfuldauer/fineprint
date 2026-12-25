@@ -28,7 +28,7 @@ use crate::combat::{
 use crate::effects::EffectHost;
 use crate::events::{CounterTarget, DamageTarget, EventBatch, GameEvent, Step};
 use crate::interp::{EvalContext, PlayerStat, resolve_players, select_filtered, select_objects};
-use crate::keywords::{KeywordFacts, KeywordRegistry};
+use crate::keywords::KeywordFacts;
 use crate::layers::{
     EffectOrigin, Evaluated, PlayerAffected, PostLayerEffects, PostLayerEnvironment, RuleEffect,
     RuleEntry, RuleSet, build_rule_set, literal_of,
@@ -75,10 +75,8 @@ fn has(card: &Evaluated, keyword: &str) -> bool {
     keywords(card).any(|k| k.keyword == keyword)
 }
 
-// The built-in macro definitions are immutable. Expansions still belong to
-// the individual ability, and custom registries remain independent.
-pub(super) static ALL_KEYWORDS: std::sync::LazyLock<KeywordRegistry> =
-    std::sync::LazyLock::new(KeywordRegistry::with_all);
+// Expansions still belong to the individual ability.
+pub(super) use crate::keywords::ALL_KEYWORDS;
 
 fn facts(card: &Evaluated) -> KeywordFacts {
     let mut facts = KeywordFacts::default();
@@ -1822,11 +1820,9 @@ impl World {
         for (batch, event) in self
             .events
             .log()
-            .batches()
+            .batches_since(before.events.log().len() as u64)
             .iter()
-            .enumerate()
-            .skip(before.events.log().len())
-            .flat_map(|(i, b)| b.events.iter().map(move |e| (i, e)))
+            .flat_map(|b| b.events.iter().map(move |e| (b.index, e)))
         {
             let GameEvent::Damage {
                 source,

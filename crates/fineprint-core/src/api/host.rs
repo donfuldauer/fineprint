@@ -47,6 +47,8 @@ mod subgame;
 mod variants;
 pub(super) use leader::Command;
 mod layouts;
+mod loop_growth;
+mod loop_reads;
 mod loop_state;
 mod multiplayer;
 pub(crate) use layouts::room_base;
@@ -1005,6 +1007,17 @@ impl HeartbeatHost for World {
     fn loop_components(&self) -> crate::loops::LoopComponents {
         self.loop_position()
     }
+    fn loop_reserves(&self) -> BTreeMap<Vec<u8>, u64> {
+        self.reserves()
+    }
+    fn loop_growth(
+        &self,
+        run: &mut crate::loops::GrowthRun,
+        request: u64,
+        step: u64,
+    ) -> Option<crate::loops::LoopDraw> {
+        self.judge_growth(run, request, step)
+    }
     fn loop_halt(&mut self, verdict: crate::loops::LoopVerdict) {
         use crate::loops::LoopVerdict;
         match verdict {
@@ -1903,6 +1916,8 @@ mod transformed_tests;
 mod casting_leads_tests;
 #[cfg(test)]
 mod definition_tests;
+#[cfg(test)]
+mod growing_loops_tests;
 #[cfg(test)]
 mod inline_tokens_tests;
 #[cfg(test)]

@@ -375,7 +375,7 @@ impl World {
         self.memories = trial.memories;
         self.lki = trial.lki;
         self.replacements = trial.replacements;
-        for batch in &trial.events.log().batches()[offset..] {
+        for batch in trial.events.log().batches_since(offset as u64) {
             self.journal_batch(batch, &before);
         }
         self.events = trial.events;
@@ -779,7 +779,7 @@ impl HeartbeatHost for World {
         self.memories = trial.memories;
         self.lki = trial.lki;
         self.replacements = trial.replacements;
-        for batch in &trial.events.log().batches()[offset..] {
+        for batch in trial.events.log().batches_since(offset as u64) {
             self.journal_batch(batch, &before);
         }
         self.events = trial.events;
