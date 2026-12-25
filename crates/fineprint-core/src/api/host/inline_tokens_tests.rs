@@ -1397,30 +1397,33 @@ fn req_ing_007_nested_grants_are_bounded() {
 #[test]
 fn req_api_005_logs_with_a_card_that_is_refused_now_do_not_load() {
     use crate::replay::{ReplayError, ReplayLog, load_replay_log};
-    let ability = activated("held", token("ward 2"));
-    let usable = card("test.maker", "Artifact", json!([ability]));
-    let (mut e, id) = create(std::slice::from_ref(&usable));
-    for _ in 0..3 {
-        step(&mut e, id);
+    // CR 603.3d. Neither can a cost on a mode of a triggered ability be paid.
+    let costed = modal(triggered("held", json!({})), &[paid("a", 5, true)]);
+    for ability in [activated("held", token("ward 2")), costed] {
+        let usable = card("test.maker", "Artifact", json!([ability]));
+        let (mut e, id) = create(std::slice::from_ref(&usable));
+        for _ in 0..3 {
+            step(&mut e, id);
+        }
+        let mut log = e.export_replay_log(id).expect("log");
+        let pin = log.header.definition_hashes.get_mut("test.maker");
+        // As the engine wrote it while the card was AUTO_PARSED.
+        *pin.expect("pin") = usable.definition_hash.clone();
+        let database = [usable];
+        let load = |log: &ReplayLog| load_replay_log(&mut RulesEngine::new(), log, &database, None);
+        let refused = load(&log).expect_err("refused");
+        assert!(
+            matches!(
+                refused,
+                ReplayError::Malformed(_) | ReplayError::Diverged { .. }
+            ),
+            "{refused}"
+        );
+        log.header.format.card_policy.on_unsupported = PolicyAction::Reject;
+        log.header.format_hash = crate::replay::format_hash(&log.header.format).expect("hash");
+        let refused = load(&log).expect_err("refused");
+        assert!(matches!(refused, ReplayError::Api(_)), "{refused}");
     }
-    let mut log = e.export_replay_log(id).expect("log");
-    let pin = log.header.definition_hashes.get_mut("test.maker");
-    // As the engine wrote it while the card was AUTO_PARSED.
-    *pin.expect("pin") = usable.definition_hash.clone();
-    let database = [usable];
-    let load = |log: &ReplayLog| load_replay_log(&mut RulesEngine::new(), log, &database, None);
-    let refused = load(&log).expect_err("refused");
-    assert!(
-        matches!(
-            refused,
-            ReplayError::Malformed(_) | ReplayError::Diverged { .. }
-        ),
-        "{refused}"
-    );
-    log.header.format.card_policy.on_unsupported = PolicyAction::Reject;
-    log.header.format_hash = crate::replay::format_hash(&log.header.format).expect("hash");
-    let refused = load(&log).expect_err("refused");
-    assert!(matches!(refused, ReplayError::Api(_)), "{refused}");
 }
 
 /// The card kind and an ability "held" of each kind and at each depth that has the characteristic
@@ -2561,4 +2564,202 @@ fn req_ing_008_tokens_are_reported_before_destinations() {
     held["effect"] = json!([moves("STACK"), token("double-strike")]);
     let why = fault_of(&held).expect("fault");
     assert!(why.starts_with("held: invalid token: "), "{why}");
+}
+
+/// A mode that gains `gain` life, with a cost of 3 life if `costed`.
+fn paid(id: &str, gain: u64, costed: bool) -> Value {
+    let mut m = json!({"id":id,"effect":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},
+        "amount":{"LITERAL":gain}}]});
+    if costed {
+        m["cost"] = json!([{"cost":"PAY_LIFE","amount":{"LITERAL":3}}]);
+    }
+    m
+}
+
+/// `ability` with one of `modes` instead of an effect.
+fn modal(mut ability: Value, modes: &[Value]) -> Value {
+    ability["effect"] = json!([]);
+    ability["modes"] = json!({"min":1,"max":1,"modes":modes});
+    ability
+}
+
+/// REQ-ING-007, REQ-ING-008, REQ-DSL-006, CR 603.3c, 603.3d: a cost on any mode of a triggered ability
+/// is a fault that names the ability and the mode, in print, granted, in the effect of a delayed or
+/// reflexive trigger and in a parameter of a keyword. An override with it is refused.
+#[test]
+fn req_ing_008_costs_on_modes_of_triggered_abilities_are_faults() {
+    let any = paid("x", 1, false);
+    let first = [paid("free", 7, false), paid("dear", 5, true)];
+    let second = [paid("dear", 5, true), paid("free", 7, false)];
+    for modes in [&first[..], &second, &first[1..]] {
+        let printed = modal(triggered("held", any.clone()), modes);
+        unusable("Artifact", &printed, &["ability held", "mode dear", "cost"]);
+        let inner = modal(triggered("inner", any.clone()), modes);
+        let parts = ["held: ", "ability inner", "mode dear", "cost"];
+        for m in [
+            json!({"op":"ADD_ABILITY","ability":inner}),
+            json!({"op":"ADD_ABILITIES","abilities":[inner]}),
+        ] {
+            unusable("Artifact", &grants("held", m.clone()), &parts);
+            // Also in a delayed and in a reflexive trigger.
+            for i in nestings(&resolved("6", m)) {
+                unusable("Artifact", &activated("held", i), &parts);
+            }
+        }
+        let backup = json!({"kind":"KEYWORD","abilityId":"held","keyword":"BACKUP",
+            "params":{"n":1,"ability":inner}});
+        unusable("Artifact", &backup, &parts);
+    }
+}
+
+/// REQ-ING-008, REQ-DSL-005, REQ-DSL-007, CR 700.2h, 118.8a, 602.2b: a spell and an activated ability
+/// charge the cost of a mode, so it stays accepted there, also when the ability is granted. So do the
+/// modes of a trigger and of an instruction without one, and a matcher of the same kind.
+#[test]
+fn req_ing_008_modes_that_work_stay_accepted() {
+    let any = paid("x", 1, false);
+    let costed = [paid("dear", 5, true), paid("free", 7, false)];
+    let free = [paid("a", 5, false), paid("b", 7, false)];
+    let mut on_trigger = modal(triggered("held", any.clone()), &free);
+    on_trigger["trigger"]["event"] = json!({"kind":"TRIGGERED"});
+    let inner = modal(activated("inner", any.clone()), &costed);
+    let choose = json!({"op":"CHOOSE_MODE","chooser":{"ref":"CONTROLLER"},"min":1,"max":1,
+        "modes":free});
+    for held in [
+        modal(spell("held", any.clone()), &costed),
+        modal(activated("held", any.clone()), &costed),
+        modal(triggered("held", any), &free),
+        on_trigger,
+        grants("held", json!({"op":"ADD_ABILITY","ability":inner})),
+        triggered("held", choose),
+    ] {
+        assert_eq!(fault_of(&held), None, "{held}");
+        let d = card(
+            "test.maker",
+            if held["kind"] == "SPELL" {
+                "Sorcery"
+            } else {
+                "Artifact"
+            },
+            json!([held]),
+        );
+        assert_eq!(
+            registered(&d),
+            (SupportStatus::AutoParsed, vec![]),
+            "{held}"
+        );
+    }
+}
+
+/// REQ-ING-008, R12: what only looks like a triggered ability is none. A keyword doesn't read the
+/// value of a parameter that it doesn't know, so nothing is judged there.
+#[test]
+fn req_ing_008_lookalikes_of_triggered_abilities_are_no_faults() {
+    let costed = [paid("dear", 5, true)];
+    let real = modal(triggered("inner", json!({})), &costed);
+    let holding = |v: &Value| json!({"kind":"KEYWORD","abilityId":"held","keyword":"FLYING","params":{"note":v}});
+    assert!(fault_of(&holding(&real)).is_some(), "the walk reaches it");
+    let mut no_trigger = real.clone();
+    no_trigger.as_object_mut().expect("map").remove("trigger");
+    let mut extra = real.clone();
+    extra["note"] = json!(1);
+    let mut unread_cost = real.clone();
+    unread_cost["modes"]["modes"][0]["cost"] = json!([]);
+    let mut odd_modes = real.clone();
+    odd_modes["modes"] = json!([{"cost":1}]);
+    let mut odd_list = real.clone();
+    odd_list["modes"]["modes"] = json!({"cost":1});
+    for v in [no_trigger, extra, unread_cost, odd_modes, odd_list] {
+        assert_eq!(fault_of(&holding(&v)), None, "{v}");
+    }
+}
+
+/// The labels and the costs of the modes in one question.
+type Offer = (Vec<String>, Vec<String>);
+
+/// The life of the first player, the offered modes and the reasons of the faults of a match with
+/// only `ability` under the Warn policy.
+fn play_modes(kind: &str, ability: &Value) -> (BTreeSet<i64>, Vec<Offer>, Vec<String>) {
+    let viewers = [Viewer::Player(P1), Viewer::Player(P2), Viewer::Spectator];
+    let (mut lives, mut offered, mut why) = (BTreeSet::new(), vec![], vec![]);
+    let d = card("test.maker", kind, json!([ability]));
+    let (mut e, id, ended) = play(&[d], 30, |e, id| {
+        let state = json!(e.get_omniscient_state(id).expect("state"));
+        lives.insert(state["players"][0]["life"].as_i64().expect("life"));
+        let q = e.get_pending_choice(id).expect("session").expect("choice");
+        if let ChoicePayload::ChooseModes {
+            labels, mode_costs, ..
+        } = q.payload
+        {
+            offered.push((labels, mode_costs));
+        }
+        why.extend(reasons(e, id));
+        for v in viewers {
+            // REQ-CORE-004. Only the trusted host gets the reason.
+            let events = json!(e.get_domain_events(id, v).expect("events"));
+            for event in events.as_array().expect("list") {
+                if event["type"] == "EngineFaultEvent" {
+                    assert_eq!(event["kind"], crate::loops::DEFINITION_ERROR);
+                    assert_eq!(event["details"], Value::Null);
+                }
+            }
+        }
+    });
+    assert_eq!(ended, None, "{ability}");
+    assert_eq!(save(&mut e, id), Ok(()), "{ability}");
+    (lives, offered, why)
+}
+
+/// REQ-EVENT-002, REQ-NET-004, REQ-CORE-004, CR 603.3c, 603.3d: under the Warn policy a costed mode of
+/// a trigger never happens for free. Another mode can be chosen, and without one the ability is
+/// removed. Each time it is reported to the trusted host alone.
+#[test]
+fn req_event_002_costed_modes_of_a_trigger_never_happen_for_free() {
+    let enters = |modes: &[Value]| modal(triggered("enters", json!({})), modes);
+    let one_left = enters(&[paid("a", 5, true), paid("b", 7, false)]);
+    let (lives, offered, why) = play_modes("Artifact", &one_left);
+    assert!(
+        lives.contains(&27) && lives.iter().all(|n| (n - 20) % 7 == 0),
+        "{lives:?}"
+    );
+    assert!(!offered.is_empty());
+    let only = (vec!["b".to_owned()], vec![]);
+    assert!(offered.iter().all(|o| *o == only), "{offered:?}");
+    assert!(
+        why.iter().all(|w| w.contains(": a; ability=enters")),
+        "{why:?}"
+    );
+    assert!(!why.is_empty());
+
+    let (lives, offered, why) = play_modes("Artifact", &enters(&[paid("a", 5, true)]));
+    assert_eq!(lives, [20].into());
+    assert!(offered.is_empty());
+    assert!(
+        !why.is_empty() && why.iter().all(|w| w.contains(": a; ability=enters")),
+        "{why:?}"
+    );
+}
+
+/// REQ-CAST-001, REQ-DSL-007, CR 700.2h, 118.8a, 602.2b: a spell and an activated ability still list
+/// the cost of a mode and charge it.
+#[test]
+fn req_cast_001_costed_modes_of_spells_and_activated_abilities_are_paid() {
+    let modes = [paid("a", 5, true), paid("b", 7, false)];
+    for (kind, ability) in [
+        ("Sorcery", modal(spell("held", json!({})), &modes)),
+        ("Artifact", modal(activated("held", json!({})), &modes)),
+    ] {
+        let (lives, offered, why) = play_modes(kind, &ability);
+        assert!(lives.contains(&17) && lives.contains(&22), "{lives:?}");
+        assert!(!lives.contains(&25), "{lives:?}");
+        assert!(!offered.is_empty());
+        for (labels, costs) in &offered {
+            assert_eq!(labels, &["a", "b"]);
+            assert!(
+                costs.len() == 2 && !costs[0].is_empty() && costs[1].is_empty(),
+                "{costs:?}"
+            );
+        }
+        assert_eq!(why, Vec::<String>::new());
+    }
 }
