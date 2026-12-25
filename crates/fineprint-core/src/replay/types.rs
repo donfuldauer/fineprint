@@ -291,6 +291,11 @@ pub struct ReplayLoadResult {
     /// (inline tokens, copies) that the replayed prefix has not made yet, so nothing confirms
     /// their recorded hashes. Empty when every action was replayed and on any drift.
     pub unconfirmed_definitions: Vec<String>,
+    /// The ids, ascending, of the definitions that the replayed match made but no longer has (for
+    /// example a token of a finished subgame) and that the log does not pin, so nothing confirms
+    /// their hashes. Only logs of an exporter before CR-112 have such definitions. Empty on any
+    /// drift.
+    pub unpinned_definitions: Vec<String>,
 }
 
 /// An error of the replay module (REQ-API-005, R12).

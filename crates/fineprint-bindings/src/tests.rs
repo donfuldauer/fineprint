@@ -605,10 +605,11 @@ fn choice_advice_matches_legality_after_a_free_mulligan() {
     panic!("expected to reach a request with no legal redraw");
 }
 
-/// REQ-API-005, REQ-API-002: the log of a match that created inline tokens loads through the
-/// binding, which reports what a prefix has not confirmed as `unconfirmedDefinitions`.
-#[test]
-fn req_api_005_replay_with_inline_tokens() {
+/// A free sorcery `test.maker` that creates an inline token and then carries out `rest`.
+fn token_maker(rest: &[Value]) -> CardDefinitionDSL {
+    let mut effect = vec![json!({"op":"CREATE_TOKEN","count":{"LITERAL":1},
+        "inline":{"name":"Thing","cardTypes":["Artifact"]}})];
+    effect.extend_from_slice(rest);
     let mut maker: Value = serde_json::from_str(include_str!(
         "../../../tests/fixtures/cards/creatures/vanilla_green_2_2.json"
     ))
@@ -621,8 +622,7 @@ fn req_api_005_replay_with_inline_tokens() {
         ("manaCost", json!("{0}")),
         (
             "abilities",
-            json!([{"kind":"SPELL","abilityId":"run","effect":[{"op":"CREATE_TOKEN",
-                "count":{"LITERAL":1},"inline":{"name":"Thing","cardTypes":["Artifact"]}}]}]),
+            json!([{"kind":"SPELL","abilityId":"run","effect":effect}]),
         ),
     ] {
         face[key] = value;
@@ -631,20 +631,12 @@ fn req_api_005_replay_with_inline_tokens() {
     face.remove("power");
     face.remove("toughness");
     let maker: CardDefinitionDSL = serde_json::from_value(maker).unwrap();
-    let maker = maker.seal().unwrap();
+    maker.seal().unwrap()
+}
 
-    let (mut engine, mut cfg, _) = vector();
-    let r = engine
-        .call("registerCardDefinitions", json!([[maker]]))
-        .unwrap();
-    assert_eq!(r["accepted"], json!(["test.maker"]));
-    cfg["format"]["deck"]["maxCopies"] = json!(8);
-    for deck in cfg["decks"].as_array_mut().unwrap() {
-        deck["main"] = json!([{"cardDefId":"test.maker","count":8}]);
-    }
-    let id = engine.call("createMatch", json!([cfg, 5])).unwrap();
-    // Cast what is offered.
-    for _ in 0..20 {
+/// Answers `steps` requests of the session and casts what is offered.
+fn cast_offered(engine: &mut Engine, id: &Value, steps: usize) {
+    for _ in 0..steps {
         let q = engine.call("getPendingChoice", json!([id])).unwrap();
         let offered = q["payload"]["actions"].as_array().and_then(|actions| {
             let cast = |a: &&Value| a.get("initiateCast").is_some();
@@ -656,6 +648,24 @@ fn req_api_005_replay_with_inline_tokens() {
             .call("submitAction", json!([id, q["chooser"], answer]))
             .unwrap();
     }
+}
+
+/// REQ-API-005, REQ-API-002: the log of a match that created inline tokens loads through the
+/// binding, which reports what a prefix has not confirmed as `unconfirmedDefinitions`.
+#[test]
+fn req_api_005_replay_with_inline_tokens() {
+    let maker = token_maker(&[]);
+    let (mut engine, mut cfg, _) = vector();
+    let r = engine
+        .call("registerCardDefinitions", json!([[maker]]))
+        .unwrap();
+    assert_eq!(r["accepted"], json!(["test.maker"]));
+    cfg["format"]["deck"]["maxCopies"] = json!(8);
+    for deck in cfg["decks"].as_array_mut().unwrap() {
+        deck["main"] = json!([{"cardDefId":"test.maker","count":8}]);
+    }
+    let id = engine.call("createMatch", json!([cfg, 5])).unwrap();
+    cast_offered(&mut engine, &id, 20);
     let log = engine.call("exportReplayLog", json!([id])).unwrap();
     let bytes: Vec<u8> = decode(log.clone()).unwrap();
     let pins = ReplayLog::decode(&bytes).unwrap().header.definition_hashes;
@@ -665,13 +675,55 @@ fn req_api_005_replay_with_inline_tokens() {
     assert!(full["session"].is_u64(), "{full}");
     assert_eq!(full["drift"], json!([]));
     assert_eq!(full["unconfirmedDefinitions"], json!([]));
+    assert_eq!(full["unpinnedDefinitions"], json!([]));
     assert_eq!(full["appliedActions"], 20);
     let start = engine.call("loadReplayLog", json!([log, 0])).unwrap();
     assert!(start["session"].is_u64(), "{start}");
     assert_eq!(start["unconfirmedDefinitions"], json!(derived));
+    assert_eq!(start["unpinnedDefinitions"], json!([]));
     // Without the card that holds the template.
     let refused = Engine::new().call("loadReplayLog", json!([log])).unwrap();
     assert!(refused["session"].is_null());
     assert_eq!(refused["drift"].as_array().unwrap().len(), 1);
     assert_eq!(refused["unconfirmedDefinitions"], json!([]));
+    assert_eq!(refused["unpinnedDefinitions"], json!([]));
+}
+
+/// REQ-API-005, REQ-ZONE-002: `unpinnedDefinitions` lists a definition that the replayed match made,
+/// that the current game doesn't have, and that an older log doesn't pin.
+#[test]
+fn req_api_005_replay_lists_unpinned_definitions() {
+    let start = json!({"op":"NATIVE_EFFECT","id":"native.subgame.start","version":1,"params":{}});
+    let (mut engine, mut cfg, _) = vector();
+    let r = engine
+        .call("registerCardDefinitions", json!([[token_maker(&[start])]]))
+        .unwrap();
+    assert_eq!(r["accepted"], json!(["test.maker"]));
+    cfg["format"]["formatId"] = json!("subgame");
+    cfg["format"]["deck"]["maxCopies"] = json!(20);
+    for deck in cfg["decks"].as_array_mut().unwrap() {
+        deck["main"] = json!([{"cardDefId":"test.maker","count":20}]);
+    }
+    let id = engine.call("createMatch", json!([cfg, 5])).unwrap();
+    for steps in 0.. {
+        assert!(steps < 40, "no subgame started");
+        cast_offered(&mut engine, &id, 1);
+        let q = engine.call("getPendingChoice", json!([id])).unwrap();
+        if q["reason"]["cr"].as_str().unwrap().starts_with("Subgame ") {
+            break;
+        }
+    }
+    let log = engine.call("exportReplayLog", json!([id])).unwrap();
+    let full = engine.call("loadReplayLog", json!([log])).unwrap();
+    assert_eq!(full["unpinnedDefinitions"], json!([]));
+    let mut old = ReplayLog::decode(&decode::<Vec<u8>>(log).unwrap()).unwrap();
+    let pins = &mut old.header.definition_hashes;
+    let token = pins.keys().find(|id| *id != "test.maker").unwrap().clone();
+    pins.remove(&token);
+    let bytes = old.encode().unwrap();
+    let loaded = engine.call("loadReplayLog", json!([bytes])).unwrap();
+    assert!(loaded["session"].is_u64(), "{loaded}");
+    assert_eq!(loaded["drift"], json!([]));
+    assert_eq!(loaded["unpinnedDefinitions"], json!([token]));
+    assert_eq!(loaded["unconfirmedDefinitions"], json!([]));
 }
