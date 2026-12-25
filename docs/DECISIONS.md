@@ -18458,7 +18458,19 @@ The unit test `req_api_002_malformed_granted_keyword_does_not_panic` of #426 ass
 
 **Not covered:** a keyword inside `ADD_ABILITY` or `ADD_ABILITIES` has the same gap. Play builds it with another function, so this is left to #442, which can use `check_instance`.
 
-**Alternatives:** a second validator of names, or making the one of the DSL public (not needed, as serializing runs it); typing `ADD_KEYWORD` in the DSL schema (a contract change); saving malformed names (the DSL refuses to read them back); compiling every modification at registration (this would also find the errors that stop a match but don't affect saving, such as an unknown operation in a resolved effect, and is #442).
+## #445 — Entry rules of a land played with its back face up
+
+**Decision:** `World::entering_face` gives the face an entrant will have up: the back face of the card that `PlayLand` is playing with face 1, otherwise `World::face`. Only the plan of an entry uses it, for the entry rules of the entrant and for the chapters of read ahead. `World::face` is unchanged.
+
+- *Amplify* takes the creature types of a played back face from the world in which the entry is projected (CR 614.12). The cards and permanents that can be chosen are still read from the live world.
+- *A rule that copies its own source* (`copyFrom: SOURCE` on `SELF`) copies the projected land, so the back face.
+- *The registration trial* needed no change: it plays the land through the same code. A back-face land is now refused for its own broken entry rules, and no longer for those of the front face, which face 0 already tries.
+
+**Rationale:** CR 614.12, 712.9, 712.6a. A card in a hand or graveyard has only its front face, also while it is being played, so its other abilities and the rules that move it still read the front.
+
+**Alternatives:** `World::face` reading `play_back` (wrong for the card in its old zone and for spells being cast); marking the card in `back_faces` before it moves (the same problem, and it would have to be undone when the move is replaced); choosing among the objects of the projected world, as for tokens (the static abilities of the land would already count).
+
+**Not changed:** for any other card, amplify still reads the entrant before it enters, so a continuous effect that gives permanents creature types is missed. That is #461. An effect of another permanent that replaces the move itself still judges the card by its front face, which is #460.
 
 ## Lumen: a second reference client for presentation
 
@@ -18471,7 +18483,6 @@ The unit test `req_api_002_malformed_granted_keyword_does_not_panic` of #426 ass
 - *Take-backs:* the engine rolls a spell back at its payment step (CR 734.1). When a player cancels earlier, the host answers the open questions with legal defaults, cancels at the payment and shows nothing of the detour.
 - *Automatic passing:* it skips windows without a real option. With options it still stops in the own main phases, at blockers, for each spell of an opponent, when attacked and in an opponent's end step. A setting turns it off.
 - *Process:* the Orchestrator wrote the integration (host, table, input) itself, as the pieces depend on every module at once. Modules, card data, pictures and the desktop shell were delegated.
-
 - *Abilities on the stack:* the engine gives an ability an object that names no card. The client shows the card it came from, from the source the engine reports or, when that has left, from the single card that left in the same step and has a trigger. With several candidates it says "A triggered ability". The log never names a face-down card, not even for its owner, because it stays readable after a handoff.
 - *Subgame format:* it isn't offered with the showcase set. Bot matches of it run for thousands of decisions.
 - *Card data:* the plain recruits that fill the decks are derived in `xtask/src/lumen_db.rs` from one table, `recruits.json`, and don't have files of their own. The special formats reuse the auxiliary definitions of the web demo under `lumen.` ids.
