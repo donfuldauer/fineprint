@@ -14,6 +14,9 @@ glass = ExtResource("2")
 [node name="Table" parent="Model" index="1"]
 cast_shadow = 0
 
+[node name="Setting" parent="Model" index="2"]
+instance_shader_parameters/sun_highlight = 0.58
+
 [node name="Halos" parent="Model" index="3"]
 cast_shadow = 0
 extra_cull_margin = 2.0

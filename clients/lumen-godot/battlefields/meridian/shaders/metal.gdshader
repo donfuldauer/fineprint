@@ -9,8 +9,8 @@ render_mode cull_disabled;
 #include "lamps.gdshaderinc"
 #include "res://stage/fog.gdshaderinc"
 uniform float power[5]; // Table, rim, orrery, black hole, comet. Meridian writes them.
-// The web version loses this part of the sun on its narrow bevels, to the grain of its own shadow map.
-uniform float sun_highlight : hint_range(0.0, 1.0) = 0.58;
+// On the narrow bevels of the setting, the web version loses part of the sun to the grain of its shadow map.
+instance uniform float sun_highlight : hint_range(0.0, 1.0) = 1.0;
 instance uniform float color_gain = 1.0; // For meshes whose vertex colors were scaled to fit 0..1.
 varying vec3 paint;
 varying vec3 glow;
