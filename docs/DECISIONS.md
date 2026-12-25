@@ -18536,7 +18536,7 @@ Two more wrong draws of the same kind (something changes that no ability shows) 
 1. *Limits.* A run has at most 10 000 checks, of which at most 500 create objects. If the check that uses a limit up performed something, the match pauses before the next check. A check that performs nothing ends the run, also as the 10 000th.
 2. *Outcome.* `EngineFaultEvent` with kind `STEP_BUDGET_EXCEEDED`, as for `K_max`. It is no game result; the host decides. `details` names the limit and the number reached.
 3. *A new run begins* at the start of a settlement, after a check that performed nothing (so after every placement of triggers), after a question to a player, and when some players leave the game through a loop of theirs.
-4. *Order.* Before each check the loop detector comes first: a draw (CR 104.4b, #422), then `K_max`, then the budget of the run.
+4. *Order.* Before each check the loop detector comes first: a draw (CR 104.4b, #422), then `K_max`, then the budget of the run. When both limits of a run are used up at once, the check limit is named.
 5. *Scope.* The heartbeat and the check while an effect ends the turn or the combat phase (CR 725.1c, 725.2c) share one implementation. The limit of #409 for the latter is gone. The cleanup-step guard and `K_max` for everything else stay.
 6. *Configuration.* `LoopConfig` holds both limits next to `K_max`. A live match uses the defaults, as it does for `K_max`.
 7. *SRS.* The owner approved one sentence, at the end of §12.1 item 5.

@@ -36,12 +36,15 @@ struct Check {
     performs: bool,
     creates: bool,
     asks: bool,
+    /// Every player loses the game in this check.
+    loses_all: bool,
 }
 
 const IDLE: Check = Check {
     performs: false,
     creates: false,
     asks: false,
+    loses_all: false,
 };
 const QUIET: Check = Check {
     performs: true,
@@ -71,6 +74,10 @@ struct Host {
     placing: usize,
     checks: usize,
     created: bool,
+    /// The stack never gets empty.
+    stack_remains: bool,
+    /// How often all creatures were removed from combat.
+    removals: usize,
     halts: Vec<LoopVerdict>,
 }
 
@@ -86,6 +93,8 @@ impl Host {
             placing: 0,
             checks: 0,
             created: false,
+            stack_remains: false,
+            removals: 0,
             halts: Vec::new(),
         }
     }
@@ -158,6 +167,12 @@ impl HeartbeatHost for Host {
         }
         self.checks += 1;
         self.created = check.creates;
+        if check.loses_all {
+            for player in self.game.turn_order().to_vec() {
+                let mut player = self.game.player_mut(player).unwrap();
+                player.set_designation(LOST_THE_GAME, DesignationValue::Flag);
+            }
+        }
         Ok(SbaOutcome {
             performed: check.performs,
             findings: Vec::new(),
@@ -202,7 +217,7 @@ impl HeartbeatHost for Host {
         Ok(placement)
     }
     fn stack_is_empty(&self) -> bool {
-        true
+        !self.stack_remains
     }
     fn resolve_top(&mut self, _: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
         Ok(())
@@ -228,6 +243,7 @@ impl EndTurnHost for Host {
         Ok(())
     }
     fn remove_all_from_combat(&mut self) -> Result<(), Interrupt> {
+        self.removals += 1;
         Ok(())
     }
 }
@@ -263,12 +279,18 @@ enum Entry {
 
 const ENTRIES: [Entry; 3] = [Entry::Heartbeat, Entry::EndTurn, Entry::EndCombat];
 
-fn enter(host: &mut Host, c: &mut ChoiceContext<'_>, entry: Entry) -> Result<(), Interrupt> {
+/// A scheduler at the beginning of combat.
+fn in_combat(host: &Host) -> TurnScheduler {
     let order = host.game.turn_order().to_vec();
     let mut turns = TurnScheduler::new(order[0]);
     turns.next_turn(&order, &|_| true, false).unwrap();
     let combat = PlanItem::Segment(Segment::Step(Step::BeginningOfCombat));
     while turns.next_item().unwrap() != combat {}
+    turns
+}
+
+fn enter(host: &mut Host, c: &mut ChoiceContext<'_>, entry: Entry) -> Result<(), Interrupt> {
+    let mut turns = in_combat(host);
     match entry {
         Entry::Heartbeat => settle_before_priority(host, c).map(|_| ()),
         Entry::EndTurn => end_the_turn(host, &mut turns, c).map(|_| ()),
@@ -302,6 +324,12 @@ fn req_loop_001_a_run_pauses_at_the_default_limits() {
         assert_eq!((host.checks, host.halts.len()), (10_000, 1), "{entry:?}");
         let fault = host.fault().unwrap();
         assert!(fault.contains("run_checks=10000 count=10000"), "{fault}");
+        // The heartbeat names no place.
+        assert_eq!(
+            fault.contains(" while "),
+            entry != Entry::Heartbeat,
+            "{fault}"
+        );
         let host = run(Host::new(|_| CREATING), entry);
         assert_eq!((host.checks, host.halts.len()), (500, 1), "{entry:?}");
         let fault = host.fault().unwrap();
@@ -333,10 +361,16 @@ fn req_loop_001_a_mixed_run_counts_both() {
     for entry in ENTRIES {
         let host = run(Host::new(mixed).limits(100, 5), entry);
         assert_eq!(host.checks, 15);
-        assert!(host.fault().unwrap().contains("run_creating_checks=5 "));
+        let fault = host.fault().unwrap();
+        assert!(fault.contains("run_creating_checks=5 count=5:"), "{fault}");
         let host = run(Host::new(mixed).limits(14, 5), entry);
         assert_eq!(host.checks, 14);
         assert!(host.fault().unwrap().contains("run_checks=14 "));
+        // Both limits are used up at the same check: the check limit is named.
+        let host = run(Host::new(mixed).limits(15, 5), entry);
+        assert_eq!(host.checks, 15);
+        let fault = host.fault().unwrap();
+        assert!(fault.contains("run_checks=15 count=15:"), "{fault}");
     }
 }
 
@@ -506,4 +540,76 @@ fn req_loop_001_a_host_without_a_detector() {
             }
         }
     }
+}
+
+/// REQ-TURN-003, REQ-LOOP-001; CR 725.1c, 725.2c: if the check leaves nobody in the game, the
+/// rest of ending the turn or the combat phase is not done.
+#[test]
+fn req_turn_003_nothing_more_is_done_without_players() {
+    let plan = |_| Check {
+        loses_all: true,
+        ..IDLE
+    };
+    let mut c = ChoiceContext::auto_default();
+    let mut host = Host::new(plan);
+    let mut turns = in_combat(&host);
+    let before = turns.clone();
+    end_the_turn(&mut host, &mut turns, &mut c).unwrap();
+    assert_eq!((host.checks, host.removals), (1, 0));
+    assert_eq!(turns, before, "the turn was ended");
+
+    let mut c = ChoiceContext::auto_default();
+    let mut host = Host::new(plan);
+    let mut turns = in_combat(&host);
+    let ended = end_the_combat_phase(&mut host, &mut turns, &mut c).unwrap();
+    assert_eq!((ended, host.checks, host.removals), (false, 1, 0));
+}
+
+/// REQ-LOOP-001; CR 704.3: a context that has already halted makes no check.
+#[test]
+fn req_loop_001_a_halted_context_makes_no_check() {
+    for entry in ENTRIES {
+        let mut host = Host::new(|_| IDLE);
+        let mut c = ChoiceContext::auto_default();
+        c.loop_halted = true;
+        enter(&mut host, &mut c, entry).unwrap();
+        assert_eq!((host.checks, host.removals), (0, 0), "{entry:?}");
+    }
+}
+
+/// REQ-LOOP-001; CR 104.4b, 801.16: after a partial draw the detector sees the position again
+/// before the next check.
+#[test]
+fn req_loop_001_the_position_after_a_partial_draw_is_observed() {
+    for entry in ENTRIES {
+        // From the 8th check on the position stays the same.
+        let mut host = Host::new(|_| QUIET);
+        host.leaves = Some(7);
+        host.frozen = 7;
+        let host = run(host, entry);
+        assert_eq!(host.checks, 8, "{entry:?}");
+        assert!(
+            matches!(&host.halts[..], [LoopVerdict::MandatoryLoop(_)]),
+            "{entry:?} {:?}",
+            host.halts
+        );
+    }
+}
+
+/// REQ-LOOP-001, REQ-TURN-001; CR 104.4b, 117.4: the heartbeat shows the detector each position
+/// with the player who will have priority, not the one who passed last. So a resolution that
+/// changes nothing is a loop at the next check.
+#[test]
+fn req_loop_001_the_heartbeat_observes_the_intended_priority_player() {
+    let mut host = Host::new(|_| IDLE);
+    host.stack_remains = true;
+    host.frozen = 0;
+    let mut c = ChoiceContext::auto_default();
+    run_heartbeat(&mut host, &mut HeartbeatState::new(), &mut c).unwrap();
+    assert_eq!(host.checks, 1);
+    assert!(
+        matches!(&host.halts[..], [LoopVerdict::MandatoryLoop(_)]),
+        "{:?}",
+        host.halts
+    );
 }
