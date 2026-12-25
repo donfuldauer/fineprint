@@ -895,7 +895,7 @@ impl World {
         let mut refresh = false;
         let mut attached = Vec::new();
         let mut digital_entries = Vec::new();
-        for batch in self.events.log().batches().iter().skip(self.play.cursor) {
+        for batch in self.events.log().batches_since(self.play.cursor as u64) {
             for event in &batch.events {
                 // Snapshot evaluated subtypes before lethal damage removes the source.
                 if let GameEvent::Damage {

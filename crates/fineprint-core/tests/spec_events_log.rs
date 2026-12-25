@@ -8,13 +8,11 @@
 #[path = "spec_events_support.rs"]
 mod support;
 
-use fineprint_core::events::{
-    EventError, ExecutedBatch, GameEvent, Outcome, Phase, ZoneChangeCause,
-};
+use fineprint_core::events::{EventError, GameEvent, Outcome, Phase, ZoneChangeCause};
 use fineprint_core::zones::{MoveRequest, ZoneId, ZoneKind};
 use support::*;
 
-fn indices(batches: &[ExecutedBatch]) -> Vec<u64> {
+fn indices(batches: fineprint_core::events::Batches<'_>) -> Vec<u64> {
     batches.iter().map(|b| b.index).collect()
 }
 

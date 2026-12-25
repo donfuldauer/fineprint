@@ -355,22 +355,6 @@ impl World {
     /// a chain that keeps adding them cannot hide a repeated position.
     fn pending_position(&self, ranks: &BTreeMap<ObjectId, u64>) -> Vec<u8> {
         let rank = |id: ObjectId| ranks.get(&id).copied().unwrap_or(0);
-        let ends = |hook: &ExpiryHook, out: &mut Vec<u8>| {
-            let ranked = |id: ObjectId| ObjectId::new(rank(id));
-            let hook = match hook {
-                ExpiryHook::SourceLeavesBattlefield(id) => {
-                    ExpiryHook::SourceLeavesBattlefield(ranked(*id))
-                }
-                ExpiryHook::PlayerStopsControlling { object, player } => {
-                    ExpiryHook::PlayerStopsControlling {
-                        object: ranked(*object),
-                        player: *player,
-                    }
-                }
-                other => other.clone(),
-            };
-            super::play::encode_expiry(&hook, out);
-        };
         let exiled = |ret: &ExileReturn, out: &mut Vec<u8>| {
             rank(ret.object).encode_canonical(out);
             ret.owner.encode_canonical(out);
@@ -388,7 +372,7 @@ impl World {
         for (ret, hook) in hooks.returns.iter().filter(|(ret, _)| waits(ret)) {
             data.push(0);
             exiled(ret, &mut data);
-            ends(hook, &mut data);
+            put_ranked_expiry(hook, rank, &mut data);
         }
         // Only the order of the events counts, never their growing position in the log.
         let mut last = None;
@@ -397,6 +381,21 @@ impl World {
             (last.replace(*at) == Some(*at)).encode_canonical(&mut data);
             exiled(ret, &mut data);
         }
+        for (key, (count, cap)) in self.counted_shields(rank) {
+            data.push(2);
+            key.encode_canonical(&mut data);
+            count.min(cap).encode_canonical(&mut data);
+        }
+        data
+    }
+
+    /// The live replacement and prevention effects by what they are, with how many of each there
+    /// are and up to how many the position counts.
+    fn counted_shields(
+        &self,
+        rank: impl Fn(ObjectId) -> u64 + Copy,
+    ) -> BTreeMap<Vec<u8>, (u64, u64)> {
+        let hooks = &self.play.hooks;
         let mut shields: BTreeMap<Vec<u8>, (u64, u64)> = BTreeMap::new();
         for id in self.replacements.ids() {
             let Some(effect) = self.replacements.get(id) else {
@@ -455,22 +454,16 @@ impl World {
                 .encode_canonical(&mut key);
             effect.shield.encode_canonical(&mut key);
             for (_, hook) in hooks.shields.iter().filter(|(shield, _)| *shield == id) {
-                ends(hook, &mut key);
+                put_ranked_expiry(hook, rank, &mut key);
             }
             let limit = if effect.shield.is_some() {
                 MEMORY_WINDOW.unsigned_abs()
             } else {
                 1
             };
-            let (count, cap) = shields.entry(key).or_insert((0, limit));
-            *count = (*count + 1).min(*cap);
+            shields.entry(key).or_insert((0, limit)).0 += 1;
         }
-        for (key, (count, _)) in shields {
-            data.push(2);
-            key.encode_canonical(&mut data);
-            count.encode_canonical(&mut data);
-        }
-        data
+        shields
     }
 
     /// SRS 12.1 item 1. A delayed triggered ability without a stated duration triggers only once
@@ -479,7 +472,21 @@ impl World {
     /// once, so a chain that keeps creating them cannot hide a repeated position. Uses count
     /// only as far as a limit reads them. A departed object has rank 0.
     fn delayed_position(&self, rank: impl Fn(&ObjectId) -> u64 + Copy) -> Vec<u8> {
-        let mut entries: BTreeMap<Vec<u8>, u64> = BTreeMap::new();
+        let mut data = Vec::new();
+        for (key, (count, cap)) in self.counted_delayed(rank) {
+            key.encode_canonical(&mut data);
+            count.min(cap).encode_canonical(&mut data);
+        }
+        data
+    }
+
+    /// The delayed triggered abilities by what they are, with how many of each there are and up
+    /// to how many the position counts.
+    fn counted_delayed(
+        &self,
+        rank: impl Fn(&ObjectId) -> u64 + Copy,
+    ) -> BTreeMap<Vec<u8>, (u64, u64)> {
+        let mut entries: BTreeMap<Vec<u8>, (u64, u64)> = BTreeMap::new();
         let turn = self.game.turn().turn_number();
         for d in self.play.hooks.flow.delayed.entries(turn) {
             let mut key = Vec::new();
@@ -497,15 +504,45 @@ impl World {
             } else {
                 1
             };
-            let count = entries.entry(key).or_insert(0);
-            *count = (*count + 1).min(most);
+            entries.entry(key).or_insert((0, most)).0 += 1;
         }
-        let mut data = Vec::new();
-        for (key, count) in entries {
-            key.encode_canonical(&mut data);
-            count.encode_canonical(&mut data);
+        entries
+    }
+
+    /// SRS 12.1 item 1; CR 603.7b, 615.7. The exact numbers of equal shields and one-shot delayed
+    /// triggers where the position stops counting them: a chain that uses them up ends by itself.
+    /// Usually there are too few for that, and then nothing is ranked or encoded.
+    pub(super) fn reserves(&self) -> BTreeMap<Vec<u8>, u64> {
+        let many = |n: usize| i64::try_from(n).unwrap_or(i64::MAX) > MEMORY_WINDOW;
+        let (shields, delayed) = (
+            many(self.replacements.ids().len()),
+            many(self.play.hooks.flow.delayed.len()),
+        );
+        if !shields && !delayed {
+            return BTreeMap::new();
         }
-        data
+        let mut ranks = BTreeMap::new();
+        for id in crate::turn::HeartbeatHost::loop_objects(self) {
+            let next = ranks.len() as u64 + 1;
+            ranks.entry(id).or_insert(next);
+        }
+        let rank = |id: ObjectId| ranks.get(&id).copied().unwrap_or(0);
+        let mut out = BTreeMap::new();
+        let mut keep = |tag: u8, counted: BTreeMap<Vec<u8>, (u64, u64)>| {
+            for (mut key, (count, cap)) in counted {
+                if cap > 1 && count > cap {
+                    key.push(tag);
+                    out.insert(key, count);
+                }
+            }
+        };
+        if shields {
+            keep(0, self.counted_shields(rank));
+        }
+        if delayed {
+            keep(1, self.counted_delayed(|id| rank(*id)));
+        }
+        out
     }
 
     /// SRS 12.1 item 1. Who attacks what (CR 508.1k), who blocks whom (CR 509.1g), who is
@@ -679,6 +716,22 @@ fn put_bindings(
             }
         }
     }
+}
+
+/// `hook` with ranks for object ids.
+fn put_ranked_expiry(hook: &ExpiryHook, rank: impl Fn(ObjectId) -> u64, out: &mut Vec<u8>) {
+    let ranked = |id: ObjectId| ObjectId::new(rank(id));
+    let hook = match hook {
+        ExpiryHook::SourceLeavesBattlefield(id) => ExpiryHook::SourceLeavesBattlefield(ranked(*id)),
+        ExpiryHook::PlayerStopsControlling { object, player } => {
+            ExpiryHook::PlayerStopsControlling {
+                object: ranked(*object),
+                player: *player,
+            }
+        }
+        other => other.clone(),
+    };
+    super::play::encode_expiry(&hook, out);
 }
 
 /// How far past the threshold of a condition a remembered number still tells two positions

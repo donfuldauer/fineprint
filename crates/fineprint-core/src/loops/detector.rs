@@ -18,6 +18,15 @@ use super::types::{
 use crate::state::GameState;
 use fineprint_base::ids::ObjectId;
 
+/// One recorded position.
+#[derive(Clone, Debug)]
+struct Visit {
+    /// The step index where it was recorded.
+    step: u64,
+    /// [`LoopDetector::set_reserves`] at that step.
+    reserves: BTreeMap<Vec<u8>, u64>,
+}
+
 /// Detects mandatory loops while the engine advances with no choice pending (CR 104.4b,
 /// CR 733.4), classifies choices that cannot break a loop (CR 733.5, CR 733.6) and enforces the
 /// step budget `K_max` (SRS 12.1 item 5). See the module documentation for the host protocol.
@@ -30,7 +39,9 @@ pub struct LoopDetector {
     /// The leaf paths currently in `tree`.
     paths: BTreeSet<ComponentPath>,
     /// The hashes of the current window, each with the step index where it was first recorded.
-    visited: BTreeMap<Digest, u64>,
+    visited: BTreeMap<Digest, Visit>,
+    /// What is left now, beyond what the hash counts, of the equal things a chain can use up.
+    reserves: BTreeMap<Vec<u8>, u64>,
     steps: u64,
     objects: BTreeMap<ObjectId, ObjectId>,
 }
@@ -51,6 +62,7 @@ impl LoopDetector {
             tree: MerkleTree::new(),
             paths: BTreeSet::new(),
             visited: BTreeMap::new(),
+            reserves: BTreeMap::new(),
             steps: 0,
             objects: BTreeMap::new(),
         }
@@ -60,6 +72,13 @@ impl LoopDetector {
     #[must_use]
     pub fn config(&self) -> LoopConfig {
         self.config
+    }
+
+    /// The exact counts of the next observed position that its hash caps. A chain that uses such
+    /// things up ends by itself, so a hash that repeats with fewer of them left is no repeat
+    /// (CR 104.4b; docs/DECISIONS.md "#422 — Endless chains of state-based actions").
+    pub(crate) fn set_reserves(&mut self, reserves: BTreeMap<Vec<u8>, u64>) {
+        self.reserves = reserves;
     }
 
     /// Removes the leaf at `path` and every ancestor the removal leaves empty, so the tree
@@ -139,14 +158,21 @@ impl LoopDetector {
         let hash = self.hash_of(game, components)?;
         // CR 104.4b, CR 733.4: a repeated state with no breaking choice in between is a loop of
         // mandatory actions.
-        if let Some(&first_seen_step) = self.visited.get(&hash) {
+        if let Some(visit) = self.visited.get(&hash)
+            && !self.used_up_since(visit)
+        {
+            let first_seen_step = visit.step;
             return Ok(LoopVerdict::MandatoryLoop(LoopDraw {
                 hash,
                 first_seen_step,
                 repeated_at_step: self.steps,
             }));
         }
-        self.visited.insert(hash, self.steps);
+        let visit = Visit {
+            step: self.steps,
+            reserves: self.reserves.clone(),
+        };
+        self.visited.insert(hash, visit);
         self.steps = self.steps.saturating_add(1);
         // SRS 12.1 item 5: the safety valve; an engine fault, never a game result.
         if self.steps > self.config.k_max() {
@@ -155,6 +181,12 @@ impl LoopDetector {
             return Ok(LoopVerdict::StepBudgetExceeded(fault));
         }
         Ok(LoopVerdict::Continue)
+    }
+
+    /// Whether less is left of something than at `visit`. What isn't listed is within the cap.
+    fn used_up_since(&self, visit: &Visit) -> bool {
+        let left = |key| self.reserves.get(key).copied().unwrap_or(0);
+        visit.reserves.iter().any(|(key, &n)| left(key) < n)
     }
 
     /// Classifies a pending choice by its possible `answers` (CR 733.5, CR 733.6).
