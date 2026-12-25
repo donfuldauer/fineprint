@@ -542,6 +542,28 @@ fn req_api_002_the_source_is_the_last_candidate() {
     }
 }
 
+/// REQ-CAST-001, REQ-API-002, CR 601.2h: the order a selector asks for changes neither the list,
+/// ascending with the source last, nor the default, the lowest id.
+#[test]
+fn req_api_002_candidates_ignore_the_order_of_the_selector() {
+    let mut selector = artifacts();
+    selector["ordering"] = json!({"by":"MANA_VALUE","direction":"DESC"});
+    let direct = json!([sacrifice_of(selector, 1), tap()]);
+    for cost in [direct.clone(), json!([composite(direct)])] {
+        let mut large = card("test.large", &["Artifact"], &[], json!([]));
+        large.faces[0].mana_cost = Some(ManaCostDSL::parse("{5}").unwrap());
+        let mut g = Game::new(vec![probe(&cost), large.seal().unwrap()]);
+        let id = g.spawn(PROBE);
+        let (low, high) = (g.spawn(OTHER), g.spawn("test.large"));
+        let r = g.begin(id);
+        assert_eq!(candidates(&r), [low, high, id], "{cost}");
+        assert_eq!(r.default_on_timeout, pick(&[low]));
+        g.settle();
+        assert_eq!(g.board("test.large"), [high]);
+        assert!(g.board(OTHER).is_empty() && g.tapped(id));
+    }
+}
+
 /// REQ-CAST-001, CR 601.2h, 118.3: a pick of everything, and two picks of which the second takes
 /// the source. With too few objects the ability is not offered.
 #[test]
@@ -638,6 +660,11 @@ fn req_cast_001_a_source_tapped_for_a_cost_pays_its_untap_symbol() {
     let (mut g, id) = Game::probe(&cost);
     g.pay(id);
     assert_eq!(g.events_of(id), ["tap", "untap"]);
+    // Nor does a later {T} that could be paid now keep it back.
+    let cost = json!([composite(json!([tap_artifact(), untap(), tap()]))]);
+    let (mut g, id) = Game::probe(&cost);
+    g.pay(id);
+    assert_eq!(g.events_of(id), ["tap", "untap", "tap"]);
 }
 
 /// REQ-DSL-007, REQ-DSL-014, CR 702.184a: an ability still knows the one creature tapped for its

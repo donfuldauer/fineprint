@@ -1675,6 +1675,11 @@ fn own_symbol_keeps_the_source_from_tap_picks() {
         assert!(r.is_ok());
         assert_eq!(s.log, ["Tap 11", "Untap 11"]);
     }
+    // The next symbol decides, not a later one that could be paid now.
+    let costs = vec![tap_one(), CostAST::UntapSource, CostAST::TapSource];
+    let (s, r) = pay(&fake, &composite(costs));
+    assert!(r.is_ok());
+    assert_eq!(s.log, ["Tap 11", "Untap 11", "Tap 11"]);
     fake.battlefield.insert(o(12));
     for pick in [tap_one(), bend()] {
         let (s, r) = pay(&fake, &composite(vec![pick, CostAST::TapSource]));
@@ -1781,6 +1786,10 @@ fn own_symbols_of_a_tracking_host_span_items() {
     let (s, r) = pay(&fake, &costs[0]);
     assert!(r.is_ok());
     assert_eq!(s.log, ["Tap 11", "Sacrifice 11"]);
+    assert!(
+        !s.symbols.as_ref().expect("tracked").is_due(),
+        "paid early is paid"
+    );
     let (s, r) = pay(&s, &costs[1]);
     assert!(r.is_ok());
     assert_eq!(s.log.len(), 2, "not paid twice");

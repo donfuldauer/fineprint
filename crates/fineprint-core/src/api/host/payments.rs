@@ -2795,4 +2795,68 @@ mod own_symbol_tests {
             }
         }
     }
+
+    /// A world with P1's untapped artifact, and that artifact.
+    fn artifact() -> (World, ObjectId) {
+        let (mut w, id) = super::super::host_tests::world(3, 0);
+        let card = w.zones.object(id).unwrap().card;
+        Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0].card_types =
+            vec!["Artifact".into()];
+        w.permanents.set_tapped(id, false).unwrap();
+        (w, id)
+    }
+    /// P1 pays one item with the default answers.
+    fn pay_item(w: &mut World, id: ObjectId, item: Value) -> ManaActivation {
+        let item: CostAST = serde_json::from_value(item).unwrap();
+        w.pay_cost_item_with_choices(
+            &mut ChoiceContext::auto_default(),
+            PlayerId::new(1),
+            id,
+            &item,
+        )
+        .expect("no question")
+        .expect("paid")
+    }
+
+    /// REQ-DSL-007, REQ-DSL-014, CR 702.184a: only a permanent tapped for the cost is remembered
+    /// as "that creature", not one that is sacrificed for it.
+    #[test]
+    fn req_dsl_007_only_a_tap_is_remembered_as_tapped() {
+        let here =
+            json!({"zones":["BATTLEFIELD"],"pred":"HAS_CARD_TYPE","value":{"name":"Artifact"}});
+        for (kind, remembered) in [("SACRIFICE", false), ("TAP_OBJECTS", true)] {
+            let (mut w, id) = artifact();
+            pay_item(
+                &mut w,
+                id,
+                json!({"cost":kind,"selector":here,"count":{"LITERAL":1}}),
+            );
+            let memory = w.memories.get(id).and_then(|m| m.choice("cost.tapped"));
+            assert_eq!(memory.is_some(), remembered, "{kind}");
+        }
+    }
+
+    /// REQ-CAST-001, REQ-DSL-007, CR 734.1: cards exiled from a library for a cost are reported,
+    /// so that this is not reversed: for a number of cards and for a total mana value.
+    #[test]
+    fn req_cast_001_a_payment_from_the_library_is_reported() {
+        let library = |amount: &str| {
+            json!({"cost":"EXILE_FROM_ZONE","zone":"LIBRARY","selector":{"zones":["LIBRARY"]},
+                amount:{"LITERAL":1}})
+        };
+        for (item, touches) in [
+            (library("count"), true),
+            (library("minTotalMV"), true),
+            (
+                json!({"cost":"SACRIFICE","selector":{"ref":"SELF"},"count":{"LITERAL":1}}),
+                false,
+            ),
+        ] {
+            let (mut w, id) = artifact();
+            let cards = w.library(PlayerId::new(1)).len();
+            let paid = pay_item(&mut w, id, item.clone());
+            assert_eq!(paid.library_touching, touches, "{item}");
+            assert_eq!(w.library(PlayerId::new(1)).len() < cards, touches, "{item}");
+        }
+    }
 }
