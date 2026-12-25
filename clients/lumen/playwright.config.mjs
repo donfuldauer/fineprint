@@ -8,6 +8,15 @@ import { defineConfig } from "@playwright/test";
 const baseURL = "http://127.0.0.1:38302";
 // A prepared container may hold one Chromium that does not match the pinned Playwright.
 const local = "/opt/pw-browsers/chromium";
+// Machines without a graphics card render in software.
+const launch = {
+  chromium: {
+    executablePath: existsSync(local) ? local : undefined,
+    args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"],
+  },
+  firefox: { firefoxUserPrefs: { "webgl.force-enabled": true } },
+  webkit: {},
+};
 export default defineConfig({
   testDir: "tests",
   timeout: 300_000,
@@ -26,10 +35,9 @@ export default defineConfig({
     name: browserName,
     use: {
       browserName,
-      launchOptions: browserName !== "chromium" ? {} : {
-        executablePath: existsSync(local) ? local : undefined,
-        args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"],
-      },
+      // Firefox has no WebGL 2 without a display, so it opens a window where there is one.
+      headless: !(browserName === "firefox" && process.env.DISPLAY),
+      launchOptions: launch[browserName],
     },
   })),
 });

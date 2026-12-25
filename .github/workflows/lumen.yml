@@ -80,7 +80,8 @@ jobs:
         run: |
           npm ci --ignore-scripts
           npx --no-install playwright install --with-deps ${{ matrix.browser }}
-          npm test -- --project ${{ matrix.browser }}
+          sudo apt-get install -y xvfb libgl1-mesa-dri libglx-mesa0 libegl1
+          xvfb-run --auto-servernum npm test -- --project ${{ matrix.browser }}
 
   desktop:
     name: lumen desktop (${{ matrix.os }})
