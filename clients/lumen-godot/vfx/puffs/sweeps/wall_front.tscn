@@ -1,0 +1,57 @@
+[gd_scene format=3 uid="uid://bcn3bwck1r1ee"]
+
+[ext_resource type="Script" path="res://vfx/particles/spray.gd" id="layer"]
+[ext_resource type="QuadMesh" path="res://vfx/particles/light_quad.tres" id="light"]
+[ext_resource type="Script" path="res://vfx/particles/puff.gd" id="puff"]
+[ext_resource type="Shader" path="res://vfx/particles/spray.gdshader" id="spray"]
+
+[sub_resource type="ShaderMaterial" id="Embers"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 2
+shader_parameter/color_a = Color(1.353, 1.27, 1.044, 1)
+shader_parameter/color_b = Color(1.194, 0.8366, 0.3537, 1)
+shader_parameter/size = Vector2(0.02, 0.055)
+shader_parameter/life = Vector2(0.5, 1.3)
+shader_parameter/half_extents = Vector3(9.5, 0.05, 0.15)
+shader_parameter/rise = Vector2(0.6, 3.4)
+shader_parameter/drag = 1.0
+shader_parameter/turbulence = 0.35
+
+[sub_resource type="ShaderMaterial" id="Glints"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 4
+shader_parameter/color_a = Color(1.353, 1.27, 1.044, 1)
+shader_parameter/color_b = Color(1.194, 0.8366, 0.3537, 1)
+shader_parameter/size = Vector2(0.08, 0.22)
+shader_parameter/life = Vector2(0.3, 0.8)
+shader_parameter/half_extents = Vector3(9.5, 0.4, 0.1)
+shader_parameter/rise = Vector2(0.2, 1)
+
+[node name="WallFront" type="Node3D"]
+script = ExtResource("puff")
+
+[node name="Embers" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 728
+lifetime = 1.3
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Embers")
+draw_pass_1 = ExtResource("light")
+script = ExtResource("layer")
+
+[node name="Glints" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 104
+lifetime = 0.8
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Glints")
+draw_pass_1 = ExtResource("light")
+script = ExtResource("layer")

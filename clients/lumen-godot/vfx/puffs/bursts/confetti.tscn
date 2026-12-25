@@ -1,0 +1,43 @@
+[gd_scene format=3 uid="uid://ckq07ccnt7vhw"]
+
+[ext_resource type="Script" path="res://vfx/particles/spray.gd" id="layer"]
+[ext_resource type="QuadMesh" path="res://vfx/particles/matter_quad.tres" id="matter"]
+[ext_resource type="Script" path="res://vfx/particles/puff.gd" id="puff"]
+[ext_resource type="Shader" path="res://vfx/particles/spray.gdshader" id="spray"]
+
+[sub_resource type="ShaderMaterial" id="Paper"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 24
+shader_parameter/mode = 3
+shader_parameter/color_a = Color(1, 0.8118, 0.3529, 1)
+shader_parameter/color_b = Color(1, 0.8118, 0.3529, 1)
+shader_parameter/palette_size = 5
+shader_parameter/palette = PackedColorArray(1, 0.8118, 0.3529, 1, 1, 0.4784, 0.4157, 1, 0.4157, 0.7216, 1, 1, 0.5608, 0.8784, 0.5412, 1, 0.8353, 0.6118, 1, 1)
+shader_parameter/glows = false
+shader_parameter/size = Vector2(0.05625, 0.09375)
+shader_parameter/spin = 9.0
+shader_parameter/life = Vector2(1.6, 2.8)
+shader_parameter/cone = 0.8
+shader_parameter/speed = Vector2(3, 7)
+shader_parameter/drag = 2.0
+shader_parameter/gravity = 2.6
+shader_parameter/turbulence = 0.4
+shader_parameter/floor_mode = 2
+
+[node name="Confetti" type="Node3D"]
+script = ExtResource("puff")
+
+[node name="Paper" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 60
+lifetime = 2.8
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Paper")
+draw_pass_1 = ExtResource("matter")
+script = ExtResource("layer")

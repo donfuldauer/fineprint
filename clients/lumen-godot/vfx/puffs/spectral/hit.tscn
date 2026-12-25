@@ -1,0 +1,108 @@
+[gd_scene format=3 uid="uid://bx5bqpyj27r7i"]
+
+[ext_resource type="Script" path="res://vfx/particles/spray.gd" id="layer"]
+[ext_resource type="QuadMesh" path="res://vfx/particles/matter_quad.tres" id="matter"]
+[ext_resource type="Script" path="res://vfx/particles/puff.gd" id="puff"]
+[ext_resource type="Shader" path="res://vfx/particles/spray.gdshader" id="spray"]
+
+[sub_resource type="ShaderMaterial" id="Bats"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 26
+shader_parameter/mode = 4
+shader_parameter/color_a = Color(0.3529, 0.1412, 0.4, 1)
+shader_parameter/color_b = Color(0.1098, 0.03137, 0.1255, 1)
+shader_parameter/glows = false
+shader_parameter/size = Vector2(0.2, 0.36)
+shader_parameter/spin = 24.0
+shader_parameter/life = Vector2(0.7, 1.2)
+shader_parameter/radius = 0.6
+shader_parameter/outward = Vector2(3, 7.5)
+shader_parameter/rise = Vector2(1.4, 4.5)
+shader_parameter/drag = 0.8
+shader_parameter/turbulence = 0.7
+
+[sub_resource type="ShaderMaterial" id="Petals"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 13
+shader_parameter/sprite_b = 14
+shader_parameter/mode = 3
+shader_parameter/color_a = Color(0.9162, 0.1002, 0.2471, 1)
+shader_parameter/color_b = Color(0.4784, 0.03922, 0.1412, 1)
+shader_parameter/glows = false
+shader_parameter/size = Vector2(0.07, 0.13)
+shader_parameter/spin = 6.0
+shader_parameter/life = Vector2(1, 1.9)
+shader_parameter/radius = 0.7
+shader_parameter/outward = Vector2(1.4, 4.4)
+shader_parameter/rise = Vector2(1.6, 4)
+shader_parameter/drag = 2.2
+shader_parameter/gravity = 2.2
+shader_parameter/turbulence = 0.3
+shader_parameter/floor_mode = 2
+
+[sub_resource type="ShaderMaterial" id="Smoke"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 9
+shader_parameter/sprite_b = 11
+shader_parameter/sprite_c = 12
+shader_parameter/color_a = Color(0.4157, 0.1647, 0.3686, 1)
+shader_parameter/color_b = Color(0.07843, 0.02353, 0.08627, 1)
+shader_parameter/alpha = 0.6
+shader_parameter/glows = false
+shader_parameter/size = Vector2(0.24, 0.46)
+shader_parameter/grow = 2.2
+shader_parameter/spin = 0.9
+shader_parameter/life = Vector2(0.7, 1.2)
+shader_parameter/radius = 0.7
+shader_parameter/inner = 1.0
+shader_parameter/outward = Vector2(2, 5)
+shader_parameter/rise = Vector2(0.1, 0.6)
+shader_parameter/drag = 3.0
+
+[node name="Hit" type="Node3D"]
+script = ExtResource("puff")
+
+[node name="Bats" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 46
+lifetime = 1.2
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Bats")
+draw_pass_1 = ExtResource("matter")
+script = ExtResource("layer")
+
+[node name="Petals" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 48
+lifetime = 1.9
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Petals")
+draw_pass_1 = ExtResource("matter")
+script = ExtResource("layer")
+
+[node name="Smoke" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 30
+lifetime = 1.2
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Smoke")
+draw_pass_1 = ExtResource("matter")
+script = ExtResource("layer")

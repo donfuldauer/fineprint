@@ -1,0 +1,69 @@
+[gd_scene format=3 uid="uid://dunr4t2ivtfux"]
+
+[ext_resource type="Script" path="res://vfx/particles/spray.gd" id="layer"]
+[ext_resource type="QuadMesh" path="res://vfx/particles/light_quad.tres" id="light"]
+[ext_resource type="QuadMesh" path="res://vfx/particles/matter_quad.tres" id="matter"]
+[ext_resource type="Script" path="res://vfx/particles/puff.gd" id="puff"]
+[ext_resource type="Shader" path="res://vfx/particles/spray.gdshader" id="spray"]
+
+[sub_resource type="ShaderMaterial" id="Drops"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 7
+shader_parameter/mode = 1
+shader_parameter/color_a = Color(0.7843, 0.07843, 0.1882, 1)
+shader_parameter/color_b = Color(0.3922, 0.03137, 0.07843, 1)
+shader_parameter/glows = false
+shader_parameter/size = Vector2(0.0375, 0.0875)
+shader_parameter/stretch = 0.02
+shader_parameter/life = Vector2(0.4, 0.8)
+shader_parameter/cone = 1.2
+shader_parameter/speed = Vector2(1.8, 4.6)
+shader_parameter/drag = 1.4
+shader_parameter/gravity = 10.0
+shader_parameter/floor_mode = 2
+
+[sub_resource type="ShaderMaterial" id="Wisps"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 29
+shader_parameter/color_a = Color(1.122, 0.1813, 0.3213, 1)
+shader_parameter/color_b = Color(0.3529, 0.03922, 0.251, 1)
+shader_parameter/alpha = 0.6
+shader_parameter/size = Vector2(0.225, 0.375)
+shader_parameter/grow = 1.5
+shader_parameter/life = Vector2(0.5, 1)
+shader_parameter/cone = 0.8
+shader_parameter/speed = Vector2(0.4, 1.4)
+shader_parameter/drag = 1.6
+
+[node name="Blood" type="Node3D"]
+script = ExtResource("puff")
+
+[node name="Drops" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 18
+lifetime = 0.8
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Drops")
+draw_pass_1 = ExtResource("matter")
+script = ExtResource("layer")
+
+[node name="Wisps" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 7
+lifetime = 1
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Wisps")
+draw_pass_1 = ExtResource("light")
+script = ExtResource("layer")

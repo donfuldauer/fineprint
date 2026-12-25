@@ -1,0 +1,65 @@
+[gd_scene format=3 uid="uid://c5onrhjsabea8"]
+
+[ext_resource type="Script" path="res://vfx/particles/spray.gd" id="layer"]
+[ext_resource type="QuadMesh" path="res://vfx/particles/light_quad.tres" id="light"]
+[ext_resource type="QuadMesh" path="res://vfx/particles/matter_quad.tres" id="matter"]
+[ext_resource type="Script" path="res://vfx/particles/puff.gd" id="puff"]
+[ext_resource type="Shader" path="res://vfx/particles/spray.gdshader" id="spray"]
+
+[sub_resource type="ShaderMaterial" id="Drops"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 7
+shader_parameter/mode = 1
+shader_parameter/color_a = Color(0.7663, 1.037, 1.159, 1)
+shader_parameter/color_b = Color(0.7663, 1.037, 1.159, 1)
+shader_parameter/glows = false
+shader_parameter/size = Vector2(0.025, 0.05)
+shader_parameter/stretch = 0.03
+shader_parameter/life = Vector2(0.3, 0.6)
+shader_parameter/cone = 3.0
+shader_parameter/speed = Vector2(0.5, 2)
+shader_parameter/drag = 1.0
+shader_parameter/gravity = 7.0
+
+[sub_resource type="ShaderMaterial" id="Glow"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 1
+shader_parameter/color_a = Color(1.612, 0.5898, 0.2055, 1)
+shader_parameter/color_b = Color(1.612, 0.5898, 0.2055, 1)
+shader_parameter/alpha = 0.3
+shader_parameter/size = Vector2(0.16, 0.3)
+shader_parameter/grow = 0.3
+shader_parameter/life = Vector2(0.2, 0.35)
+shader_parameter/cone = 3.0
+shader_parameter/speed = Vector2(0, 0.4)
+
+[node name="TrailU" type="Node3D"]
+script = ExtResource("puff")
+
+[node name="Drops" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 72
+lifetime = 0.6
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Drops")
+draw_pass_1 = ExtResource("matter")
+script = ExtResource("layer")
+
+[node name="Glow" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 21
+lifetime = 0.35
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Glow")
+draw_pass_1 = ExtResource("light")
+script = ExtResource("layer")
+tone_a = 2
+tone_b = 2

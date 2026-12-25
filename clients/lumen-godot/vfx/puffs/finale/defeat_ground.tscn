@@ -1,0 +1,71 @@
+[gd_scene format=3 uid="uid://duomvscyu2jvb"]
+
+[ext_resource type="Script" path="res://vfx/particles/spray.gd" id="layer"]
+[ext_resource type="QuadMesh" path="res://vfx/particles/light_quad.tres" id="light"]
+[ext_resource type="QuadMesh" path="res://vfx/particles/matter_quad.tres" id="matter"]
+[ext_resource type="Script" path="res://vfx/particles/puff.gd" id="puff"]
+[ext_resource type="Shader" path="res://vfx/particles/spray.gdshader" id="spray"]
+
+[sub_resource type="ShaderMaterial" id="Smoke"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 9
+shader_parameter/sprite_b = 10
+shader_parameter/sprite_c = 11
+shader_parameter/sprite_d = 12
+shader_parameter/color_a = Color(0.349, 0.3765, 0.4784, 1)
+shader_parameter/color_b = Color(0.1725, 0.1882, 0.2667, 1)
+shader_parameter/alpha = 0.55
+shader_parameter/glows = false
+shader_parameter/size = Vector2(0.9, 1.6)
+shader_parameter/grow = 1.4
+shader_parameter/spin = 0.12
+shader_parameter/fade_in = 0.35
+shader_parameter/life = Vector2(3, 4.6)
+shader_parameter/delay = Vector2(0.2, 2.6)
+shader_parameter/half_extents = Vector3(9, 0.1, 5.5)
+shader_parameter/outward = Vector2(0, 0.3)
+
+[sub_resource type="ShaderMaterial" id="Embers"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 2
+shader_parameter/color_a = Color(1.41, 0.773, 0.4244, 1)
+shader_parameter/color_b = Color(0.4784, 0.1098, 0.06275, 1)
+shader_parameter/size = Vector2(0.018, 0.035)
+shader_parameter/life = Vector2(1.4, 2.8)
+shader_parameter/delay = Vector2(0.2, 4)
+shader_parameter/half_extents = Vector3(8, 0.05, 5)
+shader_parameter/rise = Vector2(0.2, 0.9)
+shader_parameter/turbulence = 0.4
+
+[node name="DefeatGround" type="Node3D"]
+script = ExtResource("puff")
+
+[node name="Smoke" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 46
+lifetime = 7.2
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Smoke")
+draw_pass_1 = ExtResource("matter")
+script = ExtResource("layer")
+
+[node name="Embers" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 70
+lifetime = 6.8
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Embers")
+draw_pass_1 = ExtResource("light")
+script = ExtResource("layer")

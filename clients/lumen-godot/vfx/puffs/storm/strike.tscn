@@ -1,0 +1,67 @@
+[gd_scene format=3 uid="uid://cqqw31rkg0iht"]
+
+[ext_resource type="Script" path="res://vfx/particles/spray.gd" id="layer"]
+[ext_resource type="QuadMesh" path="res://vfx/particles/light_quad.tres" id="light"]
+[ext_resource type="Script" path="res://vfx/particles/puff.gd" id="puff"]
+[ext_resource type="Shader" path="res://vfx/particles/spray.gdshader" id="spray"]
+
+[sub_resource type="ShaderMaterial" id="Sparks"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 3
+shader_parameter/mode = 1
+shader_parameter/color_a = Color(1.53, 1.684, 1.744, 1)
+shader_parameter/color_b = Color(0.3031, 1.217, 1.382, 1)
+shader_parameter/size = Vector2(0.025, 0.055)
+shader_parameter/stretch = 0.04
+shader_parameter/life = Vector2(0.25, 0.7)
+shader_parameter/cone = 3.0
+shader_parameter/speed = Vector2(4, 12)
+shader_parameter/drag = 3.0
+shader_parameter/gravity = 9.0
+shader_parameter/floor_mode = 1
+
+[sub_resource type="ShaderMaterial" id="Squares"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 32
+shader_parameter/mode = 3
+shader_parameter/color_a = Color(0.3031, 1.217, 1.382, 1)
+shader_parameter/color_b = Color(1.353, 0.2592, 0.8246, 1)
+shader_parameter/size = Vector2(0.03, 0.08)
+shader_parameter/spin = 9.0
+shader_parameter/life = Vector2(0.5, 1.2)
+shader_parameter/cone = 3.0
+shader_parameter/speed = Vector2(1, 5)
+shader_parameter/drag = 3.0
+
+[node name="Strike" type="Node3D"]
+script = ExtResource("puff")
+
+[node name="Sparks" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 90
+lifetime = 0.7
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Sparks")
+draw_pass_1 = ExtResource("light")
+script = ExtResource("layer")
+
+[node name="Squares" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 60
+lifetime = 1.2
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Squares")
+draw_pass_1 = ExtResource("light")
+script = ExtResource("layer")

@@ -1,0 +1,34 @@
+[gd_scene format=3 uid="uid://oq68v256jmlo"]
+
+[ext_resource type="Script" path="res://vfx/particles/spray.gd" id="layer"]
+[ext_resource type="QuadMesh" path="res://vfx/particles/light_quad.tres" id="light"]
+[ext_resource type="Script" path="res://vfx/particles/puff.gd" id="puff"]
+[ext_resource type="Shader" path="res://vfx/particles/spray.gdshader" id="spray"]
+
+[sub_resource type="ShaderMaterial" id="Glow"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 1
+shader_parameter/color_a = Color(1.612, 0.5898, 0.2055, 1)
+shader_parameter/color_b = Color(1.612, 0.5898, 0.2055, 1)
+shader_parameter/alpha = 0.35
+shader_parameter/size = Vector2(0.24, 0.32)
+shader_parameter/life = Vector2(0.06, 0.1)
+shader_parameter/cone = 0.0
+
+[node name="TrailGlow" type="Node3D"]
+script = ExtResource("puff")
+
+[node name="Glow" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 6
+lifetime = 0.1
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Glow")
+draw_pass_1 = ExtResource("light")
+script = ExtResource("layer")
+tone_a = 2
+tone_b = 2

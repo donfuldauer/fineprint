@@ -1,0 +1,29 @@
+[gd_scene format=3 uid="uid://fha5gnaj3bmu"]
+
+[ext_resource type="Resource" path="res://vfx/arrows/target.tres" id="look"]
+[ext_resource type="Material" path="res://vfx/arrows/mark.tres" id="mark"]
+[ext_resource type="Script" path="res://vfx/arrows/arrow.gd" id="script"]
+[ext_resource type="Material" path="res://vfx/arrows/shaft.tres" id="shaft"]
+
+[sub_resource type="PlaneMesh" id="strip"]
+size = Vector2(2, 1)
+subdivide_depth = 43
+
+[sub_resource type="PlaneMesh" id="disc"]
+
+[node name="Arrow" type="Node3D" node_paths=PackedStringArray("shaft", "mark")]
+script = ExtResource("script")
+look = ExtResource("look")
+shaft = NodePath("Shaft")
+mark = NodePath("Mark")
+
+[node name="Shaft" type="MeshInstance3D" parent="."]
+material_override = ExtResource("shaft")
+cast_shadow = 0
+custom_aabb = AABB(-200, -200, -200, 400, 400, 400)
+mesh = SubResource("strip")
+
+[node name="Mark" type="MeshInstance3D" parent="."]
+material_override = ExtResource("mark")
+cast_shadow = 0
+mesh = SubResource("disc")
