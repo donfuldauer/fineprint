@@ -1239,15 +1239,16 @@ fn req_dsl_014_ing_008_control_registered_keywords() {
     for needed in ["CHANGELING", "DEVOID", "FLYING"] {
         assert!(names.contains(&needed), "{names:?}");
     }
+    // Keywords the trial refuses without a fault allowance, with the fault it accepts.
+    const REFUSED_BY_TRIAL: &[(&str, &str)] = &[("READ_AHEAD", "missing chapter")];
     let mut tally = Tally::default();
     for name in names {
         let k = || keyword(OWN, name, Value::Null);
         for kind in ["Creature", "Artifact"] {
             let d = card(THING, kind, &[], "{0}", json!([k()]));
-            let result = if name == "READ_AHEAD" {
-                is_accepted_or(&d, "missing chapter")
-            } else {
-                is_accepted(&d)
+            let result = match REFUSED_BY_TRIAL.iter().find(|(id, _)| *id == name) {
+                Some((_, fault)) => is_accepted_or(&d, fault),
+                None => is_accepted(&d),
             };
             tally.note(|| format!("{name} on a {kind}"), result);
         }
