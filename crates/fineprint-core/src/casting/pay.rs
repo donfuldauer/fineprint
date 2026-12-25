@@ -106,6 +106,7 @@ use fineprint_base::hash::Digest;
 use fineprint_base::ids::{ObjectId, PlayerId};
 use fineprint_dsl::ability::CostAST;
 
+use super::assign::{ItemsAhead, take_turn};
 use super::cost::{LockedCost, ManaComponent, ManaPart};
 use crate::choice::{
     AllowedValues, ChoiceContext, ChoiceError, ChoiceOptions, ChoicePayload, ChoiceReason,
@@ -294,6 +295,37 @@ pub trait PayState: crate::txn::Transactional {
         item: &CostAST,
     ) -> Result<Result<ManaActivation, PayError>, Interrupt> {
         Ok(self.pay_cost_item(player, stack_object, item))
+    }
+
+    /// The payment of `items` begins, in this order (CR 601.2h). A host that looks ahead keeps
+    /// them as an [`ItemsAhead`], so that no pick for one item takes what a later one needs. The
+    /// default keeps nothing.
+    fn begin_items(&mut self, _player: PlayerId, _stack_object: ObjectId, _items: &[&CostAST]) {}
+
+    /// What [`PayState::begin_items`] or [`PayState::set_items_ahead`] stored. Never encoded or
+    /// hashed.
+    fn items_ahead(&self) -> Option<&ItemsAhead> {
+        None
+    }
+
+    /// Stores what is ahead now; `None` when the payment is over. A host that doesn't look ahead
+    /// ignores it.
+    fn set_items_ahead(&mut self, _ahead: Option<ItemsAhead>) {}
+
+    /// Whether the pool as it is now, and the permanents that can be tapped, pay the WATERBEND
+    /// items among `items` (CR 701.67a), which are in payment order. A host that looks ahead
+    /// answers for all of `items` together: what waterbend taps can be needed for another item.
+    fn pool_pays_items(
+        &self,
+        player: PlayerId,
+        stack_object: ObjectId,
+        items: &[&CostAST],
+    ) -> bool {
+        let mut scratch = self.clone();
+        items
+            .iter()
+            .filter(|item| !waterbend_mana(std::slice::from_ref(**item)).is_zero())
+            .all(|item| scratch.pay_cost_item(player, stack_object, item).is_ok())
     }
 
     /// Pays `amount` life (CR 118.3b, the LifePaid life of the locked cost).
@@ -692,10 +724,7 @@ fn pay_in_place<S: PayState>(
     }
 
     // CR 601.2h: which items are paid in the second pass, decided before paying anything.
-    let (first, late): (Vec<&CostAST>, Vec<&CostAST>) = locked
-        .other()
-        .iter()
-        .partition(|item| !txn.state().cost_is_late(player, item));
+    let items = payment_order(txn.state(), player, locked.other());
 
     // CR 601.2h, 118.3: no partial payment; the mana plan exists before anything is spent.
     let purpose = purpose(txn.state());
@@ -717,13 +746,17 @@ fn pay_in_place<S: PayState>(
     }
     // CR 601.2h: first the items without random elements or library-to-public-zone moves, then
     // the rest.
-    for item in first.into_iter().chain(late) {
+    // A reversal restores the checkpoint, where nothing is ahead.
+    txn.state_mut().begin_items(player, stack_object, &items);
+    for item in items {
+        take_turn(txn.state_mut(), item);
         if !pay_item(txn, ctx, player, stack_object, item)? {
             return rolled_back(txn, cast_checkpoint, PayStopReason::UnpayableMana)
                 .map(PayOutcome::RolledBack);
         }
         costs_paid.push(item.name().to_ascii_lowercase());
     }
+    txn.state_mut().set_items_ahead(None);
 
     // CR 601.2i: step 9, the spell becomes cast.
     if let Some(mut history) = base_history {
@@ -764,7 +797,8 @@ pub(crate) fn waterbend_mana(items: &[CostAST]) -> ManaComponent {
 }
 
 /// Whether the pool as it is now pays `mana` and, with the permanents that can be tapped for
-/// them, the waterbend items (CR 601.2g, 701.67a).
+/// them, the waterbend items (CR 601.2g, 701.67a). If there are any, what they tap must leave the
+/// other items payable ([`PayState::pool_pays_items`]).
 fn mana_is_payable<S: PayState>(
     state: &S,
     player: PlayerId,
@@ -781,10 +815,24 @@ fn mana_is_payable<S: PayState>(
     }
     let mut scratch = state.clone();
     spend(scratch.mana_pool_mut(player), &plan);
-    items
+    scratch.pool_pays_items(
+        player,
+        stack_object,
+        &payment_order(&scratch, player, items),
+    )
+}
+
+/// CR 601.2h: `items` in the order they are paid in: those with random elements or
+/// library-to-public-zone moves last.
+pub(crate) fn payment_order<'a, S: PayState>(
+    state: &S,
+    player: PlayerId,
+    items: &'a [CostAST],
+) -> Vec<&'a CostAST> {
+    let (first, late): (Vec<&CostAST>, Vec<&CostAST>) = items
         .iter()
-        .filter(|item| !waterbend_mana(std::slice::from_ref(*item)).is_zero())
-        .all(|item| scratch.pay_cost_item(player, stack_object, item).is_ok())
+        .partition(|item| !state.cost_is_late(player, item));
+    first.into_iter().chain(late).collect()
 }
 
 /// Whether `id` is the innermost open transaction of `txn` (probed on a copy, so `txn` is not
@@ -1290,11 +1338,10 @@ pub(crate) fn optional_payment<S: PayState>(
             return Ok(false);
         }
         spend(paid.mana_pool_mut(p), &plan);
-        let (early, late): (Vec<_>, Vec<_>) = cost
-            .other()
-            .iter()
-            .partition(|item| !paid.cost_is_late(p, item));
-        for item in early.into_iter().chain(late) {
+        let items = payment_order(&paid, p, cost.other());
+        paid.begin_items(p, source, &items);
+        for item in items {
+            take_turn(&mut paid, item);
             if paid
                 .pay_cost_item_with_choices(ctx, p, source, item)?
                 .is_err()
@@ -1302,6 +1349,7 @@ pub(crate) fn optional_payment<S: PayState>(
                 return Ok(false);
             }
         }
+        paid.set_items_ahead(None);
         *state = paid;
         return Ok(true);
     }

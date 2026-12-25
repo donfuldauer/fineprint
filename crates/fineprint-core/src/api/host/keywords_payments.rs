@@ -171,28 +171,30 @@ impl World {
                     .as_ref()
                     .and_then(threshold)
             {
-                return self
-                    .contributors(req.caster, req.object, key, selector)
-                    .is_ok_and(|v| {
-                        v.values().map(|&n| i128::from(n.max(0))).sum::<i128>() >= i128::from(n)
-                    });
+                let Ok(values) = self.contributors(req.caster, req.object, key, selector) else {
+                    return false;
+                };
+                let tapped: Vec<_> = values
+                    .iter()
+                    .filter_map(|(&id, &power)| (power > 0).then_some(id))
+                    .collect();
+                let power: i128 = tapped.iter().map(|id| i128::from(values[id])).sum();
+                return power >= i128::from(n)
+                    && self
+                        .apply(req.caster, req.object, &CostAction::Tap, &tapped)
+                        .is_ok();
             }
-            if self.is_ninjutsu(req) {
-                match item {
-                    CostAST::Reveal {
-                        selector: ObjectSelectorAST::Ref(ReferenceAST::SelfRef),
-                    } => {
-                        return self.zones.object(req.object).is_some_and(|o| {
-                            o.owner == req.caster
-                                && (o.zone == ZoneId::Hand(req.caster) || o.zone == ZoneId::Command)
-                        });
-                    }
-                    CostAST::ReturnToHand { .. } => {
-                        return !self.unblocked_returns(req.caster).is_empty();
-                    }
-                    _ => {}
-                }
+        }
+        match self.pick_rule(req.caster, req.object, req.object, item, &|| 0) {
+            PickRule::Met(met) => return met,
+            // CR 702.49a. One attacker, whichever: the search looks at which.
+            PickRule::Only(ids) if matches!(item, CostAST::ReturnToHand { .. }) => {
+                return ids.first().is_some_and(|&id| {
+                    self.apply(req.caster, req.object, &CostAction::ReturnToHand, &[id])
+                        .is_ok()
+                });
             }
+            _ => {}
         }
         // CR 602.2b. Preview the payment as real payment does, with the ability being activated.
         let activating = match &req.kind {
@@ -203,6 +205,90 @@ impl World {
         let paid = pay_cost_node(self, req.caster, req.object, item).is_ok();
         self.play.activating = outer;
         paid
+    }
+
+    /// What announcing `req` or paying its earlier items has decided about the picks for `item` of
+    /// `payer`: the threshold of crew and saddle (CR 702.122a, 702.171a), the attacker of ninjutsu
+    /// and sneak (CR 702.49a) and the announced sacrifices (CR 601.2b).
+    pub(super) fn cost_rule(
+        &self,
+        p: PlayerId,
+        payer: ObjectId,
+        source: ObjectId,
+        item: &CostAST,
+        earlier: &dyn Fn() -> usize,
+    ) -> PickRule {
+        let preview = self
+            .play
+            .previewed
+            .as_deref()
+            .filter(|req| req.object == payer);
+        match item {
+            CostAST::TapObjects {
+                selector,
+                count: V::X,
+            } => {
+                let announced = match preview.map(|req| &req.kind) {
+                    Some(CastKind::Ability { ability_id }) => self
+                        .activation(source, ability_id)
+                        .as_ref()
+                        .and_then(threshold),
+                    _ => self.paid_power(payer),
+                };
+                let Some((key, least)) = announced else {
+                    return PickRule::Any;
+                };
+                match self.contributors(p, source, key, selector) {
+                    Ok(values) => PickRule::Total {
+                        values: values.into_iter().collect(),
+                        least,
+                    },
+                    Err(_) => PickRule::Met(false),
+                }
+            }
+            CostAST::Reveal {
+                selector: ObjectSelectorAST::Ref(ReferenceAST::SelfRef),
+            } => {
+                if preview.is_some_and(|req| self.is_ninjutsu(req)) {
+                    PickRule::Met(self.zones.object(source).is_some_and(|o| {
+                        o.owner == p && (o.zone == ZoneId::Hand(p) || o.zone == ZoneId::Command)
+                    }))
+                } else if source != payer && self.play.sneak.contains_key(&payer) {
+                    PickRule::Met(true)
+                } else {
+                    PickRule::Any
+                }
+            }
+            CostAST::ReturnToHand { selector } => {
+                let sneak = self.play.sneak.contains_key(&payer);
+                if preview.is_some_and(|req| self.is_ninjutsu(req)) || sneak && source != payer {
+                    PickRule::Only(self.unblocked_returns(p))
+                } else if sneak {
+                    let action = CostAction::ReturnToHand;
+                    let mut ids = self.eligible(p, source, &action, Some(selector));
+                    ids.retain(|&id| self.sneak_target(id).is_some());
+                    PickRule::Only(ids)
+                } else {
+                    PickRule::Any
+                }
+            }
+            CostAST::Sacrifice { selector, .. } => self
+                .play
+                .announced_sacrifices
+                .get(&payer)
+                .filter(|picks| !picks.is_empty())
+                .and_then(|picks| {
+                    let mut same = picks.iter().filter(|pick| pick.selects_with(selector));
+                    same.nth(earlier())
+                })
+                .map_or(PickRule::Any, |pick| {
+                    let object = pick.object();
+                    let action = CostAction::Sacrifice;
+                    let ids = self.eligible(p, source, &action, Some(selector));
+                    PickRule::Only(ids.into_iter().filter(|id| *id == object).collect())
+                }),
+            _ => PickRule::Any,
+        }
     }
 
     pub(super) fn paid_power(&self, id: ObjectId) -> Option<(&'static str, i64)> {
@@ -221,6 +307,7 @@ impl World {
         p: PlayerId,
         id: ObjectId,
         source: ObjectId,
+        item: &CostAST,
         selector: &ObjectSelectorAST,
     ) -> Result<Result<ManaActivation, PayError>, Interrupt> {
         let Some((key, minimum)) = self.paid_power(id) else {
@@ -234,7 +321,11 @@ impl World {
         if total(&values, &defaults).is_none_or(|v| v < minimum) {
             return Ok(Err(PayError::Unpayable));
         }
-        let max = values.len() as u64;
+        let all: Vec<_> = values.keys().copied().collect();
+        let Some(usable) = usable(self, p, item, all, defaults) else {
+            return Ok(Err(PayError::Unpayable));
+        };
+        let max = usable.listed.len() as u64;
         let req = PendingChoiceRequest {
             request_id: ctx.next_request_id(),
             chooser: p,
@@ -252,14 +343,16 @@ impl World {
             max,
             hidden: false,
             reveal_to: vec![],
-            default_on_timeout: ChoiceResponse::SubmitObjectSelection { objects: defaults },
+            default_on_timeout: ChoiceResponse::SubmitObjectSelection {
+                objects: usable.first,
+            },
             options: ChoiceOptions::Validator(ValidatorContract {
                 min: 1,
                 max,
                 rule: ValidatorRule::Payload,
             }),
             payload: ChoicePayload::SelectObjectsFromZone {
-                candidates: values.keys().copied().collect(),
+                candidates: usable.listed,
             },
         };
         let answer = ctx.ask(req.clone())?;

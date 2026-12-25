@@ -296,6 +296,15 @@ fn good() -> Value {
     activated("good", json!([pay_life(1)]), json!([gain(3)]))
 }
 
+const TITAN: &str = "test.titan";
+
+/// Two creatures are sacrificed for the first cost and a large one for the second.
+fn two_and_a_large_one() -> Value {
+    let mut two = sacrifice(of_type("Creature"));
+    two["count"] = lit(2);
+    json!([two, sacrifice(within("BATTLEFIELD", power("GE", lit(3))))])
+}
+
 /// REQ-API-002, REQ-CAST-001, CR 601.2h, 734.1, 734.2: abilities that are on offer and then can't
 /// be paid for, because the first payment, or what the player picks for it, takes away what the
 /// second one needs. The engine accepts the action in every case and reverses it as a whole; it
@@ -304,7 +313,6 @@ fn good() -> Value {
 #[test]
 fn req_cast_001_an_offered_activation_that_proves_impossible_is_reversed() {
     let creature = || of_type("Creature");
-    let large = || within("BATTLEFIELD", power("GE", lit(3)));
     // "If a creature or an enchantment would be put into a graveyard, exile all of them instead."
     let either = json!({"op": "OR", "conditions": [has_type("Creature"), has_type("Enchantment")]});
     let mut sweep = replacing(
@@ -319,6 +327,7 @@ fn req_cast_001_an_offered_activation_that_proves_impossible_is_reversed() {
     let aura = card("test.enchantment", "Enchantment", &[], "{0}", json!([]));
     let small = || bear(BEAR, json!([]));
     let giant = || support::creature(GIANT, 5);
+    let titan = || support::creature(TITAN, 5);
     let dork = bear(DORK, json!([haste(), mana_ability("make", json!([tap()]))]));
 
     // The cost, the board, the number of questions, and what is picked or tapped for mana.
@@ -338,11 +347,11 @@ fn req_cast_001_an_offered_activation_that_proves_impossible_is_reversed() {
             BEAR,
         ),
         (
-            "the only large creature is given to the first cost",
-            json!([sacrifice(creature()), sacrifice(large())]),
-            vec![small(), giant()],
-            1,
-            GIANT,
+            "both large creatures are given to the first cost",
+            two_and_a_large_one(),
+            vec![small(), giant(), titan()],
+            2,
+            "test.giant test.titan",
         ),
         (
             "the only creature is tapped for mana",
@@ -375,20 +384,24 @@ fn req_cast_001_an_offered_activation_that_proves_impossible_is_reversed() {
             while !has_priority(&l.t) {
                 questions += 1;
                 assert!(questions <= asked, "asked: {:?}", l.t.request());
-                let object = found(&l.t, "battlefield", pick);
+                let picked = || {
+                    let names = pick.split(' ');
+                    let ids = names.map(|name| found(&l.t, "battlefield", name));
+                    ids.collect::<Vec<_>>()
+                };
                 let a = match l.t.request().payload {
                     ChoicePayload::SelectObjectsFromZone { candidates } => {
-                        assert!(candidates.contains(&object));
-                        R::SubmitObjectSelection {
-                            objects: vec![object],
-                        }
+                        let objects = picked();
+                        assert!(objects.iter().all(|id| candidates.contains(id)));
+                        R::SubmitObjectSelection { objects }
                     }
+                    ChoicePayload::OrderCards { .. } => l.t.request().default_on_timeout,
                     // The mana is there: the payment as proposed.
                     ChoicePayload::PayManaAndCosts { auto_pay: true, .. } => {
                         l.t.request().default_on_timeout
                     }
                     ChoicePayload::PayManaAndCosts { mana_abilities, .. } => {
-                        let source = mana_abilities.into_iter().find(|a| a.0 == object);
+                        let source = mana_abilities.into_iter().find(|a| picked() == [a.0]);
                         R::PayCosts {
                             auto_pay: false,
                             methods: vec![],
@@ -413,27 +426,31 @@ fn req_cast_001_an_offered_activation_that_proves_impossible_is_reversed() {
 /// that leaves enough for the second cost, and is then paid and carried out.
 #[test]
 fn req_cast_001_a_reversed_activation_can_be_redone() {
-    let cost = json!([
-        sacrifice(of_type("Creature")),
-        sacrifice(within("BATTLEFIELD", power("GE", lit(3))))
-    ]);
     let mut l = open(&[
         bear(BEAR, json!([])),
         support::creature(GIANT, 5),
-        thing(json!([activated("bad", cost, json!([gain(100)]))])),
+        support::creature(TITAN, 5),
+        thing(json!([activated(
+            "bad",
+            two_and_a_large_one(),
+            json!([gain(100)])
+        )])),
     ]);
-    for id in [BEAR, GIANT, THING] {
+    for id in [BEAR, GIANT, TITAN, THING] {
         l.play(id);
     }
     let it = found(&l.t, "battlefield", THING);
-    for (pick, on_stack, left) in [(GIANT, 0, 1), (BEAR, 1, 0)] {
+    for (picks, on_stack, left) in [([GIANT, TITAN], 0, 1), ([BEAR, GIANT], 1, 0)] {
         l.send(activation(it, "bad"));
-        let objects = vec![found(&l.t, "battlefield", pick)];
+        let objects = picks.map(|id| found(&l.t, "battlefield", id)).to_vec();
         l.send(R::SubmitObjectSelection { objects });
+        while let ChoicePayload::OrderCards { .. } = l.t.request().payload {
+            l.send(l.t.request().default_on_timeout);
+        }
         assert!(has_priority(&l.t));
-        assert_eq!(stack(&l.t), on_stack, "{pick}");
-        for id in [BEAR, GIANT] {
-            assert_eq!(l.t.count("battlefield", id), left, "{pick}: {id}");
+        assert_eq!(stack(&l.t), on_stack, "{picks:?}");
+        for id in [BEAR, GIANT, TITAN] {
+            assert_eq!(l.t.count("battlefield", id), left, "{picks:?}: {id}");
         }
     }
     l.resolve();

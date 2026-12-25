@@ -1,0 +1,2928 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! Which objects pay which item of a cost (REQ-CAST-001, REQ-API-002; CR 601.2h, 118.3;
+//! docs/DECISIONS.md, "#448").
+//!
+//! A cost is payable if some assignment of objects to all its items pays the whole of it. One
+//! search answers that for offers, for the `auto_pay` flag, for the candidates and the default of a
+//! question, and for the picks nobody is asked for. It takes the items in payment order, tries the
+//! objects of each by ascending id, the source where [`OwnSymbols::place`] puts it, and stops at
+//! the first solution. That is the greedy payment whenever the greedy payment works.
+//!
+//! The search reads the candidates of every item once and then works on them alone: an object that
+//! moved is gone, a tapped one can't be tapped again but can still be moved, and removed counters
+//! are missing. Objects that the remaining items can't tell apart are one group, and a state that
+//! failed once is not searched again.
+//!
+//! Paying can change more than that: a creature that gives others power leaves, or an amount counts
+//! permanents. Where the cost or the board allows it ([`CostHost::movers`]), only paying on scratch
+//! boards tells which assignment is the first, or that there is none. An offer is confirmed on a
+//! scratch board in any case.
+//!
+//! Card definitions are untrusted. The search counts its states and gives up at a fixed number; it
+//! never measures time (R3).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+use std::sync::Arc;
+
+use fineprint_base::ids::{ObjectId, PlayerId};
+use fineprint_dsl::ability::{CostAST, Layer};
+use fineprint_dsl::expr::{
+    ObjectSelectorAST, PlayerSelectorAST, PredicateAST, ReferenceAST, ValueExpressionAST, Zone,
+};
+
+use super::activate::{
+    Place, act_on_picked, apply, candidates, count_amount, has_loyalty, loyalty_net, moves,
+    pay_loyalty, pay_node, signed_amount, sorted, source_action, waterbend_component,
+};
+use super::{
+    CostAction, CostHost, CostResource, ManaComponent, OwnSymbols, PayError, PayState,
+    cost_node_is_late,
+};
+use crate::mana::{ManaPool, SpendPurpose, plan_payment, spend};
+
+/// The most states one search visits: the ways it tries to pick objects for an item.
+const MAX_STATES: u32 = 4096;
+
+/// The most scratch boards one search pays on. Each is a copy of the whole match, some hundred
+/// times a state.
+const MAX_BOARDS: u32 = 128;
+
+/// What a search may still do. Shared by all searches for one cost.
+#[derive(Clone, Debug)]
+pub(crate) struct Budget {
+    states: u32,
+    boards: u32,
+}
+
+impl Budget {
+    pub(crate) fn new() -> Budget {
+        Budget {
+            states: MAX_STATES,
+            boards: MAX_BOARDS,
+        }
+    }
+
+    fn state(&mut self) -> Result<(), LimitReached> {
+        self.states = self.states.checked_sub(1).ok_or(LimitReached)?;
+        Ok(())
+    }
+
+    fn board(&mut self) -> Result<(), LimitReached> {
+        self.state()?;
+        self.boards = self.boards.checked_sub(1).ok_or(LimitReached)?;
+        Ok(())
+    }
+}
+
+/// The search gave up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct LimitReached;
+
+/// What a search found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Assignment {
+    /// The first assignment that pays everything: the objects of each item, in payment order.
+    Found(Vec<Vec<ObjectId>>),
+    /// No assignment pays everything.
+    Impossible,
+    /// Unknown: the search gave up.
+    LimitReached,
+}
+
+/// A rule of the host for one cost item, besides the item's own selector.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PickRule {
+    /// None.
+    Any,
+    /// Only these objects can be picked (an announced sacrifice, CR 601.2b; an unblocked attacker,
+    /// CR 702.49a).
+    Only(Vec<ObjectId>),
+    /// Nothing is picked: the item is paid, or can't be.
+    Met(bool),
+    /// Any number of these objects with a total of at least `least` (crew, CR 702.122a; saddle, CR
+    /// 702.171a).
+    Total {
+        /// Each object with what it contributes.
+        values: Vec<(ObjectId, i64)>,
+        /// The total needed.
+        least: i64,
+    },
+}
+
+/// The items of a cost while it is paid, and how many of them had their turn. Kept by the host
+/// ([`PayState::items_ahead`]) only during the payment: never encoded or hashed.
+#[derive(Clone, Debug)]
+pub struct ItemsAhead {
+    plan: Arc<Plan>,
+    next: usize,
+}
+
+#[derive(Debug, Default)]
+struct Plan {
+    /// The object whose cost is paid, and the source the host pays it with.
+    payer: Option<(ObjectId, ObjectId)>,
+    leaves: Vec<Leaf>,
+    /// For each leaf the first one that picks in the same way.
+    kinds: Vec<usize>,
+    /// For each leaf how many objects it and all later ones pick together. `None` if one of them
+    /// is not a plain number of picks, so that the search is needed to tell.
+    needs: Vec<Option<u64>>,
+    /// Whether the host tracks the own symbols over the whole cost.
+    tracked: bool,
+    /// See [`movers`].
+    movers: Option<Vec<ObjectId>>,
+}
+
+/// One item that is no COMPOSITE and no LOYALTY.
+#[derive(Clone, Debug)]
+struct Leaf {
+    node: CostAST,
+    /// The COMPOSITE with symbols of its own it is in, unless the host tracks them all.
+    scope: Option<usize>,
+}
+
+/// How many leaves [`flatten`] makes of `item`.
+fn leaf_count(item: &CostAST) -> usize {
+    match item {
+        CostAST::Loyalty { .. } => 0,
+        CostAST::Composite { costs } => costs.iter().map(leaf_count).sum(),
+        _ => 1,
+    }
+}
+
+/// The leaves of `items`, which are in payment order. Inside a COMPOSITE the late parts come last
+/// (CR 601.2h), as in `composite_parts`. LOYALTY is left out: it picks nothing, and its changes are
+/// combined before the payment (CR 606.5).
+fn flatten<'a>(
+    items: impl Iterator<Item = &'a CostAST>,
+    source: ObjectId,
+    tracked: bool,
+) -> Vec<Leaf> {
+    fn add(item: &CostAST, scope: Option<usize>, out: &mut Vec<Leaf>) {
+        match item {
+            CostAST::Loyalty { .. } => {}
+            CostAST::Composite { costs } => {
+                let (late, first): (Vec<_>, Vec<_>) =
+                    costs.iter().partition(|cost| cost_node_is_late(cost));
+                for part in first.into_iter().chain(late) {
+                    add(part, scope, out);
+                }
+            }
+            node => out.push(Leaf {
+                node: node.clone(),
+                scope,
+            }),
+        }
+    }
+    let mut out = Vec::new();
+    for (i, item) in items.enumerate() {
+        let own = !tracked
+            && matches!(item, CostAST::Composite { .. })
+            && OwnSymbols::of(source, std::slice::from_ref(item)).is_due();
+        add(item, own.then_some(i), &mut out);
+    }
+    out
+}
+
+/// The number of objects an item picks, if that is all there is to it.
+fn plain_picks(node: &CostAST) -> Option<u64> {
+    let literal = |v: &ValueExpressionAST| match v {
+        ValueExpressionAST::Literal(n) => u64::try_from(*n).ok(),
+        _ => None,
+    };
+    match node {
+        CostAST::TapObjects { count, .. }
+        | CostAST::Sacrifice { count, .. }
+        | CostAST::ExileFromZone {
+            count: Some(count),
+            min_total_mv: None,
+            ..
+        } => literal(count),
+        CostAST::Discard { count, random, .. } if *random != Some(true) => literal(count),
+        CostAST::RemoveCounters { amount, .. } | CostAST::PutCounters { amount, .. } => {
+            literal(amount).map(|n| n.min(1))
+        }
+        CostAST::ReturnToHand { .. } | CostAST::Reveal { .. } => Some(1),
+        CostAST::TapSource
+        | CostAST::UntapSource
+        | CostAST::PayLife { .. }
+        | CostAST::PayEnergy { .. } => Some(0),
+        _ => None,
+    }
+}
+
+impl ItemsAhead {
+    /// The payment of `items`, in this order, for `payer` with the source `source`, none of them
+    /// paid.
+    pub(crate) fn new<S: CostHost + PayState>(
+        state: &S,
+        player: PlayerId,
+        payer: ObjectId,
+        source: ObjectId,
+        items: &[&CostAST],
+    ) -> ItemsAhead {
+        let tracked = state.own_symbols().is_some_and(|own| own.is_of(source));
+        let leaves = flatten(items.iter().copied(), source, tracked);
+        let mut plan = Plan {
+            payer: Some((payer, source)),
+            tracked,
+            ..Plan::default()
+        };
+        if leaves.len() > 1 {
+            let mut firsts: Vec<usize> = Vec::new();
+            for (i, leaf) in leaves.iter().enumerate() {
+                let same = firsts.iter().copied().find(|&first| {
+                    leaves
+                        .get(first)
+                        .is_some_and(|other| same_pick(&other.node, &leaf.node))
+                });
+                plan.kinds.push(same.unwrap_or(i));
+                if same.is_none() {
+                    firsts.push(i);
+                }
+            }
+            let mut total = Some(0u64);
+            for leaf in leaves.iter().rev() {
+                total = total
+                    .zip(plain_picks(&leaf.node))
+                    .map(|(a, b)| a.saturating_add(b));
+                plan.needs.push(total);
+            }
+            plan.needs.reverse();
+            plan.movers = movers(state, player, source, &leaves);
+        }
+        plan.leaves = leaves;
+        ItemsAhead {
+            plan: Arc::new(plan),
+            next: 0,
+        }
+    }
+
+    /// Nothing to be paid afterwards: for a scratch board on which the whole cost is looked at.
+    pub(crate) fn nothing() -> ItemsAhead {
+        ItemsAhead {
+            plan: Arc::default(),
+            next: 0,
+        }
+    }
+
+    fn rest(&self) -> &[Leaf] {
+        self.plan.leaves.get(self.next..).unwrap_or_default()
+    }
+}
+
+/// Whether two items pick with the same action from the same objects.
+fn same_pick(a: &CostAST, b: &CostAST) -> bool {
+    match (a, b) {
+        (CostAST::Sacrifice { selector: a, .. }, CostAST::Sacrifice { selector: b, .. })
+        | (CostAST::TapObjects { selector: a, .. }, CostAST::TapObjects { selector: b, .. })
+        | (CostAST::ReturnToHand { selector: a }, CostAST::ReturnToHand { selector: b })
+        | (CostAST::Reveal { selector: a }, CostAST::Reveal { selector: b })
+        | (CostAST::Discard { selector: a, .. }, CostAST::Discard { selector: b, .. }) => a == b,
+        (
+            CostAST::ExileFromZone {
+                zone: x,
+                selector: a,
+                ..
+            },
+            CostAST::ExileFromZone {
+                zone: y,
+                selector: b,
+                ..
+            },
+        ) => x == y && a == b,
+        _ => a == b,
+    }
+}
+
+/// The turn of `item` has come, one of those of [`PayState::begin_items`]: from now on only what
+/// follows it is ahead.
+pub(crate) fn take_turn<S: PayState>(state: &mut S, item: &CostAST) {
+    if let Some(mut ahead) = state.items_ahead().cloned() {
+        ahead.next = ahead.next.saturating_add(leaf_count(item));
+        state.set_items_ahead(Some(ahead));
+    }
+}
+
+/// The turn of a COMPOSITE of `costs` has come, and with it that of its first part.
+/// [`take_turn`] follows for each part.
+pub(crate) fn enter_composite<S: PayState>(state: &mut S, costs: &[CostAST]) {
+    if let Some(mut ahead) = state.items_ahead().cloned() {
+        let inside: usize = costs.iter().map(leaf_count).sum();
+        ahead.next = ahead.next.saturating_sub(inside);
+        state.set_items_ahead(Some(ahead));
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// What a payment can change
+// ---------------------------------------------------------------------------------------------
+
+/// The last layer whose effects decide whether an object matches `selector`. `None` if something
+/// other than the object itself decides, such as a number of permanents.
+pub(crate) fn reads(selector: &ObjectSelectorAST) -> Option<Layer> {
+    match selector {
+        ObjectSelectorAST::Ref(ReferenceAST::SelfRef) => Some(Layer::L2),
+        ObjectSelectorAST::Ref(_) => None,
+        ObjectSelectorAST::Filter(f) => {
+            if f.count.is_some() || f.ordering.is_some() {
+                return None;
+            }
+            f.predicate.as_deref().map_or(Some(Layer::L2), predicate)
+        }
+    }
+}
+
+fn predicate(p: &PredicateAST) -> Option<Layer> {
+    let fixed = |v: &ValueExpressionAST| matches!(v, ValueExpressionAST::Literal(_));
+    let player = |s: &PlayerSelectorAST| match s {
+        PlayerSelectorAST::Ref(r) => matches!(
+            r,
+            ReferenceAST::Controller
+                | ReferenceAST::Owner
+                | ReferenceAST::ActivePlayer
+                | ReferenceAST::EachOpponent
+        ),
+        PlayerSelectorAST::Players(_) => true,
+    };
+    match p {
+        PredicateAST::And(all) | PredicateAST::Or(all) => all
+            .iter()
+            .map(predicate)
+            .try_fold(Layer::L2, |top, layer| Some(top.max(layer?))),
+        PredicateAST::Not(p) => predicate(p),
+        PredicateAST::IsPlayer
+        | PredicateAST::IsCardOrToken
+        | PredicateAST::IsToken
+        | PredicateAST::FaceUp
+        | PredicateAST::FaceDown
+        | PredicateAST::Tapped
+        | PredicateAST::Untapped
+        | PredicateAST::Attacking
+        | PredicateAST::Blocking
+        | PredicateAST::EnteredThisTurn
+        | PredicateAST::WasCast
+        | PredicateAST::HasDesignation { .. }
+        | PredicateAST::SameAs {
+            reference: ReferenceAST::SelfRef,
+        } => Some(Layer::L2),
+        PredicateAST::HasCounter { compare, .. } => compare
+            .as_ref()
+            .is_none_or(|(_, v)| fixed(v))
+            .then_some(Layer::L2),
+        PredicateAST::ControlledBy { player: s } | PredicateAST::OwnedBy { player: s } => {
+            player(s).then_some(Layer::L2)
+        }
+        PredicateAST::TextTokenMatch { .. } => Some(Layer::L3),
+        PredicateAST::ManaValue { value, .. } => fixed(value).then_some(Layer::L3),
+        PredicateAST::IsCreature
+        | PredicateAST::IsLand
+        | PredicateAST::IsPermanent
+        | PredicateAST::HasCardType { .. }
+        | PredicateAST::HasSubtype { .. }
+        | PredicateAST::HasSupertype { .. } => Some(Layer::L4),
+        PredicateAST::IsColorless
+        | PredicateAST::IsMulticolored
+        | PredicateAST::HasColor { .. } => Some(Layer::L5),
+        PredicateAST::HasKeyword { .. } => Some(Layer::L6),
+        PredicateAST::Power { value, .. } | PredicateAST::Toughness { value, .. } => {
+            fixed(value).then_some(Layer::L7d)
+        }
+        PredicateAST::SameAs { .. }
+        | PredicateAST::Controls { .. }
+        | PredicateAST::PlayerHasMaxSpeed { .. }
+        | PredicateAST::Compare { .. } => None,
+    }
+}
+
+/// Whether `test` holds for some part of the predicate of `selector`.
+fn mentions(selector: &ObjectSelectorAST, test: &dyn Fn(&PredicateAST) -> bool) -> bool {
+    fn part(p: &PredicateAST, test: &dyn Fn(&PredicateAST) -> bool) -> bool {
+        match p {
+            PredicateAST::And(all) | PredicateAST::Or(all) => all.iter().any(|p| part(p, test)),
+            PredicateAST::Not(p) => part(p, test),
+            p => test(p),
+        }
+    }
+    match selector {
+        ObjectSelectorAST::Ref(_) => false,
+        ObjectSelectorAST::Filter(f) => f.predicate.as_deref().is_some_and(|p| part(p, test)),
+    }
+}
+
+/// Whether `selector` tells objects apart that a cost taps or takes counters from.
+pub(crate) fn reads_payments(selector: &ObjectSelectorAST) -> bool {
+    reads_status(selector) || mentions(selector, &|p| matches!(p, PredicateAST::HasCounter { .. }))
+}
+
+fn reads_status(selector: &ObjectSelectorAST) -> bool {
+    mentions(selector, &|p| {
+        matches!(p, PredicateAST::Tapped | PredicateAST::Untapped)
+    })
+}
+
+fn selector_of(node: &CostAST) -> Option<&ObjectSelectorAST> {
+    match node {
+        CostAST::TapObjects { selector, .. }
+        | CostAST::Sacrifice { selector, .. }
+        | CostAST::Discard { selector, .. }
+        | CostAST::ExileFromZone { selector, .. }
+        | CostAST::ReturnToHand { selector }
+        | CostAST::Reveal { selector }
+        | CostAST::RemoveCounters { from: selector, .. }
+        | CostAST::PutCounters { on: selector, .. } => Some(selector),
+        _ => None,
+    }
+}
+
+fn amount_of(node: &CostAST) -> Option<&ValueExpressionAST> {
+    match node {
+        CostAST::PayLife { amount: v }
+        | CostAST::PayEnergy { amount: v }
+        | CostAST::TapObjects { count: v, .. }
+        | CostAST::Sacrifice { count: v, .. }
+        | CostAST::Discard { count: v, .. }
+        | CostAST::RemoveCounters { amount: v, .. }
+        | CostAST::PutCounters { amount: v, .. }
+        | CostAST::CollectEvidence { n: v } => Some(v),
+        CostAST::ExileFromZone {
+            count,
+            min_total_mv,
+            ..
+        } => count.as_ref().or(min_total_mv.as_ref()),
+        _ => None,
+    }
+}
+
+/// The zones other than the battlefield that `node` picks from, and those it moves objects to.
+fn zones_of(node: &CostAST) -> (Vec<Zone>, &'static [Zone]) {
+    let mut from = match selector_of(node) {
+        Some(ObjectSelectorAST::Filter(f)) => f.zones.clone().unwrap_or_default(),
+        _ => vec![],
+    };
+    let to: &[Zone] = match node {
+        CostAST::Sacrifice { .. } => &[Zone::Graveyard],
+        CostAST::ReturnToHand { .. } => &[Zone::Hand],
+        CostAST::Discard { .. } => {
+            from.push(Zone::Hand);
+            &[Zone::Graveyard]
+        }
+        CostAST::Reveal { .. } => {
+            from.push(Zone::Hand);
+            &[]
+        }
+        CostAST::ExileFromZone { zone, .. } => {
+            from.push(*zone);
+            &[Zone::Exile]
+        }
+        CostAST::CollectEvidence { .. } => {
+            from.push(Zone::Graveyard);
+            &[Zone::Exile]
+        }
+        CostAST::Forage => {
+            from.push(Zone::Graveyard);
+            &[Zone::Exile, Zone::Graveyard]
+        }
+        _ => &[],
+    };
+    (from, to)
+}
+
+/// The permanents that change more by leaving than what the search models: that objects are gone or
+/// tapped, and which counters they have. `None`: paying `leaves` can do so in another way too.
+fn movers<S: CostHost>(
+    state: &S,
+    player: PlayerId,
+    source: ObjectId,
+    leaves: &[Leaf],
+) -> Option<Vec<ObjectId>> {
+    let mut top = Layer::L2;
+    let mut fed: BTreeSet<Zone> = BTreeSet::new();
+    // The kinds of counters put so far, and whether counters changed at all.
+    let mut put: BTreeSet<&str> = BTreeSet::new();
+    let mut counters = false;
+    for Leaf { node, .. } in leaves {
+        let fixed = |v| matches!(v, &ValueExpressionAST::Literal(_) | &ValueExpressionAST::X);
+        if !amount_of(node).is_none_or(fixed) {
+            return None;
+        }
+        if let Some(selector) = selector_of(node) {
+            top = top.max(reads(selector)?);
+            let by_counters = |p: &PredicateAST| {
+                matches!(
+                    p,
+                    PredicateAST::HasCounter { .. }
+                        | PredicateAST::Power { .. }
+                        | PredicateAST::Toughness { .. }
+                )
+            };
+            if counters && mentions(selector, &by_counters) {
+                return None;
+            }
+        }
+        match node {
+            // Their objects are found by card type and subtype.
+            CostAST::Waterbend { .. } | CostAST::Forage => top = top.max(Layer::L4),
+            CostAST::PutCounters { kind, .. } => {
+                counters = true;
+                put.insert(kind);
+            }
+            CostAST::RemoveCounters { kind, .. } => {
+                counters = true;
+                if put.contains(kind.as_str()) {
+                    return None;
+                }
+            }
+            _ => {}
+        }
+        let (from, to) = zones_of(node);
+        if from.iter().any(|zone| fed.contains(zone)) {
+            return None;
+        }
+        fed.extend(to);
+    }
+    state.movers(player, source, top)
+}
+
+// ---------------------------------------------------------------------------------------------
+// The items as the search and the scratch boards see them
+// ---------------------------------------------------------------------------------------------
+
+/// Who pays, for what, and with which source.
+#[derive(Clone, Copy, Debug)]
+struct Payer {
+    player: PlayerId,
+    /// The spell or ability on the stack, or the object of a special action.
+    id: ObjectId,
+    source: ObjectId,
+}
+
+/// How many of the objects an item takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Goal {
+    /// This many.
+    Count(u64),
+    /// Until their total mana value reaches this.
+    Total(i128),
+    /// Until their total power reaches this; first all that have any.
+    Power(i128),
+}
+
+/// One item with its amounts evaluated.
+#[derive(Clone, Debug)]
+enum Item<'a> {
+    /// The source's own {T} or {Q} (CR 107.5, 107.6).
+    Symbol(CostAction),
+    /// Picks objects. `selector` is `None` for the whole graveyard (CR 701.59a).
+    Pick {
+        action: CostAction,
+        selector: Option<&'a ObjectSelectorAST>,
+        goal: Goal,
+        rule: PickRule,
+    },
+    /// Three cards of the graveyard or a Food (CR 701.61a).
+    Forage,
+    /// Mana, or a tap for each generic one (CR 701.67a).
+    Waterbend(ManaComponent),
+    /// A random discard (CR 701.9b): which cards leave is not looked at.
+    Random {
+        action: CostAction,
+        selector: &'a ObjectSelectorAST,
+        count: u64,
+    },
+    /// Life or energy.
+    Resource(CostResource, i64),
+    /// Nothing to pay.
+    Nothing,
+    /// Can't be paid.
+    Unpayable,
+}
+
+/// Evaluates the item at `at`.
+fn evaluate<'a, S: CostHost>(state: &S, by: Payer, leaves: &'a [Leaf], at: usize) -> Item<'a> {
+    let Some(Leaf { node, .. }) = leaves.get(at) else {
+        return Item::Unpayable;
+    };
+    let earlier = || earlier(leaves.get(..at).unwrap_or_default(), node);
+    let rule = state.pick_rule(by.player, by.id, by.source, node, &earlier);
+    match rule {
+        PickRule::Met(true) => return Item::Nothing,
+        PickRule::Met(false) => return Item::Unpayable,
+        PickRule::Total { least, .. } => {
+            return match selector_of(node) {
+                selector @ Some(_) => Item::Pick {
+                    action: CostAction::Tap,
+                    selector,
+                    goal: Goal::Power(i128::from(least)),
+                    rule,
+                },
+                None => Item::Unpayable,
+            };
+        }
+        PickRule::Any | PickRule::Only(_) => {}
+    }
+    try_evaluate(state, by, node, rule).unwrap_or(Item::Unpayable)
+}
+
+fn try_evaluate<'a, S: CostHost>(
+    state: &S,
+    by: Payer,
+    node: &'a CostAST,
+    rule: PickRule,
+) -> Result<Item<'a>, PayError> {
+    let count = |v: &ValueExpressionAST| count_amount(state, by.player, by.source, v);
+    let number = |v: &ValueExpressionAST| signed_amount(state, by.player, by.source, v);
+    let pick = |action, selector, goal| match goal {
+        Goal::Count(0) | Goal::Total(0) => Item::Nothing,
+        goal => Item::Pick {
+            action,
+            selector,
+            goal,
+            rule,
+        },
+    };
+    Ok(match node {
+        CostAST::TapSource => Item::Symbol(CostAction::Tap),
+        CostAST::UntapSource => Item::Symbol(CostAction::Untap),
+        CostAST::TapObjects { selector, count: k } => {
+            pick(CostAction::Tap, Some(selector), Goal::Count(count(k)?))
+        }
+        CostAST::Sacrifice { selector, count: k } => pick(
+            CostAction::Sacrifice,
+            Some(selector),
+            Goal::Count(count(k)?),
+        ),
+        CostAST::Discard {
+            selector,
+            count: k,
+            random,
+        } => {
+            let random = *random == Some(true);
+            let action = CostAction::Discard { random };
+            match count(k)? {
+                0 => Item::Nothing,
+                count if random => Item::Random {
+                    action,
+                    selector,
+                    count,
+                },
+                n => pick(action, Some(selector), Goal::Count(n)),
+            }
+        }
+        CostAST::ExileFromZone {
+            zone,
+            selector,
+            count: k,
+            min_total_mv,
+        } => {
+            let goal = match (k, min_total_mv) {
+                (Some(k), None) => Goal::Count(count(k)?),
+                (None, Some(n)) => Goal::Total(i128::from(count(n)?)),
+                _ => return Err(PayError::Unpayable),
+            };
+            pick(CostAction::Exile { zone: *zone }, Some(selector), goal)
+        }
+        CostAST::RemoveCounters { from, kind, amount } => match count(amount)? {
+            0 => Item::Nothing,
+            amount => {
+                let kind = kind.clone();
+                let action = CostAction::RemoveCounters { kind, amount };
+                pick(action, Some(from), Goal::Count(1))
+            }
+        },
+        CostAST::PutCounters { on, kind, amount } => match count(amount)? {
+            0 => Item::Nothing,
+            amount => {
+                let kind = kind.clone();
+                let action = CostAction::PutCounters { kind, amount };
+                pick(action, Some(on), Goal::Count(1))
+            }
+        },
+        CostAST::ReturnToHand { selector } => {
+            pick(CostAction::ReturnToHand, Some(selector), Goal::Count(1))
+        }
+        CostAST::Reveal { selector } => pick(CostAction::Reveal, Some(selector), Goal::Count(1)),
+        CostAST::CollectEvidence { n } => {
+            let zone = Zone::Graveyard;
+            let goal = Goal::Total(i128::from(count(n)?));
+            pick(CostAction::Exile { zone }, None, goal)
+        }
+        CostAST::Forage => Item::Forage,
+        CostAST::Waterbend { mana } => Item::Waterbend(waterbend_component(mana)?),
+        CostAST::PayLife { amount } => Item::Resource(CostResource::Life, number(amount)?),
+        CostAST::PayEnergy { amount } => Item::Resource(CostResource::Energy, number(amount)?),
+        CostAST::PayMana { .. } | CostAST::Loyalty { .. } | CostAST::Composite { .. } => {
+            Item::Unpayable
+        }
+    })
+}
+
+/// How many of `before` have the same selector as `node` (see [`CostHost::pick_rule`]).
+fn earlier(before: &[Leaf], node: &CostAST) -> usize {
+    let CostAST::Sacrifice { selector, .. } = node else {
+        return 0;
+    };
+    before
+        .iter()
+        .filter(
+            |leaf| matches!(&leaf.node, CostAST::Sacrifice { selector: s, .. } if s == selector),
+        )
+        .count()
+}
+
+/// CR 701.61a: what is done to the objects picked for FORAGE: three cards are exiled, one Food is
+/// sacrificed.
+pub(crate) fn foraged(objects: usize) -> CostAction {
+    match objects {
+        3 => CostAction::Exile {
+            zone: Zone::Graveyard,
+        },
+        _ => CostAction::Sacrifice,
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The ways to pick objects for one item
+// ---------------------------------------------------------------------------------------------
+
+/// All ways to reach `goal` with objects of one ordered list, in lexicographic order, without
+/// those that differ only by objects of the same class.
+struct Ways {
+    /// The class of each position. Equal ones have the same weight.
+    classes: Rc<Vec<u32>>,
+    /// What each position adds to a total.
+    weights: Rc<Vec<i128>>,
+    goal: Goal,
+    started: bool,
+    /// The positions taken, ascending, and what they add up to.
+    taken: Vec<usize>,
+    sum: i128,
+    /// The classes that can't be taken any more, each with the position that was left out.
+    barred: BTreeMap<u32, usize>,
+}
+
+impl Ways {
+    fn new(classes: Rc<Vec<u32>>, weights: Rc<Vec<i128>>, goal: Goal) -> Ways {
+        Ways {
+            classes,
+            weights,
+            goal,
+            started: false,
+            taken: Vec::new(),
+            sum: 0,
+            barred: BTreeMap::new(),
+        }
+    }
+
+    fn weight(&self, at: usize) -> i128 {
+        match self.goal {
+            Goal::Count(_) => 1,
+            _ => self.weights.get(at).copied().unwrap_or_default(),
+        }
+    }
+
+    fn target(&self) -> i128 {
+        match self.goal {
+            Goal::Count(n) => i128::from(n),
+            Goal::Total(n) | Goal::Power(n) => n,
+        }
+    }
+
+    fn open(&self, at: usize) -> bool {
+        // Power that adds nothing is never needed.
+        let useful = !matches!(self.goal, Goal::Power(_)) || self.weight(at) > 0;
+        useful
+            && self
+                .classes
+                .get(at)
+                .is_some_and(|c| !self.barred.contains_key(c))
+    }
+
+    /// Whether everything left from `at` on reaches the goal.
+    fn reachable(&self, at: usize) -> bool {
+        let left: i128 = (at..self.classes.len())
+            .filter(|&i| self.open(i))
+            .map(|i| self.weight(i))
+            .sum();
+        self.sum.saturating_add(left) >= self.target()
+    }
+
+    fn next(&mut self, budget: &mut Budget) -> Result<Option<Vec<usize>>, LimitReached> {
+        let mut at = 0;
+        if self.started {
+            match self.leave_out_last() {
+                Some(next) => at = next,
+                None => return Ok(None),
+            }
+        }
+        self.started = true;
+        loop {
+            budget.state()?;
+            if self.reachable(at) {
+                while self.sum < self.target() && at < self.classes.len() {
+                    if self.open(at) {
+                        self.taken.push(at);
+                        self.sum = self.sum.saturating_add(self.weight(at));
+                    }
+                    at += 1;
+                }
+                return Ok(Some(self.taken.clone()));
+            }
+            match self.leave_out_last() {
+                Some(next) => at = next,
+                None => return Ok(None),
+            }
+        }
+    }
+
+    /// Leaves out the last object taken and its class from there on. Returns the next position.
+    fn leave_out_last(&mut self) -> Option<usize> {
+        let last = self.taken.pop()?;
+        self.sum = self.sum.saturating_sub(self.weight(last));
+        self.barred.retain(|_, at| *at < last);
+        if let Some(&class) = self.classes.get(last) {
+            self.barred.insert(class, last);
+        }
+        Some(last.saturating_add(1))
+    }
+}
+
+/// Objects to pick from, in the order they are tried.
+#[derive(Clone, Debug)]
+struct Order<T> {
+    objects: Vec<T>,
+    classes: Rc<Vec<u32>>,
+    weights: Rc<Vec<i128>>,
+}
+
+impl<T> Order<T> {
+    /// Objects of which nobody knows whether some are alike.
+    fn all_different(objects: Vec<T>, weights: Vec<i128>) -> Order<T> {
+        Order {
+            classes: Rc::new((0..).take(objects.len()).collect()),
+            weights: Rc::new(weights),
+            objects,
+        }
+    }
+}
+
+/// The picks for one item that are still to be tried.
+struct Options<T> {
+    /// The lists to pick from, the next one last.
+    stages: Vec<(Rc<Order<T>>, Ways)>,
+    /// Tried before all others.
+    first: Option<Vec<T>>,
+    /// In every pick, without which the others reach what is left of the goal.
+    forced: Option<T>,
+}
+
+impl<T: Copy + PartialEq> Options<T> {
+    fn none() -> Options<T> {
+        Options {
+            stages: Vec::new(),
+            first: None,
+            forced: None,
+        }
+    }
+
+    /// The one way of an item that picks nothing.
+    fn one() -> Options<T> {
+        Options {
+            first: Some(Vec::new()),
+            ..Options::none()
+        }
+    }
+
+    /// Every way to reach one of `goals` with `order`, the first goal first. With `forced`, only
+    /// those it is in.
+    fn of(
+        order: Order<T>,
+        goals: impl DoubleEndedIterator<Item = Goal>,
+        forced: Option<T>,
+    ) -> Self {
+        let mut options = Options::none();
+        options.then(order, goals, forced);
+        options
+    }
+
+    /// Adds [`Options::of`] in front of what there is.
+    fn then(
+        &mut self,
+        mut order: Order<T>,
+        goals: impl DoubleEndedIterator<Item = Goal>,
+        forced: Option<T>,
+    ) {
+        let mut weight = 0;
+        if let Some(object) = forced {
+            let Some(at) = order.objects.iter().position(|o| *o == object) else {
+                return;
+            };
+            order.objects.remove(at);
+            Rc::make_mut(&mut order.classes).remove(at);
+            weight = Rc::make_mut(&mut order.weights).remove(at);
+            self.forced = forced;
+        }
+        let order = Rc::new(order);
+        for goal in goals.rev() {
+            let goal = match goal {
+                goal if forced.is_none() => goal,
+                Goal::Count(0) => continue,
+                Goal::Count(n) => Goal::Count(n - 1),
+                Goal::Total(n) => Goal::Total(n.saturating_sub(weight)),
+                Goal::Power(n) => Goal::Power(n.saturating_sub(weight)),
+            };
+            if let Goal::Power(least) = goal {
+                let all: Vec<usize> = (0..order.objects.len())
+                    .filter(|&i| order.weights.get(i).is_some_and(|w| *w > 0))
+                    .collect();
+                let total: i128 = all.iter().filter_map(|&i| order.weights.get(i)).sum();
+                if total >= least {
+                    let picked = all.iter().filter_map(|&i| order.objects.get(i));
+                    self.first = Some(picked.copied().chain(forced).collect());
+                }
+            }
+            let ways = Ways::new(order.classes.clone(), order.weights.clone(), goal);
+            self.stages.push((order.clone(), ways));
+        }
+    }
+
+    fn next(&mut self, budget: &mut Budget) -> Result<Option<Vec<T>>, LimitReached> {
+        if let Some(first) = self.first.take() {
+            return Ok(Some(first));
+        }
+        while let Some((order, ways)) = self.stages.last_mut() {
+            if let Some(at) = ways.next(budget)? {
+                let picked = at.iter().filter_map(|&i| order.objects.get(i));
+                return Ok(Some(picked.copied().chain(self.forced).collect()));
+            }
+            self.stages.pop();
+        }
+        Ok(None)
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The search over candidate sets
+// ---------------------------------------------------------------------------------------------
+
+const UNTAPPED: u8 = 1;
+const TAPPED: u8 = 2;
+
+/// One or several like items of the cost.
+struct Step {
+    kind: StepKind,
+    /// The leaves it stands for, each with the objects it picks.
+    leaves: Vec<(usize, u64)>,
+    /// The own symbols that count from here on, if they are others than before.
+    enter: Option<OwnSymbols>,
+}
+
+enum StepKind {
+    Symbol(CostAction),
+    Pick {
+        set: usize,
+        action: CostAction,
+        goal: Goal,
+        /// For REMOVE_COUNTERS and PUT_COUNTERS: the number of the kind, and what is added.
+        counters: Option<(usize, i64)>,
+    },
+    Forage {
+        graveyard: usize,
+        foods: usize,
+    },
+    Waterbend {
+        set: usize,
+        mana: ManaComponent,
+    },
+    Random {
+        set: usize,
+        count: u64,
+    },
+}
+
+/// The objects that fit one item, in either status, and what each adds to a total.
+struct Set {
+    fits: Vec<u8>,
+    weights: Vec<i128>,
+}
+
+/// What a part of the payment has done so far.
+#[derive(Clone)]
+struct Paid {
+    gone: Vec<bool>,
+    tapped: Vec<bool>,
+    /// Of every object the counters of every kind that is removed.
+    counters: Vec<i64>,
+    own: OwnSymbols,
+    pool: ManaPool,
+    /// How many objects each WATERBEND tapped: with the pool at the start they decide the pool.
+    taps: Vec<u64>,
+    /// The cards that random discards took from a set. Which ones is not known.
+    random: Vec<(usize, u64)>,
+}
+
+/// A cost as the search sees it: the candidates of all items, read from one board.
+struct Model {
+    by: Payer,
+    steps: Vec<Step>,
+    objects: Vec<ObjectId>,
+    source: Option<usize>,
+    /// Whether the source can pay its own symbols if its status allows it.
+    symbols_payable: bool,
+    sets: Vec<Set>,
+    /// How many kinds of counters are removed.
+    kinds: usize,
+    /// Whether an item can tell a tapped object from an untapped one.
+    status_matters: Vec<bool>,
+    /// For each step, and after the last, the class of each object: what this step and the later
+    /// ones can tell apart. Class 0 fits none of them.
+    classes: Vec<Rc<Vec<u32>>>,
+    start: Paid,
+    purpose: SpendPurpose,
+    /// Whether objects can be tapped and mana spent in other ways before the payment.
+    loose: bool,
+    /// The objects that no step may move.
+    barred: Vec<usize>,
+}
+
+type Key = (usize, Vec<(u32, bool, Vec<i64>, u32)>, Vec<u64>);
+
+impl Model {
+    /// Reads the candidates of `leaves` from `board`. `picks` are those of the first leaf, if the
+    /// caller knows them. `None` if an item can't be paid whatever is picked.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one pass over the items; the parts share the sets"
+    )]
+    fn new<S: CostHost + PayState>(
+        board: &S,
+        by: Payer,
+        leaves: &[Leaf],
+        own: &Symbols,
+        picks: Option<&[ObjectId]>,
+        loose: bool,
+    ) -> Option<Model> {
+        let Payer { player, id, source } = by;
+        let items: Vec<Item<'_>> = (0..leaves.len())
+            .map(|at| evaluate(board, by, leaves, at))
+            .collect();
+        // CR 118.3: the resources, none of which a pick changes.
+        for res in [CostResource::Life, CostResource::Energy] {
+            let mut total: i64 = 0;
+            for item in &items {
+                if let Item::Resource(r, n) = item
+                    && *r == res
+                {
+                    total = total.checked_add(*n)?;
+                }
+            }
+            if total > 0
+                && (board.resource(player, source, res) < total
+                    || res == CostResource::Life && !board.can_lose_life(player))
+            {
+                return None;
+            }
+        }
+        let untaps = items
+            .iter()
+            .any(|item| matches!(item, Item::Symbol(CostAction::Untap)));
+        let by_status = |item: &Item<'_>| match item {
+            Item::Pick { selector, .. } => selector.is_some_and(reads_status),
+            Item::Random { selector, .. } => reads_status(selector),
+            _ => false,
+        };
+        let other = (untaps || items.iter().any(by_status))
+            .then(|| board.with_status_changed(player))
+            .flatten();
+
+        // The sets, each read once: what is listed now, and with every status changed.
+        let mut lists: Vec<Listed<'_>> = Vec::new();
+        let mut counter_kinds: Vec<&str> = Vec::new();
+        for item in &items {
+            if let Item::Pick {
+                action: CostAction::RemoveCounters { kind, .. },
+                ..
+            } = item
+                && !counter_kinds.contains(&kind.as_str())
+            {
+                counter_kinds.push(kind);
+            }
+        }
+        let (cards, food, taps) = (foraged(3), foraged(1), CostAction::Tap);
+        let mut steps: Vec<Step> = Vec::new();
+        let mut scope = own.scope;
+        // Whether an item without a step was the first of its scope.
+        let mut not_entered = false;
+        for (i, (item, leaf)) in items.iter().zip(leaves).enumerate() {
+            let mut enter = None;
+            if !own.tracked && (leaf.scope != scope || not_entered) {
+                not_entered = false;
+                scope = leaf.scope;
+                enter = Some(own.of_scope(source, leaves, scope));
+            }
+            let kind = match item {
+                Item::Unpayable => return None,
+                Item::Nothing | Item::Resource(..) => {
+                    not_entered |= enter.is_some();
+                    continue;
+                }
+                Item::Waterbend(_) if loose => {
+                    not_entered |= enter.is_some();
+                    continue;
+                }
+                Item::Symbol(symbol) => StepKind::Symbol(symbol.clone()),
+                Item::Pick {
+                    action,
+                    selector,
+                    goal,
+                    rule,
+                } => {
+                    let given = picks.filter(|_| i == 0);
+                    let set = Listed::add(
+                        &mut lists,
+                        (board, other.as_ref()),
+                        Ask {
+                            given: given.is_some(),
+                            action: Some(action),
+                            selector: *selector,
+                            rule: Some(rule),
+                        },
+                        &|b: &S| match (given, rule) {
+                            (Some(picks), _) => picks.to_vec(),
+                            (None, PickRule::Only(only)) => only.clone(),
+                            (None, PickRule::Total { values, .. }) => {
+                                values.iter().map(|(id, _)| *id).collect()
+                            }
+                            _ => b.eligible(player, source, action, *selector),
+                        },
+                    );
+                    let number = |kind: &str| counter_kinds.iter().position(|k| *k == kind);
+                    let counters = match action {
+                        CostAction::RemoveCounters { kind, amount } => {
+                            let n = i64::try_from(*amount).ok()?;
+                            number(kind).map(|k| (k, -n))
+                        }
+                        CostAction::PutCounters { kind, amount } => {
+                            let n = i64::try_from(*amount).unwrap_or(i64::MAX);
+                            number(kind).map(|k| (k, n))
+                        }
+                        _ => None,
+                    };
+                    StepKind::Pick {
+                        set,
+                        action: action.clone(),
+                        goal: *goal,
+                        counters,
+                    }
+                }
+                Item::Forage => StepKind::Forage {
+                    graveyard: Listed::add(
+                        &mut lists,
+                        (board, other.as_ref()),
+                        Ask::whole(&cards),
+                        &|b: &S| b.eligible(player, source, &cards, None),
+                    ),
+                    foods: Listed::add(
+                        &mut lists,
+                        (board, other.as_ref()),
+                        Ask::whole(&food),
+                        &|b: &S| b.foods(player),
+                    ),
+                },
+                Item::Waterbend(mana) => StepKind::Waterbend {
+                    set: Listed::add(
+                        &mut lists,
+                        (board, other.as_ref()),
+                        Ask::whole(&taps),
+                        &|b: &S| b.waterbend_tappers(player),
+                    ),
+                    mana: *mana,
+                },
+                Item::Random {
+                    action,
+                    selector,
+                    count,
+                } => StepKind::Random {
+                    set: Listed::add(
+                        &mut lists,
+                        (board, other.as_ref()),
+                        Ask {
+                            selector: Some(selector),
+                            ..Ask::whole(action)
+                        },
+                        &|b: &S| b.eligible(player, source, action, Some(selector)),
+                    ),
+                    count: *count,
+                },
+            };
+            let own_number = match &kind {
+                StepKind::Pick {
+                    goal: Goal::Count(n),
+                    ..
+                } => *n,
+                _ => 0,
+            };
+            // Like items one after another are one pick of more objects.
+            if let Some(last) = steps.last_mut()
+                && enter.is_none()
+                && !(steps_first(picks, &last.leaves))
+                && last.join(&kind)
+            {
+                last.leaves.push((i, own_number));
+                continue;
+            }
+            steps.push(Step {
+                kind,
+                leaves: vec![(i, own_number)],
+                enter,
+            });
+        }
+
+        let mut objects: Vec<ObjectId> = lists
+            .iter()
+            .flat_map(|list| list.now.iter().chain(list.changed.iter().flatten()))
+            .copied()
+            .collect();
+        objects.push(source);
+        let objects = sorted(objects);
+        let at = |id: &ObjectId| objects.binary_search(id).ok();
+        let source_at = at(&source);
+        let can = |symbol: CostAction| {
+            board
+                .eligible(player, source, &symbol, None)
+                .contains(&source)
+        };
+        let (can_tap, can_untap) = match own.any(leaves) {
+            true => (can(CostAction::Tap), can(CostAction::Untap)),
+            false => (false, false),
+        };
+        let mut tapped: Vec<bool> = objects.iter().map(|id| board.is_tapped(*id)).collect();
+        if let Some(t) = source_at.and_then(|i| tapped.get_mut(i)) {
+            *t = *t && !can_tap || can_untap;
+        }
+
+        let mut sets: Vec<Set> = Vec::new();
+        for Listed { ask, now, changed } in &lists {
+            let tap = ask.action == Some(&CostAction::Tap);
+            let mut fits = vec![0u8; objects.len()];
+            let mut mark = |ids: &[ObjectId], flip: bool, both: bool| {
+                for i in ids.iter().filter_map(at) {
+                    let is_tapped = tapped.get(i).copied().unwrap_or_default() != flip;
+                    if let Some(bits) = fits.get_mut(i) {
+                        *bits |= match (both, is_tapped) {
+                            (true, _) => UNTAPPED | TAPPED,
+                            (false, false) => UNTAPPED,
+                            (false, true) => TAPPED,
+                        };
+                    }
+                }
+            };
+            mark(now, false, changed.is_none() && !tap);
+            if let Some(changed) = changed {
+                mark(changed, true, false);
+            }
+            if tap {
+                fits.iter_mut().for_each(|bits| *bits &= UNTAPPED);
+            }
+            sets.push(Set {
+                fits,
+                weights: vec![0; objects.len()],
+            });
+        }
+        for item in &items {
+            let Item::Pick {
+                action,
+                selector,
+                goal,
+                rule,
+            } = item
+            else {
+                continue;
+            };
+            let set = lists.iter().position(|Listed { ask, .. }| {
+                ask.action == Some(action) && ask.selector == *selector && ask.rule == Some(rule)
+            });
+            let Some(set) = set.and_then(|n| sets.get_mut(n)) else {
+                continue;
+            };
+            match (goal, rule) {
+                (Goal::Total(_), _) => {
+                    for ((weight, bits), id) in set.weights.iter_mut().zip(&set.fits).zip(&objects)
+                    {
+                        if *bits != 0 {
+                            *weight = i128::from(board.mana_value(*id));
+                        }
+                    }
+                }
+                (Goal::Power(_), PickRule::Total { values, .. }) => {
+                    for (id, power) in values {
+                        if let Some(weight) = at(id).and_then(|i| set.weights.get_mut(i)) {
+                            *weight = i128::from(*power);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        // Counters matter only to objects that an item can remove them from.
+        let kinds = counter_kinds.len();
+        let mut counters = vec![0i64; objects.len().saturating_mul(kinds)];
+        for step in &steps {
+            if let StepKind::Pick {
+                set,
+                action: CostAction::RemoveCounters { kind, .. },
+                counters: Some((k, _)),
+                ..
+            } = &step.kind
+            {
+                let fits = sets
+                    .get(*set)
+                    .map(|s| s.fits.as_slice())
+                    .unwrap_or_default();
+                for (i, (bits, id)) in fits.iter().zip(&objects).enumerate() {
+                    if *bits != 0
+                        && let Some(n) = counters.get_mut(i * kinds + k)
+                    {
+                        *n = board.counters_on(*id, kind);
+                    }
+                }
+            }
+        }
+        let status_matters = (0..objects.len())
+            .map(|i| {
+                sets.iter().any(|set| {
+                    set.fits
+                        .get(i)
+                        .is_some_and(|b| *b == UNTAPPED || *b == TAPPED)
+                })
+            })
+            .collect();
+        let mut own_symbols = own.start.clone();
+        if !own.tracked && own.scope.is_some() && own.start.is_none() {
+            own_symbols = Some(own.of_scope(source, leaves, own.scope));
+        }
+        let start = Paid {
+            gone: vec![false; objects.len()],
+            tapped,
+            counters,
+            own: own_symbols.unwrap_or_else(|| OwnSymbols::of(source, &[])),
+            pool: board.mana_pool(player).clone(),
+            taps: Vec::new(),
+            random: Vec::new(),
+        };
+        let classes = classes(&steps, &sets, objects.len());
+        Some(Model {
+            by,
+            steps,
+            objects,
+            source: source_at,
+            symbols_payable: can_tap || can_untap,
+            sets,
+            kinds,
+            status_matters,
+            classes,
+            start,
+            purpose: board.purpose(player, id),
+            loose,
+            barred: Vec::new(),
+        })
+    }
+
+    /// Whether a step can move one of `objects`. `later`: a step for another leaf than the first.
+    fn can_move(&self, objects: &[ObjectId], later: bool) -> bool {
+        let at: Vec<usize> = objects
+            .iter()
+            .filter_map(|id| self.objects.binary_search(id).ok())
+            .collect();
+        self.steps.iter().any(|step| {
+            let set = match &step.kind {
+                StepKind::Pick { set, action, .. } if moves(action) => *set,
+                StepKind::Forage { foods, .. } => *foods,
+                _ => return false,
+            };
+            (!later || step.leaves.iter().any(|(leaf, _)| *leaf > 0))
+                && self.sets.get(set).is_some_and(|set| {
+                    at.iter()
+                        .any(|&at| set.fits.get(at).is_some_and(|bits| *bits != 0))
+                })
+        })
+    }
+
+    /// Keeps all steps from moving `objects`.
+    fn bar(&mut self, objects: &[ObjectId]) {
+        self.barred = objects
+            .iter()
+            .filter_map(|id| self.objects.binary_search(id).ok())
+            .collect();
+    }
+
+    fn is_tapped(&self, paid: &Paid, at: usize) -> bool {
+        paid.tapped.get(at).copied().unwrap_or_default()
+    }
+
+    /// Whether the source can pay `symbol` now, being `tapped` or not (CR 118.3).
+    fn symbol_payable(&self, paid: &Paid, symbol: &CostAction, tapped: bool) -> bool {
+        self.symbols_payable
+            && self
+                .source
+                .is_some_and(|s| !paid.gone.get(s).copied().unwrap_or(true))
+            && (*symbol == CostAction::Untap) == tapped
+    }
+
+    /// Whether the source can pay `symbol` in its turn. While the search is loose, making mana may
+    /// have tapped it for {Q}.
+    fn symbol_ready(&self, paid: &Paid, symbol: &CostAction, tapped: bool) -> bool {
+        self.symbol_payable(
+            paid,
+            symbol,
+            tapped || self.loose && *symbol == CostAction::Untap,
+        )
+    }
+
+    fn fits(&self, set: &Set, at: usize, tapped: bool) -> bool {
+        let bits = set.fits.get(at).copied().unwrap_or_default();
+        if self.loose {
+            // Paying mana can tap it first. A set that only taps has no bit for tapped objects.
+            return bits != 0 && !(bits == UNTAPPED && tapped);
+        }
+        bits & if tapped { TAPPED } else { UNTAPPED } != 0
+    }
+
+    /// The objects of `set` that `action` can be performed on now, as `candidates` orders them.
+    fn order(
+        &self,
+        step: usize,
+        set: usize,
+        action: &CostAction,
+        counters: Option<(usize, i64)>,
+        paid: &Paid,
+    ) -> Order<usize> {
+        let empty = Set {
+            fits: vec![],
+            weights: vec![],
+        };
+        let set = self.sets.get(set).unwrap_or(&empty);
+        let has_counters = |at: usize| {
+            counters.is_none_or(|(k, n)| {
+                n >= 0
+                    || paid
+                        .counters
+                        .get(at * self.kinds + k)
+                        .is_some_and(|have| have.saturating_add(n) >= 0)
+            })
+        };
+        let mut objects: Vec<usize> = (0..self.objects.len())
+            .filter(|&at| {
+                paid.gone.get(at) == Some(&false)
+                    && self.fits(set, at, self.is_tapped(paid, at))
+                    && has_counters(at)
+            })
+            .collect();
+        if let Some(source) = self.source {
+            let tapped = self.is_tapped(paid, source);
+            let place = paid
+                .own
+                .place(action, |symbol| self.symbol_payable(paid, symbol, tapped));
+            let listed = objects.contains(&source);
+            if place != Place::ById {
+                objects.retain(|&at| at != source);
+            }
+            let last = match place {
+                Place::ById | Place::LeftOut => false,
+                Place::Last => listed,
+                Place::OnceSymbolsArePaid => {
+                    let mut now = tapped;
+                    let mut payable = true;
+                    for symbol in paid.own.unpaid() {
+                        payable &= self.symbol_ready(paid, symbol, now);
+                        now = *symbol == CostAction::Tap;
+                    }
+                    payable && self.fits(set, source, now)
+                }
+            };
+            if last {
+                objects.push(source);
+            }
+        }
+        if !self.barred.is_empty() && moves(action) {
+            objects.retain(|at| !self.barred.contains(at));
+        }
+        // Objects are alike if the later items can't tell them apart and they add the same.
+        let later = self.classes.get(step.saturating_add(1));
+        let mut seen: BTreeMap<_, u32> = BTreeMap::new();
+        let mut classes = Vec::new();
+        let mut weights = Vec::new();
+        for &at in &objects {
+            let weight = set.weights.get(at).copied().unwrap_or_default();
+            let class = later.and_then(|c| c.get(at)).copied().unwrap_or_default();
+            let own = (Some(at) == self.source).then_some(());
+            let n = u32::try_from(seen.len()).unwrap_or(u32::MAX);
+            let key = (own, class, self.state_of(paid, at), weight);
+            classes.push(*seen.entry(key).or_insert(n));
+            weights.push(weight);
+        }
+        Order {
+            objects,
+            classes: Rc::new(classes),
+            weights: Rc::new(weights),
+        }
+    }
+
+    /// What of the state of an object an item can tell: its status and its counters.
+    fn state_of(&self, paid: &Paid, at: usize) -> (bool, Vec<i64>) {
+        let from = at * self.kinds;
+        (
+            self.status_matters.get(at) == Some(&true) && self.is_tapped(paid, at),
+            paid.counters
+                .get(from..from + self.kinds)
+                .unwrap_or_default()
+                .to_vec(),
+        )
+    }
+
+    /// The picks for `step`, `forced` in each of them.
+    fn options(&self, step: usize, paid: &Paid, forced: Option<usize>) -> Options<usize> {
+        let Some(this) = self.steps.get(step) else {
+            return Options::none();
+        };
+        match &this.kind {
+            StepKind::Symbol(symbol) => {
+                let tapped = self.source.is_some_and(|s| self.is_tapped(paid, s));
+                if paid.own.was_paid_early(symbol) || self.symbol_ready(paid, symbol, tapped) {
+                    Options::one()
+                } else {
+                    Options::none()
+                }
+            }
+            StepKind::Pick {
+                set,
+                action,
+                goal,
+                counters,
+            } => {
+                let order = self.order(step, *set, action, *counters, paid);
+                Options::of(order, std::iter::once(*goal), forced)
+            }
+            StepKind::Forage { graveyard, foods } => {
+                let zone = Zone::Graveyard;
+                let cards = self.order(step, *graveyard, &CostAction::Exile { zone }, None, paid);
+                let foods = self.order(step, *foods, &CostAction::Sacrifice, None, paid);
+                let mut options = Options::of(foods, std::iter::once(Goal::Count(1)), forced);
+                options.then(cards, std::iter::once(Goal::Count(3)), forced);
+                options
+            }
+            StepKind::Waterbend { set, mana } => {
+                let order = self.order(step, *set, &CostAction::Tap, None, paid);
+                let taps = waterbend_taps(&paid.pool, mana, &self.purpose, order.objects.len());
+                Options::of(order, taps.map(Goal::Count), forced)
+            }
+            StepKind::Random { set, count } => {
+                let any = CostAction::Discard { random: true };
+                let left = self.order(step, *set, &any, None, paid).objects.len();
+                let taken: u64 = paid
+                    .random
+                    .iter()
+                    .filter(|(s, _)| s == set)
+                    .map(|(_, n)| *n)
+                    .fold(0, u64::saturating_add);
+                if u64::try_from(left).unwrap_or(u64::MAX) >= taken.saturating_add(*count) {
+                    Options::one()
+                } else {
+                    Options::none()
+                }
+            }
+        }
+    }
+
+    /// `paid` after `picked` is used for `step`.
+    fn after(&self, step: usize, paid: &Paid, picked: &[usize]) -> Paid {
+        let mut paid = paid.clone();
+        let Some(this) = self.steps.get(step) else {
+            return paid;
+        };
+        let take = |paid: &mut Paid, action: &CostAction| {
+            for &at in picked {
+                if moves(action) && Some(at) == self.source {
+                    let ids = [self.by.source];
+                    for (symbol, _) in paid.own.pay_early(action, &ids) {
+                        if let Some(t) = paid.tapped.get_mut(at) {
+                            *t = symbol == CostAction::Tap;
+                        }
+                    }
+                }
+                match action {
+                    CostAction::Tap => {
+                        if let Some(t) = paid.tapped.get_mut(at) {
+                            *t = true;
+                        }
+                    }
+                    CostAction::Discard { .. } => {
+                        if let Some(gone) = paid.gone.get_mut(at) {
+                            *gone = true;
+                        }
+                    }
+                    action if moves(action) => {
+                        if let Some(gone) = paid.gone.get_mut(at) {
+                            *gone = true;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        };
+        match &this.kind {
+            StepKind::Symbol(symbol) => {
+                if !paid.own.skip(symbol) {
+                    paid.own.paid(symbol);
+                    if let Some(t) = self.source.and_then(|s| paid.tapped.get_mut(s)) {
+                        *t = *symbol == CostAction::Tap;
+                    }
+                }
+            }
+            StepKind::Pick {
+                action, counters, ..
+            } => {
+                take(&mut paid, action);
+                if let Some((k, n)) = counters {
+                    for &at in picked {
+                        if let Some(have) = paid.counters.get_mut(at * self.kinds + k) {
+                            *have = have.saturating_add(*n);
+                        }
+                    }
+                }
+            }
+            StepKind::Forage { .. } => take(&mut paid, &foraged(picked.len())),
+            StepKind::Waterbend { mana, .. } => {
+                let taps = u64::try_from(picked.len()).unwrap_or(u64::MAX);
+                let mut rest = *mana;
+                rest.generic = rest.generic.saturating_sub(taps);
+                if let Some(plan) = plan_payment(&paid.pool, &rest, &self.purpose) {
+                    spend(&mut paid.pool, &plan);
+                }
+                paid.taps.push(taps);
+                take(&mut paid, &CostAction::Tap);
+            }
+            StepKind::Random { set, count } => paid.random.push((*set, *count)),
+        }
+        paid
+    }
+
+    /// The own symbols that count at `step`.
+    fn arrive(&self, step: usize, paid: &mut Paid) {
+        if let Some(own) = self.steps.get(step).and_then(|s| s.enter.as_ref()) {
+            paid.own = own.clone();
+        }
+    }
+
+    /// Everything the steps from `step` on can tell about `paid`: how many objects there are of
+    /// each class, and what isn't about objects.
+    fn key(&self, step: usize, paid: &Paid) -> Key {
+        let mut groups: BTreeMap<(u32, bool, Vec<i64>), u32> = BTreeMap::new();
+        if let Some(classes) = self.classes.get(step) {
+            for (at, &class) in classes.iter().enumerate() {
+                if class != 0 && paid.gone.get(at) == Some(&false) {
+                    let (tapped, counters) = self.state_of(paid, at);
+                    let n = groups.entry((class, tapped, counters)).or_default();
+                    *n = n.saturating_add(1);
+                }
+            }
+        }
+        let mut other = paid.own.progress();
+        if let Some(source) = self.source {
+            other.push(u64::from(paid.gone.get(source) == Some(&true)));
+            other.push(u64::from(self.is_tapped(paid, source)));
+        }
+        other.extend(&paid.taps);
+        for (set, n) in &paid.random {
+            other.push(u64::try_from(*set).unwrap_or(u64::MAX));
+            other.push(*n);
+        }
+        let groups = groups
+            .into_iter()
+            .map(|((class, tapped, counters), n)| (class, tapped, counters, n))
+            .collect();
+        (step, groups, other)
+    }
+
+    /// The picks of the steps as picks of `n` leaves.
+    fn by_leaf(&self, picked: &[Vec<usize>], n: usize) -> Vec<Vec<ObjectId>> {
+        let mut out = vec![Vec::new(); n];
+        for (step, picks) in self.steps.iter().zip(picked) {
+            let mut ids = picks.iter().filter_map(|&at| self.objects.get(at)).copied();
+            let last = step.leaves.len().saturating_sub(1);
+            for (i, &(leaf, own)) in step.leaves.iter().enumerate() {
+                if let Some(slot) = out.get_mut(leaf) {
+                    if i == last {
+                        slot.extend(ids.by_ref());
+                    } else {
+                        let own = usize::try_from(own).unwrap_or(usize::MAX);
+                        slot.extend(ids.by_ref().take(own));
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
+/// Whether the step with `leaves` is that of the item whose picks the caller asks about. It stays
+/// a step of its own.
+fn steps_first(picks: Option<&[ObjectId]>, leaves: &[(usize, u64)]) -> bool {
+    picks.is_some() && leaves.first().is_some_and(|(leaf, _)| *leaf == 0)
+}
+
+impl Step {
+    /// Makes this step also pick what `other` picks, if one pick of the sum is the same: the
+    /// objects leave or become tapped, so no object serves both.
+    fn join(&mut self, other: &StepKind) -> bool {
+        if let (
+            StepKind::Pick {
+                set: a,
+                action: x,
+                goal: Goal::Count(n),
+                ..
+            },
+            StepKind::Pick {
+                set: b,
+                action: y,
+                goal: Goal::Count(m),
+                ..
+            },
+        ) = (&mut self.kind, other)
+            && a == b
+            && x == y
+            && (moves(x) || matches!(x, CostAction::Tap | CostAction::Discard { .. }))
+        {
+            *n = n.saturating_add(*m);
+            return true;
+        }
+        false
+    }
+}
+
+/// What a list of objects is read for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Ask<'a> {
+    given: bool,
+    action: Option<&'a CostAction>,
+    selector: Option<&'a ObjectSelectorAST>,
+    rule: Option<&'a PickRule>,
+}
+
+/// The objects of one [`Ask`].
+struct Listed<'a> {
+    ask: Ask<'a>,
+    now: Vec<ObjectId>,
+    /// Those on a board where the status of everything has changed, if that was looked at.
+    changed: Option<Vec<ObjectId>>,
+}
+
+impl<'a> Listed<'a> {
+    /// The index of the list for `ask` among `lists`. Read from the boards the first time.
+    fn add<S>(
+        lists: &mut Vec<Listed<'a>>,
+        (board, changed): (&S, Option<&S>),
+        ask: Ask<'a>,
+        read: &dyn Fn(&S) -> Vec<ObjectId>,
+    ) -> usize {
+        if let Some(at) = lists.iter().position(|list| list.ask == ask) {
+            return at;
+        }
+        lists.push(Listed {
+            ask,
+            now: sorted(read(board)),
+            changed: changed.map(|board| sorted(read(board))),
+        });
+        lists.len().saturating_sub(1)
+    }
+}
+
+impl<'a> Ask<'a> {
+    fn whole(action: &'a CostAction) -> Ask<'a> {
+        Ask {
+            given: false,
+            action: Some(action),
+            selector: None,
+            rule: None,
+        }
+    }
+}
+
+/// [`Model::classes`]. Computed from the last step back, each class split by what the step sees.
+fn classes(steps: &[Step], sets: &[Set], objects: usize) -> Vec<Rc<Vec<u32>>> {
+    let mut now: Rc<Vec<u32>> = Rc::new(vec![0; objects]);
+    let mut out = vec![now.clone()];
+    let mut seen: BTreeSet<usize> = BTreeSet::new();
+    for step in steps.iter().rev() {
+        let used: Vec<usize> = match &step.kind {
+            StepKind::Symbol(_) => vec![],
+            StepKind::Pick { set, .. }
+            | StepKind::Waterbend { set, .. }
+            | StepKind::Random { set, .. } => vec![*set],
+            StepKind::Forage { graveyard, foods } => vec![*graveyard, *foods],
+        };
+        for set in used {
+            let Some(set) = seen.insert(set).then(|| sets.get(set)).flatten() else {
+                continue;
+            };
+            // 0 stays 0 for what this set leaves out too.
+            let mut numbers: BTreeMap<(u32, u8, i128), u32> = BTreeMap::new();
+            numbers.insert((0, 0, 0), 0);
+            let next = now
+                .iter()
+                .enumerate()
+                .map(|(at, &class)| {
+                    let bits = set.fits.get(at).copied().unwrap_or_default();
+                    let weight = set.weights.get(at).copied().unwrap_or_default();
+                    let weight = if bits == 0 { 0 } else { weight };
+                    let n = u32::try_from(numbers.len()).unwrap_or(u32::MAX);
+                    *numbers.entry((class, bits, weight)).or_insert(n)
+                })
+                .collect();
+            now = Rc::new(next);
+        }
+        out.push(now.clone());
+    }
+    out.reverse();
+    out
+}
+
+/// CR 701.67a-b: how many objects can be tapped for `mana`, the fewest first: only for generic
+/// mana, and the pool has to pay the rest.
+fn waterbend_taps(
+    pool: &ManaPool,
+    mana: &ManaComponent,
+    purpose: &SpendPurpose,
+    tappers: usize,
+) -> std::ops::Range<u64> {
+    let most = mana.generic.min(u64::try_from(tappers).unwrap_or(u64::MAX));
+    for taps in 0..=most {
+        let mut rest = *mana;
+        rest.generic = rest.generic.saturating_sub(taps);
+        if plan_payment(pool, &rest, purpose).is_some() {
+            return taps..most.saturating_add(1);
+        }
+    }
+    0..0
+}
+
+/// The own symbols at the start of a search.
+struct Symbols {
+    /// What counts for the first leaf. `None`: nothing was paid yet, and its scope decides.
+    start: Option<OwnSymbols>,
+    tracked: bool,
+    /// The scope the payment is in.
+    scope: Option<usize>,
+}
+
+impl Symbols {
+    /// The host tells which symbols count for a payment that is not under way.
+    fn before<S: CostHost>(state: &S, source: ObjectId, tracked: bool, leaves: &[Leaf]) -> Symbols {
+        Symbols {
+            start: state
+                .own_symbols()
+                .filter(|own| tracked && own.is_of(source))
+                .cloned(),
+            tracked,
+            scope: leaves.first().and_then(|leaf| leaf.scope),
+        }
+    }
+
+    /// Those of the COMPOSITE `scope`, or none.
+    fn of_scope(&self, source: ObjectId, leaves: &[Leaf], scope: Option<usize>) -> OwnSymbols {
+        let costs: Vec<CostAST> = leaves
+            .iter()
+            .filter(|leaf| scope.is_some() && leaf.scope == scope)
+            .filter(|leaf| matches!(leaf.node, CostAST::TapSource | CostAST::UntapSource))
+            .map(|leaf| leaf.node.clone())
+            .collect();
+        OwnSymbols::of(source, &costs)
+    }
+
+    /// Whether any symbol can matter.
+    fn any(&self, leaves: &[Leaf]) -> bool {
+        self.start.as_ref().is_some_and(OwnSymbols::is_due)
+            || leaves
+                .iter()
+                .any(|leaf| matches!(leaf.node, CostAST::TapSource | CostAST::UntapSource))
+    }
+}
+
+/// Searches `model` depth first for the first assignment that `accept` takes. `Ok(None)` if there
+/// is none; the flag tells whether `accept` refused one.
+fn search(
+    model: &Model,
+    forced: Option<usize>,
+    budget: &mut Budget,
+    accept: &mut dyn FnMut(&[Vec<usize>], &mut Budget) -> Result<bool, LimitReached>,
+) -> Result<(Option<Vec<Vec<usize>>>, bool), LimitReached> {
+    let mut refused = false;
+    let mut failed: BTreeSet<Key> = BTreeSet::new();
+    let mut picked: Vec<Vec<usize>> = Vec::new();
+    let mut paid = model.start.clone();
+    model.arrive(0, &mut paid);
+    if model.steps.is_empty() {
+        let found = accept(&picked, budget)?;
+        return Ok((found.then_some(picked), !found));
+    }
+    let options = model.options(0, &paid, forced);
+    let key = model.key(0, &paid);
+    let mut frames = vec![(paid, options, key)];
+    while let Some((paid, options, _)) = frames.last_mut() {
+        let Some(picks) = options.next(budget)? else {
+            if let Some((_, _, key)) = frames.pop() {
+                failed.insert(key);
+            }
+            picked.pop();
+            continue;
+        };
+        let step = picked.len();
+        let mut next = model.after(step, paid, &picks);
+        picked.push(picks);
+        let step = step.saturating_add(1);
+        if step == model.steps.len() {
+            if accept(&picked, budget)? {
+                return Ok((Some(picked), refused));
+            }
+            refused = true;
+            picked.pop();
+            continue;
+        }
+        model.arrive(step, &mut next);
+        let key = model.key(step, &next);
+        if failed.contains(&key) {
+            picked.pop();
+            continue;
+        }
+        let options = model.options(step, &next, None);
+        frames.push((next, options, key));
+    }
+    Ok((None, refused))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Scratch boards
+// ---------------------------------------------------------------------------------------------
+
+/// Whether the payment of an item can be looked at on a scratch board.
+enum Turn {
+    Paid,
+    CantBePaid,
+    /// A random discard: nothing is known from here on, and the board must not tell.
+    Random,
+}
+
+/// The objects that can be picked for `item` on a real board, in the order they are tried, each
+/// with what it adds to a total. For FORAGE the Foods. The source is looked at only if the others
+/// aren't `enough`.
+fn board_order<S: CostHost + PayState>(
+    board: &S,
+    by: Payer,
+    item: &Item<'_>,
+    own: &OwnSymbols,
+    enough: impl FnOnce(&[ObjectId]) -> bool,
+) -> Order<ObjectId> {
+    let Payer { player, source, .. } = by;
+    let mut objects = match item {
+        Item::Pick {
+            action,
+            rule: PickRule::Only(only),
+            ..
+        } => own.placed(board, player, action, sorted(only.clone())),
+        Item::Pick {
+            selector: None,
+            action,
+            ..
+        } => sorted(board.eligible(player, source, action, None)),
+        Item::Pick {
+            action, selector, ..
+        } => candidates(board, player, source, action, *selector, own, enough),
+        Item::Forage => candidates(
+            board,
+            player,
+            source,
+            &CostAction::Sacrifice,
+            None,
+            own,
+            enough,
+        ),
+        Item::Waterbend(_) => {
+            let tappers = sorted(board.waterbend_tappers(player));
+            own.placed(board, player, &CostAction::Tap, tappers)
+        }
+        _ => vec![],
+    };
+    let mut weights = vec![0; objects.len()];
+    if let Item::Pick { goal, rule, .. } = item {
+        if let PickRule::Total { values, .. } = rule {
+            let power = |id: &ObjectId| values.iter().find(|(v, _)| v == id).map(|(_, n)| *n);
+            objects.retain(|id| power(id).is_some());
+            weights = objects.iter().filter_map(power).map(i128::from).collect();
+        } else if matches!(goal, Goal::Total(_)) {
+            let value = |id: &ObjectId| i128::from(board.mana_value(*id));
+            weights = objects.iter().map(value).collect();
+        }
+    }
+    Order::all_different(objects, weights)
+}
+
+/// CR 701.61a: the cards that FORAGE can exile.
+fn forage_cards<S: CostHost>(board: &S, by: Payer) -> Vec<ObjectId> {
+    sorted(board.eligible(by.player, by.source, &foraged(3), None))
+}
+
+/// The picks for one item on a real board.
+fn board_options<S: CostHost + PayState>(
+    board: &S,
+    by: Payer,
+    item: &Item<'_>,
+    own: &OwnSymbols,
+    forced: Option<ObjectId>,
+) -> Options<ObjectId> {
+    let order = || board_order(board, by, item, own, |_| false);
+    match item {
+        Item::Pick { goal, .. } => Options::of(order(), std::iter::once(*goal), forced),
+        Item::Forage => {
+            let mut options = Options::of(order(), std::iter::once(Goal::Count(1)), forced);
+            let cards = forage_cards(board, by);
+            let weights = vec![0; cards.len()];
+            let cards = Order::all_different(cards, weights);
+            options.then(cards, std::iter::once(Goal::Count(3)), forced);
+            options
+        }
+        Item::Waterbend(mana) => {
+            let order = order();
+            let purpose = board.purpose(by.player, by.id);
+            let pool = board.mana_pool(by.player);
+            let taps = waterbend_taps(pool, mana, &purpose, order.objects.len());
+            Options::of(order, taps.map(Goal::Count), forced)
+        }
+        Item::Unpayable => Options::none(),
+        _ => Options::one(),
+    }
+}
+
+/// Whether `picked` is a way to pay `item` on `board`.
+fn still_offered<S: CostHost + PayState>(
+    board: &S,
+    by: Payer,
+    item: &Item<'_>,
+    own: &OwnSymbols,
+    picked: &[ObjectId],
+) -> bool {
+    let all_in = |ids: &[ObjectId]| picked.iter().all(|id| ids.contains(id));
+    match item {
+        Item::Forage if picked.len() == 3 => all_in(&forage_cards(board, by)),
+        Item::Pick { .. } | Item::Forage | Item::Waterbend(_) => {
+            let order = board_order(board, by, item, own, all_in);
+            let picked_weight = |(id, weight): (&ObjectId, &i128)| match picked.contains(id) {
+                true => *weight,
+                false => 0,
+            };
+            let total: i128 = order
+                .objects
+                .iter()
+                .zip(order.weights.iter())
+                .map(picked_weight)
+                .sum();
+            all_in(&order.objects)
+                && match item {
+                    Item::Pick {
+                        goal: Goal::Total(n) | Goal::Power(n),
+                        ..
+                    } => total >= *n,
+                    Item::Pick {
+                        goal: Goal::Count(n),
+                        ..
+                    } => u64::try_from(picked.len()).is_ok_and(|have| have == *n),
+                    _ => true,
+                }
+        }
+        _ => true,
+    }
+}
+
+/// Pays `leaf` on `board` with `picked`, which [`board_options`] offers.
+fn pay_leaf<S: CostHost + PayState>(
+    board: &mut S,
+    by: Payer,
+    node: &CostAST,
+    item: &Item<'_>,
+    own: &mut OwnSymbols,
+    picked: &[ObjectId],
+) -> Result<super::ManaActivation, PayError> {
+    let Payer { player, id, source } = by;
+    match item {
+        Item::Symbol(symbol) => source_action(board, player, source, symbol, own),
+        Item::Pick {
+            action, selector, ..
+        } => {
+            let mut paid = act_on_picked(board, player, source, action, *selector, picked, own)?;
+            paid.library_touching |= matches!(
+                action,
+                CostAction::Exile {
+                    zone: Zone::Library
+                }
+            );
+            Ok(paid)
+        }
+        Item::Forage => {
+            let action = foraged(picked.len());
+            act_on_picked(board, player, source, &action, None, picked, own)
+        }
+        Item::Waterbend(mana) => {
+            let mut rest = *mana;
+            let taps = u64::try_from(picked.len()).unwrap_or(u64::MAX);
+            rest.generic = rest.generic.saturating_sub(taps);
+            let purpose = board.purpose(player, id);
+            let plan = plan_payment(board.mana_pool(player), &rest, &purpose)
+                .ok_or(PayError::Unpayable)?;
+            spend(board.mana_pool_mut(player), &plan);
+            if picked.is_empty() {
+                return Ok(super::ManaActivation::default());
+            }
+            apply(board, player, source, &CostAction::Tap, picked)
+        }
+        Item::Nothing => Ok(super::ManaActivation::default()),
+        Item::Unpayable => Err(PayError::Unpayable),
+        Item::Random { .. } | Item::Resource(..) => pay_node(board, player, source, node, own),
+    }
+}
+
+/// What is needed to pay the leaves from `at` on, on a scratch board.
+struct OnBoards<'a> {
+    by: Payer,
+    leaves: &'a [Leaf],
+    own: &'a Symbols,
+}
+
+impl OnBoards<'_> {
+    fn start<S: CostHost + PayState>(&self, state: &S) -> (S, OwnSymbols) {
+        let mut board = state.clone();
+        board.act_at_once();
+        board.set_items_ahead(Some(ItemsAhead::nothing()));
+        let own = self.own.start.clone().unwrap_or_else(|| {
+            self.own
+                .of_scope(self.by.source, self.leaves, self.own.scope)
+        });
+        (board, own)
+    }
+
+    fn item<S: CostHost>(&self, board: &S, at: usize) -> Item<'_> {
+        evaluate(board, self.by, self.leaves, at)
+    }
+
+    /// Takes over the symbols of another COMPOSITE where one begins or ends.
+    fn arrive(&self, at: usize, own: &mut OwnSymbols) {
+        let scope = |at: usize| self.leaves.get(at).map(|leaf| leaf.scope);
+        let before = match at.checked_sub(1) {
+            Some(before) => scope(before),
+            None => Some(self.own.scope),
+        };
+        if !self.own.tracked
+            && let Some(now) = scope(at)
+            && Some(now) != before
+        {
+            *own = self.own.of_scope(self.by.source, self.leaves, now);
+        }
+    }
+
+    fn pay<S: CostHost + PayState>(
+        &self,
+        board: &mut S,
+        own: &mut OwnSymbols,
+        at: usize,
+        item: &Item<'_>,
+        picked: &[ObjectId],
+    ) -> Turn {
+        let Some(leaf) = self.leaves.get(at) else {
+            return Turn::CantBePaid;
+        };
+        if matches!(item, Item::Random { .. }) {
+            return Turn::Random;
+        }
+        match pay_leaf(board, self.by, &leaf.node, item, own, picked) {
+            Ok(_) => Turn::Paid,
+            Err(_) => Turn::CantBePaid,
+        }
+    }
+
+    /// Whether `picks` really pay everything.
+    fn confirm<S: CostHost + PayState>(
+        &self,
+        state: &S,
+        picks: &[Vec<ObjectId>],
+        budget: &mut Budget,
+    ) -> Result<bool, LimitReached> {
+        budget.board()?;
+        let (mut board, mut own) = self.start(state);
+        for at in 0..self.leaves.len() {
+            self.arrive(at, &mut own);
+            let item = self.item(&board, at);
+            let picked = picks.get(at).map(Vec::as_slice).unwrap_or_default();
+            if !still_offered(&board, self.by, &item, &own, picked) {
+                return Ok(false);
+            }
+            budget.state()?;
+            match self.pay(&mut board, &mut own, at, &item, picked) {
+                Turn::Paid => {}
+                Turn::CantBePaid => return Ok(false),
+                Turn::Random => return Ok(true),
+            }
+        }
+        Ok(true)
+    }
+
+    /// The first assignment that pays everything, found by paying each item in every way.
+    fn search<S: CostHost + PayState>(
+        &self,
+        state: &S,
+        forced: Option<ObjectId>,
+        budget: &mut Budget,
+    ) -> Result<Option<Vec<Vec<ObjectId>>>, LimitReached> {
+        let (board, mut own) = self.start(state);
+        let mut picked: Vec<Vec<ObjectId>> = Vec::new();
+        self.arrive(0, &mut own);
+        let options = board_options(&board, self.by, &self.item(&board, 0), &own, forced);
+        let mut frames = vec![(board, own, options)];
+        while let Some((board, own, options)) = frames.last_mut() {
+            let at = picked.len();
+            let Some(picks) = options.next(budget)? else {
+                frames.pop();
+                picked.pop();
+                continue;
+            };
+            budget.board()?;
+            let (mut next, mut next_own) = (board.clone(), own.clone());
+            let item = self.item(board, at);
+            let turn = self.pay(&mut next, &mut next_own, at, &item, &picks);
+            if matches!(turn, Turn::CantBePaid) {
+                continue;
+            }
+            picked.push(picks);
+            if matches!(turn, Turn::Random) || picked.len() >= self.leaves.len() {
+                picked.resize(self.leaves.len(), Vec::new());
+                return Ok(Some(picked));
+            }
+            let at = at.saturating_add(1);
+            self.arrive(at, &mut next_own);
+            let item = self.item(&next, at);
+            let options = board_options(&next, self.by, &item, &next_own, None);
+            frames.push((next, next_own, options));
+        }
+        Ok(None)
+    }
+}
+
+/// What is known where the leaves from one on have to be paid on a scratch board.
+enum Ahead {
+    Payable,
+    Unpayable,
+    /// Only with a mover: these are the picks to try for the first of the leaves. `later`: a mover
+    /// can also be moved for a later one.
+    Try {
+        options: Options<ObjectId>,
+        later: bool,
+    },
+}
+
+/// A scratch board, the symbols that count on it, how many leaves are paid, and the picks to try.
+struct Branch<S> {
+    board: S,
+    own: OwnSymbols,
+    at: usize,
+    options: Options<ObjectId>,
+    later: bool,
+}
+
+impl OnBoards<'_> {
+    /// Whether some assignment pays everything if only the leaving of `movers` changes more than
+    /// the model knows. The model answers for all assignments that keep them, so that only the
+    /// others need scratch boards.
+    fn exists<S: CostHost + PayState>(
+        &self,
+        state: &S,
+        movers: &[ObjectId],
+        budget: &mut Budget,
+    ) -> Result<bool, LimitReached> {
+        let (board, mut own) = self.start(state);
+        self.arrive(0, &mut own);
+        let mut open = vec![];
+        match self.ahead(&board, &own, 0, movers, budget)? {
+            Ahead::Payable => return Ok(true),
+            Ahead::Unpayable => return Ok(false),
+            Ahead::Try { options, later } => open.push(Branch {
+                board,
+                own,
+                at: 0,
+                options,
+                later,
+            }),
+        }
+        while let Some(branch) = open.last_mut() {
+            let Some(picks) = branch.options.next(budget)? else {
+                open.pop();
+                continue;
+            };
+            if !branch.later && !picks.iter().any(|id| movers.contains(id)) {
+                continue;
+            }
+            budget.board()?;
+            let (mut board, mut own) = (branch.board.clone(), branch.own.clone());
+            let item = self.item(&branch.board, branch.at);
+            match self.pay(&mut board, &mut own, branch.at, &item, &picks) {
+                Turn::CantBePaid => continue,
+                Turn::Random => return Ok(true),
+                Turn::Paid => {}
+            }
+            let at = branch.at.saturating_add(1);
+            if at >= self.leaves.len() {
+                return Ok(true);
+            }
+            self.arrive(at, &mut own);
+            match self.ahead(&board, &own, at, movers, budget)? {
+                Ahead::Payable => return Ok(true),
+                Ahead::Unpayable => {}
+                Ahead::Try { options, later } => open.push(Branch {
+                    board,
+                    own,
+                    at,
+                    options,
+                    later,
+                }),
+            }
+        }
+        Ok(false)
+    }
+
+    /// Looks at the leaves from `at` on, whose turn it is on `board`.
+    fn ahead<S: CostHost + PayState>(
+        &self,
+        board: &S,
+        own: &OwnSymbols,
+        at: usize,
+        movers: &[ObjectId],
+        budget: &mut Budget,
+    ) -> Result<Ahead, LimitReached> {
+        let leaves = self.leaves.get(at..).unwrap_or_default();
+        let symbols = Symbols {
+            start: Some(own.clone()),
+            tracked: self.own.tracked,
+            scope: leaves.first().and_then(|leaf| leaf.scope),
+        };
+        let Some(mut model) = Model::new(board, self.by, leaves, &symbols, None, false) else {
+            return Ok(Ahead::Unpayable);
+        };
+        let rest = OnBoards {
+            by: self.by,
+            leaves,
+            own: &symbols,
+        };
+        model.bar(movers);
+        let found = search(&model, None, budget, &mut |picked, budget| {
+            rest.confirm(board, &model.by_leaf(picked, leaves.len()), budget)
+        })?;
+        match found {
+            (Some(_), _) => Ok(Ahead::Payable),
+            (None, false) if !model.can_move(movers, false) => Ok(Ahead::Unpayable),
+            (None, refused) => Ok(Ahead::Try {
+                options: board_options(board, self.by, &rest.item(board, 0), own, None),
+                later: refused || model.can_move(movers, true),
+            }),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The questions the rest of the engine asks
+// ---------------------------------------------------------------------------------------------
+
+/// One cost on one board, for one or several searches.
+struct Solver<'a, S> {
+    state: &'a S,
+    on_boards: OnBoards<'a>,
+    movers: Option<Vec<ObjectId>>,
+    /// Whether the model knows everything that paying changes: no item can move a mover. If not,
+    /// only scratch boards tell which assignment is the first, or that there is none.
+    steady: bool,
+    model: Option<Model>,
+}
+
+impl<'a, S: CostHost + PayState> Solver<'a, S> {
+    fn new(
+        state: &'a S,
+        by: Payer,
+        leaves: &'a [Leaf],
+        own: &'a Symbols,
+        picks: Option<&[ObjectId]>,
+        movers: Option<Vec<ObjectId>>,
+    ) -> Self {
+        let model = movers
+            .is_some()
+            .then(|| Model::new(state, by, leaves, own, picks, false))
+            .flatten();
+        let moved = |movers: &Vec<ObjectId>| {
+            model
+                .as_ref()
+                .is_some_and(|model| model.can_move(movers, false))
+        };
+        Solver {
+            state,
+            on_boards: OnBoards { by, leaves, own },
+            steady: movers.as_ref().is_some_and(|movers| !moved(movers)),
+            movers,
+            model,
+        }
+    }
+
+    /// The first assignment, with `forced` among the picks of the first item.
+    /// With `confirm`, it was paid on a scratch board.
+    fn solve(&self, forced: Option<ObjectId>, confirm: bool, budget: &mut Budget) -> Assignment {
+        let (state, on_boards) = (self.state, &self.on_boards);
+        if self.steady {
+            let Some(model) = &self.model else {
+                return Assignment::Impossible;
+            };
+            let forced_at = forced.and_then(|id| model.objects.binary_search(&id).ok());
+            if forced.is_some() && forced_at.is_none() {
+                return Assignment::Impossible;
+            }
+            let n = on_boards.leaves.len();
+            let found = search(model, forced_at, budget, &mut |picked, budget| {
+                Ok(!confirm || on_boards.confirm(state, &model.by_leaf(picked, n), budget)?)
+            });
+            match found {
+                Err(LimitReached) => return Assignment::LimitReached,
+                Ok((Some(picked), _)) => return Assignment::Found(model.by_leaf(&picked, n)),
+                Ok((None, false)) => return Assignment::Impossible,
+                // A scratch board refused what the model found: it decides.
+                Ok((None, true)) => {}
+            }
+        }
+        match on_boards.search(state, forced, budget) {
+            Err(LimitReached) => Assignment::LimitReached,
+            Ok(Some(picked)) => Assignment::Found(picked),
+            Ok(None) => Assignment::Impossible,
+        }
+    }
+
+    /// Whether there is any assignment, the first or not. True if the search gives up.
+    fn is_payable(&self, budget: &mut Budget) -> bool {
+        let OnBoards { by, leaves, .. } = self.on_boards;
+        // An announced sacrifice belongs to one item of the whole cost.
+        let ruled = || {
+            leaves.iter().any(|leaf| {
+                let rule = self
+                    .state
+                    .pick_rule(by.player, by.id, by.source, &leaf.node, &|| 0);
+                rule != PickRule::Any
+            })
+        };
+        match &self.movers {
+            Some(movers) if !self.steady && !ruled() => self
+                .on_boards
+                .exists(self.state, movers, budget)
+                .unwrap_or(true),
+            _ => self.solve(None, true, budget) != Assignment::Impossible,
+        }
+    }
+}
+
+/// Whether some assignment of objects pays all of `items`, which are in payment order
+/// (CR 601.2h, 118.3). True if the search gives up: the payment then succeeds or is reversed.
+pub(crate) fn payable<S: CostHost + PayState>(
+    state: &S,
+    player: PlayerId,
+    payer: ObjectId,
+    source: ObjectId,
+    items: &[&CostAST],
+    budget: &mut Budget,
+) -> bool {
+    let by = Payer {
+        player,
+        id: payer,
+        source,
+    };
+    let tracked = state.own_symbols().is_some_and(|own| own.is_of(source));
+    let leaves = flatten(items.iter().copied(), source, tracked);
+    let own = Symbols::before(state, source, tracked, &leaves);
+    let loyalty = items.iter().any(|item| has_loyalty(item));
+    let mut board = None;
+    if loyalty {
+        // Only a pick of loyalty counters can tell that these are paid first.
+        let mut paid = state.clone();
+        paid.act_at_once();
+        for item in items {
+            let net = loyalty_net(&paid, player, source, std::slice::from_ref(*item));
+            if net.is_none_or(|net| pay_loyalty(&mut paid, player, source, net).is_err()) {
+                return false;
+            }
+        }
+        board = Some(paid);
+    }
+    let state = board.as_ref().unwrap_or(state);
+    let movers = movers(state, player, source, &leaves);
+    Solver::new(state, by, &leaves, &own, None, movers).is_payable(budget)
+}
+
+/// What making mana can do to the permanents before the items are paid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Mana {
+    /// Nothing: no mana is needed.
+    None,
+    /// Tap some.
+    Taps,
+    /// Tap some and move others.
+    Moves,
+}
+
+/// What a look at one board tells about paying some items.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Outlook {
+    /// They may be payable.
+    Open,
+    /// They are only if a payment changes more than the search models.
+    Doubtful,
+    /// They aren't, whatever mana is made first.
+    Hopeless,
+}
+
+/// Looks at `items` before any mana is made, without a scratch board. `mana` is asked only if
+/// they don't look payable.
+pub(crate) fn outlook<S: CostHost + PayState>(
+    state: &S,
+    player: PlayerId,
+    payer: ObjectId,
+    source: ObjectId,
+    items: &[&CostAST],
+    mana: impl FnOnce() -> Mana,
+    budget: &mut Budget,
+) -> Outlook {
+    let by = Payer {
+        player,
+        id: payer,
+        source,
+    };
+    let tracked = state.own_symbols().is_some_and(|own| own.is_of(source));
+    let leaves = flatten(items.iter().copied(), source, tracked);
+    let own = Symbols::before(state, source, tracked, &leaves);
+    // An item that can't be paid whatever is picked leaves no model.
+    let model = Model::new(state, by, &leaves, &own, None, true);
+    if let Some(model) = &model
+        && !matches!(
+            search(model, None, budget, &mut |_, _| Ok(true)),
+            Ok((None, _))
+        )
+    {
+        return Outlook::Open;
+    }
+    let mana = mana();
+    if mana == Mana::None && leaves.len() <= 1 {
+        return Outlook::Hopeless;
+    }
+    // The model was right only if nothing changes in another way.
+    let reads_moved = |leaf: &Leaf| {
+        let from = zones_of(&leaf.node).0;
+        from.contains(&Zone::Graveyard) || from.contains(&Zone::Exile)
+    };
+    let certain = movers(state, player, source, &leaves).is_some_and(|movers| {
+        !model.is_some_and(|model| model.can_move(&movers, false))
+            && (mana != Mana::Moves || movers.is_empty() && !leaves.iter().any(reads_moved))
+    });
+    match certain {
+        true => Outlook::Hopeless,
+        false => Outlook::Doubtful,
+    }
+}
+
+/// The objects a question for an item lists, and its default.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Usable {
+    /// The objects that occur in at least one assignment that pays this item and the rest. All
+    /// candidates if that is unknown.
+    pub(crate) listed: Vec<ObjectId>,
+    /// The picks of the first such assignment.
+    pub(crate) first: Vec<ObjectId>,
+}
+
+/// What a search has to do for an item that is paid now.
+enum Need<'a> {
+    /// Nothing: any pick leaves the rest payable, as far as picks decide that.
+    None,
+    Search(Payer, &'a ItemsAhead),
+}
+
+/// Whether the search is needed to pick for `item`, whose turn it is, out of `all`.
+fn need<'a, S: CostHost + PayState>(
+    state: &'a S,
+    player: PlayerId,
+    item: &CostAST,
+    all: Option<&[ObjectId]>,
+) -> Need<'a> {
+    let Some(ahead) = state.items_ahead() else {
+        return Need::None;
+    };
+    let plan = &*ahead.plan;
+    let this = ahead.next.checked_sub(1);
+    let (Some(at), Some((id, source))) = (this, plan.payer) else {
+        return Need::None;
+    };
+    if ahead.rest().is_empty() || plan.leaves.get(at).is_none_or(|leaf| leaf.node != *item) {
+        return Need::None;
+    }
+    let by = Payer { player, id, source };
+    match all {
+        Some(all) if enough_for_all(state, by, ahead, at, all) => Need::None,
+        _ => Need::Search(by, ahead),
+    }
+}
+
+/// Whether every remaining item has at least as many candidates as all of them need together, so
+/// that no pick can take away what a later one needs. `all` are those of the item at `at`.
+fn enough_for_all<S: CostHost + PayState>(
+    state: &S,
+    by: Payer,
+    ahead: &ItemsAhead,
+    at: usize,
+    all: &[ObjectId],
+) -> bool {
+    let plan = &*ahead.plan;
+    let Some(total) = plan.needs.get(at).copied().flatten() else {
+        return false;
+    };
+    let enough = |n: usize| u64::try_from(n).is_ok_and(|n| n >= total);
+    let own = state.own_symbols().filter(|own| own.is_of(by.source));
+    let symbols = plan.leaves.get(at..).unwrap_or_default().iter();
+    let symbols = symbols
+        .filter(|leaf| matches!(leaf.node, CostAST::TapSource | CostAST::UntapSource))
+        .count();
+    // The source pays its symbols whatever is picked: before it moves, or it is not listed.
+    let ready = symbols == 0
+        || plan.tracked
+            && own.is_some_and(|own| !own.over_limit() && own.payable_now(state, by.player));
+    let Some(movers) = &plan.movers else {
+        return false;
+    };
+    let steady = |ids: &[ObjectId]| !ids.iter().any(|id| movers.contains(id));
+    if !steady(all) || !ready || !enough(all.len()) {
+        return false;
+    }
+    let kind = plan.kinds.get(at);
+    let later = plan.leaves.iter().enumerate().skip(at.saturating_add(1));
+    let mut seen: BTreeSet<usize> = BTreeSet::new();
+    let mut picks = Vec::new();
+    for (i, leaf) in
+        std::iter::once((at, plan.leaves.get(at))).chain(later.map(|(i, leaf)| (i, Some(leaf))))
+    {
+        let (Some(leaf), Some(&k)) = (leaf, plan.kinds.get(i)) else {
+            return false;
+        };
+        if plain_picks(&leaf.node) == Some(0) || !seen.insert(k) {
+            continue;
+        }
+        if selector_of(&leaf.node).is_none_or(reads_status) {
+            return false;
+        }
+        picks.push((k, leaf));
+    }
+    picks.into_iter().all(|(k, leaf)| {
+        if Some(&k) == kind {
+            return true;
+        }
+        let Item::Pick {
+            action,
+            selector,
+            rule: PickRule::Any,
+            ..
+        } = evaluate(state, by, std::slice::from_ref(leaf), 0)
+        else {
+            return false;
+        };
+        let mut ids = state.eligible(by.player, by.source, &action, selector);
+        if !steady(&ids) {
+            return false;
+        }
+        ids.retain(|id| *id != by.source);
+        ids.sort_unstable();
+        ids.dedup();
+        enough(ids.len())
+    })
+}
+
+/// The picks for `item`, whose turn it is, out of `all`: what the payer can choose, and the default
+/// (CR 601.2h). `first` is the default if the rest of the cost doesn't matter. `None` if no pick
+/// pays the rest too.
+pub(crate) fn usable<S: CostHost + PayState>(
+    state: &S,
+    player: PlayerId,
+    item: &CostAST,
+    all: Vec<ObjectId>,
+    first: Vec<ObjectId>,
+) -> Option<Usable> {
+    if let Need::Search(by, ahead) = need(state, player, item, Some(&all)) {
+        match usable_in(state, by, ahead, &all) {
+            Assigned::Usable(usable) => return Some(usable),
+            Assigned::Unpayable => return None,
+            Assigned::Unknown => {}
+        }
+    }
+    Some(Usable { listed: all, first })
+}
+
+enum Assigned {
+    Usable(Usable),
+    Unknown,
+    Unpayable,
+}
+
+fn usable_in<S: CostHost + PayState>(
+    state: &S,
+    by: Payer,
+    ahead: &ItemsAhead,
+    all: &[ObjectId],
+) -> Assigned {
+    let (leaves, own) = under_way(state, by, ahead);
+    let mut budget = Budget::new();
+    let solver = Solver::new(
+        state,
+        by,
+        leaves,
+        &own,
+        Some(all),
+        ahead.plan.movers.clone(),
+    );
+    let first = match solver.solve(None, false, &mut budget) {
+        Assignment::LimitReached => return Assigned::Unknown,
+        // CR 118.11: something may stay that the search takes for gone.
+        Assignment::Impossible if state.payments_are_replaced() => return Assigned::Unknown,
+        Assignment::Impossible => return Assigned::Unpayable,
+        Assignment::Found(picks) => picks.into_iter().next().unwrap_or_default(),
+    };
+    let replaced = state.payments_are_replaced();
+    let hidden = matches!(
+        leaves.first().map(|leaf| &leaf.node),
+        Some(CostAST::ExileFromZone {
+            zone: Zone::Library,
+            ..
+        })
+    );
+    if replaced || hidden {
+        // Nothing is left out: what the payer may do is not known, or nothing to tell about.
+        let listed = all.to_vec();
+        return Assigned::Usable(Usable { listed, first });
+    }
+    // One search for each group, if the groups are certain.
+    let mut groups: BTreeMap<_, bool> = BTreeMap::new();
+    let mut listed = Vec::new();
+    for &id in all {
+        let group = match solver.model.as_ref().filter(|_| solver.steady) {
+            Some(model) => model.group(id),
+            None => Err(id),
+        };
+        if first.contains(&id) {
+            groups.insert(group, true);
+        }
+    }
+    for &id in all {
+        let group = match solver.model.as_ref().filter(|_| solver.steady) {
+            Some(model) => model.group(id),
+            None => Err(id),
+        };
+        let known = groups.get(&group).copied();
+        let usable = match known {
+            Some(usable) => usable,
+            None => match solver.solve(Some(id), false, &mut budget) {
+                Assignment::LimitReached => return Assigned::Unknown,
+                Assignment::Impossible => false,
+                Assignment::Found(_) => true,
+            },
+        };
+        groups.insert(group, usable);
+        if usable {
+            listed.push(id);
+        }
+    }
+    Assigned::Usable(Usable { listed, first })
+}
+
+impl Model {
+    /// The group of an object among the candidates of the first item.
+    fn group(&self, id: ObjectId) -> Result<(u32, bool, Vec<i64>, i128, bool), ObjectId> {
+        let at = self.objects.binary_search(&id).map_err(|_| id)?;
+        let class = self.classes.get(1).and_then(|c| c.get(at)).copied();
+        let (tapped, counters) = self.state_of(&self.start, at);
+        let weight = match self.steps.first().map(|s| &s.kind) {
+            Some(StepKind::Pick { set, .. }) => self
+                .sets
+                .get(*set)
+                .and_then(|s| s.weights.get(at))
+                .copied()
+                .unwrap_or_default(),
+            _ => 0,
+        };
+        let source = Some(at) == self.source;
+        Ok((class.unwrap_or_default(), tapped, counters, weight, source))
+    }
+}
+
+/// The leaves from the one whose turn it is on, and the symbols that count for it.
+fn under_way<'a, S: CostHost>(
+    state: &S,
+    by: Payer,
+    ahead: &'a ItemsAhead,
+) -> (&'a [Leaf], Symbols) {
+    let leaves = ahead
+        .plan
+        .leaves
+        .get(ahead.next.saturating_sub(1)..)
+        .unwrap_or_default();
+    let own = Symbols {
+        start: state
+            .own_symbols()
+            .filter(|own| own.is_of(by.source))
+            .cloned(),
+        tracked: ahead.plan.tracked,
+        scope: leaves.first().and_then(|leaf| leaf.scope),
+    };
+    (leaves, own)
+}
+
+/// The picks for an item nobody is asked about, if the rest of the cost decides them: `None` means
+/// that the item takes the first it finds.
+///
+/// # Errors
+/// [`PayError::Unpayable`] if no pick pays the rest too.
+pub(crate) fn planned<S: CostHost + PayState>(
+    state: &S,
+    player: PlayerId,
+    item: &CostAST,
+) -> Result<Option<Vec<ObjectId>>, PayError> {
+    let picks = matches!(
+        item,
+        CostAST::Forage | CostAST::CollectEvidence { .. } | CostAST::Waterbend { .. }
+    ) || selector_of(item).is_some()
+        && !matches!(
+            item,
+            CostAST::Discard {
+                random: Some(true),
+                ..
+            }
+        );
+    if !picks {
+        return Ok(None);
+    }
+    let Need::Search(by, ahead) = need(state, player, item, None) else {
+        return Ok(None);
+    };
+    let (leaves, own) = under_way(state, by, ahead);
+    let movers = ahead.plan.movers.clone();
+    let solver = Solver::new(state, by, leaves, &own, None, movers);
+    match solver.solve(None, false, &mut Budget::new()) {
+        Assignment::Found(picks) => Ok(picks.into_iter().next()),
+        Assignment::LimitReached => Ok(None),
+        Assignment::Impossible if state.payments_are_replaced() => Ok(None),
+        Assignment::Impossible => Err(PayError::Unpayable),
+    }
+}
+
+/// Pays the COMPOSITE `node` for a host that doesn't look ahead itself, with the first assignment
+/// that pays all of it. On an error `state` is partly paid; the caller drops it.
+pub(crate) fn pay_composite_assigned<S: CostHost + PayState>(
+    state: &mut S,
+    player: PlayerId,
+    source: ObjectId,
+    node: &CostAST,
+    own: &mut OwnSymbols,
+) -> Result<super::ManaActivation, PayError> {
+    let by = Payer {
+        player,
+        id: source,
+        source,
+    };
+    // `own` counts for all of it.
+    let leaves = flatten(std::iter::once(node), source, true);
+    let symbols = Symbols {
+        start: Some(own.clone()),
+        tracked: true,
+        scope: None,
+    };
+    let movers = movers(state, player, source, &leaves);
+    let solver = Solver::new(state, by, &leaves, &symbols, None, movers);
+    let Assignment::Found(picks) = solver.solve(None, true, &mut Budget::new()) else {
+        return Err(PayError::Unpayable);
+    };
+    let net = loyalty_net(state, player, source, std::slice::from_ref(node));
+    pay_loyalty(state, player, source, net.ok_or(PayError::Unpayable)?)?;
+    let mut done = super::ManaActivation::default();
+    for (at, (leaf, picked)) in leaves.iter().zip(&picks).enumerate() {
+        let item = evaluate(state, by, &leaves, at);
+        let paid = pay_leaf(state, by, &leaf.node, &item, own, picked)?;
+        done.library_touching |= paid.library_touching;
+    }
+    Ok(done)
+}

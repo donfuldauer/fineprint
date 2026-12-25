@@ -366,6 +366,13 @@ impl World {
     fn rules_for(&self, event: EventKind) -> Vec<Rule> {
         self.rules_for_entrant(event, None, false)
     }
+    /// Whether a replacement of `event` functions now that does one of `ops`.
+    pub(super) fn replaces(&self, event: EventKind, ops: impl Fn(&ReplacementOp) -> bool) -> bool {
+        let rules = self.rules_for(event);
+        rules
+            .iter()
+            .any(|r| r.ability.replace_with.iter().any(&ops))
+    }
     /// The keyword abilities that replace `event` from the one zone they function in, read from
     /// the live characteristics of the objects there (CR 113.6b, 702.52a, 702.88a, 702.89a).
     fn keyword_rules(&self, event: EventKind) -> Vec<Rule> {

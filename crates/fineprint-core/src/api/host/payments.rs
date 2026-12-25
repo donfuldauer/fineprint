@@ -7,7 +7,7 @@ use super::environment::context;
 use super::play::{has_type, keyword};
 use super::*;
 use crate::actions::ActionHost;
-use crate::casting::*;
+use crate::casting::{self, *};
 use crate::events::CounterTarget;
 use crate::interp::{
     EvalContext, InterpEnv, ObjectView, Referent, eval_predicate_object, eval_value,
@@ -19,7 +19,7 @@ use crate::mana::{ManaOutput, ManaPool, ManaSource, ManaUnit, SpendPurpose};
 use crate::memory::SpellHistory;
 use crate::triggers::TriggerEvent;
 use fineprint_dsl::ability::{AbilityAST, RuleKind, RuleModification, StaticEffect};
-use fineprint_dsl::ability::{ActivatedAbilityAST, ActivationLimit, CostAST, EventKind};
+use fineprint_dsl::ability::{ActivatedAbilityAST, ActivationLimit, CostAST, EventKind, Layer};
 use fineprint_dsl::card::CardFaceDSL;
 use fineprint_dsl::expr::{
     ObjectSelectorAST, PredicateAST, ReferenceAST, ValueExpressionAST, Zone,
@@ -78,6 +78,16 @@ pub(super) struct Sacrifice {
     object: ObjectId,
     selector: ObjectSelectorAST,
     reduction: Option<fineprint_dsl::mana::ManaCostDSL>,
+}
+
+impl Sacrifice {
+    pub(super) fn object(&self) -> ObjectId {
+        self.object
+    }
+    /// Whether it was announced for a cost item with this selector.
+    pub(super) fn selects_with(&self, selector: &ObjectSelectorAST) -> bool {
+        self.selector == *selector
+    }
 }
 
 impl World {
@@ -994,6 +1004,86 @@ impl World {
         Some(OwnSymbols::of(req.object, &cost))
     }
 
+    /// A scratch board on which the costs of `req` are looked at.
+    fn previewing(&self, req: &CastRequest) -> World {
+        let mut scratch = self.clone();
+        scratch.play.own_symbols = self.request_symbols(req);
+        scratch.play.items_ahead = Some(ItemsAhead::nothing());
+        scratch.play.previewed = Some(std::sync::Arc::new(req.clone()));
+        if let CastKind::Ability { ability_id } = &req.kind {
+            // CR 602.2b. The ability can leave its source while the cost is paid.
+            scratch.play.activating = self.activation_with_key(req.object, ability_id);
+        }
+        scratch
+    }
+
+    /// The board on which the other items of `total` are paid: the mana of `plan` is made and
+    /// `remaining` paid with it, after what `selected` paid (CR 601.2g, 601.2h). `None` if that
+    /// can't be done. A tapped artifact can be sacrificed afterwards, but never tapped again.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one way to pay the mana, as the search for it has it"
+    )]
+    fn board_with_mana(
+        &self,
+        req: &CastRequest,
+        proposal: &Proposal,
+        total: &LockedCost,
+        purpose: &SpendPurpose,
+        plan: &crate::mana::AutoTapSolution,
+        selected: &[(Method, ObjectId)],
+        remaining: &ManaComponent,
+    ) -> Option<(World, CastRequest)> {
+        let player = req.caster;
+        let mut scratch = self.previewing(req);
+        let mut request = req.clone();
+        if matches!(req.kind, CastKind::Spell { .. })
+            && total.other().iter().any(|item| {
+                matches!(
+                    item,
+                    CostAST::Discard { .. }
+                        | CostAST::Reveal { .. }
+                        | CostAST::ExileFromZone { .. }
+                )
+            })
+        {
+            request.object = scratch.put_on_stack(req);
+        }
+        if let CastKind::Spell { cast_mode, .. } = &req.kind
+            && cast_mode == "SNEAK"
+        {
+            scratch.play.sneak.insert(request.object, None);
+        }
+        if let Some(picks) = scratch.play.announced_sacrifices.remove(&req.object) {
+            scratch
+                .play
+                .announced_sacrifices
+                .insert(request.object, picks);
+        }
+        if let Some(id) = proposal.costs.harmonize {
+            scratch.permanents.set_tapped(id, true).ok()?;
+        }
+        for a in &plan.activations {
+            scratch
+                .activate_mana_ability(player, a.source, &a.ability_id)
+                .ok()?;
+        }
+        for &(method, id) in selected {
+            let action = if method == Method::Delve {
+                CostAction::Exile {
+                    zone: Zone::Graveyard,
+                }
+            } else {
+                CostAction::Tap
+            };
+            scratch.apply(player, request.object, &action, &[id]).ok()?;
+        }
+        let payment = crate::mana::plan_payment(scratch.mana_pool(player), remaining, purpose)?;
+        scratch.pay_life(player, total.life_payment()).ok()?;
+        crate::mana::spend(scratch.mana_pool_mut(player), &payment);
+        Some((scratch, request))
+    }
+
     fn can_pay_total(&self, req: &CastRequest, proposal: &Proposal, total: &LockedCost) -> bool {
         let ManaPart::Payable(cost) = total.mana() else {
             return false;
@@ -1014,7 +1104,35 @@ impl World {
         if !other && crate::mana::plan_payment(pool, cost, &purpose).is_some() {
             return true;
         }
-        let mut sources = self.mana_sources(player);
+        let mut sources = None;
+        let items = payment_order(self, player, total.other());
+        let mut budget = Budget::new();
+        let waterbend = waterbend_mana(total.other());
+        // A cost that no objects can pay, whatever makes the mana, needs no scratch board.
+        let mut doubtful = false;
+        if !items.is_empty() {
+            let making = || {
+                if cost.is_zero() && waterbend.is_zero() {
+                    return casting::Mana::None;
+                }
+                let all = sources.get_or_insert_with(|| self.mana_sources(player));
+                let moves = |s: &ManaSource| {
+                    self.mana_ability_uses_up_source(player, s.source, &s.ability_id)
+                };
+                match all.iter().any(moves) {
+                    true => casting::Mana::Moves,
+                    false => casting::Mana::Taps,
+                }
+            };
+            let id = req.object;
+            let base = self.previewing(req);
+            match casting::outlook(&base, player, id, id, &items, making, &mut budget) {
+                Outlook::Open => {}
+                Outlook::Doubtful => doubtful = true,
+                Outlook::Hopeless => return false,
+            }
+        }
+        let mut sources = sources.unwrap_or_else(|| self.mana_sources(player));
         sources.retain(|s| {
             Some(s.source) != proposal.costs.harmonize
                 && self.activation(s.source, &s.ability_id).is_none_or(|a| {
@@ -1043,13 +1161,15 @@ impl World {
         substitutions.truncate(crate::mana::MAX_SOURCES);
         // CR 701.67a, 701.67b. The sources must also make the waterbend mana, except the
         // generic part paid by tapping artifacts and creatures.
-        let waterbend = waterbend_mana(total.other());
         let max_taps = if waterbend.is_zero() {
             0
         } else {
+            // CR 107.6. A source that untaps for the cost can be tapped again.
+            let untaps = self.request_symbols(req).is_some_and(|own| own.untaps());
+            let tappers = self.waterbend_tappers(player).len() as u64;
             waterbend
                 .generic
-                .min(self.waterbend_tappers(player).len() as u64)
+                .min(tappers.saturating_add(u64::from(untaps)))
         };
         let mut pending = vec![(0, *cost, Vec::<(Method, ObjectId)>::new())];
         for _ in 0..4096 {
@@ -1081,68 +1201,29 @@ impl World {
                 return true;
             }
             for plan in plans {
-                // Pay mana first on one scratch board. A tapped artifact can
-                // subsequently be sacrificed, but never tapped a second time.
-                let mut scratch = self.clone();
-                scratch.play.own_symbols = self.request_symbols(req);
-                let mut request = req.clone();
-                if spell
-                    && total.other().iter().any(|item| {
-                        matches!(
-                            item,
-                            CostAST::Discard { .. }
-                                | CostAST::Reveal { .. }
-                                | CostAST::ExileFromZone { .. }
-                        )
-                    })
-                {
-                    request.object = scratch.put_on_stack(req);
-                }
-                if let Some(id) = proposal.costs.harmonize
-                    && scratch.permanents.set_tapped(id, true).is_err()
-                {
-                    continue;
-                }
-                if plan.activations.iter().any(|a| {
-                    scratch
-                        .activate_mana_ability(player, a.source, &a.ability_id)
-                        .is_err()
-                }) {
-                    continue;
-                }
-                if selected.iter().any(|&(m, id)| {
-                    let action = if m == Method::Delve {
-                        CostAction::Exile {
-                            zone: Zone::Graveyard,
-                        }
-                    } else {
-                        CostAction::Tap
-                    };
-                    scratch
-                        .apply(player, request.object, &action, &[id])
-                        .is_err()
-                }) {
-                    continue;
-                }
-                let Some(payment) =
-                    crate::mana::plan_payment(scratch.mana_pool(player), &remaining, &purpose)
-                else {
-                    continue;
+                let board = || {
+                    self.board_with_mana(
+                        req, proposal, total, &purpose, &plan, &selected, &remaining,
+                    )
                 };
-                if scratch.pay_life(player, total.life_payment()).is_err() {
-                    continue;
+                // The first picks. A cost without a conflict needs no more.
+                if !doubtful {
+                    let Some((mut scratch, request)) = board() else {
+                        continue;
+                    };
+                    if items
+                        .iter()
+                        .all(|item| scratch.preview_activation_cost(&request, item))
+                    {
+                        return true;
+                    }
                 }
-                crate::mana::spend(scratch.mana_pool_mut(player), &payment);
-                let (early, late): (Vec<_>, Vec<_>) = total
-                    .other()
-                    .iter()
-                    .partition(|item| !scratch.cost_is_late(player, item));
-                if early
-                    .into_iter()
-                    .chain(late)
-                    .all(|item| scratch.preview_activation_cost(&request, item))
-                {
-                    return true;
+                // Other picks, on the board as it is after making the mana.
+                if let Some((scratch, request)) = board() {
+                    let id = request.object;
+                    if casting::payable(&scratch, player, id, id, &items, &mut budget) {
+                        return true;
+                    }
                 }
             }
             for (i, &(m, id)) in substitutions.iter().enumerate().skip(start).rev() {
@@ -1494,19 +1575,27 @@ impl PayState for World {
     fn cost_is_late(&self, _: PlayerId, item: &CostAST) -> bool {
         cost_node_is_late(item)
     }
+    fn begin_items(&mut self, p: PlayerId, id: ObjectId, items: &[&CostAST]) {
+        let source = self.cost_source(id);
+        self.play.items_ahead = Some(ItemsAhead::new(self, p, id, source, items));
+    }
+    fn items_ahead(&self) -> Option<&ItemsAhead> {
+        self.play.items_ahead.as_ref()
+    }
+    fn set_items_ahead(&mut self, ahead: Option<ItemsAhead>) {
+        self.play.items_ahead = ahead;
+    }
+    fn pool_pays_items(&self, p: PlayerId, id: ObjectId, items: &[&CostAST]) -> bool {
+        let source = self.cost_source(id);
+        casting::payable(self, p, id, source, items, &mut Budget::new())
+    }
     fn pay_cost_item(
         &mut self,
         p: PlayerId,
         id: ObjectId,
         item: &CostAST,
     ) -> Result<ManaActivation, PayError> {
-        let source = self
-            .play
-            .stack
-            .iter()
-            .find(|e| e.id == id)
-            .and_then(|e| e.source)
-            .unwrap_or(id);
+        let source = self.cost_source(id);
         // CR 701.67a. Waterbend pays mana, so it needs the spell or ability itself: what the mana
         // is spent on decides whether restricted mana may be used (CR 106.6).
         let payer = if matches!(item, CostAST::Waterbend { .. }) {
@@ -1524,20 +1613,14 @@ impl PayState for World {
         item: &CostAST,
     ) -> Result<Result<ManaActivation, PayError>, Interrupt> {
         use crate::choice::*;
-        let source = self
-            .play
-            .stack
-            .iter()
-            .find(|e| e.id == id)
-            .and_then(|e| e.source)
-            .unwrap_or(id);
+        let source = self.cost_source(id);
         if let CostAST::TapObjects {
             selector,
             count: ValueExpressionAST::X,
         } = item
             && self.paid_power(id).is_some()
         {
-            return self.pay_contributors(ctx, p, id, source, selector);
+            return self.pay_contributors(ctx, p, id, source, item, selector);
         }
         // CR 702.49b. The source was already revealed on announcement.
         let ninja = self.play.sneak.contains_key(&id) && source != id;
@@ -1612,6 +1695,7 @@ impl PayState for World {
         }
         // In the order of the default answer.
         let mut candidates = cost_candidates(self, p, source, &action, selector);
+        let mut announced = None;
         let sneak = matches!(action, CostAction::ReturnToHand) && self.play.sneak.contains_key(&id);
         if sneak && ninja {
             candidates = self.unblocked_returns(p)
@@ -1619,15 +1703,29 @@ impl PayState for World {
             candidates.retain(|&attacker| self.sneak_target(attacker).is_some());
         }
         if matches!(action, CostAction::Sacrifice)
-            && let Some(picks) = self.play.announced_sacrifices.get_mut(&id)
+            && let Some(picks) = self.play.announced_sacrifices.get(&id)
             && let Some(index) = picks.iter().position(|pick| &pick.selector == selector)
         {
-            let pick = picks.remove(index);
-            candidates.retain(|&id| id == pick.object);
+            let object = picks[index].object;
+            candidates.retain(|&id| id == object);
+            announced = Some(index);
         }
-        let Some(default) = candidates.get(..n) else {
+        let Some(default) = candidates.get(..n).map(<[_]>::to_vec) else {
             return Ok(Err(PayError::Unpayable));
         };
+        // CR 601.2h. Only what leaves the rest of the cost payable.
+        let Some(casting::Usable {
+            listed: candidates,
+            first: default,
+        }) = usable(self, p, item, candidates, default)
+        else {
+            return Ok(Err(PayError::Unpayable));
+        };
+        if let Some(index) = announced
+            && let Some(picks) = self.play.announced_sacrifices.get_mut(&id)
+        {
+            picks.remove(index);
+        }
         let objects = if n == candidates.len() {
             candidates
         } else {
@@ -1643,9 +1741,7 @@ impl PayState for World {
                 max: n as u64,
                 hidden: true,
                 reveal_to: vec![],
-                default_on_timeout: ChoiceResponse::SubmitObjectSelection {
-                    objects: default.to_vec(),
-                },
+                default_on_timeout: ChoiceResponse::SubmitObjectSelection { objects: default },
                 options: ChoiceOptions::Validator(ValidatorContract {
                     min: n as u64,
                     max: n as u64,
@@ -1851,6 +1947,144 @@ impl PayState for World {
 }
 
 impl World {
+    /// The object that pays the cost of `id`: the source of an ability on the stack, else the
+    /// spell or permanent itself.
+    fn cost_source(&self, id: ObjectId) -> ObjectId {
+        self.play
+            .stack
+            .iter()
+            .find(|e| e.id == id)
+            .and_then(|e| e.source)
+            .unwrap_or(id)
+    }
+    /// The permanents with a static ability that gives others a fixed amount of power and
+    /// toughness, if only their leaving changes characteristics that are decided up to layer `top`
+    /// (CR 613). `None` if paying a cost could change some in another way: a static ability can
+    /// have a condition, count objects, look at the status, or function in another zone.
+    fn permanents_that_change_others(
+        &self,
+        p: PlayerId,
+        source: ObjectId,
+        top: Layer,
+    ) -> Option<Vec<ObjectId>> {
+        use crate::layers::EffectOrigin;
+        use crate::state::ObjectWorld;
+        use fineprint_dsl::ability::{AbilityAST, Affected, PtValue, StaticEffect};
+        // A resolved effect can end when a permanent leaves.
+        if self.play.hooks.flow.conditions().next().is_some() {
+            return None;
+        }
+        let fixed = |value: &Option<PtValue>| {
+            matches!(
+                value,
+                Some(PtValue::Int(_) | PtValue::Expr(ValueExpressionAST::Literal(_)))
+            )
+        };
+        let simple = |effect: &fineprint_dsl::ability::CharacteristicEffect| {
+            let m = &effect.modification;
+            let affected = match &effect.affected {
+                Affected::Selector(ObjectSelectorAST::Ref(r)) => matches!(
+                    r,
+                    ReferenceAST::SelfRef
+                        | ReferenceAST::Enchanted
+                        | ReferenceAST::Equipped
+                        | ReferenceAST::AttachedTo
+                ),
+                Affected::Selector(selector) => {
+                    casting::reads(selector).is_some() && !casting::reads_payments(selector)
+                }
+                Affected::SameAsLayer(_) => false,
+            };
+            affected
+                && effect.is_cda != Some(true)
+                && matches!(m.op.as_str(), "MODIFY_PT" | "SET_BASE_PT")
+                && m.params.is_empty()
+                && fixed(&m.power)
+                && fixed(&m.toughness)
+        };
+        let board = Board::of(self);
+        let zones = self.zones.players().into_iter().map(ZoneId::Graveyard);
+        let public = [ZoneId::Battlefield, ZoneId::Command, ZoneId::Hand(p)];
+        let mut ids: Vec<ObjectId> = zones
+            .chain(public)
+            .flat_map(|zone| self.zones.contents(zone))
+            .collect();
+        ids.push(source);
+        let mut movers = Vec::new();
+        for id in ids {
+            let on_battlefield = self
+                .zones
+                .object(id)
+                .is_some_and(|o| o.zone == ZoneId::Battlefield);
+            for ability in &self.face(id)?.abilities {
+                match ability {
+                    AbilityAST::Static(a) => {
+                        let mut changes = a.effects.iter().filter_map(|effect| match effect {
+                            StaticEffect::Char(c) if c.layer <= top => Some(c),
+                            _ => None,
+                        });
+                        if changes.clone().next().is_none() {
+                            continue;
+                        }
+                        let here = a.base.functions_in.as_ref().is_none_or(|zones| {
+                            zones.iter().all(|zone| *zone == Zone::Battlefield)
+                        });
+                        if !here || a.base.condition.is_some() || !changes.all(simple) {
+                            return None;
+                        }
+                        if on_battlefield {
+                            movers.push(id);
+                        }
+                    }
+                    AbilityAST::Keyword(k) if k.base.condition.is_some() => return None,
+                    _ => {}
+                }
+            }
+            if top >= Layer::L7a
+                && let Some(base) = board.base(id)
+            {
+                let c = &base.characteristics;
+                let literal = |v: &ValueExpressionAST| matches!(v, ValueExpressionAST::Literal(_));
+                if !c.power.iter().chain(&c.toughness).all(literal) {
+                    return None;
+                }
+            }
+        }
+        // Granted abilities, and any that are not printed on their source.
+        let known = |effect: &crate::layers::ContinuousEffect| match effect.origin {
+            EffectOrigin::Static { granted_at } => {
+                granted_at.is_none() && effect.source.is_some_and(|id| movers.contains(&id))
+            }
+            EffectOrigin::Resolved => true,
+        };
+        self.game
+            .effects()
+            .iter()
+            .all(|(_, effect)| effect.layer > top || known(effect))
+            .then_some(movers)
+    }
+    /// Whether an effect may keep an object that a cost moves, taps or untaps where or as it is
+    /// (CR 118.11, 614.6).
+    fn cost_effects_may_be_replaced(&self) -> bool {
+        use crate::replacement::BusEventKind;
+        use fineprint_dsl::ability::{EventKind, ReplacementOp};
+        let kinds = [
+            EventKind::ZoneChange,
+            EventKind::Tapped,
+            EventKind::Untapped,
+        ];
+        let instead =
+            |op: &ReplacementOp| matches!(op, ReplacementOp::Skip | ReplacementOp::Instead { .. });
+        kinds.into_iter().any(|kind| self.replaces(kind, instead))
+            || self.replacements.ids().into_iter().any(|id| {
+                self.replacements.get(id).is_some_and(|e| {
+                    matches!(
+                        e.matcher.kind,
+                        Some(BusEventKind::ZoneChange | BusEventKind::Tap | BusEventKind::Untap)
+                    )
+                })
+            })
+    }
     /// The X of the instruction whose cost is offered or paid now (CR 118.12).
     pub(super) fn payment_x(&self) -> Option<i64> {
         self.play.hooks.current.as_ref().and_then(|ctx| ctx.x)
@@ -1877,6 +2111,42 @@ impl CostHost for World {
     }
     fn set_own_symbols(&mut self, symbols: Option<OwnSymbols>) {
         self.play.own_symbols = symbols;
+    }
+    fn pick_rule(
+        &self,
+        p: PlayerId,
+        payer: ObjectId,
+        source: ObjectId,
+        item: &CostAST,
+        earlier: &dyn Fn() -> usize,
+    ) -> PickRule {
+        self.cost_rule(p, payer, source, item, earlier)
+    }
+    fn movers(&self, p: PlayerId, source: ObjectId, top: Layer) -> Option<Vec<ObjectId>> {
+        self.permanents_that_change_others(p, source, top)
+    }
+    fn payments_are_replaced(&self) -> bool {
+        self.cost_effects_may_be_replaced()
+    }
+    fn is_tapped(&self, id: ObjectId) -> bool {
+        self.permanents.get(id).is_some_and(|p| p.status().tapped)
+    }
+    fn counters_on(&self, id: ObjectId, kind: &str) -> i64 {
+        self.object(id)
+            .and_then(|o| o.counters.get(kind).copied())
+            .unwrap_or_default()
+    }
+    fn with_status_changed(&self, p: PlayerId) -> Option<Self> {
+        let mut changed = self.clone();
+        for id in self.permanents.ids() {
+            if self.live_controller(id) == Some(p) {
+                changed
+                    .permanents
+                    .set_tapped(id, !self.is_tapped(id))
+                    .ok()?;
+            }
+        }
+        Some(changed)
     }
     fn defers_actions(&self) -> bool {
         self.play.cost_actions.is_some()
@@ -2277,6 +2547,7 @@ impl World {
         // The caller drops this state on an error.
         let symbols = OwnSymbols::of(id, &costs);
         let paying = self.play.own_symbols.replace(symbols);
+        let ahead = self.play.items_ahead.take();
         let activating = self.activation_with_key(id, name);
         let activating = std::mem::replace(&mut self.play.activating, activating);
         // CR 118.12. The mana ability's own cost is not the payment it is activated for.
@@ -2287,6 +2558,7 @@ impl World {
             }
         }
         self.play.own_symbols = paying;
+        self.play.items_ahead = ahead;
         if let Some(life) = reveal {
             let players = self.players();
             let mut n = 0;

@@ -234,6 +234,8 @@ struct Fake {
     symbols: Option<OwnSymbols>,
     /// While set, actions are only recorded here.
     deferred: Option<Vec<(CostAction, Vec<ObjectId>)>>,
+    /// What the host says about the permanents that change others.
+    movers: Option<Vec<ObjectId>>,
     /// How often a pick looked at a scratch copy, over all clones of this host.
     scratches: Scratches,
     history: Option<SpellHistory>,
@@ -285,6 +287,7 @@ impl Fake {
             tracks: false,
             symbols: None,
             deferred: None,
+            movers: None,
             scratches: Scratches::default(),
             history: None,
             recorded: 0,
@@ -546,6 +549,10 @@ impl CostHost for Fake {
         if self.tracks {
             self.symbols = symbols;
         }
+    }
+
+    fn movers(&self, _: PlayerId, _: ObjectId, _: Layer) -> Option<Vec<ObjectId>> {
+        self.movers.clone()
     }
 
     fn defers_actions(&self) -> bool {
@@ -1618,8 +1625,8 @@ fn own_symbol_is_paid_before_the_source_moves() {
     }
 }
 
-/// REQ-DSL-007, CR 601.2h: the source comes last while its symbol is unpaid, and in id order once
-/// it is paid. A minimum total mana value and a Food are taken in the same order.
+/// REQ-DSL-007, CR 601.2h: the source comes last while its symbol is unpaid, and also once it is
+/// paid (#448). A minimum total mana value and a Food are taken in the same order.
 #[test]
 fn own_symbol_puts_the_source_last() {
     let mut fake = Fake::new();
@@ -1640,7 +1647,7 @@ fn own_symbol_puts_the_source_last() {
         ),
         (
             vec![tap(), sacrifice(creature_sel(), 1)],
-            vec!["Tap 11", "Sacrifice 11"],
+            vec!["Tap 11", "Sacrifice 12"],
         ),
         (
             vec![sacrifice(creature_sel(), 2), tap()],
@@ -1703,8 +1710,13 @@ fn own_symbol_keeps_the_source_from_tap_picks() {
         assert!(r.is_ok());
         assert_eq!(s.log, ["Tap 12", "Tap 11"]);
     }
-    let all = vec![sacrifice(creature_sel(), 1), tap_one(), CostAST::TapSource];
-    assert_unpayable(&fake, &composite(all));
+    // One other creature is enough for both picks if the source is sacrificed (#448).
+    let all = || vec![sacrifice(creature_sel(), 1), tap_one(), CostAST::TapSource];
+    let (s, r) = pay(&fake, &composite(all()));
+    assert!(r.is_ok());
+    assert_eq!(s.log, ["Tap 11", "Sacrifice 11", "Tap 12"]);
+    fake.battlefield.remove(&o(12));
+    assert_unpayable(&fake, &composite(all()));
 }
 
 /// REQ-DSL-007, CR 601.2h, 107.5, 107.6: the source fits the pick as it is once its symbols are
@@ -1771,7 +1783,8 @@ fn own_symbols_are_paid_early_up_to_a_limit() {
         let sequence: Vec<_> = ["Tap 11", "Untap 11"].into_iter().cycle().take(n).collect();
         let cost = |first: CostAST| composite([vec![first], symbols(n)].concat());
         // The source alone.
-        let fake = alone();
+        let mut fake = alone();
+        fake.movers = Some(vec![]);
         let (s, r) = pay(&fake, &cost(sacrifice(any_sel(), 1)));
         assert_eq!(r.is_ok(), within, "{n}");
         if within {
@@ -1903,8 +1916,10 @@ fn own_symbols_paid_in_full_leave_the_source_last() {
     for action in moves {
         assert_eq!(list(2, false, action.clone()), ids(&[12, SOURCE]));
         assert_eq!(list(6, false, action.clone()), ids(&[12, SOURCE]));
-        assert_eq!(list(1, true, action.clone()), ids(&[SOURCE, 12]));
-        assert_eq!(list(3, true, action), ids(&[SOURCE, 12]));
+        // Also if they left it tapped (#448). Above the limit it keeps its place.
+        assert_eq!(list(1, true, action.clone()), ids(&[12, SOURCE]));
+        assert_eq!(list(3, true, action.clone()), ids(&[12, SOURCE]));
+        assert_eq!(list(5, true, action), ids(&[SOURCE, 12]));
     }
     assert_eq!(list(2, false, CostAction::Tap), ids(&[12, SOURCE]));
     let put = CostAction::PutCounters {
@@ -1912,13 +1927,8 @@ fn own_symbols_paid_in_full_leave_the_source_last() {
         amount: 1,
     };
     assert_eq!(list(2, false, put), ids(&[SOURCE, 12]));
-    // Early payments count like listed ones, also if a replacement keeps the source in play:
-    // the last early one decides, or the last listed one if none was left to pay early.
-    for (n, listed, expected) in [
-        (1, 0, [SOURCE, 12]),
-        (2, 0, [12, SOURCE]),
-        (1, 1, [SOURCE, 12]),
-    ] {
+    // Early payments count like listed ones, also if a replacement keeps the source in play.
+    for (n, listed) in [(1, 0), (2, 0), (1, 1)] {
         let mut fake = Fake::new();
         fake.tracks = true;
         fake.symbols = Some(OwnSymbols::of(o(SOURCE), &symbols(n)));
@@ -1930,7 +1940,7 @@ fn own_symbols_paid_in_full_leave_the_source_last() {
         assert_eq!(early.len(), n - listed);
         let action = CostAction::Sacrifice;
         let list = cost_candidates(&fake, p(1), o(SOURCE), &action, &creature_sel());
-        assert_eq!(list, ids(&expected), "{n} {listed}");
+        assert_eq!(list, ids(&[12, SOURCE]), "{n} {listed}");
     }
 }
 

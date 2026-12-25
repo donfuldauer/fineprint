@@ -12,7 +12,7 @@ use crate::interp::{self, EvalContext, InterpEnv, Referent};
 use crate::layers::{RuleEntry, RuleSet};
 use crate::resolve::*;
 use fineprint_dsl::ability::{
-    AbilityAST, ActivatedAbilityAST, KeywordInstanceAST, ModeSetAST, SpellAbilityAST, TargetSlotAST,
+    AbilityAST, KeywordInstanceAST, ModeSetAST, SpellAbilityAST, TargetSlotAST,
 };
 use fineprint_dsl::card::CardFaceDSL;
 use fineprint_dsl::effect::Instruction;
@@ -669,24 +669,12 @@ impl World {
     }
     /// CR 602.2b. Whether the activation `req` of `a` has an announcement that is legal and
     /// payable.
-    pub(super) fn activatable(&self, req: &CastRequest, a: &ActivatedAbilityAST) -> bool {
+    pub(super) fn activatable(&self, req: &CastRequest) -> bool {
         self.offered(
             req,
-            |x, modes| self.activation_items(req, a) && self.affordable_with(req, x, modes),
+            |x, modes| self.affordable_with(req, x, modes),
             |x| self.announce_at(req, x),
         )
-    }
-    /// Whether each item of the cost of `a` can be paid by itself.
-    fn activation_items(&self, req: &CastRequest, a: &ActivatedAbilityAST) -> bool {
-        let mut scratch = self.clone();
-        scratch.play.own_symbols = self.request_symbols(req);
-        a.cost.iter().all(|c| {
-            // Mana costs, waterbend included, wait for the mana abilities (CR 601.2g):
-            // `affordable_with` checks them.
-            matches!(c, fineprint_dsl::ability::CostAST::PayMana { .. })
-                || super::symbols::has_waterbend(std::slice::from_ref(c))
-                || scratch.preview_activation_cost(req, c)
-        })
     }
     pub(super) fn finish_entry(
         &mut self,
