@@ -1,0 +1,10 @@
+[gd_resource type="Resource" script_class="VfxHue" format=3 uid="uid://cf0h3758gdgas"]
+
+[ext_resource type="Script" path="res://vfx/hue.gd" id="script"]
+
+[resource]
+script = ExtResource("script")
+core = Color(2.119, 1.435, 2.6, 1)
+main = Color(0.6925, 0.1175, 2.266, 1)
+deep = Color(0.0356, 0.005182, 0.1559, 1)
+alt = Color(1.7, 0.0845, 0.4053, 1)
