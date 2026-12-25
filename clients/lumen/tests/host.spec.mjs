@@ -8,7 +8,7 @@ import { expect, test } from "@playwright/test";
 import { createServer } from "vite";
 
 const root = new URL("..", import.meta.url).pathname;
-let server, MatchHost, pack, database;
+let server, MatchHost, Ahead, pack, database;
 
 test.beforeAll(async ({}, info) => {
   // Nothing here depends on a browser, so one project is enough.
@@ -20,6 +20,7 @@ test.beforeAll(async ({}, info) => {
   const { default: init } = await import("@fineprint/wasm");
   await init();
   ({ MatchHost } = await server.ssrLoadModule("/src/host/host.ts"));
+  ({ Ahead } = await server.ssrLoadModule("/src/host/ahead.ts"));
   pack = JSON.parse(readFileSync(root + "public/data/lumen.json", "utf8"));
   database = new Uint8Array(readFileSync(root + "public/data/lumen.fpdb"));
 });
@@ -140,3 +141,39 @@ test("REQ-CORE-004: frames for the next person carry public events only", () => 
   }
   expect(covered).toBeGreaterThan(0);
 });
+
+for (const late of [true, false])
+  test(`every moment arrives once when the page asks ${late ? "before" : "after"} the next one is ready`, () => {
+    const { host, frame } = match([true, false], { seed: 5n });
+    const replies = [];
+    // Stands in for the worker's timers, so that the test decides when they fire.
+    const timers = new Set();
+    const ahead = new Ahead(host, (reply) => replies.push(reply), (task) => {
+      timers.add(task);
+      return () => timers.delete(task);
+    });
+    const fire = (tasks) => tasks.forEach((task) => timers.delete(task) && task());
+    const call = (method, ...args) => {
+      const waiting = [...timers];
+      ahead.handle({ id: replies.length, method, args });
+      const reply = replies.at(-1);
+      // Late: only the timers that this call overtook fire now. Otherwise the new one does.
+      fire(late ? waiting : [...timers]);
+      if ("error" in reply) throw new Error(reply.error);
+      return reply.value;
+    };
+    let now = frame, last = 0, asked = 0;
+    for (let i = 0; i < 400 && asked < 12 && now.mode !== "over"; i++) {
+      if (now.mode === "auto") now = call("next");
+      else {
+        asked++;
+        const q = now.pending;
+        now = call("answer", q.choiceType === "MULLIGAN_DECISION" ? { keepHand: { bottom: [] } }
+          : q.choiceType === "SELECT_OBJECTS_FROM_ZONE" ? { submitObjectSelection: { objects: q.payload.candidates.slice(0, Number(q.min)) } }
+          : q.choiceType === "PRIORITY_ACTION" ? "passPriority" : q.defaultOnTimeout);
+      }
+      expect(now.seq).toBeGreaterThan(last);
+      last = now.seq;
+    }
+    expect(asked).toBe(12);
+  });

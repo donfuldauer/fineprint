@@ -82,17 +82,11 @@ jobs:
           npx --no-install playwright install --with-deps ${{ matrix.browser }}
           sudo apt-get install -y xvfb libgl1-mesa-dri libglx-mesa0 libegl1
           xvfb-run --auto-servernum npm test -- --project ${{ matrix.browser }}
-      - name: Repeat the keyboard match (diagnosis of a stall, temporary)
-        if: ${{ !cancelled() && matrix.browser == 'firefox' }}
-        working-directory: clients/lumen
-        run: xvfb-run --auto-servernum npm test -- --project firefox -g keyboard --repeat-each 15 --max-failures 3 --output again
       - uses: actions/upload-artifact@v4.6.2
         if: failure()
         with:
           name: lumen-${{ matrix.browser }}
-          path: |
-            clients/lumen/test-results
-            clients/lumen/again
+          path: clients/lumen/test-results
 
   desktop:
     name: lumen desktop (${{ matrix.os }})
