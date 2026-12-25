@@ -130,6 +130,7 @@ impl RulesEngine {
             journal.hashes.push(hash);
             journal.match_hashes_v1.push(trusted);
         }
+        s.keep_pins();
         Ok(step)
     }
 }

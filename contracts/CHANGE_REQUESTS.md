@@ -2119,3 +2119,35 @@ out").
 Consumers affected: Rust code that matches these enums exhaustively. Clients that
 show engine faults can meet the new kind and must not treat it as a pause. Saves
 and replays keep their format.
+
+## CR-112 — Replay header pins dropped definitions, and `unpinnedDefinitions` (#437)
+Requested by: #437   Kind: additive   Status: open
+
+Change: `ReplayLoadResult` (SRS §13.2, REQ-API-005) gains
+`unpinned_definitions: Vec<String>`. In the binding result of `loadReplayLog` it
+is `unpinnedDefinitions`, an array of strings (TypeScript: optional member of
+`ReplayResult`; C#: init property `UnpinnedDefinitions` of `ReplayResult`, empty
+by default; its constructor does not change).
+
+`definitionHashes` of an exported header now holds every definition instantiated
+in the match, also those that the match no longer has: of a finished subgame, of a
+card before it was specialized, and of a game before it was restarted. An id keeps
+the first hash it was pinned with. So every prefix of an exported log loads.
+
+`loadReplayLog` still refuses a log without a matching pin for a definition of the
+replayed state, a rewound timeline, a deck list or the Intrigue name catalog. A
+definition that the replayed match made and dropped, and that the log does not
+pin, does not refuse the load: its id is listed, ascending, in the new member. A
+pin with another hash is refused as before. The member is empty on any drift and
+for logs of the new exporter.
+
+The replay format and its version, the state hashes and the drift entries do not
+change.
+
+Why: REQ-API-005. The pins of a finished subgame were lost, so a prefix that ended
+inside the subgame was refused.
+
+Consumers affected: Rust code that builds a `ReplayLoadResult` literal or
+destructures it exhaustively must add the field. Binding clients may ignore the
+new member. Existing logs load as before; a prefix that was refused for a missing
+pin stays refused, until the match is recorded again.

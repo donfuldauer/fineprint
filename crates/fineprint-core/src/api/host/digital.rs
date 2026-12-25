@@ -24,9 +24,20 @@ pub(super) struct Digital {
     edits: BTreeMap<CardId, Edit>,
     changed: BTreeMap<CardId, String>,
     specialized: std::collections::BTreeSet<CardId>,
+    /// REQ-API-005. The pins of the definitions that this game had before a specialization or a
+    /// restart replaced some of them, for the header of a replay. It is a note next to the state:
+    /// never encoded or hashed.
+    replaced: Arc<BTreeMap<String, String>>,
 }
 
 impl Digital {
+    /// What a restarted game keeps: only the note of the replaced definitions.
+    pub(super) fn restarted(&self) -> Digital {
+        Digital {
+            replaced: Arc::clone(&self.replaced),
+            ..Digital::default()
+        }
+    }
     pub(super) fn encode(&self, out: &mut Vec<u8>) {
         if self.changed.is_empty() {
             return;
@@ -86,6 +97,16 @@ fn pick(
 }
 
 impl World {
+    /// Notes the definitions of the game before some of them are replaced (REQ-API-005).
+    pub(super) fn note_definitions(&mut self) {
+        let mut pins = BTreeMap::new();
+        self.add_pins(&mut pins);
+        self.play.digital.replaced = Arc::new(pins);
+    }
+    /// The pins of the definitions that [`Self::note_definitions`] saw.
+    pub(in crate::api) fn replaced_definitions(&self) -> &BTreeMap<String, String> {
+        &self.play.digital.replaced
+    }
     pub(super) fn digital_residency(&mut self, id: ObjectId) {
         if let Some(card) = self.zones.object(id).map(|o| o.card)
             && let Some(value) = self.play.digital.edits.get(&card).and_then(|e| e.intensity)
@@ -340,6 +361,7 @@ impl World {
                 )?;
             }
             Action::Specialize { objects, variants } => {
+                self.note_definitions();
                 for card in selected(self, &objects)? {
                     if self.play.digital.specialized.contains(&card) {
                         continue;
