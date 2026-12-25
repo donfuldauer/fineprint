@@ -4,15 +4,16 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://2jym82f05vqi"
 path.bptc="res://.godot/imported/table_relief.webp-bd7ae98b57c8f364d0923d5290ef5ec2.bptc.ctex"
+path.astc="res://.godot/imported/table_relief.webp-bd7ae98b57c8f364d0923d5290ef5ec2.astc.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 
 [deps]
 
 source_file="res://battlefields/ziggurat/textures/table_relief.webp"
-dest_files=["res://.godot/imported/table_relief.webp-bd7ae98b57c8f364d0923d5290ef5ec2.bptc.ctex"]
+dest_files=["res://.godot/imported/table_relief.webp-bd7ae98b57c8f364d0923d5290ef5ec2.bptc.ctex", "res://.godot/imported/table_relief.webp-bd7ae98b57c8f364d0923d5290ef5ec2.astc.ctex"]
 
 [params]
 
