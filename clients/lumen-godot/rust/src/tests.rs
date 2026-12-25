@@ -470,13 +470,14 @@ fn offer(host: &mut MatchHost, pack: &Value, format: &Value, turn: usize) -> Opt
         limit("max").min(pool.len())
     }
     .max(limit("min"));
-    // Some seats need a deck of their own kind, which moving on by one seat may break.
-    let decks = [turn, 0].into_iter().find_map(|first| {
-        let decks: Vec<_> = (0..seats)
-            .map(|i| pool[(first + i) % pool.len()]["deck"].clone())
-            .collect();
-        host.valid(id, &decks).unwrap().then_some(decks)
-    })?;
+    // The first raid seat always holds the schemes.
+    let first = if id == "raid-boss" { 0 } else { turn };
+    let decks: Vec<_> = (0..seats)
+        .map(|i| pool[(first + i) % pool.len()]["deck"].clone())
+        .collect();
+    if !host.valid(id, &decks).unwrap() {
+        return None;
+    }
     let levels = [
         Difficulty::Adept,
         Difficulty::Apprentice,
@@ -496,12 +497,14 @@ fn offer(host: &mut MatchHost, pack: &Value, format: &Value, turn: usize) -> Opt
     })
 }
 
-/// Every match has its own seed and its own mix of decks and difficulties.
+/// Every match has its own seed and its own mix of decks and difficulties. `LUMEN_FORMATS`
+/// picks some, separated by commas.
 #[test]
-#[ignore = "takes a minute for each match: cargo test --lib finish -- --ignored"]
+#[ignore = "takes minutes: cargo test --release --lib finish -- --ignored"]
 fn computer_players_finish_a_match_in_every_offered_format() {
     let pack = pack();
     let formats = host().load(&read("fpdb")).unwrap();
+    let only = std::env::var("LUMEN_FORMATS").unwrap_or_default();
     let queue = Mutex::new(list(&formats["formats"]).iter().enumerate());
     let played = AtomicUsize::new(0);
     let play = || {
@@ -510,6 +513,10 @@ fn computer_players_finish_a_match_in_every_offered_format() {
             let mut queue = queue.lock().unwrap();
             queue.next()
         } {
+            let id = format["id"].as_str().unwrap();
+            if !only.is_empty() && !only.split(',').any(|f| f == id) {
+                continue;
+            }
             let Some(request) = offer(&mut host, &pack, format, turn) else {
                 println!("{} is not offered with these decks", format["id"]);
                 continue;
@@ -533,7 +540,7 @@ fn computer_players_finish_a_match_in_every_offered_format() {
         }
     });
     let played = played.into_inner();
-    assert!(played >= 10, "only {played} formats");
+    assert!(played >= if only.is_empty() { 10 } else { 1 });
 }
 
 /// 32-bit FNV-1a, which `tools/parity.mjs` computes too.
