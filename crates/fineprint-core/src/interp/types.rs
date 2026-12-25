@@ -189,6 +189,13 @@ pub trait InterpEnv {
     fn opponents(&self, first: PlayerId, second: PlayerId) -> bool {
         first != second
     }
+    /// Whether a part of a definition that can't be carried out is reported as
+    /// [`ChoiceError::Definition`](crate::choice::ChoiceError::Definition). A live match does so,
+    /// because it leaves out the smallest unit that contains the part. Other hosts get a
+    /// procedure error with the same text.
+    fn reports_definition_errors(&self) -> bool {
+        false
+    }
     /// Every player, in seat (turn) order.
     fn players(&self) -> Vec<PlayerId>;
     /// The active player, if any.

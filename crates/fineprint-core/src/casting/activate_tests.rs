@@ -26,7 +26,7 @@ use fineprint_dsl::mana::ManaCostDSL;
 use super::*;
 use crate::actions::TimingContext;
 use crate::choice::{
-    ChoiceContext, ChoiceResponse, ChoiceSession, ChoiceTarget, Interrupt, Status,
+    ChoiceContext, ChoiceError, ChoiceResponse, ChoiceSession, ChoiceTarget, Interrupt, Status,
 };
 use crate::events::Phase;
 use crate::layers::{
@@ -209,9 +209,9 @@ struct Fake {
     pool: ManaPool,
     prng: Pcg64Dxsm,
     fail_apply: bool,
-    /// Paying a cost item exceeds a work limit.
-    limited: bool,
-    noted: u32,
+    /// Paying a cost item fails with this error.
+    fault: Option<ChoiceError>,
+    noted: Vec<ChoiceError>,
     random_repeat: bool,
     history: Option<SpellHistory>,
     recorded: u32,
@@ -255,8 +255,8 @@ impl Fake {
             pool: ManaPool::new(),
             prng: Pcg64Dxsm::from_u64_seed(5),
             fail_apply: false,
-            limited: false,
-            noted: 0,
+            fault: None,
+            noted: Vec::new(),
             random_repeat: false,
             history: None,
             recorded: 0,
@@ -445,15 +445,21 @@ impl PayState for Fake {
         stack_object: ObjectId,
         item: &CostAST,
     ) -> Result<Result<ManaActivation, PayError>, Interrupt> {
-        if self.limited {
-            let kind = crate::choice::WorkLimitKind::BusDepth;
-            return Err(crate::choice::WorkLimit::new(kind, 65, 64).into());
+        if let Some(e) = &self.fault {
+            // What was paid before the error is taken back too.
+            self.tapped.insert(o(SOURCE));
+            return Err(e.clone().into());
         }
         Ok(self.pay_cost_item(player, stack_object, item))
     }
 
-    fn note_work_limit(&mut self, _limit: &crate::choice::WorkLimit) {
-        self.noted += 1;
+    fn note_work_limit(&mut self, limit: &crate::choice::WorkLimit) {
+        let e = ChoiceError::WorkLimit(Box::new(limit.clone()));
+        self.noted.push(e);
+    }
+
+    fn note_definition_error(&mut self, e: &crate::choice::DefinitionError) {
+        self.noted.push(e.clone().into());
     }
 
     fn pay_life(&mut self, _player: PlayerId, amount: u64) -> Result<(), PayError> {
@@ -2029,18 +2035,34 @@ fn property_rollback_restores_hash() {
     assert!(rollbacks > 0 && activated > 0);
 }
 
-/// REQ-CAST-001, REQ-API-002; CR 602.2b, 734.1: an activation whose cost exceeds a work limit is
-/// reversed, not refused with an error. The use isn't counted.
+/// REQ-CAST-001, REQ-API-002; CR 602.2b, 734.1: an activation whose cost exceeds a work limit or
+/// can't be paid for a definition error is reversed, not refused with an error. The use isn't
+/// counted, and the host is told the error once, unchanged.
 #[test]
-fn activate_above_a_work_limit_is_reversed() {
-    let mut fake = Fake::new();
-    fake.limited = true;
-    let (s, out) = go(&fake);
-    let ActivateOutcome::RolledBack(r) = out else {
-        panic!("{out:?}")
-    };
-    assert_eq!(r.reason, ActivateStopReason::WorkLimit);
-    assert_eq!(r.priority_player, fake.priority);
-    assert_eq!((s.noted, s.recorded, s.stack.len()), (1, 0, 0));
-    assert!(s.tapped.is_empty());
+fn activate_with_a_fault_of_its_cost_is_reversed() {
+    let kind = crate::choice::WorkLimitKind::BusDepth;
+    let limit = crate::choice::WorkLimit::new(kind, 65, 64);
+    let odd = crate::choice::DefinitionError::new("odd cost").of_ability("odd");
+    for (e, reason) in [
+        (
+            ChoiceError::WorkLimit(Box::new(limit)),
+            ActivateStopReason::WorkLimit,
+        ),
+        (odd.into(), ActivateStopReason::DefinitionError),
+    ] {
+        let mut fake = Fake::new();
+        fake.fault = Some(e.clone());
+        let before = fake.state_hash();
+        let (mut s, out) = go(&fake);
+        let ActivateOutcome::RolledBack(r) = out else {
+            panic!("{out:?}")
+        };
+        assert_eq!((r.reason, r.state_hash), (reason, before));
+        assert_eq!(r.priority_player, fake.priority);
+        // The hash of this host covers its notes.
+        assert_eq!(std::mem::take(&mut s.noted), [e]);
+        assert_eq!((s.recorded, s.stack.len()), (0, 0));
+        assert!(s.tapped.is_empty());
+        assert_eq!(s.state_hash(), before);
+    }
 }

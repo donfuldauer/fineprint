@@ -2864,7 +2864,7 @@ fn req_event_001_r1_f8_unused_allotment_stays() {
     assert_eq!(run.asked.len(), 1);
     assert!(matches!(
         run.out,
-        Err(BusError::Choice(ChoiceError::Procedure(_)))
+        Err(BusError::Choice(ChoiceError::Invalid { .. }))
     ));
     assert_eq!(run.hash, before);
     // A: 1 prevented; B: 3 prevented (1 dealt); the pool is drained, so the sourceless 2 is
@@ -3479,7 +3479,7 @@ fn req_event_001_r2_g4_allotment_capped_at_source_damage() {
     let run = drive_with(&w, events, false, &[division(&[(a, 1), (b, 3)])]);
     assert!(matches!(
         run.out,
-        Err(BusError::Choice(ChoiceError::Procedure(_)))
+        Err(BusError::Choice(ChoiceError::Invalid { .. }))
     ));
     assert_eq!(run.hash, before);
     assert_eq!(run.state.registry, w.registry);

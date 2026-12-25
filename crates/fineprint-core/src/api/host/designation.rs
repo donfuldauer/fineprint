@@ -91,7 +91,7 @@ impl World {
             return Ok(());
         }
         let candidates = crate::interp::select_objects(self, &ctx, &all)
-            .map_err(|e| failure(e.to_string()))?
+            .map_err(broken)?
             .items
             .into_iter()
             .filter(|&id| id != source && eligible(id))

@@ -227,27 +227,9 @@ fn plan_face(d: &CardDefinitionDSL, index: u32) -> Result<Plan, String> {
             } else {
                 // The host accepts either a cost list or compact printed mana for these
                 // special actions. Validate the latter through the same cost-list macro.
-                let mut normalized = k.clone();
-                if normalized.keyword == "ENCHANT"
-                    && let Some(params) = normalized.params.as_mut()
-                    && params.get("what").and_then(|v| v.as_str()) == Some("CREATURE")
-                    && !params.contains_key("object")
-                {
-                    params.remove("what");
-                    params.insert(
-                        "object".into(),
-                        serde_json::json!({"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"}),
-                    );
-                }
-                if matches!(normalized.keyword.as_str(), "PLOT" | "FORETELL" | "EQUIP")
-                    && let Some(cost) = normalized.params.as_mut().and_then(|p| p.get_mut("cost"))
-                    && let Some(mana) = cost.as_str()
-                {
-                    *cost = serde_json::json!([{"cost":"PAY_MANA","mana":mana}]);
-                }
                 registry
                     .get_or_insert_with(KeywordRegistry::with_all)
-                    .expand(&normalized)
+                    .expand(&crate::keywords::normalized(k))
                     .map_err(|e| e.to_string())?;
             }
         }
@@ -448,8 +430,8 @@ fn check(d: &CardDefinitionDSL) -> Result<(), String> {
     crate::api::check_event_subjects(d)?;
     let modal = d.layout == LayoutBehavior::DfcModal;
     let plan = plan_face(d, 0)?;
-    // REQ-ING-010a. The trial resolves only the spell, so the tokens and the granted keywords
-    // of every other ability are built here. A fault that planning either face finds is reported first.
+    // REQ-ING-010a. The trial resolves only the spell, so the tokens and the granted keywords of
+    // every other ability are built here. A fault that planning either face finds is reported first.
     if let Err(why) = crate::api::check_inline_tokens(d) {
         if modal {
             plan_face(d, 1)?;
@@ -489,21 +471,28 @@ fn check_face(d: &CardDefinitionDSL, face_index: u32, plan: Plan) -> Result<(), 
     let object = zones
         .create_object(&mut ids, card, player, MoveRequest::new(ZoneKind::Hand))
         .map_err(|e| e.to_string())?;
-    let to = if land {
-        ZoneKind::Battlefield
-    } else {
-        ZoneKind::Stack
-    };
+    if land {
+        defs.insert(card, d.clone());
+        return SpellTrial {
+            game,
+            zones,
+            ids,
+            defs: Arc::new(defs),
+            permanents: Default::default(),
+            memories: Default::default(),
+            lki: Default::default(),
+            events: Default::default(),
+            replacements: Default::default(),
+        }
+        .enter_land(object, player, face_index);
+    }
     let id = zones
-        .move_object(&mut ids, object, MoveRequest::new(to))
+        .move_object(&mut ids, object, MoveRequest::new(ZoneKind::Stack))
         .map_err(|e| e.to_string())?
         .new;
     game.stamp_object(id, crate::layers::StampReason::EntersZone)
         .map_err(|e| e.to_string())?;
 
-    if land {
-        return Ok(());
-    }
     if expected == ZoneKind::Graveyard {
         // Materialize hands and libraries so draw, reveal and look effects have real inputs.
         for owner in [player, PlayerId::new(2)] {

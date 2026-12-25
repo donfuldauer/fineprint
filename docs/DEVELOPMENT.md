@@ -370,8 +370,18 @@ definition that hits a limit.
 | Events of one batch, nesting, replacements of one event | max(4096, 4 × submitted), 64, 256 | The batch runs again without the effect that crossed the limit |
 | Waiting triggers after a batch | 4096 | The triggers of that batch are removed |
 | Any of these while a cost is paid, if it reaches the action | | The action is reversed; the player keeps priority |
+| Life total, number of counters, marked damage | signed 64-bit range | The number stays at the end of the range |
 | Heartbeat without a repeated position | 1,000,000 steps | `STEP_BUDGET_EXCEEDED`; the match pauses |
 | Cleanup steps in one turn; checks of state-based actions while ending the turn or the combat phase | 10,000 | `STEP_BUDGET_EXCEEDED`; the match pauses |
+
+Nor does it refuse an answer because a definition can't be carried out
+(`docs/DECISIONS.md`, "#412 — What a match does when a definition can't be
+carried out"). The smallest part is left out: one instruction, replacement
+effect, entry rule, static ability or trigger. An action being announced or paid
+for is reversed. The fault has the kind `DEFINITION_ERROR` and fails the smoke
+test and scripted scenarios too. Raise `ChoiceError::Definition` where code reads
+a definition, `Invalid` for a wrong answer, and `Procedure` only for a broken
+invariant: that one still stops the match.
 
 The host tests in `api/host/interaction_tests.rs` cover independent damage
 divisions with overlapping targets, Role attachment and layer changes, and

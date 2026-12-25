@@ -36,49 +36,7 @@ impl SpellTrial {
             return Err("expected one spell".into());
         };
         let card = self.zones.object(spell).ok_or("missing spell")?.card;
-        let subject = self.defs.get(&card).ok_or("missing trial subject")?;
-        let variants = crate::format::required_variants(subject);
-        if variants.len() > 1 {
-            return Err("incompatible variant requirements".into());
-        }
-        let format = crate::format::preset(if let Some(&variant) = variants.first() {
-            variant
-        } else if self.defs.values().any(crate::format::subgames::requires) {
-            "subgame"
-        } else if self.defs.values().any(|d| d.digital_only) {
-            "digital"
-        } else {
-            "open-duel"
-        })
-        .ok_or("missing format preset")?;
-        let mut world = World {
-            catalog: Arc::new(
-                self.defs
-                    .values()
-                    .map(|d| (d.card_def_id.clone(), d.clone()))
-                    .collect(),
-            ),
-            vocabulary: RulesVocabulary::bundled().map_err(|e| e.to_string())?,
-            game: self.game,
-            zones: self.zones,
-            ids: self.ids,
-            permanents: self.permanents,
-            memories: self.memories,
-            lki: self.lki,
-            events: self.events,
-            replacements: self.replacements,
-            defs: self.defs,
-            play: Default::default(),
-            sba_env: StoredSbaEnvironment::default(),
-            format: Arc::new(format),
-            start: StartOptions {
-                starting_player: None,
-            },
-            starting_player: None,
-            turn_state: TurnState::new(),
-            scheduler: None,
-            game_over: None,
-        };
+        let mut world = self.world(card)?;
         world.trial_supplements(card)?;
         world.play.inline_subgames = true;
         let prepared = |x| {
@@ -118,6 +76,89 @@ impl SpellTrial {
         })
     }
 
+    /// The live world of this trial of `card`.
+    fn world(self, card: CardId) -> Result<World, String> {
+        let subject = self.defs.get(&card).ok_or("missing trial subject")?;
+        let variants = crate::format::required_variants(subject);
+        if variants.len() > 1 {
+            return Err("incompatible variant requirements".into());
+        }
+        let format = crate::format::preset(if let Some(&variant) = variants.first() {
+            variant
+        } else if self.defs.values().any(crate::format::subgames::requires) {
+            "subgame"
+        } else if self.defs.values().any(|d| d.digital_only) {
+            "digital"
+        } else {
+            "open-duel"
+        })
+        .ok_or("missing format preset")?;
+        Ok(World {
+            catalog: Arc::new(
+                self.defs
+                    .values()
+                    .map(|d| (d.card_def_id.clone(), d.clone()))
+                    .collect(),
+            ),
+            vocabulary: RulesVocabulary::bundled().map_err(|e| e.to_string())?,
+            game: self.game,
+            zones: self.zones,
+            ids: self.ids,
+            permanents: self.permanents,
+            memories: self.memories,
+            lki: self.lki,
+            events: self.events,
+            replacements: self.replacements,
+            defs: self.defs,
+            play: Default::default(),
+            sba_env: StoredSbaEnvironment::default(),
+            format: Arc::new(format),
+            start: StartOptions {
+                starting_player: None,
+            },
+            starting_player: None,
+            turn_state: TurnState::new(),
+            scheduler: None,
+            game_over: None,
+        })
+    }
+
+    /// REQ-ING-008, REQ-ING-010a. Puts the land `object` of `player` onto the battlefield with the
+    /// face `face_index` up, as play does, so that its entry rules and static abilities apply once.
+    pub(crate) fn enter_land(
+        self,
+        object: ObjectId,
+        player: PlayerId,
+        face_index: u32,
+    ) -> Result<(), String> {
+        let card = self.zones.object(object).ok_or("missing land")?.card;
+        let mut world = self.world(card)?;
+        if face_index == 1 {
+            world.play.play_back = Some(object);
+        }
+        let mut session = ChoiceSession::start(world, |world, choices| {
+            world.put_onto_battlefield(choices, player, object)
+        })
+        .map_err(|e| e.explain())?;
+        for _ in 0..64 {
+            let Some(request) = session.pending() else {
+                break;
+            };
+            let (id, answer) = (request.request_id, request.default_on_timeout.clone());
+            session.submit(id, answer).map_err(|e| e.explain())?;
+        }
+        let Status::Done { state, .. } = session.status() else {
+            return Err("land failed to enter within the trial budget".into());
+        };
+        if let Some(err) = &state.play.error {
+            return Err(format!("the land's entry failed: {err:?}"));
+        }
+        match state.work_fault() {
+            Some(fault) => Err(fault.to_owned()),
+            None => Ok(()),
+        }
+    }
+
     /// Resolves the prepared spell, and whether that asked for an X, which is `x` then, or the
     /// nearest value that is offered.
     fn run_trial(world: World, x: &mut u64) -> Result<(World, bool), String> {
@@ -149,7 +190,7 @@ impl SpellTrial {
                 Err(failure("trial stack budget exhausted".into()))
             }
         })
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.explain())?;
         for _ in 0..64 {
             let Some(request) = session.pending() else {
                 break;
@@ -165,21 +206,21 @@ impl SpellTrial {
             } else {
                 request.default_on_timeout.clone()
             };
-            session.submit(id, answer).map_err(|e| e.to_string())?;
+            session.submit(id, answer).map_err(|e| e.explain())?;
         }
-        let Status::Done {
-            state,
-            output: ResolveOutcome::Resolved { .. },
-        } = session.status()
-        else {
+        let Status::Done { state, output } = session.status() else {
             return Err("spell failed to resolve within the trial budget".into());
         };
         if let Some(err) = &state.play.error {
             return Err(format!("resolution failed: {err:?}"));
         }
-        // REQ-ING-008. A match leaves out what exceeds a work limit; registration refuses it.
+        // REQ-ING-008. A match leaves out what exceeds a work limit or can't be carried out;
+        // registration refuses it.
         if let Some(fault) = state.work_fault() {
             return Err(fault.to_owned());
+        }
+        if !matches!(output, ResolveOutcome::Resolved { .. }) {
+            return Err("spell failed to resolve within the trial budget".into());
         }
         if !state.zones.is_empty(ZoneId::Stack) {
             return Err("trial spell remained on stack".into());

@@ -158,7 +158,9 @@ impl World {
                 self.eligible(req.caster, source, &CostAction::Sacrifice, Some(&selector));
             candidates.retain(|id| !picks.iter().any(|pick| pick.object == *id));
             let Some(&first) = candidates.first() else {
-                return Err(failure("no eligible sacrifice".into()));
+                // An empty announcement: what was announced can't be paid.
+                self.play.announced_sacrifices.insert(source, vec![]);
+                return Ok(());
             };
             let object = if candidates.len() == 1 {
                 first
@@ -1414,6 +1416,9 @@ impl World {
 impl PayState for World {
     fn note_work_limit(&mut self, limit: &crate::choice::WorkLimit) {
         self.report_limit(limit);
+    }
+    fn note_definition_error(&mut self, e: &crate::choice::DefinitionError) {
+        self.report_definition(e);
     }
     fn mana_pool(&self, p: PlayerId) -> &ManaPool {
         self.play.pools.get(&p).unwrap_or(&self.play.empty)

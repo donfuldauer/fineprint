@@ -69,6 +69,9 @@ impl World {
 use super::activated_keywords::ATTACKED_THIS_TURN;
 
 impl InterpEnv for World {
+    fn reports_definition_errors(&self) -> bool {
+        true
+    }
     // CR 107.2, 107.3j. The controller of a resolving object has chosen its X by now (107.3f).
     fn undetermined(&self) -> Option<i64> {
         Some(0)

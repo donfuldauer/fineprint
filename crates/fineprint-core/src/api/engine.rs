@@ -55,6 +55,8 @@ use crate::zones::{MoveRequest, Position, ZoneKind, Zones, ZonesConfig};
 mod advice;
 mod demo_stack;
 #[cfg(test)]
+mod failed_call_tests;
+#[cfg(test)]
 mod paused_tests;
 #[cfg(feature = "simulation")]
 mod simulation;
@@ -390,8 +392,8 @@ struct Settled {
     /// The batches of the live world that earlier calls reported.
     logged: usize,
     /// The new markers of the live world. Those of other games are dropped: their object ids
-    /// mean something else in the live world, which projects the notifications. A work-limit
-    /// fault stays: its public part names no object.
+    /// mean something else in the live world, which projects the notifications. A fault after
+    /// which the match goes on stays: its public part names no object.
     markers: Vec<super::domain::Marker>,
 }
 
@@ -403,7 +405,7 @@ impl Settled {
             // Reported before anything of the other game.
             *at = 0;
             matches!(event, crate::view::OmniscientEvent::EngineFault { kind, .. }
-                if kind == crate::loops::WORK_LIMIT_EXCEEDED)
+                if super::host::goes_on(kind))
         });
     }
 }
@@ -1025,7 +1027,7 @@ impl Session {
         }
         let mut next = self.live.clone();
         next.lose_seat(player)
-            .map_err(|e| ApiError::Internal(format!("departure: {e:?}")))?;
+            .map_err(|e| internal(format!("departure: {e}")))?;
         let logged = self.live.events.log().len();
         let settled = if self.chunk.is_some() {
             self.rerun_departure(player, next)?

@@ -65,9 +65,7 @@ impl World {
     // CR 901.4, 901.7a, 904.4. The hidden portion is a private
     // sequence of physical cards; only the current public object is addressable.
     pub(super) fn refresh_supplements(&mut self) -> Result<(), Interrupt> {
-        self.game = crate::layers::statics::rebuild(&Board::of(self).static_inputs(), false)
-            .map_err(|e| unsupported(&e))?;
-        Ok(())
+        self.rebuild_statics()
     }
     fn reveal_supplement(&mut self, p: PlayerId) -> Result<Option<ObjectId>, Interrupt> {
         let Some(card) = self.play.variants.decks.get_mut(&p).and_then(Vec::pop) else {
@@ -187,9 +185,7 @@ impl World {
         scheme: Option<ObjectId>,
     ) -> Result<(), Interrupt> {
         if p != PlayerId::new(1) {
-            return Err(failure(
-                "only the raid boss may set a scheme in motion".into(),
-            ));
+            return Err(broken("only the raid boss may set a scheme in motion"));
         }
         let id = if let Some(id) = scheme {
             if !self.play.variants.schemes.contains(&id) {
@@ -328,7 +324,7 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::host::host_tests::{with_choices, world};
+    use crate::api::host::host_tests::{left_out, with_choices, world};
     use crate::api::test_support::{P1, P2, defs};
     use fineprint_dsl::card::LayoutBehavior;
     use serde_json::json;
@@ -393,7 +389,8 @@ mod tests {
                 "ROLL_TO_VISIT_YOUR_VENUES",
                 "ACTIVATE",
             ] {
-                assert!(w.instruction(c, &ctx, &action(name)).is_err(), "{name}");
+                let run = |w: &mut World| w.instruction(c, &ctx, &action(name));
+                assert!(left_out(w, run), "{name}");
             }
             assert!(w.game.native_records().is_empty());
             assert!(w.play.stack.is_empty());
@@ -413,7 +410,7 @@ mod tests {
             with_choices(w, |w, c| {
                 let walk = action("TRAVEL");
                 let ctx = crate::interp::EvalContext::new(other);
-                assert!(w.instruction(c, &ctx, &walk).is_err());
+                assert!(left_out(w, |w| w.instruction(c, &ctx, &walk)));
                 assert!(w.game.native_records().is_empty());
                 let ctx = crate::interp::EvalContext::new(active);
                 w.instruction(c, &ctx, &walk).unwrap();
@@ -452,13 +449,11 @@ mod tests {
         );
         with_choices(w, |w, c| {
             let set = action("SET_IN_MOTION");
-            assert!(
-                w.instruction(c, &crate::interp::EvalContext::new(P2), &set)
-                    .is_err()
-            );
+            let other = crate::interp::EvalContext::new(P2);
+            assert!(left_out(w, |w| w.instruction(c, &other, &set)));
             assert!(w.play.variants.schemes.is_empty());
             let mut ctx = crate::interp::EvalContext::new(P1);
-            assert!(w.instruction(c, &ctx, &action("ABANDON")).is_err());
+            assert!(left_out(w, |w| w.instruction(c, &ctx, &action("ABANDON"))));
             w.instruction(c, &ctx, &set).unwrap();
             w.instruction(c, &ctx, &set).unwrap();
             assert_eq!(w.play.variants.schemes.len(), 2);

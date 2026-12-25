@@ -26,15 +26,9 @@ impl World {
         None
     }
 
-    pub(super) fn pay_teamwork(
-        &mut self,
-        c: &mut ChoiceContext<'_>,
-        p: PlayerId,
-        source: ObjectId,
-        minimum: i64,
-    ) -> Result<(), Interrupt> {
-        let eligible: BTreeMap<_, _> = self
-            .permanents
+    /// The untapped creatures of `p` with their power, which can be tapped for teamwork.
+    fn teamwork_creatures(&self, p: PlayerId) -> BTreeMap<ObjectId, i64> {
+        self.permanents
             .ids()
             .into_iter()
             .filter_map(|id| {
@@ -44,7 +38,23 @@ impl World {
                     && view.characteristics.card_types.contains("Creature"))
                 .then_some((id, view.power.unwrap_or_default()))
             })
-            .collect();
+            .collect()
+    }
+
+    /// Whether `p` can still tap creatures with total power `minimum` for teamwork (CR 702.194a).
+    pub(super) fn can_pay_teamwork(&self, p: PlayerId, minimum: i64) -> bool {
+        let power = self.teamwork_creatures(p).into_values().filter(|n| *n > 0);
+        power.map(i128::from).sum::<i128>() >= i128::from(minimum)
+    }
+
+    pub(super) fn pay_teamwork(
+        &mut self,
+        c: &mut ChoiceContext<'_>,
+        p: PlayerId,
+        source: ObjectId,
+        minimum: i64,
+    ) -> Result<(), Interrupt> {
+        let eligible = self.teamwork_creatures(p);
         let defaults: Vec<_> = eligible
             .iter()
             .filter_map(|(&id, &power)| (power > 0).then_some(id))

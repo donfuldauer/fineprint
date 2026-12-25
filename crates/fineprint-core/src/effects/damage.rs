@@ -15,10 +15,10 @@ use fineprint_dsl::effect::{DurationAST, Instruction};
 use fineprint_dsl::expr::{ObjectSelectorAST, PlayerSelectorAST, ValueExpressionAST};
 
 use super::{
-    EffectHost, ObjectChoice, Prohibited, choose_division, choose_objects, chooser_of, env,
-    failure, in_apnap_order, interp_err, objects_of, players_of, unsupported, value_of,
-    wrong_family,
+    EffectHost, ObjectChoice, Prohibited, broken, choose_division, choose_objects, chooser_of, env,
+    in_apnap_order, interp_err, objects_of, players_of, unsupported, value_of, wrong_family,
 };
+use crate::choice::definition_errors;
 use crate::choice::{ChoiceContext, ChoiceTarget, Interrupt};
 use crate::events::{
     AppliedEffects, DamageTarget, EventBatch, EventInstance, GameEvent, ZoneChangeCause,
@@ -51,6 +51,17 @@ pub const REGENERATION_SHIELD: &str = "regeneration shield";
 /// this family, `ChoiceError::Procedure("unsupported by effects: <what>")` for a part not
 /// supported yet, or any host, interpreter or bus failure.
 pub fn execute_damage_instruction<H: EffectHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    instruction: &Instruction,
+) -> Result<(), Interrupt> {
+    let result = dispatch(host, choices, ctx, instruction);
+    let typed = host.reports_definition_errors();
+    definition_errors(typed, Some(instruction.name()), result)
+}
+
+fn dispatch<H: EffectHost>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
     ctx: &EvalContext,
@@ -596,7 +607,7 @@ fn prevent<H: EffectHost>(
         }
         host.registry_mut()
             .add(effect)
-            .map_err(|e| failure(format!("registering a prevention effect: {e}")))?;
+            .map_err(|e| broken(format!("registering a prevention effect: {e}")))?;
         host.expire_effect(id, duration).map_err(host_err)?;
     }
     Ok(())
@@ -775,7 +786,7 @@ fn regenerate<H: EffectHost>(
         }
         host.registry_mut()
             .add(effect)
-            .map_err(|e| failure(format!("registering a regeneration shield: {e}")))?;
+            .map_err(|e| broken(format!("registering a regeneration shield: {e}")))?;
         host.expire_effect(id, &DurationAST::UntilEndOfTurn)
             .map_err(host_err)?;
     }

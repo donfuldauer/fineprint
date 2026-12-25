@@ -5,7 +5,7 @@
 //! Optional pregame command layouts and public ante (REQ-OBJ-002, REQ-ZONE-001).
 use super::*;
 use crate::choice::{
-    ChoiceOptions, ChoicePayload, ChoiceReason, ChoiceType, MAX_CARD_NAME_BYTES,
+    ChoiceOptions, ChoicePayload, ChoiceReason, ChoiceType, DefinitionError, MAX_CARD_NAME_BYTES,
     PendingChoiceRequest, ValidatorContract, ValidatorRule,
 };
 use crate::format::persona_intrigue::SECRET_NAME_KEYS;
@@ -136,10 +136,13 @@ impl World {
     ) -> Result<(), Interrupt> {
         let mut legal = self.agenda_names();
         for key in SECRET_NAME_KEYS.into_iter().take(count) {
-            let default = legal
-                .first()
-                .cloned()
-                .ok_or_else(|| failure("not enough distinct card names".into()))?;
+            let Some(default) = legal.first().cloned() else {
+                // Too few names are registered. The match begins all the same.
+                self.report_definition(
+                    &DefinitionError::new("not enough distinct card names").of_object(Some(id)),
+                );
+                return Ok(());
+            };
             let request = PendingChoiceRequest {
                 request_id: c.next_request_id(),
                 chooser: p,
@@ -166,7 +169,7 @@ impl World {
                 return Err(failure("expected card name".into()));
             };
             if !legal.remove(&name) {
-                return Err(failure("expected a distinct registered name".into()));
+                return Err(super::refused(c, "expected a distinct registered name"));
             }
             self.memories
                 .get_mut_or_default(id)

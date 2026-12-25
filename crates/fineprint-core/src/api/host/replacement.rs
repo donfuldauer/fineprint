@@ -3,10 +3,11 @@
 // https://mozilla.org/MPL/2.0/.
 
 //! Resolve active replacement definitions at live event boundaries (REQ-EVENT-001).
+use super::work_limits::Fault;
 use super::*;
 use crate::choice::{
-    AllowedValues, ChoiceOptions, ChoicePayload, ChoiceReason, ChoiceValue, PendingChoiceRequest,
-    ValidatorContract, ValidatorRule,
+    AllowedValues, ChoiceOptions, ChoicePayload, ChoiceReason, ChoiceValue, DefinitionError,
+    PendingChoiceRequest, ValidatorContract, ValidatorRule,
 };
 use crate::effects::EffectHost;
 use crate::events::CounterTarget;
@@ -44,6 +45,12 @@ impl Rule {
     /// Whether the permanent enters transformed (CR 701.27j, 702.145b).
     fn transforms(&self) -> bool {
         matches!(self.field("transformed"), Some(Field::Bool(true)))
+    }
+    /// Why this ability can't be carried out.
+    fn fault(&self, message: &str) -> DefinitionError {
+        DefinitionError::new(message)
+            .of_ability(&self.ability.base.ability_id)
+            .of_object(Some(self.source))
     }
     fn filter(&self, key: &str) -> Option<&Field> {
         self.ability.matcher.filters.as_ref()?.get(key)
@@ -149,7 +156,7 @@ pub(super) fn text(
 ) -> Result<String, Interrupt> {
     let first = values
         .first()
-        .ok_or_else(|| failure("empty choice domain".into()))?
+        .ok_or_else(|| broken("empty choice domain"))?
         .clone();
     let response = ask(
         c,
@@ -773,7 +780,7 @@ impl World {
         cause: ZoneChangeCause,
         refused: &mut BTreeMap<ObjectId, ZoneKind>,
     ) -> Result<Option<MoveRequest>, Interrupt> {
-        let Some(object) = self.zones.object(id) else {
+        let Some(object) = self.zones.object(id).copied() else {
             return Ok(Some(request));
         };
         let signature = self.play.command.signatures.contains_key(&object.card);
@@ -864,8 +871,11 @@ impl World {
                 }
             }
             if accepted && let Some(Field::Zone(to)) = r.field("to") {
-                let to = crate::effects::zone_kind(*to)
-                    .ok_or_else(|| failure("unsupported destination".into()))?;
+                // Only this effect is left out; the event goes on.
+                let Some(to) = crate::effects::zone_kind(*to) else {
+                    self.report_definition(&r.fault("unsupported destination"));
+                    continue;
+                };
                 if request.to != to {
                     refused.remove(&id);
                     declined.clear();
@@ -980,7 +990,7 @@ impl World {
     // CR 616.1. An optional multiplier can be declined. A zero multiplier
     // leaves no counters to replace. Consume each offer only for this event.
     fn replace_counters(
-        &self,
+        &mut self,
         c: &mut ChoiceContext<'_>,
         target: CounterTarget,
         kind: &str,
@@ -1025,9 +1035,10 @@ impl World {
             };
             pool.retain(|r| !std::ptr::eq(*r, rule));
             if accepted && let Some(Field::Int(n)) = rule.field("multiply") {
-                *amount = amount
-                    .checked_mul(*n)
-                    .ok_or_else(|| failure("counter replacement overflow".into()))?;
+                *amount = amount.checked_mul(*n).unwrap_or_else(|| {
+                    self.report_number();
+                    i64::MAX
+                });
             }
         }
         Ok(())
@@ -1183,7 +1194,7 @@ impl World {
         let (world, entrant) = view.unwrap_or((&*self, object));
         let seen = world.linked_context(controller, entrant);
         let mut candidates = crate::interp::select_objects(world, &seen, selector)
-            .map_err(|e| failure(format!("entry candidates: {e:?}")))?
+            .map_err(|e| broken(format!("entry candidates: {e:?}")))?
             .items;
         if view.is_some() {
             let card = |w: &World, id| w.zones.object(id).map(|o| o.card);
@@ -1259,7 +1270,7 @@ impl World {
                 _ => None,
             })
             .max()
-            .ok_or_else(|| failure("missing chapter".into()))?;
+            .ok_or_else(|| broken("missing chapter"))?;
         if last == 1 {
             return Ok(1);
         }
@@ -1365,9 +1376,21 @@ impl World {
         if let Some((_, values)) = &plan.copy {
             projected.install_entry_copy(entrant, values)?;
         }
+        // CR 613.7d. The static abilities of the entrant need its timestamp, as they will when it
+        // has entered.
+        for id in projected.permanents.ids() {
+            if projected.game.timestamps().object_timestamp(id).is_none() {
+                projected
+                    .game
+                    .stamp_object(id, crate::layers::StampReason::EntersZone)
+                    .map_err(|e| failure(e.to_string()))?;
+            }
+        }
+        // What is left out is reported when the object enters, not for this projection.
         projected.game =
             crate::layers::statics::rebuild(&Board::of(&projected).static_inputs(), false)
-                .map_err(|e| unsupported(&e))?;
+                .map_err(failure)?
+                .0;
         Ok((projected, entrant))
     }
 
@@ -1516,132 +1539,167 @@ impl World {
             if !accepted {
                 continue;
             }
-            let mut chosen = BTreeMap::new();
-            for op in &rule.ability.replace_with {
-                match op {
-                    ReplacementOp::Choose { choice, store }
-                        if matches!(store.as_str(), "amplify.revealed" | "devour.devoured") =>
-                    {
-                        let sacrifice = matches!(rule.field("sacrifice"),Some(Field::Name(key)) if key == store);
-                        let held = self.permanents.ids();
-                        let view = plan.token.then_some((&projected, entrant));
-                        let n =
-                            self.entry_choice(c, object, controller, choice, sacrifice, view)?;
-                        if let Some(base) = base.as_deref_mut() {
-                            base.mirror_departures(self, &held)?;
+            // CR 614.1c. A rule that can't be carried out is left out alone; the object enters.
+            let undo = (controller, rules.clone(), plan.clone());
+            let chooses = |op: &ReplacementOp| matches!(op, ReplacementOp::Choose { .. });
+            let guard = rule
+                .ability
+                .replace_with
+                .iter()
+                .any(chooses)
+                .then(|| (self.guard(c), base.as_deref().cloned()));
+            let mut apply = || -> Result<(), Interrupt> {
+                let mut chosen = BTreeMap::new();
+                for op in &rule.ability.replace_with {
+                    match op {
+                        ReplacementOp::Choose { choice, store }
+                            if matches!(store.as_str(), "amplify.revealed" | "devour.devoured") =>
+                        {
+                            let sacrifice = matches!(rule.field("sacrifice"),Some(Field::Name(key)) if key == store);
+                            let held = self.permanents.ids();
+                            let view = plan.token.then_some((&projected, entrant));
+                            let n =
+                                self.entry_choice(c, object, controller, choice, sacrifice, view)?;
+                            if let Some(base) = base.as_deref_mut() {
+                                base.mirror_departures(self, &held)?;
+                            }
+                            chosen.insert(store, n);
+                            *plan.counts.entry(store.clone()).or_default() += n;
                         }
-                        chosen.insert(store, n);
-                        *plan.counts.entry(store.clone()).or_default() += n;
-                    }
-                    ReplacementOp::ModifyEvent { set } => {
-                        if matches!(set.get("controller"),Some(Field::Name(n)) if n=="CONTROLLER") {
-                            controller = rule.controller;
-                            plan.controller = Some(controller);
-                        }
-                        if matches!(set.get("tapped"), Some(Field::Bool(true))) {
-                            plan.tapped = true;
-                        }
-                        if matches!(set.get("copyFrom"),Some(Field::Name(n)) if n=="SOURCE") {
-                            let world = match base.as_deref() {
-                                Some(base) if rule.source != object => base,
-                                _ => &*self,
-                            };
-                            let board = Board::of(world);
-                            let env = GameEnvironment::new(&world.game, &board);
-                            let values = crate::layers::copiable_values(
-                                world.game.effects(),
-                                &env,
-                                rule.source,
-                            )
-                            .map_err(|e| failure(e.to_string()))?;
-                            // CR 616.1f, 707.5. The copied entry abilities apply from here on,
-                            // as the copiable values have them.
-                            rules.retain(|r| !r.self_only() || r.source != rule.source);
-                            rules.extend(
-                                own_entry_rules(
+                        ReplacementOp::ModifyEvent { set } => {
+                            if matches!(set.get("controller"),Some(Field::Name(n)) if n=="CONTROLLER")
+                            {
+                                controller = rule.controller;
+                                plan.controller = Some(controller);
+                            }
+                            if matches!(set.get("tapped"), Some(Field::Bool(true))) {
+                                plan.tapped = true;
+                            }
+                            if matches!(set.get("copyFrom"),Some(Field::Name(n)) if n=="SOURCE") {
+                                let world = match base.as_deref() {
+                                    Some(base) if rule.source != object => base,
+                                    _ => &*self,
+                                };
+                                let board = Board::of(world);
+                                let env = GameEnvironment::new(&world.game, &board);
+                                let values = crate::layers::copiable_values(
+                                    world.game.effects(),
+                                    &env,
                                     rule.source,
-                                    controller,
-                                    &values.characteristics.abilities,
                                 )
-                                .into_iter()
-                                // CR 702.145b reads the card of the entrant itself.
-                                .filter(|r| !r.transforms()),
-                            );
-                            plan.copy = Some((rule.source, values));
-                        }
-                        if let (Some(Field::Name(kind)), Some(Field::Name(from))) =
-                            (set.get("counterKind"), set.get("counterCountFrom"))
-                        {
-                            let n = match from.as_str() {
-                                "X" => self
-                                    .memories
-                                    .get(object)
-                                    .and_then(|m| m.spell_history())
-                                    .and_then(|h| h.x_value)
-                                    .unwrap_or_default(),
-                                "CHOSEN_CHAPTER" => self.choose_chapter(c, template, controller)?,
-                                _ => return Err(unsupported("unknown counter source")),
-                            };
-                            if n > 0 {
-                                plan.counters.push((kind.clone(), n));
+                                .map_err(|e| failure(e.to_string()))?;
+                                // CR 616.1f, 707.5. The copied entry abilities apply from here on,
+                                // as the copiable values have them.
+                                rules.retain(|r| !r.self_only() || r.source != rule.source);
+                                rules.extend(
+                                    own_entry_rules(
+                                        rule.source,
+                                        controller,
+                                        &values.characteristics.abilities,
+                                    )
+                                    .into_iter()
+                                    // CR 702.145b reads the card of the entrant itself.
+                                    .filter(|r| !r.transforms()),
+                                );
+                                plan.copy = Some((rule.source, values));
                             }
-                        }
-                        if let (Some(Field::Int(n)), Some(Field::Name(key))) = (
-                            set.get("counterReductionPerSymbol"),
-                            set.get("perSymbolMemory"),
-                        ) && let Some(crate::memory::ChoiceValue::Number(count)) =
-                            self.memories.get(object).and_then(|m| m.choice(key))
-                        {
-                            plan.loyalty_reduction = plan
-                                .loyalty_reduction
-                                .saturating_add(n.saturating_mul(*count));
-                        }
-                        if let (Some(Field::Name(kind)), Some(Field::Int(amount))) = (
-                            set.get("counterKind"),
-                            set.get("amount").or_else(|| set.get("counterCount")),
-                        ) && *amount > 0
-                        {
-                            let multiplier = match set.get("counterMultiplier") {
-                                // CR 702.44b. Count colors, not mana units or sources.
-                                Some(Field::Name(key)) if key == "COLORS_SPENT_TO_CAST" => {
-                                    ["white", "blue", "black", "red", "green"]
-                                        .into_iter()
-                                        .filter(|color| {
-                                            crate::interp::InterpEnv::mana_spent_to_cast(
-                                                self,
-                                                object,
-                                                Some(color),
-                                            ) > 0
-                                        })
-                                        .count() as i64
+                            if let (Some(Field::Name(kind)), Some(Field::Name(from))) =
+                                (set.get("counterKind"), set.get("counterCountFrom"))
+                            {
+                                let n = match from.as_str() {
+                                    "X" => self
+                                        .memories
+                                        .get(object)
+                                        .and_then(|m| m.spell_history())
+                                        .and_then(|h| h.x_value)
+                                        .unwrap_or_default(),
+                                    "CHOSEN_CHAPTER" => {
+                                        self.choose_chapter(c, template, controller)?
+                                    }
+                                    _ => return Err(unsupported("unknown counter source")),
+                                };
+                                if n > 0 {
+                                    plan.counters.push((kind.clone(), n));
                                 }
-                                Some(Field::Name(key)) if chosen.contains_key(key) => chosen[key],
-                                None => 1,
-                                _ => return Err(unsupported("unknown entry counter multiplier")),
-                            };
-                            if multiplier > 0 {
-                                plan.counters
-                                    .push((kind.clone(), amount.saturating_mul(multiplier)));
+                            }
+                            if let (Some(Field::Int(n)), Some(Field::Name(key))) = (
+                                set.get("counterReductionPerSymbol"),
+                                set.get("perSymbolMemory"),
+                            ) && let Some(crate::memory::ChoiceValue::Number(count)) =
+                                self.memories.get(object).and_then(|m| m.choice(key))
+                            {
+                                plan.loyalty_reduction = plan
+                                    .loyalty_reduction
+                                    .saturating_add(n.saturating_mul(*count));
+                            }
+                            if let (Some(Field::Name(kind)), Some(Field::Int(amount))) = (
+                                set.get("counterKind"),
+                                set.get("amount").or_else(|| set.get("counterCount")),
+                            ) && *amount > 0
+                            {
+                                let multiplier = match set.get("counterMultiplier") {
+                                    // CR 702.44b. Count colors, not mana units or sources.
+                                    Some(Field::Name(key)) if key == "COLORS_SPENT_TO_CAST" => {
+                                        ["white", "blue", "black", "red", "green"]
+                                            .into_iter()
+                                            .filter(|color| {
+                                                crate::interp::InterpEnv::mana_spent_to_cast(
+                                                    self,
+                                                    object,
+                                                    Some(color),
+                                                ) > 0
+                                            })
+                                            .count() as i64
+                                    }
+                                    Some(Field::Name(key)) if chosen.contains_key(key) => {
+                                        chosen[key]
+                                    }
+                                    None => 1,
+                                    _ => {
+                                        return Err(unsupported(
+                                            "unknown entry counter multiplier",
+                                        ));
+                                    }
+                                };
+                                if multiplier > 0 {
+                                    plan.counters
+                                        .push((kind.clone(), amount.saturating_mul(multiplier)));
+                                }
                             }
                         }
+                        ReplacementOp::Choose { choice, store }
+                            if choice.kind == fineprint_dsl::choice::ChoiceKind::CreatureType =>
+                        {
+                            let value = text(
+                                c,
+                                controller,
+                                rule.source,
+                                "CREATURE_TYPE",
+                                self.vocabulary
+                                    .subtypes_of("Creature")
+                                    .map(str::to_owned)
+                                    .collect(),
+                            )?;
+                            plan.values.push((store.clone(), value));
+                        }
+                        _ => return Err(unsupported("unsupported entry replacement")),
                     }
-                    ReplacementOp::Choose { choice, store }
-                        if choice.kind == fineprint_dsl::choice::ChoiceKind::CreatureType =>
-                    {
-                        let value = text(
-                            c,
-                            controller,
-                            rule.source,
-                            "CREATURE_TYPE",
-                            self.vocabulary
-                                .subtypes_of("Creature")
-                                .map(str::to_owned)
-                                .collect(),
-                        )?;
-                        plan.values.push((store.clone(), value));
-                    }
-                    _ => return Err(unsupported("unsupported entry replacement")),
                 }
+                Ok(())
+            };
+            match apply() {
+                Err(Interrupt::Error(ChoiceError::Definition(e))) => {
+                    (controller, rules, plan) = undo;
+                    let (guard, view) = guard.unzip();
+                    if let (Some(base), Some(Some(view))) = (base.as_deref_mut(), view) {
+                        *base = view;
+                    }
+                    let e = e
+                        .of_ability(&rule.ability.base.ability_id)
+                        .of_object(Some(rule.source));
+                    self.leave_out(c, guard, Fault::Definition(e), None, None);
+                }
+                other => other?,
             }
         };
         let entry = Planning {

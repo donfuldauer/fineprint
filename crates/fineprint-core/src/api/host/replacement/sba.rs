@@ -43,6 +43,8 @@ pub(in crate::api::host) struct LiveRedirects<'w> {
     pub(in crate::api::host) followups: Vec<Followup>,
     /// The work limits that made the bus leave out an effect of the pass.
     pub(in crate::api::host) limits: Vec<crate::choice::WorkLimit>,
+    /// The abilities that can't be carried out, with the permanents each affects.
+    broken: Vec<(DefinitionError, BTreeSet<ObjectId>)>,
 }
 
 impl<'w> LiveRedirects<'w> {
@@ -52,7 +54,31 @@ impl<'w> LiveRedirects<'w> {
             added: BTreeMap::new(),
             followups: vec![],
             limits: vec![],
+            broken: vec![],
         }
+    }
+
+    /// The abilities left out of the pass that `executed`: those that would have replaced the
+    /// move of a permanent.
+    pub(in crate::api::host) fn left_out_of(
+        &self,
+        executed: &[crate::events::ExecutedBatch],
+    ) -> Vec<DefinitionError> {
+        let moved: BTreeSet<ObjectId> = executed
+            .iter()
+            .flat_map(|b| &b.events)
+            .filter_map(|e| match e.outcome {
+                crate::events::Outcome::ZoneChange(m) if m.from == ZoneId::Battlefield => {
+                    Some(m.old)
+                }
+                _ => None,
+            })
+            .collect();
+        self.broken
+            .iter()
+            .filter(|(_, affected)| !affected.is_disjoint(&moved))
+            .map(|(e, _)| e.clone())
+            .collect()
     }
 }
 
@@ -79,8 +105,13 @@ impl PassReplacements for LiveRedirects<'_> {
                     let Some(Field::Zone(to)) = rule.field("to") else {
                         continue;
                     };
-                    let to = crate::effects::zone_kind(*to)
-                        .ok_or_else(|| failure("unsupported destination".into()))?;
+                    let Some(to) = crate::effects::zone_kind(*to) else {
+                        self.broken.push((
+                            rule.fault("unsupported destination"),
+                            rule.affected_permanents(w).into_iter().collect(),
+                        ));
+                        continue;
+                    };
                     (Action::Modify(Modification::SetDestination(to)), None)
                 }
             };

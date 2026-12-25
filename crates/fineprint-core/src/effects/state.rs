@@ -29,6 +29,7 @@ use super::{
     ObjectChoice, Prohibited, choose_objects, effective_spec, env, failure, first_player,
     in_apnap_order, interp_err, knowledge_err, objects_of, random_index, value_of, wrong_family,
 };
+use crate::choice::definition_errors;
 use crate::choice::{
     ChoiceContext, ChoiceError, ChoiceReason, ChoiceResponse, Generated, Interrupt,
     ResolvedCandidates, ResolvedChoice, generate_request,
@@ -249,6 +250,17 @@ pub trait StateHost: TokenHost {
 /// instruction that is not in this family (SET_DESIGNATION, VENTURE, RING_TEMPTS,
 /// INCREASE_SPEED and EMPOWER_ALLY included), or any host, interpreter or bus failure.
 pub fn execute_state_instruction<H: StateHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    instruction: &Instruction,
+) -> Result<(), Interrupt> {
+    let result = dispatch(host, choices, ctx, instruction);
+    let typed = host.reports_definition_errors();
+    definition_errors(typed, Some(instruction.name()), result)
+}
+
+fn dispatch<H: StateHost>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
     ctx: &EvalContext,

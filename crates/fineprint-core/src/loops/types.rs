@@ -17,6 +17,11 @@ pub const STEP_BUDGET_EXCEEDED: &str = "STEP_BUDGET_EXCEEDED";
 /// on (docs/DECISIONS.md "#409 — What a match does when a work limit is exceeded").
 pub const WORK_LIMIT_EXCEEDED: &str = "WORK_LIMIT_EXCEEDED";
 
+/// The fault kind of a definition that can't be carried out (SRS 15.4): the smallest unit that
+/// contains it was left out and the match goes on (docs/DECISIONS.md "#412 — What a match does
+/// when a definition can't be carried out").
+pub const DEFINITION_ERROR: &str = "DEFINITION_ERROR";
+
 /// The default step budget `K_max` (SRS 12.1 item 5: 10^6).
 pub const DEFAULT_K_MAX: u64 = 1_000_000;
 

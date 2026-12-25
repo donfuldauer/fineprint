@@ -18,6 +18,7 @@ use super::{
     choose_objects, failure, first_player, knowledge_err, objects_of, players_of, unsupported,
     value_of, wrong_family, zone_kind,
 };
+use crate::choice::definition_errors;
 use crate::choice::{ChoiceContext, Interrupt};
 use crate::events::{EventBatch, GameEvent, Outcome, ZoneChangeCause};
 use crate::interp::EvalContext;
@@ -36,6 +37,17 @@ use crate::zones::{MoveRequest, Position, ZoneId, ZoneKind};
 /// the zone family, `ChoiceError::Procedure("unsupported by effects: <what>")` for a part not
 /// supported yet, or any host, interpreter or bus failure.
 pub fn execute_zone_instruction<H: EffectHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    instruction: &Instruction,
+) -> Result<(), Interrupt> {
+    let result = dispatch(host, choices, ctx, instruction);
+    let typed = host.reports_definition_errors();
+    definition_errors(typed, Some(instruction.name()), result)
+}
+
+fn dispatch<H: EffectHost>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
     ctx: &EvalContext,

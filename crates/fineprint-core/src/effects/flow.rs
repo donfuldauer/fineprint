@@ -22,10 +22,11 @@ use fineprint_dsl::expr::{
 
 use super::continuous::ContinuousHost;
 use super::{
-    Prohibited, above_limit, apnap, effective_spec, env, failure, first_player, interp_err,
+    Prohibited, above_limit, apnap, broken, effective_spec, env, failure, first_player, interp_err,
     objects_of, players_of, random_index, reveal_to_of, u64_of, unsupported, value_of,
     wrong_family,
 };
+use crate::choice::definition_errors;
 use crate::choice::{
     ChoiceContext, ChoiceError, ChoiceReason, ChoiceResponse, Generated, Interrupt,
     ResolvedCandidates, ResolvedChoice, WorkLimit, WorkLimitKind, generate_request,
@@ -104,6 +105,17 @@ pub trait FlowHost: ContinuousHost {
 /// the pinned procedure errors of each instruction; nested failures and
 /// [`Interrupt::Pending`] propagate unchanged.
 pub fn execute_flow_instruction<H: FlowHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    instruction: &Instruction,
+) -> Result<(), Interrupt> {
+    let result = dispatch(host, choices, ctx, instruction);
+    let typed = host.reports_definition_errors();
+    definition_errors(typed, Some(instruction.name()), result)
+}
+
+fn dispatch<H: FlowHost>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
     ctx: &EvalContext,
@@ -532,17 +544,17 @@ fn ballot_of<H: FlowHost>(
             Ballot::Objects(objects)
         }
         (ChoiceKind::Objects, _) => {
-            return Err(failure("VOTE OBJECTS needs SELECTOR candidates"));
+            return Err(broken("VOTE OBJECTS needs SELECTOR candidates"));
         }
         (ChoiceKind::Player, Some(ChoiceCandidates::Players(sel))) => {
             Ballot::Players(players_of(host, ctx, sel)?)
         }
         (ChoiceKind::Player, None) => Ballot::Players(apnap(env(host))),
         (ChoiceKind::Player, Some(_)) => {
-            return Err(failure("VOTE PLAYER needs PLAYERS candidates"));
+            return Err(broken("VOTE PLAYER needs PLAYERS candidates"));
         }
         (ChoiceKind::Mode, Some(ChoiceCandidates::Enum(labels))) => Ballot::Labels(labels.clone()),
-        (ChoiceKind::Mode, _) => return Err(failure("VOTE MODE needs ENUM candidates")),
+        (ChoiceKind::Mode, _) => return Err(broken("VOTE MODE needs ENUM candidates")),
         (ChoiceKind::YesNo, _) => Ballot::YesNo,
         (kind, _) => {
             return Err(unsupported(&format!("VOTE kind {}", kind.as_str())));
