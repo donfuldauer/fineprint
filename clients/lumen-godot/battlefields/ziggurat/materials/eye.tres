@@ -1,0 +1,13 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://battlefields/ziggurat/shaders/eye.gdshader" id="1_hpxvp"]
+[ext_resource type="Texture2D" path="res://battlefields/ziggurat/textures/environment.exr" id="2_7ldb0"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_hpxvp")
+shader_parameter/environment = ExtResource("2_7ldb0")
+shader_parameter/reflection = 1.0
+shader_parameter/color = Color(0.023529412, 0.078431375, 0.05490196, 1)
+shader_parameter/glow = Color(0.5370987, 1, 0.80946815, 1)
+shader_parameter/power = null

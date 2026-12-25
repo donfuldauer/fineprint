@@ -12,6 +12,12 @@ config/features=PackedStringArray("4.7", "Forward Plus")
 [audio]
 
 buses/default_bus_layout="res://audio/bus_layout.tres"
+driver/mix_rate=48000
+
+[autoload]
+
+Cards="*res://cards/card_factory.tscn"
+Sound="*res://audio/sound_board.tscn"
 
 [display]
 
@@ -47,4 +53,44 @@ stage_fog_color={
 stage_fog_range={
 "type": "vec2",
 "value": Vector2(40, 120)
+}
+place_time={
+"type": "float",
+"value": 0.0
+}
+place_drift={
+"type": "float",
+"value": 0.0
+}
+place_wind={
+"type": "float",
+"value": 1.0
+}
+place_sun={
+"type": "vec3",
+"value": Vector3(1, 1, 1)
+}
+place_key={
+"type": "vec3",
+"value": Vector3(-0.5676, 0.6966, -0.4386)
+}
+place_fill_sky={
+"type": "vec3",
+"value": Vector3(0.22, 0.22, 0.19)
+}
+place_fill_ground={
+"type": "vec3",
+"value": Vector3(0.09, 0.07, 0.03)
+}
+place_breeze={
+"type": "vec3",
+"value": Vector3(0.35, 0, 0.12)
+}
+card_time={
+"type": "float",
+"value": 0.0
+}
+card_halo_patterns={
+"type": "bool",
+"value": false
 }

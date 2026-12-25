@@ -1,0 +1,18 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://battlefields/shared/shaders/foliage.gdshader" id="1_55jce"]
+[ext_resource type="Texture2D" path="res://battlefields/ziggurat/textures/canopy.png" id="2_4sw5m"]
+[ext_resource type="Texture2D" path="res://battlefields/ziggurat/textures/environment.exr" id="3_3su1t"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_55jce")
+shader_parameter/environment = ExtResource("3_3su1t")
+shader_parameter/reflection = 0.5
+shader_parameter/sway = 0.13
+shader_parameter/sway_rate = 0.9
+shader_parameter/roughness = 0.48
+shader_parameter/through = Color(1, 1.0427399, 0.6262097, 1)
+shader_parameter/canopy = ExtResource("2_4sw5m")
+shader_parameter/canopy_amount = 0.85
+shader_parameter/canopy_kind = null

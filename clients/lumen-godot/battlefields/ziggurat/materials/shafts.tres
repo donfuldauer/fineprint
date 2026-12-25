@@ -1,0 +1,9 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://battlefields/shared/shaders/shafts.gdshader" id="1_1b5pp"]
+
+[resource]
+render_priority = 4
+shader = ExtResource("1_1b5pp")
+shader_parameter/color = Color(1, 0.8433892, 0.60124344, 1)
+shader_parameter/amount = null
