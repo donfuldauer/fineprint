@@ -191,6 +191,7 @@ theme_override_constants/separation = 13
 custom_minimum_size = Vector2(0, 38.4)
 
 [node name="Line" type="HBoxContainer" parent="Frame/Scroll/Pad/Body/Lower/Right/FormatRow"]
+size_flags_horizontal = 3
 theme_override_constants/separation = 13
 
 [node name="FormatName" type="Label" parent="Frame/Scroll/Pad/Body/Lower/Right/FormatRow/Line"]
@@ -206,7 +207,8 @@ unique_name_in_owner = true
 script = ExtResource("7_segments")
 theme_type_variation = &"SegmentsBox"
 size_flags_vertical = 4
-size_flags_horizontal = 0
+size_flags_horizontal = 3
+wrap = true
 
 [node name="Blurb" type="Label" parent="Frame/Scroll/Pad/Body/Lower/Right/FormatRow"]
 unique_name_in_owner = true
