@@ -1932,6 +1932,11 @@ enum Earlier {
     Pick,
     /// A card in the hand of player 2 was shown to player 2 only.
     Shown,
+    /// Player 1 controlled player 2 during player 2's last turn and saw their hand (CR 724.4).
+    /// It is closed again.
+    Controlled,
+    /// The first card in the hand of player 2 is revealed and stays revealed (CR 701.20a).
+    KeepsRevealed,
 }
 
 /// The secret decisions of a match: the variant of [`Earlier`], and then the index of the card
@@ -2240,7 +2245,7 @@ fn rows_seen_and_lost() -> Vec<Row> {
     rows.extend(
         random_after_a_pick()
             .into_iter()
-            .map(|row| row.leaks("#454", AFTER)),
+            .map(|row| row.leaks("#476 case 3", AFTER)),
     );
     rows
 }
@@ -2310,6 +2315,9 @@ fn rows_with_known_leaks() -> Vec<Row> {
         .leaks("#454", INSIDE)
         .refused(AFTER),
     ];
+    for kinds in [1, 2, 4] {
+        rows.extend(picked_from_a_hand_seen_while_open(kinds));
+    }
     for kinds in [2, 4] {
         let revealed = revealed_on_the_library(kinds).into_iter();
         rows.extend(revealed.map(|row| row.leaks("#476 case 1", INSIDE).refused(AFTER)));
@@ -2346,6 +2354,36 @@ fn revealed_on_the_library(kinds: u32) -> Vec<Row> {
         row(name, Earlier::Nothing, effect, later(5)).kinds(kinds)
     })
     .into()
+}
+
+/// Player 2 picks a card from a hand that player 1 saw while it was open, or of which one card is
+/// still revealed. The hand is a hidden zone (CR 402.3), so it is known which cards it has, but not
+/// which of several equal copies was picked.
+fn picked_from_a_hand_seen_while_open(kinds: u32) -> Vec<Row> {
+    let put = one_to("TOP", &foes("HAND"));
+    let mut stays = put["choice"].clone();
+    stays["hidden"] = json!(true);
+    let hand = foes("HAND");
+    let stays = json!({"op": "REVEAL", "to": foe(), "objects": hand, "choice": stays});
+    let effects = [vec![put.clone()], vec![put, look(&top(1))], vec![stays]];
+    let earlier = [
+        ("a hand that was open", Earlier::Controlled),
+        ("a hand with a revealed card", Earlier::KeepsRevealed),
+    ];
+    let rows = earlier.into_iter().flat_map(|(name, earlier)| {
+        let shown = [false, true, false];
+        let effects = effects.clone().into_iter().zip(shown);
+        effects.map(move |(effect, shown)| {
+            let row = row(name, earlier, effect, later(5)).kinds(kinds);
+            match (shown, kinds) {
+                // The sample keeps that player 2 knows the card that they picked.
+                (false, _) => row.leaks("#476 case 3", AFTER),
+                (true, 1) => row.refused(AFTER),
+                (true, _) => row.leaks("#476 case 1", INSIDE).refused(AFTER),
+            }
+        })
+    });
+    rows.collect()
 }
 
 /// A random result after a secret pick depends on the pick. It is in a public zone.
@@ -2450,6 +2488,7 @@ fn observes(t: &Table) -> Value {
 fn play(row: &Row, (first, second): Secrets, inside: bool, by_spell: bool) -> (Table, Vec<Value>) {
     const EARLIER: &str = "test.live_earlier";
     const AWAY: &str = "test.live_away";
+    const CONTROL: &str = "test.live_control";
     let ability = |id: &str, effect: Value| {
         let mut ability = activated("x", json!(null));
         ability["effect"] = effect;
@@ -2483,6 +2522,10 @@ fn play(row: &Row, (first, second): Secrets, inside: bool, by_spell: bool) -> (T
         ability(UNIT, json!(effect)),
         spell(SPELL, json!(effect)),
         card(AWAY, "Artifact", json!([exiles("a"), exiles("b")])),
+        ability(
+            CONTROL,
+            json!([native("native.turn.control_player", json!({"player": 2}))]),
+        ),
     ];
     let deck = |mut variant: usize| {
         // Its number in the factorial system.
@@ -2523,6 +2566,26 @@ fn play(row: &Row, (first, second): Secrets, inside: bool, by_spell: bool) -> (T
         let object = t.live().zones.contents(ZoneId::Hand(P2))[first];
         let viewers = vec![P2];
         t.sandbox(SandboxCommand::RevealTo { object, viewers }, false);
+    }
+    if row.earlier == Earlier::Controlled {
+        t.spawn(CONTROL, P1);
+        t.act(P1, CONTROL, Some("x"));
+        let turn = |t: &Table| t.live().game.turn().turn_number();
+        let sees = |t: &Table| t.live().play.control.viewing_players(P1).contains(&P2);
+        t.pass_until(|t, q| is_priority(q) && turn(t) == 2);
+        assert!(sees(&t));
+        t.pass_until(|t, q| {
+            let main = seen(t).0["turnInfo"]["phase"] == "PRECOMBAT_MAIN";
+            is_priority(q) && turn(t) == 3 && main
+        });
+        assert!(!sees(&t));
+    }
+    if row.earlier == Earlier::KeepsRevealed {
+        let live = &mut t.e.sessions.get_mut(&t.id).unwrap().live;
+        let object = live.zones.contents(ZoneId::Hand(P2))[0];
+        let until = crate::knowledge::RevealedUntil::UpkeepEnds;
+        let knowledge = &mut live.play.knowledge;
+        knowledge.reveal_until(&live.zones, object, until).unwrap();
     }
     let mut observed = Vec::new();
     let mut resolve = |t: &mut Table, secret: usize, stop: &dyn Fn(&Table, &Q) -> bool| {
@@ -2767,6 +2830,7 @@ fn req_api_004_fork_depends_only_on_knowledge_and_public_zones() {
         picked_but_not_moved(),
         picked_but_hidden(),
         revealed_on_the_library(1),
+        picked_from_a_hand_seen_while_open(1),
         random_after_a_pick(),
     ];
     rows.extend(hidden.into_iter().flatten().map(|row| (row, false)));
@@ -2800,6 +2864,44 @@ fn req_api_004_fork_depends_only_on_knowledge_and_public_zones() {
                 *public,
                 "{at}: only a public pick tells every match apart"
             );
+        }
+    }
+}
+
+/// REQ-API-004, CR 402.3, 724.4. Player 2 picks one of five equal cards from a hand that player 1
+/// saw while it was open, or of which one card is still revealed. In every fork, also after the
+/// resolution, the picked copy, the hand and the library are the same whichever it was. So what
+/// still differs after the resolution (#476 case 3) isn't a pick that the fork kept.
+#[test]
+fn req_api_004_pick_from_a_hand_seen_while_open_is_sampled() {
+    for row in picked_from_a_hand_seen_while_open(1) {
+        for (inside, by_spell) in CELLS {
+            let at = format!("{} inside {inside} by a spell {by_spell}", row.name);
+            let mut runs: Vec<_> = row
+                .runs
+                .iter()
+                .map(|&secrets| play(&row, secrets, inside, by_spell))
+                .collect();
+            let real: BTreeSet<_> = runs.iter().map(|(t, _)| picks(t)).collect();
+            assert_eq!(real.len(), runs.len(), "{at}");
+            assert!(runs.iter().all(|run| run.1 == runs[0].1), "{at}");
+            for salt in 0..row.salts {
+                let forks = runs.iter_mut().map(|(t, _)| {
+                    sampled_as(t, salt, |t| {
+                        let chunk = t.session().chunk.as_ref().unwrap();
+                        let w = before_action(chunk).unwrap().0;
+                        let zones = [ZoneId::Hand(P2), ZoneId::Library(P2)];
+                        let card = |id| w.zones.object(id).unwrap().card;
+                        let cards = zones.map(|zone| {
+                            let ids = w.zones.contents(zone).into_iter();
+                            ids.map(card).collect::<Vec<_>>()
+                        });
+                        (picks(t), cards)
+                    })
+                });
+                let forks: Vec<_> = forks.collect();
+                assert!(forks.iter().all(|fork| *fork == forks[0]), "{at} {salt}");
+            }
         }
     }
 }
