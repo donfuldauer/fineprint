@@ -231,9 +231,9 @@ impl RulesEngine {
         }
         let supplementary = supplements::split_prior(&live.format, &mut context);
         let mut shown = Shown::of(live, chunk.and_then(Chunk::pending), viewer);
+        shown.linked = linked.keys().copied().collect();
         let mut linked = linked.clone();
         linked.extend(shown.definitions());
-        shown.linked = linked.keys().copied().collect();
         let linked = &linked;
         let request = ForkRequest {
             determinize_for: Some(viewer),
@@ -380,21 +380,42 @@ struct Shown {
     cards: BTreeMap<CardId, (CardDefinitionDSL, crate::zones::ZoneId)>,
     /// Cards that were in a supplementary deck.
     decks: BTreeSet<CardId>,
-    /// These and the cards that a child game showed to have been in the library as it began.
+    /// Cards that a child game showed to have been in the library as it began.
     linked: BTreeSet<CardId>,
+    /// The cards that the viewer identifies now, as which objects.
+    now: BTreeMap<CardId, ObjectId>,
+    /// Every object there is now.
+    objects: BTreeSet<ObjectId>,
+    /// The cards that every player has seen.
+    public: BTreeSet<CardId>,
 }
 
 impl Shown {
     fn of(live: &World, pending: Option<&PendingChoiceRequest>, viewer: PlayerId) -> Shown {
         let mut shown = Shown::default();
-        let Some((request, now)) = pending.and_then(|r| Some((r, live.unfinished(r)?))) else {
-            return shown;
-        };
+        let unfinished = pending.and_then(|r| Some((r, live.unfinished(r)?)));
         let subjects = live.play.control.viewing_players(viewer);
         let partner = crate::format::paired::partner(&live.game, viewer);
         let knows = |knowledge, permanents, record: crate::zones::ObjectRecord, card| {
             partner.is_some_and(|p| record.zone == crate::zones::ZoneId::Hand(p))
                 || identifies_card(knowledge, permanents, record, card, &subjects)
+        };
+        let (zones, permanents, knowledge) = unfinished.as_ref().map_or(
+            (&live.zones, &live.permanents, &live.play.knowledge),
+            |(_, now)| (&now.zones, &now.permanents, &now.knowledge),
+        );
+        shown.objects = zones.all_object_ids().into_iter().collect();
+        let players: BTreeSet<PlayerId> = zones.players().into_iter().collect();
+        for (card, record) in residences_in(zones, permanents) {
+            if knows(knowledge, permanents, record, card) {
+                shown.now.insert(card, record.id);
+            }
+            if knowledge.known_set(card).is_superset(&players) {
+                shown.public.insert(card);
+            }
+        }
+        let Some((request, now)) = &unfinished else {
+            return shown;
         };
         let offered = if subjects.contains(&request.chooser)
             && SEARCHES.contains(&request.reason.cr.as_str())
@@ -998,6 +1019,9 @@ fn private(r: &PendingChoiceRequest, subjects: &BTreeSet<PlayerId>) -> bool {
     r.hidden && !subjects.contains(&r.chooser) && r.reveal_to.iter().all(|p| !subjects.contains(p))
 }
 
+/// The choice of the cards that an effect reveals.
+const REVEALS: &str = "CR 701.20a";
+
 /// The cards that a question let another seat pick without showing them to the viewer, with the
 /// hidden zone they were in: a card found in a library (CR 701.23e) or put there from a hand
 /// (CR 400.2, 402.3). The request itself isn't secret, so its other parts, the number of cards
@@ -1005,7 +1029,16 @@ fn private(r: &PendingChoiceRequest, subjects: &BTreeSet<PlayerId>) -> bool {
 #[derive(Default)]
 struct Secret(BTreeMap<ObjectId, crate::zones::ZoneId>);
 
+/// A card in a hidden zone at a question of another seat.
+struct Unseen {
+    card: CardId,
+    zone: crate::zones::ZoneId,
+    /// Whether the viewer identified it at the question. That doesn't tell whether it was picked.
+    known: bool,
+}
+
 impl Secret {
+    /// Those of the cards picked by `answer` that the viewer didn't observe since.
     fn of(
         world: &World,
         r: &PendingChoiceRequest,
@@ -1013,24 +1046,32 @@ impl Secret {
         viewer: PlayerId,
         shown: &Shown,
     ) -> Secret {
-        Secret::among(world, r, picked(answer), viewer, shown)
+        let mut unseen = Secret::unseen(world, r, picked(answer), viewer);
+        unseen.retain(|id, c| {
+            // What the viewer knew before the pick counts only if it was seen in a new place, or
+            // if the pick was shown to everyone.
+            let observed = shown.now.get(&c.card).is_some_and(|now| {
+                now != id || !c.known || (r.reason.cr == REVEALS && shown.public.contains(&c.card))
+            });
+            !observed
+        });
+        Secret(unseen.into_iter().map(|(id, c)| (id, c.zone)).collect())
     }
 
-    /// Those of `objects` that the viewer can't identify when `world` asks `r`, and that weren't
-    /// shown since.
-    fn among(
+    /// Those of `objects` whose pick `world` doesn't show the viewer when it asks `r`.
+    fn unseen(
         world: &World,
         r: &PendingChoiceRequest,
         objects: Vec<ObjectId>,
         viewer: PlayerId,
-        shown: &Shown,
-    ) -> Secret {
+    ) -> BTreeMap<ObjectId, Unseen> {
+        use crate::zones::ZoneId;
         // CR 724.4. Who controls the chooser sees what the chooser sees.
         let subjects = world.play.control.viewing_players(viewer);
         let told =
             subjects.contains(&r.chooser) || r.reveal_to.iter().any(|p| subjects.contains(p));
         if told || objects.is_empty() {
-            return Secret::default();
+            return BTreeMap::new();
         }
         let partner = crate::format::paired::partner(&world.game, viewer);
         let now = world.unfinished(r);
@@ -1038,19 +1079,24 @@ impl Secret {
             (&world.zones, &world.permanents, &world.play.knowledge),
             |now| (&now.zones, &now.permanents, &now.knowledge),
         );
-        let hidden = objects.into_iter().filter_map(|id| {
+        let unseen = objects.into_iter().filter_map(|id| {
             let record = *zones.object(id)?;
-            let known = record.zone.kind().is_public()
-                || partner.is_some_and(|p| record.zone == crate::zones::ZoneId::Hand(p))
-                || shown.cards.contains_key(&record.card)
-                || identifies_card(knowledge, permanents, record, record.card, &subjects);
-            (!known).then_some((id, record.zone))
+            // Someone who sees a hand sees which card leaves it.
+            let watched = matches!(record.zone, ZoneId::Hand(p)
+                if subjects.contains(&p) || partner == Some(p));
+            let card = Unseen {
+                card: record.card,
+                zone: record.zone,
+                known: identifies_card(knowledge, permanents, record, record.card, &subjects),
+            };
+            (!watched && !record.zone.kind().is_public()).then_some((id, card))
         });
-        Secret(hidden.collect())
+        unseen.collect()
     }
 
     /// `answer` with every secret card replaced by one that the sampled `r` offers from the same
-    /// zone, so a stated quality holds, and that nothing has shown to be somewhere else.
+    /// zone, so a stated quality holds. It can be one that the viewer knew before the pick, but
+    /// none that is known to be somewhere else.
     fn sample(
         &self,
         world: &World,
@@ -1065,13 +1111,16 @@ impl Secret {
             ChoicePayload::OrderCards { cards, .. } => cards.clone(),
             _ => vec![],
         };
-        let mut pool = Secret::among(world, r, offered, viewer, shown).0;
-        let now = world.unfinished(r);
-        let zones = now.as_ref().map_or(&world.zones, |now| &now.zones);
-        pool.retain(|&id, _| {
-            zones
-                .object(id)
-                .is_some_and(|o| !shown.linked.contains(&o.card))
+        // A move that the viewer didn't observe ends what they knew about the zone. So a card
+        // that they still know there is not the one that left.
+        let left = self.0.keys().any(|id| !shown.objects.contains(id));
+        let mut pool = Secret::unseen(world, r, offered, viewer);
+        pool.retain(|id, c| {
+            let elsewhere = shown
+                .now
+                .get(&c.card)
+                .is_some_and(|now| now != id || !c.known || left);
+            !elsewhere && !shown.linked.contains(&c.card)
         });
         // A copy: the draws of the resolution don't move.
         let mut prng = world.game.prng().clone();
@@ -1089,13 +1138,13 @@ impl Secret {
             let Some(zone) = self.0.get(object) else {
                 continue;
             };
-            let left: Vec<ObjectId> = pool
+            let rest: Vec<ObjectId> = pool
                 .iter()
-                .filter(|&(_, z)| z == zone)
+                .filter(|(_, c)| c.zone == *zone)
                 .map(|(&id, _)| id)
                 .collect();
-            let index = prng.next_bounded(left.len() as u64)?;
-            *object = *left.get(usize::try_from(index).ok()?)?;
+            let index = prng.next_bounded(rest.len() as u64)?;
+            *object = *rest.get(usize::try_from(index).ok()?)?;
             pool.remove(object);
         }
         Some(answer)

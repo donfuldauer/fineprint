@@ -1008,6 +1008,17 @@ enum Secretly {
 /// is absent). `shown` cards go to the battlefield instead. The match then waits at the next
 /// question of the same resolution, or in a child game that it starts.
 fn secretly(what: Secretly, index: Option<usize>, child: bool, shown: bool) -> Table {
+    secretly_after(what, index, child, shown, |_| ())
+}
+
+/// [`secretly`], with something done before the spell is cast.
+fn secretly_after(
+    what: Secretly,
+    index: Option<usize>,
+    child: bool,
+    shown: bool,
+    prepare: impl Fn(&mut Table),
+) -> Table {
     let foe = json!({"ref": "EACH_OPPONENT"});
     let artifact = json!({"zones": ["LIBRARY"], "pred": "HAS_CARD_TYPE",
         "value": {"name": "Artifact"}});
@@ -1030,6 +1041,7 @@ fn secretly(what: Secretly, index: Option<usize>, child: bool, shown: bool) -> T
         c.format.format_id = "subgame".into();
         c.format.starting_hand_size = 5;
     });
+    prepare(&mut t);
     t.act(P1, SPELL, None);
     let selects = |q: &Q| matches!(q.payload, ChoicePayload::SelectObjectsFromZone { .. });
     t.pass_until(|_, q| selects(q));
@@ -1175,4 +1187,209 @@ fn req_api_004_known_picks_are_kept_in_a_fork() {
     assert_eq!(real.len(), 1);
     t.id = t.fork(Some(P1));
     assert_eq!(picks(&t), real);
+}
+
+/// Lets player 1 know the first card that player 2 can be offered at the question of
+/// [`secretly`], before it is asked.
+fn knows_first(t: &mut Table, what: Secretly) {
+    let w = t.live();
+    let zone = match what {
+        Secretly::Finds => ZoneId::Library(P2),
+        Secretly::PutsBack => ZoneId::Hand(P2),
+    };
+    let mut objects = w.zones.contents(zone);
+    objects.sort_unstable();
+    let name = |id| &w.defs[&w.zones.object(id).unwrap().card].card_def_id;
+    let first = objects
+        .into_iter()
+        .find(|&id| what == Secretly::PutsBack || name(id) == UNIT);
+    let command = SandboxCommand::RevealTo {
+        object: first.unwrap(),
+        viewers: vec![P1],
+    };
+    t.sandbox(command, false);
+}
+
+/// Everything that player 1 sees.
+fn seen(t: &Table) -> (Value, Value) {
+    let viewer = Viewer::Player(P1);
+    (
+        json!(t.e.get_player_view(t.id, viewer).unwrap()),
+        json!(t.e.get_domain_events(t.id, viewer).unwrap()),
+    )
+}
+
+/// The save, the checkpoint and the picks of a fork for player 1.
+fn sampled(t: &mut Table, salt: u64) -> (Vec<u8>, String, Vec<(ObjectId, String)>) {
+    let own = t.id;
+    let options = ForkOptions {
+        determinize_for: Some(P1),
+        fork_salt: Some(salt),
+        ..Default::default()
+    };
+    t.id = t.e.fork_match(own, options).unwrap();
+    let out = (t.save(t.id), t.session().match_checkpoint(), picks(t));
+    t.id = own;
+    out
+}
+
+/// REQ-API-004, REQ-CORE-004, CR 400.2, 701.23e. A viewer who knew one of the cards before a
+/// secret pick doesn't know whether it was the one picked. The sample can pick it as well as any
+/// other.
+#[test]
+fn req_api_004_card_known_before_a_secret_pick_does_not_leak() {
+    for what in [Secretly::Finds, Secretly::PutsBack] {
+        for child in [false, true] {
+            let at = format!("{what:?} {child}");
+            let run = |n| secretly_after(what, Some(n), child, false, |t| knows_first(t, what));
+            let (mut known, mut other) = (run(0), run(1));
+            assert_eq!(seen(&known), seen(&other), "{at}");
+            let real = picks(&known)[0].0;
+            assert_ne!(real, picks(&other)[0].0);
+            let mut picked = BTreeSet::new();
+            for salt in 0..12 {
+                let fork = sampled(&mut known, salt);
+                assert!(fork == sampled(&mut other, salt), "{at} {salt}");
+                assert_eq!(fork.2.len(), 1);
+                picked.insert(fork.2[0].0);
+            }
+            assert!(
+                picked.contains(&real) && picked.len() > 1,
+                "{at}: {picked:?}"
+            );
+        }
+    }
+}
+
+/// REQ-API-004, CR 701.23i. The same while the picked card has not moved yet, because the next
+/// player still searches.
+#[test]
+fn req_api_004_known_card_does_not_leak_before_the_pick_is_carried_out() {
+    let effect = json!([
+        {"op": "SEARCH_LIBRARY", "player": {"ref": "EACH_OPPONENT"}, "count": {"LITERAL": 1},
+            "toZone": "HAND", "selector": {"zones": ["LIBRARY"], "pred": "HAS_CARD_TYPE",
+                "value": {"name": "Artifact"}}}
+    ]);
+    let run = |n: usize| {
+        let main = [spell(SPELL, effect.clone()), permanent(json!([]))];
+        let mut t = Table::with(&main, &[], 3, |c| c.format.starting_hand_size = 5);
+        knows_first(&mut t, Secretly::Finds);
+        t.act(P1, SPELL, None);
+        let search = |q: &Q| matches!(q.payload, ChoicePayload::SelectObjectsFromZone { .. });
+        t.pass_until(|_, q| search(q));
+        let q = t.question();
+        assert_eq!(q.chooser, P2);
+        t.answer(R::SubmitObjectSelection {
+            objects: vec![offered(&q)[n]],
+        });
+        assert!(search(&t.question()) && t.question().chooser == P3);
+        t
+    };
+    let (mut known, mut other) = (run(0), run(1));
+    assert_eq!(seen(&known), seen(&other));
+    let mut picked = BTreeSet::new();
+    for salt in 0..12 {
+        let fork = sampled(&mut known, salt);
+        assert!(fork == sampled(&mut other, salt), "{salt}");
+        picked.insert(fork.2[0].0);
+    }
+    assert!(picked.contains(&picks(&known)[0].0) && picked.len() > 1);
+}
+
+/// A match at a question after player 2 answered `op`, a choice among the cards of their hand,
+/// with the card at `index`. Player 1 knew the first card if `known`.
+fn from_hand(op: &Value, index: usize, known: bool) -> Table {
+    let foe = json!({"ref": "EACH_OPPONENT"});
+    let mut op = op.clone();
+    op["objects"] = json!({"zones": ["HAND"], "pred": "OWNED_BY", "player": foe});
+    op["choice"]["kind"] = json!("OBJECTS");
+    op["choice"]["chooser"] = foe;
+    for bound in ["min", "max"] {
+        op["choice"][bound] = json!({"LITERAL": 1});
+    }
+    let main = [
+        spell(SPELL, json!([op, may(gain(1))])),
+        permanent(json!([])),
+    ];
+    let mut t = Table::with(&main, &[], 2, |c| c.format.starting_hand_size = 5);
+    if known {
+        knows_first(&mut t, Secretly::PutsBack);
+    }
+    t.act(P1, SPELL, None);
+    t.pass_until(|_, q| matches!(q.payload, ChoicePayload::SelectObjectsFromZone { .. }));
+    let object = offered(&t.question())[index];
+    t.answer(R::SubmitObjectSelection {
+        objects: vec![object],
+    });
+    assert!(asks(&t.question(), &R::Yes));
+    t
+}
+
+/// REQ-API-004, CR 701.20a. A pick that the viewer observed is kept, whether they knew the card
+/// before or not: the choice is shown to them, or the card is, as it moves or where it is.
+#[test]
+fn req_api_004_observed_picks_are_kept_in_a_fork() {
+    let shown_to = json!({"op": "MOVE", "toZone": "LIBRARY", "position": "BOTTOM",
+        "choice": {"revealTo": you()}});
+    let discarded = json!({"op": "MOVE", "toZone": "GRAVEYARD"});
+    let revealed = json!({"op": "REVEAL"});
+    for op in [shown_to, discarded, revealed] {
+        for (index, known) in [(0, false), (0, true), (1, true)] {
+            let mut t = from_hand(&op, index, known);
+            let real = picks(&t);
+            for salt in 0..3 {
+                let kept = sampled(&mut t, salt).2;
+                if op["choice"]["revealTo"].is_null() {
+                    assert_eq!(kept, real, "{op} {index} {known}");
+                } else {
+                    // The match doesn't record that this viewer knows the card, only the pick.
+                    assert_eq!(kept[0].0, real[0].0, "{op} {index} {known}");
+                }
+            }
+        }
+    }
+}
+
+/// REQ-API-004, CR 401.4. The order in which another player puts cards into a library is hidden,
+/// so the fork has a sampled one.
+#[test]
+fn req_api_004_hidden_order_of_another_player_does_not_leak() {
+    let foe = json!({"ref": "EACH_OPPONENT"});
+    let effect = json!([
+        {"op": "MOVE", "toZone": "LIBRARY", "position": "BOTTOM",
+            "objects": {"zones": ["HAND"], "pred": "OWNED_BY", "player": foe},
+            "choice": {"kind": "OBJECTS", "chooser": foe,
+                "min": {"LITERAL": 2}, "max": {"LITERAL": 2}}},
+        may(gain(1))
+    ]);
+    let run = |swap: bool| {
+        let main = [spell(SPELL, effect.clone()), permanent(json!([]))];
+        let mut t = Table::with(&main, &[], 2, |c| c.format.starting_hand_size = 5);
+        t.act(P1, SPELL, None);
+        t.pass_until(|_, q| matches!(q.payload, ChoicePayload::SelectObjectsFromZone { .. }));
+        let objects = offered(&t.question())[..2].to_vec();
+        t.answer(R::SubmitObjectSelection { objects });
+        let q = t.question();
+        let ChoicePayload::OrderCards { cards, .. } = &q.payload else {
+            panic!("{q:?}")
+        };
+        assert_eq!(q.chooser, P2);
+        let mut bottom = cards.clone();
+        if swap {
+            bottom.reverse();
+        }
+        t.answer(R::SubmitOrdering {
+            top: vec![],
+            bottom,
+            graveyard: vec![],
+        });
+        assert!(asks(&t.question(), &R::Yes));
+        t
+    };
+    let (mut a, mut b) = (run(false), run(true));
+    assert_ne!(a.checkpoint(), b.checkpoint());
+    assert_eq!(seen(&a), seen(&b));
+    for salt in 0..4 {
+        assert!(sampled(&mut a, salt) == sampled(&mut b, salt), "{salt}");
+    }
 }
