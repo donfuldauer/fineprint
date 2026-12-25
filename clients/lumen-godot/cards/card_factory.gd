@@ -63,7 +63,9 @@ var _arts := PrintCache.new(40)
 var _inks := PrintCache.new(14)
 var _tiles := PrintCache.new(40)
 var _portraits := PrintCache.new(260)
-var _missing := {}
+## Slug to whether there is an illustration.
+var _known := {}
+static var _reliefs: Dictionary[String, Texture2D] = {}
 var _slug := RegEx.create_from_string("^[a-z0-9][a-z0-9_-]{0,63}$")
 var _jobs: Array[Dictionary] = [{}, {}]
 var _loading := {}
@@ -77,6 +79,7 @@ func _exit_tree() -> void:
 	for card in _pool: card.free()
 	_pool.clear()
 	for cache: PrintCache in [_arts, _inks, _tiles, _portraits]: cache.clear()
+	_reliefs.clear()
 	PrintedTexture.close()
 
 func _process(delta: float) -> void:
@@ -130,10 +133,8 @@ static func glyph(symbol: String, size: float) -> Texture2D:
 
 ## Slugs come from card data, which is untrusted: only plain file names are opened.
 func _legal(slug: String) -> bool:
-	if slug in _missing: return false
-	if _slug.search(slug) != null and ResourceLoader.exists(ART + slug + ".webp") and ResourceLoader.exists(ART + slug + ".d.webp"): return true
-	_missing[slug] = true
-	return false
+	if slug not in _known: _known[slug] = _slug.search(slug) != null and ResourceLoader.exists(ART + slug + ".webp") and ResourceLoader.exists(ART + slug + ".d.webp")
+	return _known[slug]
 
 func _request(slug: String) -> void:
 	if not _legal(slug) or slug in _loading or _arts.find(slug) != null: return
@@ -198,6 +199,10 @@ static func _ink_key(face: CardFace) -> Array:
 	return [face.name, face.cost, face.colors, face.types, face.text, face.flavor, face.type_line, face.has_stats, face.power, face.toughness, face.base_power, face.base_toughness,
 		face.loyalty, face.rarity, face.style, face.land_color, face.token]
 
+## Both print and look the same.
+static func same(a: CardFace, b: CardFace) -> bool:
+	return a.art == b.art and a.foil == b.foil and _ink_key(a) == _ink_key(b)
+
 static func tile_key(face: CardFace, status: CardStatus) -> Array:
 	return [face.name, face.colors, face.land_color, face.types, face.has_stats, face.power, face.toughness, face.base_power, face.base_toughness,
 		face.loyalty, face.token, status.damage, status.keywords, status.counters]
@@ -247,7 +252,9 @@ func _finish(lane: PrintLane, queue: int, cache: PrintCache, key: Variant, job: 
 
 ## Height, metal and frosted glass of a frame.
 static func relief(face: CardFace) -> Texture2D:
-	return load("res://cards/relief/%s_%s.png" % [face.style if face.style in STYLES else "standard", PrintSheet.layout_of(face)])
+	var name := "%s_%s" % [face.style if face.style in STYLES else "standard", PrintSheet.layout_of(face)]
+	if name not in _reliefs: _reliefs[name] = load("res://cards/relief/%s.png" % name)
+	return _reliefs[name]
 
 # --- pictures for the interface
 

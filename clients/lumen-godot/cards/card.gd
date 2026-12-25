@@ -129,6 +129,8 @@ static func face_parameters(of_face: CardFace, art: CardArt) -> Array[Array]:
 	return values
 
 func set_face(new_face: CardFace) -> void:
+	# A table gets every face again with every moment.
+	if new_face != null and face != null and CardFactory.same(face, new_face): return
 	face = new_face.duplicate() if new_face != null else null
 	_dress()
 

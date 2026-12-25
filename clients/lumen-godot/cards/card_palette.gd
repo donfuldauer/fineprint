@@ -20,8 +20,12 @@ const ORDER: PackedStringArray = ["W", "U", "B", "R", "G"]
 @export var rarity: Dictionary[String, Color] = {}
 @export var rarity_retro: Dictionary[String, Color] = {}
 
+static var _shared: CardPalette
+
+## Kept, because reading the file again would take a third of a millisecond for every hue.
 static func shared() -> CardPalette:
-	return load("res://cards/card_palette.tres")
+	if _shared == null: _shared = load("res://cards/card_palette.tres")
+	return _shared
 
 ## Colors that identify a card, in a fixed order. Never empty.
 static func hues(face: CardFace) -> PackedStringArray:
