@@ -367,9 +367,9 @@ fn check(f: &CardFaceDSL, ability: &AbilityAST, seen: &mut Seen) -> Result<Optio
 
 /// REQ-ING-007, REQ-ING-008, REQ-ING-010a, CR 111.3, 613.1. Refuses a definition with a token
 /// instruction, a modification of characteristics, a granted keyword or a destination that play
-/// could not carry out, with a cost on a mode of a triggered ability, or with an effect that play leaves out because the match could not be saved
-/// with it, on any face and in any ability. The fault names the ability of the card. A fault of a
-/// token is reported before the others.
+/// could not carry out, with a cost on a mode of a triggered ability, or with an effect that play
+/// leaves out because the match could not be saved with it, on any face and in any ability. The
+/// fault names the ability of the card. A fault of a token is reported before the others.
 pub(crate) fn check_inline_tokens(d: &CardDefinitionDSL) -> Result<(), String> {
     let mut seen = Seen::new();
     let mut first = None;

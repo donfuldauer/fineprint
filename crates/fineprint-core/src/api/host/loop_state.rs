@@ -188,6 +188,10 @@ impl World {
         if !data.is_empty() {
             out.insert("pending".into(), data);
         }
+        let data = self.used_up_position(&ranks);
+        if !data.is_empty() {
+            out.insert("used-up-triggers".into(), data);
+        }
         let data = self.delayed_position(rank);
         if !data.is_empty() {
             out.insert("delayed".into(), data);
@@ -346,6 +350,79 @@ impl World {
             }
         }
         data
+    }
+
+    /// SRS 12.1 item 1. The state triggers that neither wait nor are on the stack, but can't
+    /// trigger again because they were left out for their definition (CR 603.8, docs/DECISIONS.md
+    /// "#412" and "#447"). Using one up is progress, so it is not a mandatory loop (CR 104.4b).
+    /// Objects are ranks. One whose object or grantor is gone never matters again and is omitted,
+    /// so a chain that keeps creating them cannot hide a repeated position. Equal ones all count.
+    fn used_up_position(&self, ranks: &BTreeMap<ObjectId, u64>) -> Vec<u8> {
+        let play = &self.play;
+        let mut used = play.state_triggers.outstanding().peekable();
+        if used.peek().is_none() {
+            return Vec::new();
+        }
+        let stacked = play.stack.iter().filter_map(|e| {
+            let key = play.state_keys.get(&e.id)?;
+            Some((e.source?, key.clone()))
+        });
+        let waiting = play.waiting.iter().filter_map(|(t, _)| {
+            let source = t.source.filter(|_| t.origin == TriggerOrigin::State)?;
+            Some((source, self.limit_key(source, &t.ability_id)))
+        });
+        let present: BTreeSet<(ObjectId, String)> = stacked.chain(waiting).collect();
+        let mut entries: Vec<Vec<u8>> = used
+            .filter(|entry| !present.contains(*entry))
+            .filter_map(|(source, key)| {
+                let mut entry = Vec::new();
+                ranks.get(source)?.encode_canonical(&mut entry);
+                let (name, grantor) = self.ranked_key(*source, key, ranks)?;
+                name.encode_canonical(&mut entry);
+                grantor.encode_canonical(&mut entry);
+                Some(entry)
+            })
+            .collect();
+        // Ids decided the order so far.
+        entries.sort_unstable();
+        entries.concat()
+    }
+
+    /// The ability id in the [`World::limit_key`] `key` of `source`, and what granted the ability:
+    /// nothing, an object by its rank, or an effect, whose number only grows, without it. `None` if
+    /// the copy can't come back.
+    fn ranked_key<'a>(
+        &self,
+        source: ObjectId,
+        key: &'a str,
+        ranks: &BTreeMap<ObjectId, u64>,
+    ) -> Option<(&'a str, Option<Option<u64>>)> {
+        let number = |s: &str| s.parse::<u64>().ok();
+        // The id in a definition can look like a key that the engine made.
+        let own = || self.triggered(source, key).is_some();
+        // A delayed trigger is counted with the others. It is never put on the stack for a state.
+        if key.strip_prefix("delayed#").and_then(number).is_some() && !own() {
+            return None;
+        }
+        let granted = key.rsplit_once('@').and_then(|(name, origin)| {
+            // What follows `#` only counts the equal copies of one origin.
+            let (kind, id) = origin.split('#').next()?.split_once('.')?;
+            let id = number(id)?;
+            match kind {
+                "source" => {
+                    let rank = ranks.get(&ObjectId::new(id)).copied().unwrap_or(0);
+                    Some((name, Some(rank)))
+                }
+                "effect" => Some((name, None)),
+                _ => None,
+            }
+        });
+        match granted {
+            Some((name, grantor)) if !own() => {
+                (!self.grantor_gone(key)).then_some((name, Some(grantor)))
+            }
+            _ => Some((key, None)),
+        }
     }
 
     /// SRS 12.1 item 1. A chain that uses up shields (CR 615.7, 701.19a) or waits for scheduled
@@ -826,8 +903,11 @@ fn literals(value: &ValueExpressionAST) -> i64 {
 mod tests {
     use super::*;
     use crate::api::test_support::{P1, P2};
+    use crate::layers::{Affected, ContinuousEffect, EffectOrigin, LayerModification};
     use crate::loops::{LoopConfig, LoopDetector, LoopVerdict, STEP_BUDGET_EXCEEDED};
     use crate::triggers::{StateView, TriggerRegistration};
+    use fineprint_base::ids::EffectId;
+    use fineprint_dsl::ability::Layer;
     use fineprint_dsl::card::AbilityAST;
 
     /// REQ-LOOP-001, REQ-LAYER-005, REQ-CORE-006: compare every canonical
@@ -835,8 +915,6 @@ mod tests {
     #[test]
     fn req_loop_001_scoped_layers_preserve_position_bytes() {
         use crate::api::test_support::defs;
-        use crate::layers::{Affected, ContinuousEffect, EffectOrigin, LayerModification};
-        use fineprint_dsl::ability::Layer;
 
         fn check(w: &World) -> LoopComponents {
             let board = Board::of(w);
@@ -1046,6 +1124,247 @@ mod tests {
         let id = w.zones.create_object(&mut w.ids, card, P1, to).unwrap();
         w.permanents.enter(id, P1, 0).unwrap();
         id
+    }
+
+    /// A state trigger `id` whose condition always holds. Its only mode has a cost if `costed`.
+    fn stateful(id: &str, costed: bool) -> AbilityAST {
+        let mut mode = serde_json::json!({"id":"m","effect":[{"op":"GAIN_LIFE",
+            "player":{"ref":"CONTROLLER"},"amount":{"LITERAL":1}}]});
+        if costed {
+            mode["cost"] = serde_json::json!([{"cost":"TAP_SOURCE"}]);
+        }
+        serde_json::from_value(serde_json::json!({"kind":"TRIGGERED","abilityId":id,
+            "trigger":{"mode":"STATE","state":{"pred":"COMPARE","cmp":"EQ",
+                "lhs":{"LITERAL":0},"rhs":{"LITERAL":0}}},
+            "effect":[],"modes":{"min":1,"max":1,"modes":[mode]}}))
+        .unwrap()
+    }
+
+    fn print(w: &mut World, id: ObjectId, ability: AbilityAST) {
+        let card = w.zones.object(id).unwrap().card;
+        Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0].abilities = vec![ability];
+    }
+
+    /// Grants the costed state trigger `t` to `id` by an effect.
+    fn grant(w: &mut World, id: ObjectId) -> EffectId {
+        let timestamp = w.game.stamp_resolved_effect().unwrap();
+        let effect = ContinuousEffect {
+            source: None,
+            controller: P1,
+            timestamp,
+            layer: Layer::L6,
+            is_cda: false,
+            origin: EffectOrigin::Resolved,
+            affected: Affected::Objects([id].into()),
+            modification: LayerModification::AddAbility(stateful("t", true)),
+        };
+        w.game.register_effect(effect, None).unwrap()
+    }
+
+    /// Makes `id` the kind of permanent to which a static ability of `by` grants `t`, `n` times.
+    fn grant_by(w: &mut World, id: ObjectId, by: ObjectId, n: usize) {
+        let card = w.zones.object(id).unwrap().card;
+        Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0].card_types =
+            vec!["Artifact".into()];
+        let effect = serde_json::json!({"type":"CHAR","layer":"6",
+            "affected":{"zones":["BATTLEFIELD"],"pred":"HAS_CARD_TYPE","value":{"name":"Artifact"}},
+            "modification":{"op":"ADD_ABILITY","ability":stateful("t", true)}});
+        let ability = serde_json::json!({"kind":"STATIC","abilityId":"grants",
+            "effects":vec![effect; n]});
+        print(w, by, serde_json::from_value(ability).unwrap());
+        let entered = crate::layers::StampReason::EntersZone;
+        w.game.stamp_object(by, entered).unwrap();
+        w.rebuild_statics().unwrap();
+    }
+
+    /// Puts the state triggers on the stack and returns the component of those that are used up.
+    fn place(w: &mut World) -> Option<Vec<u8>> {
+        w.stack_waiting(&[P1, P2], &mut ChoiceContext::auto_default())
+            .unwrap();
+        used_up(w)
+    }
+
+    fn used_up(w: &World) -> Option<Vec<u8>> {
+        w.loop_position().remove("used-up-triggers")
+    }
+
+    /// REQ-LOOP-001, REQ-EVENT-002, REQ-CORE-006, CR 603.8, 104.4b: only a state trigger that is used
+    /// up without an instance is part of the position. One that waits, is on the stack or has left
+    /// it adds nothing.
+    #[test]
+    fn req_loop_001_req_event_002_only_used_up_state_triggers_are_in_the_position() {
+        let (mut w, land) = super::super::host_tests::world(2, 0);
+        assert_eq!(used_up(&w), None);
+        print(&mut w, land, stateful("t", false));
+        assert_eq!(place(&mut w), None);
+        let entry = w.play.stack.last().cloned().expect("on the stack");
+        let mut waits = w.clone();
+        waits.play.stack.clear();
+        waits.play.state_keys.clear();
+        // Without its instance the same entry would count.
+        assert!(used_up(&waits).is_some());
+        let crate::resolve::EntryKind::Triggered(t) = entry.kind else {
+            panic!("a trigger")
+        };
+        let snapshot = t.snapshot.as_deref().cloned().unwrap();
+        waits.play.waiting.push((t, snapshot));
+        assert_eq!(used_up(&waits), None);
+        w.pop_entry(entry.id);
+        assert_eq!(used_up(&w), None);
+
+        print(&mut w, land, stateful("t", true));
+        let before = w.loop_position();
+        assert!(place(&mut w).is_some());
+        assert!(w.play.stack.is_empty() && w.play.waiting.is_empty());
+        let mut after = w.loop_position();
+        assert_ne!(after, before);
+        after.remove("used-up-triggers");
+        assert_eq!(after, before, "nothing else tells them apart");
+    }
+
+    /// REQ-LOOP-001, CR 603.8, 104.4b: what can't come back is no part of the position, so a chain
+    /// that creates it again and again is still found.
+    #[test]
+    fn req_loop_001_used_up_state_triggers_of_what_is_gone_are_omitted() {
+        let (mut w, land) = super::super::host_tests::world(2, 0);
+        print(&mut w, land, stateful("t", true));
+        assert!(place(&mut w).is_some());
+        w.move_card(land, ZoneKind::Graveyard, None, ZoneChangeCause::Other)
+            .unwrap();
+        assert_eq!(used_up(&w), None, "the object is gone");
+
+        let (mut w, land) = super::super::host_tests::world(2, 0);
+        let effect = grant(&mut w, land);
+        assert!(place(&mut w).is_some());
+        assert!(w.game.remove_effect(effect));
+        assert_eq!(used_up(&w), None, "the effect is gone");
+
+        let (mut w, land) = super::super::host_tests::world(2, 0);
+        let other = add_permanent(&mut w, land);
+        grant_by(&mut w, land, other, 1);
+        assert!(place(&mut w).is_some());
+        print(&mut w, other, stateful("other", false));
+        w.rebuild_statics().unwrap();
+        assert!(w.game.effects().is_empty());
+        assert!(used_up(&w).is_some(), "its source can grant it again");
+        w.move_card(other, ZoneKind::Graveyard, None, ZoneChangeCause::Other)
+            .unwrap();
+        assert_eq!(used_up(&w), None, "the source of the effect is gone");
+    }
+
+    /// REQ-LOOP-001, REQ-CORE-006, CR 603.8, 113.2c: numbers that only grow don't tell two
+    /// positions apart. Objects by their place, abilities and the number of equal copies do.
+    #[test]
+    fn req_loop_001_req_core_006_used_up_state_triggers_have_no_raw_ids() {
+        #[derive(Clone, Copy)]
+        enum By {
+            Print,
+            Effect,
+            First,
+            Second,
+        }
+        // Three equal permanents, after `skip` ids were used; the grants are for `on`.
+        let state = |skip: usize, on: usize, by: &[By]| {
+            let (mut w, land) = super::super::host_tests::world(2, 0);
+            for _ in 0..skip {
+                w.ids.issue().unwrap();
+                let effect = grant(&mut w, land);
+                assert!(w.game.remove_effect(effect));
+            }
+            let all = [(); 3].map(|()| add_permanent(&mut w, land));
+            let mut statics = [0; 2];
+            for by in by {
+                match by {
+                    By::Print => print(&mut w, all[on], stateful("t", true)),
+                    By::Effect => {
+                        grant(&mut w, all[on]);
+                    }
+                    By::First => statics[0] += 1,
+                    By::Second => statics[1] += 1,
+                }
+            }
+            for (by, n) in all.into_iter().zip(statics).filter(|(_, n)| *n > 0) {
+                grant_by(&mut w, all[on], by, n);
+            }
+            let raw: Vec<_> = w.play.state_triggers.outstanding().cloned().collect();
+            assert!(raw.is_empty());
+            let used = place(&mut w).expect("used up");
+            let raw: Vec<_> = w.play.state_triggers.outstanding().cloned().collect();
+            assert_eq!(raw.len(), by.len(), "{raw:?}");
+            (used, raw)
+        };
+        let cases: [(usize, &[By]); 8] = [
+            (2, &[By::Print]),
+            (1, &[By::Print]),
+            (2, &[By::Effect]),
+            (2, &[By::Effect, By::Effect]),
+            (2, &[By::First]),
+            (2, &[By::Second]),
+            (2, &[By::First, By::First]),
+            (2, &[By::First, By::Second]),
+        ];
+        let mut seen = BTreeSet::new();
+        for (i, (on, by)) in cases.into_iter().enumerate() {
+            let (used, raw) = state(0, on, by);
+            // As text, the ids 9 and 10 compare in the other order than most.
+            for skip in 1..=10 {
+                let (again, other) = state(skip, on, by);
+                assert_ne!(raw, other, "{i}");
+                assert_eq!(used, again, "{i}: {raw:?} {other:?}");
+            }
+            assert!(seen.insert(used), "{i} is told apart");
+        }
+        // The same effect once more, after the first is gone.
+        let (mut w, land) = super::super::host_tests::world(2, 0);
+        let first = grant(&mut w, land);
+        let used = place(&mut w);
+        assert!(used.is_some() && w.game.remove_effect(first));
+        grant(&mut w, land);
+        assert_eq!(place(&mut w), used);
+    }
+
+    /// REQ-LOOP-001, REQ-EVENT-002, R12, CR 603.8: the ability id of a definition can look like a key
+    /// with an origin or like a delayed trigger. It is still that ability.
+    #[test]
+    fn req_loop_001_used_up_ability_ids_that_look_like_keys_count() {
+        let names = [
+            "t",
+            "t@source.99999",
+            "t@effect.99999",
+            "t@effect.99999#1",
+            "t@effect.x",
+            "t@other.99999",
+            "t@",
+            "delayed#7",
+        ];
+        let mut seen = BTreeSet::new();
+        for name in names {
+            let (mut w, land) = super::super::host_tests::world(2, 0);
+            print(&mut w, land, stateful(name, true));
+            let used = place(&mut w).unwrap_or_else(|| panic!("{name}"));
+            assert!(seen.insert(used), "{name}");
+        }
+    }
+
+    /// REQ-LOOP-001, REQ-EVENT-002, CR 603.7, 603.8, 104.4b: a delayed ability that watches a state is
+    /// never put on the stack, and its number only grows. A chain that creates one each time is
+    /// still found once the position stops counting them.
+    #[test]
+    fn req_loop_001_delayed_state_triggers_do_not_hide_a_repeat() {
+        let position = |n: usize| {
+            let (mut w, land) = super::super::host_tests::world(2, 0);
+            let AbilityAST::Triggered(ability) = stateful("t", false) else {
+                unreachable!()
+            };
+            for _ in 0..n {
+                let delayed = &mut w.play.hooks.flow.delayed;
+                delayed.register(land, P1, ability.clone(), BTreeMap::new(), true);
+                assert_eq!(place(&mut w), None);
+            }
+            assert_eq!(w.play.state_triggers.outstanding().count(), n);
+            w.loop_position()
+        };
+        assert_eq!(position(40), position(41));
     }
 
     /// The labels of every two states whose positions are equal.

@@ -14,6 +14,7 @@ mod support;
 use fineprint_core::support::{CardOverride, Change};
 use fineprint_dsl::ability::AbilityAST;
 use fineprint_dsl::card::SupportStatus;
+use std::collections::BTreeSet;
 use support::*;
 
 /// Ids that occur in a fault only when it names them.
@@ -719,23 +720,74 @@ fn passes(l: &mut Live) -> Option<String> {
     None
 }
 
-/// REQ-EVENT-002, REQ-NET-004 (CR 603.3c): a state trigger that always loses its only mode never
-/// stalls the engine, gives nothing and is reported once. The match then takes the same course
-/// as with an accepted state trigger whose only mode has no legal target.
-#[test]
-fn req_event_002_state_trigger_without_a_mode_does_not_stall() {
-    let mut aimed = free("a", destroy_target());
-    aimed["targets"] = json!([target(0, creatures())]);
-    let control = state_trigger(json!([aimed]));
-    accepted(&control);
-    let mut plain = open(&[control]);
-    let course = passes(&mut plain);
-    errors(&plain, 0);
-
-    let mut l = open(&[state_trigger(json!([costed("a", pay_life(3), gain(5))]))]);
-    assert_eq!(passes(&mut l), course);
+/// The match goes on after `card` is cast: its state trigger is reported once and does nothing, the
+/// next player gets priority, and the game reaches the next turn.
+#[track_caller]
+fn used_up_once(card: CardDefinitionDSL) {
+    let mut l = open(&[card]);
+    let it = in_hand(&mut l.t, THING);
+    l.take(it);
+    let mut asked = BTreeSet::new();
+    for _ in 0..12 {
+        let q = l.t.request();
+        if has_priority(&l.t) {
+            asked.insert(q.chooser);
+        }
+        let a = if has_priority(&l.t) {
+            R::PassPriority
+        } else {
+            reply(&q, true)
+        };
+        let over = l.send(a).game_over;
+        assert!(over.is_none(), "the match ended: {over:?}");
+    }
+    assert_eq!(asked.len(), 2, "both players get priority");
     assert_eq!(l.life(), (20, 20));
     errors(&l, 1);
+    l.goes_on();
+    assert_eq!(l.life(), (20, 20));
+    errors(&l, 1);
+}
+
+/// REQ-EVENT-002, REQ-LOOP-001, REQ-NET-004 (CR 603.3c, 603.8, 104.4b): a state trigger that loses
+/// its only mode for its cost is used up. It gives nothing and is reported once, nothing repeats,
+/// and the match goes on.
+#[test]
+fn req_event_002_state_trigger_without_a_mode_does_not_stall() {
+    used_up_once(state_trigger(json!([costed("a", pay_life(3), gain(5))])));
+}
+
+/// REQ-LOOP-001, REQ-EVENT-002 (CR 603.3c, 603.8, 104.4b, 733.4): an accepted state trigger whose
+/// only mode has no legal target leaves the stack and triggers again at once, without end. That
+/// is a mandatory loop, so the game is a draw.
+#[test]
+fn req_loop_001_state_trigger_without_a_target_is_a_draw() {
+    let mut aimed = free("a", destroy_target());
+    aimed["targets"] = json!([target(0, creatures())]);
+    let card = state_trigger(json!([aimed]));
+    accepted(&card);
+    let mut l = open(&[card]);
+    let end = passes(&mut l).expect("the match ends");
+    assert!(end.contains("Draw"), "{end}");
+    errors(&l, 0);
+}
+
+/// REQ-LOOP-001, REQ-EVENT-002, REQ-NET-004 (CR 601.2d, 603.3d, 603.8, 104.4b): the same for a state
+/// trigger whose division can't give each target one, whether the slot can't be asked or the
+/// division fails once the targets are chosen.
+#[test]
+fn req_loop_001_state_trigger_with_a_broken_division_is_used_up() {
+    let divide = json!([{"op": "DEAL_DAMAGE", "source": itself(), "divided": true,
+        "recipients": {"ref": "TARGET", "slot": 0}, "amount": lit(1)}]);
+    let targets = json!([{"slot": 0, "min": 2, "max": 2, "selector": {"pred": "IS_PLAYER"}}]);
+    let of_state = |effect: Value| {
+        json!({"kind": "TRIGGERED", "abilityId": OWN, "effect": effect, "targets": targets,
+            "trigger": {"mode": "STATE", "state": while_artifact()}})
+    };
+    used_up_once(thing(json!([of_state(divide.clone())])));
+    let mut late = of_state(json!([]));
+    late["modes"] = json!({"min": 1, "max": 1, "modes": [{"id": "m", "effect": divide}]});
+    used_up_once(thing(json!([late])));
 }
 
 /// REQ-EVENT-002, REQ-NET-004 (CR 603.3c, 700.2b): a state trigger with a mode left uses it, with
