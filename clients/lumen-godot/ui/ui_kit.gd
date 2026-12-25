@@ -20,9 +20,12 @@ static var still := false
 static var text_scale := 1.0
 ## The last input came from keys or a gamepad, so focus must be visible and useful.
 static var by_keyboard := false
+## Fingers use the interface, so nothing to press is smaller than FINGER.
+static var touch := OS.has_feature("mobile")
 
 const THEME: Theme = preload("res://ui/theme.tres")
 const GLASS: ShaderMaterial = preload("res://ui/materials/glass.tres")
+const FINGER := 44.0
 const COLOR_NAMES := {"W": "white", "U": "blue", "B": "black", "R": "red", "G": "green", "C": "colorless", "T": "tap"}
 
 static var _icons := {}
@@ -80,6 +83,12 @@ static func pixels(node: CanvasItem) -> float:
 	var window := node.get_window()
 	return window.content_scale_factor if window else 1.0
 
+## Least side of something to press, in the units of the layout. 0 for a mouse.
+static func finger(node: Node) -> float:
+	if not touch: return 0.0
+	var window := node.get_window() if node.is_inside_tree() else null
+	return ceilf(FINGER * density() / window.content_scale_factor) if window else FINGER
+
 static func apply_settings(node: Node, settings: UiTypes.Settings) -> void:
 	still = settings.reduced_motion
 	text_scale = clampf(settings.text_scale if settings.text_scale > 0 else 1.0, 0.9, 1.4)
@@ -95,9 +104,17 @@ static func set_accents(a: Color, b: Color) -> void:
 static func set_quality(tier: String) -> void: GLASS.set_shader_parameter(&"clear", tier != "low")
 
 static func note_input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch and not touch: use_touch()
 	if event is InputEventMouseButton or event is InputEventScreenTouch: by_keyboard = false
 	elif event is InputEventKey or event is InputEventJoypadButton: by_keyboard = true
 	elif event is InputEventJoypadMotion and absf((event as InputEventJoypadMotion).axis_value) > 0.5: by_keyboard = true
+
+## Makes room for fingers from now on.
+static func use_touch() -> void:
+	touch = true
+	for id in _windows:
+		var window := instance_from_id(id) as Window
+		if window: window.propagate_notification(Control.NOTIFICATION_THEME_CHANGED)
 
 # --------------------------------------------------------------------- pictures
 

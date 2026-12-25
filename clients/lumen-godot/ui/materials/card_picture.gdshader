@@ -3,6 +3,7 @@
 // https://mozilla.org/MPL/2.0/.
 shader_type canvas_item;
 #include "lean.gdshaderinc"
+#include "blend.gdshaderinc"
 // A flat card: round corners, a sheen while it is painted, a glare that follows the pointer, foil,
 // a soft shadow and the ring of a chosen card. The quad reaches `PAD` beyond the card.
 
@@ -38,8 +39,6 @@ float rounded(vec2 p, vec2 half_size, float r) {
 	vec2 q = abs(p) - half_size + r;
 	return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
 }
-vec3 soft_light(vec3 a, vec3 b) { return mix(a - (1.0 - 2.0 * b) * a * (1.0 - a), a + (2.0 * b - 1.0) * (sqrt(a) - a), step(0.5, b)); }
-vec3 overlay(vec3 a, vec3 b) { return mix(2.0 * a * b, 1.0 - 2.0 * (1.0 - a) * (1.0 - b), step(0.5, a)); }
 vec4 rainbow(float t) {
 	const vec4 stops[7] = vec4[7](vec4(1.0, 0.373, 0.635, 0.22), vec4(1.0, 0.839, 0.373, 0.34), vec4(0.42, 1.0, 0.612, 0.46), vec4(0.373, 0.816, 1.0, 0.58), vec4(0.714, 0.471, 1.0, 0.70), vec4(0.0), vec4(0.0));
 	float a = smoothstep(0.08, 0.22, t) * (1.0 - smoothstep(0.70, 0.88, t));

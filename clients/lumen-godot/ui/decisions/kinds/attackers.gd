@@ -73,6 +73,7 @@ func _toggle(i: int) -> void:
 	_at[i] = -1 if _at[i] >= 0 else _best(i)
 	_last = i if _at[i] >= 0 else -1
 	UiKit.sfx("attack.declare" if _at[i] >= 0 else "ui.toggle", {"gain": 0.7})
+	say(_names[_keys[i]] + (" attacks " + _names[target_key(_list[i][1][_at[i]])] if _at[i] >= 0 else " holds back"))
 	refresh()
 
 func _on_pick(key: String) -> bool:

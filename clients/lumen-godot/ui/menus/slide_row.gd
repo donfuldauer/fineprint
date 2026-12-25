@@ -24,6 +24,9 @@ func setup(from: float, to: float, step: float, now: float, text: Callable) -> S
 		changed.emit(v))
 	return self
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_THEME_CHANGED or what == NOTIFICATION_READY: %BarBox.custom_minimum_size.y = maxf(26.0, UiKit.finger(self))
+
 func _say(v: float) -> void:
 	(%Value as Label).text = _text.call(v)
 	(%Bar as Control).accessibility_name = label

@@ -14,8 +14,9 @@ func fill(card: CardFace) -> WallCell:
 	named(card.name + ", " + card.type_line)
 	return self
 
+func _fit() -> void: custom_minimum_size.y = roundf(size.x * 1.4)
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_RESIZED: custom_minimum_size.y = roundf(size.x * 1.4)
+	if what == NOTIFICATION_RESIZED: _fit()
 
 func wake() -> void:
 	if _picture: return

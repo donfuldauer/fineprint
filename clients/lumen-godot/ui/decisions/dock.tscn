@@ -62,7 +62,6 @@ theme_override_constants/separation = 6.4
 [node name="Warn" type="HBoxContainer" parent="Sheet/Column"]
 unique_name_in_owner = true
 visible = false
-accessibility_live = 1
 
 [node name="Icon" type="TextureRect" parent="Sheet/Column/Warn"]
 script = ExtResource("5_ui_icon")
@@ -93,3 +92,10 @@ theme_override_constants/separation = 8
 
 [node name="Primary" parent="Foot" instance=ExtResource("6_primary_button")]
 unique_name_in_owner = true
+
+[node name="Live" type="Label" parent="."]
+unique_name_in_owner = true
+self_modulate = Color(1, 1, 1, 0)
+mouse_filter = 2
+top_level = true
+accessibility_live = 1

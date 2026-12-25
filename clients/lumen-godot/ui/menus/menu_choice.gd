@@ -59,4 +59,4 @@ func _paint() -> void:
 	(%Sign as Control).modulate.a = _lit
 	(%Sign as Control).offset_transform_enabled = true
 	(%Sign as Control).offset_transform_position.x = (1.0 - _lit) * -10.0
-	(%Glow as Control).modulate.a = _lit if has_focus() else 0.0
+	(%Glow as Control).modulate.a = _lit if has_focus() and UiKit.by_keyboard else 0.0

@@ -33,7 +33,7 @@ func _ready() -> void:
 		_content.set_anchors_preset(PRESET_FULL_RECT)
 		_content.minimum_size_changed.connect(_fit)
 		_through(_content)
-		_fit()
+	_fit()
 	if Engine.is_editor_hint(): return
 	mouse_entered.connect(_hover.bind(true))
 	mouse_exited.connect(_hover.bind(false))
@@ -70,7 +70,11 @@ func _through(node: Node) -> void:
 	if not node is BaseButton: for child in node.get_children(): _through(child)
 
 func _fit() -> void:
-	if _content == null: return
+	var finger := UiKit.finger(self)
+	var small := least.max(Vector2(finger if least.x > 0 else 0.0, finger))
+	if _content == null:
+		custom_minimum_size = small
+		return
 	var box := get_theme_stylebox(&"normal")
 	var at := Vector2(box.get_margin(SIDE_LEFT), box.get_margin(SIDE_TOP))
 	var end := Vector2(box.get_margin(SIDE_RIGHT), box.get_margin(SIDE_BOTTOM))
@@ -78,7 +82,7 @@ func _fit() -> void:
 	_content.offset_top = at.y
 	_content.offset_right = -end.x
 	_content.offset_bottom = -end.y
-	custom_minimum_size = (_content.get_combined_minimum_size() + at + end).max(least)
+	custom_minimum_size = (_content.get_combined_minimum_size() + at + end).max(small)
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_THEME_CHANGED: _fit()
@@ -92,8 +96,7 @@ func _set_symbol_size(v: int) -> void:
 	_set_symbol(symbol)
 func _set_least(v: Vector2) -> void:
 	least = v
-	if _content: _fit()
-	else: custom_minimum_size = v
+	_fit()
 
 ## A finished button in one line.
 static func make(label: String, run: Callable, style: StringName = &"Button", icon_name := "") -> UiButton:

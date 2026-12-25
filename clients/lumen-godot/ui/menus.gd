@@ -42,7 +42,7 @@ var filter := Filter.new()
 
 var _page: MenuPage
 var _shape := ""
-var _room := Vector2i.ZERO
+var _room := Vector3i.ZERO
 
 func _ready() -> void:
 	UiKit.follow(self)
@@ -122,14 +122,16 @@ func save_settings(change: Dictionary) -> void:
 func _outline() -> String:
 	return str([state.collection, state.resumable, state.cards.map(func(c: CardFace) -> String: return c.id), state.decks.map(func(d: UiTypes.DeckListing) -> String: return d.name), state.formats.map(func(f: UiTypes.FormatInfo) -> String: return f.id)])
 
-func _kind_of_room() -> Vector2i: return Vector2i(int(UiKit.narrow(self)), int(UiKit.low(self)))
+func _kind_of_room() -> Vector3i: return Vector3i(int(UiKit.narrow(self)), int(UiKit.low(self)), int(UiKit.touch))
 
 ## Short enough to read out loud, wide enough never to repeat by accident.
 static func roll() -> int:
 	var bytes := Crypto.new().generate_random_bytes(8)
 	return absi(bytes.decode_s64(0) % 1_000_000_000_000)
 
-func _input(event: InputEvent) -> void: UiKit.note_input(event)
+func _input(event: InputEvent) -> void:
+	UiKit.note_input(event)
+	if event is InputEventScreenTouch and not event.is_pressed(): _change_room.call_deferred()
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not visible or _page == null: return

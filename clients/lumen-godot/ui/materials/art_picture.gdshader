@@ -3,6 +3,7 @@
 // https://mozilla.org/MPL/2.0/.
 shader_type canvas_item;
 #include "lean.gdshaderinc"
+#include "blend.gdshaderinc"
 // A cropped illustration in a rounded shape, over a painted ground while it is missing.
 
 instance uniform vec2 size = vec2(100.0);
@@ -19,6 +20,10 @@ instance uniform vec2 lean = vec2(0.0);
 instance uniform vec4 hue = vec4(0.79, 0.82, 0.86, 1.0);
 /// 0..1 red flash of a portrait that was hurt.
 instance uniform float hurt = 0.0;
+/// 1: a band of light wanders over the picture now and then.
+instance uniform float sheen = 0.0;
+/// Pointer on the picture, -1..1 each, and how much light follows it.
+instance uniform vec3 glare = vec3(0.0);
 
 // In a fragment COLOR already holds the texture, so the tint of the node comes from here.
 varying vec4 tint;
@@ -39,6 +44,12 @@ void fragment() {
 		c *= 1.0 - 0.8 * smoothstep(-7.0, 0.0, d);
 		c = mix(c, vec3(0.03, 0.024, 0.043), 0.85 * smoothstep(0.62, 1.0, UV.y));
 	}
+	if (sheen > 0.0) {
+		float at = mix(-1.1, 2.3, smoothstep(0.3, 0.75, fract(TIME / 4.5)));
+		float band = abs(dot(p / size.x - vec2(at, 0.7), vec2(0.906, 0.423))) / 0.4;
+		c = mix(c, overlay(c, vec3(1.0)), sheen * 0.75 * max(1.0 - band, 0.0));
+	}
+	c = mix(c, soft_light(c, vec3(1.0)), glare.z * 0.42 * clamp(1.0 - length((UV - 0.5 - glare.xy * 0.5) * vec2(1.0, size.y / size.x)) / 0.62, 0.0, 1.0));
 	c = mix(c, vec3(dot(c, vec3(0.6, 0.6, 0.2))) * vec3(1.6, 0.25, 0.2), hurt);
 	COLOR = vec4(c, 1.0 - smoothstep(-0.5 * px, 0.5 * px, d)) * tint;
 }

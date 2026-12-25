@@ -13,6 +13,10 @@ extends UiButton
 ## Fades the ones that are not chosen.
 @export var dims := false
 
+var _shines := false
+var _pointer := Vector3.ZERO
+var _aim := Vector3.ZERO
+
 func fill(label: String, note := "") -> Ware:
 	(%Name as Label).text = label
 	named(label)
@@ -25,6 +29,7 @@ func shaped(ratio_: float, most_ := 0.0, round_ := false, dims_ := false) -> War
 	most = most_
 	round_shape = round_
 	dims = dims_
+	if dims: (%Name as Label).add_theme_font_size_override(&"font_size", 12)
 	return self
 
 func with_texture(texture: Texture2D) -> Ware:
@@ -41,10 +46,15 @@ func with_art(slug: String) -> Ware:
 func with_token(icon_name: String, hue: Color) -> Ware:
 	(%Picture as Control).hide()
 	(%Token as Control).show()
-	(%Token as Control).set_instance_shader_parameter(&"hue", hue)
-	(%Icon as UiIcon).pixels = 32
+	(%Token as Control).set_instance_shader_parameter(&"hue", Vector4(hue.r, hue.g, hue.b, 1.0))
+	(%Icon as UiIcon).pixels = 40
 	(%Icon as UiIcon).symbol = icon_name
 	(%Icon as Control).modulate = hue.lerp(Color.WHITE, 0.35)
+	return self
+
+## A sleeve: light wanders over it, and it leans toward the pointer.
+func shining() -> Ware:
+	_shines = true
 	return self
 
 func with_icon(icon_name: String) -> Ware:
@@ -58,8 +68,28 @@ func _ready() -> void:
 	toggled.connect(_light.unbind(1))
 	mouse_entered.connect(_light)
 	mouse_exited.connect(_light)
+	if _shines:
+		mouse_exited.connect(_turn.bind(Vector3.ZERO))
+		(%Picture as Control).set_instance_shader_parameter(&"sheen", 0.0 if UiKit.still else 1.0)
+	set_process(false)
 	_shape()
 	_light()
+
+func _gui_input(event: InputEvent) -> void:
+	if not _shines or UiKit.still or not event is InputEventMouseMotion: return
+	var view := (%View as Control).get_global_rect()
+	var at := (((event as InputEventMouse).global_position - view.position) / view.size * 2.0 - Vector2.ONE).clampf(-1, 1)
+	_turn(Vector3(at.x, at.y, 1.0))
+
+func _turn(to: Vector3) -> void:
+	_aim = to
+	set_process(true)
+
+func _process(delta: float) -> void:
+	_pointer = _pointer.lerp(_aim, 1.0 - exp(-delta * 12.0))
+	(%Picture as ArtPicture).lean = Vector2(_pointer.x, _pointer.y) * _pointer.z * deg_to_rad(14)
+	(%Picture as Control).set_instance_shader_parameter(&"glare", _pointer)
+	if _pointer.distance_to(_aim) < 0.002: set_process(false)
 
 func _shape() -> void:
 	# A full picture must not ask for its own width, or the cell could never shrink again.

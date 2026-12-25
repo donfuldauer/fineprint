@@ -180,6 +180,7 @@ func fit() -> void:
 	(%Seed as Control).custom_minimum_size.x = minf(224.0, size.x - 180.0)
 	# A long list needs the whole width.
 	(%FormatRow as BoxContainer).vertical = narrow or state.formats.size() > 6
+	(%Line as BoxContainer).vertical = narrow
 	(%Places as AutoGrid).columns = 3 if narrow else 5
 	for row in %Seats.get_children(): (row as SeatRow).fit(narrow)
 	var shelf := %Shelf as AutoGrid

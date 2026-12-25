@@ -2919,7 +2919,7 @@ content_margin_top = 3.0
 content_margin_right = 3.0
 content_margin_bottom = 3.0
 script = ExtResource("7_qx2h7")
-radii = Vector4(99, 99, 99, 99)
+radii = Vector4(26, 26, 26, 26)
 layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_umhjk"), SubResource("Resource_mews2")])
 
 [sub_resource type="Resource" id="Resource_8qhg3"]
@@ -4697,6 +4697,9 @@ Segment/styles/hover = SubResource("StyleBoxEmpty_tr711")
 Segment/styles/hover_pressed = SubResource("StyleBox_oqh4y")
 Segment/styles/normal = SubResource("StyleBoxEmpty_b24j3")
 Segment/styles/pressed = SubResource("StyleBox_g8hys")
+SegmentText/base_type = &"Label"
+SegmentText/colors/font_color = Color(1, 1, 1, 1)
+SegmentText/fonts/font = ExtResource("5_2d6lx")
 SegmentsBox/base_type = &"PanelContainer"
 SegmentsBox/styles/panel = SubResource("StyleBox_ilde8")
 ShareBox/base_type = &"PanelContainer"

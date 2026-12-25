@@ -29,7 +29,11 @@ func setup(label: String, min_value: int, max_value: int, start: int) -> Stepper
 	put(start, true)
 	return self
 
+func _fit() -> void: field.custom_minimum_size.y = maxf(field.custom_minimum_size.y, UiKit.finger(self))
+func _notification(what: int) -> void: if what == NOTIFICATION_THEME_CHANGED and is_node_ready(): _fit()
+
 func _ready() -> void:
+	_fit()
 	less.pressed.connect(nudge.bind(-1))
 	more.pressed.connect(nudge.bind(1))
 	field.text_changed.connect(_typed)

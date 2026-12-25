@@ -199,6 +199,9 @@ func title(text: String) -> void:
 	(part("Title") as Label).text = text
 	accessibility_name = text
 
+## Tells a screen reader what a click did. Nothing is shown.
+func say(text: String) -> void: (part("Live") as Label).text = text
+
 func fail(text: String) -> void:
 	var alert := part("Alert") as Label
 	alert.text = text
@@ -330,7 +333,10 @@ func check(answer: Callable, text: String) -> void:
 		var ticket := _check
 		_ask(ctx.legal, answer.call(), _warn.bind(ticket)))
 
-func _warn(ok: bool, ticket: int) -> void: if ticket == _check: part("Warn").visible = not ok
+func _warn(ok: bool, ticket: int) -> void:
+	if ticket != _check or part("Warn").visible != ok: return
+	part("Warn").visible = not ok
+	say("" if ok else (part("WarnText") as Label).text)
 
 ## Static, and `done` is a method: a panel that is gone meanwhile does no harm, but a lambda of it would.
 static func _ask(legal: Callable, answer: Variant, done: Callable) -> void:

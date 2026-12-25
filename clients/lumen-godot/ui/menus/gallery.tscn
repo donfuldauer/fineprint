@@ -117,6 +117,7 @@ theme_type_variation = &"Hint"
 accessibility_live = 1
 
 [node name="FilterBox" type="PanelContainer" parent="Frame"]
+unique_name_in_owner = true
 
 [node name="FilterShade" type="TextureRect" parent="Frame/FilterBox"]
 texture = SubResource("head")

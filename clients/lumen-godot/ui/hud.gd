@@ -63,6 +63,7 @@ func _ready() -> void:
 
 func _input(event: InputEvent) -> void:
 	UiKit.note_input(event)
+	if event is InputEventScreenTouch and not event.is_pressed(): _fit.call_deferred()
 	if (%Wheel as Control).visible and event is InputEventMouseButton and event.is_pressed() and is_visible_in_tree():
 		var at := (event as InputEventMouse).global_position
 		if not (%Emote as Control).get_global_rect().has_point(at) and not %Wheel.get_children().any(func(w: Control) -> bool: return w.get_global_rect().has_point(at)): open_wheel(false)
@@ -142,10 +143,11 @@ func _fit() -> void:
 	var folded := not _dock_open()
 	(%Tools as Control).position = Vector2(pad, pad)
 	var crowd := state != null and state.seats.size() > 2
-	(%Ticker as Control).position = Vector2(pad, pad + ((214.0 if crowd else 150.0) if phone else 46.4))
+	var under := pad + maxf(38.4, UiKit.finger(self))
+	(%Ticker as Control).position = Vector2(pad, pad + (214.0 if crowd else 150.0) if phone else under + 8.0)
 	(%Ticker as Control).custom_minimum_size.x = 0
 	var log_box := %Log as Control
-	log_box.position = Vector2(pad, pad + 48.0)
+	log_box.position = Vector2(pad, under + 9.6)
 	log_box.size.x = minf(304.0, size.x - 32.0)
 	(log_box as MatchLog).most = minf(size.y * 0.56, 480.0)
 	var dock := %Dock as Control

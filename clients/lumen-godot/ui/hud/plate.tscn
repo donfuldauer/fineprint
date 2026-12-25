@@ -51,7 +51,7 @@ script = ExtResource("3_ui_button")
 theme_type_variation = &"Count"
 symbol = "hand"
 symbol_size = 15
-least = Vector2(0, 25.6)
+least = Vector2(20, 25.6)
 focus_mode = 0
 mouse_default_cursor_shape = 0
 hover_sfx = ""
@@ -63,7 +63,7 @@ script = ExtResource("3_ui_button")
 theme_type_variation = &"Count"
 symbol = "library"
 symbol_size = 15
-least = Vector2(0, 25.6)
+least = Vector2(20, 25.6)
 
 [node name="Graveyard" type="Button" parent="Side/Column/CountsPad/Counts"]
 unique_name_in_owner = true
@@ -71,7 +71,7 @@ script = ExtResource("3_ui_button")
 theme_type_variation = &"Count"
 symbol = "graveyard"
 symbol_size = 15
-least = Vector2(0, 25.6)
+least = Vector2(20, 25.6)
 
 [node name="Exile" type="Button" parent="Side/Column/CountsPad/Counts"]
 unique_name_in_owner = true
@@ -79,7 +79,7 @@ script = ExtResource("3_ui_button")
 theme_type_variation = &"Count"
 symbol = "exile"
 symbol_size = 15
-least = Vector2(0, 25.6)
+least = Vector2(20, 25.6)
 
 [node name="Command" type="Button" parent="Side/Column/CountsPad/Counts"]
 unique_name_in_owner = true
@@ -87,7 +87,7 @@ script = ExtResource("3_ui_button")
 theme_type_variation = &"Count"
 symbol = "command"
 symbol_size = 15
-least = Vector2(0, 25.6)
+least = Vector2(20, 25.6)
 visible = false
 
 [node name="Marks" type="HBoxContainer" parent="Side/Column"]
