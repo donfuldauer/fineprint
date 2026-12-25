@@ -4,6 +4,7 @@
 
 //! Live keyword actions. All identities are selected from the resolving context.
 use super::*;
+use crate::choice::DefinitionError;
 use crate::effects::{self, EffectHost, ObjectChoice};
 use crate::events::CounterTarget;
 use crate::interp::{self, EvalContext, InterpEnv};
@@ -567,21 +568,10 @@ impl World {
         let mut out = Vec::new();
         for part in parts {
             if let StaticEffect::Char(c) = part
-                && c.modification.op == "ADD_ABILITIES"
+                && let Some(grants) =
+                    crate::layers::statics::split_grants(c).map_err(DefinitionError::new)?
             {
-                let params = &c.modification.params;
-                let items = params
-                    .get("abilities")
-                    .and_then(|v| v.as_array())
-                    .filter(|a| !a.is_empty() && params.len() == 1)
-                    .ok_or_else(invalid)?;
-                for ability in items {
-                    let mut single = c.clone();
-                    single.modification.op = "ADD_ABILITY".into();
-                    single.modification.params =
-                        BTreeMap::from([("ability".into(), ability.clone())]);
-                    out.push(StaticEffect::Char(single));
-                }
+                out.extend(grants.into_iter().map(StaticEffect::Char));
                 continue;
             }
             let StaticEffect::Rule(r) = part else {
