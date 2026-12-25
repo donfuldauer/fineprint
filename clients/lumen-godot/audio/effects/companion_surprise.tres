@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="SoundEffect" format=3]
+
+[ext_resource type="Script" path="res://audio/sound_effect.gd" id="1_0goiy"]
+[ext_resource type="AudioStream" path="res://audio/effects/companion_surprise_1.ogg" id="2_aw82q"]
+[ext_resource type="AudioStream" path="res://audio/effects/companion_surprise_2.ogg" id="3_5bfwd"]
+[ext_resource type="AudioStream" path="res://audio/effects/companion_surprise_3.ogg" id="4_digyq"]
+
+[sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_gigic"]
+random_pitch = 1.0412621
+random_volume_offset_db = 1.0
+streams_count = 3
+stream_0/stream = ExtResource("2_aw82q")
+stream_1/stream = ExtResource("3_5bfwd")
+stream_2/stream = ExtResource("4_digyq")
+
+[resource]
+script = ExtResource("1_0goiy")
+takes = SubResource("AudioStreamRandomizer_gigic")
+body = 0.6

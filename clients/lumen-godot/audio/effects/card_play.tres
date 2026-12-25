@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="SoundEffect" format=3]
+
+[ext_resource type="Script" path="res://audio/sound_effect.gd" id="1_tfpa1"]
+[ext_resource type="AudioStream" path="res://audio/effects/card_play_1.ogg" id="2_e6ry1"]
+[ext_resource type="AudioStream" path="res://audio/effects/card_play_2.ogg" id="3_axjdb"]
+[ext_resource type="AudioStream" path="res://audio/effects/card_play_3.ogg" id="4_h768c"]
+[ext_resource type="AudioStream" path="res://audio/effects/card_play_4.ogg" id="5_0gy38"]
+
+[sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_2noss"]
+random_pitch = 1.0412621
+random_volume_offset_db = 1.0
+streams_count = 4
+stream_0/stream = ExtResource("2_e6ry1")
+stream_1/stream = ExtResource("3_axjdb")
+stream_2/stream = ExtResource("4_h768c")
+stream_3/stream = ExtResource("5_0gy38")
+
+[resource]
+script = ExtResource("1_tfpa1")
+takes = SubResource("AudioStreamRandomizer_2noss")
+body = 0.7

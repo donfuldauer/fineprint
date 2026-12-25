@@ -1,0 +1,22 @@
+[gd_resource type="Resource" script_class="SoundEffect" format=3]
+
+[ext_resource type="Script" path="res://audio/sound_effect.gd" id="1_ssbbi"]
+[ext_resource type="AudioStream" path="res://audio/effects/hit_heavy_1.ogg" id="2_hgenn"]
+[ext_resource type="AudioStream" path="res://audio/effects/hit_heavy_2.ogg" id="3_mqxhy"]
+[ext_resource type="AudioStream" path="res://audio/effects/hit_heavy_3.ogg" id="4_prn1h"]
+
+[sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_imje8"]
+random_pitch = 1.0412621
+random_volume_offset_db = 1.0
+streams_count = 3
+stream_0/stream = ExtResource("2_hgenn")
+stream_1/stream = ExtResource("3_mqxhy")
+stream_2/stream = ExtResource("4_prn1h")
+
+[resource]
+script = ExtResource("1_ssbbi")
+takes = SubResource("AudioStreamRandomizer_imje8")
+rank = 3
+body = 1.5
+duck = 0.6
+duck_hold = 0.35

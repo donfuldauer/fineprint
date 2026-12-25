@@ -1,0 +1,205 @@
+[gd_resource type="AudioBusLayout" format=3]
+
+[sub_resource type="AudioEffectCompressor" id="limiter"]
+resource_name = "Limiter"
+threshold = -4.3
+ratio = 1.82
+attack_us = 2000.0
+release_ms = 160.0
+
+[sub_resource type="AudioEffectHardLimiter" id="ceiling"]
+resource_name = "Ceiling"
+
+[sub_resource type="AudioEffectCompressor" id="glue"]
+resource_name = "Glue"
+threshold = -11.2
+ratio = 1.246
+gain = -1.89
+attack_us = 25000.0
+release_ms = 280.0
+
+[sub_resource type="AudioEffectPanner" id="AudioEffectPanner_l5q6b"]
+pan = 0.13431679
+
+[sub_resource type="AudioEffectPanner" id="AudioEffectPanner_ioh5l"]
+pan = 0.27356905
+
+[sub_resource type="AudioEffectPanner" id="AudioEffectPanner_hp00p"]
+pan = 0.42344528
+
+[sub_resource type="AudioEffectPanner" id="AudioEffectPanner_fb13i"]
+pan = 0.59139836
+
+[sub_resource type="AudioEffectPanner" id="AudioEffectPanner_uhxme"]
+pan = 0.78833646
+
+[sub_resource type="AudioEffectPanner" id="AudioEffectPanner_bwmh6"]
+pan = -0.6128008
+
+[sub_resource type="AudioEffectPanner" id="AudioEffectPanner_qs0mx"]
+pan = -0.28202918
+
+[sub_resource type="AudioEffectPanner" id="AudioEffectPanner_6rf8p"]
+pan = 0.28202918
+
+[sub_resource type="AudioEffectPanner" id="AudioEffectPanner_pilco"]
+pan = 0.6128008
+
+[sub_resource type="AudioEffectPanner" id="AudioEffectPanner_4mos4"]
+pan = -0.78833646
+
+[sub_resource type="AudioEffectPanner" id="AudioEffectPanner_5r6t1"]
+pan = -0.59139836
+
+[sub_resource type="AudioEffectPanner" id="AudioEffectPanner_3irny"]
+pan = -0.42344528
+
+[sub_resource type="AudioEffectPanner" id="AudioEffectPanner_mp0wr"]
+pan = -0.27356905
+
+[sub_resource type="AudioEffectPanner" id="AudioEffectPanner_d1404"]
+pan = -0.13431679
+
+[resource]
+bus/0/effect/0/effect = SubResource("limiter")
+bus/0/effect/0/enabled = true
+bus/0/effect/1/effect = SubResource("ceiling")
+bus/0/effect/1/enabled = true
+bus/1/name = &"Mix"
+bus/1/solo = false
+bus/1/mute = false
+bus/1/bypass_fx = false
+bus/1/volume_db = 0.0
+bus/1/send = &"Master"
+bus/1/effect/0/effect = SubResource("glue")
+bus/1/effect/0/enabled = true
+bus/2/name = &"Music"
+bus/2/solo = false
+bus/2/mute = false
+bus/2/bypass_fx = false
+bus/2/volume_db = 0.0
+bus/2/send = &"Mix"
+bus/3/name = &"Ambience"
+bus/3/solo = false
+bus/3/mute = false
+bus/3/bypass_fx = false
+bus/3/volume_db = 0.0
+bus/3/send = &"Mix"
+bus/4/name = &"Effects"
+bus/4/solo = false
+bus/4/mute = false
+bus/4/bypass_fx = false
+bus/4/volume_db = 0.0
+bus/4/send = &"Mix"
+bus/5/name = &"Effects L5"
+bus/5/solo = false
+bus/5/mute = false
+bus/5/bypass_fx = false
+bus/5/volume_db = 0.85078293
+bus/5/send = &"Effects"
+bus/5/effect/0/effect = SubResource("AudioEffectPanner_4mos4")
+bus/5/effect/0/enabled = true
+bus/6/name = &"Effects L4"
+bus/6/solo = false
+bus/6/mute = false
+bus/6/bypass_fx = false
+bus/6/volume_db = 1.4304984
+bus/6/send = &"Effects"
+bus/6/effect/0/effect = SubResource("AudioEffectPanner_5r6t1")
+bus/6/effect/0/enabled = true
+bus/7/name = &"Effects L3"
+bus/7/solo = false
+bus/7/mute = false
+bus/7/bypass_fx = false
+bus/7/volume_db = 1.634286
+bus/7/send = &"Effects"
+bus/7/effect/0/effect = SubResource("AudioEffectPanner_3irny")
+bus/7/effect/0/enabled = true
+bus/8/name = &"Effects L2"
+bus/8/solo = false
+bus/8/mute = false
+bus/8/bypass_fx = false
+bus/8/volume_db = 1.4735733
+bus/8/send = &"Effects"
+bus/8/effect/0/effect = SubResource("AudioEffectPanner_mp0wr")
+bus/8/effect/0/enabled = true
+bus/9/name = &"Effects L1"
+bus/9/solo = false
+bus/9/mute = false
+bus/9/bypass_fx = false
+bus/9/volume_db = 0.93938184
+bus/9/send = &"Effects"
+bus/9/effect/0/effect = SubResource("AudioEffectPanner_d1404")
+bus/9/effect/0/enabled = true
+bus/10/name = &"Effects R1"
+bus/10/solo = false
+bus/10/mute = false
+bus/10/bypass_fx = false
+bus/10/volume_db = 0.93938184
+bus/10/send = &"Effects"
+bus/10/effect/0/effect = SubResource("AudioEffectPanner_l5q6b")
+bus/10/effect/0/enabled = true
+bus/11/name = &"Effects R2"
+bus/11/solo = false
+bus/11/mute = false
+bus/11/bypass_fx = false
+bus/11/volume_db = 1.4735733
+bus/11/send = &"Effects"
+bus/11/effect/0/effect = SubResource("AudioEffectPanner_ioh5l")
+bus/11/effect/0/enabled = true
+bus/12/name = &"Effects R3"
+bus/12/solo = false
+bus/12/mute = false
+bus/12/bypass_fx = false
+bus/12/volume_db = 1.634286
+bus/12/send = &"Effects"
+bus/12/effect/0/effect = SubResource("AudioEffectPanner_hp00p")
+bus/12/effect/0/enabled = true
+bus/13/name = &"Effects R4"
+bus/13/solo = false
+bus/13/mute = false
+bus/13/bypass_fx = false
+bus/13/volume_db = 1.4304984
+bus/13/send = &"Effects"
+bus/13/effect/0/effect = SubResource("AudioEffectPanner_fb13i")
+bus/13/effect/0/enabled = true
+bus/14/name = &"Effects R5"
+bus/14/solo = false
+bus/14/mute = false
+bus/14/bypass_fx = false
+bus/14/volume_db = 0.85078293
+bus/14/send = &"Effects"
+bus/14/effect/0/effect = SubResource("AudioEffectPanner_uhxme")
+bus/14/effect/0/enabled = true
+bus/15/name = &"Ambience L2"
+bus/15/solo = false
+bus/15/mute = false
+bus/15/bypass_fx = false
+bus/15/volume_db = 1.382246
+bus/15/send = &"Ambience"
+bus/15/effect/0/effect = SubResource("AudioEffectPanner_bwmh6")
+bus/15/effect/0/enabled = true
+bus/16/name = &"Ambience L1"
+bus/16/solo = false
+bus/16/mute = false
+bus/16/bypass_fx = false
+bus/16/volume_db = 1.4931797
+bus/16/send = &"Ambience"
+bus/16/effect/0/effect = SubResource("AudioEffectPanner_qs0mx")
+bus/16/effect/0/enabled = true
+bus/17/name = &"Ambience R1"
+bus/17/solo = false
+bus/17/mute = false
+bus/17/bypass_fx = false
+bus/17/volume_db = 1.4931797
+bus/17/send = &"Ambience"
+bus/17/effect/0/effect = SubResource("AudioEffectPanner_6rf8p")
+bus/17/effect/0/enabled = true
+bus/18/name = &"Ambience R2"
+bus/18/solo = false
+bus/18/mute = false
+bus/18/bypass_fx = false
+bus/18/volume_db = 1.382246
+bus/18/send = &"Ambience"
+bus/18/effect/0/effect = SubResource("AudioEffectPanner_pilco")
+bus/18/effect/0/enabled = true
