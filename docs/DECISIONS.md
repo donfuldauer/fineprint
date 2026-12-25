@@ -18609,6 +18609,67 @@ Two more wrong draws of the same kind (something changes that no ability shows) 
 
 **Alternatives:** restyling `clients/web` (loses the plain reference); a native engine such as Bevy or Godot (a second UI for browsers, or a much larger download); Electron (ships a browser for each platform).
 
+## #440 — No effect puts a card onto the stack
+
+**Decision:** an effect can send a card to the library, the hand, the battlefield, the graveyard, exile or the command zone. `STACK`, `ANTE` and `OUTSIDE_GAME` are refused as destinations, at registration and in play.
+
+1. *One function.* `destination` in `effects/mod.rs` decides it for `MOVE`, `SEARCH_LIBRARY` and the `to` that a replacement sets with `MODIFY_EVENT`. Play and registration both ask it. Selectors and the filters of a matcher don't, so they can still name the stack.
+2. *Registration.* The walk of #426 and #442 checks it in every ability, with nested bodies, modes, branches not taken, granted abilities, token abilities and keyword expansions. The fault names the ability of the card, then the instruction and the zone. The order stays: tokens, then the first other fault.
+3. *Play*, for a card that `Warn` lets in. The instruction is left out with `DEFINITION_ERROR`. A replacement is left out for that event, for the move of an effect and for a state-based one. The sandbox rejects a replacement with such a destination when it freezes it for the objects it affects now. A `ZONE_CHANGE` replacement is read at each event like a printed one, so the sandbox accepts it and play leaves it out.
+4. *`EXILE_UNTIL` on a spell* is refused at registration if its selector lists the zone `STACK`, alone or with others, or if the target slot it names has such a selector. Only the zones of the selector itself count, not those inside its predicates. In play the whole instruction is left out before anything moves if one of the selected objects is on the stack.
+5. *Durations that never end.* `PERMANENT` and `PERPETUAL` are exempt from point 4, at registration and in play (`never_returns`). This is a reading of the decision in the issue: its reason is the return to the stack, and here nothing returns. `main` carries such an instruction out correctly.
+6. *Which slot is meant.* The nearest mode or ability that declares the slot counts. If only modes of the ability declare it, one of them that lists `STACK` is enough, because play puts the slots of the chosen modes and of the ability into one list. A granted ability and a granted keyword have only their own slots. A delayed trigger uses those around it. A mode that names a slot which only another mode declares is treated the same way as the effect of the ability.
+
+**Refused although it can work.** Points 4 and 6 also refuse three shapes that `main` can carry out. The decision in the issue asks for it, because it looks at the zones that are listed.
+
+- A selector or slot that lists `STACK` with other zones works as long as a permanent is chosen. With a spell it doesn't.
+- `WHILE_SOURCE_ON_BATTLEFIELD` in an instant or sorcery never exiles anything, because its source isn't on the battlefield (CR 610.3a). The refusal takes nothing away.
+- A modal ability whose own effect names a slot that several modes declare is refused if one of them lists `STACK`. It works on `main` as long as another mode is chosen. With that mode the spell gets stuck.
+
+**Rationale:** REQ-ING-007, REQ-ING-008, REQ-DSL-009, REQ-DSL-010. A card becomes a spell and goes onto the stack as the first step of casting it (CR 112.1, 601.2a). The stack is entered by casting, activating and triggering (CR 405.1) and by copies (CR 707.10). A move has no targets, modes or costs, so the engine would have to invent them. An exile with an end returns the object to its previous zone (CR 610.3), and no rule was found that says what a card returned to the stack would be. The command zone stays, because the rules move cards there by effect (CR 903.9b).
+
+**Existing replays and saves:** as for #442.
+
+- *Replays.* Loading a log registers the definitions again. A card that is refused now becomes UNSUPPORTED, so its log doesn't load. If a card isn't refused but its instruction is left out in play now (a reference that reaches a spell), the state differs from the log and loading reports that. Logs without such a card are unaffected.
+- *Saves.* Restoring uses the definitions in the save and plays the answers again, now without the instruction or the replacement. If the state then differs, the save is refused as corrupt.
+
+**Alternatives:** treating the move as casting (it would need all of CR 601.2 inside an instruction, and `CAST_FROM` exists for that); leaving the object where it is without a fault (it hides a broken definition); removing the values from the schema (selectors and filters share them); exiling the spell without a return (it silently changes what the card says).
+
+**Not covered:** registration doesn't follow a target that was captured in a variable or remembered, a reference such as `SELF`, a selector without zones, or a slot that another spell ability of the same face declares. Play finds the spell there and leaves the instruction out. `CAST_FROM`, `COPY_SPELL_OR_ABILITY`, the procedures of keywords and exiling a spell with `MOVE` are unchanged.
+
+The targets of a `CHOOSE_MODE` mode are never asked for in play (#473), and slots with the same number in one spell or ability overwrite each other (#474). This check judges the slot that the instruction names by its scope, not the target that play then takes.
+
+## #447 — A cost on a mode of a triggered ability is refused
+
+**Decision:** a `cost` on a mode of a triggered ability is refused. A cost on a mode of a spell or of an activated ability stays supported.
+
+1. *Registration.* The walk of #426, #442 and #440 refuses it wherever the ability stands: printed, granted (also by the effect of a delayed or reflexive trigger), in a parameter of a keyword and in what a keyword stands for. The definition becomes UNSUPPORTED and an override is rejected. The fault names the ability of the card, the triggered ability and the mode. The order stays: tokens, then the first other fault.
+2. *What counts.* Only an object of kind `TRIGGERED` that the DSL reads as an ability. An event matcher can have the same kind, and a parameter that nothing reads can look similar. Every cost counts, also one that amounts to nothing, such as {0} mana or 0 life: the decision is about the shape, and there is no step that would pay it.
+3. *Where it can't stand.* `CREATE_DELAYED_TRIGGER` and `REFLEXIVE_TRIGGER` have an effect but no modes, and the abilities of an inline token are phrases without modes. They need no check of their own. An ability that their effects grant is found by the walk. The modes of `CHOOSE_MODE` have no cost.
+4. *Play*, for a card that `Warn` lets in. A mode with a cost isn't offered, and neither its targets nor an X brings it back. The other modes can be chosen. If too few are left, the ability is removed with `RemovedReason::DefinitionError`, also if another mode is missing only for its targets. A state trigger then stays used, as in #412; with `NoLegalTargets` it would trigger again at once. If the ability's own targets are missing, it is removed for them before the modes are looked at, and that stays `NoLegalTargets`.
+   - *No false draw.* A state trigger that is used up and neither waits nor is on the stack is part of the loop position (`used_up_position` in `api/host/loop_state.rs`). So its removal is no repeat, and the match goes on (CR 603.8, 104.4b). The same holds for the other faults of #412 that use one up: choices that can't be asked, and a division with less than one for each target. Without such a trigger the position has no new part.
+   - *What it holds.* The place of the object, the ability id and what granted the ability: a source by its place, an effect without its number, which only grows. Equal ones all count. One whose object, granting source or granting effect is gone never triggers again and is left out, so a loop that creates such objects again and again is still a draw. A delayed trigger that watches a state is left out too: it is never put on the stack, it has a number that only grows, and the position counts it with the delayed triggers.
+   - *Real loops.* A state trigger removed with `NoLegalTargets` isn't used up. It triggers again at once, without end, so the game is still a draw (CR 733.4).
+5. *Report.* Each time such an ability is put on the stack or removed, one `DEFINITION_ERROR` names the ability and its costed modes to the trusted host. Viewers get no details. It is published after the placement has all its answers, so a question doesn't repeat it. Several such abilities in one placement are reported one by one. Only inside an open work scope would `report_definition` publish the first alone, and the placement before priority runs outside one.
+6. *Division.* The X of a mode that can't be chosen no longer keeps the targets of a division in another mode from being limited to its total.
+7. *"You may pay X. If you do, ..."* is written with `MAY` or `UNLESS` in the effect. The parser neither turns a cost before a mode of a triggered ability into `cost` nor guesses a `MAY`.
+
+The sandbox still accepts an injected trigger with such a mode. It is placed like any other, so point 4 applies.
+
+**Rationale:** REQ-ING-008, REQ-DSL-006, REQ-EVENT-002, REQ-NET-004.
+
+- CR 700.2h defines a cost before a mode for modal *spells*, as an additional cost paid under 601.2b and 601.2f-h.
+- *Triggered:* CR 603.3c announces the modes, and 603.3d then applies only 601.2c-d. No step determines or pays a cost. An optional payment on resolution is the construct of CR 118.12.
+- *Activated:* CR 602.2b applies 601.2b-i to activation, so the steps exist, and CR 118.8a speaks of additional costs applied "to an ability as it's being activated". CR 700.2h doesn't mention activated abilities, so allowing them is a judgement: it follows from the general rules, and nothing has to be invented.
+- *Point 4* follows CR 603.3c: a mode that would be illegal can't be chosen, and an ability without a chosen mode is removed.
+
+**Existing replays and saves:** as for #442 and #440.
+
+- *Replays.* Loading a log registers the definitions again. A card that is refused now becomes UNSUPPORTED, so a log recorded while it was accepted doesn't load. A log recorded under `Warn` with a card that was UNSUPPORTED for another reason too can still start. A recorded answer to `CHOOSE_MODES` is an index into the modes offered, which are fewer now. So it is refused, or it means another mode and the state differs from the log, which loading reports. Logs without such a card are unaffected.
+- *Saves.* Restoring uses the definitions in the save, doesn't register them and plays the answers again, now with fewer modes offered. If an answer no longer fits or the state differs, the save is refused as corrupt.
+
+**Alternatives:** charging the cost when the trigger is put on the stack or on resolution (both invent a rule, and neither says what happens if the player can't pay); refusing activated abilities too (it removes behaviour that works and has a basis in the rules); removing the member for triggered abilities in the DSL parser (the card would be rejected as malformed instead of reported as UNSUPPORTED); removing the ability with `NoLegalTargets` (a state trigger would be put on the stack again at once).
+
 ## #385 — The source can pay its own sacrifice before its {T}
 
 **Decision:** "Sacrifice a creature, {T}" is payable when the source is the only creature. This supersedes the exclusion of the source from moving picks in "Bug sweep — a cost pick never uses up the source's own {T}"; for picks that tap, the exclusion stays. One function, `candidates` in `casting/activate.rs`, decides this for offers, previews, payment, mana abilities, COMPOSITE and Foods. While an own {T} or {Q} of the source is unpaid:

@@ -15,8 +15,8 @@ use fineprint_dsl::expr::{ObjectSelectorAST, PlayerSelectorAST, ValueExpressionA
 
 use super::{
     EffectHost, ExileReturn, MAX_REPEATED_EVENTS, ObjectChoice, PlayPermission, Prohibited,
-    choose_objects, failure, first_player, knowledge_err, objects_of, players_of, unsupported,
-    value_of, wrong_family, zone_kind,
+    choose_objects, destination, failure, first_player, knowledge_err, never_returns, objects_of,
+    players_of, unsupported, value_of, wrong_family,
 };
 use crate::choice::definition_errors;
 use crate::choice::{ChoiceContext, Interrupt};
@@ -419,9 +419,7 @@ fn move_objects<H: EffectHost>(
         // id is unknown before the batch executes, CR 400.7).
         return Err(unsupported("tapped"));
     }
-    let Some(to) = zone_kind(m.to_zone) else {
-        return Err(unsupported(&format!("MOVE to {}", m.to_zone.as_str())));
-    };
+    let to = destination("MOVE", m.to_zone).map_err(|why| unsupported(&why))?;
     let mut ids = objects_of(host, ctx, objects)?;
     if let Some(s) = spec {
         if to == ZoneKind::Exile
@@ -453,9 +451,7 @@ fn move_objects<H: EffectHost>(
         }
     }
     let controller = match m.under_control_of {
-        Some(sel) if matches!(to, ZoneKind::Battlefield | ZoneKind::Stack) => {
-            first_player(host, ctx, sel)?
-        }
+        Some(sel) if to == ZoneKind::Battlefield => first_player(host, ctx, sel)?,
         _ => None,
     };
     let request = MoveRequest {
@@ -498,12 +494,7 @@ fn search_library<H: EffectHost>(
     ctx: &EvalContext,
     s: &SearchSpec<'_>,
 ) -> Result<(), Interrupt> {
-    let Some(to) = zone_kind(s.to_zone) else {
-        return Err(unsupported(&format!(
-            "SEARCH_LIBRARY to {}",
-            s.to_zone.as_str()
-        )));
-    };
+    let to = destination("SEARCH_LIBRARY", s.to_zone).map_err(|why| unsupported(&why))?;
     let n = super::count_of(value_of(host, ctx, s.count)?);
     // The selector is evaluated over libraries: a search always looks in a library.
     let (selector, quantity_only) = match s.selector {
@@ -747,7 +738,9 @@ fn put_on_top_or_bottom<H: EffectHost>(
 
 /// EXILE_UNTIL (CR 610.3, CR 610.3a, CR 610.3b, CR 610.3c): nothing moves if the "until"
 /// event already happened; otherwise the objects are exiled in one batch and each one that
-/// arrived in exile gets a scheduled return to the zone it left (the host performs it).
+/// arrived in exile gets a scheduled return to the zone it left (the host performs it). A spell
+/// can't return to the stack as a spell (CR 112.1, CR 601.2a), so the instruction is refused if it
+/// would exile one and return it.
 fn exile_until<H: EffectHost>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
@@ -761,6 +754,13 @@ fn exile_until<H: EffectHost>(
         return Ok(());
     }
     let ids = objects_of(host, ctx, objects)?;
+    let on_stack = |id: &ObjectId| {
+        let object = host.zones().object(*id);
+        object.is_some_and(|o| o.zone == ZoneId::Stack)
+    };
+    if !never_returns(duration) && ids.iter().any(on_stack) {
+        return Err(unsupported("EXILE_UNTIL from STACK"));
+    }
     let owners: BTreeMap<ObjectId, PlayerId> = ids
         .iter()
         .filter_map(|id| host.zones().object(*id).map(|r| (*id, r.owner)))

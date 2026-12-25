@@ -5,7 +5,7 @@
 //! Inline tokens with ability phrases that name no keyword, and granted keywords that no saved match
 //! can hold. Synthetic definitions only.
 use super::host_tests::{faults, with_choices, world};
-use super::inline_tokens::check_inline_tokens;
+use super::inline_tokens::{check_inline_tokens, misplaced};
 use super::*;
 use crate::api::test_support::{P1, P2, config, defs};
 use crate::api::{IRulesEngine, MatchSessionId, PlayerAction, RulesEngine};
@@ -15,7 +15,7 @@ use crate::sandbox::{SandboxCommand, SandboxRequest};
 use crate::support::{CardOverride, Change, Selector};
 use crate::view::Viewer;
 use fineprint_dsl::card::{AbilityAST, FaceKind, LayoutBehavior, SupportStatus};
-use fineprint_dsl::effect::Instruction;
+use fineprint_dsl::effect::{DurationAST, Instruction};
 use fineprint_dsl::mana::ManaCostDSL;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -1397,30 +1397,33 @@ fn req_ing_007_nested_grants_are_bounded() {
 #[test]
 fn req_api_005_logs_with_a_card_that_is_refused_now_do_not_load() {
     use crate::replay::{ReplayError, ReplayLog, load_replay_log};
-    let ability = activated("held", token("ward 2"));
-    let usable = card("test.maker", "Artifact", json!([ability]));
-    let (mut e, id) = create(std::slice::from_ref(&usable));
-    for _ in 0..3 {
-        step(&mut e, id);
+    // CR 603.3d. Neither can a cost on a mode of a triggered ability be paid.
+    let costed = modal(triggered("held", json!({})), &[paid("a", 5, true)]);
+    for ability in [activated("held", token("ward 2")), costed] {
+        let usable = card("test.maker", "Artifact", json!([ability]));
+        let (mut e, id) = create(std::slice::from_ref(&usable));
+        for _ in 0..3 {
+            step(&mut e, id);
+        }
+        let mut log = e.export_replay_log(id).expect("log");
+        let pin = log.header.definition_hashes.get_mut("test.maker");
+        // As the engine wrote it while the card was AUTO_PARSED.
+        *pin.expect("pin") = usable.definition_hash.clone();
+        let database = [usable];
+        let load = |log: &ReplayLog| load_replay_log(&mut RulesEngine::new(), log, &database, None);
+        let refused = load(&log).expect_err("refused");
+        assert!(
+            matches!(
+                refused,
+                ReplayError::Malformed(_) | ReplayError::Diverged { .. }
+            ),
+            "{refused}"
+        );
+        log.header.format.card_policy.on_unsupported = PolicyAction::Reject;
+        log.header.format_hash = crate::replay::format_hash(&log.header.format).expect("hash");
+        let refused = load(&log).expect_err("refused");
+        assert!(matches!(refused, ReplayError::Api(_)), "{refused}");
     }
-    let mut log = e.export_replay_log(id).expect("log");
-    let pin = log.header.definition_hashes.get_mut("test.maker");
-    // As the engine wrote it while the card was AUTO_PARSED.
-    *pin.expect("pin") = usable.definition_hash.clone();
-    let database = [usable];
-    let load = |log: &ReplayLog| load_replay_log(&mut RulesEngine::new(), log, &database, None);
-    let refused = load(&log).expect_err("refused");
-    assert!(
-        matches!(
-            refused,
-            ReplayError::Malformed(_) | ReplayError::Diverged { .. }
-        ),
-        "{refused}"
-    );
-    log.header.format.card_policy.on_unsupported = PolicyAction::Reject;
-    log.header.format_hash = crate::replay::format_hash(&log.header.format).expect("hash");
-    let refused = load(&log).expect_err("refused");
-    assert!(matches!(refused, ReplayError::Api(_)), "{refused}");
 }
 
 /// The card kind and an ability "held" of each kind and at each depth that has the characteristic
@@ -2135,4 +2138,628 @@ fn req_ing_007_cards_of_the_layer_scenarios_stay_accepted() {
         assert_eq!(report.problems(), vec![], "{}", scenario.title);
     }
     assert!(changed.len() >= 10, "{changed:?}");
+}
+
+/// The zones that nothing can send a card to.
+const NO_DESTINATIONS: [&str; 3] = ["STACK", "ANTE", "OUTSIDE_GAME"];
+
+fn moves(zone: &str) -> Value {
+    json!({"op":"MOVE","objects":{"ref":"SELF"},"toZone":zone})
+}
+
+fn searches(zone: &str) -> Value {
+    json!({"op":"SEARCH_LIBRARY","player":{"ref":"CONTROLLER"},"selector":{"zones":["LIBRARY"]},
+        "count":{"LITERAL":1},"toZone":zone})
+}
+
+fn exiles(objects: Value, duration: &str) -> Value {
+    json!({"op":"EXILE_UNTIL","objects":objects,"duration":{"kind":duration}})
+}
+
+fn aimed(slot: u64) -> Value {
+    exiles(json!({"ref":"TARGET","slot":slot}), "UNTIL_END_OF_TURN")
+}
+
+/// The target slot `slot` for an object in one of `zones`.
+fn slot(slot: u64, zones: &[&str]) -> Value {
+    json!({"slot":slot,"selector":{"zones":zones},"min":0,"max":1})
+}
+
+/// A replacement that sends what would go to the graveyard to `zone`.
+fn redirects(zone: &str) -> Value {
+    json!({"kind":"REPLACEMENT","abilityId":"held","functionsIn":["BATTLEFIELD"],
+        "match":{"event":"ZONE_CHANGE","filters":{"from":"BATTLEFIELD","to":"GRAVEYARD"},
+            "affected":{"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"}},
+        "replaceWith":[{"op":"MODIFY_EVENT","set":{"to":zone}}]})
+}
+
+/// The fault of the ability `held` of a sorcery, or of an artifact if it is no spell ability.
+fn fault_of(held: &Value) -> Option<String> {
+    let kind = if held["kind"] == "SPELL" {
+        "Sorcery"
+    } else {
+        "Artifact"
+    };
+    fault(&card("test.maker", kind, json!([held])))
+}
+
+/// REQ-ING-007, REQ-ING-008, REQ-DSL-010, CR 112.1, 405.1, 601.2a: no instruction puts a card onto the
+/// stack, into the ante or outside the game, whatever holds it. Registration and an override are
+/// refused with a fault that names the ability, the instruction and the zone.
+#[test]
+fn req_ing_008_moves_to_no_destination_are_faults() {
+    for zone in NO_DESTINATIONS {
+        for (op, i) in [("MOVE", moves(zone)), ("SEARCH_LIBRARY", searches(zone))] {
+            let part = format!("held: {op} to {zone}: ");
+            for (kind, ability) in holders(&i) {
+                unusable(kind, &ability, &[&part]);
+            }
+            for nested in nestings(&i) {
+                let why = fault_of(&activated("held", nested.clone()));
+                assert!(why.is_some_and(|w| w.starts_with(&part)), "{nested}");
+            }
+        }
+    }
+}
+
+/// REQ-DSL-009, REQ-ING-007, REQ-ING-008, CR 112.1: the same for a replacement that changes a
+/// destination, printed or granted.
+#[test]
+fn req_dsl_009_redirections_to_no_destination_are_faults() {
+    for zone in NO_DESTINATIONS {
+        let part = format!("held: MODIFY_EVENT to {zone}: ");
+        unusable("Artifact", &redirects(zone), &[&part]);
+        let mut inner = redirects(zone);
+        inner["abilityId"] = json!("inner");
+        let granted = grants("held", json!({"op":"ADD_ABILITY","ability":inner}));
+        unusable("Artifact", &granted, &[&part]);
+    }
+}
+
+/// REQ-ING-007, REQ-ING-008, REQ-DSL-009, CR 903.9b: the other six zones stay accepted, and a
+/// matcher and a selector may name the stack.
+#[test]
+fn req_ing_008_destinations_that_work_stay_accepted() {
+    for zone in [
+        "LIBRARY",
+        "HAND",
+        "BATTLEFIELD",
+        "GRAVEYARD",
+        "EXILE",
+        "COMMAND",
+    ] {
+        for i in [moves(zone), searches(zone)] {
+            for (kind, ability) in holders(&i) {
+                let d = card("test.maker", kind, json!([ability]));
+                assert_eq!(fault(&d), None, "{ability}");
+            }
+        }
+        assert_eq!(fault_of(&redirects(zone)), None, "{zone}");
+    }
+    let mut from_stack = redirects("EXILE");
+    for (from, to) in [("STACK", "GRAVEYARD"), ("HAND", "STACK")] {
+        from_stack["match"]["filters"] = json!({"from":from,"to":to,"castFrom":"HAND"});
+        assert_eq!(fault_of(&from_stack), None);
+    }
+    // Another name than that of a zone isn't judged here.
+    let mut named = redirects("EXILE");
+    named["replaceWith"][0]["set"]["to"] = json!("SOMEWHERE");
+    assert_eq!(fault_of(&named), None);
+    // A spell may be exiled for good.
+    let spells = json!({"zones":["STACK"]});
+    let exile = json!({"op":"MOVE","objects":spells,"toZone":"EXILE"});
+    assert_eq!(fault_of(&spell("held", exile)), None);
+}
+
+/// REQ-ING-007, REQ-ING-008, REQ-DSL-010, CR 610.3, 112.1: a spell can't return to the stack, so its
+/// exile with an end is a fault wherever the selector or the target slot names the stack.
+#[test]
+fn req_ing_008_exiling_a_spell_until_something_is_a_fault() {
+    let part = "held: EXILE_UNTIL from STACK: ";
+    for zones in [json!(["STACK"]), json!(["BATTLEFIELD", "STACK"])] {
+        let i = exiles(json!({"zones":zones}), "UNTIL_END_OF_TURN");
+        for (kind, ability) in holders(&i) {
+            unusable(kind, &ability, &[part]);
+        }
+        for nested in nestings(&i) {
+            assert!(fault_of(&spell("held", nested)).is_some());
+        }
+        let zones: Vec<_> = zones
+            .as_array()
+            .expect("list")
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        for mut held in [
+            spell("held", aimed(3)),
+            activated("held", aimed(3)),
+            triggered("held", aimed(3)),
+        ] {
+            held["targets"] = json!([slot(0, &["BATTLEFIELD"]), slot(3, &zones)]);
+            let kind = if held["kind"] == "SPELL" {
+                "Sorcery"
+            } else {
+                "Artifact"
+            };
+            unusable(kind, &held, &[part]);
+            held["effect"] = json!([aimed(0)]);
+            assert_eq!(fault_of(&held), None);
+            // An exile that never ends has no return.
+            for duration in ["PERMANENT", "PERPETUAL"] {
+                let forever = |objects| json!([exiles(objects, duration)]);
+                held["effect"] = forever(json!({"ref":"TARGET","slot":3}));
+                assert_eq!(fault_of(&held), None);
+                held["effect"] = forever(json!({"zones":zones}));
+                assert_eq!(fault_of(&held), None);
+            }
+        }
+    }
+    // Only the zones of the selector itself count.
+    let spells = json!({"COUNT":{"zones":["STACK"]}});
+    let counted = json!({"zones":["BATTLEFIELD"],"count":spells});
+    let compared = json!({"zones":["BATTLEFIELD"],"pred":"COMPARE","cmp":"GE","lhs":spells,
+        "rhs":{"LITERAL":1}});
+    for objects in [counted, compared] {
+        let i = exiles(objects.clone(), "UNTIL_END_OF_TURN");
+        assert_eq!(fault_of(&spell("held", i)), None, "{objects}");
+        let mut held = spell("held", aimed(0));
+        held["targets"] = json!([{"slot":0,"selector":objects,"min":0,"max":1}]);
+        assert_eq!(fault_of(&held), None, "{objects}");
+    }
+}
+
+/// REQ-ING-007, REQ-ING-008, REQ-DSL-010, CR 610.3: a spell may not be exiled for any duration that can
+/// end, and may be for those that never do. Every kind of the DSL is tried.
+#[test]
+fn req_ing_008_exiling_a_spell_for_any_duration_that_can_end_is_a_fault() {
+    let me = json!({"ref":"CONTROLLER"});
+    let one = json!({"LITERAL":1});
+    for kind in DurationAST::KINDS {
+        let mut duration = json!({"kind":kind});
+        match kind {
+            "UNTIL" => {
+                duration["step"] = json!("END");
+                duration["whose"] = me.clone();
+            }
+            "FOR_AS_LONG_AS" => {
+                duration["predicate"] = json!({"pred":"COMPARE","cmp":"EQ","lhs":one,"rhs":one});
+            }
+            "WHILE_CONTROLLED_BY" => duration["player"] = me.clone(),
+            // A new kind with members of its own can't be read here, and the test fails.
+            _ => {}
+        }
+        let read: DurationAST = serde_json::from_value(duration.clone()).expect(kind);
+        assert_eq!(read.kind(), kind);
+        let held = spell(
+            "held",
+            json!({"op":"EXILE_UNTIL","objects":{"zones":["STACK"]},"duration":duration}),
+        );
+        let why = fault_of(&held);
+        if ["PERMANENT", "PERPETUAL"].contains(&kind) {
+            assert_eq!(why, None, "{kind}");
+        } else {
+            let part = "held: EXILE_UNTIL from STACK";
+            assert!(why.is_some_and(|w| w.starts_with(part)), "{kind}");
+        }
+    }
+}
+
+/// REQ-ING-007, REQ-DSL-010, REQ-DSL-014, CR 610.3: the parameters of a granted keyword belong to the
+/// ability that it stands for, so a target in them is none of the ability that grants it.
+#[test]
+fn req_ing_007_a_granted_keyword_has_no_targets_of_its_giver() {
+    let boast = json!({"op":"ADD_KEYWORD","keyword":"BOAST",
+        "params":{"cost":[{"cost":"PAY_LIFE","amount":{"LITERAL":1}}],"effect":[aimed(0)]}});
+    let mut grant = change("6", boast);
+    grant["affected"] = json!({"ref":"SELF"});
+    let mut held = activated("held", lasting(&json!([grant])));
+    held["targets"] = json!([slot(0, &["STACK"])]);
+    assert_eq!(fault_of(&held), None);
+}
+
+/// REQ-ING-007, REQ-ING-008, REQ-DSL-010, CR 610.3: a filter writes its predicate beside its zones. One
+/// that compares with a target is no target reference, neither as the objects of an exile nor as the
+/// selector of a slot.
+#[test]
+fn req_ing_008_a_predicate_with_a_target_is_no_target() {
+    let same = |zones: Value| json!({"zones":zones,"pred":"SAME_AS","ref":"TARGET","slot":0});
+    let near = exiles(same(json!(["BATTLEFIELD"])), "UNTIL_END_OF_TURN");
+    for (zones, pred) in [
+        (json!(["STACK"]), "IS_CARD_OR_TOKEN"),
+        (json!(["BATTLEFIELD", "STACK"]), "IS_CREATURE"),
+    ] {
+        let mut held = activated("held", near.clone());
+        held["targets"] =
+            json!([{"slot":0,"selector":{"zones":zones,"pred":pred},"min":1,"max":1}]);
+        let d = card("test.maker", "Artifact", json!([held]));
+        assert_eq!(registered(&d), (SupportStatus::AutoParsed, vec![]));
+        // The slot itself is still refused, and so is a filter that lists the stack.
+        for objects in [json!({"ref":"TARGET","slot":0}), same(zones)] {
+            held["effect"] = json!([exiles(objects, "UNTIL_END_OF_TURN")]);
+            unusable("Artifact", &held, &["held: EXILE_UNTIL from STACK: "]);
+        }
+    }
+    let mut held = activated("held", aimed(1));
+    held["targets"] = json!([slot(0, &["STACK"]),
+        {"slot":1,"selector":same(json!(["BATTLEFIELD"])),"min":0,"max":1}]);
+    assert_eq!(fault_of(&held), None);
+}
+
+/// REQ-ING-007, REQ-DSL-010, CR 610.3: a target slot is that of the nearest mode or ability that
+/// declares it. Delayed triggers use the targets around them, granted abilities don't.
+#[test]
+fn req_ing_007_target_slots_are_those_in_scope() {
+    let (stack, field) = (|n| slot(n, &["STACK"]), |n| slot(n, &["BATTLEFIELD"]));
+    let modal = |own: Value, effect: Value, modes: Value| {
+        let mut held = spell("held", aimed(0));
+        held["targets"] = own;
+        held["effect"] = effect;
+        held["modes"] = json!({"min":1,"max":1,"modes":modes});
+        if held["targets"] == json!([]) {
+            held.as_object_mut().expect("ability").remove("targets");
+        }
+        held
+    };
+    let mode = |id: &str, targets: Value, effect: Value| json!({"id":id,"targets":targets,"effect":effect});
+    let plain = json!({"id":"p","effect":[]});
+    let (none, go) = (json!([]), json!([aimed(0)]));
+    for (held, refused) in [
+        // The slot of the mode hides that of the ability, in both directions.
+        (
+            modal(
+                json!([field(0)]),
+                none.clone(),
+                json!([mode("a", json!([stack(0)]), go.clone())]),
+            ),
+            true,
+        ),
+        (
+            modal(
+                json!([stack(0)]),
+                none.clone(),
+                json!([mode("a", json!([field(0)]), go.clone())]),
+            ),
+            false,
+        ),
+        // A mode without the slot uses that of the ability.
+        (
+            modal(
+                json!([stack(0)]),
+                none.clone(),
+                json!([mode("a", json!([field(1)]), go.clone())]),
+            ),
+            true,
+        ),
+        // The effect of the ability uses its own slot, or else that of a mode.
+        (
+            modal(
+                json!([field(0)]),
+                go.clone(),
+                json!([mode("a", json!([stack(0)]), none.clone())]),
+            ),
+            false,
+        ),
+        (
+            modal(
+                none.clone(),
+                go.clone(),
+                json!([
+                    plain,
+                    mode("a", json!([stack(0)]), none.clone()),
+                    mode("b", json!([field(0)]), none.clone())
+                ]),
+            ),
+            true,
+        ),
+        (
+            modal(
+                json!([stack(1)]),
+                go.clone(),
+                json!([mode("a", json!([field(0)]), none.clone())]),
+            ),
+            false,
+        ),
+        // Nothing declares it.
+        (modal(json!([stack(1)]), go.clone(), json!([plain])), false),
+    ] {
+        assert_eq!(fault_of(&held).is_some(), refused, "{held}");
+    }
+
+    // The same for a mode that is chosen on resolution, below other instructions.
+    let choose = |targets: Value| {
+        json!({"op":"CHOOSE_MODE","chooser":{"ref":"CONTROLLER"},"min":1,"max":1,
+            "modes":[{"id":"m","targets":targets,"effect":[aimed(0)]}]})
+    };
+    for (outer, inner, refused) in [(field(0), stack(0), true), (stack(0), field(0), false)] {
+        for nested in nestings(&choose(json!([inner]))) {
+            let mut held = activated("held", nested);
+            held["targets"] = json!([outer]);
+            assert_eq!(fault_of(&held).is_some(), refused, "{held}");
+        }
+    }
+
+    // The slot of the ability, from each nesting. The last two are granted abilities.
+    let around = nestings(&aimed(0));
+    let own = around.len() - 2;
+    for (n, nested) in around.into_iter().enumerate() {
+        let mut held = activated("held", nested);
+        held["targets"] = json!([stack(0)]);
+        assert_eq!(fault_of(&held).is_some(), n < own, "{held}");
+    }
+    // A granted keyword has its own targets too.
+    let backup = json!({"op":"ADD_KEYWORD","keyword":"BACKUP",
+        "params":{"n":1,"ability":activated("inner", aimed(0))}});
+    let mut held = activated("held", resolved("6", backup));
+    held["targets"] = json!([stack(0)]);
+    assert_eq!(fault_of(&held), None);
+}
+
+/// REQ-ING-008, R12: a granted ability is untrusted JSON. Shapes that no ability has don't panic, and a
+/// member of a wrong type is no destination.
+#[test]
+fn req_ing_008_odd_shapes_are_no_destinations() {
+    let odd = [
+        json!(false),
+        json!(1.5),
+        json!(-1),
+        json!("SOMEWHERE"),
+        json!([]),
+        json!(["STACK", 1, false]),
+        json!({"zones":"STACK"}),
+        json!({"modes":[[]]}),
+        json!({"ref":"TARGET","slot":-1}),
+        json!({"ref":"TARGET","slot":(1u64 << 53) - 1}),
+    ];
+    for v in &odd {
+        let mut seen = vec![];
+        for op in ["MOVE", "SEARCH_LIBRARY", "MODIFY_EVENT", "EXILE_UNTIL"] {
+            for key in ["toZone", "set", "objects", "duration", "targets", "modes"] {
+                let mut i = json!({"op":op,"toZone":"HAND","set":{"to":v},"objects":{"zones":["STACK"]},
+                    "duration":{"kind":"PERMANENT"},"targets":[{"slot":v,"selector":v},v],
+                    "modes":{"modes":[{"targets":[v]},v]}});
+                i[key] = v.clone();
+                seen.push(i);
+            }
+        }
+        for i in seen {
+            // Only a zone name and a readable selector are judged.
+            let named = misplaced(i.as_object().expect("instruction"), |_| true);
+            assert!(named.is_none_or(|w| w.starts_with("EXILE_UNTIL from")));
+            // The DSL refuses a number with a fraction before the walk.
+            if v.is_f64() {
+                continue;
+            }
+            // The ability can't be read, and that is the fault; the walk goes through it first.
+            let mut inner = activated("inner", i);
+            inner["targets"] = v.clone();
+            inner["modes"] = json!({"modes":v});
+            let held = grants("held", json!({"op":"ADD_ABILITY","ability":inner}));
+            let why = fault_of(&held).expect("unreadable");
+            assert!(why.contains("ADD_ABILITY"), "{why}");
+        }
+    }
+}
+
+/// REQ-ING-008, REQ-NFR-006, R12: declarations inside declarations cost work and memory that grow
+/// with the size of the definition.
+#[test]
+fn req_ing_008_nested_target_slots_are_bounded() {
+    let many: Vec<_> = (1..400).map(|n| slot(n, &["BATTLEFIELD"])).collect();
+    for zone in ["STACK", "BATTLEFIELD"] {
+        let mut i = aimed(0);
+        for _ in 0..24 {
+            i = json!({"op":"CHOOSE_MODE","chooser":{"ref":"CONTROLLER"},"min":1,"max":1,
+                "modes":[{"id":"m","targets":many,"effect":vec![i; 1]}, {"id":"n","effect":[aimed(9)]}]});
+        }
+        let mut held = activated("held", i);
+        held["targets"] = json!([slot(0, &[zone])]);
+        assert_eq!(fault_of(&held).is_some(), zone == "STACK");
+    }
+}
+
+/// REQ-ING-008, REQ-DSL-010: the first token fault is still reported before a destination.
+#[test]
+fn req_ing_008_tokens_are_reported_before_destinations() {
+    let mut held = spell("held", moves("STACK"));
+    held["effect"] = json!([moves("STACK"), token("double-strike")]);
+    let why = fault_of(&held).expect("fault");
+    assert!(why.starts_with("held: invalid token: "), "{why}");
+}
+
+/// A mode that gains `gain` life, with a cost of 3 life if `costed`.
+fn paid(id: &str, gain: u64, costed: bool) -> Value {
+    let mut m = json!({"id":id,"effect":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},
+        "amount":{"LITERAL":gain}}]});
+    if costed {
+        m["cost"] = json!([{"cost":"PAY_LIFE","amount":{"LITERAL":3}}]);
+    }
+    m
+}
+
+/// `ability` with one of `modes` instead of an effect.
+fn modal(mut ability: Value, modes: &[Value]) -> Value {
+    ability["effect"] = json!([]);
+    ability["modes"] = json!({"min":1,"max":1,"modes":modes});
+    ability
+}
+
+/// REQ-ING-007, REQ-ING-008, REQ-DSL-006, CR 603.3c, 603.3d: a cost on any mode of a triggered ability
+/// is a fault that names the ability and the mode, in print, granted, in the effect of a delayed or
+/// reflexive trigger and in a parameter of a keyword. An override with it is refused.
+#[test]
+fn req_ing_008_costs_on_modes_of_triggered_abilities_are_faults() {
+    let any = paid("x", 1, false);
+    let first = [paid("free", 7, false), paid("dear", 5, true)];
+    let second = [paid("dear", 5, true), paid("free", 7, false)];
+    for modes in [&first[..], &second, &first[1..]] {
+        let printed = modal(triggered("held", any.clone()), modes);
+        unusable("Artifact", &printed, &["ability held", "mode dear", "cost"]);
+        let inner = modal(triggered("inner", any.clone()), modes);
+        let parts = ["held: ", "ability inner", "mode dear", "cost"];
+        for m in [
+            json!({"op":"ADD_ABILITY","ability":inner}),
+            json!({"op":"ADD_ABILITIES","abilities":[inner]}),
+        ] {
+            unusable("Artifact", &grants("held", m.clone()), &parts);
+            // Also in a delayed and in a reflexive trigger.
+            for i in nestings(&resolved("6", m)) {
+                unusable("Artifact", &activated("held", i), &parts);
+            }
+        }
+        let backup = json!({"kind":"KEYWORD","abilityId":"held","keyword":"BACKUP",
+            "params":{"n":1,"ability":inner}});
+        unusable("Artifact", &backup, &parts);
+    }
+}
+
+/// REQ-ING-008, REQ-DSL-005, REQ-DSL-007, CR 700.2h, 118.8a, 602.2b: a spell and an activated ability
+/// charge the cost of a mode, so it stays accepted there, also when the ability is granted. So do the
+/// modes of a trigger and of an instruction without one, and a matcher of the same kind.
+#[test]
+fn req_ing_008_modes_that_work_stay_accepted() {
+    let any = paid("x", 1, false);
+    let costed = [paid("dear", 5, true), paid("free", 7, false)];
+    let free = [paid("a", 5, false), paid("b", 7, false)];
+    let mut on_trigger = modal(triggered("held", any.clone()), &free);
+    on_trigger["trigger"]["event"] = json!({"kind":"TRIGGERED"});
+    let inner = modal(activated("inner", any.clone()), &costed);
+    let choose = json!({"op":"CHOOSE_MODE","chooser":{"ref":"CONTROLLER"},"min":1,"max":1,
+        "modes":free});
+    for held in [
+        modal(spell("held", any.clone()), &costed),
+        modal(activated("held", any.clone()), &costed),
+        modal(triggered("held", any), &free),
+        on_trigger,
+        grants("held", json!({"op":"ADD_ABILITY","ability":inner})),
+        triggered("held", choose),
+    ] {
+        assert_eq!(fault_of(&held), None, "{held}");
+        let d = card(
+            "test.maker",
+            if held["kind"] == "SPELL" {
+                "Sorcery"
+            } else {
+                "Artifact"
+            },
+            json!([held]),
+        );
+        assert_eq!(
+            registered(&d),
+            (SupportStatus::AutoParsed, vec![]),
+            "{held}"
+        );
+    }
+}
+
+/// REQ-ING-008, R12: what only looks like a triggered ability is none. A keyword doesn't read the
+/// value of a parameter that it doesn't know, so nothing is judged there.
+#[test]
+fn req_ing_008_lookalikes_of_triggered_abilities_are_no_faults() {
+    let costed = [paid("dear", 5, true)];
+    let real = modal(triggered("inner", json!({})), &costed);
+    let holding = |v: &Value| json!({"kind":"KEYWORD","abilityId":"held","keyword":"FLYING","params":{"note":v}});
+    assert!(fault_of(&holding(&real)).is_some(), "the walk reaches it");
+    let mut no_trigger = real.clone();
+    no_trigger.as_object_mut().expect("map").remove("trigger");
+    let mut extra = real.clone();
+    extra["note"] = json!(1);
+    let mut unread_cost = real.clone();
+    unread_cost["modes"]["modes"][0]["cost"] = json!([]);
+    let mut odd_modes = real.clone();
+    odd_modes["modes"] = json!([{"cost":1}]);
+    let mut odd_list = real.clone();
+    odd_list["modes"]["modes"] = json!({"cost":1});
+    for v in [no_trigger, extra, unread_cost, odd_modes, odd_list] {
+        assert_eq!(fault_of(&holding(&v)), None, "{v}");
+    }
+}
+
+/// The labels and the costs of the modes in one question.
+type Offer = (Vec<String>, Vec<String>);
+
+/// The life of the first player, the offered modes and the reasons of the faults of a match with
+/// only `ability` under the Warn policy.
+fn play_modes(kind: &str, ability: &Value) -> (BTreeSet<i64>, Vec<Offer>, Vec<String>) {
+    let viewers = [Viewer::Player(P1), Viewer::Player(P2), Viewer::Spectator];
+    let (mut lives, mut offered, mut why) = (BTreeSet::new(), vec![], vec![]);
+    let d = card("test.maker", kind, json!([ability]));
+    let (mut e, id, ended) = play(&[d], 30, |e, id| {
+        let state = json!(e.get_omniscient_state(id).expect("state"));
+        lives.insert(state["players"][0]["life"].as_i64().expect("life"));
+        let q = e.get_pending_choice(id).expect("session").expect("choice");
+        if let ChoicePayload::ChooseModes {
+            labels, mode_costs, ..
+        } = q.payload
+        {
+            offered.push((labels, mode_costs));
+        }
+        why.extend(reasons(e, id));
+        for v in viewers {
+            // REQ-CORE-004. Only the trusted host gets the reason.
+            let events = json!(e.get_domain_events(id, v).expect("events"));
+            for event in events.as_array().expect("list") {
+                if event["type"] == "EngineFaultEvent" {
+                    assert_eq!(event["kind"], crate::loops::DEFINITION_ERROR);
+                    assert_eq!(event["details"], Value::Null);
+                }
+            }
+        }
+    });
+    assert_eq!(ended, None, "{ability}");
+    assert_eq!(save(&mut e, id), Ok(()), "{ability}");
+    (lives, offered, why)
+}
+
+/// REQ-EVENT-002, REQ-NET-004, REQ-CORE-004, CR 603.3c, 603.3d: under the Warn policy a costed mode of
+/// a trigger never happens for free. Another mode can be chosen, and without one the ability is
+/// removed. Each time it is reported to the trusted host alone.
+#[test]
+fn req_event_002_costed_modes_of_a_trigger_never_happen_for_free() {
+    let enters = |modes: &[Value]| modal(triggered("enters", json!({})), modes);
+    let one_left = enters(&[paid("a", 5, true), paid("b", 7, false)]);
+    let (lives, offered, why) = play_modes("Artifact", &one_left);
+    assert!(
+        lives.contains(&27) && lives.iter().all(|n| (n - 20) % 7 == 0),
+        "{lives:?}"
+    );
+    assert!(!offered.is_empty());
+    let only = (vec!["b".to_owned()], vec![]);
+    assert!(offered.iter().all(|o| *o == only), "{offered:?}");
+    assert!(
+        why.iter().all(|w| w.contains(": a; ability=enters")),
+        "{why:?}"
+    );
+    assert!(!why.is_empty());
+
+    let (lives, offered, why) = play_modes("Artifact", &enters(&[paid("a", 5, true)]));
+    assert_eq!(lives, [20].into());
+    assert!(offered.is_empty());
+    assert!(
+        !why.is_empty() && why.iter().all(|w| w.contains(": a; ability=enters")),
+        "{why:?}"
+    );
+}
+
+/// REQ-CAST-001, REQ-DSL-007, CR 700.2h, 118.8a, 602.2b: a spell and an activated ability still list
+/// the cost of a mode and charge it.
+#[test]
+fn req_cast_001_costed_modes_of_spells_and_activated_abilities_are_paid() {
+    let modes = [paid("a", 5, true), paid("b", 7, false)];
+    for (kind, ability) in [
+        ("Sorcery", modal(spell("held", json!({})), &modes)),
+        ("Artifact", modal(activated("held", json!({})), &modes)),
+    ] {
+        let (lives, offered, why) = play_modes(kind, &ability);
+        assert!(lives.contains(&17) && lives.contains(&22), "{lives:?}");
+        assert!(!lives.contains(&25), "{lives:?}");
+        assert!(!offered.is_empty());
+        for (labels, costs) in &offered {
+            assert_eq!(labels, &["a", "b"]);
+            assert!(
+                costs.len() == 2 && !costs[0].is_empty() && costs[1].is_empty(),
+                "{costs:?}"
+            );
+        }
+        assert_eq!(why, Vec::<String>::new());
+    }
 }

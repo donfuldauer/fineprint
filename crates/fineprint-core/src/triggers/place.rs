@@ -153,7 +153,8 @@ pub enum RemovedReason {
     /// `NO_LEGAL_TARGETS` (SRS 15.4).
     NoLegalTargets,
     /// Its definition asks for something no choice can give, such as a target slot whose maximum
-    /// is below its minimum (docs/DECISIONS.md "#412", point 7).
+    /// is below its minimum (docs/DECISIONS.md "#412", point 7), or too few of its modes are left
+    /// because some have a cost (docs/DECISIONS.md "#447").
     DefinitionError,
 }
 
@@ -753,7 +754,14 @@ fn put_one<E: PlacementEnv + ?Sized>(
             )
             .into());
         }
+        let mut costed = false;
         for (i, mode) in set.modes.iter().enumerate() {
+            // CR 603.3c, 603.3d. Only 601.2c-d apply to a trigger, so no step pays for a mode. One
+            // with a cost can't be chosen, whatever its targets or X are (docs/DECISIONS.md "#447").
+            if mode.cost.is_some() {
+                costed = true;
+                continue;
+            }
             let asts = mode.targets.as_deref().unwrap_or_default();
             check_slots(asts)?;
             let filled = asts.iter().enumerate().all(|(j, ast)| {
@@ -765,6 +773,10 @@ fn put_one<E: PlacementEnv + ?Sized>(
             }
         }
         if legal_modes.is_empty() || legal_modes.len() < to_usize(set.min) {
+            if costed {
+                let why = "too few modes without a cost can be chosen";
+                return Err(crate::choice::DefinitionError::new(why).into());
+            }
             return remove(placement, trigger);
         }
         chosen_modes = ask_modes(ctx, &trigger, set, &legal_modes)?;
@@ -815,7 +827,7 @@ fn put_one<E: PlacementEnv + ?Sized>(
 /// (the first answer index goes on the stack first); with fewer, nothing is asked (a recorded
 /// inference). Then each trigger in that order, as it goes on the stack: an unfillable required
 /// ability-level target slot removes it (CR 603.3d, after
-/// [`PlacementEnv::announce_x`]); if modal, only modes whose own required
+/// [`PlacementEnv::announce_x`]); if modal, only modes without a cost whose own required
 /// slots can be filled are offered (CR 603.3c, CR 700.2b), too few removes it, otherwise one
 /// `CHOOSE_MODES` request; then one `CHOOSE_TARGETS` request for the ability-level slots and the
 /// chosen modes' slots (CR 700.2c), if there are any. The optional "may" is not asked here

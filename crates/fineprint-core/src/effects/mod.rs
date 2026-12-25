@@ -401,7 +401,8 @@ fn objects_of<H: EffectHost>(
         .collect())
 }
 
-/// The zone kind of a DSL zone; `None` for ante and outside the game (not zones here).
+/// The zone kind of a DSL zone; `None` for ante and outside the game (not zones here). For what a
+/// selector or a filter names; see [`destination`] for where an effect sends an object.
 pub(crate) fn zone_kind(zone: Zone) -> Option<ZoneKind> {
     Some(match zone {
         Zone::Library => ZoneKind::Library,
@@ -413,6 +414,25 @@ pub(crate) fn zone_kind(zone: Zone) -> Option<ZoneKind> {
         Zone::Command => ZoneKind::Command,
         Zone::Ante | Zone::OutsideGame => return None,
     })
+}
+
+/// The zone that the instruction or modification `op` sends an object to (REQ-DSL-009,
+/// REQ-DSL-010). Play and registration both ask here.
+///
+/// # Errors
+/// "`op` to `zone`" for ante, outside the game and the stack. A card gets onto the stack by being
+/// cast (CR 112.1, 405.1, 601.2a) and a copy by being put there (CR 707.10), but not by a move.
+pub(crate) fn destination(op: &str, zone: Zone) -> Result<ZoneKind, String> {
+    match zone_kind(zone) {
+        Some(kind) if kind != ZoneKind::Stack => Ok(kind),
+        _ => Err(format!("{op} to {}", zone.as_str())),
+    }
+}
+
+/// Whether an EXILE_UNTIL with this duration never returns what it exiled (CR 610.3), so that it
+/// may exile a spell. The same durations get [`ExpiryHook::Never`].
+pub(crate) fn never_returns(duration: &DurationAST) -> bool {
+    matches!(duration, DurationAST::Permanent | DurationAST::Perpetual)
 }
 
 /// The spec to generate a request from: the instruction's spec with `kind` (the kind the

@@ -806,6 +806,99 @@ fn req_cast_002_only_the_broken_redirection_is_left_out() {
     }
 }
 
+// REQ-CAST-002, REQ-DSL-010. CR 112.1, 405.1, 601.2a. A card that is moved or found stays where it is
+// if it would go to the stack, the ante or outside the game.
+#[test]
+fn req_dsl_010_moves_to_no_destination_are_left_out() {
+    for zone in ["STACK", "ANTE", "OUTSIDE_GAME"] {
+        let moves = json!({"op":"MOVE","objects":itself(),"toZone":zone});
+        left_out(&format!("MOVE to {zone}"), &moves, BROKEN);
+        let finds = json!({"op":"SEARCH_LIBRARY","player":me(),"selector":{"zones":["LIBRARY"]},
+            "count":lit(1),"toZone":zone});
+        left_out(&format!("SEARCH_LIBRARY to {zone}"), &finds, BROKEN);
+    }
+}
+
+// REQ-CAST-002, REQ-DSL-009. CR 112.1, 614.6. A replacement that sends a creature to the stack or the
+// ante is left out for an effect and for the state-based actions: it dies. A matcher may name the
+// stack: the resolved spell is exiled.
+#[test]
+fn req_dsl_009_redirections_to_no_destination_are_left_out() {
+    for zone in ["STACK", "ANTE"] {
+        let odd = json!({"op":"MODIFY_EVENT","set":{"to":zone}});
+        let mut redirect = replaces("ZONE_CHANGE", creatures(), odd);
+        redirect["match"]["filters"] = json!({"from":"BATTLEFIELD","to":"GRAVEYARD"});
+        for kill in [
+            json!({"op":"DESTROY","objects":creatures()}),
+            hit(creatures(), &lit(9)),
+        ] {
+            let cards = [
+                thing("test.maker", json!([redirect])),
+                creature("test.bear", json!([])),
+                spell("test.next", json!([kill, gain(&lit(1))])),
+            ];
+            let script = ["test.maker", "test.bear", "test.next"];
+            let (m, faults) = play(&cards, &script, 1);
+            assert_eq!(m.life(0), 21);
+            let zones = m.state()["zones"].clone();
+            assert_eq!(zones["stack"], json!([]));
+            let dead = zones["graveyards"]["PLAYER_1"].to_string();
+            assert!(dead.contains("test.bear"), "{zone} {kill}");
+            assert_eq!(faults, [[BROKEN]], "{zone} {kill}");
+        }
+    }
+}
+
+// REQ-CAST-002, REQ-DSL-010. CR 610.3, 112.1. A spell isn't exiled until something, because it can't
+// return to the stack. It is exiled for good, and nothing brings it back on a later turn.
+#[test]
+fn req_dsl_010_exile_of_a_spell_until_something_is_left_out() {
+    let until = |kind: &str| {
+        json!({"op":"EXILE_UNTIL","objects":itself(),
+        "duration":{"kind":kind}})
+    };
+    let good = json!({"op":"MOVE","objects":itself(),"toZone":"EXILE"});
+    for (i, broken) in [
+        (until("UNTIL_END_OF_TURN"), true),
+        (until("PERMANENT"), false),
+        (until("PERPETUAL"), false),
+        (good, false),
+    ] {
+        let cards = [spell("test.next", between(&i))];
+        let (m, faults) = play(&cards, &["test.next"], 2);
+        assert_eq!(m.life(0), 23, "{i}");
+        let zones = m.state()["zones"].clone();
+        assert_eq!(zones["stack"], json!([]), "{i}");
+        let place = if broken {
+            &zones["graveyards"]["PLAYER_1"]
+        } else {
+            &zones["exile"]
+        };
+        assert!(place.to_string().contains("test.next"), "{i}");
+        let expected: &[[&str; 1]] = if broken { &[[BROKEN]] } else { &[] };
+        assert_eq!(faults, expected, "{i}");
+    }
+}
+
+// REQ-ING-008, REQ-DSL-010. CR 610.3. What is exiled is the permanent that is the target, though the
+// target could have been a spell: the creature leaves, enters again and no fault is reported.
+#[test]
+fn req_dsl_010_exile_of_the_permanent_that_is_a_target_works() {
+    let exile = json!({"op":"EXILE_UNTIL","duration":{"kind":"UNTIL_END_OF_TURN"},
+        "objects":{"zones":["BATTLEFIELD"],"pred":"SAME_AS","ref":"TARGET","slot":0}});
+    let run = json!([{"kind":"SPELL","abilityId":"run","effect":[exile, gain(&lit(4))],
+        "targets":[{"slot":0,"min":1,"max":1,
+            "selector":{"zones":["BATTLEFIELD","STACK"],"pred":"IS_CREATURE"}}]}]);
+    let next = card("test.next", "Sorcery", "{0}", run);
+    assert_eq!(registered(&next), (SupportStatus::AutoParsed, vec![]));
+    let bear = creature("test.bear", json!([enters(json!([gain(&lit(1))]))]));
+    let (m, faults) = play(&[bear, next], &["test.bear", "test.next"], 1);
+    assert_eq!(faults, Vec::<Vec<String>>::new());
+    assert_eq!(m.permanents("test.bear").len(), 1);
+    // It entered twice.
+    assert_eq!(m.life(0), 26);
+}
+
 // REQ-API-002. A printed prevention of this form is not read by a live match, whatever its amount
 // is: the damage is dealt and the match goes on.
 #[test]
