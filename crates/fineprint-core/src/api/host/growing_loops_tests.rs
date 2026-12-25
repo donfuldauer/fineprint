@@ -8,6 +8,7 @@ use super::host_tests::world;
 use super::*;
 use crate::api::test_support::P1;
 use crate::choice::ChoiceSession;
+use crate::effects::StateHost;
 use crate::layers::{
     Affected, ContinuousEffect, EffectOrigin, LayerModification, PlayerAffected, PlayerPassEffect,
     PostLayerEffects, RuleEffect,
@@ -220,6 +221,7 @@ fn req_loop_001_counters_with_a_meaning_are_no_draw() {
         "flying",
         "hexproof from red",
         "energy",
+        "experience",
         "ticket",
         "rad",
         "poison",
@@ -891,5 +893,93 @@ fn req_loop_001_req_core_004_the_power_of_a_card_elsewhere_ends_the_chain() {
                 assert_eq!(end(world(&land, true)).0, End::Draw, "{row}");
             }
         }
+    }
+}
+
+/// "If a player would draw a card, you gain `n` life instead", as an ability that functions in
+/// `zones`.
+fn instead_of_drawing(n: &Value, zones: &Value) -> Value {
+    json!({"kind":"REPLACEMENT","abilityId":"other","functionsIn":zones,
+        "match":{"event":"DRAWN","affected":{"players":"ALL_PLAYERS"}},
+        "replaceWith":[{"op":"INSTEAD","instructions":[
+            {"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":n}]}]})
+}
+
+/// REQ-LOOP-001; CR 104.4b, 113.6, 614.1: an ability that reads a life total prevents the draw
+/// wherever it functions, and so does an injected one.
+#[test]
+fn req_loop_001_a_reader_outside_the_battlefield_prevents_the_draw() {
+    for (n, expected) in [(my_life(), End::Pause), (lit(1), End::Draw)] {
+        for (zone, name) in [
+            (ZoneKind::Stack, "STACK"),
+            (ZoneKind::Command, "COMMAND"),
+            (ZoneKind::Exile, "EXILE"),
+            (ZoneKind::Graveyard, "GRAVEYARD"),
+        ] {
+            let (mut w, _) = hurt(json!([stay(gain(1), json!({}))]));
+            let mut def = w.defs.values().next().expect("definition").clone();
+            let all = json!([instead_of_drawing(&n, &json!([name]))]);
+            def.faces[0].abilities = serde_json::from_value(all).expect("abilities");
+            let card = w.game.issue_card_id().expect("card");
+            Arc::make_mut(&mut w.defs).insert(card, def);
+            let to = MoveRequest::new(zone);
+            w.zones.create_object(&mut w.ids, card, P1, to).expect("id");
+            assert_eq!(end(w).0, expected, "{name}");
+        }
+        let (mut w, id) = hurt(json!([stay(gain(1), json!({}))]));
+        let a = instead_of_drawing(&n, &json!(["BATTLEFIELD"]));
+        let a = serde_json::from_value(a).expect("replacement");
+        w.play.injected_replacements.push((id, P1, a));
+        assert_eq!(end(w).0, expected, "injected");
+    }
+}
+
+/// REQ-LOOP-001; CR 104.4b: a rule elsewhere with a free-form parameter that names a life total or
+/// that nothing decodes.
+#[test]
+fn req_loop_001_a_parameter_that_may_read_prevents_the_draw() {
+    for (value, expected) in [
+        (json!({"foo":1}), End::Pause),
+        (json!("LIFE_TOTAL"), End::Pause),
+        (json!("TEST"), End::Draw),
+        (json!(1), End::Draw),
+    ] {
+        let (mut w, _) = hurt(json!([stay(gain(1), json!({}))]));
+        let effects = json!([{"type":"RULE","kind":"MAX_HAND_SIZE","zzz":value}]);
+        permanent(
+            &mut w,
+            json!([rule("MAX_HAND_SIZE", json!({"effects":effects}))]),
+        );
+        assert_eq!(end(w).0, expected, "{value}");
+    }
+}
+
+/// REQ-LOOP-001; CR 104.4b, 704.3: a trigger that begins to wait makes another position. The draw
+/// comes only when what waits has come back too.
+#[test]
+fn req_loop_001_the_draw_waits_for_new_triggers() {
+    let drawn_at = |abilities| {
+        let (over, w) = end(hurt(abilities).0);
+        assert_eq!(over, End::Draw);
+        life(&w, P1)
+    };
+    let plain = drawn_at(json!([stay(gain(1), json!({}))]));
+    let trigger = leaves_at("end", plain);
+    assert!(drawn_at(json!([stay(gain(1), json!({})), trigger])) > plain);
+}
+
+/// REQ-LOOP-001, REQ-CORE-004; CR 104.4b, 708.2: what a face-down permanent has on its face doesn't
+/// change the verdict, which would tell the players about it.
+#[test]
+fn req_loop_001_req_core_004_a_face_down_reader_changes_no_verdict() {
+    for (face_down, expected) in [(true, End::Draw), (false, End::Pause)] {
+        let (mut w, _) = hurt(json!([stay(gain(1), json!({}))]));
+        let reads = instead_of_drawing(&my_life(), &json!(["BATTLEFIELD"]));
+        let other = permanent(&mut w, json!([reads]));
+        if face_down {
+            w.permanents.set_face_down(other, true).expect("status");
+            w.set_face_down_profile(other, "DEFAULT").expect("profile");
+        }
+        assert_eq!(end(w).0, expected, "face down: {face_down}");
     }
 }

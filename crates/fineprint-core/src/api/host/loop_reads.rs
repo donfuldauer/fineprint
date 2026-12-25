@@ -656,7 +656,7 @@ impl Reads<'_> {
             }
             ValueExpressionAST::Math { op: _, lhs, rhs } => self.value(lhs) || self.value(rhs),
             ValueExpressionAST::Distinct { attr, selector } => {
-                let hidden = self.hidden || self.finds_hidden(selector);
+                let hidden = self.finds_hidden(selector);
                 self.objects(selector)
                     || match attr {
                         DistinctAttr::Power | DistinctAttr::Toughness => hidden,
@@ -841,3 +841,7 @@ impl Reads<'_> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "loop_reads_tests.rs"]
+mod tests;
