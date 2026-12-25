@@ -5,4 +5,3 @@
 [resource]
 render_priority = 0
 shader = ExtResource("1_x2k2f")
-shader_parameter/moon = null

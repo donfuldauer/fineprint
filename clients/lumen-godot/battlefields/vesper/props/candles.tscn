@@ -22,19 +22,9 @@ shader_parameter/life = Vector2(1.1, 2)
 shader_parameter/grow = 3.2
 shader_parameter/gravity = 0.0
 shader_parameter/drag = 0.5
-shader_parameter/bounce = null
-shader_parameter/floor_height = null
-shader_parameter/fade_in = null
-shader_parameter/tumbles = null
 shader_parameter/breeze = 0.4
 shader_parameter/roll = 0.12
-shader_parameter/streaks = null
 shader_parameter/color_a = Color(0.6180314, 0.60124344, 0.64995646, 0.5)
-shader_parameter/color_b = null
-shader_parameter/color_c = null
-shader_parameter/color_d = null
-shader_parameter/color_count = null
-shader_parameter/brightness = null
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_ox6h6"]
 shader = ExtResource("7_ugjte")
@@ -44,21 +34,9 @@ shader_parameter/speed = Vector2(0.3, 1.1)
 shader_parameter/from = 0.05
 shader_parameter/size = Vector2(0.012, 0.028)
 shader_parameter/life = Vector2(0.4, 0.9)
-shader_parameter/grow = null
 shader_parameter/gravity = 1.0
 shader_parameter/drag = 0.8
-shader_parameter/bounce = null
-shader_parameter/floor_height = null
-shader_parameter/fade_in = null
-shader_parameter/tumbles = null
-shader_parameter/breeze = null
-shader_parameter/roll = null
-shader_parameter/streaks = null
 shader_parameter/color_a = Color(1, 0.735357, 0.44506076, 1)
-shader_parameter/color_b = null
-shader_parameter/color_c = null
-shader_parameter/color_d = null
-shader_parameter/color_count = null
 shader_parameter/brightness = 3.0
 
 [sub_resource type="ConvexPolygonShape3D" id="ConvexPolygonShape3D_vsgb8"]
@@ -81,21 +59,9 @@ shader_parameter/speed = Vector2(0.5, 1.8)
 shader_parameter/from = 0.05
 shader_parameter/size = Vector2(0.03, 0.085)
 shader_parameter/life = Vector2(2.2, 4.6)
-shader_parameter/grow = null
 shader_parameter/gravity = -0.12
 shader_parameter/drag = 0.5
-shader_parameter/bounce = null
-shader_parameter/floor_height = null
-shader_parameter/fade_in = null
-shader_parameter/tumbles = null
-shader_parameter/breeze = null
-shader_parameter/roll = null
-shader_parameter/streaks = null
 shader_parameter/color_a = Color(0.58383155, 0.86504203, 1, 1)
-shader_parameter/color_b = null
-shader_parameter/color_c = null
-shader_parameter/color_d = null
-shader_parameter/color_count = null
 shader_parameter/brightness = 2.2
 
 [node name="Candles" type="Node3D" unique_id=2093617590]

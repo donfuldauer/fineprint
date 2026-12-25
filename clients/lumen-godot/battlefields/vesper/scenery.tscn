@@ -28,71 +28,44 @@
 material = ExtResource("17_ykk8u")
 radius = 260.0
 height = 520.0
-radial_segments = 48
+radial_segments = 32
+rings = 16
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_7rmqa"]
 shader = ExtResource("18_ogcrv")
 shader_parameter/box = Vector3(34, 1.8, 6)
 shader_parameter/velocity = Vector3(0.22, 0, 0)
 shader_parameter/size = Vector2(1.6, 3.2)
-shader_parameter/wander = null
-shader_parameter/twinkle = null
 shader_parameter/tumble = 0.05
-shader_parameter/tumbles = null
 shader_parameter/variant = 3
 shader_parameter/color_a = Color(0.6180314, 0.5563933, 0.7083697, 0.13)
-shader_parameter/color_b = null
-shader_parameter/color_c = null
-shader_parameter/color_count = null
-shader_parameter/brightness = null
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_h5o1v"]
 shader = ExtResource("18_ogcrv")
 shader_parameter/box = Vector3(70, 5, 18)
 shader_parameter/velocity = Vector3(0.3, 0, 0)
 shader_parameter/size = Vector2(4, 8.5)
-shader_parameter/wander = null
-shader_parameter/twinkle = null
 shader_parameter/tumble = 0.05
-shader_parameter/tumbles = null
 shader_parameter/variant = 4
 shader_parameter/color_a = Color(0.6342527, 0.50638646, 0.64995646, 0.12)
-shader_parameter/color_b = null
-shader_parameter/color_c = null
-shader_parameter/color_count = null
-shader_parameter/brightness = null
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_ga41m"]
 shader = ExtResource("18_ogcrv")
 shader_parameter/box = Vector3(4, 1.4, 15)
 shader_parameter/velocity = Vector3(0.05, 0, 0.18)
 shader_parameter/size = Vector2(0.9, 1.7)
-shader_parameter/wander = null
-shader_parameter/twinkle = null
 shader_parameter/tumble = 0.05
-shader_parameter/tumbles = null
 shader_parameter/variant = 14
 shader_parameter/color_a = Color(0.58383155, 0.54685426, 0.694361, 0.075)
-shader_parameter/color_b = null
-shader_parameter/color_c = null
-shader_parameter/color_count = null
-shader_parameter/brightness = null
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_p0bo8"]
 shader = ExtResource("18_ogcrv")
 shader_parameter/box = Vector3(4, 1.4, 15)
 shader_parameter/velocity = Vector3(0.05, 0, 0.15)
 shader_parameter/size = Vector2(0.9, 1.7)
-shader_parameter/wander = null
-shader_parameter/twinkle = null
 shader_parameter/tumble = 0.05
-shader_parameter/tumbles = null
 shader_parameter/variant = 15
 shader_parameter/color_a = Color(0.58383155, 0.54685426, 0.694361, 0.075)
-shader_parameter/color_b = null
-shader_parameter/color_c = null
-shader_parameter/color_count = null
-shader_parameter/brightness = null
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_wovyq"]
 shader = ExtResource("18_ogcrv")
@@ -100,7 +73,6 @@ shader_parameter/box = Vector3(28, 12, 18)
 shader_parameter/velocity = Vector3(-0.16, -0.36, 0.12)
 shader_parameter/size = Vector2(0.055, 0.1)
 shader_parameter/wander = 0.7
-shader_parameter/twinkle = null
 shader_parameter/tumble = 1.3
 shader_parameter/tumbles = true
 shader_parameter/variant = 6
@@ -108,7 +80,6 @@ shader_parameter/color_a = Color(0.735357, 0.16007765, 0.26006746, 1)
 shader_parameter/color_b = Color(0.5563933, 0.5271128, 0.5657284, 1)
 shader_parameter/color_c = Color(0.6342527, 0.24780053, 0.3133042, 1)
 shader_parameter/color_count = 3
-shader_parameter/brightness = null
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_na7pv"]
 shader = ExtResource("18_ogcrv")
@@ -117,12 +88,9 @@ shader_parameter/velocity = Vector3(0.05, 0.1, 0.02)
 shader_parameter/size = Vector2(0.014, 0.034)
 shader_parameter/wander = 0.6
 shader_parameter/twinkle = 0.9
-shader_parameter/tumble = null
-shader_parameter/tumbles = null
 shader_parameter/variant = 5
 shader_parameter/color_a = Color(1, 0.6535115, 0.3740232, 0.7)
 shader_parameter/color_b = Color(0.555667, 0.57347655, 0.7839156, 0.7)
-shader_parameter/color_c = null
 shader_parameter/color_count = 2
 shader_parameter/brightness = 2.6
 
@@ -132,15 +100,9 @@ shader_parameter/box = Vector3(46, 13, 10)
 shader_parameter/velocity = Vector3(-1.1, 0.08, 0)
 shader_parameter/size = Vector2(0.5, 1)
 shader_parameter/wander = 2.2
-shader_parameter/twinkle = null
 shader_parameter/tumble = 0.0
-shader_parameter/tumbles = null
 shader_parameter/variant = 8
 shader_parameter/color_a = Color(0.15170372, 0.12315822, 0.18974829, 1)
-shader_parameter/color_b = null
-shader_parameter/color_c = null
-shader_parameter/color_count = null
-shader_parameter/brightness = null
 
 [node name="Scenery" type="Node3D" unique_id=1635925991]
 
@@ -164,7 +126,6 @@ mesh = ExtResource("4_l2gde")
 
 [node name="WingRight" type="MeshInstance3D" parent="." unique_id=254080671]
 layers = 2
-cast_shadow = 0
 mesh = ExtResource("5_4mvbh")
 
 [node name="Trees" type="MeshInstance3D" parent="." unique_id=652701245]

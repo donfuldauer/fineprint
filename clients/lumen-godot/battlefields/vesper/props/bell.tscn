@@ -20,19 +20,7 @@ shader_parameter/life = Vector2(1.2, 1.2)
 shader_parameter/grow = 3.4
 shader_parameter/gravity = 0.0
 shader_parameter/drag = 0.8
-shader_parameter/bounce = null
-shader_parameter/floor_height = null
-shader_parameter/fade_in = null
-shader_parameter/tumbles = null
-shader_parameter/breeze = null
-shader_parameter/roll = null
-shader_parameter/streaks = null
 shader_parameter/color_a = Color(0.97769153, 0.86504203, 0.7977378, 0.5)
-shader_parameter/color_b = null
-shader_parameter/color_c = null
-shader_parameter/color_d = null
-shader_parameter/color_count = null
-shader_parameter/brightness = null
 
 [node name="Bell" type="Node3D" unique_id=843121402]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 10.95, -0.28, -6.05)

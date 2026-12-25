@@ -22,7 +22,7 @@ const ORDER: [string, string?][] = [
 const COURT = 3;
 /**
  * The court is one mesh on the web. Here its parts are culled on their own, and the ground and the
- * side wings cast no shadow, because nobody could see it.
+ * left wing cast no shadow, because nobody could see it.
  */
 function split(court: Mesh) {
   const whole = court.geometry, at = whole.attributes.position, index = whole.index, count = index?.count ?? at.count;

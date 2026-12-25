@@ -6,4 +6,3 @@
 render_priority = 4
 shader = ExtResource("1_6qmjr")
 shader_parameter/color = Color(0.6799757, 0.72202736, 0.97769153, 1)
-shader_parameter/amount = null

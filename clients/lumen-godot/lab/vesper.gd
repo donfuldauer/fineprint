@@ -6,7 +6,7 @@ extends Node3D
 ##   tools/shot.sh res://lab/vesper.tscn out.png 0.5,1.2 "cam=table&poke=7@0.3" 960x540
 ## cam=table|menu|x,y,z,tx,ty,tz[,fov]   poke=0@1,3@1.5 (prop index @ seconds)   react=signature@1
 ## q=low|medium|high|ultra   still=1 for reduced motion   cards=1 lays plain cards on the rows
-## live=1 draws every frame, which flying particles need   stats=1 prints what was drawn
+## fly=1 lets particles move in the frames before a picture (live=1 does too, but slowly)   stats=1 prints what was drawn
 ## Clicking a prop pokes it. Keys 1 to 9 and 0 fire moments of the match.
 ##   godot --headless --path . --fixed-fps 30 --script res://lab/vesper_test.gd   runs every poke and every moment
 
@@ -24,7 +24,8 @@ const MOMENTS: Dictionary[String, Dictionary] = {
 
 var _plan: Array[Dictionary] = []
 var _time := 0.0
-var _live := false
+var _flying := false
+var _shadows := false
 @onready var stage: Stage = $Stage
 @onready var field: Battlefield = $Vesper
 
@@ -33,9 +34,10 @@ func _ready() -> void:
 	stage.fly(Vector3(0, 14.2, 10.6), Vector3(0, 0, 0.9), 36)
 
 func shot_setup(options: Dictionary) -> void:
-	_live = options.has("live")
+	_flying = options.has("fly")
 	stage.set_quality(options.get("q", "high"))
 	stage.reduced_motion = options.has("still")
+	_shadows = stage.key.shadow_enabled
 	var cam: String = options.get("cam", "table")
 	if cam == "menu": stage.fly(Vector3(0, 3.2, 15), Vector3(0, 1.6, -6), 36)
 	elif cam != "table":
@@ -57,8 +59,13 @@ func react(moment: String) -> void: field.react(StageEvent.make(MOMENTS[moment][
 
 func _process(delta: float) -> void:
 	_time += delta
-	# Particles only move in frames that are drawn. The ones that nobody sees are drawn tiny.
-	if _live: get_viewport().scaling_3d_scale = 1.0 if get_tree().root.has_meta(&"visible_frame") else 0.1
+	if _flying:
+		# shot.gd skips the frames before a picture, but particles only move in drawn ones: draw nothing else.
+		var skipped := not RenderingServer.render_loop_enabled
+		stage.camera.cull_mask = ~2 if skipped else 0xFFFFF
+		stage.key.shadow_enabled = _shadows and not skipped
+		get_viewport().scaling_3d_scale = 0.1 if skipped else 1.0
+		RenderingServer.render_loop_enabled = true
 	for step: Dictionary in _plan.duplicate():
 		if step["at"] <= _time:
 			_plan.erase(step)

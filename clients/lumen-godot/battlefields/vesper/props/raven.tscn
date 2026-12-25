@@ -25,22 +25,14 @@ shader_parameter/speed = Vector2(0.5, 1.5)
 shader_parameter/from = 0.05
 shader_parameter/size = Vector2(0.05, 0.09)
 shader_parameter/life = Vector2(1.6, 2.8)
-shader_parameter/grow = null
 shader_parameter/gravity = 0.9
 shader_parameter/drag = 1.8
-shader_parameter/bounce = null
 shader_parameter/floor_height = -0.1
-shader_parameter/fade_in = null
 shader_parameter/tumbles = true
 shader_parameter/breeze = 0.8
-shader_parameter/roll = null
-shader_parameter/streaks = null
 shader_parameter/color_a = Color(0.18974829, 0.18974829, 0.24780053, 1)
 shader_parameter/color_b = Color(0.24780053, 0.24780053, 0.33183005, 1)
-shader_parameter/color_c = null
-shader_parameter/color_d = null
 shader_parameter/color_count = 2
-shader_parameter/brightness = null
 
 [node name="Raven" type="Node3D" unique_id=1043673242]
 script = ExtResource("1_sfo5y")

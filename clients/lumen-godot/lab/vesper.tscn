@@ -6,78 +6,78 @@
 [ext_resource type="PackedScene" path="res://battlefields/vesper/vesper.tscn" id="4_nhn7m"]
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_ji77w"]
-albedo_color = Color(0.58, 0.22, 0.22, 1)
+albedo_color = Color(0.7858, 0.5064, 0.5064, 1)
 roughness = 0.55
 
 [sub_resource type="BoxMesh" id="BoxMesh_sy7av"]
 size = Vector3(1, 0.03, 1)
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_06ulr"]
-albedo_color = Color(0.22, 0.32512, 0.58, 1)
+albedo_color = Color(0.5064, 0.6056, 0.7858, 1)
 roughness = 0.55
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_erl2s"]
-albedo_color = Color(0.43024, 0.58, 0.22, 1)
+albedo_color = Color(0.6874, 0.7858, 0.5064, 1)
 roughness = 0.55
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_hcgr7"]
-albedo_color = Color(0.58, 0.22, 0.53536, 1)
+albedo_color = Color(0.7858, 0.5064, 0.7582, 1)
 roughness = 0.55
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_geupw"]
-albedo_color = Color(0.22, 0.58, 0.51952, 1)
+albedo_color = Color(0.5064, 0.7858, 0.7481, 1)
 roughness = 0.55
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_6brjf"]
-albedo_color = Color(0.58, 0.4144, 0.22, 1)
+albedo_color = Color(0.7858, 0.6759, 0.5064, 1)
 roughness = 0.55
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_ymfkh"]
-albedo_color = Color(0.30928, 0.22, 0.58, 1)
+albedo_color = Color(0.592, 0.5064, 0.7858, 1)
 roughness = 0.55
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_7lhw2"]
-albedo_color = Color(0.23584, 0.58, 0.22, 1)
+albedo_color = Color(0.5229, 0.7858, 0.5064, 1)
 roughness = 0.55
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_yxyye"]
-albedo_color = Color(0.58, 0.22, 0.34096, 1)
+albedo_color = Color(0.7858, 0.5064, 0.6188, 1)
 roughness = 0.55
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_qofhp"]
-albedo_color = Color(0.22, 0.44608, 0.58, 1)
+albedo_color = Color(0.5064, 0.6987, 0.7858, 1)
 roughness = 0.55
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_7t2qy"]
-albedo_color = Color(0.5512, 0.58, 0.22, 1)
+albedo_color = Color(0.7681, 0.7858, 0.5064, 1)
 roughness = 0.55
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_qc6j6"]
-albedo_color = Color(0.50368, 0.22, 0.58, 1)
+albedo_color = Color(0.7378, 0.5064, 0.7858, 1)
 roughness = 0.55
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_ik2a1"]
-albedo_color = Color(0.22, 0.58, 0.39856, 1)
+albedo_color = Color(0.5064, 0.7858, 0.6641, 1)
 roughness = 0.55
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_ek5yi"]
-albedo_color = Color(0.58, 0.29344, 0.22, 1)
+albedo_color = Color(0.7858, 0.578, 0.5064, 1)
 roughness = 0.55
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_qykmk"]
-albedo_color = Color(0.22, 0.25168, 0.58, 1)
+albedo_color = Color(0.5064, 0.5388, 0.7858, 1)
 roughness = 0.55
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_8kt2e"]
-albedo_color = Color(0.3568, 0.58, 0.22, 1)
+albedo_color = Color(0.6317, 0.7858, 0.5064, 1)
 roughness = 0.55
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_xbank"]
-albedo_color = Color(0.58, 0.22, 0.46192, 1)
+albedo_color = Color(0.7858, 0.5064, 0.7097, 1)
 roughness = 0.55
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_7yiy2"]
-albedo_color = Color(0.22, 0.56704, 0.58, 1)
+albedo_color = Color(0.5064, 0.7779, 0.7858, 1)
 roughness = 0.55
 
 [node name="VesperBench" type="Node3D" unique_id=2006615553]

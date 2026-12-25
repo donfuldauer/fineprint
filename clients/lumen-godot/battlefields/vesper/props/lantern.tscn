@@ -21,21 +21,12 @@ shader_parameter/speed = Vector2(1.5, 4)
 shader_parameter/from = 0.05
 shader_parameter/size = Vector2(0.012, 0.024)
 shader_parameter/life = Vector2(0.5, 1.1)
-shader_parameter/grow = null
 shader_parameter/gravity = 6.0
 shader_parameter/drag = 0.8
 shader_parameter/bounce = 0.4
 shader_parameter/floor_height = -1.4
-shader_parameter/fade_in = null
-shader_parameter/tumbles = null
-shader_parameter/breeze = null
-shader_parameter/roll = null
 shader_parameter/streaks = true
 shader_parameter/color_a = Color(1, 0.71864456, 0.42358288, 1)
-shader_parameter/color_b = null
-shader_parameter/color_c = null
-shader_parameter/color_d = null
-shader_parameter/color_count = null
 shader_parameter/brightness = 4.0
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_xuuf3"]
@@ -46,21 +37,12 @@ shader_parameter/speed = Vector2(1.5, 4)
 shader_parameter/from = 0.05
 shader_parameter/size = Vector2(0.012, 0.024)
 shader_parameter/life = Vector2(0.5, 1.1)
-shader_parameter/grow = null
 shader_parameter/gravity = 6.0
 shader_parameter/drag = 0.8
 shader_parameter/bounce = 0.4
 shader_parameter/floor_height = -1.4
-shader_parameter/fade_in = null
-shader_parameter/tumbles = null
-shader_parameter/breeze = null
-shader_parameter/roll = null
 shader_parameter/streaks = true
 shader_parameter/color_a = Color(1, 0.71864456, 0.42358288, 1)
-shader_parameter/color_b = null
-shader_parameter/color_c = null
-shader_parameter/color_d = null
-shader_parameter/color_count = null
 shader_parameter/brightness = 4.0
 
 [node name="Lantern" type="Node3D" unique_id=551677884]
