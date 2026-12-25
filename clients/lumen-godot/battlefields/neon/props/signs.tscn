@@ -1,0 +1,265 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://battlefields/neon/props/signs.gd" id="1_6nqy0"]
+[ext_resource type="Script" path="res://battlefields/neon/props/sign.gd" id="2_axwdw"]
+[ext_resource type="Script" path="res://battlefields/shared/handle.gd" id="3_vt14l"]
+[ext_resource type="PackedScene" path="res://battlefields/neon/models/sign_left.glb" id="4_6odaa"]
+[ext_resource type="Shader" path="res://battlefields/neon/particles/emit.gdshader" id="5_co2oc"]
+[ext_resource type="QuadMesh" path="res://battlefields/neon/particles/spark.tres" id="6_xfiqf"]
+[ext_resource type="Script" path="res://battlefields/shared/burst.gd" id="7_hmwdu"]
+[ext_resource type="QuadMesh" path="res://battlefields/neon/particles/puff.tres" id="8_ul3au"]
+[ext_resource type="Script" path="res://battlefields/neon/lamp.gd" id="9_pdr1x"]
+[ext_resource type="PackedScene" path="res://battlefields/neon/models/sign_right.glb" id="10_2s0n4"]
+[ext_resource type="PackedScene" path="res://battlefields/neon/models/sign_small.glb" id="11_gtlsd"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_vuluw"]
+size = Vector3(1.8, 2.85, 0.4)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_h3scr"]
+shader = ExtResource("5_co2oc")
+shader_parameter/velocity = Vector3(1.2, 2.6, 1.6)
+shader_parameter/spread = 2.6
+shader_parameter/life = 0.8
+shader_parameter/size = 0.05
+shader_parameter/even_growth = true
+shader_parameter/gravity = 11.0
+shader_parameter/ground = 0.02
+shader_parameter/color_a = Color(1, 0.18431373, 0.57254905, 1)
+shader_parameter/brightness = 5.0
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_61xk1"]
+shader = ExtResource("5_co2oc")
+shader_parameter/velocity = Vector3(0, 0.4, 0.3)
+shader_parameter/spread = 0.4
+shader_parameter/life = 1.2
+shader_parameter/size = 0.5
+shader_parameter/grow = 2.6
+shader_parameter/even_growth = false
+shader_parameter/color_a = Color(0.8689029, 0.8925382, 1, 1)
+shader_parameter/brightness = 0.22
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_nf0y4"]
+size = Vector3(1.8, 2.85, 0.4)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_0e788"]
+shader = ExtResource("5_co2oc")
+shader_parameter/velocity = Vector3(-1.2, 2.6, 1.6)
+shader_parameter/spread = 2.6
+shader_parameter/life = 0.8
+shader_parameter/size = 0.05
+shader_parameter/even_growth = true
+shader_parameter/gravity = 11.0
+shader_parameter/ground = 0.02
+shader_parameter/color_a = Color(0.13333334, 0.84705883, 1, 1)
+shader_parameter/brightness = 5.0
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_p5mmo"]
+shader = ExtResource("5_co2oc")
+shader_parameter/velocity = Vector3(0, 0.4, 0.3)
+shader_parameter/spread = 0.4
+shader_parameter/life = 1.2
+shader_parameter/size = 0.5
+shader_parameter/grow = 2.6
+shader_parameter/even_growth = false
+shader_parameter/color_a = Color(0.8689029, 0.8925382, 1, 1)
+shader_parameter/brightness = 0.22
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_qa5ia"]
+size = Vector3(1.8, 1.04, 0.4)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_hukva"]
+shader = ExtResource("5_co2oc")
+shader_parameter/velocity = Vector3(-1.2, 2.6, 1.6)
+shader_parameter/spread = 2.6
+shader_parameter/life = 0.8
+shader_parameter/size = 0.05
+shader_parameter/even_growth = true
+shader_parameter/gravity = 11.0
+shader_parameter/ground = 0.02
+shader_parameter/color_a = Color(1, 0.64705884, 0.22745098, 1)
+shader_parameter/brightness = 5.0
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_5kvfk"]
+shader = ExtResource("5_co2oc")
+shader_parameter/velocity = Vector3(0, 0.4, 0.3)
+shader_parameter/spread = 0.4
+shader_parameter/life = 1.2
+shader_parameter/size = 0.5
+shader_parameter/grow = 2.6
+shader_parameter/even_growth = false
+shader_parameter/color_a = Color(0.8689029, 0.8925382, 1, 1)
+shader_parameter/brightness = 0.22
+
+[node name="Signs" type="Node3D" unique_id=970626167]
+script = ExtResource("1_6nqy0")
+
+[node name="Left" type="Node3D" parent="." unique_id=1397635616]
+transform = Transform3D(0.9130889, -0.16626857, 0.37232155, 0, 0.9130889, 0.40776044, -0.40776044, -0.37232155, 0.83373135, -11, 0.78, -5.3)
+script = ExtResource("2_axwdw")
+pulse_at = Vector3(-9, 0, -5)
+
+[node name="Housing" type="Node3D" parent="Left" unique_id=29807843]
+script = ExtResource("3_vt14l")
+
+[node name="Model" parent="Left/Housing" unique_id=1837053917 instance=ExtResource("4_6odaa")]
+
+[node name="Hit" type="StaticBody3D" parent="Left/Housing" unique_id=287579187]
+collision_layer = 4
+collision_mask = 0
+metadata/label = "Pink rooftop sign"
+
+[node name="Shape" type="CollisionShape3D" parent="Left/Housing/Hit" unique_id=213377070]
+shape = SubResource("BoxShape3D_vuluw")
+
+[node name="Sparks" type="GPUParticles3D" parent="Left" unique_id=292946146]
+cast_shadow = 0
+emitting = false
+amount = 34
+lifetime = 0.93
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-8, -8, -8, 16, 16, 16)
+process_material = SubResource("ShaderMaterial_h3scr")
+draw_pass_1 = ExtResource("6_xfiqf")
+script = ExtResource("7_hmwdu")
+
+[node name="Smoke" type="GPUParticles3D" parent="Left" unique_id=1280857882]
+cast_shadow = 0
+emitting = false
+amount = 4
+lifetime = 1.3900000000000001
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-8, -8, -8, 16, 16, 16)
+process_material = SubResource("ShaderMaterial_61xk1")
+draw_pass_1 = ExtResource("8_ul3au")
+script = ExtResource("7_hmwdu")
+
+[node name="Lamp" type="Marker3D" parent="Left" unique_id=1050293613]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.03990163, -0.07225737, 0.40704638)
+gizmo_extents = 0.3
+script = ExtResource("9_pdr1x")
+color = Color(1, 0.18431373, 0.57254905, 1)
+gain = 1.25
+radius = 0.62
+channel = 1
+
+[node name="Right" type="Node3D" parent="." unique_id=1553875599]
+transform = Transform3D(0.9130889, 0.16626857, -0.37232155, 0, 0.9130889, 0.40776044, 0.40776044, -0.37232155, 0.83373135, 11, 0.78, -5.3)
+script = ExtResource("2_axwdw")
+index = 1
+picture = 12
+color = Color(0.13333334, 0.84705883, 1, 1)
+pulse_at = Vector3(9, 0, -5)
+
+[node name="Housing" type="Node3D" parent="Right" unique_id=658159183]
+script = ExtResource("3_vt14l")
+
+[node name="Model" parent="Right/Housing" unique_id=1884935360 instance=ExtResource("10_2s0n4")]
+
+[node name="Hit" type="StaticBody3D" parent="Right/Housing" unique_id=1541761434]
+collision_layer = 4
+collision_mask = 0
+metadata/label = "Blue rooftop sign"
+
+[node name="Shape" type="CollisionShape3D" parent="Right/Housing/Hit" unique_id=416749774]
+shape = SubResource("BoxShape3D_nf0y4")
+
+[node name="Sparks" type="GPUParticles3D" parent="Right" unique_id=1990324694]
+cast_shadow = 0
+emitting = false
+amount = 34
+lifetime = 0.93
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-8, -8, -8, 16, 16, 16)
+process_material = SubResource("ShaderMaterial_0e788")
+draw_pass_1 = ExtResource("6_xfiqf")
+script = ExtResource("7_hmwdu")
+
+[node name="Smoke" type="GPUParticles3D" parent="Right" unique_id=1886416421]
+cast_shadow = 0
+emitting = false
+amount = 4
+lifetime = 1.3900000000000001
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-8, -8, -8, 16, 16, 16)
+process_material = SubResource("ShaderMaterial_p5mmo")
+draw_pass_1 = ExtResource("8_ul3au")
+script = ExtResource("7_hmwdu")
+
+[node name="Lamp" type="Marker3D" parent="Right" unique_id=2132563857]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.03990163, -0.07225737, 0.40704638)
+gizmo_extents = 0.3
+script = ExtResource("9_pdr1x")
+color = Color(0.13333334, 0.84705883, 1, 1)
+gain = 1.25
+radius = 0.62
+channel = 2
+
+[node name="Small" type="Node3D" parent="." unique_id=1644387489]
+transform = Transform3D(1, 0, 0, 0, 0.8138785, 0.58103514, 0, -0.58103514, 0.8138785, 6.4, 0.22, -6.98)
+script = ExtResource("2_axwdw")
+index = 2
+picture = 7
+color = Color(1, 0.64705884, 0.22745098, 1)
+pulse_at = Vector3(5.4, 0, -6.6)
+
+[node name="Housing" type="Node3D" parent="Small" unique_id=119652142]
+script = ExtResource("3_vt14l")
+
+[node name="Model" parent="Small/Housing" unique_id=1288928042 instance=ExtResource("11_gtlsd")]
+
+[node name="Hit" type="StaticBody3D" parent="Small/Housing" unique_id=894221937]
+collision_layer = 4
+collision_mask = 0
+metadata/label = "Little amber sign"
+
+[node name="Shape" type="CollisionShape3D" parent="Small/Housing/Hit" unique_id=1811153159]
+shape = SubResource("BoxShape3D_qa5ia")
+
+[node name="Sparks" type="GPUParticles3D" parent="Small" unique_id=85063739]
+cast_shadow = 0
+emitting = false
+amount = 34
+lifetime = 0.93
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-8, -8, -8, 16, 16, 16)
+process_material = SubResource("ShaderMaterial_hukva")
+draw_pass_1 = ExtResource("6_xfiqf")
+script = ExtResource("7_hmwdu")
+
+[node name="Smoke" type="GPUParticles3D" parent="Small" unique_id=422901142]
+cast_shadow = 0
+emitting = false
+amount = 4
+lifetime = 1.3900000000000001
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-8, -8, -8, 16, 16, 16)
+process_material = SubResource("ShaderMaterial_5kvfk")
+draw_pass_1 = ExtResource("8_ul3au")
+script = ExtResource("7_hmwdu")
+
+[node name="Lamp" type="Marker3D" parent="Small" unique_id=107227868]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.2, -0.12197445, 0.34296095)
+gizmo_extents = 0.3
+script = ExtResource("9_pdr1x")
+color = Color(1, 0.64705884, 0.22745098, 1)
+gain = 0.7
+radius = 0.35
+channel = 3

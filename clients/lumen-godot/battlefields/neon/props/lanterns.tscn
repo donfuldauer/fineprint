@@ -1,0 +1,286 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://battlefields/neon/props/lantern.gd" id="1_c1n5m"]
+[ext_resource type="Script" path="res://battlefields/shared/handle.gd" id="2_sulek"]
+[ext_resource type="PackedScene" path="res://battlefields/neon/models/lantern0.glb" id="3_narwl"]
+[ext_resource type="Shader" path="res://battlefields/neon/particles/emit.gdshader" id="4_alb61"]
+[ext_resource type="QuadMesh" path="res://battlefields/neon/particles/glow.tres" id="5_hhh3y"]
+[ext_resource type="Script" path="res://battlefields/shared/burst.gd" id="6_x8cog"]
+[ext_resource type="Script" path="res://battlefields/neon/lamp.gd" id="7_wp8e1"]
+[ext_resource type="PackedScene" path="res://battlefields/neon/models/lantern1.glb" id="8_evyny"]
+[ext_resource type="PackedScene" path="res://battlefields/neon/models/lantern2.glb" id="9_1ngfe"]
+[ext_resource type="PackedScene" path="res://battlefields/neon/models/lantern3.glb" id="10_xuffy"]
+[ext_resource type="PackedScene" path="res://battlefields/neon/models/lantern4.glb" id="11_ggb58"]
+
+[sub_resource type="SphereShape3D" id="SphereShape3D_w3ajl"]
+radius = 0.34
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_mssbt"]
+shader = ExtResource("4_alb61")
+shader_parameter/velocity = Vector3(0, 0.9, 0.2)
+shader_parameter/spread = 0.8
+shader_parameter/life = 1.5
+shader_parameter/size = 0.08
+shader_parameter/even_growth = false
+shader_parameter/gravity = -0.4
+shader_parameter/drag = 1.4
+shader_parameter/color_a = Color(1, 0.6901961, 0.3764706, 1)
+shader_parameter/brightness = 3.0
+
+[sub_resource type="SphereShape3D" id="SphereShape3D_s04ky"]
+radius = 0.34
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_6qbki"]
+shader = ExtResource("4_alb61")
+shader_parameter/velocity = Vector3(0, 0.9, 0.2)
+shader_parameter/spread = 0.8
+shader_parameter/life = 1.5
+shader_parameter/size = 0.08
+shader_parameter/even_growth = false
+shader_parameter/gravity = -0.4
+shader_parameter/drag = 1.4
+shader_parameter/color_a = Color(1, 0.6901961, 0.3764706, 1)
+shader_parameter/brightness = 3.0
+
+[sub_resource type="SphereShape3D" id="SphereShape3D_3t4td"]
+radius = 0.34
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_n8dve"]
+shader = ExtResource("4_alb61")
+shader_parameter/velocity = Vector3(0, 0.9, 0.2)
+shader_parameter/spread = 0.8
+shader_parameter/life = 1.5
+shader_parameter/size = 0.08
+shader_parameter/even_growth = false
+shader_parameter/gravity = -0.4
+shader_parameter/drag = 1.4
+shader_parameter/color_a = Color(1, 0.6901961, 0.3764706, 1)
+shader_parameter/brightness = 3.0
+
+[sub_resource type="SphereShape3D" id="SphereShape3D_53fmn"]
+radius = 0.34
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_tph0o"]
+shader = ExtResource("4_alb61")
+shader_parameter/velocity = Vector3(0, 0.9, 0.2)
+shader_parameter/spread = 0.8
+shader_parameter/life = 1.5
+shader_parameter/size = 0.08
+shader_parameter/even_growth = false
+shader_parameter/gravity = -0.4
+shader_parameter/drag = 1.4
+shader_parameter/color_a = Color(1, 0.6901961, 0.3764706, 1)
+shader_parameter/brightness = 3.0
+
+[sub_resource type="SphereShape3D" id="SphereShape3D_4bkwj"]
+radius = 0.34
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_yeote"]
+shader = ExtResource("4_alb61")
+shader_parameter/velocity = Vector3(0, 0.9, 0.2)
+shader_parameter/spread = 0.8
+shader_parameter/life = 1.5
+shader_parameter/size = 0.08
+shader_parameter/even_growth = false
+shader_parameter/gravity = -0.4
+shader_parameter/drag = 1.4
+shader_parameter/color_a = Color(1, 0.6901961, 0.3764706, 1)
+shader_parameter/brightness = 3.0
+
+[node name="Lanterns" type="Node3D" unique_id=1167579063]
+
+[node name="Lantern0" type="Node3D" parent="." unique_id=553212684]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9.21126, 1.2597306, -5.9053736)
+script = ExtResource("1_c1n5m")
+
+[node name="Hang" type="Node3D" parent="Lantern0" unique_id=480061257]
+script = ExtResource("2_sulek")
+
+[node name="Model" parent="Lantern0/Hang" unique_id=1608821487 instance=ExtResource("3_narwl")]
+
+[node name="Hit" type="StaticBody3D" parent="Lantern0/Hang" unique_id=1200547568]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.32, 0)
+collision_layer = 4
+collision_mask = 0
+metadata/label = "Paper lantern"
+
+[node name="Shape" type="CollisionShape3D" parent="Lantern0/Hang/Hit" unique_id=136330341]
+shape = SubResource("SphereShape3D_w3ajl")
+
+[node name="Motes" type="GPUParticles3D" parent="Lantern0" unique_id=1275167956]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.35, 0)
+cast_shadow = 0
+emitting = false
+amount = 16
+lifetime = 1.735
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-8, -8, -8, 16, 16, 16)
+process_material = SubResource("ShaderMaterial_mssbt")
+draw_pass_1 = ExtResource("5_hhh3y")
+script = ExtResource("6_x8cog")
+
+[node name="Lamp" type="Marker3D" parent="Lantern0" unique_id=449084280]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.32, 0)
+gizmo_extents = 0.3
+script = ExtResource("7_wp8e1")
+color = Color(1, 0.3529412, 0.23529412, 1)
+gain = 0.55
+radius = 0.24
+channel = 10
+
+[node name="Lantern1" type="Node3D" parent="." unique_id=206973308]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -7.9728985, 0.991819, -6.099973)
+script = ExtResource("1_c1n5m")
+index = 1
+
+[node name="Hang" type="Node3D" parent="Lantern1" unique_id=1809765857]
+script = ExtResource("2_sulek")
+
+[node name="Model" parent="Lantern1/Hang" unique_id=1036211342 instance=ExtResource("8_evyny")]
+
+[node name="Hit" type="StaticBody3D" parent="Lantern1/Hang" unique_id=950116941]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.32, 0)
+collision_layer = 4
+collision_mask = 0
+metadata/label = "Paper lantern"
+
+[node name="Shape" type="CollisionShape3D" parent="Lantern1/Hang/Hit" unique_id=1672556793]
+shape = SubResource("SphereShape3D_s04ky")
+
+[node name="Motes" type="GPUParticles3D" parent="Lantern1" unique_id=2108268058]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.35, 0)
+cast_shadow = 0
+emitting = false
+amount = 16
+lifetime = 1.735
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-8, -8, -8, 16, 16, 16)
+process_material = SubResource("ShaderMaterial_6qbki")
+draw_pass_1 = ExtResource("5_hhh3y")
+script = ExtResource("6_x8cog")
+
+[node name="Lantern2" type="Node3D" parent="." unique_id=218835691]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -6.7387075, 0.8350996, -6.293917)
+script = ExtResource("1_c1n5m")
+index = 2
+
+[node name="Hang" type="Node3D" parent="Lantern2" unique_id=854927813]
+script = ExtResource("2_sulek")
+
+[node name="Model" parent="Lantern2/Hang" unique_id=816879783 instance=ExtResource("9_1ngfe")]
+
+[node name="Hit" type="StaticBody3D" parent="Lantern2/Hang" unique_id=152042869]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.32, 0)
+collision_layer = 4
+collision_mask = 0
+metadata/label = "Paper lantern"
+
+[node name="Shape" type="CollisionShape3D" parent="Lantern2/Hang/Hit" unique_id=327198446]
+shape = SubResource("SphereShape3D_3t4td")
+
+[node name="Motes" type="GPUParticles3D" parent="Lantern2" unique_id=116650761]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.35, 0)
+cast_shadow = 0
+emitting = false
+amount = 16
+lifetime = 1.735
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-8, -8, -8, 16, 16, 16)
+process_material = SubResource("ShaderMaterial_n8dve")
+draw_pass_1 = ExtResource("5_hhh3y")
+script = ExtResource("6_x8cog")
+
+[node name="Lamp" type="Marker3D" parent="Lantern2" unique_id=1462678593]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.32, 0)
+gizmo_extents = 0.3
+script = ExtResource("7_wp8e1")
+color = Color(1, 0.2901961, 0.47058824, 1)
+gain = 0.55
+radius = 0.24
+channel = 12
+
+[node name="Lantern3" type="Node3D" parent="." unique_id=223484516]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5.4956117, 0.7768668, -6.489261)
+script = ExtResource("1_c1n5m")
+index = 3
+
+[node name="Hang" type="Node3D" parent="Lantern3" unique_id=107972633]
+script = ExtResource("2_sulek")
+
+[node name="Model" parent="Lantern3/Hang" unique_id=1478744075 instance=ExtResource("10_xuffy")]
+
+[node name="Hit" type="StaticBody3D" parent="Lantern3/Hang" unique_id=777357800]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.32, 0)
+collision_layer = 4
+collision_mask = 0
+metadata/label = "Paper lantern"
+
+[node name="Shape" type="CollisionShape3D" parent="Lantern3/Hang/Hit" unique_id=2003148365]
+shape = SubResource("SphereShape3D_53fmn")
+
+[node name="Motes" type="GPUParticles3D" parent="Lantern3" unique_id=1721972398]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.35, 0)
+cast_shadow = 0
+emitting = false
+amount = 16
+lifetime = 1.735
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-8, -8, -8, 16, 16, 16)
+process_material = SubResource("ShaderMaterial_tph0o")
+draw_pass_1 = ExtResource("5_hhh3y")
+script = ExtResource("6_x8cog")
+
+[node name="Lantern4" type="Node3D" parent="." unique_id=321454469]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4.2219334, 0.8559089, -6.68941)
+script = ExtResource("1_c1n5m")
+index = 4
+
+[node name="Hang" type="Node3D" parent="Lantern4" unique_id=1931153168]
+script = ExtResource("2_sulek")
+
+[node name="Model" parent="Lantern4/Hang" unique_id=518274254 instance=ExtResource("11_ggb58")]
+
+[node name="Hit" type="StaticBody3D" parent="Lantern4/Hang" unique_id=1569390571]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.32, 0)
+collision_layer = 4
+collision_mask = 0
+metadata/label = "Paper lantern"
+
+[node name="Shape" type="CollisionShape3D" parent="Lantern4/Hang/Hit" unique_id=1304050598]
+shape = SubResource("SphereShape3D_4bkwj")
+
+[node name="Motes" type="GPUParticles3D" parent="Lantern4" unique_id=956920024]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.35, 0)
+cast_shadow = 0
+emitting = false
+amount = 16
+lifetime = 1.735
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-8, -8, -8, 16, 16, 16)
+process_material = SubResource("ShaderMaterial_yeote")
+draw_pass_1 = ExtResource("5_hhh3y")
+script = ExtResource("6_x8cog")
+
+[node name="Lamp" type="Marker3D" parent="Lantern4" unique_id=2103861365]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.32, 0)
+gizmo_extents = 0.3
+script = ExtResource("7_wp8e1")
+color = Color(1, 0.3529412, 0.23529412, 1)
+gain = 0.55
+radius = 0.24
+channel = 14

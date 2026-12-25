@@ -1,0 +1,19 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://battlefields/neon/shaders/deck.gdshader" id="1"]
+[ext_resource type="Texture2D" path="res://battlefields/neon/textures/deck_albedo.webp" id="2"]
+[ext_resource type="Texture2D" path="res://battlefields/neon/textures/deck_rough.webp" id="3"]
+[ext_resource type="Texture2D" path="res://battlefields/neon/textures/deck_relief.webp" id="4"]
+[ext_resource type="Texture2D" path="res://battlefields/neon/textures/deck_lines.png" id="5"]
+[ext_resource type="Cubemap" path="res://battlefields/neon/textures/skyline.exr" id="6"]
+
+[resource]
+shader = ExtResource("1")
+shader_parameter/plate_albedo = ExtResource("2")
+shader_parameter/plate_rough = ExtResource("3")
+shader_parameter/plate_relief = ExtResource("4")
+shader_parameter/plate_lines = ExtResource("5")
+shader_parameter/skyline = ExtResource("6")
+shader_parameter/lamp_at = PackedVector4Array(-10.8, 0.88, -4.95, 0.62, 10.8, 0.88, -4.95, 0.62, 6.2, 0.32, -6.63, 0.35, 9.35, -0.1, -1.4, 0.3, 0.6, 0.36, -7.1, 0.2, -9.15, 0.3, -1.35, 0.2, -9.2113, 0.93973, -5.9054, 0.24, -6.7387, 0.5151, -6.2939, 0.24, -4.2219, 0.53591, -6.6894, 0.24, -9.5, 15, -15, 1.5, 8.5, 19, -17, 1.7, 3, 22, -18, 6)
+shader_parameter/lamp_color = PackedVector3Array(1.25, 0.035533, 0.3593, 0.019995, 0.85836, 1.25, 0.7, 0.26338, 0.029618, 0.5, 0.16157, 0.053512, 0.0063985, 0.27467, 0.4, 0.01068, 0.17327, 0.3, 0.55, 0.056233, 0.024852, 0.55, 0.037663, 0.1033, 0.55, 0.056233, 0.024852, 1, 0.028426, 0.28744, 0.014397, 0.61802, 0.9, 0, 0, 0)
+shader_parameter/wave_at = PackedVector4Array(0, 0, -99, 0, 0, 0, -99, 0, 0, 0, -99, 0, 0, 0, -99, 0)

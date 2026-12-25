@@ -1,0 +1,106 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://battlefields/neon/props/vent.gd" id="1_rhwpk"]
+[ext_resource type="PackedScene" path="res://battlefields/neon/models/lid.glb" id="2_sr1jg"]
+[ext_resource type="Shader" path="res://battlefields/neon/particles/emit.gdshader" id="3_xll1l"]
+[ext_resource type="QuadMesh" path="res://battlefields/neon/particles/spark.tres" id="4_qw4jw"]
+[ext_resource type="Script" path="res://battlefields/shared/burst.gd" id="5_vjili"]
+[ext_resource type="QuadMesh" path="res://battlefields/neon/particles/puff.tres" id="6_hqr88"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_xjeqs"]
+size = Vector3(1.3, 1.4, 1.35)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_peghw"]
+shader = ExtResource("3_xll1l")
+shader_parameter/velocity = Vector3(0.5, 4.5, 0.3)
+shader_parameter/spread = 1.8
+shader_parameter/life = 0.9
+shader_parameter/size = 0.045
+shader_parameter/even_growth = true
+shader_parameter/gravity = 9.0
+shader_parameter/ground = 0.02
+shader_parameter/color_a = Color(1, 0.5411765, 0.23529412, 1)
+shader_parameter/brightness = 4.0
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_a8ipe"]
+shader = ExtResource("3_xll1l")
+shader_parameter/velocity = Vector3(0.5, 6.5, 0.4)
+shader_parameter/spread = 1.3
+shader_parameter/life = 1.7
+shader_parameter/size = 0.5
+shader_parameter/grow = 4.4
+shader_parameter/even_growth = false
+shader_parameter/gravity = -0.5
+shader_parameter/drag = 2.2
+shader_parameter/stagger = 0.9
+shader_parameter/color_a = Color(1, 0.7868741, 0.7645369, 1)
+shader_parameter/brightness = 0.55
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_sulah"]
+shader = ExtResource("3_xll1l")
+shader_parameter/velocity = Vector3(0.12, 0.62, 0.05)
+shader_parameter/spread = 0.16
+shader_parameter/life = 2.8
+shader_parameter/size = 0.34
+shader_parameter/grow = 3.4
+shader_parameter/even_growth = false
+shader_parameter/drag = 0.4
+shader_parameter/color_a = Color(0.8619925, 0.9110838, 1, 1)
+shader_parameter/brightness = 0.42
+
+[node name="Vent" type="Node3D" unique_id=193647121]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9.7, -0.6, 0.72)
+script = ExtResource("1_rhwpk")
+
+[node name="Lid" parent="." unique_id=1695798042 instance=ExtResource("2_sr1jg")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.36, 1, 0)
+
+[node name="Hit" type="StaticBody3D" parent="." unique_id=719871913]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.6, 0)
+collision_layer = 4
+collision_mask = 0
+metadata/label = "Steam vent"
+
+[node name="Shape" type="CollisionShape3D" parent="Hit" unique_id=863477835]
+shape = SubResource("BoxShape3D_xjeqs")
+
+[node name="Sparks" type="GPUParticles3D" parent="." unique_id=1036116633]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0)
+cast_shadow = 0
+emitting = false
+amount = 26
+lifetime = 1.045
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-8, -8, -8, 16, 16, 16)
+process_material = SubResource("ShaderMaterial_peghw")
+draw_pass_1 = ExtResource("4_qw4jw")
+script = ExtResource("5_vjili")
+
+[node name="Blast" type="GPUParticles3D" parent="." unique_id=1106874594]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0)
+cast_shadow = 0
+emitting = false
+amount = 54
+lifetime = 2.865
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-8, -8, -8, 16, 16, 16)
+process_material = SubResource("ShaderMaterial_a8ipe")
+draw_pass_1 = ExtResource("6_hqr88")
+script = ExtResource("5_vjili")
+
+[node name="Steam" type="GPUParticles3D" parent="." unique_id=756293993]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0)
+cast_shadow = 0
+amount = 16
+lifetime = 3.23
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-8, -8, -8, 16, 16, 16)
+process_material = SubResource("ShaderMaterial_sulah")
+draw_pass_1 = ExtResource("6_hqr88")

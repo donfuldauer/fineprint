@@ -1,0 +1,75 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://battlefields/neon/city.gd" id="1_kwfoq"]
+[ext_resource type="Material" path="res://battlefields/neon/materials/sky.tres" id="2_8gqhx"]
+[ext_resource type="Material" path="res://battlefields/neon/materials/streets.tres" id="3_t1dh5"]
+[ext_resource type="Material" path="res://battlefields/neon/materials/towers.tres" id="4_lrcvq"]
+[ext_resource type="Material" path="res://battlefields/neon/materials/signs.tres" id="5_ioxso"]
+[ext_resource type="MultiMesh" path="res://battlefields/neon/models/towers.multimesh" id="6_638np"]
+[ext_resource type="Shader" path="res://battlefields/neon/particles/traffic.gdshader" id="7_p8knp"]
+[ext_resource type="Material" path="res://battlefields/neon/materials/traffic.tres" id="8_3aj00"]
+[ext_resource type="Script" path="res://battlefields/shared/drift.gd" id="9_brh8l"]
+[ext_resource type="MultiMesh" path="res://battlefields/neon/models/signs.multimesh" id="10_7hios"]
+[ext_resource type="PackedScene" path="res://battlefields/neon/models/fish.glb" id="11_rg82r"]
+[ext_resource type="Material" path="res://battlefields/neon/materials/giant_fish.tres" id="12_coyrk"]
+
+[sub_resource type="SphereMesh" id="SphereMesh_hpodg"]
+radius = 260.0
+height = 520.0
+radial_segments = 32
+rings = 20
+
+[sub_resource type="PlaneMesh" id="PlaneMesh_g0o1f"]
+size = Vector2(420, 420)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_dxu2r"]
+shader = ExtResource("7_p8knp")
+
+[sub_resource type="QuadMesh" id="QuadMesh_jbybk"]
+material = ExtResource("8_3aj00")
+
+[node name="City" type="Node3D" unique_id=1301646057]
+script = ExtResource("1_kwfoq")
+materials = Array[ShaderMaterial]([ExtResource("2_8gqhx"), ExtResource("3_t1dh5"), ExtResource("4_lrcvq"), ExtResource("5_ioxso")])
+
+[node name="Sky" type="MeshInstance3D" parent="." unique_id=1039774882]
+material_override = ExtResource("2_8gqhx")
+cast_shadow = 0
+mesh = SubResource("SphereMesh_hpodg")
+
+[node name="Streets" type="MeshInstance3D" parent="." unique_id=1376089590]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -64, -60)
+material_override = ExtResource("3_t1dh5")
+cast_shadow = 0
+mesh = SubResource("PlaneMesh_g0o1f")
+
+[node name="Towers" type="MultiMeshInstance3D" parent="." unique_id=774543295]
+material_override = ExtResource("4_lrcvq")
+cast_shadow = 0
+multimesh = ExtResource("6_638np")
+
+[node name="Traffic" type="GPUParticles3D" parent="." unique_id=566704459]
+cast_shadow = 0
+amount = 620
+lifetime = 60.0
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-190, -70, -200, 380, 70, 340)
+process_material = SubResource("ShaderMaterial_dxu2r")
+draw_pass_1 = SubResource("QuadMesh_jbybk")
+script = ExtResource("9_brh8l")
+count = 620
+
+[node name="Signs" type="MultiMeshInstance3D" parent="." unique_id=1408997343]
+material_override = ExtResource("5_ioxso")
+cast_shadow = 0
+multimesh = ExtResource("10_7hios")
+
+[node name="GiantFish" parent="." unique_id=1483879165 instance=ExtResource("11_rg82r")]
+transform = Transform3D(-6.2666154, 0, -4.9728794, 0, 8, 0, 4.9728794, 0, -6.2666154, 24.9, 9, -48.8)
+
+[node name="Fish" parent="GiantFish" index="0" unique_id=197574021]
+material_override = ExtResource("12_coyrk")
+
+[editable path="GiantFish"]
