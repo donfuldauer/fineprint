@@ -1940,7 +1940,7 @@ struct Row {
     /// How many questions the effect asks player 1 before the one at which the match waits.
     asks: usize,
     /// The issue that covers a known leak in these of [`CELLS`]. Forks of the row differ there.
-    leaks: Option<(u32, [bool; 4])>,
+    leaks: Option<(&'static str, [bool; 4])>,
     /// In which of [`CELLS`] every fork is refused, so that only the refusals are compared.
     refused: [bool; 4],
     /// Whether player 1 saw the hand of player 2, which every fork must then have.
@@ -2035,7 +2035,7 @@ impl Row {
         self
     }
 
-    fn leaks(mut self, issue: u32, cells: [bool; 4]) -> Row {
+    fn leaks(mut self, issue: &'static str, cells: [bool; 4]) -> Row {
         self.leaks = Some((issue, cells));
         self
     }
@@ -2075,7 +2075,7 @@ fn rows_seen_before_a_pick() -> Vec<Row> {
             later(5),
         )
         .hand_seen()
-        .leaks(454, AFTER_ABILITY)
+        .leaks("#454", AFTER_ABILITY)
         .refused(SPELL_ONLY),
         row(
             "look at a hand of 3, one card on top",
@@ -2085,7 +2085,7 @@ fn rows_seen_before_a_pick() -> Vec<Row> {
         )
         .hand_seen()
         .hand(3)
-        .leaks(454, AFTER),
+        .leaks("#454", AFTER),
         row(
             "look at a hand of 4 kinds, one card on top",
             Nothing,
@@ -2104,7 +2104,7 @@ fn rows_seen_before_a_pick() -> Vec<Row> {
         .hand_seen()
         .kinds(3),
         row("look at a library, search", Nothing, look_find(), later(5))
-            .leaks(454, AFTER_ABILITY)
+            .leaks("#454", AFTER_ABILITY)
             .refused(SPELL_ONLY),
         row(
             "look at a library, search with a hand of 3",
@@ -2113,7 +2113,7 @@ fn rows_seen_before_a_pick() -> Vec<Row> {
             later(3),
         )
         .hand(3)
-        .leaks(454, AFTER),
+        .leaks("#454", AFTER),
         row(
             "another deal, look at a library, search",
             Deal,
@@ -2154,8 +2154,8 @@ fn rows_seen_and_lost() -> Vec<Row> {
     let o2 = vec![bottom.clone(), look(&hand), ask(), bottom];
     vec![
         row("secret order, look at the top card", Nothing, n1, later(5)),
-        row("hand card on top, look at it", Nothing, n2, later(5)).leaks(454, AFTER),
-        row("shuffle, look at the top card", Order(5), n3, first(5)).leaks(454, AFTER_SPELL),
+        row("hand card on top, look at it", Nothing, n2, later(5)).leaks("#454", AFTER),
+        row("shuffle, look at the top card", Order(5), n3, first(5)).leaks("#454", AFTER_SPELL),
         row("look at the top 5", Order(5), n4, first(5)).kinds(4),
         row("look at the top card, search", Order(5), n6, first(5)),
         row("look at the top card", Order(5), n8.clone(), first(5)),
@@ -2166,7 +2166,7 @@ fn rows_seen_and_lost() -> Vec<Row> {
             n10,
             first(5),
         )
-        .leaks(454, AFTER),
+        .leaks("#454", AFTER),
         // The same card is picked, and then another copy of a card is shown.
         row(
             "hand card to the bottom, look at the top",
@@ -2174,7 +2174,7 @@ fn rows_seen_and_lost() -> Vec<Row> {
             m1,
             first(5),
         )
-        .leaks(454, AFTER),
+        .leaks("#454", AFTER),
         // Then the same cards are shown in another order.
         row(
             "hand card to the bottom, look at the top 5",
@@ -2183,7 +2183,7 @@ fn rows_seen_and_lost() -> Vec<Row> {
             first(5),
         )
         .salts(16)
-        .leaks(454, AFTER_SPELL)
+        .leaks("#454", AFTER_SPELL)
         .refused(AFTER_ABILITY),
         row(
             "hand card to the bottom, look at the hand",
@@ -2213,7 +2213,7 @@ fn rows_with_known_leaks() -> Vec<Row> {
             first(2),
         )
         .kinds(4)
-        .leaks(476, ALL),
+        .leaks("#476 case 1", ALL),
         row(
             "search to the battlefield",
             Order(5),
@@ -2221,7 +2221,7 @@ fn rows_with_known_leaks() -> Vec<Row> {
             first(5),
         )
         .kinds(4)
-        .leaks(476, ABILITY_ONLY),
+        .leaks("#476 case 2", ABILITY_ONLY),
         row(
             "a hand card shown to its owner's side",
             Shown,
@@ -2229,7 +2229,9 @@ fn rows_with_known_leaks() -> Vec<Row> {
             first(5),
         )
         .kinds(4)
-        .leaks(476, ALL),
+        .leaks("#476 case 3", ALL),
+        // Inside the resolution, the save and the keys told the pick before #421 too, but not the
+        // checkpoint, which now covers the answers of an unfinished action.
         row(
             "hidden pick that stays, look at the hand",
             Nothing,
@@ -2237,10 +2239,10 @@ fn rows_with_known_leaks() -> Vec<Row> {
             later(5),
         )
         .kinds(4)
-        .leaks(476, ALL),
+        .leaks("#476 case 4", ALL),
         row("draw", Order(60), vec![draw], first(2))
             .kinds(4)
-            .leaks(454, AFTER),
+            .leaks("#454", AFTER),
         // Which copy of the card player 1 still identifies.
         row(
             "look at the top card, know it",
@@ -2248,14 +2250,14 @@ fn rows_with_known_leaks() -> Vec<Row> {
             vec![look(&top(1))],
             first(5),
         )
-        .leaks(454, ALL),
+        .leaks("#454", ALL),
         row(
             "hand card to the bottom, look at the top card, know it",
             Order(5),
             copy,
             first(5),
         )
-        .leaks(454, INSIDE)
+        .leaks("#454", INSIDE)
         .refused(AFTER),
     ]
 }
@@ -2467,8 +2469,26 @@ struct Compared {
     groups: Vec<usize>,
     pairs: usize,
     differ: usize,
+    /// In what they differ: `save`, `checkpoint`, `keys` or `refusal`, which is whether a fork is
+    /// refused, and the error.
+    outputs: BTreeSet<&'static str>,
     forks: usize,
     accepted: usize,
+}
+
+/// The outputs in which two forks differ (see [`Compared::outputs`]).
+fn differences(a: &Fork, b: &Fork) -> Vec<&'static str> {
+    let (Ok(a), Ok(b)) = (a, b) else {
+        return if a == b { vec![] } else { vec!["refusal"] };
+    };
+    let all = [
+        ("save", a.0 != b.0),
+        ("checkpoint", a.1 != b.1),
+        ("keys", a.2 != b.2),
+    ];
+    all.into_iter()
+        .filter_map(|(o, d)| d.then_some(o))
+        .collect()
 }
 
 fn compare(row: &Row, inside: bool, by_spell: bool) -> Compared {
@@ -2501,6 +2521,7 @@ fn compare(row: &Row, inside: bool, by_spell: bool) -> Compared {
                     Some(first) => {
                         out.pairs += 1;
                         out.differ += usize::from(*first != fork);
+                        out.outputs.extend(differences(first, &fork));
                     }
                 }
             }
@@ -2519,7 +2540,14 @@ fn check(rows: Vec<Row>) {
             assert!(found.groups.iter().any(|&n| n > 1), "{at}: {found:?}");
             match row.leaks {
                 Some((issue, cells)) if cells[cell] => {
-                    assert!(found.differ > 0, "{at}: is #{issue} fixed? {found:?}");
+                    assert!(found.differ > 0, "{at}: is {issue} fixed? {found:?}");
+                    // Never in the refusal. In case 2 the checkpoint is equal after the
+                    // resolution, as it was before #421.
+                    let mut outputs = BTreeSet::from(["save", "checkpoint", "keys"]);
+                    if issue == "#476 case 2" && !inside {
+                        outputs.remove("checkpoint");
+                    }
+                    assert_eq!(found.outputs, outputs, "{at}: {issue}");
                 }
                 _ => assert_eq!(found.differ, 0, "{at}: {found:?}"),
             }
