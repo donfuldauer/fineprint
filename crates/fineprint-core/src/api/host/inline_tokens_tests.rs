@@ -1251,7 +1251,16 @@ fn req_dsl_014_every_expansion_passes_the_check() {
                 continue;
             };
             expanded += 1;
-            assert_eq!(holding(e.abilities), Ok(()), "{k:?}");
+            for ability in e.abilities {
+                let fixed = matches!(ability, AbilityAST::Static(_));
+                if let Err(why) = holding(vec![ability]) {
+                    // The host carries out these itself, for the keyword only. A card that has
+                    // such a static ability in print can't use it.
+                    let own = ["REMOVE_CARD_TYPES", "ADD_ALL_CREATURE_TYPES"];
+                    let own = own.iter().any(|op| why.contains(op));
+                    assert!(fixed && own, "{k:?}: {why}");
+                }
+            }
             // The walk expands the keyword itself, printed and granted.
             assert_eq!(holding(vec![AbilityAST::Keyword(k.clone())]), Ok(()));
             let grant = json!({"op":"ADD_KEYWORD","keyword":m.id,"params":k.params});
@@ -1375,4 +1384,411 @@ fn req_api_005_logs_with_a_card_that_is_refused_now_do_not_load() {
     log.header.format_hash = crate::replay::format_hash(&log.header.format).expect("hash");
     let refused = load(&log).expect_err("refused");
     assert!(matches!(refused, ReplayError::Api(_)), "{refused}");
+}
+
+/// The card kind and an ability "held" of each kind and at each depth that has the characteristic
+/// effects `list`. The last one is a static ability.
+fn changing(list: &Value) -> Vec<(&'static str, Value)> {
+    let effect = lasting(list);
+    let fixed = |id: &str| json!({"kind":"STATIC","abilityId":id,"effects":list});
+    let mut out = holders(&effect);
+    let nested = nestings(&effect).into_iter();
+    out.extend(nested.map(|i| ("Artifact", activated("held", i))));
+    out.push((
+        "Sorcery",
+        json!({"kind":"SPELL","abilityId":"held","effect":[],
+            "modes":{"min":1,"max":1,"modes":[{"id":"m","effect":[effect]}]}}),
+    ));
+    let inner = json!({"op":"ADD_ABILITY","ability":fixed("inner")});
+    out.push(("Artifact", grants("held", inner)));
+    out.push(("Artifact", fixed("held")));
+    out
+}
+
+/// An instruction that creates the characteristic effects `list`.
+fn lasting(list: &Value) -> Value {
+    json!({"op":"CREATE_CONTINUOUS_EFFECT","duration":{"kind":"UNTIL_END_OF_TURN"},"effects":list})
+}
+
+/// One effect of `m` in `layer` on its source.
+fn change(layer: &str, m: Value) -> Value {
+    json!({"type":"CHAR","layer":layer,"affected":{"ref":"SELF"},"modification":m})
+}
+
+/// [`change`] on the objects of the effect in layer `of`.
+fn linked(of: &str, layer: &str, m: Value) -> Value {
+    json!({"type":"CHAR","layer":layer,"affected":{"sameAsLayer":of},"modification":m})
+}
+
+/// A keyword ability to grant, without an id if `id` is empty.
+fn keyword(id: &str, name: &str) -> Value {
+    let mut out = json!({"kind":"KEYWORD","keyword":name});
+    if !id.is_empty() {
+        out["abilityId"] = json!(id);
+    }
+    out
+}
+
+/// Modifications that no object can get, with their layer and what the reason holds beside the
+/// operation.
+fn refused_modifications() -> Vec<(&'static str, Value, &'static str)> {
+    let text = |category: &str, from: &str, to: &str| json!({"op":"REPLACE_TEXT_WORD","category":category,"from":from,"to":to});
+    let base = json!({"op":"SET_BASE_PT","power":1,"toughness":1});
+    let mut odd = base.clone();
+    odd["more"] = json!(1);
+    let later = json!({"op":"MODIFY_PT","power":{"MEMORY":"later"},"toughness":1});
+    let flying = json!({"op":"ADD_KEYWORD","keyword":"FLYING"});
+    let mut out = vec![
+        ("3", text("COLOR_WORD", "", "blue"), "word"),
+        ("3", text("COLOR_WORD", "red", ""), "word"),
+        ("3", text("NO_SUCH", "red", "blue"), "malformed"),
+        ("3", text("CARD_NAME", "one", "other"), "CARD_NAME"),
+        ("3", json!({"op":"REMOVE_BRACKETED_TEXT","more":1}), ""),
+        ("4", json!({"op":"SET_TYPES"}), ""),
+        ("4", json!({"op":"SET_TYPES","subtypes":7}), "subtypes"),
+        ("4", json!({"op":"ADD_TYPES","cardTypes":[""]}), "cardTypes"),
+        ("4", json!({"op":"ADD_TYPES","colors":["G"]}), ""),
+        ("5", json!({"op":"SET_COLORS"}), ""),
+        ("5", json!({"op":"SET_COLORS","colors":["teal"]}), ""),
+        ("6", json!({"op":"ADD_KEYWORD","keyword":"1st"}), "keyword"),
+        ("6", json!({"op":"REMOVE_KEYWORD"}), ""),
+        ("6", json!({"op":"REMOVE_KEYWORD","keyword":"FLYING"}), ""),
+        ("6", json!({"op":"REMOVE_ALL_ABILITIES","more":1}), ""),
+        ("6", json!({"op":"NO_SUCH_OP"}), ""),
+        ("6", json!({"op":"ADD_ABILITY"}), ""),
+        ("6", json!({"op":"ADD_ABILITIES","abilities":[]}), ""),
+        ("7b", odd, ""),
+        ("7d", json!({"op":"SWITCH_PT"}), ""),
+        // Well-formed, but in a layer that isn't theirs (CR 613.1).
+        ("5", json!({"op":"REMOVE_ALL_ABILITIES"}), "layer 5"),
+        ("4", flying, "layer 4"),
+        ("6", json!({"op":"ADD_TYPES","subtypes":["Elf"]}), "layer 6"),
+        ("4", json!({"op":"REMOVE_BRACKETED_TEXT"}), "layer 4"),
+        ("7b", later, "layer 7b"),
+        // It defines no characteristic (CR 613.4a).
+        ("7a", base, "layer 7a"),
+    ];
+    for (ability, why) in [
+        (json!(7), ""),
+        (json!("flying"), ""),
+        (keyword("", "FLYING"), "abilityId"),
+        (keyword("k", "double-strike"), "double-strike"),
+        // CR 702.21. No macro can carry it out.
+        (keyword("k", "WARD"), "parameter"),
+        (keyword("k", "WARD_2"), "parameter"),
+    ] {
+        let several = json!([keyword("good", "FLYING"), ability]);
+        out.push(("6", json!({"op":"ADD_ABILITY","ability":ability}), why));
+        out.push(("6", json!({"op":"ADD_ABILITIES","abilities":several}), why));
+    }
+    out
+}
+
+/// Links that name no effect that the group could follow (CR 613.6).
+fn bad_links() -> [Value; 2] {
+    let pump = || json!({"op":"MODIFY_PT","power":1,"toughness":1});
+    let types = change("4", json!({"op":"ADD_TYPES","subtypes":["Elf"]}));
+    let colors = change("5", json!({"op":"SET_COLORS","colors":["G"]}));
+    let set = json!({"op":"SET_BASE_PT","power":1,"toughness":1});
+    [
+        json!([types, colors, linked("5", "7c", pump())]),
+        json!([change("7c", pump()), linked("7c", "7b", set)]),
+    ]
+}
+
+/// REQ-ING-007, REQ-ING-008, REQ-ING-009, REQ-ING-010a, REQ-DSL-014, REQ-LAYER-001, CR 613.1: a
+/// modification that play can't carry out is a fault in every kind of ability, also in a branch not
+/// taken and in a granted ability, and an override with it is refused.
+#[test]
+fn req_ing_007_modifications_that_play_refuses_are_faults() {
+    for (layer, m, part) in refused_modifications() {
+        let op = m["op"].as_str().expect("operation").to_owned();
+        for (kind, ability) in changing(&json!([change(layer, m)])) {
+            unusable(kind, &ability, &[&op, part]);
+        }
+    }
+}
+
+/// REQ-ING-007, REQ-ING-009, REQ-LAYER-003, CR 613.6: the same for an effect whose `sameAsLayer`
+/// has no effect to follow.
+#[test]
+fn req_layer_003_links_without_an_anchor_are_faults() {
+    for list in bad_links() {
+        for (kind, ability) in changing(&list) {
+            unusable(kind, &ability, &["sameAsLayer", " layer "]);
+        }
+    }
+    // The DSL refuses this one in a static ability.
+    let grant = json!({"op":"ADD_KEYWORD","keyword":"FLYING"});
+    for (kind, ability) in holders(&lasting(&json!([linked("4", "6", grant)]))) {
+        unusable(kind, &ability, &["sameAsLayer", "ADD_KEYWORD"]);
+    }
+}
+
+/// REQ-ING-007, REQ-ING-010a: a later ability and the other face are examined too. A token that
+/// can't be created is reported first.
+#[test]
+fn req_ing_010a_modifications_are_found_on_each_face_and_after_the_tokens() {
+    let bad = |id: &str| activated(id, resolved("6", json!({"op":"NO_SUCH_OP"})));
+    let good = activated("first", resolved("6", json!({"op":"REMOVE_ALL_ABILITIES"})));
+    let d = card("test.maker", "Artifact", json!([good, bad("held")]));
+    assert!(fault(&d).expect("fault").contains("NO_SUCH_OP"));
+    let mut d = card("test.maker", "Artifact", json!([good]));
+    let mut back = d.faces[0].clone();
+    back.face_kind = FaceKind::Back;
+    back.abilities = vec![serde_json::from_value(bad("held")).expect("back")];
+    d.faces.push(back);
+    d.layout = LayoutBehavior::DfcNonmodal;
+    assert!(fault(&d).expect("fault").contains("NO_SUCH_OP"));
+
+    let maker = activated("held", token(""));
+    let d = card("test.maker", "Artifact", json!([bad("first"), maker]));
+    assert!(fault(&d).expect("fault").contains("invalid token"));
+    // Within one ability too.
+    let both = json!({"op":"IF",
+        "cond":{"pred":"COMPARE","cmp":"EQ","lhs":{"LITERAL":1},"rhs":{"LITERAL":1}},
+        "then":[token("")],"else":[resolved("6", json!({"op":"NO_SUCH_OP"}))]});
+    let d = card("test.maker", "Artifact", json!([activated("held", both)]));
+    assert!(fault(&d).expect("fault").contains("invalid token"));
+}
+
+/// Effects that play carries out.
+fn accepted_effects() -> Vec<Value> {
+    let words = json!({"op":"REPLACE_TEXT_WORD","category":"COLOR_WORD","from":"red","to":"blue"});
+    let types = json!({"op":"ADD_TYPES","subtypes":["Elf"]});
+    let pump = json!({"op":"MODIFY_PT","power":1,"toughness":-1});
+    let gain = json!({"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":1}});
+    let mut warded = keyword("w", "WARD");
+    warded["params"] = json!({"cost":[{"cost":"PAY_MANA","mana":"{2}"}]});
+    let several = json!([keyword("f", "FLYING"), warded]);
+    let unknown = keyword("n", "NO_SUCH_KEYWORD");
+    let mut out: Vec<Value> = [
+        ("3", words),
+        ("3", json!({"op":"REMOVE_BRACKETED_TEXT"})),
+        ("4", types.clone()),
+        ("4", json!({"op":"SET_TYPES","cardTypes":["Artifact"]})),
+        ("5", json!({"op":"SET_COLORS","colors":["G","U"]})),
+        ("5", json!({"op":"SET_COLORS","colors":[]})),
+        ("6", json!({"op":"REMOVE_ALL_ABILITIES"})),
+        ("6", json!({"op":"ADD_KEYWORD","keyword":"FLYING"})),
+        (
+            "6",
+            json!({"op":"ADD_ABILITY","ability":activated("a", gain)}),
+        ),
+        ("6", json!({"op":"ADD_ABILITY","ability":unknown})),
+        ("6", json!({"op":"ADD_ABILITIES","abilities":several})),
+        ("7b", json!({"op":"SET_BASE_PT","power":3,"toughness":3})),
+        ("7c", pump.clone()),
+    ]
+    .into_iter()
+    .map(|(layer, m)| json!([change(layer, m)]))
+    .collect();
+    let flying = json!({"op":"ADD_ABILITIES","abilities":[keyword("f", "FLYING")]});
+    out.push(json!([
+        change("4", types),
+        linked("4", "6", flying),
+        linked("4", "7c", pump),
+    ]));
+    out
+}
+
+/// REQ-ING-007, REQ-ING-008, CR 613.1, 613.6: what play carries out stays accepted wherever it is, and
+/// a match applies it without a fault.
+#[test]
+fn req_ing_008_modifications_that_work_stay_accepted() {
+    for list in accepted_effects() {
+        for (kind, ability) in changing(&list) {
+            let d = card("test.maker", kind, json!([ability]));
+            assert_eq!(fault(&d), None, "{ability}");
+            assert_eq!(registered(&d), (SupportStatus::AutoParsed, vec![]));
+        }
+        let fixed = json!({"kind":"STATIC","abilityId":"held","effects":list});
+        let user = activated("use", lasting(&list));
+        let cards = [
+            card("test.maker", "Artifact", json!([fixed])),
+            card("test.user", "Artifact", json!([user])),
+        ];
+        let mut seen = BTreeSet::new();
+        let (_, _, ended) = play(&cards, 30, |e, id| note_faults(e, id, &mut seen));
+        assert_eq!(ended, None, "{list}");
+        assert_eq!(seen, BTreeSet::new(), "{list}");
+    }
+}
+
+/// REQ-ING-008, CR 101.3, 611.2c: what depends on the match is no fault: a number, the objects, the
+/// text of an object and the zone or the condition of a static ability.
+#[test]
+fn req_ing_008_what_only_play_knows_is_no_fault() {
+    let pump = |n: Value| json!({"op":"MODIFY_PT","power":n,"toughness":n});
+    let mut lists: Vec<Value> = [
+        json!({"MEMORY":"later"}),
+        json!({"ATTR":{"ref":"SELF","attr":"POWER"}}),
+        json!({"MATH":{"op":"ADD","lhs":{"LITERAL":1},"rhs":{"MEMORY":"later"}}}),
+        json!({"COUNT":{"zones":["HAND"]}}),
+    ]
+    .into_iter()
+    .map(|n| json!([change("7c", pump(n))]))
+    .collect();
+    for affected in [
+        json!({"ref":"BOUND","var":"$o"}),
+        json!({"ref":"TARGET","slot":0}),
+        json!({"zones":["HAND"],"pred":"IS_CREATURE"}),
+    ] {
+        let mut chosen = change("7c", pump(json!(1)));
+        chosen["affected"] = affected;
+        lists.push(json!([chosen]));
+    }
+    for list in lists {
+        for (kind, ability) in changing(&list) {
+            let d = card("test.maker", kind, json!([ability]));
+            assert_eq!(fault(&d), None, "{ability}");
+        }
+    }
+    // An unmatched bracket is a matter of the text.
+    let strip = change("3", json!({"op":"REMOVE_BRACKETED_TEXT"}));
+    let strip = activated("held", lasting(&json!([strip])));
+    let mut d = card("test.maker", "Artifact", json!([strip]));
+    let text = json!([{"id":"t","kind":"LITERAL","text":"one] two"}]);
+    d.faces[0].text = serde_json::from_value(text).expect("text");
+    assert_eq!(fault(&d), None);
+    let list = [change("7c", pump(json!(1)))];
+    let mut ability = json!({"kind":"STATIC","abilityId":"held","effects":list});
+    ability["functionsIn"] = json!(["HAND"]);
+    let of = |a: &Value| fault(&card("test.maker", "Artifact", json!([a])));
+    assert_eq!(of(&ability), None);
+    ability["condition"] = json!({"pred":"IS_LAND"});
+    assert_eq!(of(&ability), None);
+}
+
+/// REQ-ING-007, CR 613.10, 613.11: effects on players and on the rules are applied by other passes, so
+/// their operations aren't judged by the layers, neither alone nor next to a characteristic effect.
+#[test]
+fn req_ing_007_effects_outside_the_layers_stay_accepted() {
+    let player = json!({"type":"PLAYER","affected":{"ref":"CONTROLLER"},
+        "modification":{"op":"NO_SUCH_OP"}});
+    let rule = json!({"type":"RULE","kind":"PROHIBITION","action":"ACTIVATE","layer":"5",
+        "modification":{"op":"NO_SUCH_OP"}});
+    let good = change("6", json!({"op":"ADD_KEYWORD","keyword":"FLYING"}));
+    for list in [json!([player]), json!([rule]), json!([player, good, rule])] {
+        for (kind, ability) in changing(&list) {
+            let d = card("test.maker", kind, json!([ability]));
+            assert_eq!(fault(&d), None, "{ability}");
+        }
+    }
+}
+
+/// REQ-ING-007, REQ-LAYER-003, CR 604.3, 113.6a, 613.6: a card that is never on the battlefield applies
+/// its characteristic-defining ability to itself, whatever its links say, so that stays accepted.
+/// The same ability of a permanent is left out in play and is a fault.
+#[test]
+fn req_ing_007_abilities_that_a_card_applies_to_itself_stay_accepted() {
+    let mut list = json!([
+        change("5", json!({"op":"SET_COLORS","colors":["G"]})),
+        linked("5", "4", json!({"op":"ADD_TYPES","cardTypes":["Kindred"]})),
+    ]);
+    for effect in list.as_array_mut().expect("list") {
+        effect["isCDA"] = json!(true);
+    }
+    let ability = json!({"kind":"STATIC","abilityId":"held","effects":list});
+    for kind in ["Sorcery", "Instant", "Dungeon"] {
+        let d = card("test.maker", kind, json!([ability]));
+        assert_eq!(fault(&d), None, "{kind}");
+    }
+    // Play applies both effects to the card in a hand.
+    let (e, id) = at_priority(&[card("test.maker", "Sorcery", json!([ability]))]);
+    let state = json!(e.get_omniscient_state(id).expect("state"));
+    let seen = &state["zones"]["hands"]["PLAYER_1"][0]["evaluatedCharacteristics"];
+    assert_eq!(seen["colors"], json!(["G"]));
+    assert_eq!(seen["cardTypes"], json!(["KINDRED", "SORCERY"]));
+    unusable("Artifact", &ability, &["sameAsLayer"]);
+    // An effect that the card doesn't apply is judged all the same.
+    let bad = grants("held", json!({"op":"NO_SUCH_OP"}));
+    unusable("Sorcery", &bad, &["NO_SUCH_OP"]);
+}
+
+/// REQ-ING-008, REQ-API-002, CR 101.3: under the Warn policy a match with such a card goes on without
+/// the effect. It reports the fault without details, and it can be saved.
+#[test]
+fn req_api_002_match_leaves_out_what_registration_refuses() {
+    let singles = refused_modifications().into_iter();
+    let mut lists: Vec<_> = singles
+        .map(|(layer, m, _)| json!([change(layer, m)]))
+        .collect();
+    lists.extend(bad_links());
+    for list in lists {
+        for ability in [
+            json!({"kind":"STATIC","abilityId":"held","effects":list}),
+            activated("held", lasting(&list)),
+        ] {
+            let d = card("test.maker", "Artifact", json!([ability]));
+            let mut seen = BTreeSet::new();
+            let (mut e, id, ended) = play(&[d], 25, |e, id| {
+                note_faults(e, id, &mut seen);
+                let events = json!(e.get_domain_events(id, Viewer::Player(P1)).expect("events"));
+                for event in events.as_array().expect("list") {
+                    if event["type"] == "EngineFaultEvent" {
+                        assert_eq!(event["details"], Value::Null);
+                    }
+                }
+            });
+            assert_eq!(ended, None, "{ability}");
+            assert_eq!(seen, definition_errors(), "{ability}");
+            assert_eq!(save(&mut e, id), Ok(()), "{ability}");
+        }
+    }
+}
+
+/// REQ-ING-008, REQ-API-003, REQ-DSL-014: a sandbox grants an ability only if it can work.
+#[test]
+fn req_api_003_injected_abilities_are_checked_like_granted_ones() {
+    let (mut e, id) = at_priority(&[card("test.plain", "Artifact", json!([]))]);
+    for (name, ok) in [("WARD", false), ("FLYING", true)] {
+        let node = json!({"type":"CHAR","layer":"6","affected":{"zones":["BATTLEFIELD"]},
+            "modification":{"op":"ADD_ABILITY","ability":keyword("k", name)}});
+        let command = SandboxCommand::InjectContinuousEffect {
+            node,
+            controller: P1,
+            source: None,
+        };
+        assert_eq!(sandbox(&mut e, id, command).is_ok(), ok, "{name}");
+    }
+}
+
+/// REQ-ING-007, REQ-ING-009, CR 707.9: copy exceptions that no copy can have are faults in every kind
+/// of ability, and those that some copy can have are not.
+#[test]
+fn req_ing_009_copy_exceptions_that_play_refuses_are_faults() {
+    let copy =
+        |except: Value| json!({"op":"CREATE_COPY_TOKEN","of":{"ref":"SELF"},"except":except});
+    for except in [
+        json!({"cardTypes":[""]}),
+        json!({"addSubtypes":["","no-such"]}),
+        json!({"addCardTypes":["double-strike"]}),
+        json!({"abilities":["flying"]}),
+        json!({"addAbilities":["flying"]}),
+        json!({"counters":{"":1}}),
+    ] {
+        for (kind, ability) in holders(&copy(except)) {
+            unusable(kind, &ability, &[]);
+        }
+    }
+    let good = copy(json!({"addCardTypes":["Artifact"],"counters":{"x":1}}));
+    for (kind, ability) in holders(&good) {
+        assert_eq!(fault(&card("test.maker", kind, json!([ability]))), None);
+    }
+}
+
+/// REQ-ING-007, REQ-NFR-006, R12: abilities granted by granted abilities are read at every level.
+#[test]
+fn req_ing_007_nested_granted_abilities_are_examined() {
+    for (op, ok) in [("REMOVE_ALL_ABILITIES", true), ("NO_SUCH_OP", false)] {
+        let mut ability = activated("inner", resolved("6", json!({"op":op})));
+        for i in 0..12 {
+            let m = json!({"op":"ADD_ABILITY","ability":ability});
+            ability = activated(&format!("inner{i}"), resolved("6", m));
+        }
+        ability["abilityId"] = json!("held");
+        let d = card("test.maker", "Artifact", json!([ability]));
+        assert_eq!(fault(&d).is_none(), ok);
+    }
 }

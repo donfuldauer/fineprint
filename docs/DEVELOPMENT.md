@@ -338,6 +338,11 @@ The API host checks nested scripts and native calls in
 `api/host/instructions.rs::supported`. It excludes unsupported spell and
 activation scripts from offers and skips unsupported trigger scripts.
 Registration alone does not guarantee that every ability will run.
+It does refuse token instructions, characteristic modifications and granted
+keywords that play can never carry out, in every ability, branch and face
+(`api/host/inline_tokens.rs`; `docs/DECISIONS.md`, "#442 — Modifications that
+play refuses are faults at registration"). Extend the shared functions in
+`layers/statics.rs` when you add an operation, so that both sides know it.
 
 The two-seat sessions in `tests/spec_api_live_matrix.rs` exercise the following
 operations through the public API.
