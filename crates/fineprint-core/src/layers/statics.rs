@@ -635,11 +635,37 @@ pub(crate) fn granted_keyword(
     Ok(k)
 }
 
+/// REQ-ING-008. The operation and the error of the first effect in `ability` that the DSL can't
+/// read, if that is why it can't read the ability. The parameters of an effect that it can read are
+/// opaque to it, so they are never the reason.
+fn unreadable_effect(ability: &serde_json::Value) -> Option<String> {
+    use serde_json::Value;
+    let mut todo = vec![ability];
+    while let Some(v) = todo.pop() {
+        let Some(op) = v.get("modification").and_then(|m| m.get("op")) else {
+            match v {
+                Value::Object(map) => todo.extend(map.values().rev()),
+                Value::Array(items) => todo.extend(items.iter().rev()),
+                _ => {}
+            }
+            continue;
+        };
+        if let (Some(op), Err(e)) = (
+            op.as_str(),
+            serde_json::from_value::<StaticEffect>(v.clone()),
+        ) {
+            return Some(format!("STATIC modification {op}: {e}"));
+        }
+    }
+    None
+}
+
 /// REQ-DSL-014, REQ-ING-008. The ability that an `ADD_ABILITY` or a member of `ADD_ABILITIES`
 /// grants, or why it is refused: the DSL can't read it (it is no object, has no id, or its keyword
 /// has a malformed name), or it is a keyword that can't work ([`crate::keywords::check_instance`]).
 fn granted_ability(ability: &serde_json::Value) -> Result<AbilityAST, String> {
-    let ability = serde_json::from_value(ability.clone()).map_err(|e| e.to_string())?;
+    let ability = serde_json::from_value(ability.clone())
+        .map_err(|e| unreadable_effect(ability).unwrap_or_else(|| e.to_string()))?;
     if let AbilityAST::Keyword(k) = &ability {
         crate::keywords::check_instance(k)?;
     }

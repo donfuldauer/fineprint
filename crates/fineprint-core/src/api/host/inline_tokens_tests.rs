@@ -1437,6 +1437,8 @@ fn refused_modifications() -> Vec<(&'static str, Value, &'static str)> {
     let mut odd = base.clone();
     odd["more"] = json!(1);
     let later = json!({"op":"MODIFY_PT","power":{"MEMORY":"later"},"toughness":1});
+    // The DSL knows this member. No compiler of play does.
+    let defines = json!({"op":"ADD_TYPES","subtypes":["Elf"],"defines":["SUBTYPES"]});
     let flying = json!({"op":"ADD_KEYWORD","keyword":"FLYING"});
     let mut out = vec![
         ("3", text("COLOR_WORD", "", "blue"), "word"),
@@ -1448,6 +1450,7 @@ fn refused_modifications() -> Vec<(&'static str, Value, &'static str)> {
         ("4", json!({"op":"SET_TYPES","subtypes":7}), "subtypes"),
         ("4", json!({"op":"ADD_TYPES","cardTypes":[""]}), "cardTypes"),
         ("4", json!({"op":"ADD_TYPES","colors":["G"]}), ""),
+        ("4", defines, ""),
         ("5", json!({"op":"SET_COLORS"}), ""),
         ("5", json!({"op":"SET_COLORS","colors":["teal"]}), ""),
         ("6", json!({"op":"ADD_KEYWORD","keyword":"1st"}), "keyword"),
@@ -1689,7 +1692,7 @@ fn req_ing_007_abilities_that_a_card_applies_to_itself_stay_accepted() {
     for effect in list.as_array_mut().expect("list") {
         effect["isCDA"] = json!(true);
     }
-    let ability = json!({"kind":"STATIC","abilityId":"held","effects":list});
+    let ability = json!({"kind":"STATIC","abilityId":"held","effects":list.clone()});
     for kind in ["Sorcery", "Instant", "Dungeon"] {
         let d = card("test.maker", kind, json!([ability]));
         assert_eq!(fault(&d), None, "{kind}");
@@ -1701,6 +1704,13 @@ fn req_ing_007_abilities_that_a_card_applies_to_itself_stay_accepted() {
     assert_eq!(seen["colors"], json!(["G"]));
     assert_eq!(seen["cardTypes"], json!(["KINDRED", "SORCERY"]));
     unusable("Artifact", &ability, &["sameAsLayer"]);
+    // Next to a text change play applies only the other effect, in every zone.
+    let words = json!({"op":"REPLACE_TEXT_WORD","category":"COLOR_WORD","from":"red","to":"blue"});
+    list[1] = change("3", words);
+    let mixed = json!({"kind":"STATIC","abilityId":"held","effects":list});
+    for kind in ["Sorcery", "Artifact"] {
+        unusable(kind, &mixed, &["text"]);
+    }
     // An effect that the card doesn't apply is judged all the same.
     let bad = grants("held", json!({"op":"NO_SUCH_OP"}));
     unusable("Sorcery", &bad, &["NO_SUCH_OP"]);
@@ -1791,4 +1801,284 @@ fn req_ing_007_nested_granted_abilities_are_examined() {
         let d = card("test.maker", "Artifact", json!([ability]));
         assert_eq!(fault(&d).is_none(), ok);
     }
+}
+
+/// REQ-ING-008, REQ-DSL-008, CR 613.4: an operation or an effect that the DSL can't read is named also
+/// in a granted ability, at any depth. An ability that is unreadable for another reason isn't blamed
+/// on its effects.
+#[test]
+fn req_ing_008_unreadable_effects_of_granted_abilities_are_named() {
+    let size = |op: &str, power: Value| json!({"op":op,"power":power,"toughness":1});
+    let good = change("7c", size("MODIFY_PT", json!(1)));
+    let mut layer = change("5", json!({"op":"SET_COLORS","colors":["G"]}));
+    layer["layer"] = json!("9");
+    for (bad, op, part) in [
+        (
+            change("7b", size("SET_BASE_PT", json!("1"))),
+            "SET_BASE_PT",
+            "power/toughness",
+        ),
+        (
+            change("7c", size("MODIFY_PT", json!([1]))),
+            "MODIFY_PT",
+            "power/toughness",
+        ),
+        (
+            change("7b", json!({"op":"SET_BASE_PT","power":1})),
+            "SET_BASE_PT",
+            "toughness",
+        ),
+        (layer, "SET_COLORS", "Layer"),
+    ] {
+        let list = json!([good, bad]);
+        let fixed = json!({"kind":"STATIC","abilityId":"inner","effects":list});
+        for inner in [
+            fixed,
+            activated("inner", lasting(&list)),
+            triggered("inner", lasting(&list)),
+        ] {
+            let one = json!({"op":"ADD_ABILITY","ability":inner});
+            let deeper = activated("outer", lasting(&json!([change("6", one.clone())])));
+            let several = json!({"op":"ADD_ABILITIES","abilities":[keyword("f", "FLYING"), inner]});
+            let name = format!("STATIC modification {op}: ");
+            for m in [one, several, json!({"op":"ADD_ABILITY","ability":deeper})] {
+                for held in [
+                    grants("held", m.clone()),
+                    activated("held", lasting(&json!([change("6", m)]))),
+                ] {
+                    unusable("Artifact", &held, &["ADD_ABILIT", &name, part]);
+                }
+            }
+        }
+    }
+    // It has no id. The size that the DSL doesn't read there isn't the reason.
+    let hidden = grants("in", size("SET_BASE_PT", json!("1")));
+    let mut nameless = activated("in", lasting(&json!([good])));
+    nameless
+        .as_object_mut()
+        .expect("ability")
+        .remove("abilityId");
+    nameless["effect"][0]["effects"][0] = change("6", json!({"op":"ADD_ABILITY","ability":hidden}));
+    let held = grants("held", json!({"op":"ADD_ABILITY","ability":nameless}));
+    unusable("Artifact", &held, &["ADD_ABILITY", "abilityId"]);
+    let why = fault(&card("test.maker", "Artifact", json!([held]))).expect("fault");
+    assert!(!why.contains("SET_BASE_PT"), "{why}");
+}
+
+/// Grants flying and then +1/+2 to `affected`.
+fn lifting(affected: Value) -> Value {
+    let mut first = change("6", json!({"op":"ADD_KEYWORD","keyword":"FLYING"}));
+    first["affected"] = affected;
+    let pump = json!({"op":"MODIFY_PT","power":1,"toughness":2});
+    lasting(&json!([first, linked("6", "7c", pump)]))
+}
+
+/// Plays two 2/2 creatures and then the spell "test.maker" with the abilities `abilities` and the text
+/// `text`, for a second cost if `alternative`. Attacks with everything if `attack`. Returns the power
+/// and toughness of the first player's creatures when the spell and its copy, if it makes one, have
+/// resolved, and the damage that the other player took.
+fn cast(abilities: Value, text: Value, alternative: bool, attack: bool) -> (Vec<Value>, i64) {
+    let mut maker = card("test.maker", "Sorcery", abilities);
+    maker.faces[0].text = serde_json::from_value(text).expect("text");
+    let maker = maker.seal().expect("seals");
+    assert_eq!(fault(&maker), None);
+    assert_eq!(registered(&maker), (SupportStatus::AutoParsed, vec![]));
+    let mut bear = card("test.bear", "Creature", json!([]));
+    bear.faces[0].power = serde_json::from_value(json!({"LITERAL":2})).expect("power");
+    bear.faces[0].toughness = bear.faces[0].power.clone();
+    let bear = bear.seal().expect("seals");
+    let mut e = RulesEngine::new();
+    e.register_card_definitions(vec![maker, bear]);
+    let mut c = config(TimeoutPolicy::AutoPass);
+    c.format.starting_hand_size = 3;
+    c.starting_player = Some(P1);
+    let main = [("test.maker", 1), ("test.bear", 5)];
+    let main = main.map(|(id, count)| DeckEntry {
+        card_def_id: id.into(),
+        count,
+    });
+    let deck = DeckSubmission {
+        command_zone: vec![],
+        main: main.into(),
+        sideboard: vec![],
+    };
+    c.decks = vec![deck; 2];
+    let view = |e: &RulesEngine, id| json!(e.get_omniscient_state(id).expect("state"));
+    let name = |state: &Value, object: ObjectId| {
+        let hand = state["zones"]["hands"]["PLAYER_1"]
+            .as_array()
+            .expect("hand");
+        let key = json!(format!("OBJ_{}", object.get()));
+        let card = hand.iter().find(|o| o["objectId"] == key);
+        card.map(|o| o["cardDefId"] == "test.maker")
+    };
+    let mut id = None;
+    for seed in 0..200 {
+        let made = e.create_match(c.clone(), seed).expect("match");
+        if view(&e, made)["zones"]["hands"]["PLAYER_1"]
+            .to_string()
+            .contains("test.maker")
+        {
+            id = Some(made);
+            break;
+        }
+    }
+    let id = id.expect("a hand with the spell");
+    let (mut bears, mut done) = (0, false);
+    for _ in 0..200 {
+        let q = e
+            .get_pending_choice(id)
+            .expect("session")
+            .expect("question");
+        let state = view(&e, id);
+        let turn = state["turnInfo"]["turnNumber"].as_u64().expect("turn");
+        let over = state["turnInfo"]["phase"]
+            .as_str()
+            .is_some_and(|p| p.contains("POST"));
+        let asks = matches!(q.payload, ChoicePayload::PriorityAction { .. });
+        let empty = asks && state["zones"]["stack"] == json!([]);
+        if done && empty && (!attack || turn == 3 && over) {
+            let field = state["zones"]["battlefield"].as_array().expect("field");
+            let sizes = field.iter().map(|o| {
+                let seen = &o["evaluatedCharacteristics"];
+                let flying = o.to_string().contains("FLYING");
+                json!([seen["power"], seen["toughness"], flying])
+            });
+            let life = state["players"][1]["life"].as_i64().expect("life");
+            return (sizes.collect(), 20 - life);
+        }
+        let q = e
+            .get_pending_choice(id)
+            .expect("session")
+            .expect("question");
+        let response = match &q.payload {
+            ChoicePayload::MulliganDecision { .. } => R::KeepHand { bottom: vec![] },
+            ChoicePayload::PriorityAction { actions, .. } if q.chooser == P1 && empty && !done => {
+                let wanted = |a: &&R| match a {
+                    R::InitiateCast {
+                        object, cast_mode, ..
+                    } => {
+                        name(&state, *object) == Some(bears == 2)
+                            && (bears < 2 || (cast_mode != "NORMAL") == alternative)
+                    }
+                    _ => false,
+                };
+                let found = actions.iter().find(wanted).cloned();
+                if found.is_some() {
+                    done = bears == 2;
+                    bears += 1;
+                }
+                found.unwrap_or(R::PassPriority)
+            }
+            ChoicePayload::PriorityAction { .. } => R::PassPriority,
+            ChoicePayload::ChooseTargets { slots, .. } => R::SelectTargets {
+                targets: slots.iter().map(|s| vec![s.legal[0]]).collect(),
+            },
+            ChoicePayload::DeclareAttackers { attackers, .. } if q.chooser == P1 => {
+                R::SubmitAttackers {
+                    attacks: attackers.iter().map(|(a, t)| (*a, t[0])).collect(),
+                }
+            }
+            _ if q.validate(&R::Yes).is_ok() => R::Yes,
+            _ => {
+                let mut usual = q.default_on_timeout.clone();
+                if let R::ConfigureCosts { alternative: a, .. } = &mut usual {
+                    *a = alternative.then_some(0);
+                }
+                usual
+            }
+        };
+        let action = PlayerAction::Respond {
+            request_id: q.request_id,
+            response,
+        };
+        e.submit_action(id, q.chooser, action).expect("accepted");
+        let mut seen = BTreeSet::new();
+        note_faults(&e, id, &mut seen);
+        assert_eq!(seen, BTreeSet::new());
+    }
+    panic!("the spell wasn't cast")
+}
+
+/// A keyword ability with a free alternative cost.
+fn free(name: &str) -> Value {
+    json!({"kind":"KEYWORD","abilityId":"mode","keyword":name,
+        "params":{"cost":[{"cost":"PAY_MANA","mana":"{0}"}]}})
+}
+
+/// REQ-ING-007, REQ-DSL-014, CR 702.96c, 702.148b, 702.99a: the modifications of a spell that is
+/// overloaded, cleaved or encoded are read from a rewritten or another ability. They stay accepted and a
+/// match applies them.
+#[test]
+fn req_ing_007_effects_of_rewritten_and_encoded_spells_stay_accepted() {
+    let creatures = json!({"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"});
+    let words = json!([{"id":"t","kind":"LITERAL","text":"One [other] thing"}]);
+    let (plain, raised) = (json!([2, 2, false]), json!([3, 4, true]));
+    // CR 702.96c: instead of its target, the overloaded spell affects each creature.
+    let mut aimed = spell("held", lifting(json!({"ref":"TARGET","slot":0})));
+    aimed["targets"] = json!([{"slot":0,"selector":creatures,"min":1,"max":1}]);
+    let overload = json!([aimed, free("OVERLOAD")]);
+    let (mut sizes, _) = cast(overload.clone(), words.clone(), false, false);
+    sizes.sort_by_key(ToString::to_string);
+    assert_eq!(sizes, [plain, raised.clone()]);
+    let (sizes, _) = cast(overload, words.clone(), true, false);
+    assert_eq!(sizes, [raised.clone(), raised.clone()]);
+    // CR 702.148b.
+    let cleave = json!([spell("held", lifting(creatures.clone())), free("CLEAVE")]);
+    for alternative in [false, true] {
+        let (sizes, _) = cast(cleave.clone(), words.clone(), alternative, false);
+        assert_eq!(sizes, [raised.clone(), raised.clone()]);
+    }
+    // CR 702.99a: the copy that the damage makes applies the effect again on the third turn.
+    let cipher = json!([spell("held", lifting(creatures)), keyword("mode", "CIPHER")]);
+    let (sizes, damage) = cast(cipher, words, false, true);
+    assert_eq!(damage, 4);
+    assert_eq!(sizes, [raised.clone(), raised]);
+}
+
+/// REQ-ING-007, REQ-TEST-001, CR 613: registration accepts every card that the scenario host plays in the
+/// layer scenarios, and the scenarios pass with them.
+#[test]
+fn req_ing_007_cards_of_the_layer_scenarios_stay_accepted() {
+    use crate::scenario::{StateHost, parse_scenario, run_scenario};
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests");
+    let read = |at: std::path::PathBuf| -> Vec<Vec<u8>> {
+        let mut files: Vec<_> = std::fs::read_dir(at)
+            .expect("directory")
+            .map(|e| e.expect("entry").path())
+            .filter(|p| p.is_file())
+            .collect();
+        files.sort();
+        files
+            .iter()
+            .map(|p| std::fs::read(p).expect("file"))
+            .collect()
+    };
+    let mut library = std::collections::BTreeMap::new();
+    for entry in std::fs::read_dir(root.join("fixtures/cards")).expect("library") {
+        let at = entry.expect("entry").path();
+        let files = if at.is_dir() { read(at) } else { vec![] };
+        for bytes in files {
+            if let Ok(d) = CardDefinitionDSL::from_json(&bytes) {
+                library.insert(d.card_def_id.clone(), d);
+            }
+        }
+    }
+    let mut changed = BTreeSet::new();
+    for bytes in read(root.join("scenarios/layers")) {
+        let scenario = parse_scenario(&bytes).expect("scenario");
+        let mut host = StateHost::new();
+        for id in scenario.setup.card_database.definition_hashes.keys() {
+            let d = &library[id];
+            assert_eq!(check_inline_tokens(d), Ok(()), "{id}");
+            assert_eq!(registered(d), (SupportStatus::AutoParsed, vec![]), "{id}");
+            if json!(d.faces[0].abilities).to_string().contains("\"CHAR\"") {
+                changed.insert(id.clone());
+            }
+            host.add_card(d.clone()).expect("card");
+        }
+        let report = run_scenario(&scenario, &mut host);
+        assert_eq!(report.problems(), vec![], "{}", scenario.title);
+    }
+    assert!(changed.len() >= 10, "{changed:?}");
 }
