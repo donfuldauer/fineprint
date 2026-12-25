@@ -985,25 +985,13 @@ impl World {
         })
     }
 
-    /// The own `{T}` or `{Q}` of the ability `req` activates (CR 107.5, 107.6).
-    pub(super) fn source_symbol(&self, req: &CastRequest) -> Option<(ObjectId, CostAST)> {
+    /// The own `{T}` and `{Q}` of the ability `req` activates (CR 107.5, 107.6).
+    pub(super) fn request_symbols(&self, req: &CastRequest) -> Option<OwnSymbols> {
         let CastKind::Ability { ability_id } = &req.kind else {
             return None;
         };
-        own_symbol(req.object, &self.activation(req.object, ability_id)?.cost)
-    }
-    /// Whether `id` still has to be tapped or untapped for the activation being paid.
-    fn source_symbol_due(&self, id: ObjectId) -> bool {
-        self.play
-            .source_symbol
-            .as_ref()
-            .is_some_and(|(source, node)| {
-                *source == id
-                    && self
-                        .permanents
-                        .get(id)
-                        .is_some_and(|p| p.status().tapped == (*node == CostAST::UntapSource))
-            })
+        let cost = self.activation(req.object, ability_id)?.cost;
+        Some(OwnSymbols::of(req.object, &cost))
     }
 
     fn can_pay_total(&self, req: &CastRequest, proposal: &Proposal, total: &LockedCost) -> bool {
@@ -1096,7 +1084,7 @@ impl World {
                 // Pay mana first on one scratch board. A tapped artifact can
                 // subsequently be sacrificed, but never tapped a second time.
                 let mut scratch = self.clone();
-                scratch.play.source_symbol = self.source_symbol(req);
+                scratch.play.own_symbols = self.request_symbols(req);
                 let mut request = req.clone();
                 if spell
                     && total.other().iter().any(|item| {
@@ -1217,7 +1205,7 @@ impl World {
             only_if_met,
             is_loyalty: a.is_loyalty == Some(true),
             loyalty_activated_this_turn: self.play.loyalty.contains(&id),
-            requires_tap_symbol: own_symbol(id, &a.cost).is_some(),
+            requires_tap_symbol: OwnSymbols::of(id, &a.cost).is_due(),
             is_creature: self
                 .combat_object(id)
                 .is_some_and(|v| v.characteristics.card_types.contains("Creature")),
@@ -1622,7 +1610,8 @@ impl PayState for World {
         if n == 0 {
             return Ok(Ok(ManaActivation::default()));
         }
-        let mut candidates = self.eligible(p, source, &action, Some(selector));
+        // In the order of the default answer.
+        let mut candidates = cost_candidates(self, p, source, &action, selector);
         let sneak = matches!(action, CostAction::ReturnToHand) && self.play.sneak.contains_key(&id);
         if sneak && ninja {
             candidates = self.unblocked_returns(p)
@@ -1636,8 +1625,6 @@ impl PayState for World {
             let pick = picks.remove(index);
             candidates.retain(|&id| id == pick.object);
         }
-        candidates.sort();
-        candidates.dedup();
         let Some(default) = candidates.get(..n) else {
             return Ok(Err(PayError::Unpayable));
         };
@@ -1676,16 +1663,23 @@ impl PayState for World {
         if sneak {
             self.play.sneak.insert(id, self.sneak_target(objects[0]));
         }
-        let materials = self.craft_materials(id, &action, &objects);
-        let paid = self.apply_with_replacements(p, source, &action, &objects, Some(ctx))?;
-        self.note_craft_payment(id, materials);
+        let tapped = match (&action, objects.as_slice()) {
+            (CostAction::Tap, [object]) => Some(object.get()),
+            _ => None,
+        };
+        // CR 601.2h. If the source is picked and moves, its own {T} and {Q} are paid first.
+        let mut steps = match &mut self.play.own_symbols {
+            Some(own) => own.pay_early(&action, &objects),
+            None => vec![],
+        };
+        steps.push((action, objects));
+        let paid = self.perform_steps(ctx, p, id, source, item, steps)?;
         if paid.is_ok()
-            && matches!(action, CostAction::Tap)
-            && let [object] = objects.as_slice()
+            && let Some(object) = tapped
         {
             self.memories.get_mut_or_default(id).set_choice(
                 "cost.tapped",
-                crate::memory::ChoiceValue::Number(object.get() as i64),
+                crate::memory::ChoiceValue::Number(object as i64),
             );
         }
         Ok(paid)
@@ -1877,16 +1871,19 @@ impl World {
     }
 }
 
-/// The first `{T}` or `{Q}` item of an activation cost, also inside COMPOSITE, with its source.
-fn own_symbol(source: ObjectId, costs: &[CostAST]) -> Option<(ObjectId, CostAST)> {
-    costs.iter().find_map(|c| match c {
-        CostAST::TapSource | CostAST::UntapSource => Some((source, c.clone())),
-        CostAST::Composite { costs } => own_symbol(source, costs),
-        _ => None,
-    })
-}
-
 impl CostHost for World {
+    fn own_symbols(&self) -> Option<&OwnSymbols> {
+        self.play.own_symbols.as_ref()
+    }
+    fn set_own_symbols(&mut self, symbols: Option<OwnSymbols>) {
+        self.play.own_symbols = symbols;
+    }
+    fn defers_actions(&self) -> bool {
+        self.play.cost_actions.is_some()
+    }
+    fn act_at_once(&mut self) {
+        self.play.cost_actions = None;
+    }
     fn amount(&self, p: PlayerId, source: ObjectId, e: &ValueExpressionAST) -> Option<i64> {
         eval_value(self, &self.cost_context(p, source, e)?, e).ok()
     }
@@ -1907,8 +1904,6 @@ impl CostHost for World {
         };
         ids.into_iter()
             .filter(|id| {
-                // CR 601.2h. Costs are paid in any order, so a pick never uses up the source
-                // while its own {T} or {Q} is still to pay.
                 let uses_up = matches!(
                     action,
                     CostAction::Tap
@@ -1919,9 +1914,6 @@ impl CostHost for World {
                             zone: Zone::Battlefield
                         }
                 );
-                if selector.is_some() && uses_up && self.source_symbol_due(*id) {
-                    return false;
-                }
                 if uses_up && self.play.hooks.reserved.contains(id) {
                     return false;
                 }
@@ -1971,7 +1963,6 @@ impl CostHost for World {
             .filter(|id| {
                 self.object(*id).is_some_and(|o| {
                     o.controller == Some(p)
-                        && !self.source_symbol_due(*id)
                         && !o.tapped
                         && o.characteristics
                             .card_types
@@ -1988,7 +1979,6 @@ impl CostHost for World {
             .filter(|id| {
                 self.object(*id).is_some_and(|o| {
                     o.controller == Some(p)
-                        && !self.source_symbol_due(*id)
                         && !self.play.hooks.reserved.contains(id)
                         && o.characteristics.subtypes.contains("Food")
                 })
@@ -2108,8 +2098,9 @@ impl World {
             })
     }
     /// Pays a cost item that asks its payer nothing, with replacements applied to what it does to
-    /// objects (CR 118.11). Such an item performs at most one action, as its last step, so the
-    /// action can wait until the item has checked and paid the rest.
+    /// objects (CR 118.11). Such an item performs at most one action of its own, as its last step,
+    /// so the action can wait until the item has checked and paid the rest. If the action moves
+    /// the source, the source's unpaid {T} and {Q} come immediately before it.
     fn pay_item_with_replacements(
         &mut self,
         ctx: &mut ChoiceContext<'_>,
@@ -2125,7 +2116,40 @@ impl World {
             Ok(done) => done,
             Err(error) => return Ok(Err(error)),
         };
-        for (action, objects) in actions.unwrap_or_default() {
+        match self.perform_steps(ctx, p, id, source, item, actions.unwrap_or_default())? {
+            Ok(paid) => done.library_touching |= paid.library_touching,
+            Err(error) => return Ok(Err(error)),
+        }
+        // CR 701.67c. Paying a waterbend cost waterbends, however it is paid.
+        if matches!(item, CostAST::Waterbend { .. }) {
+            use crate::effects::{KeywordAction, StateHost};
+            self.note_keyword_action(KeywordAction::Waterbended { player: p })?;
+        }
+        Ok(Ok(done))
+    }
+    /// Performs the actions of one cost item with replacements (CR 118.11). Several are the
+    /// source's own {T} and {Q}, paid early, and then what moves it. A replacement of one can move
+    /// or change what the next acts on; the cost can't be paid then (CR 118.3).
+    fn perform_steps(
+        &mut self,
+        ctx: &mut ChoiceContext<'_>,
+        p: PlayerId,
+        id: ObjectId,
+        source: ObjectId,
+        item: &CostAST,
+        steps: Vec<(CostAction, Vec<ObjectId>)>,
+    ) -> Result<Result<ManaActivation, PayError>, Interrupt> {
+        let selector = match item {
+            CostAST::Sacrifice { selector, .. }
+            | CostAST::ReturnToHand { selector }
+            | CostAST::ExileFromZone { selector, .. } => Some(selector),
+            _ => None,
+        };
+        let mut done = ManaActivation::default();
+        for (i, (action, objects)) in steps.into_iter().enumerate() {
+            if i > 0 && !still_payable(self, p, source, &action, selector, &objects) {
+                return Ok(Err(PayError::Unpayable));
+            }
             let materials = self.craft_materials(id, &action, &objects);
             let paid =
                 self.apply_with_replacements(p, source, &action, &objects, Some(&mut *ctx))?;
@@ -2134,20 +2158,6 @@ impl World {
                 Ok(paid) => done.library_touching |= paid.library_touching,
                 Err(error) => return Ok(Err(error)),
             }
-        }
-        // The symbol is paid even if the permanent did not become tapped or untapped.
-        if self
-            .play
-            .source_symbol
-            .as_ref()
-            .is_some_and(|(object, symbol)| *object == source && symbol == item)
-        {
-            self.play.source_symbol = None;
-        }
-        // CR 701.67c. Paying a waterbend cost waterbends, however it is paid.
-        if matches!(item, CostAST::Waterbend { .. }) {
-            use crate::effects::{KeywordAction, StateHost};
-            self.note_keyword_action(KeywordAction::Waterbended { player: p })?;
         }
         Ok(Ok(done))
     }
@@ -2265,7 +2275,8 @@ impl World {
             .collect();
         let snow = self.is_snow(id);
         // The caller drops this state on an error.
-        let paying = std::mem::replace(&mut self.play.source_symbol, own_symbol(id, &costs));
+        let symbols = OwnSymbols::of(id, &costs);
+        let paying = self.play.own_symbols.replace(symbols);
         let activating = self.activation_with_key(id, name);
         let activating = std::mem::replace(&mut self.play.activating, activating);
         // CR 118.12. The mana ability's own cost is not the payment it is activated for.
@@ -2275,7 +2286,7 @@ impl World {
                 return Ok(Err(error));
             }
         }
-        self.play.source_symbol = paying;
+        self.play.own_symbols = paying;
         if let Some(life) = reveal {
             let players = self.players();
             let mut n = 0;
@@ -2713,5 +2724,139 @@ mod keyword_tests {
         })
         .unwrap();
         assert!(!w.play.cost_layers.contains_key(&id));
+    }
+}
+
+#[cfg(test)]
+mod own_symbol_tests {
+    use super::*;
+    use crate::choice::ChoiceResponse;
+    use crate::replacement::{Action, BusEventKind, EventMatcher, ReplacementEffect};
+    use crate::txn::Transactional;
+    use fineprint_base::ids::EffectId;
+    use serde_json::{Value, json};
+
+    /// REQ-CAST-001, REQ-DSL-007, CR 118.3, 118.11, 734.1: a replacement that removes the source
+    /// when its {T} is paid early makes the cost unpayable. Nothing happens to an object that is
+    /// gone, the activation is reversed without an error, and no symbol tracking is left. (No
+    /// printed or injected replacement can do this, so the effect is registered directly.)
+    #[test]
+    fn req_cast_001_source_removed_by_its_early_tap() {
+        let p = PlayerId::new(1);
+        let me = json!({"ref":"SELF"});
+        let one = json!({"LITERAL":1});
+        let here =
+            json!({"zones":["BATTLEFIELD"],"pred":"HAS_CARD_TYPE","value":{"name":"Artifact"}});
+        let sacrifice = json!({"cost":"SACRIFICE","selector":me,"count":one});
+        let exile = json!({"cost":"EXILE_FROM_ZONE","zone":"BATTLEFIELD","selector":here,
+            "minTotalMV":one});
+        let (tap, untap) = (json!({"cost":"TAP_SOURCE"}), json!({"cost":"UNTAP_SOURCE"}));
+        let shapes: Vec<Value> = [sacrifice, exile]
+            .iter()
+            .flat_map(|moving| {
+                [
+                    json!([moving, tap]),
+                    json!([moving, tap, untap]),
+                    json!([{"cost":"COMPOSITE","costs":[moving, tap]}]),
+                ]
+            })
+            .collect();
+        for cost in shapes {
+            for removed in [false, true] {
+                let (mut w, id) = super::super::host_tests::world(2, 0);
+                let card = w.zones.object(id).unwrap().card;
+                let face = &mut Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0];
+                face.card_types = vec!["Artifact".into()];
+                face.abilities = serde_json::from_value(json!([{"kind":"ACTIVATED",
+                    "abilityId":"go","cost":cost,"effect":[]}]))
+                .unwrap();
+                w.permanents.set_tapped(id, false).unwrap();
+                if removed {
+                    let matcher = EventMatcher::new(BusEventKind::Tap);
+                    let instead = Action::Instead(vec![GameEvent::ZoneChange {
+                        object: id,
+                        request: MoveRequest::new(ZoneKind::Hand),
+                        cause: ZoneChangeCause::Other,
+                    }]);
+                    let effect = ReplacementEffect::new(EffectId::new(900), matcher, instead);
+                    w.replacements.add(effect).unwrap();
+                }
+                let before = w.state_hash();
+                let go = ChoiceResponse::Activate {
+                    object: id,
+                    ability_id: "go".into(),
+                };
+                w.perform(p, &go, &mut ChoiceContext::auto_default())
+                    .unwrap_or_else(|e| panic!("{cost}: {e:?}"));
+                assert_eq!(w.play.reversed, removed, "{cost}");
+                assert!(w.play.error.is_none() && w.play.own_symbols.is_none());
+                assert_eq!(w.permanents.get(id).is_some(), removed, "{cost}");
+                assert_eq!(w.state_hash() == before, removed, "{cost}");
+            }
+        }
+    }
+
+    /// A world with P1's untapped artifact, and that artifact.
+    fn artifact() -> (World, ObjectId) {
+        let (mut w, id) = super::super::host_tests::world(3, 0);
+        let card = w.zones.object(id).unwrap().card;
+        Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0].card_types =
+            vec!["Artifact".into()];
+        w.permanents.set_tapped(id, false).unwrap();
+        (w, id)
+    }
+    /// P1 pays one item with the default answers.
+    fn pay_item(w: &mut World, id: ObjectId, item: Value) -> ManaActivation {
+        let item: CostAST = serde_json::from_value(item).unwrap();
+        w.pay_cost_item_with_choices(
+            &mut ChoiceContext::auto_default(),
+            PlayerId::new(1),
+            id,
+            &item,
+        )
+        .expect("no question")
+        .expect("paid")
+    }
+
+    /// REQ-DSL-007, REQ-DSL-014, CR 702.184a: only a permanent tapped for the cost is remembered
+    /// as "that creature", not one that is sacrificed for it.
+    #[test]
+    fn req_dsl_007_only_a_tap_is_remembered_as_tapped() {
+        let here =
+            json!({"zones":["BATTLEFIELD"],"pred":"HAS_CARD_TYPE","value":{"name":"Artifact"}});
+        for (kind, remembered) in [("SACRIFICE", false), ("TAP_OBJECTS", true)] {
+            let (mut w, id) = artifact();
+            pay_item(
+                &mut w,
+                id,
+                json!({"cost":kind,"selector":here,"count":{"LITERAL":1}}),
+            );
+            let memory = w.memories.get(id).and_then(|m| m.choice("cost.tapped"));
+            assert_eq!(memory.is_some(), remembered, "{kind}");
+        }
+    }
+
+    /// REQ-CAST-001, REQ-DSL-007, CR 734.1: cards exiled from a library for a cost are reported,
+    /// so that this is not reversed: for a number of cards and for a total mana value.
+    #[test]
+    fn req_cast_001_a_payment_from_the_library_is_reported() {
+        let library = |amount: &str| {
+            json!({"cost":"EXILE_FROM_ZONE","zone":"LIBRARY","selector":{"zones":["LIBRARY"]},
+                amount:{"LITERAL":1}})
+        };
+        for (item, touches) in [
+            (library("count"), true),
+            (library("minTotalMV"), true),
+            (
+                json!({"cost":"SACRIFICE","selector":{"ref":"SELF"},"count":{"LITERAL":1}}),
+                false,
+            ),
+        ] {
+            let (mut w, id) = artifact();
+            let cards = w.library(PlayerId::new(1)).len();
+            let paid = pay_item(&mut w, id, item.clone());
+            assert_eq!(paid.library_touching, touches, "{item}");
+            assert_eq!(w.library(PlayerId::new(1)).len() < cards, touches, "{item}");
+        }
     }
 }

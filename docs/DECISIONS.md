@@ -17276,6 +17276,8 @@ module follows the [published Oathbreaker rules](https://oathbreakermtg.org/rule
 
 ## Bug sweep — a cost pick never uses up the source's own {T}
 
+**Amended by** "#385 — The source can pay its own sacrifice before its {T}": the exclusion now holds only for picks that tap or untap.
+
 **Decision.** While the source's TAP_SOURCE or UNTAP_SOURCE item, also inside COMPOSITE, is unpaid, the live host does not list the source for picks that tap, untap or move permanents. Items keep their listed order. The item counts as paid even if a replacement effect kept the permanent from becoming tapped or untapped (CR 118.11).
 
 **Rationale.** CR 601.2h allows any order, so a payable activation must not be lost to the lowest-id pick.
@@ -18683,3 +18685,29 @@ The sandbox still accepts an injected trigger with such a mode. It is placed lik
 **Rationale:** REQ-API-005 pins every definition instantiated in the match. The final state doesn't have them all, and playback can't tell which of those it lacks a log should have pinned.
 
 **Alternatives:** keeping the pins only where the parent game resumes, as a rewind does (it misses the token that the main game makes in the action that starts the subgame, specializations and restarts); accepting unpinned dropped definitions without a list (silent, against R11 and the issue); refusing them (older logs would stop loading); replaying the log at export to collect the pins (slow); a format version for the new header (the layout doesn't change).
+
+## #385 — The source can pay its own sacrifice before its {T}
+
+**Decision:** "Sacrifice a creature, {T}" is payable when the source is the only creature. This supersedes the exclusion of the source from moving picks in "Bug sweep — a cost pick never uses up the source's own {T}"; for picks that tap, the exclusion stays. One function, `candidates` in `casting/activate.rs`, decides this for offers, previews, payment, mana abilities, COMPOSITE and Foods. While an own {T} or {Q} of the source is unpaid:
+
+- *Picks that tap a permanent* (`TAP_OBJECTS`, crew and saddle, waterbend) leave the source out.
+- *Picks that move permanents* (sacrifice, return to hand, exile, a Food) list the source last, and only if all its unpaid symbols can be paid now, in listed order, and it fits the pick once they are. So "sacrifice an untapped creature, {T}" does not list it, "sacrifice a tapped creature, {T}" does. An exile counts whatever zone it names, because its filter can list the battlefield too.
+- *If the source is picked to move*, all its unpaid symbols are paid immediately before. Their listed items are skipped later, each once, and `costs_paid` keeps the listed order. Afterwards everything picked is checked again, because a replacement may have moved or changed it. If something no longer fits, the cost is unpayable and everything is reversed.
+- *Paid* is tracked (`OwnSymbols`), not read from the status, because a replacement can keep a permanent from becoming tapped (CR 118.11). `World` tracks a whole activation cost. For a host that tracks nothing, one `pay_cost_node` call tracks its own node.
+
+**Readings where the issue is silent:**
+
+- *Last only while a symbol is unpaid.* After a paid {T}, as in "{T}, sacrifice a creature", the default is still the lowest id, which may be the source. Putting it last there too would make costs unpayable that are offered today: "{T}, sacrifice a creature, sacrifice an artifact" with a creature as the source (lowest id) and one artifact creature. #448 applies "the source only when nothing else suffices" there as well, once its search for an assignment makes that safe.
+- *A source that has to be tapped before it can pay {Q}* stays a candidate for a pick that taps. "Tap an untapped artifact, {Q}" inside a COMPOSITE is offered and paid that way today, and no cost offered before may stop being offered. So a pick that taps leaves the source out only while its next symbol can be paid now. The same cost at top level is still not offered, because the check of the source's status before the offer is kept.
+- *That check now looks at the first listed symbol only*, up to the limit below. It refused every cost with both {T} and {Q}, which can be paid one after the other.
+- *Mana abilities:* the fixed lists gain only "sacrifice this, {T}". Others belong to #449.
+- *At most four symbols are paid early* (`MAX_EARLY_SYMBOLS`). Card definitions are untrusted, and finding out whether the source can move pays all its unpaid symbols on a scratch copy, for every moving pick: 20 sacrifices with 200 symbols took 48 seconds to pay. Four leaves room for {T} and {Q} twice. The number is that of the whole cost, not of what is still unpaid, so offers, previews, questions and payment agree. With more symbols everything is as before this change: no scratch copy, no early payment, each symbol is paid when its item comes, the source is left out of a moving pick while its next symbol can be paid and is an ordinary candidate otherwise, and a cost with both {T} and {Q} at top level is not offered.
+- *The source is not tried when other objects are enough.* It is last, so a preview or an automatic pick that finds enough other objects (their number, their total mana value, one Food) takes the same ones without the scratch copy. Only the question for the payer always lists it.
+- *After "{T}, {Q}"*, when all symbols are paid and the source is ready for the first one again, it comes last in picks that tap, untap or move permanents from the battlefield. Before this change previews left it out there, so a later part of the cost still found it: "{T}, {Q}, sacrifice an artifact, remove a counter from this" inside a COMPOSITE with one other artifact. By id the preview would take the source, and an offer made before would be lost.
+- *Costs paid while something resolves* (`UNLESS`) track the symbols inside one COMPOSITE. A {T} and a sacrifice as separate items of such a cost behave as before.
+
+**Rationale:** CR 601.2h lets a player pay costs in any order, so the source can be tapped first and then sacrificed. CR 118.3 forbids tapping a tapped permanent, hence the exclusion from picks that tap.
+
+**Alternatives:** paying {T} first always (changes the order of `costs_paid` and of events for every cost); listing the source by id (the default would sacrifice it although another object suffices); inferring payment from the tapped status (wrong when a replacement applies); refusing costs above the limit (would lose offers made before); searching for the best assignment of all picks (#448).
+
+**Consequences:** #448 and #449 extend `candidates` instead of copying it. While an own symbol is unpaid, a moving pick of a preview that needs the source and each question for a moving pick cost one more scratch copy of the match. Known and unchanged: a question replays the activation from its start, so the payment of a cost with hundreds of separate picks takes time that grows with the square of their number or faster, with or without {T}.
