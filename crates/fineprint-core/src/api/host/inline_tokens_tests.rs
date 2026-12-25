@@ -7,7 +7,7 @@
 use super::host_tests::{faults, with_choices, world};
 use super::inline_tokens::check_inline_tokens;
 use super::*;
-use crate::api::test_support::{P1, config, defs};
+use crate::api::test_support::{P1, P2, config, defs};
 use crate::api::{IRulesEngine, MatchSessionId, PlayerAction, RulesEngine};
 use crate::choice::{ChoicePayload, ChoiceResponse as R};
 use crate::format::{DeckEntry, DeckSubmission, PolicyAction, TimeoutPolicy};
@@ -417,21 +417,68 @@ fn save(e: &mut RulesEngine, id: MatchSessionId) -> Result<(), String> {
     Ok(())
 }
 
-/// REQ-API-002, REQ-DSL-010: a match with an unsupported card goes on, for each kind of ability
-/// that resolves. The token is not created.
+/// The details of the faults that the latest accepted call reported, as only the trusted host gets
+/// them.
+fn reasons(e: &RulesEngine, id: MatchSessionId) -> Vec<String> {
+    let all = e.trusted_events(id).iter().filter_map(|event| match event {
+        crate::view::OmniscientEvent::EngineFault { details, .. } => Some(details.clone()),
+        _ => None,
+    });
+    all.collect()
+}
+
+/// REQ-API-002, REQ-DSL-010, REQ-NET-004: a match with an unsupported card goes on, for each kind of
+/// ability that resolves. The token is not created. Each resolution reports it once: without details
+/// to every viewer, and with the reason to the trusted host.
 #[test]
 fn req_api_002_playing_an_unsupported_token_maker_goes_on() {
-    for (kind, ability) in holders(&token("")).into_iter().take(3) {
+    let viewers = [Viewer::Player(P1), Viewer::Player(P2), Viewer::Spectator];
+    let holders = holders(&token(""));
+    assert!(holders.len() >= 3);
+    for (kind, ability) in holders.into_iter().take(3) {
         let d = card("test.maker", kind, json!([ability]));
         let mut resolved = false;
-        let (_, _, ended) = play(&[d], 60, |e, id| {
+        let mut reported = 0;
+        let mut decisions = 0;
+        let (mut e, id) = create(&[d]);
+        while decisions < 60 {
+            match step(&mut e, id) {
+                None => break,
+                Some(result) => assert_eq!(result, Ok(()), "{ability}"),
+            }
+            decisions += 1;
             let state = e.get_omniscient_state(id).expect("state");
             let board = &state.zones;
             let used = board.graveyards.values().any(|g| !g.is_empty());
             resolved |= used || !board.battlefield.is_empty();
-        });
-        assert_eq!(ended, None, "{ability}");
-        assert!(resolved, "{ability}");
+            for o in &board.battlefield {
+                assert_eq!(
+                    o.card_def_id.as_deref(),
+                    Some("test.maker"),
+                    "{ability}: no token"
+                );
+            }
+            let seen = viewers.map(|v| {
+                let events = json!(e.get_domain_events(id, v).expect("events"));
+                let mut events = events.as_array().expect("list").clone();
+                events.retain(|e| e["type"] == "EngineFaultEvent");
+                events
+            });
+            assert!(seen.iter().all(|s| *s == seen[0]), "{seen:?}");
+            let [seen, ..] = seen;
+            if seen.is_empty() {
+                continue;
+            }
+            assert_eq!(seen.len(), 1, "{seen:?}");
+            assert_eq!(seen[0]["kind"], crate::loops::DEFINITION_ERROR);
+            assert_eq!(seen[0]["details"], Value::Null);
+            let reasons = reasons(&e, id);
+            assert_eq!(reasons.len(), 1, "{reasons:?}");
+            assert!(reasons[0].contains("invalid token: "), "{reasons:?}");
+            reported += 1;
+        }
+        assert!(decisions > 10 && resolved, "{ability}");
+        assert!(reported >= 1, "{ability}");
     }
 }
 

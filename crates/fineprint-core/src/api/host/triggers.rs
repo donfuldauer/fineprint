@@ -1721,7 +1721,7 @@ impl World {
                     fault = Some(DefinitionError::new("division needs one per recipient"));
                     break;
                 }
-                let chosen = crate::effects::choose_division(
+                division.extend(crate::effects::choose_division(
                     self,
                     choices,
                     &ctx,
@@ -1729,15 +1729,7 @@ impl World {
                     t.controller,
                     total,
                     targets,
-                );
-                match chosen {
-                    Ok(part) => division.extend(part),
-                    Err(Interrupt::Error(ChoiceError::Definition(e))) => {
-                        fault = Some(*e);
-                        break;
-                    }
-                    Err(e) => return Err(e),
-                }
+                )?);
             }
             if let Some(e) = fault {
                 // Only this trigger is left out. A state trigger stays used, or it would trigger

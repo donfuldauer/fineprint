@@ -13,6 +13,12 @@ fn reject(message: impl std::fmt::Debug) -> SandboxError {
     SandboxError::Rejected(format!("{message:?}"))
 }
 
+/// The refusal for an error of a procedure. The text of a definition error names nothing of the
+/// definition (REQ-CORE-004).
+fn refuse(e: Interrupt) -> SandboxError {
+    SandboxError::Rejected(e.to_string())
+}
+
 impl World {
     /// Whether two suspended worlds remember the same choices, links and last known
     /// information (CR 607.2, 608.2h), including those of an unfinished resolution.
@@ -113,7 +119,7 @@ impl World {
                 has_intervening_if: false,
             },
         );
-        self.bind(id, script, &[]).map_err(reject)
+        self.bind(id, script, &[]).map_err(refuse)
     }
 
     pub(super) fn edit_components(
@@ -221,7 +227,7 @@ impl World {
             command,
             SandboxCommand::MutatePermanent { .. } | SandboxCommand::SpawnCard { .. }
         ) {
-            self.rebuild_statics().map_err(reject)?;
+            self.rebuild_statics().map_err(refuse)?;
         }
         if let SandboxCommand::JumpToPhaseStep {
             step,
@@ -263,11 +269,11 @@ impl SandboxHost for World {
     }
     fn apply(&mut self, command: &SandboxCommand) -> Result<SandboxApplied, SandboxError> {
         self.apply_with_choices(command, &mut ChoiceContext::interactive())
-            .map_err(reject)
+            .map_err(refuse)
     }
     fn run_sba_and_triggers(&mut self) -> Result<(), SandboxError> {
         self.settle_edit(&mut ChoiceContext::interactive())
-            .map_err(reject)
+            .map_err(refuse)
     }
 }
 
@@ -409,7 +415,7 @@ impl World {
                             },
                         )
                         .map_err(reject)?;
-                    self.refresh_rules().map_err(reject)?;
+                    self.refresh_rules().map_err(refuse)?;
                 }
                 StaticEffect::Char(c) => {
                     let Affected::Selector(selector) = &c.affected else {

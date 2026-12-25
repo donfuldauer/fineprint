@@ -363,4 +363,4 @@ fn is_flow(i: &Instruction) -> bool {
 
 #[cfg(test)]
 #[path = "work_limits_tests.rs"]
-mod tests;
+pub(super) mod tests;
