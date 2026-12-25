@@ -70,9 +70,11 @@ func _film(sheet: String, span: float) -> void:
 		if sheet == "all": companion.emote(EMOTES[i % 8])
 		elif sheet == "pokes": for k in i % 4 + 1: companion.poke()
 		else: play(companion, sheet)
+		var skeleton := companion.find_children("*", "Skeleton3D")[0] as Skeleton3D
 		var t := 0.0
 		while t < end:
 			companion._process(1.0 / 60.0)
+			skeleton.notification(Skeleton3D.NOTIFICATION_UPDATE_SKELETON)
 			t += 1.0 / 60.0
 
 func _process(delta: float) -> void:

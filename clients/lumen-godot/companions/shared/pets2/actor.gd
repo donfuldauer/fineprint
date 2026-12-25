@@ -14,6 +14,7 @@ const Acting := preload("res://companions/shared/pets2/acting.gd")
 const LiveLayer := preload("res://companions/shared/pets2/live_layer.gd")
 const Whip := preload("res://companions/shared/pets2/whip.gd")
 const SLOTS := 3
+const MAX_STEP := 0.05
 const LUMA := Vector3(0.3, 0.59, 0.11)
 
 @export_group("Temper")
@@ -86,10 +87,23 @@ func _ready() -> void:
 	_next_blink = 0.8 + _rand.randf() * 2.5
 	_next_fidget = 3.0 + _rand.randf() * patience
 	_player = tree.get_node(tree.anim_player) as AnimationPlayer
+	_rest_on_neutral()
 	# Each companion chooses its own clips.
 	tree.tree_root = tree.tree_root.duplicate(true)
 	_shots = tree.tree_root as AnimationNodeBlendTree
 	_process(0.0)
+
+## The tree adds a clip as its difference to the bones at rest. The model rests with straight limbs,
+## and the clips are made from the relaxed pose of RESET, so that becomes the rest.
+func _rest_on_neutral() -> void:
+	var skeleton := layer.get_skeleton()
+	var neutral := _player.get_animation(&"RESET")
+	for bone in skeleton.get_bone_count():
+		var path := NodePath("Model/Skeleton3D:" + skeleton.get_bone_name(bone))
+		var turn := Basis(neutral.rotation_track_interpolate(neutral.find_track(path, Animation.TYPE_ROTATION_3D), 0.0))
+		var size := neutral.scale_track_interpolate(neutral.find_track(path, Animation.TYPE_SCALE_3D), 0.0)
+		var place := neutral.position_track_interpolate(neutral.find_track(path, Animation.TYPE_POSITION_3D), 0.0)
+		skeleton.set_bone_rest(bone, Transform3D(turn.scaled_local(size), place))
 
 func emote(kind: String) -> void:
 	if not _player.has_animation(kind): return push_warning("No emote " + kind)
@@ -175,7 +189,8 @@ func _play(clip: StringName, kind := &"") -> void:
 	_next_fidget = time + _act_seconds + patience * (0.7 + _rand.randf() * 0.8)
 
 func _process(delta: float) -> void:
-	# Own clock: a companion that is loaded late still starts at the beginning.
+	# Own clock: a companion that is loaded late still starts at the beginning. Springs can't take long frames.
+	delta = minf(delta, MAX_STEP)
 	time += delta
 	for job in _later.duplicate():
 		if job["at"] <= time:
