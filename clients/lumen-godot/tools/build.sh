@@ -17,7 +17,7 @@ case "${1:-}" in
 esac
 case "$(uname -s)-$(uname -m)" in
   Linux-x86_64) preset=Linux out=build/linux/lumen.x86_64 ;;
-  Darwin-arm64) preset=macOS out=build/macos/Lumen.zip ;;
+  Darwin-*) preset=macOS out=build/macos/Lumen.zip ;;
   *) echo "No export preset for this system. On Windows use tools/build.ps1." >&2; exit 2 ;;
 esac
 step() { printf '\n== %s\n' "$*"; }
@@ -40,7 +40,19 @@ fi
 if [ "${1:-}" = --prepare ]; then exit; fi
 
 step "Export for $preset"
-(cd rust && cargo build --locked --release)
+if [ "$preset" = macOS ]; then
+  # One app for Apple and Intel processors, like the export template.
+  (
+    cd rust
+    rustup target add aarch64-apple-darwin x86_64-apple-darwin
+    cargo build --locked --release --target aarch64-apple-darwin --target x86_64-apple-darwin
+    mkdir -p target/release
+    lipo -create -output target/release/liblumen_godot.dylib \
+      target/{aarch64,x86_64}-apple-darwin/release/liblumen_godot.dylib
+  )
+else
+  (cd rust && cargo build --locked --release)
+fi
 rm -rf "$(dirname "$out")"
 mkdir -p "$(dirname "$out")"
 "$godot" --headless --path . --export-release "$preset" "$out"
