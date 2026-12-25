@@ -36,12 +36,24 @@ func show_face(face: CardFace, status: CardStatus) -> void:
 func _tone(now: int, printed: int) -> Color:
 	return even if now == printed else up if now > printed else down
 
-func _draw() -> void:
-	var total := 0.0
+## Widths at font size 1. The slash is smaller than the numbers.
+func _widths() -> PackedFloat32Array:
 	var widths := PackedFloat32Array()
-	for t in _texts:
-		widths.append(PrintText.width(font, t) * (0.72 if t == "/" else 1.0))
-		total += widths[-1]
+	for t in _texts: widths.append(PrintText.width(font, t) * (0.72 if t == "/" else 1.0))
+	return widths
+
+static func _sum(widths: PackedFloat32Array) -> float:
+	var total := 0.0
+	for w in widths: total += w
+	return total
+
+func printed_width() -> float:
+	var total := _sum(_widths())
+	return total * minf(font_size, size.x / total)
+
+func _draw() -> void:
+	var widths := _widths()
+	var total := _sum(widths)
 	var px := minf(font_size, size.x / total)
 	var base := size.y / 2 + PrintText.digit_middle(font) * px
 	# Edges first, so that no number lies under the edge of the next one.

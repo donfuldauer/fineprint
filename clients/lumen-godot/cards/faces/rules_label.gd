@@ -12,6 +12,9 @@ enum Rule { ORNAMENT, DOTS, LINE }
 
 const KEYWORDS := "(?i)\\b(flying|deathtouch|lifelink|indestructible|hexproof|shroud|first strike|double strike|trample|haste|vigilance|menace|reach|defender|ward|flash|prowess|enters|tap)\\b"
 
+## Texts that would leave the box at `smallest` go down to this size.
+const TINY := 9.0
+
 @export var font: Font
 @export var font_strong: Font
 @export var font_italic: Font
@@ -145,17 +148,24 @@ func _tall(lines: Array[Line], px: float) -> float:
 	for line in lines: sum += px * leading + line.gap
 	return sum
 
+## Where each line is drawn in the control.
+func boxes(s: Setting) -> Array[Rect2]:
+	var all: Array[Rect2] = []
+	var y := maxf(0, (size.y - s.height) / 2)
+	for lines: Array[Line] in [s.rules, s.flavor]:
+		var quote := is_same(lines, s.flavor)
+		var tall := (s.small if quote else s.size) * leading
+		if quote and s.rules and s.flavor: y += s.size * 1.05
+		for line in lines:
+			y += line.gap
+			all.append(Rect2((_room(y + tall) - line.width) / 2 if centered else 0.0, y, line.width, tall))
+			y += tall
+	return all
+
 ## Whether every line has room at the height where it will be drawn.
 func fits(s: Setting) -> bool:
 	if not _notched: return true
-	var y := maxf(0, (size.y - s.height) / 2)
-	for line in s.rules:
-		y += line.gap + s.size * leading
-		if line.width > _room(y) + 0.5: return false
-	if s.flavor and s.rules: y += s.size * 1.05
-	for line in s.flavor:
-		y += line.gap + s.small * leading
-		if line.width > _room(y) + 0.5: return false
+	for box in boxes(s): if box.size.x > _room(box.end.y) + 0.5: return false
 	return true
 
 func arrange(text: String, flavor: String, notched: bool) -> Setting:
@@ -165,8 +175,9 @@ func arrange(text: String, flavor: String, notched: bool) -> Setting:
 	var s := Setting.new()
 	for use: bool in [true, false] if quote else [false]:
 		var first_fit := 0.0
+		var floor_size := smallest if use else TINY
 		s.size = largest
-		while s.size >= smallest:
+		while s.size >= floor_size:
 			s.small = maxf(smallest, s.size * 0.86)
 			# Where the block starts depends on its height, so settle in passes. Close to the plaque they
 			# can alternate between two answers. Then the one that has room counts.
@@ -188,15 +199,14 @@ func arrange(text: String, flavor: String, notched: bool) -> Setting:
 					s.flavor = kept.flavor
 					s.height = kept.height
 				top = maxf(0, (size.y - s.height) / 2)
-			if s.height <= size.y and (good or s.size <= smallest):
+			if s.height <= size.y and (good or s.size <= floor_size):
 				# Give up a little size to avoid one word alone on the last line.
 				if not (_lone(s.rules) or _lone(s.flavor)): break
 				if first_fit == 0: first_fit = s.size
 				if first_fit - s.size > 4: break
 			s.size -= 1
 		if not use or s.size >= maxf(smallest, largest * 0.7): break
-	s.size = maxf(s.size, smallest)
-	s.small = maxf(smallest, s.size * 0.86)
+	s.size = maxf(s.size, TINY)
 	return s
 
 func _lone(lines: Array[Line]) -> bool:

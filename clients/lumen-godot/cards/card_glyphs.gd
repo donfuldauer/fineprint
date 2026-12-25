@@ -13,6 +13,8 @@ const TEXT_GEM := """<svg xmlns="http://www.w3.org/2000/svg" width="100" height=
 <circle cx="50" cy="50" r="49" fill="url(#geme)"/><circle cx="50" cy="50" r="44" fill="url(#gem)"/><path fill="#12171e" d="%s"/></svg>"""
 
 static var _gems := {}
+## Kept, because a canvas does not hold the textures that it draws.
+static var _marks := {}
 
 ## Mana gem that is `size` pixels high in 2D and stays sharp at every scale of the window. `symbol`
 ## is "W", "{2}", "T", "W/U", ... Unknown input is shown as text.
@@ -32,8 +34,11 @@ static func gem(symbol: String, size: float) -> Texture2D:
 
 ## White drawing of a keyword, a card type or a mana letter. Null when there is none.
 static func mark(name: String) -> Texture2D:
-	var file := FOLDER + "mark_" + name.to_lower() + ".svg"
-	return load(file) if name.is_valid_filename() and ResourceLoader.exists(file) else null
+	if name not in _marks:
+		var file := FOLDER + "mark_" + name.to_lower() + ".svg"
+		if not name.is_valid_filename() or not ResourceLoader.exists(file): return null
+		_marks[name] = load(file)
+	return _marks[name]
 
 ## Gem with its drop shadow, centred on `at`.
 static func draw(on: CanvasItem, symbol: String, at: Vector2, radius: float) -> void:

@@ -41,6 +41,9 @@ func show_face(face: CardFace, _status: CardStatus) -> void:
 	if blur_in_mana: blur_color = Color(CardPalette.shared().mana[CardPalette.hues(face)[0]], blur_color.a)
 	queue_redraw()
 
+func text() -> String:
+	return _text
+
 ## Room for the line, from x to y.
 func span() -> Vector2:
 	var room := Vector2(0, size.x)
@@ -51,23 +54,23 @@ func span() -> Vector2:
 	return room
 
 ## The text as it is printed, and its size.
-func fit(text: String, room: float) -> Array:
+func fit(line: String, room: float) -> Array:
 	var px := font_size
-	var full := PrintText.width(font, text)
+	var full := PrintText.width(font, line)
 	if full * px > room: px = maxf(smallest, room / full)
-	while text.length() > 2 and PrintText.width(font, text) * px > room + 0.5:
-		text = text.trim_suffix("…").left(-1) + "…"
-	return [text, px]
+	while line.length() > 2 and PrintText.width(font, line) * px > room + 0.5:
+		line = line.trim_suffix("…").left(-1) + "…"
+	return [line, px]
 
 func _draw() -> void:
 	if font == null: return
 	var room := span()
 	var fitted := fit(_text, room.y - room.x)
-	var text: String = fitted[0]
+	var line: String = fitted[0]
 	var px: float = fitted[1]
 	var at := Vector2(room.x, size.y)
-	if centered: at.x += (room.y - room.x - PrintText.width(font, text) * px) / 2
+	if centered: at.x += (room.y - room.x - PrintText.width(font, line) * px) / 2
 	var lean := Transform2D(Vector2(1, slant.y), Vector2(slant.x, 1), Vector2.ZERO)
-	if blur > 0: PrintText.shadow(self, font, at + blur_offset, text, px, blur, blur_color, lean)
-	if pen > 0: PrintText.outline(self, font, at, text, px, pen, pen_color, lean)
-	PrintText.draw(self, font, at, text, px, color, lean)
+	if blur > 0: PrintText.shadow(self, font, at + blur_offset, line, px, blur, blur_color, lean)
+	if pen > 0: PrintText.outline(self, font, at, line, px, pen, pen_color, lean)
+	PrintText.draw(self, font, at, line, px, color, lean)

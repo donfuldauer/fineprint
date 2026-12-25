@@ -32,6 +32,7 @@ func shot_setup(options: Dictionary) -> void:
 		c.set_sleeve(list[i].id)
 		_swaying.append(c)
 	await cards.settle()
+	_time = 0
 
 func _process(delta: float) -> void:
 	_time += delta

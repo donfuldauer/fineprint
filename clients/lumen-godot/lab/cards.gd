@@ -33,6 +33,7 @@ func shot_setup(options: Dictionary) -> void:
 	if not has_method("_show_" + id): push_error("Unknown id " + id)
 	else: await call("_show_" + id)
 	await _cards.settle()
+	_time = 0
 
 func _process(delta: float) -> void:
 	_time += delta

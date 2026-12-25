@@ -23,5 +23,6 @@ func hang(card: Node3D, at: Vector2, width: float, turn := Vector3.ZERO) -> void
 	var middle := get_viewport().get_visible_rect().size / 2
 	camera.add_child(card)
 	card.position = Vector3(at.x - middle.x, middle.y - at.y, 0) * unit() + Vector3(0, 0, -DISTANCE)
+	card.rotation_order = EULER_ORDER_XYZ
 	card.rotation = turn
 	card.scale = Vector3.ONE * width * unit()

@@ -48,6 +48,7 @@ card_mesh = ExtResource("13_mpdjx")
 token_mesh = ExtResource("14_61onk")
 
 [node name="Inner" type="Node3D" parent="." unique_id=1609665206]
+rotation_order = 0
 
 [node name="Front" type="MeshInstance3D" parent="Inner" unique_id=1191230550]
 visible = false
