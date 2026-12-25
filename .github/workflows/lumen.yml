@@ -1,0 +1,121 @@
+# This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+# If a copy of the MPL was not distributed with this file, You can obtain one at
+# https://mozilla.org/MPL/2.0/.
+
+# The Lumen client (clients/lumen) on every supported platform (REQ-NFR-003): the browser suite in
+# Chromium, Firefox and WebKit, and the desktop shell on Linux, Windows and macOS. It runs only
+# when something it is made of changes, and is not a required status check.
+name: Lumen
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - "clients/lumen/**"
+      - "bindings/wasm-js/**"
+      - "crates/fineprint-bindings/**"
+      - "xtask/src/lumen_db.rs"
+      - ".github/workflows/lumen.yml"
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+
+concurrency:
+  group: lumen-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: lumen build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - name: Build the browser package and the showcase collection
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo install wasm-bindgen-cli --locked --version 0.2.130
+          npm ci --ignore-scripts --prefix bindings/wasm-js
+          npm run build --prefix bindings/wasm-js
+          npm ci --ignore-scripts --prefix clients/lumen
+          npm run data --prefix clients/lumen
+      - name: Type check and build
+        run: npm run build --prefix clients/lumen
+      - uses: actions/upload-artifact@v4.6.2
+        with:
+          name: lumen
+          path: |
+            clients/lumen/dist
+            clients/lumen/public/data
+            bindings/wasm-js/dist
+          if-no-files-found: error
+
+  browser:
+    name: lumen (${{ matrix.browser }})
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - name: Fetch the build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download ${{ github.run_id }} --name lumen --dir .
+      - name: Play in the browser
+        working-directory: clients/lumen
+        run: |
+          npm ci --ignore-scripts
+          npx --no-install playwright install --with-deps ${{ matrix.browser }}
+          npm test -- --project ${{ matrix.browser }}
+
+  desktop:
+    name: lumen desktop (${{ matrix.os }})
+    needs: build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Keep line endings as committed
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4.2.2
+      - name: Fetch the build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download ${{ github.run_id }} --name lumen --dir .
+      - name: Install the web view headers
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev build-essential file patchelf
+      - name: Build the shell around the finished web build
+        working-directory: clients/lumen/desktop
+        run: npx --yes @tauri-apps/cli@2.13.1 build --debug --no-bundle --config '{"build":{"beforeBuildCommand":""}}' -- --locked
+      - name: Format and lint
+        if: runner.os == 'Linux'
+        working-directory: clients/lumen/desktop/src-tauri
+        run: |
+          cargo fmt --check
+          cargo clippy --locked -- -D warnings
