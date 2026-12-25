@@ -17276,6 +17276,8 @@ module follows the [published Oathbreaker rules](https://oathbreakermtg.org/rule
 
 ## Bug sweep — a cost pick never uses up the source's own {T}
 
+**Amended by** "#385 — The source can pay its own sacrifice before its {T}": the exclusion now holds only for picks that tap or untap.
+
 **Decision.** While the source's TAP_SOURCE or UNTAP_SOURCE item, also inside COMPOSITE, is unpaid, the live host does not list the source for picks that tap, untap or move permanents. Items keep their listed order. The item counts as paid even if a replacement effect kept the permanent from becoming tapped or untapped (CR 118.11).
 
 **Rationale.** CR 601.2h allows any order, so a payable activation must not be lost to the lowest-id pick.
@@ -18528,3 +18530,26 @@ Two more wrong draws of the same kind (something changes that no ability shows) 
 **Rationale:** CR 104.4b asks for "repeating a sequence of events with no way to stop", not for an identical position. No official ruling on growing numbers was found, so this is a judgement: if nothing reads the number, the next check does the same again. Under CR 704.3 triggers are put on the stack only after a check that performs nothing, so they can end the run only where a check spares the source of a waiting one, and there is no draw there. A wrong draw is worse than a missed one, hence a whitelist whose matches list every variant. Undoing a pass restores the snapshot, log included, so the log needs only cheap snapshots.
 
 **Alternatives:** a draw after N similar steps (a threshold may lie beyond N); a general proof; covering chains that use the stack; looking for the triggers of a Siege and their conditions instead of refusing every Siege with defense 0 (a trigger can come from many places, and one that is missed is a wrong draw); leaving the log out of the snapshot; one shared buffer with a length (an undo would mix two branches); a hash of the position with coarser numbers in the detector itself (it would change the loop hash of every match).
+
+## #385 — The source can pay its own sacrifice before its {T}
+
+**Decision:** "Sacrifice a creature, {T}" is payable when the source is the only creature. This supersedes the exclusion of the source from moving picks in "Bug sweep — a cost pick never uses up the source's own {T}"; for picks that tap, the exclusion stays. One function, `candidates` in `casting/activate.rs`, decides this for offers, previews, payment, mana abilities, COMPOSITE and Foods. While an own {T} or {Q} of the source is unpaid:
+
+- *Picks that tap a permanent* (`TAP_OBJECTS`, crew and saddle, waterbend) leave the source out.
+- *Picks that move permanents* (sacrifice, return to hand, exile, a Food) list the source last, and only if all its unpaid symbols can be paid now, in listed order, and it fits the pick once they are. So "sacrifice an untapped creature, {T}" does not list it, "sacrifice a tapped creature, {T}" does. An exile counts whatever zone it names, because its filter can list the battlefield too.
+- *If the source is picked to move*, all its unpaid symbols are paid immediately before. Their listed items are skipped later, each once, and `costs_paid` keeps the listed order. Afterwards everything picked is checked again, because a replacement may have moved or changed it. If something no longer fits, the cost is unpayable and everything is reversed.
+- *Paid* is tracked (`OwnSymbols`), not read from the status, because a replacement can keep a permanent from becoming tapped (CR 118.11). `World` tracks a whole activation cost. For a host that tracks nothing, one `pay_cost_node` call tracks its own node.
+
+**Readings where the issue is silent:**
+
+- *Last only while a symbol is unpaid.* After a paid {T}, as in "{T}, sacrifice a creature", the default is still the lowest id, which may be the source. Putting it last there too would make costs unpayable that are offered today: "{T}, sacrifice a creature, sacrifice an artifact" with a creature as the source (lowest id) and one artifact creature. #448 applies "the source only when nothing else suffices" there as well, once its search for an assignment makes that safe.
+- *A source that has to be tapped before it can pay {Q}* stays a candidate for a pick that taps. "Tap an untapped artifact, {Q}" inside a COMPOSITE is offered and paid that way today, and no cost offered before may stop being offered. So a pick that taps leaves the source out only while its next symbol can be paid now. The same cost at top level is still not offered, because the check of the source's status before the offer is kept.
+- *That check now looks at the first listed symbol only.* It refused every cost with both {T} and {Q}, which can be paid one after the other.
+- *Mana abilities:* the fixed lists gain only "sacrifice this, {T}". Others belong to #449.
+- *Costs paid while something resolves* (`UNLESS`) track the symbols inside one COMPOSITE. A {T} and a sacrifice as separate items of such a cost behave as before.
+
+**Rationale:** CR 601.2h lets a player pay costs in any order, so the source can be tapped first and then sacrificed. CR 118.3 forbids tapping a tapped permanent, hence the exclusion from picks that tap.
+
+**Alternatives:** paying {T} first always (changes the order of `costs_paid` and of events for every cost); listing the source by id (the default would sacrifice it although another object suffices); inferring payment from the tapped status (wrong when a replacement applies); searching for the best assignment of all picks (#448).
+
+**Consequences:** #448 and #449 extend `candidates` instead of copying it. An offer costs one more scratch copy of the match for each moving pick of a cost whose own symbol is unpaid.
