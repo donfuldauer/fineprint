@@ -15,6 +15,7 @@
 	{"path": "meridian-0.wav", "what": "reference", "args": ["meridian", 0, 75]},
 	{"path": "meridian-0.5.wav", "what": "reference", "args": ["meridian", 0.5, 75]},
 	{"path": "meridian-1.wav", "what": "reference", "args": ["meridian", 1, 75]},
+	{"path": "vesper-moves.wav", "what": "reference", "args": ["vesper", 0, 60, [[21, 1], [37, 0.5], [49, 0]]]},
 	{"path": "menu-place.wav", "what": "ambience", "args": ["menu", 90]},
 	{"path": "ziggurat-place.wav", "what": "ambience", "args": ["ziggurat", 90]},
 	{"path": "vesper-place.wav", "what": "ambience", "args": ["vesper", 90]},

@@ -32,14 +32,19 @@ func _ambience(args: Array) -> void:
 	_board.scene(args[0])
 	await _wait(args[1])
 
-## [scene, intensity, seconds]
+## [scene, intensity, seconds, [[time, intensity], ...]]
 func _reference(args: Array) -> void:
 	var player := LumenSoundBoard.SCENE_PLAYER.instantiate() as ScenePlayer
 	player.music_in = 0.00001
 	player.set(&"_fade", 1.0)
 	root.add_child(player)
 	player.start(load(LumenSoundBoard.SCENES % args[0]) as SoundScene, args[1])
-	await _wait(args[2])
+	var now := 0.0
+	for move: Array in args[3] if args.size() > 3 else []:
+		await _wait(move[0] - now)
+		now = move[0]
+		player.intensity(move[1])
+	await _wait(args[2] - now)
 
 ## [[[name, at, options], ...], scene, seconds]
 func _effects(args: Array) -> void:

@@ -193,15 +193,19 @@ export async function layer(id, name) {
 
 /* ------------------------------------------------- the web version, to compare -- */
 
-/** The same notes through the unchanged web player and mixer at one intensity. */
-export async function reference(id, intensity, seconds) {
+/** The same notes through the unchanged web player and mixer. Moves are [time, new intensity]. */
+export async function reference(id, intensity, seconds, moves = []) {
   const ctx = new OfflineAudioContext(2, Math.round(seconds * SR), SR), mixer = new Mixer(ctx, bank);
   mixer.volumes({ master: 1, music: 1, effects: 1, ambience: 0 }, 0.0001);
   await mixer.furnish();
   const player = new Player(ctx, mixer, bank, id, 0, intensity);
   for (const g of player.fader.nodes) g.gain.value = player.swell();
   await write(player, id);
-  return { pcm: await run(ctx, player, (q) => player.voice(q)) };
+  player.started = true;
+  for (const [at, x] of moves) void ctx.suspend(at).then(() => { player.setIntensity(x); return ctx.resume(); });
+  // The live player leaves out notes that nobody would hear. After a move they would be missing.
+  const always = (q) => { const ch = player.channels.get(q.part), { level } = ch; ch.level = 1; player.voice(q); ch.level = level; };
+  return { pcm: await run(ctx, player, moves.length ? always : (q) => player.voice(q)) };
 }
 /** The place without its music. Specks come at random, so only levels and colour compare. */
 export async function ambience(id, seconds) {
