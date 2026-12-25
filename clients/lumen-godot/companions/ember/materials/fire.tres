@@ -1,0 +1,15 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://companions/ember/materials/fire.gdshader" id="1_kppqy"]
+
+[resource]
+render_priority = 3
+shader = ExtResource("1_kppqy")
+shader_parameter/ramp_edge = null
+shader_parameter/ramp_outer = null
+shader_parameter/ramp_inner = null
+shader_parameter/ramp_heart = null
+shader_parameter/solid = null
+shader_parameter/speed = null
+shader_parameter/wild = null
+shader_parameter/rise = null

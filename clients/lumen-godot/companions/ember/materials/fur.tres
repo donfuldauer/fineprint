@@ -1,0 +1,12 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://companions/ember/materials/fur.gdshader" id="1_libyf"]
+[ext_resource type="Texture2D" path="res://companions/shared/pets1/studio.exr" id="2_yob5g"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_libyf")
+shader_parameter/studio = ExtResource("2_yob5g")
+shader_parameter/reflection = 0.34
+shader_parameter/rim_light = Vector3(0.75, 0.3, 0.1)
+shader_parameter/specular_intensity = null

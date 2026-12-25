@@ -1,0 +1,493 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://companions/shared/pets1/pet.gd" id="1_iu34j"]
+[ext_resource type="Script" path="res://companions/shared/pets1/pet_cue.gd" id="2_8unsk"]
+[ext_resource type="PackedScene" path="res://companions/ember/models/ember.glb" id="3_ocsck"]
+[ext_resource type="Script" path="res://companions/ember/ember_rig.gd" id="4_ljw1r"]
+[ext_resource type="Script" path="res://companions/shared/pets1/pet_body.gd" id="5_ub8hb"]
+[ext_resource type="Material" path="res://companions/ember/materials/ground.tres" id="6_va51i"]
+[ext_resource type="AnimationLibrary" path="res://companions/ember/acting/acting.res" id="7_2m8eh"]
+[ext_resource type="PackedScene" path="res://companions/shared/pets1/signs.tscn" id="8_e47yk"]
+[ext_resource type="Script" path="res://companions/shared/pets1/pet_puff.gd" id="9_bpkbk"]
+[ext_resource type="Shader" path="res://companions/shared/pets1/spray.gdshader" id="10_kwo3i"]
+[ext_resource type="QuadMesh" path="res://companions/shared/pets1/mote_quad.tres" id="11_fvoa7"]
+[ext_resource type="Script" path="res://companions/shared/pets1/pet_stream.gd" id="12_ggxg2"]
+
+[sub_resource type="Resource" id="Resource_h65xu"]
+script = ExtResource("2_8unsk")
+sound = &"land.C"
+gain = 0.25
+pitch = 1.4
+
+[sub_resource type="Resource" id="Resource_kn610"]
+script = ExtResource("2_8unsk")
+sound = &"companion.surprise"
+gain = 0.7
+pitch = 1.3
+
+[sub_resource type="Resource" id="Resource_scw0p"]
+script = ExtResource("2_8unsk")
+sound = &"prop.lantern"
+gain = 0.5
+pitch = 0.9
+
+[sub_resource type="SphereShape3D" id="SphereShape3D_fdg7q"]
+radius = 0.4
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_gs3xn"]
+radius = 0.3
+height = 0.72
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_l552l"]
+radius = 0.2
+height = 1.1
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_0m7x7"]
+radius = 0.12
+height = 0.6
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_gm6jt"]
+radius = 0.12
+height = 0.6
+
+[sub_resource type="PlaneMesh" id="PlaneMesh_onol8"]
+material = ExtResource("6_va51i")
+size = Vector2(2.7, 2.7)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_cahif"]
+shader = ExtResource("10_kwo3i")
+shader_parameter/kind = null
+shader_parameter/color_a = Vector3(3, 0.62, 0.06)
+shader_parameter/color_b = Vector3(3.4, 1.8, 0.4)
+shader_parameter/share_b = 0.33
+shader_parameter/size = Vector2(0.09, 0.09)
+shader_parameter/life = Vector2(0.7, 1.4)
+shader_parameter/box = null
+shader_parameter/velocity = Vector3(0, 1.7, 0)
+shader_parameter/velocity_spread = Vector3(0, 0.8, 0)
+shader_parameter/mirrored = null
+shader_parameter/either_side = null
+shader_parameter/side = null
+shader_parameter/step_angle = null
+shader_parameter/radius = null
+shader_parameter/climb = null
+shader_parameter/speed_out = Vector2(0.7, 2.2)
+shader_parameter/speed_around = null
+shader_parameter/lift = -1.6
+shader_parameter/drag = 1.6
+shader_parameter/spin = null
+shader_parameter/sway = null
+shader_parameter/is_sign = null
+shader_parameter/spots = null
+shader_parameter/spot_count = null
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_4mlwk"]
+shader = ExtResource("10_kwo3i")
+shader_parameter/kind = 1
+shader_parameter/color_a = Vector3(3, 0.62, 0.06)
+shader_parameter/color_b = Vector3(3.4, 1.8, 0.4)
+shader_parameter/share_b = 0.33
+shader_parameter/size = Vector2(0.2, 0.2)
+shader_parameter/life = Vector2(0.7, 1.4)
+shader_parameter/box = null
+shader_parameter/velocity = Vector3(0, 1.7, 0)
+shader_parameter/velocity_spread = Vector3(0, 0.8, 0)
+shader_parameter/mirrored = null
+shader_parameter/either_side = null
+shader_parameter/side = null
+shader_parameter/step_angle = null
+shader_parameter/radius = null
+shader_parameter/climb = null
+shader_parameter/speed_out = Vector2(0.7, 2.2)
+shader_parameter/speed_around = null
+shader_parameter/lift = -1.6
+shader_parameter/drag = 1.6
+shader_parameter/spin = null
+shader_parameter/sway = null
+shader_parameter/is_sign = null
+shader_parameter/spots = null
+shader_parameter/spot_count = null
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_776lv"]
+shader = ExtResource("10_kwo3i")
+shader_parameter/kind = null
+shader_parameter/color_a = Vector3(3.4, 1.8, 0.4)
+shader_parameter/color_b = null
+shader_parameter/share_b = null
+shader_parameter/size = Vector2(0.09, 0.09)
+shader_parameter/life = Vector2(0.5, 1.1)
+shader_parameter/box = null
+shader_parameter/velocity = Vector3(0, 0.12, 1.8)
+shader_parameter/velocity_spread = Vector3(0.5, 0.3, 1.3)
+shader_parameter/mirrored = null
+shader_parameter/either_side = null
+shader_parameter/side = null
+shader_parameter/step_angle = null
+shader_parameter/radius = null
+shader_parameter/climb = null
+shader_parameter/speed_out = null
+shader_parameter/speed_around = null
+shader_parameter/lift = -0.5
+shader_parameter/drag = 2.4
+shader_parameter/spin = null
+shader_parameter/sway = null
+shader_parameter/is_sign = null
+shader_parameter/spots = null
+shader_parameter/spot_count = null
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_fmk1s"]
+shader = ExtResource("10_kwo3i")
+shader_parameter/kind = 2
+shader_parameter/color_a = Vector3(0.16, 0.13, 0.14)
+shader_parameter/color_b = null
+shader_parameter/share_b = null
+shader_parameter/size = Vector2(0.22, 0.22)
+shader_parameter/life = Vector2(0.5, 1.1)
+shader_parameter/box = null
+shader_parameter/velocity = Vector3(0, 0.12, 1.8)
+shader_parameter/velocity_spread = Vector3(0.5, 0.3, 1.3)
+shader_parameter/mirrored = null
+shader_parameter/either_side = null
+shader_parameter/side = null
+shader_parameter/step_angle = null
+shader_parameter/radius = null
+shader_parameter/climb = null
+shader_parameter/speed_out = null
+shader_parameter/speed_around = null
+shader_parameter/lift = -0.5
+shader_parameter/drag = 2.4
+shader_parameter/spin = null
+shader_parameter/sway = null
+shader_parameter/is_sign = null
+shader_parameter/spots = null
+shader_parameter/spot_count = null
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_dvek7"]
+shader = ExtResource("10_kwo3i")
+shader_parameter/kind = null
+shader_parameter/color_a = Vector3(3, 0.62, 0.06)
+shader_parameter/color_b = Vector3(3.4, 1.8, 0.4)
+shader_parameter/share_b = 0.5
+shader_parameter/size = Vector2(0.12, 0.12)
+shader_parameter/life = Vector2(0.6, 0.9)
+shader_parameter/box = null
+shader_parameter/velocity = Vector3(0, 0.9, 0)
+shader_parameter/velocity_spread = null
+shader_parameter/mirrored = null
+shader_parameter/either_side = null
+shader_parameter/side = null
+shader_parameter/step_angle = 0.5711986642890533
+shader_parameter/radius = 0.62
+shader_parameter/climb = 0.05454545454545454
+shader_parameter/speed_out = null
+shader_parameter/speed_around = 1.5
+shader_parameter/lift = null
+shader_parameter/drag = 1.0
+shader_parameter/spin = null
+shader_parameter/sway = null
+shader_parameter/is_sign = null
+shader_parameter/spots = null
+shader_parameter/spot_count = null
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_nj42k"]
+shader = ExtResource("10_kwo3i")
+shader_parameter/kind = 2
+shader_parameter/color_a = Vector3(0.16, 0.13, 0.14)
+shader_parameter/color_b = null
+shader_parameter/share_b = null
+shader_parameter/size = Vector2(0.14, 0.14)
+shader_parameter/life = Vector2(0.9, 0.9)
+shader_parameter/box = null
+shader_parameter/velocity = Vector3(0.6, 0.05, 0.5)
+shader_parameter/velocity_spread = null
+shader_parameter/mirrored = true
+shader_parameter/either_side = null
+shader_parameter/side = 0.06
+shader_parameter/step_angle = null
+shader_parameter/radius = null
+shader_parameter/climb = null
+shader_parameter/speed_out = null
+shader_parameter/speed_around = null
+shader_parameter/lift = 0.4
+shader_parameter/drag = 2.0
+shader_parameter/spin = null
+shader_parameter/sway = null
+shader_parameter/is_sign = null
+shader_parameter/spots = null
+shader_parameter/spot_count = null
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_78eny"]
+shader = ExtResource("10_kwo3i")
+shader_parameter/kind = 2
+shader_parameter/color_a = Vector3(0.16, 0.13, 0.14)
+shader_parameter/color_b = null
+shader_parameter/share_b = null
+shader_parameter/size = Vector2(0.24, 0.24)
+shader_parameter/life = Vector2(0.9, 0.9)
+shader_parameter/box = null
+shader_parameter/velocity = Vector3(0.15, 0.7, 0)
+shader_parameter/velocity_spread = null
+shader_parameter/mirrored = true
+shader_parameter/either_side = null
+shader_parameter/side = 0.05
+shader_parameter/step_angle = null
+shader_parameter/radius = null
+shader_parameter/climb = null
+shader_parameter/speed_out = null
+shader_parameter/speed_around = null
+shader_parameter/lift = 0.4
+shader_parameter/drag = 2.0
+shader_parameter/spin = null
+shader_parameter/sway = null
+shader_parameter/is_sign = null
+shader_parameter/spots = null
+shader_parameter/spot_count = null
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_7mqub"]
+shader = ExtResource("10_kwo3i")
+shader_parameter/kind = null
+shader_parameter/color_a = Vector3(3, 0.62, 0.06)
+shader_parameter/color_b = Vector3(3.4, 1.8, 0.4)
+shader_parameter/share_b = 0.4
+shader_parameter/size = Vector2(0.045, 0.105)
+shader_parameter/life = Vector2(0.9, 2.1)
+shader_parameter/box = Vector3(0.11, 0.075, 0.1)
+shader_parameter/velocity = Vector3(0, 0.55, 0)
+shader_parameter/velocity_spread = Vector3(0.125, 0.2, 0.1)
+shader_parameter/mirrored = null
+shader_parameter/either_side = null
+shader_parameter/side = null
+shader_parameter/step_angle = null
+shader_parameter/radius = null
+shader_parameter/climb = null
+shader_parameter/speed_out = null
+shader_parameter/speed_around = null
+shader_parameter/lift = 0.3
+shader_parameter/drag = 0.5
+shader_parameter/spin = null
+shader_parameter/sway = 0.03
+shader_parameter/is_sign = null
+shader_parameter/spots = null
+shader_parameter/spot_count = null
+
+[node name="Ember" type="Node3D" unique_id=775823391 node_paths=PackedStringArray("player", "rig", "eyes", "surfaces", "ground", "stream", "puffs")]
+script = ExtResource("1_iu34j")
+pitch = 1.12
+fidgets = Array[StringName]([&"fidget_tail", &"fidget_sneeze", &"fidget_listen"])
+pokes = Array[StringName]([&"poke_1", &"poke_2", &"poke_3", &"poke_4"])
+cues = Dictionary[StringName, ExtResource("2_8unsk")]({
+&"land": SubResource("Resource_h65xu"),
+&"sneeze": SubResource("Resource_kn610"),
+&"whirl": SubResource("Resource_scw0p")
+})
+player = NodePath("Acting")
+rig = NodePath("Model/Skeleton3D/Rig")
+eyes = NodePath("Model/Skeleton3D/head/Eyes")
+surfaces = [NodePath("Model/Skeleton3D/Body"), NodePath("Model/Skeleton3D/head/Eyes"), NodePath("Model/Skeleton3D/Fire")]
+ground = NodePath("Ground")
+stream = NodePath("Embers")
+puffs = [NodePath("Signs"), NodePath("Puffs")]
+
+[node name="Model" parent="." unique_id=301942880 instance=ExtResource("3_ocsck")]
+
+[node name="Eyes" parent="Model/Skeleton3D/head" parent_id_path=PackedInt32Array(301942880, 2035586525) index="0" unique_id=1777449568]
+cast_shadow = 0
+
+[node name="Fire" parent="Model/Skeleton3D" parent_id_path=PackedInt32Array(301942880, 133544270) index="2" unique_id=422270605]
+cast_shadow = 0
+extra_cull_margin = 0.6
+
+[node name="Rig" type="SkeletonModifier3D" parent="Model/Skeleton3D" parent_id_path=PackedInt32Array(301942880, 133544270) index="3" unique_id=1515767121]
+unique_name_in_owner = false
+process_mode = 0
+process_priority = 0
+process_physics_priority = 0
+process_thread_group = 0
+physics_interpolation_mode = 0
+auto_translate_mode = 0
+editor_description = ""
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)
+rotation_edit_mode = 0
+rotation_order = 2
+top_level = false
+visible = true
+visibility_parent = NodePath("")
+active = true
+influence = 1.0
+script = ExtResource("4_ljw1r")
+watched = Array[StringName]([&"root", &"head", &"crest0", &"tail3", &"tail4", &"tail5", &"tail6"])
+
+[node name="Touch" type="BoneAttachment3D" parent="Model/Skeleton3D" parent_id_path=PackedInt32Array(301942880, 133544270) index="4" unique_id=1414490394]
+bone_name = "root"
+bone_idx = 0
+
+[node name="Body" type="AnimatableBody3D" parent="Model/Skeleton3D/Touch" unique_id=1372762208 node_paths=PackedStringArray("pet")]
+collision_layer = 4
+collision_mask = 0
+sync_to_physics = false
+script = ExtResource("5_ub8hb")
+pet = NodePath("../../../..")
+metadata/label = "Ember"
+
+[node name="Head" type="CollisionShape3D" parent="Model/Skeleton3D/Touch/Body" unique_id=139940393]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.88, 0.05)
+shape = SubResource("SphereShape3D_fdg7q")
+
+[node name="Trunk" type="CollisionShape3D" parent="Model/Skeleton3D/Touch/Body" unique_id=820254245]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.34, 0.05)
+shape = SubResource("CapsuleShape3D_gs3xn")
+
+[node name="Tail" type="CollisionShape3D" parent="Model/Skeleton3D/Touch/Body" unique_id=1464685895]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.55, 0.7, -0.33)
+shape = SubResource("CapsuleShape3D_l552l")
+
+[node name="EarL" type="CollisionShape3D" parent="Model/Skeleton3D/Touch/Body" unique_id=977499819]
+transform = Transform3D(0.9286646, 0.37092048, 0, -0.37092048, 0.9286646, 0, 0, 0, 1, 0.35, 1.32, -0.02)
+shape = SubResource("CapsuleShape3D_0m7x7")
+
+[node name="EarR" type="CollisionShape3D" parent="Model/Skeleton3D/Touch/Body" unique_id=56271076]
+transform = Transform3D(0.9286646, -0.37092048, 0, 0.37092048, 0.9286646, 0, 0, 0, 1, -0.35, 1.32, -0.02)
+shape = SubResource("CapsuleShape3D_gm6jt")
+
+[node name="Ground" type="MeshInstance3D" parent="." unique_id=1934523219]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.022, 0)
+cast_shadow = 0
+mesh = SubResource("PlaneMesh_onol8")
+
+[node name="Acting" type="AnimationPlayer" parent="." unique_id=2024528544]
+deterministic = true
+libraries/ = ExtResource("7_2m8eh")
+
+[node name="Signs" parent="." unique_id=2021666842 instance=ExtResource("8_e47yk")]
+
+[node name="Puffs" type="Node3D" parent="." unique_id=146744428]
+
+[node name="Burst" type="Node3D" parent="Puffs" unique_id=138412623]
+script = ExtResource("9_bpkbk")
+bone = &"head"
+offset = Vector3(0, 0.5, 0)
+
+[node name="Sparks" type="GPUParticles3D" parent="Puffs/Burst" unique_id=245406212]
+cast_shadow = 0
+emitting = false
+amount = 19
+lifetime = 1.4
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-3, -2, -3, 6, 6, 6)
+process_material = SubResource("ShaderMaterial_cahif")
+draw_pass_1 = ExtResource("11_fvoa7")
+
+[node name="Stars" type="GPUParticles3D" parent="Puffs/Burst" unique_id=1788941641]
+cast_shadow = 0
+emitting = false
+amount = 7
+lifetime = 1.4
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-3, -2, -3, 6, 6, 6)
+process_material = SubResource("ShaderMaterial_4mlwk")
+draw_pass_1 = ExtResource("11_fvoa7")
+
+[node name="Sneeze" type="Node3D" parent="Puffs" unique_id=609228067]
+script = ExtResource("9_bpkbk")
+bone = &"head"
+offset = Vector3(0, 0.12, 0.45)
+turns_along = true
+
+[node name="Sparks" type="GPUParticles3D" parent="Puffs/Sneeze" unique_id=1325994744]
+cast_shadow = 0
+emitting = false
+amount = 14
+lifetime = 1.1
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-3, -2, -3, 6, 6, 6)
+process_material = SubResource("ShaderMaterial_776lv")
+draw_pass_1 = ExtResource("11_fvoa7")
+
+[node name="Smoke" type="GPUParticles3D" parent="Puffs/Sneeze" unique_id=907087731]
+cast_shadow = 0
+emitting = false
+amount = 4
+lifetime = 1.1
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-3, -2, -3, 6, 6, 6)
+process_material = SubResource("ShaderMaterial_fmk1s")
+draw_pass_1 = ExtResource("11_fvoa7")
+
+[node name="Whirl" type="Node3D" parent="Puffs" unique_id=465613228]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.1, 0)
+script = ExtResource("9_bpkbk")
+
+[node name="Sparks" type="GPUParticles3D" parent="Puffs/Whirl" unique_id=1338032834]
+cast_shadow = 0
+emitting = false
+amount = 22
+lifetime = 0.9
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-3, -2, -3, 6, 6, 6)
+process_material = SubResource("ShaderMaterial_dvek7")
+draw_pass_1 = ExtResource("11_fvoa7")
+
+[node name="Puff" type="Node3D" parent="Puffs" unique_id=69849189]
+script = ExtResource("9_bpkbk")
+bone = &"head"
+offset = Vector3(0, 0.13, 0.46)
+
+[node name="Smoke" type="GPUParticles3D" parent="Puffs/Puff" unique_id=303949501]
+cast_shadow = 0
+emitting = false
+amount = 4
+lifetime = 0.9
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-3, -2, -3, 6, 6, 6)
+process_material = SubResource("ShaderMaterial_nj42k")
+draw_pass_1 = ExtResource("11_fvoa7")
+
+[node name="Smoke" type="Node3D" parent="Puffs" unique_id=869187265]
+script = ExtResource("9_bpkbk")
+bone = &"crest0"
+offset = Vector3(0, 0.1, 0)
+
+[node name="Smoke" type="GPUParticles3D" parent="Puffs/Smoke" unique_id=1748363922]
+cast_shadow = 0
+emitting = false
+lifetime = 0.9
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-3, -2, -3, 6, 6, 6)
+process_material = SubResource("ShaderMaterial_78eny")
+draw_pass_1 = ExtResource("11_fvoa7")
+
+[node name="Embers" type="GPUParticles3D" parent="." unique_id=1291769501]
+cast_shadow = 0
+amount = 130
+lifetime = 2.1
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-3, -2, -3, 6, 6, 6)
+process_material = SubResource("ShaderMaterial_7mqub")
+draw_pass_1 = ExtResource("11_fvoa7")
+script = ExtResource("12_ggxg2")
+bones = Array[StringName]([&"tail3", &"tail4", &"tail5", &"tail6"])
+offset = Vector3(0, 0.075, 0)
+
+[editable path="Model"]

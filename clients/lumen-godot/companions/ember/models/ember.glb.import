@@ -1,0 +1,63 @@
+[remap]
+
+importer="scene"
+importer_version=1
+type="PackedScene"
+uid="uid://37fng43vm6wj"
+path="res://.godot/imported/ember.glb-0f8243b6681b14bf187c28cb22d9a6f5.scn"
+
+[deps]
+
+source_file="res://companions/ember/models/ember.glb"
+dest_files=["res://.godot/imported/ember.glb-0f8243b6681b14bf187c28cb22d9a6f5.scn"]
+
+[params]
+
+nodes/root_type=""
+nodes/root_name=""
+nodes/root_script=null
+mesh_library/use_node_names_as_mesh_names=false
+array_mesh/deduplicate_surfaces=true
+nodes/apply_root_scale=true
+nodes/root_scale=1.0
+nodes/import_as_skeleton_bones=false
+nodes/use_name_suffixes=true
+nodes/use_node_type_suffixes=true
+meshes/ensure_tangents=false
+meshes/generate_lods=false
+meshes/create_shadow_meshes=true
+meshes/light_baking=1
+meshes/lightmap_texel_size=0.2
+meshes/force_disable_compression=true
+skins/use_named_skins=true
+animation/import=false
+animation/fps=30
+animation/trimming=false
+animation/remove_immutable_tracks=true
+animation/import_rest_as_RESET=false
+import_script/path="res://companions/shared/pets1/dress_model.gd"
+materials/extract=0
+materials/extract_format=0
+materials/extract_path=""
+_subresources={
+"materials": {
+"eyes": {
+"use_external/enabled": true,
+"use_external/fallback_path": "res://companions/ember/materials/eyes.tres",
+"use_external/path": "res://companions/ember/materials/eyes.tres"
+},
+"fire": {
+"use_external/enabled": true,
+"use_external/fallback_path": "res://companions/ember/materials/fire.tres",
+"use_external/path": "res://companions/ember/materials/fire.tres"
+},
+"fur": {
+"use_external/enabled": true,
+"use_external/fallback_path": "res://companions/ember/materials/fur.tres",
+"use_external/path": "res://companions/ember/materials/fur.tres"
+}
+}
+}
+gltf/naming_version=2
+gltf/embedded_image_handling=1
+gltf/texture_map_mode=1
