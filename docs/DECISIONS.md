@@ -17276,6 +17276,8 @@ module follows the [published Oathbreaker rules](https://oathbreakermtg.org/rule
 
 ## Bug sweep — a cost pick never uses up the source's own {T}
 
+**Amended by** "#385 — The source can pay its own sacrifice before its {T}": the exclusion now holds only for picks that tap or untap.
+
 **Decision.** While the source's TAP_SOURCE or UNTAP_SOURCE item, also inside COMPOSITE, is unpaid, the live host does not list the source for picks that tap, untap or move permanents. Items keep their listed order. The item counts as paid even if a replacement effect kept the permanent from becoming tapped or untapped (CR 118.11).
 
 **Rationale.** CR 601.2h allows any order, so a payable activation must not be lost to the lowest-id pick.
@@ -18667,6 +18669,48 @@ The sandbox still accepts an injected trigger with such a mode. It is placed lik
 - *Saves.* Restoring uses the definitions in the save, doesn't register them and plays the answers again, now with fewer modes offered. If an answer no longer fits or the state differs, the save is refused as corrupt.
 
 **Alternatives:** charging the cost when the trigger is put on the stack or on resolution (both invent a rule, and neither says what happens if the player can't pay); refusing activated abilities too (it removes behaviour that works and has a basis in the rules); removing the member for triggered abilities in the DSL parser (the card would be rejected as malformed instead of reported as UNSUPPORTED); removing the ability with `NoLegalTargets` (a state trigger would be put on the stack again at once).
+
+## #437 — The replay header keeps the pins of dropped definitions
+
+**Decision:** the journal of a match collects the pin of every definition as it appears, and the header exports that collection.
+
+1. The collection only grows, and the first hash of an id stays. So the pins after `k` actions are part of the pins after any later action, and every prefix of a valid log loads.
+2. It takes the definitions of the state after each accepted action. If an action leaves a game, it also takes those of the game that waits for a subgame and of the subgame that ends. They wait in the session until the action is recorded, and an action that fails drops them.
+3. A specialization and a restart of the game can replace a definition in the action that made it. The game notes its pins before either. The note is neither encoded nor part of a state hash, so state hashes, match checkpoints and saves don't change. The loop detector's comparison digest does include it: that digest is compared only within one run of state-based checks and never saved, and neither a specialization nor a restart happens inside such a run. It is part of the digital bookkeeping of `Play` (`Digital::replaced`), not a member of `Play` itself, whose members the loop detector lists one by one.
+4. The loader requires what it required before: the current state, the rewound timelines, the deck lists and the name catalog. A definition that the match made and dropped, and that the header doesn't pin, is listed in `ReplayLoadResult::unpinned_definitions` (CR-112), so nothing unpinned is accepted silently. If the header pins it, the hash is compared.
+5. Logs exported before still load as a whole. For an id whose first definition is gone while an edited copy of it remains, they pin the edited hash. The loader accepts the hash that the former rule gives for the replayed state.
+6. A prefix of an older log that ends inside a subgame, while the unpinned token exists, stays refused.
+7. A log from before #424 can pin the edited hash of a derived id. If a definition with this id was already made and dropped before the edit (for example in a subgame), a prefix that ends between the drop and the edit is now `DefinitionChanged`; before, the id counted as not made yet. This is the exception of #424, point 8, for dropped definitions. The hash can't be told from a wrong one there.
+
+**Rationale:** REQ-API-005 pins every definition instantiated in the match. The final state doesn't have them all, and playback can't tell which of those it lacks a log should have pinned.
+
+**Alternatives:** keeping the pins only where the parent game resumes, as a rewind does (it misses the token that the main game makes in the action that starts the subgame, specializations and restarts); accepting unpinned dropped definitions without a list (silent, against R11 and the issue); refusing them (older logs would stop loading); replaying the log at export to collect the pins (slow); a format version for the new header (the layout doesn't change).
+
+## #385 — The source can pay its own sacrifice before its {T}
+
+**Decision:** "Sacrifice a creature, {T}" is payable when the source is the only creature. This supersedes the exclusion of the source from moving picks in "Bug sweep — a cost pick never uses up the source's own {T}"; for picks that tap, the exclusion stays. One function, `candidates` in `casting/activate.rs`, decides this for offers, previews, payment, mana abilities, COMPOSITE and Foods. While an own {T} or {Q} of the source is unpaid:
+
+- *Picks that tap a permanent* (`TAP_OBJECTS`, crew and saddle, waterbend) leave the source out.
+- *Picks that move permanents* (sacrifice, return to hand, exile, a Food) list the source last, and only if all its unpaid symbols can be paid now, in listed order, and it fits the pick once they are. So "sacrifice an untapped creature, {T}" does not list it, "sacrifice a tapped creature, {T}" does. An exile counts whatever zone it names, because its filter can list the battlefield too.
+- *If the source is picked to move*, all its unpaid symbols are paid immediately before. Their listed items are skipped later, each once, and `costs_paid` keeps the listed order. Afterwards everything picked is checked again, because a replacement may have moved or changed it. If something no longer fits, the cost is unpayable and everything is reversed.
+- *Paid* is tracked (`OwnSymbols`), not read from the status, because a replacement can keep a permanent from becoming tapped (CR 118.11). `World` tracks a whole activation cost. For a host that tracks nothing, one `pay_cost_node` call tracks its own node.
+
+**Readings where the issue is silent:**
+
+- *Last only while a symbol is unpaid.* After a paid {T}, as in "{T}, sacrifice a creature", the default is still the lowest id, which may be the source. Putting it last there too would make costs unpayable that are offered today: "{T}, sacrifice a creature, sacrifice an artifact" with a creature as the source (lowest id) and one artifact creature. #448 applies "the source only when nothing else suffices" there as well, once its search for an assignment makes that safe.
+- *A source that has to be tapped before it can pay {Q}* stays a candidate for a pick that taps. "Tap an untapped artifact, {Q}" inside a COMPOSITE is offered and paid that way today, and no cost offered before may stop being offered. So a pick that taps leaves the source out only while its next symbol can be paid now. The same cost at top level is still not offered, because the check of the source's status before the offer is kept.
+- *That check now looks at the first listed symbol only*, up to the limit below. It refused every cost with both {T} and {Q}, which can be paid one after the other.
+- *Mana abilities:* the fixed lists gain only "sacrifice this, {T}". Others belong to #449.
+- *At most four symbols are paid early* (`MAX_EARLY_SYMBOLS`). Card definitions are untrusted, and finding out whether the source can move pays all its unpaid symbols on a scratch copy, for every moving pick: 20 sacrifices with 200 symbols took 48 seconds to pay. Four leaves room for {T} and {Q} twice. The number is that of the whole cost, not of what is still unpaid, so offers, previews, questions and payment agree. With more symbols everything is as before this change: no scratch copy, no early payment, each symbol is paid when its item comes, the source is left out of a moving pick while its next symbol can be paid and is an ordinary candidate otherwise, and a cost with both {T} and {Q} at top level is not offered.
+- *The source is not tried when other objects are enough.* It is last, so a preview or an automatic pick that finds enough other objects (their number, their total mana value, one Food) takes the same ones without the scratch copy. Only the question for the payer always lists it.
+- *After "{T}, {Q}"*, when all symbols are paid and the source is ready for the first one again, it comes last in picks that tap, untap or move permanents from the battlefield. Before this change previews left it out there, so a later part of the cost still found it: "{T}, {Q}, sacrifice an artifact, remove a counter from this" inside a COMPOSITE with one other artifact. By id the preview would take the source, and an offer made before would be lost.
+- *Costs paid while something resolves* (`UNLESS`) track the symbols inside one COMPOSITE. A {T} and a sacrifice as separate items of such a cost behave as before.
+
+**Rationale:** CR 601.2h lets a player pay costs in any order, so the source can be tapped first and then sacrificed. CR 118.3 forbids tapping a tapped permanent, hence the exclusion from picks that tap.
+
+**Alternatives:** paying {T} first always (changes the order of `costs_paid` and of events for every cost); listing the source by id (the default would sacrifice it although another object suffices); inferring payment from the tapped status (wrong when a replacement applies); refusing costs above the limit (would lose offers made before); searching for the best assignment of all picks (#448).
+
+**Consequences:** #448 and #449 extend `candidates` instead of copying it. While an own symbol is unpaid, a moving pick of a preview that needs the source and each question for a moving pick cost one more scratch copy of the match. Known and unchanged: a question replays the activation from its start, so the payment of a cost with hundreds of separate picks takes time that grows with the square of their number or faster, with or without {T}.
 
 ## #455 — An injected rule effect applies to the players it names
 

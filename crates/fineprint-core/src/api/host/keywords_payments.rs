@@ -132,7 +132,7 @@ impl World {
     ) -> Result<BTreeMap<ObjectId, i64>, Interrupt> {
         let rules = self.live_rules()?;
         let mut values = BTreeMap::new();
-        'candidate: for id in self.eligible(p, source, &CostAction::Tap, Some(selector)) {
+        'candidate: for id in cost_candidates(self, p, source, &CostAction::Tap, selector) {
             let Some(o) = self.object(id) else { continue };
             let mut power = o.power;
             for rule in rules.applying(RuleKind::PaymentMethod, p) {

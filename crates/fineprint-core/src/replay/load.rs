@@ -39,6 +39,11 @@ use crate::api::{IRulesEngine, MatchConfig, MatchSessionId, PlayerAction};
 ///    [`DriftEntry::DefinitionMissing`] if every action was replayed; after a prefix it is listed
 ///    in [`ReplayLoadResult::unconfirmed_definitions`] instead. Drift found here gives the same
 ///    result as in step 3.
+/// 6. Every definition the replayed match has now, had on a rewound timeline or lists (deck cards,
+///    the Intrigue name catalog) must have a matching pin ([`ReplayError::Malformed`]). One that
+///    it made and dropped, for example a token of a finished subgame, must match its pin too. If
+///    the log has no pin for it, the load succeeds and lists it in
+///    [`ReplayLoadResult::unpinned_definitions`]: logs exported before CR-112 lack these pins.
 ///
 /// A changed token template is drift of the card that holds the template.
 ///
@@ -49,9 +54,7 @@ use crate::api::{IRulesEngine, MatchConfig, MatchSessionId, PlayerAction};
 /// rejects those cards with [`ReplayError::DatabaseRejected`].
 ///
 /// Both registration and playback are transactional. Only a successful load
-/// commits the registry and session. Every required definition through the
-/// requested prefix must have a matching pin, including deck validation inputs
-/// and the Intrigue name catalog.
+/// commits the registry and session.
 ///
 /// # Errors
 /// As listed above.
@@ -131,18 +134,25 @@ pub(crate) fn stage_replay(
     let actual = engine.export_replay_log(session)?;
     let made = &actual.header.definition_hashes;
     // An older exporter pinned an edited definition with the hash it had after the edit.
-    let held = engine.replay_held(session)?;
+    let required = engine.replay_required(session)?;
+    let mut held = engine.replay_held(session)?;
+    // It pinned these hashes otherwise, where the match had another one under the same id first.
+    held.extend(required.clone());
     let confirmed = |id: &str, hash: &str| held.contains(&(id.to_owned(), hash.to_owned()));
     let (derived_drift, unmade) = confirm(&derived, made, confirmed, n == len);
     if !derived_drift.is_empty() {
         return Ok(refused(derived_drift));
     }
+    let mut unpinned = Vec::new();
     for (id, hash) in made {
-        let pin = log.header.definition_hashes.get(id);
-        if pin != Some(hash) && !pin.is_some_and(|pin| confirmed(id, pin)) {
-            return Err(ReplayError::Malformed(format!(
-                "missing or incorrect replay pin for {id}"
-            )));
+        match log.header.definition_hashes.get(id) {
+            Some(pin) if pin == hash || confirmed(id, pin) => {}
+            None if !required.contains_key(id) => unpinned.push(id.clone()),
+            _ => {
+                return Err(ReplayError::Malformed(format!(
+                    "missing or incorrect replay pin for {id}"
+                )));
+            }
         }
     }
     if n == len {
@@ -159,6 +169,7 @@ pub(crate) fn stage_replay(
         applied_actions: n,
         state_hash: Some(hash),
         unconfirmed_definitions: unmade,
+        unpinned_definitions: unpinned,
     })
 }
 
@@ -170,6 +181,7 @@ fn refused(drift: DriftReport) -> ReplayLoadResult {
         applied_actions: 0,
         state_hash: None,
         unconfirmed_definitions: Vec::new(),
+        unpinned_definitions: Vec::new(),
     }
 }
 
