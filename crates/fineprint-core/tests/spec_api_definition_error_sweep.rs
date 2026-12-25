@@ -189,8 +189,9 @@ fn turns_begun(r: &StepResult) -> usize {
 }
 /// Plays the card with a creature of each player there, activates every ability that
 /// is offered (each at most once) and attacks with everything, until another `turns` turns have
-/// begun or the game ends. Gives the public faults, or `None` if registration refuses the card.
-fn play(c: &CardDefinitionDSL, turns: usize) -> Option<Vec<String>> {
+/// begun or the game ends. The card itself must have been played. Gives the public faults and how
+/// many of its abilities were activated, or `None` if registration refuses the card.
+fn play(c: &CardDefinitionDSL, turns: usize) -> Option<(Vec<String>, usize)> {
     let cards = [c.clone(), bear(BEAR, json!([haste()]))];
     let mut engine = RulesEngine::new();
     let mut all = cards.to_vec();
@@ -206,12 +207,14 @@ fn play(c: &CardDefinitionDSL, turns: usize) -> Option<Vec<String>> {
     let mut l = seated(engine, 2, 12);
     put(&mut l.t, BEAR, ZoneId::Battlefield, P2);
     field(&mut l.t, BEAR);
-    in_hand(&mut l.t, THING);
+    let it = in_hand(&mut l.t, THING);
     let (mut begun, mut actions_taken) = (0, 0);
+    let (mut played, mut activated) = (false, 0);
     let mut used = std::collections::BTreeMap::new();
     for step in 0..STEPS {
         let Some(q) = pending(&l.t.engine, l.t.session) else {
-            return Some(l.faults);
+            assert!(played, "the card was not played");
+            return Some((l.faults, activated));
         };
         let mut answers = vec![];
         match &q.payload {
@@ -241,6 +244,8 @@ fn play(c: &CardDefinitionDSL, turns: usize) -> Option<Vec<String>> {
         for a in answers {
             match respond(e, s, q.chooser, q.request_id, a.clone()) {
                 Ok(r) => {
+                    played |= about(&a) == Some(it);
+                    activated += usize::from(matches!(a, R::Activate { .. }));
                     done = Some(r);
                     break;
                 }
@@ -260,7 +265,8 @@ fn play(c: &CardDefinitionDSL, turns: usize) -> Option<Vec<String>> {
         }
         begun += turns_begun(&r);
         if begun == turns {
-            return Some(l.faults);
+            assert!(played, "the card was not played");
+            return Some((l.faults, activated));
         }
     }
     panic!("no later turn: {}", l.t.view()["turnInfo"]);
@@ -297,7 +303,9 @@ fn sweep_with(
         let op = seed["op"].as_str().unwrap_or("ability").to_owned();
         let good = made(kind, &wrap(seed));
         let good = good.unwrap_or_else(|| panic!("seed {i} is not read: {seed}"));
-        cases.push((format!("seed {i} {op}, unbroken"), (good, true)));
+        // How often the seed itself is activated at least; a broken variant may not be on offer.
+        let uses = usize::from(seed["kind"] == "ACTIVATED");
+        cases.push((format!("seed {i} {op}, unbroken"), (good, Some(uses))));
         let key = if seed["op"].is_string() {
             "instruction"
         } else {
@@ -313,19 +321,21 @@ fn sweep_with(
                 continue;
             }
             if let Some(c) = made(kind, &wrap(&v)) {
-                cases.push((format!("seed {i} {op} {what}"), (c, false)));
+                cases.push((format!("seed {i} {op} {what}"), (c, None)));
             }
         }
     }
     let played = std::cell::Cell::new(0);
     let faulty = std::cell::Cell::new(0);
     each_case(cases, |(c, good)| {
-        let faults = play(&c, turns);
-        assert!(
-            !good || faults == Some(vec![]),
-            "the seed itself: {faults:?}"
-        );
-        if let Some(faults) = faults {
+        let result = play(&c, turns);
+        if let Some(uses) = good {
+            let (faults, activated) = result.as_ref().expect("the seed itself is refused");
+            assert_eq!(*faults, Vec::<String>::new(), "the seed itself");
+            assert!(*activated >= uses, "the seed is not activated");
+        }
+        // What registration refuses is not played; `least` bounds how much of that there is.
+        if let Some((faults, _)) = result {
             played.set(played.get() + 1);
             faulty.set(faulty.get() + usize::from(!faults.is_empty()));
         }

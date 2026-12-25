@@ -44,13 +44,6 @@ impl DefinitionError {
         }
     }
 
-    /// With the wire name of the instruction concerned, unless one is known.
-    #[must_use]
-    pub fn of_instruction(mut self, name: &'static str) -> DefinitionError {
-        self.instruction.get_or_insert(name);
-        self
-    }
-
     /// With the ability concerned, unless one is known.
     #[must_use]
     pub fn of_ability(mut self, ability: &str) -> DefinitionError {

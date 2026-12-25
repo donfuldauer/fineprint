@@ -1027,7 +1027,7 @@ impl Session {
         }
         let mut next = self.live.clone();
         next.lose_seat(player)
-            .map_err(|e| ApiError::Internal(format!("departure: {e:?}")))?;
+            .map_err(|e| internal(format!("departure: {e}")))?;
         let logged = self.live.events.log().len();
         let settled = if self.chunk.is_some() {
             self.rerun_departure(player, next)?

@@ -7,7 +7,8 @@
 //! (REQ-API-002). Public API only; synthetic cards only.
 //!
 //! Not here: "a gift is chosen with no opponent left". The match ends when the last opponent
-//! leaves, so the public API never asks that question.
+//! leaves, so the public API never asks that question. The limit of a library search is tested
+//! in-crate.
 
 #[path = "spec_api_definition_error_support.rs"]
 mod support;
@@ -246,125 +247,271 @@ fn req_api_002_pregame_cards_that_exclude_each_other() {
     }
 }
 
-/// REQ-API-002, REQ-CAST-001, CR 601.2h, 734.1: an ability is on offer although its two costs need
-/// the same permanent. Taking it is refused, or reversed as a whole: either way nothing is paid,
-/// player 1 keeps priority, and every other action still works.
-#[test]
-fn req_api_002_a_listed_action_that_is_impossible() {
-    let sacrifice = json!({"cost": "SACRIFICE", "selector": of_type("Creature"), "count": lit(1)});
-    let twice = json!([{"cost": "COMPOSITE", "costs": [sacrifice, sacrifice]}]);
-    let life = json!([{"cost": "PAY_LIFE", "amount": lit(1)}, sacrifice, sacrifice]);
-    for cost in [twice, life] {
-        let mut l = open(&[
-            thing(json!([
-                activated("bad", cost, json!([gain(100)])),
-                activated("good", json!([tap()]), json!([gain(1)]))
-            ])),
-            bear("test.bear", json!([])),
-        ]);
-        l.play(THING);
-        l.play("test.bear");
-        let it = found(&l.t, "battlefield", THING);
-        let bad = R::Activate {
-            object: it,
-            ability_id: "bad".into(),
-        };
-        if actions(&l.t).contains(&bad) {
-            let q = l.t.request();
-            let (e, s) = (&mut l.t.engine, l.t.session);
-            if respond(e, s, q.chooser, q.request_id, bad.clone()).is_ok() {
-                for _ in 0..20 {
-                    if has_priority(&l.t) {
-                        break;
-                    }
-                    let q = l.t.request();
-                    l.send(scripted_answer(&q));
-                }
-            } else {
-                l.refused(&bad);
-            }
-        }
-        assert_eq!((stack(&l.t), l.life(), l.counted()), (0, (20, 20), (0, 0)));
-        assert_eq!(l.t.count("battlefield", "test.bear"), 1);
-        assert_eq!(l.t.request().chooser, P1);
-        l.activate(it, "good");
-        l.resolve();
-        assert_eq!(l.t.life(1), 21);
-        l.goes_on();
+// ---------------------------------------------------------------------------------------------
+// Actions that can't be carried out.
+
+const BEAR: &str = "test.bear";
+const GIANT: &str = "test.giant";
+const DORK: &str = "test.dork";
+
+fn sacrifice(what: Value) -> Value {
+    json!({"cost": "SACRIFICE", "selector": what, "count": lit(1)})
+}
+fn tap_creature() -> Value {
+    json!({"cost": "TAP_OBJECTS", "selector": of_type("Creature"), "count": lit(1)})
+}
+fn pay_life(n: i64) -> Value {
+    json!({"cost": "PAY_LIFE", "amount": lit(n)})
+}
+/// "`cost`: Add {C}."
+fn mana_ability(id: &str, cost: Value) -> Value {
+    let effect = json!([{"op": "NATIVE_EFFECT", "id": "native.mana.add", "version": 1,
+        "params": {"mana": "{C}"}}]);
+    let mut a = activated(id, cost, effect);
+    a["isManaAbility"] = json!(true);
+    a
+}
+fn activation(object: ObjectId, id: &str) -> R {
+    R::Activate {
+        object,
+        ability_id: id.into(),
     }
 }
+/// What the players and the public zones look like, without the hash.
+fn board(l: &Live) -> Value {
+    let v = l.t.view();
+    json!([v["zones"], v["players"], v["turnInfo"]])
+}
+/// The ability `good` ("pay 1 life: gain 3 life") works, and the match goes on.
+#[track_caller]
+fn good_works(l: &mut Live, it: ObjectId) {
+    let life = l.t.life(1);
+    l.activate(it, "good");
+    assert_eq!((stack(&l.t), l.t.life(1)), (1, life - 1));
+    l.resolve();
+    assert_eq!((l.t.life(1), l.counted()), (life + 2, (0, 0)));
+    l.goes_on();
+}
+fn good() -> Value {
+    activated("good", json!([pay_life(1)]), json!([gain(3)]))
+}
 
-/// REQ-API-002: about 256 cards can be cast in one search. The next cast is refused, the search goes
-/// on, and none of the spells is lost.
-///
-/// Each answer runs the search again from its start, so this takes minutes; run it by name with
-/// `--ignored`. It passes before and after #412.
+/// REQ-API-002, REQ-CAST-001, CR 601.2h, 734.1, 734.2: abilities that are on offer and then can't
+/// be paid for, because the first payment, or what the player picks for it, takes away what the
+/// second one needs. The engine accepts the action in every case and reverses it as a whole; it
+/// refuses none of them. Nothing is paid, player 1 has priority, no fault is reported, and every
+/// action offered before is offered again.
 #[test]
-#[ignore = "takes about six minutes: every one of 256 casts runs the search again"]
-fn req_api_002_more_casts_than_a_search_allows() {
-    const FREE: &str = "test.free";
-    let permission = fixed(
-        "cast.search",
-        json!([{"type": "RULE", "kind": "CAST_PERMISSION",
-        "action": "CAST", "from": ["LIBRARY"], "duringSearch": true}]),
+fn req_cast_001_an_offered_activation_that_proves_impossible_is_reversed() {
+    let creature = || of_type("Creature");
+    let large = || within("BATTLEFIELD", power("GE", lit(3)));
+    // "If a creature or an enchantment would be put into a graveyard, exile all of them instead."
+    let either = json!({"op": "OR", "conditions": [has_type("Creature"), has_type("Enchantment")]});
+    let mut sweep = replacing(
+        "sweep",
+        "ZONE_CHANGE",
+        either.clone(),
+        json!([{"op": "INSTEAD", "instructions": [
+            {"op": "MOVE", "objects": within("BATTLEFIELD", either), "toZone": "EXILE"}]}]),
     );
-    let free = card(
-        FREE,
-        "Sorcery",
-        &[],
-        "{0}",
-        json!([
-        {"kind": "SPELL", "abilityId": "run", "effect": [gain(1)]}, permission]),
+    sweep["match"]["filters"] = json!({"to": "GRAVEYARD"});
+    let sweeper = || card("test.sweeper", "Artifact", &[], "{0}", json!([sweep]));
+    let aura = card("test.enchantment", "Enchantment", &[], "{0}", json!([]));
+    let small = || bear(BEAR, json!([]));
+    let giant = || support::creature(GIANT, 5);
+    let dork = bear(DORK, json!([haste(), mana_ability("make", json!([tap()]))]));
+
+    // The cost, the board, the number of questions, and what is picked or tapped for mana.
+    let cases = [
+        (
+            "each sacrifice exiles what the other one needs",
+            json!([sacrifice(creature()), sacrifice(of_type("Enchantment"))]),
+            vec![sweeper(), small(), aura],
+            0,
+            "",
+        ),
+        (
+            "the same with a choice of the first one",
+            json!([sacrifice(creature()), sacrifice(creature())]),
+            vec![sweeper(), small(), giant()],
+            1,
+            BEAR,
+        ),
+        (
+            "the only large creature is given to the first cost",
+            json!([sacrifice(creature()), sacrifice(large())]),
+            vec![small(), giant()],
+            1,
+            GIANT,
+        ),
+        (
+            "the only creature is tapped for mana",
+            json!([mana("{1}"), tap_creature()]),
+            vec![dork, rock("test.rock", "{C}")],
+            2,
+            DORK,
+        ),
+    ];
+    each_case(
+        cases.map(|(name, cost, cards, asked, pick)| (name.to_owned(), (cost, cards, asked, pick))),
+        |(cost, cards, asked, pick)| {
+            let mut all = cards.clone();
+            all.push(thing(json!([
+                activated("bad", cost, json!([gain(100)])),
+                good()
+            ])));
+            let mut l = open(&all);
+            for c in &all {
+                l.play(&c.card_def_id);
+            }
+            let it = found(&l.t, "battlefield", THING);
+            let bad = activation(it, "bad");
+            let offers = actions(&l.t);
+            assert!(offers.contains(&bad), "not offered: {offers:?}");
+            let before = board(&l);
+
+            l.send(bad.clone());
+            let mut questions = 0;
+            while !has_priority(&l.t) {
+                questions += 1;
+                assert!(questions <= asked, "asked: {:?}", l.t.request());
+                let object = found(&l.t, "battlefield", pick);
+                let a = match l.t.request().payload {
+                    ChoicePayload::SelectObjectsFromZone { candidates } => {
+                        assert!(candidates.contains(&object));
+                        R::SubmitObjectSelection {
+                            objects: vec![object],
+                        }
+                    }
+                    // The mana is there: the payment as proposed.
+                    ChoicePayload::PayManaAndCosts { auto_pay: true, .. } => {
+                        l.t.request().default_on_timeout
+                    }
+                    ChoicePayload::PayManaAndCosts { mana_abilities, .. } => {
+                        let source = mana_abilities.into_iter().find(|a| a.0 == object);
+                        R::PayCosts {
+                            auto_pay: false,
+                            methods: vec![],
+                            mana_abilities: vec![source.expect("a source of mana")],
+                        }
+                    }
+                    other => panic!("{other:?}"),
+                };
+                l.send(a);
+            }
+            assert_eq!(questions, asked);
+            assert_eq!(l.t.request().chooser, P1);
+            assert_eq!((stack(&l.t), l.life(), l.counted()), (0, (20, 20), (0, 0)));
+            assert_eq!(board(&l), before, "something was paid");
+            assert_eq!(actions(&l.t), offers);
+            good_works(&mut l, it);
+        },
     );
-    let search = json!([{"op": "SEARCH_LIBRARY", "player": you(), "count": lit(1),
-        "selector": {"zones": ["LIBRARY"]}, "toZone": "HAND"}, gain(1000)]);
-    let mut l = open(&[free, ritual("test.search", search)]);
-    for _ in 0..258 {
-        l.arrange(SandboxCommand::SpawnCard {
-            card_def_id: FREE.into(),
-            zone: ZoneId::Library(P1),
-            position: fineprint_core::zones::Position::Top,
-            owner: P1,
-            controller: P1,
-            face_down: false,
-        });
+}
+
+/// REQ-API-002, REQ-CAST-001, CR 601.2h, 734.1: the same action can be taken again with a pick
+/// that leaves enough for the second cost, and is then paid and carried out.
+#[test]
+fn req_cast_001_a_reversed_activation_can_be_redone() {
+    let cost = json!([
+        sacrifice(of_type("Creature")),
+        sacrifice(within("BATTLEFIELD", power("GE", lit(3))))
+    ]);
+    let mut l = open(&[
+        bear(BEAR, json!([])),
+        support::creature(GIANT, 5),
+        thing(json!([activated("bad", cost, json!([gain(100)]))])),
+    ]);
+    for id in [BEAR, GIANT, THING] {
+        l.play(id);
     }
-    l.begin("test.search");
-    l.advance();
-    l.advance();
-    let mut casts = 0;
-    let mut full = false;
-    for _ in 0..1200 {
-        let q = l.t.request();
-        let action = match &q.payload {
-            ChoicePayload::PriorityAction { actions, .. } => actions
-                .iter()
-                .find(|a| matches!(a, R::InitiateCast { .. }))
-                .cloned(),
-            _ => None,
-        };
-        let Some(action) = action else {
-            l.advance();
-            continue;
-        };
-        let (e, s) = (&mut l.t.engine, l.t.session);
-        if respond(e, s, q.chooser, q.request_id, action.clone()).is_err() {
-            l.refused(&action);
-            full = true;
-            break;
+    let it = found(&l.t, "battlefield", THING);
+    for (pick, on_stack, left) in [(GIANT, 0, 1), (BEAR, 1, 0)] {
+        l.send(activation(it, "bad"));
+        let objects = vec![found(&l.t, "battlefield", pick)];
+        l.send(R::SubmitObjectSelection { objects });
+        assert!(has_priority(&l.t));
+        assert_eq!(stack(&l.t), on_stack, "{pick}");
+        for id in [BEAR, GIANT] {
+            assert_eq!(l.t.count("battlefield", id), left, "{pick}: {id}");
         }
-        casts += 1;
     }
-    assert!(full && (200..=256).contains(&casts), "{casts} casts");
-    // The search ends, and every spell is on the stack.
-    for _ in 0..12 {
-        if has_priority(&l.t) && l.t.life(1) != 20 {
-            break;
-        }
-        l.advance();
-    }
-    assert_eq!(
-        (l.t.life(1), stack(&l.t), l.counted()),
-        (1020, casts, (0, 0))
+    l.resolve();
+    assert_eq!((l.t.life(1), l.counted()), (120, (0, 0)));
+    l.goes_on();
+}
+
+/// REQ-API-002, REQ-CAST-001, CR 601.2h: an ability whose costs can each be paid alone, but not
+/// together, is not on offer. Taking it all the same is refused with nothing changed, and the
+/// ability next to it works.
+///
+/// No offered action was found that the engine refuses: the offered ones that prove impossible are
+/// accepted and then reversed (see above), and no mana ability with such costs is on offer. So the
+/// refusal of an action that is on offer is not covered here; it is tested in-crate.
+#[test]
+fn req_api_002_costs_that_exclude_each_other_are_not_offered() {
+    let creature = || sacrifice(of_type("Creature"));
+    let counter = json!({"cost": "REMOVE_COUNTERS", "from": itself(), "kind": "charge",
+        "amount": lit(1)});
+    let back = json!({"cost": "RETURN_TO_HAND", "selector": itself()});
+    let discard = json!({"cost": "DISCARD", "selector": {"zones": ["HAND"]}, "count": lit(1)});
+    let own = || sacrifice(itself());
+    // The costs, and whether the ability is a mana ability.
+    let cases = [
+        ("one creature twice", vec![creature(), creature()], false),
+        (
+            "life and one creature twice",
+            vec![pay_life(1), creature(), creature()],
+            false,
+        ),
+        ("more life than there is", vec![pay_life(11); 2], false),
+        ("one tap twice", vec![tap(); 2], false),
+        ("itself twice", vec![own(), own()], false),
+        ("itself in two ways", vec![own(), back], false),
+        ("one counter twice", vec![counter.clone(), counter], false),
+        ("one hand card twice", vec![discard.clone(), discard], false),
+        ("its own mana and its tap", vec![mana("{1}"), tap()], false),
+        ("mana: one tap twice", vec![tap(); 2], true),
+        ("mana: itself twice", vec![own(), own()], true),
+    ];
+    each_case(
+        cases.map(|(name, costs, makes)| (name.to_owned(), (costs, makes))),
+        |(costs, makes)| {
+            let ability = |id: &str, cost: Value| {
+                if makes {
+                    mana_ability(id, cost)
+                } else {
+                    activated(id, cost, json!([gain(100)]))
+                }
+            };
+            let counted = json!([{"op": "MODIFY_EVENT",
+                "set": {"counterKind": "charge", "counterCount": 1}}]);
+            let mut abilities = vec![
+                ability("bad", json!(costs)),
+                ability("whole", json!([{"cost": "COMPOSITE", "costs": costs}])),
+                good(),
+                mana_ability("make", json!([tap()])),
+                replacing("counter", "ENTERS", itself(), counted),
+            ];
+            for (n, cost) in costs.iter().enumerate() {
+                abilities.push(ability(&format!("part{n}"), json!([cost])));
+            }
+            let mut l = open(&[thing(json!(abilities)), bear(BEAR, json!([]))]);
+            l.play(BEAR);
+            l.play(THING);
+            let it = found(&l.t, "battlefield", THING);
+            let offers = actions(&l.t);
+            for n in 0..costs.len() {
+                let part = activation(it, &format!("part{n}"));
+                assert!(offers.contains(&part), "part {n} alone: {offers:?}");
+            }
+            for id in ["bad", "whole"] {
+                assert!(!ability_offered(&l.t, it, id), "{id}: {offers:?}");
+                l.refused(&activation(it, id));
+            }
+            assert_eq!(actions(&l.t), offers);
+            assert_eq!(l.t.count("battlefield", BEAR), 1);
+            good_works(&mut l, it);
+        },
     );
 }
