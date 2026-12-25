@@ -55,6 +55,7 @@ anchor_top = 1.0
 anchor_right = 1.0
 anchor_bottom = 1.0
 grow_vertical = 0
+grow_horizontal = 0
 
 [node name="Slot" type="VBoxContainer" parent="Dock"]
 unique_name_in_owner = true

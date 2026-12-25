@@ -46,7 +46,9 @@ func build() -> void:
 			_sift())
 		%Colors.add_child(b)
 	var types := TYPES.filter(func(t: String) -> bool: return state.cards.any(func(f: CardFace) -> bool: return t in f.types))
-	for pills: Segments in [%Types, %Rarities]: pills.wrap = UiKit.narrow(self)
+	for pills: Segments in [%Types, %Rarities]:
+		pills.wrap = UiKit.narrow(self)
+		if pills.wrap: pills.size_flags_horizontal = SIZE_EXPAND_FILL
 	(%Types as Segments).setup("Card type", ["All"] + types.map(func(t: String) -> String: return t.capitalize()), [""] + types, _filter.type).chosen.connect(func(v: Variant) -> void:
 		_filter.type = v
 		_sift())

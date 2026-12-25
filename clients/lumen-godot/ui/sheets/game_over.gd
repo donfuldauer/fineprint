@@ -38,7 +38,7 @@ func fill(r: UiTypes.GameOver) -> void:
 func _ready() -> void:
 	(%Column as Control).custom_minimum_size.x = minf(544.0, get_viewport_rect().size.x - 32.0)
 	var letter := roundi(clampf(get_viewport_rect().size.y * 0.1, 41.6, 80.0))
-	UiKit.tight(%Title, letter, 1.25)
+	UiKit.tight(%Title, letter, 1.25, preload("res://ui/type/title.tres"), 0.08)
 	(%Title as Label).set_instance_shader_parameter(&"height", letter * 1.25)
 	(%Seal as Control).visible = not UiKit.low(self)
 	(%Rays as Control).set_instance_shader_parameter(&"moving", 0.0 if UiKit.still else 1.0)

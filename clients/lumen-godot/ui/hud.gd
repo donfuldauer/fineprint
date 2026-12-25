@@ -199,6 +199,7 @@ func _place_plates() -> void:
 	var emote := %Emote as Control
 	emote.size = emote.get_combined_minimum_size()
 	if mine:
+		mine.fit()
 		mine.face_size = 70.4 if low else 73.6 if phone else 94.4
 		mine.size = mine.get_combined_minimum_size()
 		mine.position = Vector2(0, -mine.size.y - (emote.size.y + 8.0 if phone else 0.0))

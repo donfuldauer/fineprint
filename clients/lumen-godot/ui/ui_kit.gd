@@ -188,7 +188,7 @@ static func label(text: String, style: StringName = &"Label", wrap := false) -> 
 	return out
 
 ## Sets the size and the height of the line as a part of the size, which a label can't do itself.
-static func tight(node: Label, size: int, line: float, font: Font = null) -> void:
+static func tight(node: Label, size: int, line: float, font: Font = null, tracking := 0.0) -> void:
 	var base := font if font else node.get_theme_font(&"font")
 	if base.has_meta(&"loose"): base = base.get_meta(&"loose")
 	var spare := roundi(base.get_height(size) - size * line)
@@ -196,6 +196,7 @@ static func tight(node: Label, size: int, line: float, font: Font = null) -> voi
 	if not base is FontVariation: narrow.base_font = base
 	narrow.spacing_top -= floori(spare * 0.5)
 	narrow.spacing_bottom -= ceili(spare * 0.5)
+	if tracking: narrow.spacing_glyph = roundi(size * tracking)
 	narrow.set_meta(&"loose", base)
 	node.add_theme_font_override(&"font", narrow)
 	node.add_theme_font_size_override(&"font_size", size)
