@@ -47,6 +47,8 @@ group_uniforms spots;
 /// Streams start at one of these places, if there are any.
 uniform vec3 spots[8];
 uniform int spot_count = 0;
+/// How many are really born. The amount_ratio of the node would let them come in waves.
+uniform float share : hint_range(0.0, 1.0) = 1.0;
 
 uint hash(uint x) {
 	x = (x ^ (x >> 16u)) * 0x45d9f3bu;
@@ -61,6 +63,7 @@ vec3 rand3(inout uint state) { return vec3(rand(state), rand(state), rand(state)
 
 void start() {
 	uint state = hash(NUMBER * 7919u + INDEX * 31u + 1u) + RANDOM_SEED;
+	if (rand(state) >= share) ACTIVE = false;
 	float a = rand(state) * TAU;
 	vec3 at = rand3(state) * box, v = velocity + rand3(state) * velocity_spread;
 	if (step_angle > 0.0) {

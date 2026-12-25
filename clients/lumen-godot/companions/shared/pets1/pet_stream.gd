@@ -4,6 +4,7 @@
 class_name PetStream
 extends GPUParticles3D
 ## Specks that an animal sheds all the time (spray.gdshader), from points on its bones.
+## Its process material has to be local to the scene, since it knows the bones.
 
 @export var bones: Array[StringName] = []
 ## In the frame of each bone.
@@ -22,4 +23,4 @@ func follow(rig: PetRig, glow: float) -> void:
 	look.set_shader_parameter(&"spots", spots)
 	look.set_shader_parameter(&"spot_count", spots.size())
 	var rate := (usual + maxf(0.0, glow) * blazing) * (1.0 + glow * scaled)
-	amount_ratio = clampf(rate * lifetime / amount, 0.0, 1.0)
+	look.set_shader_parameter(&"share", clampf(rate * lifetime / amount, 0.0, 1.0))

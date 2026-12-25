@@ -156,6 +156,7 @@ func react(event: StageEvent) -> void:
 
 ## A moment of a clip. The clips call this with names like "voice.happy", "sign.heart" and "land".
 func cue(what: String) -> void:
+	if not _due(what): return
 	var group := what.get_slice(".", 0)
 	var key := StringName(what.get_slice(".", 1) if "." in what else what)
 	if group == "voice":
@@ -199,6 +200,16 @@ func _play(clip: StringName, kind := &"answer") -> void:
 ## Whether a performance (of this kind) is still in its first part.
 func _busy(share := 1.0, kind := &"") -> bool:
 	return _clip and _clock - _since < _end * share and (not kind or kind == _kind)
+
+## Clips that fade out still call their cues, but have nothing to say any more.
+func _due(what: String) -> bool:
+	if not _clip: return false
+	var animation := player.get_animation(_clip)
+	var track := animation.find_track(^".", Animation.TYPE_METHOD)
+	for i in animation.track_get_key_count(track) if track >= 0 else 0:
+		var late := _clock - _since - animation.track_get_key_time(track, i)
+		if animation.method_track_get_params(track, i)[0] == what and absf(late) < 0.12: return true
+	return false
 
 func _after(seconds: float, run: Callable) -> void: _later.append({"at": _clock + seconds, "run": run})
 

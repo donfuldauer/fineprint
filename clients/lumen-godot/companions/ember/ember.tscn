@@ -244,6 +244,7 @@ shader_parameter/spots = null
 shader_parameter/spot_count = null
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_7mqub"]
+resource_local_to_scene = true
 shader = ExtResource("10_kwo3i")
 shader_parameter/kind = null
 shader_parameter/color_a = Vector3(3, 0.62, 0.06)

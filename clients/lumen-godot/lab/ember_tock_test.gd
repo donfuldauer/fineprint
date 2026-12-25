@@ -15,8 +15,9 @@ func _ready() -> void:
 	for id: String in ["ember", "tock"]:
 		var scene := load("res://companions/%s/%s.tscn" % [id, id]) as PackedScene
 		for staged: bool in [true, false]: await _perform(id, scene, staged)
-	# Let the last sounds end.
-	await _wait(240)
+	# Let the last sounds end. They play in real time.
+	var quiet := Time.get_ticks_msec() + 4000
+	while Time.get_ticks_msec() < quiet: await get_tree().process_frame
 	print("failed: ", _failed)
 	get_tree().quit(mini(_failed, 1))
 
@@ -61,6 +62,12 @@ func _perform(id: String, scene: PackedScene, staged: bool) -> void:
 		pet.poke()
 		await _wait(6)
 	_check(String(pet.player.current_animation).get_file() == pet.pokes[-1], id + ": the last poke is the finale")
+	# Only the clip that plays has a voice, not the one that fades out.
+	pet.emote("cheer")
+	await _wait(2)
+	pet.emote("gasp")
+	await _wait(4)
+	_check(pet._due("sign.bang") and not pet._due("voice.happy"), id + ": an old clip is quiet")
 	pet.look_toward(Vector3(4, 1, 4))
 	await _wait(300)
 	_check(pet._head.x > 0.2, id + ": looks to its left")
