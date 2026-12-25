@@ -123,6 +123,7 @@ fn expect_drift(
             applied_actions: 0,
             state_hash: None,
             unconfirmed_definitions: Vec::new(),
+            unpinned_definitions: Vec::new(),
         }
     );
     assert!(untouched(&engine));
@@ -678,6 +679,7 @@ fn req_api_005_derived_definitions_load() {
                 applied_actions: log.actions.len(),
                 state_hash: Some(log.final_state_hash().to_owned()),
                 unconfirmed_definitions: Vec::new(),
+                unpinned_definitions: Vec::new(),
             }
         );
         assert_eq!(fresh.export_replay_log(MatchSessionId(1)), Ok(log));
@@ -1141,6 +1143,470 @@ fn req_api_005_subgame_tokens_load() {
     e.concede(id, P2).expect("concedes");
     assert!(!inside(&e));
     let log = e.export_replay_log(id).expect("export");
-    let r = load(&log, &cards, None).expect("loads");
+    every_prefix_loads(&log, &cards);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Definitions that the match made and dropped (#437).
+// ---------------------------------------------------------------------------------------------
+
+fn native(id: &str) -> Value {
+    json!({"op":"NATIVE_EFFECT","id":id,"version":1,"params":{}})
+}
+
+fn start_subgame() -> Value {
+    native("native.subgame.start")
+}
+
+fn conjure(id: &str) -> Value {
+    digital(json!({"kind":"CONJURE","definition":id,"zone":"BATTLEFIELD"}))
+}
+
+/// Turns every permanent into the blue card.
+fn specialize_all() -> Value {
+    let all = json!({"zones":["BATTLEFIELD"]});
+    digital(json!({"kind":"SPECIALIZE","objects":all,"variants":{"U":BLUE}}))
+}
+
+/// The controller loses the game, once the spell has resolved.
+fn lose() -> Value {
+    json!({"op":"LOSE_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":99}})
+}
+
+/// A match with subgames, digital cards and undo, not played yet. Player 1 plays the first of
+/// `cards` and player 2 the second.
+fn nested_match(cards: &[CardDefinitionDSL], seed: u64) -> (RulesEngine, MatchSessionId) {
+    let mut e = RulesEngine::new();
+    let report = e.register_card_definitions(cards.to_vec());
+    assert!(report.rejected.is_empty(), "{report:?}");
+    let mut c = token_config(&cards[..2]);
+    c.format.format_id = "subgame".to_owned();
+    c.format.digital_extensions.enabled = true;
+    c.format.card_policy.allow_digital_only = true;
+    c.format.card_policy.on_unsupported = PolicyAction::Warn;
+    c.format.allow_engine_undo = true;
+    c.format.deck.max_copies = 20;
+    for deck in &mut c.decks {
+        deck.main[0].count = 20;
+    }
+    let id = e.create_match(c, seed).expect("match");
+    (e, id)
+}
+
+/// The number of games around the one that is played.
+fn depth(e: &RulesEngine, id: MatchSessionId) -> usize {
+    let q = e.get_pending_choice(id).expect("session").expect("pending");
+    let inside = q.reason.cr.strip_prefix("Subgame ");
+    inside.map_or(0, |s| s.split(' ').next().unwrap().parse().unwrap())
+}
+
+fn header(e: &RulesEngine, id: MatchSessionId) -> std::collections::BTreeMap<String, String> {
+    let log = e.export_replay_log(id).expect("export");
+    log.header.definition_hashes
+}
+
+/// Runs `f` and checks that the header keeps every pin.
+fn grows(e: &mut RulesEngine, id: MatchSessionId, f: impl FnOnce(&mut RulesEngine)) {
+    let before = header(e, id);
+    f(e);
+    let after = header(e, id);
+    for (id, hash) in &before {
+        assert_eq!(after.get(id), Some(hash), "{id}");
+    }
+}
+
+/// One answer. Only the player `caster` casts; the other one passes.
+fn turn(e: &mut RulesEngine, id: MatchSessionId, caster: Option<PlayerId>) {
+    let q = e.get_pending_choice(id).expect("session").expect("pending");
+    grows(e, id, |e| {
+        if Some(q.chooser) == caster {
+            play_all(e, id, 1);
+        } else {
+            super::test_support::play(e, id, 1);
+        }
+    });
+}
+
+/// Only `caster`, or everyone if there is none, casts until `done`.
+fn until(
+    e: &mut RulesEngine,
+    id: MatchSessionId,
+    caster: impl Into<Option<PlayerId>> + Copy,
+    done: impl Fn(&RulesEngine) -> bool,
+) {
+    for _ in 0..200 {
+        if done(e) {
+            return;
+        }
+        match caster.into() {
+            None => grows(e, id, |e| play_all(e, id, 1)),
+            only => turn(e, id, only),
+        }
+    }
+    panic!("not reached");
+}
+
+/// The token of [`create_thing`] and [`maker`] with power 1 in the header, if it is there.
+fn thing(e: &RulesEngine, id: MatchSessionId) -> Option<String> {
+    let mut found = header(e, id).into_keys().filter(|id| is_derived_id(id));
+    let thing = found.next();
+    assert_eq!(found.next(), None);
+    thing
+}
+
+/// `log` with the pins that an exporter before CR-112 wrote: those of the current state of `e`.
+fn older(e: &RulesEngine, id: MatchSessionId) -> ReplayLog {
+    let mut log = e.export_replay_log(id).expect("export");
+    log.header.definition_hashes = e.replay_required(id).expect("journal");
+    log
+}
+
+/// A match with a token that only a subgame made: the cards, the token, the number of actions
+/// after which it exists and after which the subgame has ended, and the logs of this exporter and
+/// of an older one.
+fn subgame_token() -> (Vec<CardDefinitionDSL>, String, usize, usize, [ReplayLog; 2]) {
+    let cards = [script("test.nest", json!([start_subgame()])), maker(ONE, 1)];
+    let (mut e, id) = nested_match(&cards, 7);
+    until(&mut e, id, P1, |e| depth(e, id) == 1);
+    assert_eq!(thing(&e, id), None);
+    until(&mut e, id, P2, |e| thing(e, id).is_some());
+    let token = thing(&e, id).expect("token");
+    let actions = |e: &RulesEngine| e.export_replay_log(id).expect("export").actions.len();
+    let made = actions(&e);
+    turn(&mut e, id, None);
+    grows(&mut e, id, |e| drop(e.concede(id, P2).expect("concedes")));
+    let ended = actions(&e);
+    assert_eq!(depth(&e, id), 0);
+    turn(&mut e, id, None);
+    let logs = [e.export_replay_log(id).expect("export"), older(&e, id)];
+    (registered(&e, &cards), token, made, ended, logs)
+}
+
+/// REQ-API-005, REQ-ZONE-002: the header pins the token of a finished subgame, and a log of an
+/// older exporter without that pin loads, but lists the token. A prefix that ends while the token
+/// exists needs the pin.
+#[test]
+fn req_api_005_older_logs_list_unpinned_definitions() {
+    let (cards, token, made, ended, [new, old]) = subgame_token();
+    assert!(new.header.definition_hashes.contains_key(&token));
+    assert!(!old.header.definition_hashes.contains_key(&token));
+    every_prefix_loads(&new, &cards);
+    for n in 0..=new.actions.len() {
+        let r = load(&new, &cards, Some(n)).expect("loads");
+        assert!(r.unpinned_definitions.is_empty(), "after {n}");
+        let r = load(&old, &cards, Some(n));
+        if (made..ended).contains(&n) {
+            let text = format!("missing or incorrect replay pin for {token}");
+            assert_eq!(r, Err(ReplayError::Malformed(text)), "after {n}");
+            continue;
+        }
+        let r = r.expect("loads");
+        assert!(r.session.is_some() && r.drift.is_empty(), "after {n}");
+        assert!(r.unconfirmed_definitions.is_empty());
+        let dropped = if n < made {
+            vec![]
+        } else {
+            vec![token.clone()]
+        };
+        assert_eq!(r.unpinned_definitions, dropped, "after {n}");
+    }
+}
+
+/// REQ-API-005: the pin of a definition that the match no longer has is still compared. The list
+/// of the unpinned ones is empty on drift.
+#[test]
+fn req_api_005_wrong_pin_of_a_dropped_definition_is_drift() {
+    let (cards, token, _, ended, [mut log, _]) = subgame_token();
+    let wrong = "b".repeat(64);
+    let pins = &mut log.header.definition_hashes;
+    let good = pins.insert(token.clone(), wrong.clone()).expect("pinned");
+    let entry = differs(&token, &wrong, &good);
+    expect_drift(&log, &cards, vec![entry.clone()]);
+    let r = load(&log, &cards, Some(ended)).expect("loads");
+    assert_eq!((r.drift.entries, r.session), (vec![entry], None));
+    assert!(r.unpinned_definitions.is_empty());
+}
+
+/// REQ-API-005, R12: a database that has another definition under the id of a token can't replace
+/// the hash of the token, although it agrees with the pin.
+#[test]
+fn req_api_005_supplied_token_does_not_confirm_a_wrong_pin() {
+    let (mut cards, mut log) = token_log();
+    let token = unknown_ids(&log, &cards).remove(0);
+    let supplied = maker(&token, 5);
+    let pins = &mut log.header.definition_hashes;
+    pins.insert(token.clone(), supplied.definition_hash.clone());
+    cards.push(supplied);
+    let text = format!("missing or incorrect replay pin for {token}");
+    let refused = Err(ReplayError::Malformed(text));
+    assert_eq!(load(&log, &cards, None), refused);
+}
+
+/// REQ-API-005: only a definition the match dropped may be without a pin. A card that a deck
+/// lists but that never enters a zone may not, nor one of a rewound timeline.
+#[test]
+fn req_api_005_required_pins_are_still_required() {
+    let (_, _, mut log) = super::test_support::recorded(6, 4);
+    log.header.definition_hashes.remove(BLUE).expect("pinned");
+    let text = format!("missing or incorrect replay pin for {BLUE}");
+    let refused = Err(ReplayError::Malformed(text));
+    assert_eq!(load(&log, &defs(), None), refused);
+
+    let cards = [maker(ONE, 1), editor()];
+    let (mut e, id) = digital_match(&cards);
+    let mut ticks = 0;
+    while thing(&e, id).is_none() {
+        play_all(&mut e, id, 1);
+        ticks += 1;
+        assert!(ticks < 60);
+    }
+    let token = thing(&e, id).expect("token");
+    let rewind = SandboxRequest {
+        command: SandboxCommand::RewindToSnapshot { ticks },
+        run_sba_and_triggers_after: false,
+    };
+    grows(&mut e, id, |e| {
+        e.execute_sandbox_command(id, &rewind).expect("rewinds");
+    });
+    let mut log = e.export_replay_log(id).expect("export");
+    let cards = registered(&e, &cards);
+    every_prefix_loads(&log, &cards);
+    log.header.definition_hashes.remove(&token).expect("pinned");
+    let text = format!("missing or incorrect replay pin for {token}");
+    let refused = Err(ReplayError::Malformed(text));
+    assert_eq!(load(&log, &cards, None), refused);
+}
+
+/// REQ-API-005, REQ-ZONE-002, REQ-CORE-001: every prefix loads for tokens made at each depth of
+/// nested subgames, and the pins only grow.
+#[test]
+fn req_api_005_nested_subgame_definitions_stay_pinned() {
+    for seed in [7, 8] {
+        let cards = [script("test.nest", json!([start_subgame()])), maker(ONE, 1)];
+        let (mut e, id) = nested_match(&cards, seed);
+        until(&mut e, id, P1, |e| depth(e, id) == 2);
+        assert_eq!(thing(&e, id), None);
+        until(&mut e, id, P2, |e| thing(e, id).is_some());
+        let token = thing(&e, id);
+        for left in [1, 0] {
+            grows(&mut e, id, |e| drop(e.concede(id, P2).expect("concedes")));
+            assert_eq!(depth(&e, id), left);
+            assert_eq!(thing(&e, id), token);
+            turn(&mut e, id, None);
+        }
+        let log = e.export_replay_log(id).expect("export");
+        every_prefix_loads(&log, &registered(&e, &cards));
+        assert!(
+            !older(&e, id)
+                .header
+                .definition_hashes
+                .contains_key(&token.unwrap())
+        );
+    }
+}
+
+/// REQ-API-005, REQ-ZONE-002: a token that the main game made before the subgame, in an earlier
+/// action or in the one that starts the subgame, is pinned during it and after it.
+#[test]
+fn req_api_005_definitions_of_the_waiting_game_stay_pinned() {
+    let both = script("test.nest", json!([create_thing(), start_subgame()]));
+    let filler = defs().remove(0);
+    let apart = [script("test.nest", json!([start_subgame()])), maker(ONE, 1)];
+    for (cards, together) in [([both, filler], true), (apart, false)] {
+        let (mut e, id) = nested_match(&cards, 7);
+        if !together {
+            until(&mut e, id, P2, |e| thing(e, id).is_some());
+            assert_eq!(depth(&e, id), 0);
+        }
+        until(&mut e, id, P1, |e| depth(e, id) == 1);
+        let token = thing(&e, id).expect("pinned");
+        // The subgame does not have it.
+        assert!(!older(&e, id).header.definition_hashes.contains_key(&token));
+        turn(&mut e, id, None);
+        let cards = registered(&e, &cards);
+        every_prefix_loads(&e.export_replay_log(id).expect("export"), &cards);
+        grows(&mut e, id, |e| drop(e.concede(id, P1).expect("concedes")));
+        assert_eq!(depth(&e, id), 0);
+        every_prefix_loads(&e.export_replay_log(id).expect("export"), &cards);
+    }
+}
+
+/// REQ-API-005, REQ-ZONE-002: what the last action of a subgame made is pinned, also a definition
+/// that this action already replaced.
+#[test]
+fn req_api_005_definitions_of_the_last_action_of_a_subgame_are_pinned() {
+    let nest = script("test.nest", json!([start_subgame()]));
+    for (effect, replaced) in [
+        (json!([create_thing(), lose()]), false),
+        (json!([conjure(EXTRA), specialize_all(), lose()]), true),
+    ] {
+        let mut cards = vec![nest.clone(), script("test.last", effect), extra("Extra")];
+        cards.push(defs().remove(2));
+        let (mut e, id) = nested_match(&cards, 7);
+        until(&mut e, id, P1, |e| depth(e, id) == 1);
+        let before = header(&e, id);
+        until(&mut e, id, P2, |e| depth(e, id) == 0);
+        let new: Vec<_> = header(&e, id).into_keys().collect();
+        let new: Vec<_> = new.iter().filter(|id| !before.contains_key(*id)).collect();
+        if replaced {
+            assert_eq!(new, [EXTRA, BLUE]);
+        } else {
+            assert_eq!(new.len(), 1);
+            assert!(is_derived_id(new[0]));
+        }
+        let log = e.export_replay_log(id).expect("export");
+        every_prefix_loads(&log, &registered(&e, &cards));
+    }
+}
+
+fn spawn_extra() -> SandboxRequest {
+    SandboxRequest {
+        command: SandboxCommand::SpawnCard {
+            card_def_id: EXTRA.to_owned(),
+            zone: crate::zones::ZoneId::Battlefield,
+            position: crate::zones::Position::Bottom,
+            owner: P1,
+            controller: P1,
+            face_down: false,
+        },
+        run_sba_and_triggers_after: false,
+    }
+}
+
+/// REQ-API-005, REQ-API-003, REQ-ZONE-002: a card that a sandbox command put into a subgame stays
+/// pinned when the subgame ends with the next action.
+#[test]
+fn req_api_005_cards_spawned_in_a_subgame_stay_pinned() {
+    let nest = script("test.nest", json!([start_subgame()]));
+    let cards = [nest, defs().remove(0), extra("Extra")];
+    let (mut e, id) = nested_match(&cards, 7);
+    until(&mut e, id, P1, |e| depth(e, id) == 1);
+    grows(&mut e, id, |e| {
+        e.execute_sandbox_command(id, &spawn_extra())
+            .expect("spawns");
+    });
+    grows(&mut e, id, |e| drop(e.concede(id, P2).expect("concedes")));
+    assert_eq!(depth(&e, id), 0);
+    assert!(header(&e, id).contains_key(EXTRA));
+    let log = e.export_replay_log(id).expect("export");
+    every_prefix_loads(&log, &registered(&e, &cards));
+}
+
+/// REQ-API-005, REQ-FMT-004: a specialized card keeps the pin of the definition it had, whether it
+/// was conjured, spawned or created, in the same action or before. The pin has no edit.
+#[test]
+fn req_api_005_specialized_definitions_stay_pinned() {
+    let last = |effect| script("test.last", effect);
+    let blue = defs().remove(2);
+    let unedited = token_log().1.header.definition_hashes;
+    for (first, second, spawn) in [
+        (last(json!([conjure(EXTRA), specialize_all()])), None, false),
+        (
+            last(json!([conjure(EXTRA), edit_all(), specialize_all()])),
+            None,
+            false,
+        ),
+        (
+            last(json!([create_thing(), edit_all(), specialize_all()])),
+            None,
+            false,
+        ),
+        (
+            last(json!([conjure(EXTRA)])),
+            Some(json!([specialize_all()])),
+            false,
+        ),
+        (last(json!([specialize_all()])), None, true),
+    ] {
+        let second = second.map_or_else(|| defs().remove(0), |s| script("test.second", s));
+        let cards = [first, extra("Extra"), blue.clone(), second];
+        let (mut e, id) = digital_match(&cards);
+        play_all(&mut e, id, 2);
+        if spawn {
+            grows(&mut e, id, |e| {
+                e.execute_sandbox_command(id, &spawn_extra())
+                    .expect("spawns");
+            });
+        }
+        until(&mut e, id, None, |e| header(e, id).contains_key(BLUE));
+        for _ in 0..3 {
+            grows(&mut e, id, |e| play_all(e, id, 1));
+        }
+        let log = e.export_replay_log(id).expect("export");
+        let db = registered(&e, &cards);
+        every_prefix_loads(&log, &db);
+        let pins = &log.header.definition_hashes;
+        assert_eq!(pins.get(BLUE), Some(&db[2].definition_hash));
+        match pins.keys().find(|id| is_derived_id(id)) {
+            Some(token) => assert_eq!(pins[token], unedited[token]),
+            None => assert_eq!(pins.get(EXTRA), Some(&db[1].definition_hash)),
+        }
+    }
+}
+
+/// REQ-API-005, REQ-TURN-003: a restart discards tokens. One that was made in the same action
+/// stays pinned, and so does a definition that this action replaced before the restart.
+#[test]
+fn req_api_005_definitions_before_a_restart_stay_pinned() {
+    let restart = native("native.turn.restart_game");
+    let replaced = json!([create_thing(), conjure(EXTRA), specialize_all(), restart]);
+    for (once, extras) in [(json!([create_thing(), restart]), false), (replaced, true)] {
+        let cards = [
+            script("test.once", once),
+            extra("Extra"),
+            defs().remove(2),
+            defs().remove(0),
+        ];
+        let (mut e, id) = digital_match(&cards);
+        until(&mut e, id, None, |e| thing(e, id).is_some());
+        let token = thing(&e, id).expect("pinned");
+        assert_eq!(header(&e, id).contains_key(EXTRA), extras);
+        // The new game has neither.
+        let old = older(&e, id).header.definition_hashes;
+        assert!(!old.contains_key(EXTRA) && !old.contains_key(&token));
+        for _ in 0..5 {
+            grows(&mut e, id, |e| play_all(e, id, 1));
+        }
+        let log = e.export_replay_log(id).expect("export");
+        every_prefix_loads(&log, &registered(&e, &cards));
+    }
+}
+
+/// REQ-API-005, REQ-FMT-004: an older exporter pinned the hash that the first card of an id had
+/// before its edits. For a copy of an edited token, that is the edited hash if the token itself is
+/// gone. The header keeps the first hash now, and such an older log still loads.
+#[test]
+fn req_api_005_older_pins_of_copied_edits_load() {
+    let creature = json!({"zones":["BATTLEFIELD"],"pred":"IS_CREATURE","count":{"LITERAL":1}});
+    let copy = json!({"op":"NATIVE_EFFECT","id":"native.copy.cast_copy_of_card","version":1,
+        "params":{"objects":creature,"withoutPaying":true}});
+    // Only the token itself becomes another card. The copy is edited again, so no card has the
+    // hash that was pinned.
+    let one = json!({"zones":["BATTLEFIELD"],"pred":"IS_CREATURE","count":{"LITERAL":1}});
+    let specialize = json!({"kind":"SPECIALIZE","objects":one,"variants":{"U":BLUE}});
+    let first = json!([
+        create_thing(),
+        edit_all(),
+        copy,
+        digital(specialize),
+        edit_all()
+    ]);
+    let cards = [
+        script("test.first", first),
+        defs().remove(2),
+        defs().remove(0),
+    ];
+    let (mut e, id) = digital_match(&cards);
+    until(&mut e, id, P1, |e| thing(e, id).is_some());
+    let token = thing(&e, id).expect("token");
+    let old = older(&e, id);
+    let hash = old.header.definition_hashes[&token].clone();
+    assert_ne!(hash, header(&e, id)[&token]);
+    let held = e.replay_held(id).expect("journal");
+    assert!(!held.contains(&(token, hash)));
+    let cards = registered(&e, &cards);
+    let r = load(&old, &cards, None).expect("loads");
     assert!(r.session.is_some(), "{}", r.drift);
+    assert!(r.unpinned_definitions.is_empty());
+    every_prefix_loads(&e.export_replay_log(id).expect("export"), &cards);
 }
