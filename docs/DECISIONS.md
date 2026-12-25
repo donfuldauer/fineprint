@@ -18587,13 +18587,33 @@ Two more wrong draws of the same kind (something changes that no ability shows) 
 
 **Not covered:** the selector, number, condition and zone of a static ability that the host doesn't support. Play still leaves those out with a fault. Characteristic effects of a static ability that another effect grants aren't applied by play at all, whether they are well-formed or not; only bad ones are reported here. Player and rule effects, and the instructions of #440, #446, #447 and #451, aren't judged.
 
+## Lumen: a second reference client for presentation
+
+**Decision:** `clients/lumen` is a new client next to `clients/web`. It shows what a game on this engine can look and sound like: a WebGL table, effects, companions, cosmetics and synthesized audio. `clients/web` stays unchanged as the plain client for accessibility checks, for machines without WebGL 2 and for parity with the native engine.
+
+- *Platforms (REQ-NFR-003):* one static web build for Chromium, Firefox and WebKit, and the same build in a Tauri shell for Linux x86_64, Windows x86_64 and macOS arm64. The shell has no plugin, no command of its own and a strict content security policy. It has its own workspace and lockfile, so the engine's dependency tree is unchanged.
+- *Engine access:* the public `@fineprint/wasm` package only, in a worker. No contract changed. The worker sends the current viewer's redacted view, events and request. On a shared device, every hand is covered until its owner confirms (REQ-CORE-004).
+- *Card content (REQ-NFR-006, R5):* the showcase set in `clients/lumen/cards` is synthetic. Its names, flavor lines and invented creature types are original, and the names were checked for collisions with published cards. Printed text is written for display and is not compiled. Rules come from the ability graph alone. `cargo xtask lumen-db` builds the database into an ignored directory.
+- *Pictures and sounds:* the illustrations in `clients/lumen/public/art` are painted by shader programs in `clients/lumen/art`, and all audio is synthesized at run time. The rule against artwork concerns card artwork of others. These files are output of code in this repository.
+- *Take-backs:* the engine rolls a spell back at its payment step (CR 734.1). When a player cancels earlier, the host answers the open questions with legal defaults, cancels at the payment and shows nothing of the detour.
+- *Automatic passing:* it skips windows without a real option. With options it still stops in the own main phases, at blockers, for each spell of an opponent, when attacked and in an opponent's end step. A setting turns it off.
+- *Process:* the Orchestrator wrote the integration (host, table, input) itself, as the pieces depend on every module at once. Modules, card data, pictures and the desktop shell were delegated.
+- *Abilities on the stack:* the engine gives an ability an object that names no card. The client shows the card it came from, from the source the engine reports or, when that has left, from the single card that left in the same step and has a trigger. With several candidates it says "A triggered ability". The log never names a face-down card, not even for its owner, because it stays readable after a handoff.
+- *Subgame format:* it isn't offered with the showcase set. Bot matches of it run for thousands of decisions.
+- *Card data:* the plain recruits that fill the decks are derived in `xtask/src/lumen_db.rs` from one table, `recruits.json`, and don't have files of their own. The special formats reuse the auxiliary definitions of the web demo under `lumen.` ids.
+- *CI:* `.github/workflows/lumen.yml` runs only when the client or its inputs change. It isn't a required check, because it installs browsers and system packages over the network.
+
+**Rationale:** the request was a showpiece. Effects, a camera and procedural pictures inside the plain client would have cost its simplicity, its checks and its reach.
+
+**Alternatives:** restyling `clients/web` (loses the plain reference); a native engine such as Bevy or Godot (a second UI for browsers, or a much larger download); Electron (ships a browser for each platform).
+
 ## #437 — The replay header keeps the pins of dropped definitions
 
 **Decision:** the journal of a match collects the pin of every definition as it appears, and the header exports that collection.
 
 1. The collection only grows, and the first hash of an id stays. So the pins after `k` actions are part of the pins after any later action, and every prefix of a valid log loads.
 2. It takes the definitions of the state after each accepted action. If an action leaves a game, it also takes those of the game that waits for a subgame and of the subgame that ends. They wait in the session until the action is recorded, and an action that fails drops them.
-3. A specialization and a restart of the game can replace a definition in the action that made it. The game notes its pins before either. The note is neither encoded nor hashed, so state hashes, match checkpoints and saves don't change. It is part of the digital bookkeeping of `Play` (`Digital::replaced`), not a member of `Play` itself, whose members the loop detector lists one by one.
+3. A specialization and a restart of the game can replace a definition in the action that made it. The game notes its pins before either. The note is neither encoded nor part of a state hash, so state hashes, match checkpoints and saves don't change. The loop detector's comparison digest does include it: that digest is compared only within one run of state-based checks and never saved, and neither a specialization nor a restart happens inside such a run. It is part of the digital bookkeeping of `Play` (`Digital::replaced`), not a member of `Play` itself, whose members the loop detector lists one by one.
 4. The loader requires what it required before: the current state, the rewound timelines, the deck lists and the name catalog. A definition that the match made and dropped, and that the header doesn't pin, is listed in `ReplayLoadResult::unpinned_definitions` (CR-112), so nothing unpinned is accepted silently. If the header pins it, the hash is compared.
 5. Logs exported before still load as a whole. For an id whose first definition is gone while an edited copy of it remains, they pin the edited hash. The loader accepts the hash that the former rule gives for the replayed state.
 6. A prefix of an older log that ends inside a subgame, while the unpinned token exists, stays refused.

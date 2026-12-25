@@ -1,0 +1,352 @@
+{
+  "lumen.frontier_00": {
+    "art": "sunfield",
+    "description": "Whenever chaos ensues, you gain 1 life.",
+    "name": "The Amber Terraces",
+    "rarity": "rare",
+    "set": "ziggurat"
+  },
+  "lumen.frontier_01": {
+    "art": "duskfen",
+    "description": "Whenever chaos ensues, you gain 2 life.",
+    "name": "Dusk Without End",
+    "rarity": "rare",
+    "set": "vesper"
+  },
+  "lumen.frontier_02": {
+    "art": "emberpeak",
+    "description": "Whenever chaos ensues, you gain 3 life.",
+    "name": "Rooftops of Hollow Rain",
+    "rarity": "rare",
+    "set": "neon"
+  },
+  "lumen.frontier_03": {
+    "art": "tidemere",
+    "description": "Whenever chaos ensues, you gain 1 life.",
+    "name": "The Mirror Shoals",
+    "rarity": "rare",
+    "set": "meridian"
+  },
+  "lumen.frontier_04": {
+    "art": "sunfield",
+    "description": "Whenever chaos ensues, you gain 2 life.",
+    "name": "Gardens Above the Cloudline",
+    "rarity": "rare",
+    "set": "ziggurat"
+  },
+  "lumen.frontier_05": {
+    "art": "duskfen",
+    "description": "Whenever chaos ensues, you gain 3 life.",
+    "name": "Procession of Lamps",
+    "rarity": "rare",
+    "set": "vesper"
+  },
+  "lumen.frontier_06": {
+    "art": "emberpeak",
+    "description": "Whenever chaos ensues, you gain 1 life.",
+    "name": "The Molten Arcade",
+    "rarity": "rare",
+    "set": "neon"
+  },
+  "lumen.frontier_07": {
+    "art": "tidemere",
+    "description": "Whenever chaos ensues, you gain 2 life.",
+    "name": "Drift of Broken Moons",
+    "rarity": "rare",
+    "set": "meridian"
+  },
+  "lumen.frontier_08": {
+    "art": "meridian_collapse",
+    "description": "When you encounter this Phenomenon, you gain 3 life.",
+    "name": "A Door in the Weather",
+    "rarity": "rare",
+    "set": "meridian"
+  },
+  "lumen.frontier_09": {
+    "art": "last_bell",
+    "description": "When you encounter this Phenomenon, you gain 1 life.",
+    "name": "The Long Silence",
+    "rarity": "rare",
+    "set": "vesper"
+  },
+  "lumen.frontier_10": {
+    "art": "last_bell",
+    "description": "When you set this scheme in motion, you gain 2 life.",
+    "name": "Everything Goes According to Plan",
+    "rarity": "rare",
+    "set": "vesper"
+  },
+  "lumen.frontier_11": {
+    "art": "chain_blackout",
+    "description": "When you set this scheme in motion, you gain 3 life.",
+    "name": "Your Bridges Are My Bridges",
+    "rarity": "rare",
+    "set": "neon"
+  },
+  "lumen.frontier_12": {
+    "art": "meridian_collapse",
+    "description": "When you set this scheme in motion, you gain 1 life.",
+    "name": "A Toast to My Patience",
+    "rarity": "rare",
+    "set": "meridian"
+  },
+  "lumen.frontier_13": {
+    "art": "rite_of_ashen_roses",
+    "description": "When you set this scheme in motion, you gain 2 life.",
+    "name": "The Trap Was the Treasure",
+    "rarity": "rare",
+    "set": "vesper"
+  },
+  "lumen.frontier_14": {
+    "art": "sunken_sanctum",
+    "description": "When you set this scheme in motion, you gain 3 life.",
+    "name": "I Bought the Moon",
+    "rarity": "rare",
+    "set": "ziggurat"
+  },
+  "lumen.frontier_15": {
+    "art": "last_bell",
+    "description": "When you set this scheme in motion, you gain 1 life.",
+    "name": "Kneel, Then Applaud",
+    "rarity": "rare",
+    "set": "vesper"
+  },
+  "lumen.frontier_16": {
+    "art": "chain_blackout",
+    "description": "When you set this scheme in motion, you gain 2 life.",
+    "name": "Weather by Appointment",
+    "rarity": "rare",
+    "set": "neon"
+  },
+  "lumen.frontier_17": {
+    "art": "meridian_collapse",
+    "description": "When you set this scheme in motion, you gain 3 life.",
+    "name": "A Statue of Me, Everywhere",
+    "rarity": "rare",
+    "set": "meridian"
+  },
+  "lumen.frontier_18": {
+    "art": "rite_of_ashen_roses",
+    "description": "When you set this scheme in motion, you gain 1 life.",
+    "name": "The Encore Nobody Wanted",
+    "rarity": "rare",
+    "set": "vesper"
+  },
+  "lumen.frontier_19": {
+    "art": "sunken_sanctum",
+    "description": "When you set this scheme in motion, you gain 2 life.",
+    "name": "Behold, a Larger Tower",
+    "rarity": "rare",
+    "set": "ziggurat"
+  },
+  "lumen.inner_journey": {
+    "art": "meridian_oracle",
+    "description": "Players play a subgame with their libraries as their decks. When it ends, you gain 1 life.",
+    "name": "The Inner Journey",
+    "rarity": "mythic",
+    "set": "meridian"
+  },
+  "lumen.intrigue_guide": {
+    "art": "lucid_reservoir",
+    "description": "{1}: You gain 1 life. Activate only once each game.",
+    "name": "Reserve Supplies",
+    "rarity": "rare",
+    "set": "meridian"
+  },
+  "lumen.midway_00": {
+    "art": "chorus_of_sprouts",
+    "description": "Visit on a roll of 2 or 6: You gain 1 life.",
+    "name": "Teacup Carousel",
+    "rarity": "common",
+    "set": "ziggurat"
+  },
+  "lumen.midway_01": {
+    "art": "belfry_keeper",
+    "description": "Visit on a roll of 3 or 6: You gain 1 life.",
+    "name": "Moonlit Ferris Wheel",
+    "rarity": "common",
+    "set": "vesper"
+  },
+  "lumen.midway_02": {
+    "art": "drone_wrangler",
+    "description": "Visit on a roll of 4 or 6: You gain 1 life.",
+    "name": "Hall of Honest Mirrors",
+    "rarity": "common",
+    "set": "neon"
+  },
+  "lumen.midway_03": {
+    "art": "shardling",
+    "description": "Visit on a roll of 5 or 6: You gain 1 life.",
+    "name": "The Pickle Toss",
+    "rarity": "common",
+    "set": "meridian"
+  },
+  "lumen.midway_04": {
+    "art": "chorus_of_sprouts",
+    "description": "Visit on a roll of 2 or 6: You gain 1 life.",
+    "name": "Goblet Racetrack",
+    "rarity": "common",
+    "set": "ziggurat"
+  },
+  "lumen.midway_05": {
+    "art": "belfry_keeper",
+    "description": "Visit on a roll of 3 or 6: You gain 1 life.",
+    "name": "Tunnel of Mild Peril",
+    "rarity": "common",
+    "set": "vesper"
+  },
+  "lumen.midway_06": {
+    "art": "drone_wrangler",
+    "description": "Visit on a roll of 4 or 6: You gain 1 life.",
+    "name": "Strongarm Gong",
+    "rarity": "common",
+    "set": "neon"
+  },
+  "lumen.midway_07": {
+    "art": "shardling",
+    "description": "Visit on a roll of 5 or 6: You gain 1 life.",
+    "name": "Bumper Barrels",
+    "rarity": "common",
+    "set": "meridian"
+  },
+  "lumen.midway_08": {
+    "art": "chorus_of_sprouts",
+    "description": "Visit on a roll of 2 or 6: You gain 1 life.",
+    "name": "Fortune Booth",
+    "rarity": "common",
+    "set": "ziggurat"
+  },
+  "lumen.midway_09": {
+    "art": "belfry_keeper",
+    "description": "Visit on a roll of 3 or 6: You gain 1 life.",
+    "name": "The Tilting Pavilion",
+    "rarity": "common",
+    "set": "vesper"
+  },
+  "lumen.midway_10": {
+    "art": "lucid_reservoir",
+    "description": "Whenever you crank this Device, you gain 1 life.",
+    "name": "Clockwork Whistle",
+    "rarity": "common",
+    "set": "meridian"
+  },
+  "lumen.midway_11": {
+    "art": "drone",
+    "description": "Whenever you crank this Device, you gain 1 life.",
+    "name": "Self-Stirring Kettle",
+    "rarity": "common",
+    "set": "neon"
+  },
+  "lumen.midway_12": {
+    "art": "facet_golem",
+    "description": "Whenever you crank this Device, you gain 1 life.",
+    "name": "Pocket Weathervane",
+    "rarity": "common",
+    "set": "meridian"
+  },
+  "lumen.midway_13": {
+    "art": "lucid_reservoir",
+    "description": "Whenever you crank this Device, you gain 1 life.",
+    "name": "Perpetual Metronome",
+    "rarity": "common",
+    "set": "meridian"
+  },
+  "lumen.midway_14": {
+    "art": "drone",
+    "description": "Whenever you crank this Device, you gain 1 life.",
+    "name": "Spring-Loaded Umbrella",
+    "rarity": "common",
+    "set": "neon"
+  },
+  "lumen.midway_15": {
+    "art": "facet_golem",
+    "description": "Whenever you crank this Device, you gain 1 life.",
+    "name": "Brass Songbird",
+    "rarity": "common",
+    "set": "meridian"
+  },
+  "lumen.midway_16": {
+    "art": "lucid_reservoir",
+    "description": "Whenever you crank this Device, you gain 1 life.",
+    "name": "Automatic Applause",
+    "rarity": "common",
+    "set": "meridian"
+  },
+  "lumen.midway_17": {
+    "art": "drone",
+    "description": "Whenever you crank this Device, you gain 1 life.",
+    "name": "Reluctant Compass",
+    "rarity": "common",
+    "set": "neon"
+  },
+  "lumen.midway_18": {
+    "art": "facet_golem",
+    "description": "Whenever you crank this Device, you gain 1 life.",
+    "name": "Bubble Bellows",
+    "rarity": "common",
+    "set": "meridian"
+  },
+  "lumen.midway_19": {
+    "art": "lucid_reservoir",
+    "description": "Whenever you crank this Device, you gain 1 life.",
+    "name": "Left-Handed Lever",
+    "rarity": "common",
+    "set": "meridian"
+  },
+  "lumen.midway_20": {
+    "art": "drone",
+    "description": "Whenever you crank this Device, you gain 1 life.",
+    "name": "Tiny Lighthouse",
+    "rarity": "common",
+    "set": "neon"
+  },
+  "lumen.midway_21": {
+    "art": "facet_golem",
+    "description": "Whenever you crank this Device, you gain 1 life.",
+    "name": "Polite Alarm",
+    "rarity": "common",
+    "set": "meridian"
+  },
+  "lumen.midway_22": {
+    "art": "lucid_reservoir",
+    "description": "Whenever you crank this Device, you gain 1 life.",
+    "name": "Whirligig Crown",
+    "rarity": "common",
+    "set": "meridian"
+  },
+  "lumen.midway_23": {
+    "art": "drone",
+    "description": "Whenever you crank this Device, you gain 1 life.",
+    "name": "Tireless Duck",
+    "rarity": "common",
+    "set": "neon"
+  },
+  "lumen.midway_24": {
+    "art": "facet_golem",
+    "description": "Whenever you crank this Device, you gain 1 life.",
+    "name": "Confetti Engine",
+    "rarity": "common",
+    "set": "meridian"
+  },
+  "lumen.midway_25": {
+    "art": "signal_thief",
+    "description": "Space sculptor.\nWhen Midway Surveyor enters, open a Venue and assemble a Device.",
+    "name": "Midway Surveyor",
+    "rarity": "rare",
+    "set": "neon"
+  },
+  "lumen.persona_guide": {
+    "art": "dawnpetal_scout",
+    "description": "You start the game with 3 more life and one more card. Your maximum hand size is increased by one.",
+    "name": "Trail Guide",
+    "rarity": "rare",
+    "set": "ziggurat"
+  },
+  "lumen.survey_horizon": {
+    "art": "midnight_download",
+    "description": "Seek a card. (A random card from your library goes to your hand without being revealed.)",
+    "name": "Survey the Horizon",
+    "rarity": "uncommon",
+    "set": "neon"
+  }
+}

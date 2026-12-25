@@ -1,0 +1,31 @@
+{
+  "name": "fineprint-lumen",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MPL-2.0",
+  "scripts": {
+    "data": "node tools/data.mjs",
+    "dev": "vite",
+    "check": "tsc --noEmit",
+    "build": "npm run check && vite build",
+    "preview": "vite preview",
+    "shot": "node tools/shot.mjs",
+    "desktop": "cd desktop && npx --yes @tauri-apps/cli@2.13.1 dev",
+    "desktop:build": "cd desktop && npx --yes @tauri-apps/cli@2.13.1 build",
+    "test": "playwright test --trace off"
+  },
+  "dependencies": {
+    "@fineprint/wasm": "file:../../bindings/wasm-js",
+    "@fontsource-variable/cinzel": "5",
+    "@fontsource-variable/manrope": "5",
+    "@fontsource/spectral": "5",
+    "three": "0.188.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "@types/three": "0.188.0",
+    "typescript": "7.0.2",
+    "vite": "8.4.2"
+  }
+}

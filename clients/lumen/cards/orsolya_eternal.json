@@ -1,0 +1,111 @@
+{
+  "cardDefId": "lumen.orsolya_eternal",
+  "colorIdentity": 5,
+  "definitionHash": "6f1f79c63d0d760ab0b3cd23675a21b23a203af813f9c595123675339ae2048a",
+  "digitalOnly": false,
+  "dslVersion": "2.0",
+  "faces": [
+    {
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "cost": [
+            {
+              "cost": "LOYALTY",
+              "delta": {
+                "LITERAL": 1
+              }
+            }
+          ],
+          "effect": [
+            {
+              "amount": {
+                "LITERAL": 1
+              },
+              "op": "LOSE_LIFE",
+              "player": {
+                "ref": "EACH_OPPONENT"
+              }
+            },
+            {
+              "amount": {
+                "LITERAL": 1
+              },
+              "op": "GAIN_LIFE",
+              "player": {
+                "ref": "CONTROLLER"
+              }
+            }
+          ],
+          "isLoyalty": true,
+          "kind": "ACTIVATED",
+          "textSpan": [
+            0,
+            0
+          ],
+          "timing": "SORCERY"
+        },
+        {
+          "abilityId": "a1",
+          "cost": [
+            {
+              "cost": "LOYALTY",
+              "delta": {
+                "LITERAL": -2
+              }
+            }
+          ],
+          "effect": [
+            {
+              "count": {
+                "LITERAL": 1
+              },
+              "op": "CREATE_TOKEN",
+              "tokenDef": "lumen.bat"
+            }
+          ],
+          "isLoyalty": true,
+          "kind": "ACTIVATED",
+          "textSpan": [
+            1,
+            1
+          ],
+          "timing": "SORCERY"
+        }
+      ],
+      "cardTypes": [
+        "Luminary"
+      ],
+      "faceKind": "MAIN",
+      "loyalty": 4,
+      "manaCost": "{3}{W}{B}",
+      "name": "lumen.orsolya_eternal",
+      "subtypes": [],
+      "supertypes": [
+        "Legendary"
+      ],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "lumen ability 0"
+        },
+        {
+          "id": "t1",
+          "kind": "LITERAL",
+          "text": "lumen ability 1"
+        }
+      ]
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "supportStatus": "AUTO_PARSED"
+}
