@@ -384,21 +384,27 @@ const SEARCHES: [&str; 2] = ["CR 701.23a", "CR 734.1"];
 /// that the replay shows them again.
 #[derive(Default)]
 struct Shown {
+    viewer: Option<PlayerId>,
     /// Cards that were in a zone, with their definition and the zone they are in now.
     cards: BTreeMap<CardId, (CardDefinitionDSL, crate::zones::ZoneId)>,
     /// Cards that were in a supplementary deck.
     decks: BTreeSet<CardId>,
     /// Cards that a child game showed to have been in the library as it began.
     linked: BTreeSet<CardId>,
-    /// The cards that the viewer identifies now, as which objects.
-    now: BTreeMap<CardId, ObjectId>,
-    /// Every object there is now.
-    objects: BTreeSet<ObjectId>,
+    /// The cards that the viewer sees now as physical cards, with their zone: in a public zone
+    /// (CR 400.2) or in a hand that they see. Only the pick of such a card is known to them.
+    open: BTreeMap<CardId, crate::zones::ZoneId>,
+    /// The other cards that the viewer identifies now, by zone and definition. Which of several
+    /// equal cards one is, is hidden (CR 401.2, 402.3).
+    closed: Vec<(crate::zones::ZoneId, String)>,
 }
 
 impl Shown {
     fn of(live: &World, pending: Option<&PendingChoiceRequest>, viewer: PlayerId) -> Shown {
-        let mut shown = Shown::default();
+        let mut shown = Shown {
+            viewer: Some(viewer),
+            ..Shown::default()
+        };
         let unfinished = pending.and_then(|r| Some((r, live.unfinished(r)?)));
         let subjects = live.play.control.viewing_players(viewer);
         let partner = crate::format::paired::partner(&live.game, viewer);
@@ -410,21 +416,34 @@ impl Shown {
             (&live.zones, &live.permanents, &live.play.knowledge),
             |(_, now)| (&now.zones, &now.permanents, &now.knowledge),
         );
-        shown.objects = zones.all_object_ids().into_iter().collect();
+        let offered = match &unfinished {
+            Some((request, _))
+                if subjects.contains(&request.chooser)
+                    && SEARCHES.contains(&request.reason.cr.as_str()) =>
+            {
+                offered(request)
+            }
+            _ => BTreeSet::new(),
+        };
         for (card, record) in residences_in(zones, permanents) {
-            if knows(knowledge, permanents, record, card) {
-                shown.now.insert(card, record.id);
+            if !offered.contains(&record.id) && !knows(knowledge, permanents, record, card) {
+                continue;
+            }
+            let seen = match record.zone {
+                crate::zones::ZoneId::Hand(p) => subjects.contains(&p) || partner == Some(p),
+                zone => zone.kind().is_public() && !record.face_down,
+            };
+            if seen {
+                shown.open.insert(card, record.zone);
+            } else if let Some(def) = live.printed_card(card) {
+                shown
+                    .closed
+                    .push((record.zone, def.definition_hash.clone()));
             }
         }
-        let Some((request, now)) = &unfinished else {
+        shown.closed.sort_unstable();
+        let Some((_, now)) = &unfinished else {
             return shown;
-        };
-        let offered = if subjects.contains(&request.chooser)
-            && SEARCHES.contains(&request.reason.cr.as_str())
-        {
-            offered(request)
-        } else {
-            BTreeSet::new()
         };
         let before = residences(live);
         for (card, record) in residences_in(&now.zones, &now.permanents) {
@@ -487,35 +506,21 @@ impl Shown {
         Ok(())
     }
 
-    /// Whether `answer` picked cards from a hidden zone of `anchor` that are shown by now. A card
-    /// that the viewer sees as the object that was picked only stayed where it is, so nothing
-    /// brought it out, and the pick is still a secret.
-    fn brought_out(&self, anchor: &World, answer: &ChoiceResponse) -> bool {
-        let ChoiceResponse::SubmitObjectSelection { objects } = answer else {
-            return false;
-        };
-        !objects.is_empty()
-            && objects.iter().all(|&id| {
-                anchor.zones.object(id).is_some_and(|o| {
-                    !o.zone.kind().is_public()
-                        && self.cards.contains_key(&o.card)
-                        && self.now.get(&o.card) != Some(&id)
-                })
-            })
-    }
-
-    /// Whether the resolution that `world` leaves unfinished at `pending` shows the same cards.
+    /// Whether the resolution that `world` leaves unfinished at `pending` shows the same cards: the
+    /// same physical ones where the viewer sees those, else as many with each definition.
     fn reached(&self, world: &World, pending: Option<&PendingChoiceRequest>) -> bool {
         if self.cards.is_empty() {
             return true;
         }
-        let Some(now) = pending.and_then(|r| world.unfinished(r)) else {
+        if pending.and_then(|r| world.unfinished(r)).is_none() {
+            return false;
+        }
+        let Some(viewer) = self.viewer else {
             return false;
         };
-        let zones = residences_in(&now.zones, &now.permanents);
-        self.cards
-            .iter()
-            .all(|(card, (_, zone))| zones.get(card).map(|o| o.zone) == Some(*zone))
+        let sampled = Shown::of(world, pending, viewer);
+        let same = |card| sampled.open.get(card) == self.open.get(card);
+        self.cards.keys().all(same) && sampled.closed == self.closed
     }
 }
 
@@ -1055,8 +1060,9 @@ struct Unseen {
 }
 
 impl Secret {
-    /// Those of the cards picked by `answer` that the viewer didn't see in a new place since. That
-    /// they know one where it was tells nothing about the pick.
+    /// Those of the cards picked by `answer` that the viewer doesn't see as physical cards now.
+    /// That they know what a hidden one is, where it was or in a new place, doesn't tell which of
+    /// several equal cards was picked.
     fn of(
         world: &World,
         r: &PendingChoiceRequest,
@@ -1065,7 +1071,7 @@ impl Secret {
         shown: &Shown,
     ) -> Secret {
         let mut unseen = Secret::unseen(world, r, picked(answer), viewer);
-        unseen.retain(|id, c| shown.now.get(&c.card).is_none_or(|now| now == id));
+        unseen.retain(|_, c| !shown.open.contains_key(&c.card));
         Secret(unseen.into_iter().map(|(id, c)| (id, c.zone)).collect())
     }
 
@@ -1107,9 +1113,9 @@ impl Secret {
 
     /// `answer` with every secret card replaced by one that the sampled `r` offers from the same
     /// zone, so a stated quality holds: the different ways to do that, in random order. It can be
-    /// one that the viewer knew before the pick, but none that is known to be somewhere else. The
-    /// order depends on the sample alone, not on the real pick. Cards with the same definition
-    /// that the viewer can't tell apart count once.
+    /// one that the viewer knew before the pick, but none that they see somewhere else now. The
+    /// order depends on the sample and on what the viewer knows, not on the real pick. Cards with
+    /// the same definition that the viewer can't tell apart count once.
     fn samples(
         &self,
         world: &World,
@@ -1118,67 +1124,11 @@ impl Secret {
         viewer: PlayerId,
         shown: &Shown,
     ) -> Vec<ChoiceResponse> {
-        use crate::choice::ChoicePayload;
-        let offered = match &r.payload {
-            ChoicePayload::SelectObjectsFromZone { candidates } => candidates.clone(),
-            ChoicePayload::OrderCards { cards, .. } => cards.clone(),
-            _ => vec![],
-        };
-        // A move that the viewer didn't observe ends what they knew about the zone. So a card
-        // that they still know there is not the one that left.
-        let left = self.0.keys().any(|id| !shown.objects.contains(id));
-        let mut pool = Secret::unseen(world, r, offered, viewer);
-        pool.retain(|id, c| {
-            let now = shown.now.get(&c.card);
-            !now.is_some_and(|now| now != id || left) && !shown.linked.contains(&c.card)
-        });
-        let kind = |id: &ObjectId| {
-            let c = pool.get(id)?;
-            let single = c.known || shown.now.contains_key(&c.card);
-            let def = world.defs.get(&c.card)?;
-            Some((single.then_some(c.card), def.definition_hash.clone()))
-        };
         let zones: Vec<_> = picked(answer)
             .iter()
-            .filter_map(|id| self.0.get(id).copied())
+            .filter_map(|id| self.0.get(id).copied().map(Some))
             .collect();
-        // A copy: the draws of the resolution don't move.
-        let mut prng = world.game.prng().clone();
-        let draws = if zones.len() == 1 {
-            1
-        } else {
-            PICK_COMBINATIONS
-        };
-        let mut found = Vec::new();
-        let mut kinds = BTreeSet::new();
-        for _ in 0..draws {
-            let mut order: Vec<ObjectId> = pool.keys().copied().collect();
-            prng.shuffle(&mut order);
-            if let [zone] = zones[..] {
-                // Every card, one after the other.
-                order.retain(|id| pool.get(id).is_some_and(|c| c.zone == zone));
-                let ways = order.into_iter().map(|id| vec![id]);
-                found.extend(ways.filter(|way| kinds.insert(vec![kind(&way[0])])));
-                break;
-            }
-            let Some(way) = fill(&zones, order, &pool) else {
-                break;
-            };
-            let mut key: Vec<_> = way.iter().map(kind).collect();
-            key.sort_unstable();
-            if kinds.insert(key) {
-                found.push(way);
-            }
-        }
-        if zones.len() > 1 {
-            // Those that the viewer identifies where they are may have been shown for this pick.
-            let (seen, other): (Vec<_>, Vec<_>) = pool.keys().copied().partition(|id| {
-                let card = pool.get(id).map(|c| c.card);
-                card.is_some_and(|card| shown.now.contains_key(&card))
-            });
-            found.extend(fill(&zones, [seen, other].concat(), &pool));
-        }
-        found
+        ways(world, r, &zones, viewer, shown)
             .into_iter()
             .filter_map(|way| self.put(answer, way))
             .filter(|a| r.validate(a).is_ok())
@@ -1207,15 +1157,116 @@ impl Secret {
     }
 }
 
+/// The different ways to take a card that the sampled `r` offers for each of `zones`, or from any
+/// hidden zone for `None` (see [`Secret::samples`]).
+fn ways(
+    world: &World,
+    r: &PendingChoiceRequest,
+    zones: &[Option<crate::zones::ZoneId>],
+    viewer: PlayerId,
+    shown: &Shown,
+) -> Vec<Vec<ObjectId>> {
+    use crate::choice::ChoicePayload;
+    let offered = match &r.payload {
+        ChoicePayload::SelectObjectsFromZone { candidates } => candidates.clone(),
+        ChoicePayload::OrderCards { cards, .. } => cards.clone(),
+        _ => vec![],
+    };
+    let mut pool = Secret::unseen(world, r, offered, viewer);
+    pool.retain(|_, c| !shown.open.contains_key(&c.card) && !shown.linked.contains(&c.card));
+    let definition = |id: &ObjectId| {
+        let c = pool.get(id)?;
+        Some(world.defs.get(&c.card)?.definition_hash.clone())
+    };
+    let kind = |id: &ObjectId| Some((pool.get(id)?.known, definition(id)?));
+    // A copy: the draws of the resolution don't move.
+    let mut prng = world.game.prng().clone();
+    let mut shuffled = || {
+        let mut order: Vec<ObjectId> = pool.keys().copied().collect();
+        prng.shuffle(&mut order);
+        order
+    };
+    let mut found = Vec::new();
+    let mut kinds = BTreeSet::new();
+    if let [zone] = zones {
+        // Every card, one after the other.
+        let mut order = shuffled();
+        order.retain(|id| {
+            pool.get(id)
+                .is_some_and(|c| zone.is_none_or(|z| z == c.zone))
+        });
+        let each = order.into_iter().map(|id| vec![id]);
+        found.extend(each.filter(|way| kinds.insert(vec![kind(&way[0])])));
+        return found;
+    }
+    for _ in 0..PICK_COMBINATIONS {
+        let Some(way) = fill(zones, shuffled(), &pool) else {
+            break;
+        };
+        let mut key: Vec<_> = way.iter().map(kind).collect();
+        key.sort_unstable();
+        if kinds.insert(key) {
+            found.push(way);
+        }
+    }
+    // Cards like those that the viewer identifies now may have been shown for this pick.
+    let mut wanted: Vec<&String> = shown.closed.iter().map(|(_, def)| def).collect();
+    let (seen, other): (Vec<_>, Vec<_>) = shuffled().into_iter().partition(|id| {
+        let at = definition(id).and_then(|def| wanted.iter().position(|&w| *w == def));
+        at.map(|at| wanted.swap_remove(at)).is_some()
+    });
+    found.extend(fill(zones, [seen, other].concat(), &pool));
+    found
+}
+
+/// The answers to try for a question that hides even how many cards were picked: the default one,
+/// then every number of cards. Only cards that the viewer sees as physical cards now are kept.
+fn hidden_picks(
+    world: &World,
+    r: &PendingChoiceRequest,
+    answer: &[ObjectId],
+    source: &World,
+    viewer: PlayerId,
+    shown: &Shown,
+) -> Vec<ChoiceResponse> {
+    let card = |id| source.zones.object(id).map(|o| o.card);
+    let kept: Vec<ObjectId> = answer
+        .iter()
+        .copied()
+        .filter(|&id| card(id).is_some_and(|c| shown.open.contains_key(&c)))
+        .collect();
+    let mut found = vec![];
+    if kept.is_empty() {
+        found.push(r.default_on_timeout.clone());
+    }
+    let offered = offered(r).len();
+    for more in 0..=offered.saturating_sub(kept.len()) {
+        if found.len() >= PICK_COMBINATIONS {
+            break;
+        }
+        let picks = if more == 0 {
+            vec![vec![]]
+        } else {
+            ways(world, r, &vec![None; more], viewer, shown)
+        };
+        found.extend(picks.into_iter().map(|way| {
+            let objects = [kept.clone(), way].concat();
+            ChoiceResponse::SubmitObjectSelection { objects }
+        }));
+    }
+    found.retain(|a| r.validate(a).is_ok());
+    found
+}
+
 /// For each of `zones` the first card of `order` that is in it and not taken yet.
 fn fill(
-    zones: &[crate::zones::ZoneId],
+    zones: &[Option<crate::zones::ZoneId>],
     mut order: Vec<ObjectId>,
     pool: &BTreeMap<ObjectId, Unseen>,
 ) -> Option<Vec<ObjectId>> {
-    let pick = |zone| {
-        let mut ids = order.iter();
-        let at = ids.position(|id| pool.get(id).is_some_and(|c| c.zone == zone))?;
+    let pick = |zone: Option<crate::zones::ZoneId>| {
+        let fits = |c: &Unseen| zone.is_none_or(|z| z == c.zone);
+        let at = order.iter().position(|id| pool.get(id).is_some_and(fits))?;
         Some(order.remove(at))
     };
     zones.iter().copied().map(pick).collect()
@@ -1462,29 +1513,34 @@ fn sampled_prefix(
             // A card that was revealed as it was drawn is public.
             return Ok(Step::Answer(ChoiceResponse::Yes));
         }
+        // Something that differs already where the first secret pick is made, for example after a
+        // random result, would still differ after every pick.
+        let mut begin = |sampled: &World| {
+            if from.is_none() {
+                let marks = (
+                    Before::of(world, asked, &subjects),
+                    Before::of(sampled, r, &subjects),
+                );
+                *from = Some(marks);
+                fits(marks, r)?;
+            }
+            Ok::<(), ApiError>(())
+        };
         if private(r, &subjects) {
-            let kept = shown.brought_out(anchor, input) && r.validate(input).is_ok();
-            return Ok(Step::Answer(if kept {
-                input.clone()
-            } else {
-                r.default_on_timeout.clone()
-            }));
+            let ChoiceResponse::SubmitObjectSelection { objects } = input else {
+                return Ok(Step::Answer(r.default_on_timeout.clone()));
+            };
+            let sampled = read_tap(&tap).ok_or_else(refused)?;
+            begin(&sampled)?;
+            let picks = hidden_picks(&sampled, r, objects, world, viewer, shown);
+            return Ok(Step::Pick(picks));
         }
         let secret = Secret::of(world, asked, input, viewer, shown);
         if secret.0.is_empty() {
             return Ok(Step::Answer(input.clone()));
         }
         let sampled = read_tap(&tap).ok_or_else(refused)?;
-        if from.is_none() {
-            let marks = (
-                Before::of(world, asked, &subjects),
-                Before::of(&sampled, r, &subjects),
-            );
-            *from = Some(marks);
-            // Something that differs already, for example after a random result, would still
-            // differ after every pick.
-            fits(marks, r)?;
-        }
+        begin(&sampled)?;
         Ok(Step::Pick(
             secret.samples(&sampled, r, input, viewer, shown),
         ))

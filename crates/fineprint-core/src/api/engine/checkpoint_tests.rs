@@ -2192,7 +2192,7 @@ fn rows_seen_and_lost() -> Vec<Row> {
     let o1 = lost(vec![one_to("BOTTOM", &hand), look(&top(5)), ask()]);
     let bottom = one_to("BOTTOM", &hand);
     let o2 = vec![bottom.clone(), look(&hand), ask(), bottom];
-    vec![
+    let mut rows = vec![
         row("secret order, look at the top card", Nothing, n1, later(5)),
         row("hand card on top, look at it", Nothing, n2, later(5)).leaks("#454", AFTER),
         row("shuffle, look at the top card", Order(5), n3, first(5)).leaks("#454", AFTER_SPELL),
@@ -2232,7 +2232,17 @@ fn rows_seen_and_lost() -> Vec<Row> {
             first(6),
         )
         .kinds(3),
-    ]
+    ];
+    // What player 1 knows at the end, and what lies in public zones.
+    rows.extend([discarded(), discarded().kinds(4)]);
+    let revealed = revealed_on_the_library(1).into_iter();
+    rows.extend(revealed.map(|row| row.refused(AFTER)));
+    rows.extend(
+        random_after_a_pick()
+            .into_iter()
+            .map(|row| row.leaks("#454", AFTER)),
+    );
+    rows
 }
 
 /// Rows with a leak that is older than the picks of a sample.
@@ -2245,7 +2255,7 @@ fn rows_with_known_leaks() -> Vec<Row> {
     stays["choice"]["hidden"] = json!(true);
     let stays = json!({"op": "REVEAL", "to": foe(), "objects": hand, "choice": stays["choice"]});
     let copy = vec![one_to("BOTTOM", &hand), look(&top(1))];
-    vec![
+    let mut rows = vec![
         row(
             "two hand cards on top, look at a library",
             Pick,
@@ -2253,7 +2263,8 @@ fn rows_with_known_leaks() -> Vec<Row> {
             first(2),
         )
         .kinds(4)
-        .leaks("#476 case 1", ALL),
+        .leaks("#476 case 1", INSIDE)
+        .refused(AFTER),
         row(
             "search to the battlefield",
             Order(5),
@@ -2270,6 +2281,7 @@ fn rows_with_known_leaks() -> Vec<Row> {
         )
         .kinds(4)
         .leaks("#476 case 3", ALL),
+        // #476 case 4. It told the pick after the resolution, too, until such forks were refused.
         row(
             "hidden pick that stays, look at the hand",
             Nothing,
@@ -2277,11 +2289,10 @@ fn rows_with_known_leaks() -> Vec<Row> {
             later(5),
         )
         .kinds(4)
-        .leaks("#476 case 4", AFTER),
+        .refused(AFTER),
         row("draw", Order(60), vec![draw], first(2))
             .kinds(4)
             .leaks("#454", AFTER),
-        discarded(),
         // Which copy of the card player 1 still identifies.
         row(
             "look at the top card, know it",
@@ -2298,15 +2309,17 @@ fn rows_with_known_leaks() -> Vec<Row> {
         )
         .leaks("#454", INSIDE)
         .refused(AFTER),
-    ]
+    ];
+    for kinds in [2, 4] {
+        let revealed = revealed_on_the_library(kinds).into_iter();
+        rows.extend(revealed.map(|row| row.leaks("#476 case 1", INSIDE).refused(AFTER)));
+    }
+    rows
 }
 
-/// Player 1 sees the hand, and one card of it is discarded. A fork inside the resolution tells which
-/// card it was, and which of several equal copies. The save and the keys did so before #421, and the
-/// checkpoint does it now that it covers the answers of an unfinished action. Accepted, because the
-/// card is in a public zone by then, and so it isn't hidden information (CR 400.2). The view of
-/// player 1 shows it only when the resolution ends.
-/// `req_api_004_fork_differs_only_by_a_card_in_a_public_zone` keeps the exception to that.
+/// Player 1 sees the hand, and one card of it is discarded. The graveyard is public (CR 400.2), so
+/// player 1 may know which card it is as soon as it is there, although their view shows it only
+/// when the resolution ends. No two of these matches are equal for them.
 fn discarded() -> Row {
     let hand = foes("HAND");
     let mut discard = one_to("TOP", &hand);
@@ -2315,8 +2328,33 @@ fn discarded() -> Row {
     let name = "look at a hand, one card discarded";
     row(name, Earlier::Nothing, effect, later(5))
         .hand_seen()
-        .leaks("#476, discarded copy", INSIDE)
-        .told(AFTER)
+        .told(ALL)
+}
+
+/// A card goes from the hand on the library, or a hidden choice puts it there, and player 1 then
+/// sees it: they know what it is, but not which of several equal cards.
+fn revealed_on_the_library(kinds: u32) -> Vec<Row> {
+    let put = one_to("TOP", &foes("HAND"));
+    let mut hidden = put.clone();
+    hidden["choice"]["hidden"] = json!(true);
+    let rows = [
+        ("hand card on top, know it", put),
+        ("hidden choice of a hand card on top, know it", hidden),
+    ];
+    rows.map(|(name, op)| {
+        let effect = vec![op, look(&top(1))];
+        row(name, Earlier::Nothing, effect, later(5)).kinds(kinds)
+    })
+    .into()
+}
+
+/// A random result after a secret pick depends on the pick. It is in a public zone.
+fn random_after_a_pick() -> Vec<Row> {
+    let effect = vec![one_to("TOP", &foes("HAND")), discards_at_random()];
+    let name = "hand card on top, a random card discarded";
+    [1, 2, 4]
+        .map(|kinds| row(name, Earlier::Nothing, effect.clone(), later(5)).kinds(kinds))
+        .into()
 }
 
 /// [`discarded`], but the picked card has not moved yet.
@@ -2392,8 +2430,9 @@ fn observes(t: &Table) -> Value {
             let known = now.knowledge.can_identify(&now.zones, P1, id).unwrap();
             let name = known.then(|| &t.live().printed_card(o.card).unwrap().card_def_id);
             let public = o.zone.kind().is_public() || o.zone == ZoneId::Hand(P1);
-            // Without the object, it is only known which cards are in the zone.
-            format!("{:?} {:?} {name:?}", o.zone, public.then_some(id))
+            // Elsewhere it is only known which cards are in the zone, not which copy is which.
+            let public = public && !o.face_down;
+            format!("{:?} {:?} {name:?}", o.zone, public.then_some((id, o.card)))
         });
         let known: BTreeSet<(String, usize)> = known
             .fold(BTreeMap::new(), |mut all, card| {
@@ -2703,73 +2742,6 @@ fn req_api_004_known_leaks_of_a_fork_are_listed() {
     check(rows_with_known_leaks());
 }
 
-/// The matches of `row` inside the resolution, in groups that player 1 can't tell apart.
-fn indistinguishable(row: &Row, by_spell: bool) -> Vec<Vec<Table>> {
-    let mut groups: Vec<(Vec<Value>, Vec<Table>)> = Vec::new();
-    for &secrets in &row.runs {
-        let (t, observed) = play(row, secrets, true, by_spell);
-        match groups.iter_mut().find(|(o, _)| *o == observed) {
-            Some((_, tables)) => tables.push(t),
-            None => groups.push((observed, vec![t])),
-        }
-    }
-    groups.into_iter().map(|(_, tables)| tables).collect()
-}
-
-/// REQ-API-004, REQ-CORE-004, CR 400.2, 402.3, 701.20a. What a fork tells about the card of
-/// [`discarded`] among matches that player 1 can't tell apart: such forks have the same cards
-/// everywhere before the action and discard an equal card. Only the copy differs, and it is the one
-/// that player 1's own view of the match shows in the graveyard after the resolution.
-#[test]
-fn req_api_004_fork_tells_only_the_copy_of_a_discarded_card() {
-    let row = discarded();
-    for by_spell in [false, true] {
-        let mut copies = BTreeSet::new();
-        for mut tables in indistinguishable(&row, by_spell) {
-            let mut shown: Vec<BTreeSet<String>> = vec![BTreeSet::new(); tables.len()];
-            for salt in 0..row.salts {
-                let mut first = None;
-                for (t, shown) in tables.iter_mut().zip(&mut shown) {
-                    let fork = sampled_as(t, salt, |t| {
-                        let answers = t.session().chunk.as_ref().unwrap();
-                        let w = before_action(answers).unwrap().0;
-                        let cards = w.zones.all_object_ids().into_iter().map(|id| {
-                            let o = w.zones.object(id).unwrap();
-                            let name = &w.printed_card(o.card).unwrap().card_def_id;
-                            format!("{id:?} {:?} {:?} {name}", o.zone, o.card)
-                        });
-                        let [(id, name)] = &picks(t)[..] else {
-                            panic!("one card is discarded")
-                        };
-                        let card = format!("CARD_{}", w.zones.object(*id).unwrap().card.get());
-                        ((cards.collect::<Vec<_>>(), name.clone()), card)
-                    });
-                    let (same, card) = fork.expect("no fork is refused");
-                    shown.insert(card);
-                    let first = first.get_or_insert_with(|| same.clone());
-                    assert_eq!(*first, same, "{by_spell} {salt}");
-                }
-            }
-            for (mut t, shown) in tables.into_iter().zip(shown) {
-                let yard = |t: &Table| seen(t).0["zones"]["graveyards"]["PLAYER_2"].clone();
-                assert_eq!(yard(&t), json!([]), "{by_spell}: not yet in the view");
-                // The first priority after the resolution.
-                t.pass_until(|_, q| is_priority(q));
-                let yard = yard(&t);
-                let ids = yard
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|c| c["cardId"].as_str().unwrap().to_owned());
-                let yard: BTreeSet<String> = ids.collect();
-                assert_eq!(shown, yard, "{by_spell}");
-                copies.extend(yard);
-            }
-        }
-        assert_eq!(copies.len(), row.runs.len(), "{by_spell}");
-    }
-}
-
 /// The zone that the card which player 2 picked is in now, in an unfinished resolution.
 fn zone_of_the_pick(t: &Table) -> ZoneId {
     let base = before_action(t.session().chunk.as_ref().unwrap())
@@ -2784,54 +2756,102 @@ fn zone_of_the_pick(t: &Table) -> ZoneId {
         .zone
 }
 
-/// REQ-API-004, REQ-CORE-004, CR 400.2, 402.3, 701.20a. The condition of the exception in
-/// [`discarded`]: forks for equal salts, taken in a resolution in which player 2 picked another card,
-/// may differ only if the picked card is in a public zone of that resolution by then. If it has not
-/// moved yet, or if it went to a hidden zone, every output is equal, refusals included, for equal
-/// copies and for different cards.
+/// REQ-API-004, REQ-CORE-004, CR 400.2, 401.2, 402.3, 701.20a. The rule for all forks: every output,
+/// a refusal included, may depend only on what the player may know at the moment of the fork, that
+/// is their own knowledge and the public zones. If [`observes`] is equal, so are the forks. This
+/// holds wherever the picked card is by then.
 #[test]
-fn req_api_004_fork_differs_only_by_a_card_in_a_public_zone() {
+fn req_api_004_fork_depends_only_on_knowledge_and_public_zones() {
     let mut rows = vec![(discarded(), true), (discarded().kinds(4), true)];
-    let hidden = picked_but_not_moved()
-        .into_iter()
-        .chain(picked_but_hidden());
-    rows.extend(hidden.map(|row| (row, false)));
+    let hidden = [
+        picked_but_not_moved(),
+        picked_but_hidden(),
+        revealed_on_the_library(1),
+        random_after_a_pick(),
+    ];
+    rows.extend(hidden.into_iter().flatten().map(|row| (row, false)));
     for by_spell in [false, true] {
-        // Whether a pair of equal copies and one of different cards were compared.
-        let mut compared = BTreeSet::new();
         for (row, public) in &rows {
             let at = format!("{} {} kinds by a spell {by_spell}", row.name, row.kinds);
             let mut runs: Vec<_> = row
                 .runs
                 .iter()
-                .map(|&s| play(row, s, true, by_spell))
+                .map(|&secrets| play(row, secrets, true, by_spell))
                 .collect();
-            for (t, observed) in &runs {
+            for (t, _) in &runs {
                 assert_eq!(zone_of_the_pick(t).kind().is_public(), *public, "{at}");
-                // Nothing that player 1 observes tells a card that is not in a public zone.
-                assert!(*public || *observed == runs[0].1, "{at}");
             }
-            let names: Vec<_> = runs.iter().map(|(t, _)| picks(t)[0].1.clone()).collect();
-            let mut accepted = 0;
+            let (mut accepted, mut equal) = (0, 0);
             for salt in 0..row.salts {
                 let forks: Vec<_> = runs.iter_mut().map(|(t, _)| fork_of(t, salt).0).collect();
                 accepted += forks.iter().filter(|f| f.is_ok()).count();
                 for (n, fork) in forks.iter().enumerate() {
                     for m in 0..n {
-                        assert!(*public || *fork == forks[m], "{at} {m} {n} {salt}");
-                        compared.insert((*public, row.moment as u8, names[m] == names[n]));
+                        if runs[m].1 == runs[n].1 {
+                            assert!(*fork == forks[m], "{at} {m} {n} {salt}");
+                            equal += 1;
+                        }
                     }
                 }
             }
             assert!(accepted > 0, "{at}");
+            assert_eq!(
+                equal == 0,
+                *public,
+                "{at}: only a public pick tells every match apart"
+            );
         }
-        for moment in [Moment::NextPick, Moment::Replaced] {
-            for equal in [false, true] {
-                assert!(
-                    compared.contains(&(false, moment as u8, equal)),
-                    "{moment:?} {equal}"
-                );
+    }
+}
+
+/// REQ-API-004, CR 400.2, 402.3. What a fork tells about a card in a public zone that the view
+/// doesn't show yet: the forks of matches in which equal cards were discarded have the same cards
+/// everywhere before the action and discard an equal card. Only the copy differs, and it is the one
+/// that player 1's own view shows in the graveyard after the resolution.
+#[test]
+fn req_api_004_fork_after_a_discard_has_the_card_of_the_graveyard() {
+    let row = discarded();
+    for by_spell in [false, true] {
+        let mut copies = BTreeSet::new();
+        let mut first = BTreeMap::new();
+        for &secrets in &row.runs {
+            let (mut t, _) = play(&row, secrets, true, by_spell);
+            let real = picks(&t)[0].1.clone();
+            let mut shown = BTreeSet::new();
+            for salt in 0..row.salts {
+                let fork = sampled_as(&mut t, salt, |t| {
+                    let w = before_action(t.session().chunk.as_ref().unwrap())
+                        .unwrap()
+                        .0;
+                    let cards = w.zones.all_object_ids().into_iter().map(|id| {
+                        let o = w.zones.object(id).unwrap();
+                        let name = &w.printed_card(o.card).unwrap().card_def_id;
+                        format!("{id:?} {:?} {:?} {name}", o.zone, o.card)
+                    });
+                    let [(id, name)] = &picks(t)[..] else {
+                        panic!("one card is discarded")
+                    };
+                    let card = format!("CARD_{}", w.zones.object(*id).unwrap().card.get());
+                    (cards.collect::<Vec<_>>(), name.clone(), card)
+                });
+                let (cards, name, card) = fork.expect("no fork is refused");
+                assert_eq!(name, real, "{by_spell} {salt}");
+                shown.insert(card);
+                let other = first.entry((name, salt)).or_insert_with(|| cards.clone());
+                assert_eq!(*other, cards, "{by_spell} {salt}");
             }
+            let yard = |t: &Table| seen(t).0["zones"]["graveyards"]["PLAYER_2"].clone();
+            assert_eq!(yard(&t), json!([]), "{by_spell}: not yet in the view");
+            // The first priority after the resolution.
+            t.pass_until(|_, q| is_priority(q));
+            let yard = yard(&t);
+            let ids = yard.as_array().unwrap().iter();
+            let yard: BTreeSet<_> = ids
+                .map(|c| c["cardId"].as_str().unwrap().to_owned())
+                .collect();
+            assert_eq!(shown, yard, "{by_spell}");
+            copies.extend(yard);
         }
+        assert_eq!(copies.len(), row.runs.len(), "{by_spell}");
     }
 }
