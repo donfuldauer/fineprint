@@ -18472,6 +18472,63 @@ The unit test `req_api_002_malformed_granted_keyword_does_not_panic` of #426 ass
 
 **Not changed:** for any other card, amplify still reads the entrant before it enters, so a continuous effect that gives permanents creature types is missed. That is #461. An effect of another permanent that replaces the move itself still judges the card by its front face, which is #460.
 
+## #422 — Endless chains of state-based actions
+
+**Decision:** a chain of state-based actions in which only numbers grow that nothing reads is a mandatory loop, so the game is a draw. The event log no longer copies itself at each step.
+
+1. *When it is a draw.* In a run of consecutive checks of state-based actions, a check starts from the same position as an earlier one of that run, and since then:
+   - no player was asked anything, and nothing went on the stack or resolved;
+   - every logged event is a life gain, or counters put on an object;
+   - the positions are equal apart from those numbers. Waiting triggers are compared as a set, and limited-use effects by their exact remaining uses;
+   - nothing that functions now reads life, history, memory or that kind of counter: no static ability, no replacement effect (its "instead" part included), no live effect. Native code and expressions the check doesn't know count as reading;
+   - the kind of counter has no meaning in the rules;
+   - no permanent meets the condition of a state-based action that waits for a trigger of its own (see "Triggers that end a run").
+
+   The check for a repeated hash stays. In doubt it is not a draw: the chain goes on until it ends or its budget is spent, and then the match pauses as in #409.
+2. *Budget.* A smaller budget for such runs is #436.
+3. *Event log.* Sealed, shared blocks of 64 batches and a short tail. An append copies at most the tail, also while a snapshot is held, and each snapshot keeps its own value. The canonical bytes are the same. `batches()` and `batches_since(index)` return a view instead of a slice.
+4. *SRS.* The wording for §12.1 item 2 is in `docs/HUMAN_QUEUE.md`.
+5. *Scope.* The heartbeat and the check while an effect ends the turn or the combat phase (#409) use the same detection.
+
+**Readings where the decision is silent:**
+
+- *Where the memory lives.* It is a local value of one settlement, so it is neither saved nor hashed. A restored, forked or replayed match runs the settlement again and reaches the same verdict. A question, also a replayed one, advances the request number, which ends the run. The placement of triggers begins a new one.
+- *First check.* The run begins with the first check, but its position is remembered only from the second on, when an event has shown that a number grows. A game without such a chain pays nothing, and the draw comes one check later.
+- *The position without the numbers.* Every part of the match that can decide the next check is compared whole, without the caps of the loop hash. A life total counts only up to 1, because CR 704.5a reads no more of it. A chain that lifts a player from below 1 is therefore not cut short. Object ids are compared as they are, because no object is created or moves during a run.
+- *Counter kinds with a meaning:* those of the vocabulary with all variants, everything that begins with a sign or contains "/", `lore`, `level`, `time`, `age` and `fade`, whatever their case, and `charge` on an object with the station layout or keyword. `energy`, `ticket` and `experience` are excluded too, because they belong to players and nothing clears them for objects.
+- *A counter with a limit (CR 122.4)* on any permanent counts as a reader, whatever its kind.
+- *Any reader of a life total counts*, even if only counters grow.
+- *Triggered, activated and spell abilities aren't readers.* They go on the stack or are played only after a check that performs nothing. A trigger that waits can still end the run, because CR 704.5v and 704.5s spare its source (see "Triggers that end a run").
+- *Power and toughness aren't readers.* What sets them is an effect, a counter, a characteristic-defining ability or a printed expression, and each is looked at itself.
+- *Free-form parameters* of static abilities pass if they are plain values or decode as a typed part of the DSL. A word that names a life total, counters, history, memory or native code counts as reading, except for the known actions and events.
+- *Hidden cards are not looked at* (hands, libraries, face-down objects). No replacement effect or rule of theirs takes part in a check, and a verdict that depended on one would reveal it (REQ-CORE-004). Their power and toughness can still change with a number that grows (CR 604.3). So whatever asks for the power or toughness of cards in a hand, a library, the ante or outside the game, or in another zone but the battlefield while a card there is face down, counts as reading, whichever cards are there.
+- *What a hidden card's definition says doesn't count either.* `charge` has a meaning by the station layout or keyword only where players can see it: not on a face-down object or component, nor in a hand or library. No code gives those counters a meaning there. The effect of a static ability printed on a face-down permanent stays registered but doesn't apply, so it is no reader.
+- *Face-down cards whose printed abilities still function.* A `MOVE` instruction can put a card face down into a graveyard, where its replacement abilities function, or onto the battlefield without the characteristics of CR 708.2a. The rules know neither (CR 404.2, 708.2a). While there is such a card, no growing chain is a draw, whatever the card is.
+- *Several players.* With a limited range of influence, a growing chain ends for the players of `exit_loop_group`, as a repeating one does.
+- *A printed replacement ability with a number of uses* (`shield`). The host never counts its uses: `rules_for_entrant` hands it out each time without reading `shield`, which only registered effects and sandbox injections honour. While such an ability functions, a chain in which a number grows is therefore never a draw, because it may be one that uses the ability up. The check for a repeated hash is unchanged: a position that repeats is a draw, whatever else is on the battlefield. So "gain 0 life instead" with a limited number of uses is still drawn, although it should run out. That case belongs to the separate defect that the uses are never counted (#451).
+
+**Triggers that end a run:** the first version drew a Siege with defense 0 that "gains 1 life instead" of going to the graveyard, although its own "whenever you gain life, if you have 30 or more life" would have ended the chain at 30. CR 704.5v spares a Siege while an ability of its own that triggered hasn't left the stack. The draw is now narrower, in the cautious direction: while a permanent is a Siege with defense 0, or a Saga with its final number of lore counters, no growing chain is a draw. Which triggers exist isn't looked at, because printed, granted and delayed ones may each have a condition. Such a chain ends by itself or pauses.
+
+All state-based actions were checked for conditions that depend on the stack, on waiting triggers or on turn state (step, phase, combat):
+
+- *704.5v* (Siege): any trigger of the Siege. Reachable, refused.
+- *704.5s* (Saga): the match recognises a chapter ability by its id, so another ability of the Saga with the same id also spares it. Reachable, refused.
+- *704.5t* (dungeon), *704.6e* (schemes), *704.6f* (phenomenon): the action is no event that can be replaced, so it happens in the first check, unless a trigger already waits. One that waits stays until the run ends. A phenomenon that travels makes a new object each time, so no position comes back.
+- *704.5x* (battle without protector, not attacked): combat changes only by an event that is no growth, or by a type change that is looked at; the combat state is part of the position. It also asks a player, or has no candidate, which doesn't change.
+- *704.5b, 704.5h* (since the last check): the mark is used up by one check, is part of the position, and is set again only by a draw or by damage.
+- *704.5d, 704.5e* (tokens and copies outside their zones): they cease to exist at once, and no zone changes during a run.
+- *The remaining ones, leader returns and the carnival checks* don't read the stack or the turn. The last two ask a player.
+
+The step and the phase are part of the position and change only by an event that is no growth.
+
+Two more wrong draws of the same kind (something changes that no ability shows) were found on the way and closed: a *printed* power or toughness that is an expression, such as "the number of permanents with 30 or more charge counters", and the power or toughness of hidden cards.
+
+**Probe of the caps in the loop position:** the position counts equal shields and equal one-shot delayed triggers only up to 32, which looked as if a chain that uses up more of them could be a wrong draw. It can't, and the tests written before any change passed. If two or more equal shields apply to an event, a player chooses one, which clears the window; 40 of them ask 39 times. Equal delayed triggers have the same condition and all trigger on the same event, so they are never used up one by one; two or more of them also ask for their order. The detector now compares the exact numbers above 32 anyway, because that is cheap: a hash that repeats with fewer of them left is recorded again and is no repeat. As many or more is still one, so a chain that keeps adding them is a draw as before.
+
+**Rationale:** CR 104.4b asks for "repeating a sequence of events with no way to stop", not for an identical position. No official ruling on growing numbers was found, so this is a judgement: if nothing reads the number, the next check does the same again. Under CR 704.3 triggers are put on the stack only after a check that performs nothing, so they can end the run only where a check spares the source of a waiting one, and there is no draw there. A wrong draw is worse than a missed one, hence a whitelist whose matches list every variant. Undoing a pass restores the snapshot, log included, so the log needs only cheap snapshots.
+
+**Alternatives:** a draw after N similar steps (a threshold may lie beyond N); a general proof; covering chains that use the stack; looking for the triggers of a Siege and their conditions instead of refusing every Siege with defense 0 (a trigger can come from many places, and one that is missed is a wrong draw); leaving the log out of the snapshot; one shared buffer with a length (an undo would mix two branches); a hash of the position with coarser numbers in the detector itself (it would change the loop hash of every match).
+
 ## Lumen: a second reference client for presentation
 
 **Decision:** `clients/lumen` is a new client next to `clients/web`. It shows what a game on this engine can look and sound like: a WebGL table, effects, companions, cosmetics and synthesized audio. `clients/web` stays unchanged as the plain client for accessibility checks, for machines without WebGL 2 and for parity with the native engine.

@@ -52,6 +52,11 @@ impl Flow {
         self.life_lost = 0;
     }
 
+    /// CR 611.2b. The conditions that end a resolved effect ("for as long as ...").
+    pub(super) fn conditions(&self) -> impl Iterator<Item = &ExpiryHook> {
+        self.expiry.values().map(|(hook, _)| hook)
+    }
+
     /// REQ-CORE-006, REQ-NFR-006. When resolved effects end (CR 611.2a), the delayed triggers
     /// (CR 603.7), the resolved effects on players and rules (CR 611.2c, 613.10, 613.11), the
     /// controllers behind changes of control and the names of links (CR 607.1) change how the
@@ -739,7 +744,7 @@ impl ContinuousHost for World {
     fn action_occurrences_since(&self, mark: u64, instructions: &[Instruction]) -> u32 {
         // CR 603.12. Count only the described events, after replacements.
         let mut count = 0u32;
-        for batch in self.events.log().batches().iter().skip(mark as usize) {
+        for batch in self.events.log().batches_since(mark) {
             for entry in &batch.events {
                 let event = entry.instance.event();
                 if describes_event(instructions, event) {

@@ -322,9 +322,8 @@ impl Session {
             self.live
                 .events
                 .log()
-                .batches()
+                .batches_since(logged as u64)
                 .iter()
-                .skip(logged)
                 .flat_map(|b| b.events.clone())
                 .collect()
         };
