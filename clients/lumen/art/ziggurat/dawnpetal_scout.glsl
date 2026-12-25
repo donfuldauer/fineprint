@@ -39,10 +39,8 @@ vec4 map(vec3 p) {
     { vec3 h = toLocal(p, f.haR + vec3(0.02, 0.0, 0.0), normalize(vec3(1.0, -0.02, 0.10)), normalize(vec3(0.0, 1, 0.55))); d = box(h - vec3(0, 0, 0.03), vec3(0.040, 0.014, 0.085), 0.013); d = min(d, limb(h, vec3(0.03, -0.01, -0.02), vec3(0.055, -0.02, 0.05), 0.016, 0.011)); r = U(r, O(d, 3.0)); }
     vec3 h = toLocal(p, f.head, f.face, vec3(0, 1, 0)) / 0.115; r = U(r, O(face(h) * 0.115, 3.0)); r = U(r, O(hood(h) * 0.115, 4.0));
     for (int i = 0; i < 4; i++) { float s = i < 2 ? -1.0 : 1.0, k = float(i % 2); r = U(r, O(lock_(h, vec3(s * 0.35, 0.95, 0.75), vec3(s * (0.95 + 0.1 * k), 0.5, 1.0), vec3(s * (0.72 + 0.25 * k), -1.5 - 0.5 * k, 0.9 + 0.2 * k), 0.24, float(i)) * 0.115, 8.0)); }
-    // cloak of long overlapping petals blown to the right
+    // petal-coloured cloak blown to the right
     { vec3 q = p; q.xz = rot(0.25) * q.xz; r = U(r, O(cape(q, vec3(0.0, 1.46, -0.10), 0.18, 0.46, 1.02, vec3(0.62, 0.30, -0.42), 1.9, 1.0), 4.0)); }
-    for (int i = 0; i < 0; i++) { float k = float(i), u = k - 2.5; vec3 a = vec3(0.075 * u, 1.45 - 0.012 * u * u, -0.10 + 0.012 * u * u), b = a + vec3(0.20 + 0.075 * u, -0.42, -0.22), c = vec3(0.42 + 0.165 * u, 0.42 + 0.125 * k + 0.05 * sin(k * 3.0), -0.35 - 0.05 * u);
-      vec2 l = frond(p, a, b, c, 0.215, 0.0); r = U(r, O(l.x * 0.9 - 0.004, l.y < 0.10 ? 2.0 : 4.0)); }
     d = smin(ellipsoid(p - vec3(-0.02, 1.44, -0.02), vec3(0.235, 0.085, 0.165)), ellipsoid(p - vec3(0.15, 1.40, -0.02), vec3(0.12, 0.09, 0.13)), 0.05); r = U(r, O(d, 4.0));
     // horn-bow in the left hand
     { vec3 g = f.haL; d = tube(p, g + vec3(0.02, 0.0, 0.03), g + vec3(0.10, 0.42, 0.02), g + vec3(-0.07, 0.66, -0.12), 0.021, 0.010); d = min(d, tube(p, g + vec3(0.02, 0.0, 0.03), g + vec3(0.14, -0.42, 0.02), g + vec3(0.02, -0.68, -0.12), 0.021, 0.010)); r = U(r, O(d, 7.0)); r = U(r, O(limb(p, g + vec3(0.02, -0.06, 0.03), g + vec3(0.02, 0.06, 0.03), 0.027, 0.027), 2.0)); r = U(r, O(seg(p, g + vec3(-0.07, 0.66, -0.12), g + vec3(0.02, -0.68, -0.12)) - 0.004, 2.0)); }
