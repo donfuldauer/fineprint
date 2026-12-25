@@ -940,6 +940,87 @@ fn req_ing_008_control_undeclared_mana_abilities() {
 }
 
 // ---------------------------------------------------------------------------------------------
+// A destruction replacement that ran by id only.
+
+/// An artifact with "{T}: destroy this" and, if given, a replacement of that destruction.
+fn doomed(replacement: Option<&Value>) -> CardDefinitionDSL {
+    let die = activated(
+        "zq_die",
+        json!([tap()]),
+        json!([{"op": "DESTROY", "objects": itself()}]),
+    );
+    let mut abilities = vec![die];
+    abilities.extend(replacement.cloned());
+    thing(json!(abilities))
+}
+/// "If this would be destroyed, instead remove all damage from it", with the members of `extra`
+/// on the instruction.
+fn survives(extra: &Value) -> Value {
+    let mut call = native("native.damage.remove_all", 1, json!({"objects": itself()}));
+    for (key, value) in extra.as_object().unwrap() {
+        call[key] = value.clone();
+    }
+    replacing(
+        OWN,
+        "DESTROYED",
+        itself(),
+        json!([{"op": "INSTEAD", "instructions": [call]}]),
+    )
+}
+
+/// REQ-DSL-015, REQ-ING-008 (issue #446): another version of the native of a destruction
+/// replacement, or a claim that its registration doesn't declare, is refused.
+#[test]
+fn req_dsl_015_destruction_replacement_with_unregistered_version_or_claim_is_refused() {
+    let good = survives(&json!({}));
+    let old = doomed(Some(&good));
+    let cases = [
+        (json!({"version": 2}), vec!["native.damage.remove_all@2"]),
+        (
+            json!({"layers": ["7c"]}),
+            vec!["native.damage.remove_all@1", "layer 7c"],
+        ),
+        (
+            json!({"ruleKinds": ["PROHIBITION"]}),
+            vec!["native.damage.remove_all@1", "PROHIBITION"],
+        ),
+    ];
+    each_case(
+        cases.map(|(extra, parts)| (extra.to_string(), (extra, parts))),
+        |(extra, mut parts)| {
+            parts.extend([OWN, "REPLACEMENT", NATIVE]);
+            let bad = survives(&extra);
+            let new = doomed(Some(&bad));
+            refused(&new, &parts);
+            for change in changes(&new, &bad) {
+                assert!(!overridden(&old, change), "the override is accepted");
+            }
+        },
+    );
+}
+
+/// REQ-ING-008, REQ-DSL-015 (issue #446): with the registered version and no claims the
+/// replacement is accepted, also as an override, and prevents the destruction in a match.
+#[test]
+fn req_ing_008_control_destruction_replacement_prevents_the_destruction() {
+    let good = survives(&json!({}));
+    let card = doomed(Some(&good));
+    accepted(&card);
+    for change in changes(&card, &good) {
+        assert!(overridden(&card, change), "the control override is refused");
+    }
+    for (d, left) in [(card, 1), (doomed(None), 0)] {
+        let mut l = open(&[d]);
+        let it = field(&mut l.t, THING);
+        l.activate(it, "zq_die");
+        l.resolve();
+        assert_eq!(l.t.count("battlefield", THING), left);
+        assert_eq!(l.counted(), (0, 0));
+        l.goes_on();
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // Play under Warn: as before.
 
 /// REQ-ING-008 (issue #446, play): a trigger with the native in its effect does not trigger.

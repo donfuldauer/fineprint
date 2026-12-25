@@ -18687,7 +18687,7 @@ The sandbox still accepts an injected trigger with such a mode. It is placed lik
 - *Tokens.* The abilities of an inline token come from the engine's table or are keywords without parameters, and all of them work today. The walk judges them anyway, so an addition to the table can't escape it. `CREATE_PREDEFINED_TOKEN` isn't followed, because its abilities are the engine's own; a test covers all of them. `CREATE_COPY_TOKEN.except` has no key that adds an ability.
 - *Exemptions.* No keyword needs one: the host runs no unregistered instruction of a keyword by a procedure of its own.
 - *Keyword actions.* Of the action macros only `ACTIVATE` stands for an unregistered native effect (`native.action.activate`). An ability that uses it is refused; a spell with it already was.
-- *An unknown version that worked.* The procedure for `INSTEAD` on `DESTROYED` compares only the id of `native.damage.remove_all`, so on `main` it also runs another version of it. Such a definition is refused now, because an unregistered `id@version` has no meaning (REQ-DSL-015). The keywords use version 1.
+- *An unknown version that worked.* The procedure for `INSTEAD` on `DESTROYED` compares only the id of `native.damage.remove_all`. So on `main` it also ran three forms that are refused now: version 2, version 1 with `"layers":["7c"]`, and version 1 with `"ruleKinds":["PROHIBITION"]`. An unregistered `id@version` and a claim that the registration doesn't declare have no defined meaning (REQ-DSL-015). The same call is already refused in a spell. No committed, demo, Lumen or keyword definition uses these forms.
 
 **Measured** (throwaway comparison of the registration of 4,036 definitions with the code before this change). 36 change from AUTO_PARSED to UNSUPPORTED, none the other way, and 6 that were UNSUPPORTED already get the new text.
 
@@ -18702,6 +18702,13 @@ The sandbox still accepts an injected trigger with such a mode. It is placed lik
 
 - The 3 parsed ones are a spell ability with `native.choice.store@1`, put on a land. The registry doesn't have that native effect. On a creature or a sorcery the trial refused it before.
 - The 33 are 11 costs that the adapter can't pay: life (twice), mana (three times), untapping, discarding, sacrificing another permanent (twice), and the two combinations above. The three costs that it can pay stay accepted.
+
+A second, independent comparison covered about 17,000 definitions. 172 are newly refused, and none of them is committed, demo or Lumen. They include:
+
+- 136 parsed mana abilities whose cost the adapter can't pay;
+- 32 instances of `BACKUP`, `FORECAST` and `SOLVED` that hold a mana ability with a mana cost;
+- 3 with `native.choice.store@1` on a land;
+- the action `ACTIVATE`.
 
 **Rationale:** REQ-ING-007, REQ-ING-008, REQ-DSL-015. "The engine SHALL NOT silently run a card with a definition that is missing or incomplete." Play dropped such an ability whole, and the card still counted as usable.
 
