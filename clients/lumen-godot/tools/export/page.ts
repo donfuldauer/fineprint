@@ -56,6 +56,8 @@ export interface Recipe {
   models?: Model[];
   /** Picks among the textures that the materials use. Default: all of them as PNG. */
   pictures?(found: Map<string, Texture>, uniforms: (material: string) => Record<string, IUniform>): Picture[];
+  /** More files to write, as text by path below the output folder. */
+  files?(made: Battlefield | Companion): Record<string, string>;
 }
 
 export async function run(kind: string, id: string, recipePath: string | null, list: boolean): Promise<string[]> {
@@ -99,6 +101,7 @@ export async function run(kind: string, id: string, recipePath: string | null, l
 
   manifest.shaderMaterials = Object.fromEntries([...shaders].map(([name, uniforms]) => [name, Object.fromEntries(Object.entries(uniforms).map(([k, u]) => [k, plain(u.value)]))]));
   await save(`${id}.export.json`, base64(new TextEncoder().encode(JSON.stringify(manifest, null, 1))));
+  for (const [path, text] of Object.entries(recipe.files?.(made) ?? {})) await save(path, base64(new TextEncoder().encode(text)));
   for (const m of shaders.keys()) lines.push("needs a hand-ported shader: " + m);
   return lines;
 }
@@ -257,7 +260,7 @@ function flatten(source: BufferGeometry): { geometry: BufferGeometry; channels: 
     else if (name === "position") g.setAttribute(name, new BufferAttribute(Float32Array.from({ length: count * 3 }, (_, i) => get(Math.floor(i / 3), i % 3)), 3));
     else if (name === "normal" || name === "tangent") {
       // One byte is enough for rough scenery. Skinned characters are smooth and seen up close.
-      const n = a.itemSize, Type = source.attributes.skinIndex ? Int16Array : Int8Array, top = source.attributes.skinIndex ? 32767 : 127;
+      const n = a.itemSize, fine = name === "normal" && source.attributes.skinIndex, Type = fine ? Int16Array : Int8Array, top = fine ? 32767 : 127;
       g.setAttribute(name, new BufferAttribute(Type.from({ length: count * n }, (_, i) => Math.round(Math.max(-1, Math.min(1, get(Math.floor(i / n), i % n))) * top)), n, true));
     } else if (name === "color") {
       const data = new Uint8Array(count * 4).fill(255);
@@ -344,7 +347,7 @@ async function savePicture(renderer: WebGLRenderer, p: Picture): Promise<Record<
   // Prefiltered reflections become rows of a panorama, one per mip level, sharpest at the top.
   // The generator of reflections stops at the level for roughness 1.
   const LEVELS = cube ? t.mipmaps!.length : 1;
-  const width = cube ? 256 : Math.round(size.width * scale), height = cube ? 128 * LEVELS : Math.round(size.height * scale);
+  const width = Math.round((cube ? 256 : size.width) * scale), height = Math.round((cube ? 128 * LEVELS : size.height) * scale);
   const target = new WebGLRenderTarget(width, height, { type: hdr ? FloatType : UnsignedByteType, minFilter: NearestFilter, magFilter: NearestFilter, depthBuffer: false });
   const quad = new FullScreenQuad(new ShaderMaterial({
     glslVersion: GLSL3, depthTest: false, depthWrite: false, toneMapped: false, uniforms: { map: { value: t }, ...Object.fromEntries((p.more ?? []).map((m, i) => ["more" + i, { value: m }])) },
