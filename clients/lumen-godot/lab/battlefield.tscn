@@ -1,0 +1,244 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://lab/battlefield.gd" id="1_7fqkg"]
+[ext_resource type="Shader" path="res://lab/battlefield_grade.gdshader" id="2_821ug"]
+
+[sub_resource type="Environment" id="Environment_lijk3"]
+background_mode = 1
+ambient_light_source = 2
+glow_enabled = true
+glow_levels/1 = 0.0
+glow_levels/2 = 0.44
+glow_levels/3 = 0.52
+glow_levels/4 = 0.6
+glow_levels/5 = 0.68
+glow_levels/6 = 0.76
+glow_levels/7 = 0.4
+glow_blend_mode = 0
+glow_hdr_scale = 0.05
+glow_hdr_luminance_cap = 64.0
+fog_enabled = true
+fog_mode = 1
+fog_density = 1.0
+fog_sky_affect = 0.0
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_jikis"]
+albedo_color = Color(0.52315027, 0.2814552, 0.36042258, 1)
+roughness = 0.55
+
+[sub_resource type="BoxMesh" id="BoxMesh_8mvfi"]
+size = Vector3(1, 0.03, 1)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_7cdq3"]
+albedo_color = Color(0.22011697, 0.39674085, 0.45788962, 1)
+roughness = 0.55
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_y17ee"]
+albedo_color = Color(0.42885786, 0.35892272, 0.21104783, 1)
+roughness = 0.55
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_c7178"]
+albedo_color = Color(0.4245033, 0.30872425, 0.52873874, 1)
+roughness = 0.55
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_s0hhr"]
+albedo_color = Color(0.23394883, 0.4094755, 0.34931397, 1)
+roughness = 0.55
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_iiayg"]
+albedo_color = Color(0.5189508, 0.3008319, 0.25624883, 1)
+roughness = 0.55
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_k2veb"]
+albedo_color = Color(0.24966246, 0.37520307, 0.53444815, 1)
+roughness = 0.55
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_froum"]
+albedo_color = Color(0.3572462, 0.38763863, 0.22276896, 1)
+roughness = 0.55
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_tr3ne"]
+albedo_color = Color(0.5002885, 0.28377765, 0.43227953, 1)
+roughness = 0.55
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_3fpb7"]
+albedo_color = Color(0.21724412, 0.40358433, 0.418581, 1)
+roughness = 0.55
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_kjrbs"]
+albedo_color = Color(0.4663322, 0.33910245, 0.21443802, 1)
+roughness = 0.55
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_76rrv"]
+albedo_color = Color(0.35730016, 0.33255622, 0.5630669, 1)
+roughness = 0.55
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_ebfwr"]
+albedo_color = Color(0.26389015, 0.40890285, 0.29274514, 1)
+roughness = 0.55
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_8s0a1"]
+albedo_color = Color(0.52827454, 0.28500703, 0.31747487, 1)
+roughness = 0.55
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_hv0gi"]
+albedo_color = Color(0.2260404, 0.39087674, 0.48396248, 1)
+roughness = 0.55
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_k6ojq"]
+albedo_color = Color(0.40464163, 0.36983126, 0.21267727, 1)
+roughness = 0.55
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_tb7me"]
+albedo_color = Color(0.45839518, 0.29668617, 0.4972611, 1)
+roughness = 0.55
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_y5kgq"]
+albedo_color = Color(0.2243534, 0.40791735, 0.37754625, 1)
+roughness = 0.55
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_uyx3n"]
+shader = ExtResource("2_821ug")
+shader_parameter/exposure = null
+shader_parameter/saturation = null
+shader_parameter/vignette = null
+shader_parameter/lift = null
+shader_parameter/gain = null
+
+[sub_resource type="ViewportTexture" id="ViewportTexture_j08i8"]
+viewport_path = NodePath("View")
+
+[node name="Battlefield" type="Node3D" unique_id=1569569409]
+script = ExtResource("1_7fqkg")
+
+[node name="View" type="SubViewport" parent="." unique_id=1536667057]
+own_world_3d = true
+msaa_3d = 2
+use_hdr_2d = true
+positional_shadow_atlas_size = 0
+size = Vector2i(1280, 720)
+render_target_update_mode = 4
+
+[node name="World" type="WorldEnvironment" parent="View" unique_id=2123461040]
+environment = SubResource("Environment_lijk3")
+
+[node name="Camera" type="Camera3D" parent="View" unique_id=166402259]
+transform = Transform3D(1, 0, 0, 0, 0.56405836, 0.8257349, 0, -0.8257349, 0.56405836, 0, 14.2, 10.6)
+current = true
+fov = 36.0
+near = 0.1
+far = 400.0
+
+[node name="Key" type="DirectionalLight3D" parent="View" unique_id=109672425]
+transform = Transform3D(0.70710677, -0.57735026, 0.40824828, 0, 0.57735026, 0.8164966, -0.70710677, -0.57735026, 0.40824828, 5, 10, 5)
+shadow_enabled = true
+shadow_bias = 0.04
+shadow_normal_bias = 0.6
+directional_shadow_mode = 0
+directional_shadow_fade_start = 1.0
+directional_shadow_max_distance = 45.0
+
+[node name="Rim" type="DirectionalLight3D" parent="View" unique_id=116142483]
+transform = Transform3D(0.70710677, -0.57735026, 0.40824828, 0, 0.57735026, 0.8164966, -0.70710677, -0.57735026, 0.40824828, 5, 10, 5)
+
+[node name="Cards" type="Node3D" parent="View" unique_id=1504037085]
+visible = false
+
+[node name="Card0" type="MeshInstance3D" parent="View/Cards" unique_id=552149622]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.7, 0.09, 4.3)
+material_override = SubResource("StandardMaterial3D_jikis")
+mesh = SubResource("BoxMesh_8mvfi")
+
+[node name="Card1" type="MeshInstance3D" parent="View/Cards" unique_id=929293477]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.35, 0.09, 4.3)
+material_override = SubResource("StandardMaterial3D_7cdq3")
+mesh = SubResource("BoxMesh_8mvfi")
+
+[node name="Card2" type="MeshInstance3D" parent="View/Cards" unique_id=1551345295]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.09, 4.3)
+material_override = SubResource("StandardMaterial3D_y17ee")
+mesh = SubResource("BoxMesh_8mvfi")
+
+[node name="Card3" type="MeshInstance3D" parent="View/Cards" unique_id=1702675736]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.35, 0.09, 4.3)
+material_override = SubResource("StandardMaterial3D_c7178")
+mesh = SubResource("BoxMesh_8mvfi")
+
+[node name="Card4" type="MeshInstance3D" parent="View/Cards" unique_id=192759994]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.7, 0.09, 4.3)
+material_override = SubResource("StandardMaterial3D_s0hhr")
+mesh = SubResource("BoxMesh_8mvfi")
+
+[node name="Card5" type="MeshInstance3D" parent="View/Cards" unique_id=787388220]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.025, 0.09, 2)
+material_override = SubResource("StandardMaterial3D_iiayg")
+mesh = SubResource("BoxMesh_8mvfi")
+
+[node name="Card6" type="MeshInstance3D" parent="View/Cards" unique_id=1982669256]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.675, 0.09, 2)
+material_override = SubResource("StandardMaterial3D_k2veb")
+mesh = SubResource("BoxMesh_8mvfi")
+
+[node name="Card7" type="MeshInstance3D" parent="View/Cards" unique_id=1189059018]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.675, 0.09, 2)
+material_override = SubResource("StandardMaterial3D_froum")
+mesh = SubResource("BoxMesh_8mvfi")
+
+[node name="Card8" type="MeshInstance3D" parent="View/Cards" unique_id=102295288]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.025, 0.09, 2)
+material_override = SubResource("StandardMaterial3D_tr3ne")
+mesh = SubResource("BoxMesh_8mvfi")
+
+[node name="Card9" type="MeshInstance3D" parent="View/Cards" unique_id=1542754417]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.025, 0.09, -1.7)
+material_override = SubResource("StandardMaterial3D_3fpb7")
+mesh = SubResource("BoxMesh_8mvfi")
+
+[node name="Card10" type="MeshInstance3D" parent="View/Cards" unique_id=1973049415]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.675, 0.09, -1.7)
+material_override = SubResource("StandardMaterial3D_kjrbs")
+mesh = SubResource("BoxMesh_8mvfi")
+
+[node name="Card11" type="MeshInstance3D" parent="View/Cards" unique_id=229628416]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.675, 0.09, -1.7)
+material_override = SubResource("StandardMaterial3D_76rrv")
+mesh = SubResource("BoxMesh_8mvfi")
+
+[node name="Card12" type="MeshInstance3D" parent="View/Cards" unique_id=795505260]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.025, 0.09, -1.7)
+material_override = SubResource("StandardMaterial3D_ebfwr")
+mesh = SubResource("BoxMesh_8mvfi")
+
+[node name="Card13" type="MeshInstance3D" parent="View/Cards" unique_id=1629458334]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.7, 0.09, -3.9)
+material_override = SubResource("StandardMaterial3D_8s0a1")
+mesh = SubResource("BoxMesh_8mvfi")
+
+[node name="Card14" type="MeshInstance3D" parent="View/Cards" unique_id=1612957333]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.35, 0.09, -3.9)
+material_override = SubResource("StandardMaterial3D_hv0gi")
+mesh = SubResource("BoxMesh_8mvfi")
+
+[node name="Card15" type="MeshInstance3D" parent="View/Cards" unique_id=739911641]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.09, -3.9)
+material_override = SubResource("StandardMaterial3D_k6ojq")
+mesh = SubResource("BoxMesh_8mvfi")
+
+[node name="Card16" type="MeshInstance3D" parent="View/Cards" unique_id=2029687200]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.35, 0.09, -3.9)
+material_override = SubResource("StandardMaterial3D_tb7me")
+mesh = SubResource("BoxMesh_8mvfi")
+
+[node name="Card17" type="MeshInstance3D" parent="View/Cards" unique_id=1034722329]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.7, 0.09, -3.9)
+material_override = SubResource("StandardMaterial3D_y5kgq")
+mesh = SubResource("BoxMesh_8mvfi")
+
+[node name="Picture" type="TextureRect" parent="." unique_id=416632806]
+material = SubResource("ShaderMaterial_uyx3n")
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 2
+texture = SubResource("ViewportTexture_j08i8")
+expand_mode = 1
