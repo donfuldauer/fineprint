@@ -3,18 +3,23 @@
 // https://mozilla.org/MPL/2.0/.
 
 //! The check that every token instruction of a definition can be read and its token built, and that
-//! every granted keyword can be built, as far as the definition alone tells, whatever kind of
-//! ability holds it (REQ-ING-007, REQ-ING-009, REQ-ING-010a).
+//! every modification of characteristics and every granted keyword can be carried out, as far as the
+//! definition alone tells, whatever kind of ability holds it (REQ-ING-007, REQ-ING-009,
+//! REQ-ING-010a).
 //!
 //! The trial of the smoke test resolves only the spell, so it never creates the tokens and the
-//! grants of the other abilities. This check builds each of them with the functions that play uses
-//! and has no rules of its own about what a token or a keyword may say.
+//! effects of the other abilities. This check builds each of them with the functions that play uses
+//! and has no rules of its own about what a token, a modification or a keyword may say.
+//!
+//! [`check`] walks over the JSON of an ability. [`build`] reads what a token instruction says and
+//! [`refused`] what an effect or a modification says. A check of another instruction belongs into
+//! one of them.
 use super::tokens::{check_copy, token_card};
 use crate::choice::{DefinitionError, Interrupt};
 use crate::effects::{check_modifiers, copy_exceptions, inline_spec};
-use crate::layers::statics::granted_keyword;
-use fineprint_dsl::ability::{AbilityBase, KeywordInstanceAST, Layer};
-use fineprint_dsl::card::{AbilityAST, CardDefinitionDSL};
+use crate::layers::statics::{check_resolved, check_static, defines_only_itself, granted_keyword};
+use fineprint_dsl::ability::{AbilityBase, KeywordInstanceAST, Layer, StaticEffect};
+use fineprint_dsl::card::{AbilityAST, CardDefinitionDSL, CardFaceDSL};
 use fineprint_dsl::vocab::RulesVocabulary;
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -105,20 +110,50 @@ fn reason(e: Interrupt) -> String {
     }
 }
 
-/// Why play would leave out the continuous effect or the modification `map`, if it is a granted
-/// keyword that can't work or an effect that would make a match impossible to save (REQ-ING-008).
-fn refused(map: &Map<String, Value>) -> Option<String> {
+/// Why play would leave out the characteristic effects of `map`, if that is a CREATE_CONTINUOUS_EFFECT
+/// or a static ability that `installed` says play installs (REQ-ING-008, REQ-LAYER-003). The effects
+/// of one ability or instruction are judged together, as play registers them (CR 613.6).
+fn refused_effects(map: &Map<String, Value>, installed: bool) -> Option<String> {
     let text = |key: &str| map.get(key).and_then(Value::as_str);
+    // An ability or an effect that the DSL can't read is refused with the modification or the
+    // keyword that holds it. Everywhere else nothing reads it.
+    if text("kind") == Some("STATIC") && installed {
+        let ability = serde_json::from_value(Value::Object(map.clone())).ok()?;
+        let AbilityAST::Static(a): AbilityAST = ability else {
+            return None;
+        };
+        return check_static(&a).err();
+    }
+    if text("op") == Some("CREATE_CONTINUOUS_EFFECT") {
+        let effects = serde_json::from_value::<Vec<StaticEffect>>(map.get("effects")?.clone());
+        return check_resolved(&effects.ok()?).err();
+    }
+    None
+}
+
+/// Why play would leave out the continuous effects or the modification `map`, if it can never carry
+/// them out, or if they would make a match impossible to save (REQ-ING-008).
+fn refused(map: &Map<String, Value>, installed: bool) -> Option<String> {
+    if let Some(why) = refused_effects(map, installed) {
+        return Some(why);
+    }
+    let text = |key: &str| map.get(key).and_then(Value::as_str);
+    // Also a grant in an effect of a keyword or of players, which no layer applies.
     if text("op") == Some("ADD_KEYWORD") {
         let members = map.iter().filter(|(k, _)| *k != "op");
         let members = members.map(|(k, v)| (k.clone(), v.clone())).collect();
-        return granted_keyword(&members).err();
+        let why = granted_keyword(&members).err()?;
+        return Some(format!("STATIC modification ADD_KEYWORD: {why}"));
     }
     // As `GameState::register_effect`.
     (text("type") == Some("CHAR")
         && text("layer") == Some(Layer::L7a.as_str())
         && map.get("isCDA") != Some(&Value::Bool(true)))
-    .then(|| "an effect in layer 7a must define a characteristic".into())
+    .then(|| {
+        let op = map.get("modification").and_then(|m| m.get("op"));
+        let op = op.and_then(Value::as_str).unwrap_or_default();
+        format!("STATIC modification {op}: an effect in layer 7a must define a characteristic")
+    })
 }
 
 /// The abilities that a keyword stands for, if `map` has or grants one that wasn't expanded yet.
@@ -146,40 +181,60 @@ fn expansion(map: &Map<String, Value>, seen: &mut Seen) -> Vec<Value> {
         .collect()
 }
 
-/// Reads every token instruction that `ability` states or a keyword in it stands for. The result is why
-/// play would leave out another part of it, if it would.
-fn check(ability: &AbilityAST, seen: &mut Seen) -> Result<Option<String>, String> {
+/// Whether an object with the face `f` is never on the battlefield or among the cards of the command
+/// zone whose static abilities play installs (CR 205.2a, 304.4, 307.4).
+fn never_installed(f: &CardFaceDSL) -> bool {
+    let types = ["Instant", "Sorcery", "Dungeon"];
+    f.card_types.iter().any(|t| types.contains(&t.as_str()))
+}
+
+/// Reads every token instruction and every modification that `ability` of the face `f` states or a
+/// keyword in it stands for. The result is why play would leave out another part of it than a
+/// token, if it would.
+fn check(f: &CardFaceDSL, ability: &AbilityAST, seen: &mut Seen) -> Result<Option<String>, String> {
     let root = serde_json::to_value(ability).map_err(|e| e.to_string())?;
+    // CR 604.3, 113.6a. A card that is never installed applies such an ability to itself.
+    let installed = !(never_installed(f) && defines_only_itself(ability, &f.text));
     let mut fault = None;
-    let mut todo = vec![(root, 0)];
-    while let Some((v, depth)) = todo.pop() {
+    let mut todo = vec![(root, 0, installed)];
+    while let Some((v, depth, installed)) = todo.pop() {
         if depth > MAX_DEPTH {
             return Err("abilities are nested too deeply".into());
         }
         match v {
             Value::Object(map) => {
                 build(&map).map_err(reason)?;
-                fault = fault.or_else(|| refused(&map));
-                todo.extend(expansion(&map, seen).into_iter().map(|v| (v, depth + 1)));
-                todo.extend(map.into_iter().map(|(_, v)| (v, depth + 1)));
+                fault = fault.or_else(|| refused(&map, installed));
+                // The host carries out the static abilities of a keyword itself. The abilities in
+                // its parameters are those of the definition, and the walk reaches them there.
+                let expanded = expansion(&map, seen).into_iter();
+                todo.extend(expanded.map(|v| (v, depth + 1, false)));
+                todo.extend(map.into_iter().map(|(_, v)| (v, depth + 1, true)));
             }
-            Value::Array(items) => todo.extend(items.into_iter().map(|v| (v, depth + 1))),
+            Value::Array(items) => {
+                todo.extend(items.into_iter().map(|v| (v, depth + 1, true)));
+            }
             _ => {}
         }
     }
     Ok(fault)
 }
 
-/// REQ-ING-007, REQ-ING-008, REQ-ING-010a, CR 111.3. Refuses a definition with a token instruction
-/// that play could not carry out, or with a granted keyword or an effect that play leaves out because
-/// it can't work or the match could not be saved with it, on any face and in any ability. The fault
-/// names the ability of the card. A fault of a token is reported before the others.
+/// REQ-ING-007, REQ-ING-008, REQ-ING-010a, CR 111.3, 613.1. Refuses a definition with a token
+/// instruction, a modification of characteristics or a granted keyword that play could not carry
+/// out, or with an effect that play leaves out because the match could not be saved with it, on any
+/// face and in any ability. The fault names the ability of the card. A fault of a token is reported
+/// before the others.
 pub(crate) fn check_inline_tokens(d: &CardDefinitionDSL) -> Result<(), String> {
     let mut seen = Seen::new();
     let mut first = None;
-    for a in d.faces.iter().flat_map(|f| &f.abilities) {
+    for (f, a) in d
+        .faces
+        .iter()
+        .flat_map(|f| f.abilities.iter().map(move |a| (f, a)))
+    {
         let named = |why: String| format!("{}: {why}", a.base().ability_id);
-        let fault = check(a, &mut seen).map_err(named)?;
+        let fault = check(f, a, &mut seen).map_err(named)?;
         first = first.or_else(|| fault.map(named));
     }
     first.map_or(Ok(()), Err)
