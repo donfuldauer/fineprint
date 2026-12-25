@@ -111,27 +111,41 @@ pub(in crate::api) fn left_out(
     one && w.state_hash() == hash
 }
 
-fn is_unsupported(r: &Result<(), Interrupt>) -> bool {
-    matches!(r, Err(Interrupt::Error(
-        ChoiceError::Procedure(m) | ChoiceError::Invalid { explanation: m, .. }
-    )) if m.starts_with(UNSUPPORTED))
+/// Whether `r` says that the host can't do it: as a refused answer (`Some(true)`) or as a broken
+/// invariant (`Some(false)`).
+fn unsupported_as_refusal(r: &Result<(), Interrupt>) -> Option<bool> {
+    let (text, refusal) = match r {
+        Err(Interrupt::Error(ChoiceError::Invalid { explanation, .. })) => (explanation, true),
+        Err(Interrupt::Error(ChoiceError::Procedure(text))) => (text, false),
+        _ => return None,
+    };
+    text.starts_with(UNSUPPORTED).then_some(refusal)
 }
 
 /// REQ-API-002: the operations the host cannot perform yet fail loudly with the
-/// `unsupported by the engine host:` prefix.
+/// `unsupported by the engine host:` prefix. Only the answer of a player is refused; the other calls
+/// are broken invariants.
 #[test]
 fn req_api_002_unsupported_host_operations() {
     let (w, land) = world(2, 0);
     let results = with_choices(w, move |w, c| {
         vec![
-            is_unsupported(&w.perform_pregame_actions(P1, &[land], c)),
-            is_unsupported(&w.resolve_top(c)),
-            is_unsupported(&w.take_action(P1, &ChoiceResponse::PassPriority, c)),
-            is_unsupported(&w.add_lore_counters(&[land], c)),
-            is_unsupported(&w.perform_follow_up(FollowUpId(1), c)),
+            unsupported_as_refusal(&w.perform_pregame_actions(P1, &[land], c)),
+            unsupported_as_refusal(&w.resolve_top(c)),
+            unsupported_as_refusal(&w.take_action(P1, &ChoiceResponse::PassPriority, c)),
+            unsupported_as_refusal(&w.add_lore_counters(&[land], c)),
+            unsupported_as_refusal(&w.perform_follow_up(FollowUpId(1), c)),
         ]
     });
-    assert_eq!(results, vec![true; 5]);
+    let not_an_answer = Some(false);
+    let expected = [
+        Some(true),
+        not_an_answer,
+        not_an_answer,
+        not_an_answer,
+        not_an_answer,
+    ];
+    assert_eq!(results, expected);
 }
 
 /// REQ-API-002: untap, discard, library order, life and the read-only seams over the real
@@ -425,5 +439,46 @@ impl World {
     /// invariant.
     pub(in crate::api) fn break_invariant(&mut self, broken: bool) {
         self.play.error = broken.then(|| failure("invariant".into()));
+    }
+
+    /// REQ-API-002. The next refresh of the static abilities ends with `e`. No definition is known
+    /// that has this effect: a refresh reports what it leaves out. The error waits until the
+    /// blessing of `p`, who gets ten permanents for it, is looked at (CR 702.131b).
+    pub(in crate::api) fn fail_refresh(&mut self, p: PlayerId, e: Option<ChoiceError>) {
+        let mut def = defs().remove(0);
+        let ascend = serde_json::json!([{"kind":"KEYWORD","abilityId":"up","keyword":"ASCEND"}]);
+        def.faces[0].abilities = serde_json::from_value(ascend).expect("ability");
+        for _ in 0..10 {
+            let card = self.game.issue_card_id().expect("card");
+            Arc::make_mut(&mut self.defs).insert(card, def.clone());
+            let request = MoveRequest::new(ZoneKind::Battlefield);
+            let id = self
+                .zones
+                .create_object(&mut self.ids, card, p, request)
+                .expect("object");
+            self.permanents.enter(id, p, 0).expect("permanent");
+        }
+        for id in self.permanents.ids() {
+            let reason = crate::layers::StampReason::EntersZone;
+            self.game.stamp_object(id, reason).expect("stamp");
+        }
+        self.play.error = e.map(Into::into);
+    }
+
+    /// A permanent of `owner` that `controller` controls.
+    pub(in crate::api) fn lend_permanent(&mut self, owner: PlayerId, controller: PlayerId) {
+        let card = self.game.issue_card_id().expect("card");
+        Arc::make_mut(&mut self.defs).insert(card, defs().remove(0));
+        let request = MoveRequest {
+            controller: Some(controller),
+            ..MoveRequest::new(ZoneKind::Battlefield)
+        };
+        let id = self
+            .zones
+            .create_object(&mut self.ids, card, owner, request)
+            .expect("object");
+        self.permanents.enter(id, controller, 0).expect("permanent");
+        let reason = crate::layers::StampReason::EntersZone;
+        self.game.stamp_object(id, reason).expect("stamp");
     }
 }

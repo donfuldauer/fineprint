@@ -155,11 +155,12 @@ fn req_cast_002_an_impossible_instruction_is_left_out() {
 /// graveyard.
 #[test]
 fn req_cast_002_a_spell_with_an_impossible_instruction_resolves() {
-    each_case(impossible(), |i| {
-        // There is no permanent for these.
-        if i.to_string().contains("\"SELF\"") {
-            return;
-        }
+    let mut all = impossible();
+    let before = all.len();
+    // A spell is no permanent, so the instructions about the source itself are left out here.
+    all.retain(|(_, i)| !i.to_string().contains("\"SELF\""));
+    assert_eq!((before, all.len()), (33, 26));
+    each_case(all, |i| {
         let mut l = open(&[ritual("test.ritual", json!([gain(1), i, gain(2)]))]);
         // Something to read the unknown text token for.
         field(&mut l.t, FILLER);

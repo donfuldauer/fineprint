@@ -14,12 +14,29 @@ use crate::loops::DEFINITION_ERROR;
 use fineprint_dsl::mana::ManaCostDSL;
 use serde_json::{Value, json};
 
+impl RulesEngine {
+    /// REQ-CORE-004. What the latest accepted call reported, unredacted.
+    pub(in crate::api) fn trusted_events(
+        &self,
+        id: MatchSessionId,
+    ) -> &[crate::view::OmniscientEvent] {
+        &self.session(id).unwrap().delta
+    }
+}
+
 /// A match suspended in a subgame. The spell that began it carries out `rest` afterwards.
 fn in_subgame(rest: &[Value]) -> (RulesEngine, MatchSessionId) {
-    let mut effect = vec![
+    around_subgame(&[], rest)
+}
+
+/// A match suspended in a subgame, right after the answer that began it. The spell carries out `first`
+/// before it and `rest` afterwards.
+fn around_subgame(first: &[Value], rest: &[Value]) -> (RulesEngine, MatchSessionId) {
+    let mut effect = first.to_vec();
+    effect.push(
         json!({"op":"NATIVE_EFFECT","id":"native.subgame.start","version":1,
         "params":{}}),
-    ];
+    );
     effect.extend_from_slice(rest);
     let mut spell = defs().remove(0);
     spell.card_def_id = "test.subgame".into();
@@ -167,6 +184,78 @@ fn req_api_002_hard_error_of_a_concession_changes_nothing() {
     e.session_mut(id).unwrap().parents = vec![intact];
     e.concede(id, q.chooser).unwrap();
     assert!(e.session(id).unwrap().parents.is_empty());
+}
+
+/// REQ-API-002, REQ-NET-004, REQ-CORE-004. The fault of an instruction that comes before the start of a
+/// subgame, in the same resolution, is reported by the answer that starts it, although the game that
+/// published it is left.
+#[test]
+fn req_net_004_fault_before_a_subgame_is_reported() {
+    let odd = json!({"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},
+        "amount":{"ATTR":{"ref":"BOUND","var":"$Z","attr":"POWER"}}});
+    for (first, expected) in [(vec![odd], 1), (vec![], 0)] {
+        let (e, id) = around_subgame(&first, &[]);
+        // The match is right after the answer that started the subgame.
+        assert_eq!(e.session(id).unwrap().parents.len(), 1);
+        for viewer in [
+            Viewer::Player(PlayerId::new(1)),
+            Viewer::Player(PlayerId::new(2)),
+            Viewer::Spectator,
+        ] {
+            let events = json!(e.get_domain_events(id, viewer).unwrap());
+            let events = events.as_array().unwrap().iter();
+            let faults: Vec<_> = events.filter(|x| x["type"] == "EngineFaultEvent").collect();
+            assert_eq!(faults.len(), expected, "{faults:?}");
+            for f in faults {
+                assert_eq!(
+                    (&f["kind"], &f["details"]),
+                    (&json!(DEFINITION_ERROR), &Value::Null)
+                );
+            }
+        }
+    }
+}
+
+/// REQ-CORE-004, REQ-NET-004, REQ-API-002 (CR 104.3a, 800.4a). If a player can't leave for an error with
+/// a type of its own, the text of the failed call names nothing of a definition or of the match, and
+/// nothing has changed. No definition is known that causes it, so the test puts the error in.
+#[test]
+fn req_core_004_failed_departure_names_no_definition() {
+    use crate::choice::{ChoiceError, DefinitionError, WorkLimit, WorkLimitKind};
+    let mut e = crate::api::test_support::engine();
+    let mut c = config(TimeoutPolicy::AutoPass);
+    c.format.players.max = 3;
+    let deck = deck_of(crate::api::test_support::GREEN, 5);
+    c.decks = vec![deck; 3];
+    let id = e.create_match(c, 7).unwrap();
+    let leaver = PlayerId::new(1);
+    let odd = DefinitionError::new("secret reason")
+        .of_ability("secret-ability")
+        .of_object(Some(fineprint_base::ids::ObjectId::new(77)));
+    let limit = WorkLimit::new(WorkLimitKind::Number, 7777, 5);
+    for error in [odd.into(), ChoiceError::WorkLimit(Box::new(limit))] {
+        let s = e.session_mut(id).unwrap();
+        let intact = s.live.clone();
+        // The object of another player that the leaver controls is exiled, which refreshes the
+        // static abilities.
+        s.live.fail_refresh(PlayerId::new(2), Some(error));
+        s.live.lend_permanent(PlayerId::new(2), leaver);
+        let before = observed(&e, id);
+        let failed = e.concede(id, leaver).unwrap_err();
+        let ApiError::Internal(text) = &failed else {
+            panic!("{failed:?}")
+        };
+        assert!(text.starts_with("departure: "), "{text}");
+        for shown in [text.clone(), failed.to_string(), format!("{failed:?}")] {
+            assert!(
+                !shown.contains("secret") && !shown.contains("77") && !shown.contains("object"),
+                "{shown}"
+            );
+        }
+        assert_eq!(observed(&e, id), before);
+        e.session_mut(id).unwrap().live = intact;
+    }
+    e.concede(id, leaver).unwrap();
 }
 
 /// REQ-API-002, REQ-NET-004. A definition error behind the subgame is no hard error: the

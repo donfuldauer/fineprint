@@ -1741,27 +1741,18 @@ impl World {
                     total,
                     targets,
                 );
-                match chosen {
-                    Ok(part) => division.extend(part),
-                    Err(Interrupt::Error(ChoiceError::Definition(e))) => {
-                        fault = Some(*e);
-                        break;
-                    }
-                    Err(e) => {
-                        if matches!(e, Interrupt::Pending(_)) {
-                            // REQ-NFR-006. This one and the later ones aren't on the stack yet.
-                            for s in &placement.stacked[n..] {
-                                let t = s.trigger.clone();
-                                let sourced = pending.iter().find(|(p, _)| *p == t);
-                                match t.snapshot.as_deref().or(sourced.map(|(_, a)| a)) {
-                                    Some(a) => self.play.waiting.push((t.clone(), a.clone())),
-                                    None => self.play.inherent.push(t),
-                                }
-                            }
+                if matches!(chosen, Err(Interrupt::Pending(_))) {
+                    // REQ-NFR-006. This one and the later ones aren't on the stack yet.
+                    for s in &placement.stacked[n..] {
+                        let t = s.trigger.clone();
+                        let sourced = pending.iter().find(|(p, _)| *p == t);
+                        match t.snapshot.as_deref().or(sourced.map(|(_, a)| a)) {
+                            Some(a) => self.play.waiting.push((t.clone(), a.clone())),
+                            None => self.play.inherent.push(t),
                         }
-                        return Err(e);
                     }
                 }
+                division.extend(chosen?);
             }
             if let Some(e) = fault {
                 // Only this trigger is left out. A state trigger stays used, or it would trigger

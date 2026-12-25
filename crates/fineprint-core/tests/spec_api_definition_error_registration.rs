@@ -33,29 +33,34 @@ fn faults_of(card: &CardDefinitionDSL) -> Vec<String> {
 }
 fn refused_everywhere(cases: Vec<(&'static str, Value)>) {
     let all = cases.into_iter().flat_map(|(name, effect)| {
-        places(&effect).map(|(place, card)| (format!("{name}, {place}"), card))
+        places(&effect).map(|(place, card)| (format!("{name}, {place}"), (place, card)))
     });
-    each_case(all, |card| {
+    each_case(all, |(place, card)| {
         assert!(!faults_of(&card).is_empty(), "registered without a fault");
         // Let in all the same, it does what it can.
         let mut l = open(&[card]);
-        l.play(THING);
-        let there = l.t.objects("battlefield", THING);
-        if let Some(it) = there.first() {
-            let id = it["objectId"]
-                .as_str()
-                .unwrap()
-                .trim_start_matches("OBJ_")
-                .to_owned();
-            let it = ObjectId::new(id.parse().unwrap());
-            if actions(&l.t).iter().any(|a| about(a) == Some(it)) {
-                l.activate(it, "run");
-                l.resolve();
-            }
-        }
-        assert_eq!(l.counted().1, 0);
+        carry_out(&mut l, place);
+        // Only the nested instruction has a good one next to it.
+        let life = if place == "nested" { 21 } else { 20 };
+        assert_eq!((l.life(), l.counted().1), ((life, 20), 0));
         l.goes_on();
     });
+}
+/// Plays the card of [`places`] and has its effect carried out: the spell goes to the graveyard;
+/// a permanent stays, and its activated ability, if that is the place, is paid for and resolves.
+#[track_caller]
+fn carry_out(l: &mut Live, place: &str) {
+    l.play(THING);
+    let there = usize::from(place != "spell");
+    assert_eq!(l.t.count("battlefield", THING), there);
+    assert_eq!(l.t.count("graveyards", THING), 1 - there);
+    if place == "activated" {
+        let it = found(&l.t, "battlefield", THING);
+        l.activate(it, "run");
+        assert_eq!(stack(&l.t), 1);
+        assert_eq!(l.permanent(THING)["status"]["tapped"], true);
+        l.resolve();
+    }
 }
 fn accepted_everywhere(cases: Vec<(&'static str, Value)>) {
     let all = cases.into_iter().flat_map(|(name, effect)| {
@@ -137,20 +142,21 @@ fn req_ing_008_copy_exceptions() {
     ]);
 }
 
-/// REQ-ING-008, REQ-ING-010: an unknown `tokenDef`. The catalogue may settle it at registration;
-/// otherwise the instruction is left out in the match, with one public fault.
+/// REQ-ING-008, REQ-ING-010, REQ-CAST-002: an unknown `tokenDef` depends on what else is
+/// registered. Whether registration reports it (its smoke test carries out a spell) or not, the
+/// instruction is left out in the match, with one public fault, in every place.
 #[test]
 fn req_ing_008_an_unknown_token_definition() {
     let effect = json!({"op": "CREATE_TOKEN", "count": lit(1), "tokenDef": "test.no_such_token"});
-    for (place, card) in places(&effect) {
-        if place == "activated" || !faults_of(&card).is_empty() {
-            continue;
-        }
-        let mut l = open(&[card]);
-        l.play(THING);
-        assert_eq!((l.counted(), l.tokens()), ((1, 0), 0), "{place}");
-        l.goes_on();
-    }
+    each_case(
+        places(&effect).map(|(place, card)| (place.to_owned(), (place, card))),
+        |(place, card)| {
+            let mut l = open(&[card]);
+            carry_out(&mut l, place);
+            assert_eq!((l.counted(), l.tokens()), ((1, 0), 0));
+            l.goes_on();
+        },
+    );
 }
 
 /// REQ-ING-008, REQ-ING-010 (D17, regression): the `abilities` of an inline token are texts. An

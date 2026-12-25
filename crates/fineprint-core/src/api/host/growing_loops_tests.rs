@@ -8,9 +8,15 @@ use super::host_tests::world;
 use super::*;
 use crate::api::test_support::P1;
 use crate::choice::ChoiceSession;
+use crate::layers::{
+    Affected, ContinuousEffect, EffectOrigin, LayerModification, PlayerAffected, PlayerPassEffect,
+    PostLayerEffects, RuleEffect,
+};
 use crate::loops::{LoopConfig, LoopDetector, LoopVerdict};
 use crate::replacement::{Action, BusEventKind, EventMatcher, ReplacementEffect, Shield};
 use crate::turn::settle_before_priority;
+use fineprint_base::ids::{EffectId, Timestamp};
+use fineprint_dsl::ability::Layer;
 use fineprint_dsl::effect::Instruction;
 use serde_json::{Value, json};
 
@@ -488,4 +494,169 @@ fn req_loop_001_req_event_002_equal_delayed_triggers_fire_together() {
     assert!(w.play.hooks.flow.delayed.is_empty());
     settle_before_priority(&mut w, &mut c).expect("settles");
     assert_eq!(w.game_over.expect("over").losers, [P1]);
+}
+
+/// REQ-LOOP-001; CR 104.4b: only life gains and counters may be logged. A chain that also does
+/// something else is no draw, even if that leaves the position as it was.
+#[test]
+fn req_loop_001_another_event_in_the_chain_is_no_draw() {
+    let turn = |action: &str| json!({"op":"TAP_OR_UNTAP","objects":me(),"action":action});
+    for (body, expected) in [
+        (json!([turn("TAP"), turn("UNTAP"), gain(1)]), End::Pause),
+        (json!([gain(1)]), End::Draw),
+    ] {
+        let instead = json!({"op":"REPEAT","times":lit(1),"body":body});
+        assert_eq!(chain(json!([stay(instead, json!({}))])), expected, "{body}");
+    }
+}
+
+/// REQ-LOOP-001; CR 104.4b, 122.4: the checks themselves read a counter with a limit, whatever
+/// its kind and wherever it is.
+#[test]
+fn req_loop_001_a_counter_limit_elsewhere_prevents_the_draw() {
+    for (limited, expected) in [(true, End::Pause), (false, End::Draw)] {
+        let (mut w, _) = hurt(json!([stay(gain(1), json!({}))]));
+        let other = permanent(&mut w, json!([]));
+        if limited {
+            let limits = BTreeMap::from([("test".to_owned(), 5)]);
+            w.sba_env.counter_limits.insert(other, limits);
+        }
+        assert_eq!(end(w).0, expected, "limited: {limited}");
+    }
+}
+
+/// How the chain of a creature that gains 1 life ends in a world changed by `edit`.
+fn gaining(edit: impl FnOnce(&mut World, Timestamp)) -> End {
+    let (mut w, _) = hurt(json!([stay(gain(1), json!({}))]));
+    let timestamp = w.game.issue_timestamp().expect("timestamp");
+    edit(&mut w, timestamp);
+    end(w).0
+}
+
+const STATIC: EffectOrigin = EffectOrigin::Static { granted_at: None };
+
+/// How the gain-1 chain ends beside a live effect on objects.
+fn beside(layer: Layer, affected: Affected, modification: LayerModification) -> End {
+    gaining(|w, timestamp| {
+        let effect = ContinuousEffect {
+            source: None,
+            controller: P1,
+            timestamp,
+            layer,
+            is_cda: false,
+            origin: STATIC,
+            affected,
+            modification,
+        };
+        w.game.register_effect(effect, None).expect("registers");
+    })
+}
+
+/// REQ-LOOP-001; CR 104.4b, 611.3a: a live effect whose set of objects depends on a life total.
+#[test]
+fn req_loop_001_a_live_effect_whose_objects_read_life_prevents_the_draw() {
+    for (number, expected) in [(my_life(), End::Pause), (lit(1), End::Draw)] {
+        let mut selector = compare(number, "GE", 1000);
+        selector["zones"] = json!(["BATTLEFIELD"]);
+        let affected = Affected::Selector(serde_json::from_value(selector).expect("selector"));
+        let nothing = LayerModification::ModifyPt {
+            power: 0,
+            toughness: 0,
+        };
+        assert_eq!(beside(Layer::L7c, affected, nothing), expected);
+    }
+}
+
+/// REQ-LOOP-001; CR 104.4b, 611.2c: a live effect that gives an ability which reads a life total.
+/// It affects no object, so that only the effect itself shows the ability.
+#[test]
+fn req_loop_001_a_live_effect_that_gives_a_reader_prevents_the_draw() {
+    let reads = json!({"condition":compare(my_life(), "GE", 1000)});
+    for (extra, expected) in [(reads, End::Pause), (json!({}), End::Draw)] {
+        let ability = serde_json::from_value(rule("MAX_HAND_SIZE", extra)).expect("ability");
+        let gives = LayerModification::AddAbility(ability);
+        let nobody = Affected::Objects([].into());
+        assert_eq!(beside(Layer::L6, nobody, gives), expected);
+    }
+}
+
+/// How the gain-1 chain ends beside an effect that `register` adds, first to the effects of
+/// resolved abilities, then to the injected ones. For each: with a selector of players that reads
+/// memory, with a parameter that reads a life total, and with neither.
+fn beside_post(
+    register: impl Fn(&mut PostLayerEffects, Timestamp, PlayerAffected, Value),
+) -> [[End; 3]; 2] {
+    let players = |r: Value| PlayerAffected::Selector(serde_json::from_value(r).expect("players"));
+    let controller = json!({"ref":"CONTROLLER"});
+    [false, true].map(|injected| {
+        [
+            (json!({"ref":"REMEMBERED","key":"p"}), lit(1)),
+            (controller.clone(), my_life()),
+            (controller.clone(), lit(1)),
+        ]
+        .map(|(selector, number)| {
+            gaining(|w, timestamp| {
+                let post = if injected {
+                    &mut w.play.injected_layers
+                } else {
+                    &mut w.play.hooks.flow.post
+                };
+                register(post, timestamp, players(selector), number);
+            })
+        })
+    })
+}
+
+/// REQ-LOOP-001; CR 104.4b, 613.10: a live effect on players that reads, by its players or by
+/// what it does.
+#[test]
+fn req_loop_001_a_player_effect_that_reads_prevents_the_draw() {
+    let ends = beside_post(|post, timestamp, affected, number| {
+        let modification = json!({"op":"TEST_PLAYER_OP","amount":number});
+        let effect = PlayerPassEffect {
+            source: None,
+            controller: P1,
+            timestamp,
+            origin: STATIC,
+            affected,
+            modification: serde_json::from_value(modification).expect("modification"),
+        };
+        post.register_player(EffectId::new(0), effect)
+            .expect("registers");
+    });
+    assert_eq!(ends, [[End::Pause, End::Pause, End::Draw]; 2]);
+}
+
+/// REQ-LOOP-001; CR 104.4b, 613.11: a live effect on the rules that reads, by its players or by
+/// what it does.
+#[test]
+fn req_loop_001_a_rule_effect_that_reads_prevents_the_draw() {
+    let ends = beside_post(|post, timestamp, players, number| {
+        let modification = json!({"type":"RULE","kind":"MAX_HAND_SIZE","amount":number});
+        let effect = RuleEffect {
+            source: None,
+            controller: P1,
+            timestamp,
+            origin: STATIC,
+            players,
+            modification: serde_json::from_value(modification).expect("modification"),
+        };
+        post.register_rule(EffectId::new(0), effect)
+            .expect("registers");
+    });
+    assert_eq!(ends, [[End::Pause, End::Pause, End::Draw]; 2]);
+}
+
+/// REQ-LOOP-001; CR 104.4b: a registered replacement effect that applies only while an object has
+/// a counter of the kind that grows, even if it never applies.
+#[test]
+fn req_loop_001_a_replacement_that_requires_the_counter_prevents_the_draw() {
+    for (kind, expected) in [("charge", End::Pause), ("test", End::Draw)] {
+        let (mut w, id) = hurt(json!([stay(put("charge", me()), json!({}))]));
+        let mut matcher = EventMatcher::new(BusEventKind::Draw);
+        matcher.requires_counter = Some((id, kind.to_owned()));
+        let effect = ReplacementEffect::new(EffectId::new(1), matcher, Action::Skip);
+        w.replacements.add(effect).expect("effect");
+        assert_eq!(end(w).0, expected, "{kind}");
+    }
 }
