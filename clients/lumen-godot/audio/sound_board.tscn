@@ -1,0 +1,207 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://audio/sound_board.gd" id="1_3uod0"]
+[ext_resource type="Script" path="res://audio/sound_effect.gd" id="2_su3hm"]
+[ext_resource type="Resource" path="res://audio/effects/ui_hover.tres" id="3_41hco"]
+[ext_resource type="Resource" path="res://audio/effects/ui_click.tres" id="4_yu0hs"]
+[ext_resource type="Resource" path="res://audio/effects/ui_back.tres" id="5_tv0lj"]
+[ext_resource type="Resource" path="res://audio/effects/ui_open.tres" id="6_vec83"]
+[ext_resource type="Resource" path="res://audio/effects/ui_error.tres" id="7_swdj0"]
+[ext_resource type="Resource" path="res://audio/effects/ui_toggle.tres" id="8_uxnym"]
+[ext_resource type="Resource" path="res://audio/effects/card_hover.tres" id="9_bd6g7"]
+[ext_resource type="Resource" path="res://audio/effects/card_lift.tres" id="10_ne1aj"]
+[ext_resource type="Resource" path="res://audio/effects/card_draw.tres" id="11_yjhex"]
+[ext_resource type="Resource" path="res://audio/effects/card_play.tres" id="12_cqdnk"]
+[ext_resource type="Resource" path="res://audio/effects/card_shuffle.tres" id="13_84wyx"]
+[ext_resource type="Resource" path="res://audio/effects/card_flip.tres" id="14_vkmy3"]
+[ext_resource type="Resource" path="res://audio/effects/card_tap.tres" id="15_6hv0e"]
+[ext_resource type="Resource" path="res://audio/effects/card_untap.tres" id="16_kemaq"]
+[ext_resource type="Resource" path="res://audio/effects/land_w.tres" id="17_g36px"]
+[ext_resource type="Resource" path="res://audio/effects/land_u.tres" id="18_m16gk"]
+[ext_resource type="Resource" path="res://audio/effects/land_b.tres" id="19_ff0el"]
+[ext_resource type="Resource" path="res://audio/effects/land_r.tres" id="20_sy8mf"]
+[ext_resource type="Resource" path="res://audio/effects/land_g.tres" id="21_5b2vf"]
+[ext_resource type="Resource" path="res://audio/effects/land_c.tres" id="22_688gn"]
+[ext_resource type="Resource" path="res://audio/effects/cast_w.tres" id="23_wxrmf"]
+[ext_resource type="Resource" path="res://audio/effects/cast_u.tres" id="24_vegg7"]
+[ext_resource type="Resource" path="res://audio/effects/cast_b.tres" id="25_pryfa"]
+[ext_resource type="Resource" path="res://audio/effects/cast_r.tres" id="26_waljy"]
+[ext_resource type="Resource" path="res://audio/effects/cast_g.tres" id="27_6j5hi"]
+[ext_resource type="Resource" path="res://audio/effects/cast_c.tres" id="28_6qsfh"]
+[ext_resource type="Resource" path="res://audio/effects/resolve.tres" id="29_4hqvs"]
+[ext_resource type="Resource" path="res://audio/effects/counter.tres" id="30_pte67"]
+[ext_resource type="Resource" path="res://audio/effects/token.tres" id="31_ib84l"]
+[ext_resource type="Resource" path="res://audio/effects/buff.tres" id="32_k6p7q"]
+[ext_resource type="Resource" path="res://audio/effects/target.tres" id="33_ehxip"]
+[ext_resource type="Resource" path="res://audio/effects/enter_small.tres" id="34_ge3hi"]
+[ext_resource type="Resource" path="res://audio/effects/enter_big.tres" id="35_cvayc"]
+[ext_resource type="Resource" path="res://audio/effects/signature_rise.tres" id="36_r7bl5"]
+[ext_resource type="Resource" path="res://audio/effects/signature_hit.tres" id="37_uf57x"]
+[ext_resource type="Resource" path="res://audio/effects/attack_declare.tres" id="38_g0qtq"]
+[ext_resource type="Resource" path="res://audio/effects/attack_whoosh.tres" id="39_1pq1y"]
+[ext_resource type="Resource" path="res://audio/effects/hit_light.tres" id="40_2dfs0"]
+[ext_resource type="Resource" path="res://audio/effects/hit_heavy.tres" id="41_hjyto"]
+[ext_resource type="Resource" path="res://audio/effects/block.tres" id="42_73b3l"]
+[ext_resource type="Resource" path="res://audio/effects/death.tres" id="43_knnsp"]
+[ext_resource type="Resource" path="res://audio/effects/exile.tres" id="44_31f0r"]
+[ext_resource type="Resource" path="res://audio/effects/sweep.tres" id="45_obogk"]
+[ext_resource type="Resource" path="res://audio/effects/life_gain.tres" id="46_7t8qm"]
+[ext_resource type="Resource" path="res://audio/effects/life_loss.tres" id="47_0ujlu"]
+[ext_resource type="Resource" path="res://audio/effects/turn_mine.tres" id="48_atvdt"]
+[ext_resource type="Resource" path="res://audio/effects/turn_theirs.tres" id="49_q4bwm"]
+[ext_resource type="Resource" path="res://audio/effects/timer.tres" id="50_dommk"]
+[ext_resource type="Resource" path="res://audio/effects/victory.tres" id="51_2nqmg"]
+[ext_resource type="Resource" path="res://audio/effects/defeat.tres" id="52_rcy84"]
+[ext_resource type="Resource" path="res://audio/effects/draw_game.tres" id="53_62422"]
+[ext_resource type="Resource" path="res://audio/effects/prop_stone.tres" id="54_48k6u"]
+[ext_resource type="Resource" path="res://audio/effects/prop_crystal.tres" id="55_eufb8"]
+[ext_resource type="Resource" path="res://audio/effects/prop_bell.tres" id="56_l4ukc"]
+[ext_resource type="Resource" path="res://audio/effects/prop_lantern.tres" id="57_fhrj8"]
+[ext_resource type="Resource" path="res://audio/effects/prop_petal.tres" id="58_5hdms"]
+[ext_resource type="Resource" path="res://audio/effects/prop_neon.tres" id="59_2iqnh"]
+[ext_resource type="Resource" path="res://audio/effects/prop_water.tres" id="60_glbdn"]
+[ext_resource type="Resource" path="res://audio/effects/prop_robot.tres" id="61_1hsow"]
+[ext_resource type="Resource" path="res://audio/effects/companion_chirp.tres" id="62_s5btj"]
+[ext_resource type="Resource" path="res://audio/effects/companion_happy.tres" id="63_6cg4i"]
+[ext_resource type="Resource" path="res://audio/effects/companion_sad.tres" id="64_pdleu"]
+[ext_resource type="Resource" path="res://audio/effects/companion_surprise.tres" id="65_pv1q7"]
+
+[sub_resource type="AudioStreamPolyphonic" id="AudioStreamPolyphonic_r530l"]
+polyphony = 64
+
+[sub_resource type="AudioStreamPolyphonic" id="AudioStreamPolyphonic_mi4lu"]
+
+[sub_resource type="AudioStreamPolyphonic" id="AudioStreamPolyphonic_nefj8"]
+
+[sub_resource type="AudioStreamPolyphonic" id="AudioStreamPolyphonic_gfste"]
+
+[sub_resource type="AudioStreamPolyphonic" id="AudioStreamPolyphonic_qftl8"]
+
+[sub_resource type="AudioStreamPolyphonic" id="AudioStreamPolyphonic_m27ey"]
+
+[sub_resource type="AudioStreamPolyphonic" id="AudioStreamPolyphonic_n04hn"]
+
+[sub_resource type="AudioStreamPolyphonic" id="AudioStreamPolyphonic_ha22b"]
+
+[sub_resource type="AudioStreamPolyphonic" id="AudioStreamPolyphonic_5pe5j"]
+
+[sub_resource type="AudioStreamPolyphonic" id="AudioStreamPolyphonic_l5"]
+
+[sub_resource type="AudioStreamPolyphonic" id="AudioStreamPolyphonic_r5"]
+
+[node name="Sound" type="Node" unique_id=167023668]
+process_mode = 3
+script = ExtResource("1_3uod0")
+effects = Dictionary[StringName, ExtResource("2_su3hm")]({
+&"attack.declare": ExtResource("38_g0qtq"),
+&"attack.whoosh": ExtResource("39_1pq1y"),
+&"block": ExtResource("42_73b3l"),
+&"buff": ExtResource("32_k6p7q"),
+&"card.draw": ExtResource("11_yjhex"),
+&"card.flip": ExtResource("14_vkmy3"),
+&"card.hover": ExtResource("9_bd6g7"),
+&"card.lift": ExtResource("10_ne1aj"),
+&"card.play": ExtResource("12_cqdnk"),
+&"card.shuffle": ExtResource("13_84wyx"),
+&"card.tap": ExtResource("15_6hv0e"),
+&"card.untap": ExtResource("16_kemaq"),
+&"cast.B": ExtResource("25_pryfa"),
+&"cast.C": ExtResource("28_6qsfh"),
+&"cast.G": ExtResource("27_6j5hi"),
+&"cast.R": ExtResource("26_waljy"),
+&"cast.U": ExtResource("24_vegg7"),
+&"cast.W": ExtResource("23_wxrmf"),
+&"companion.chirp": ExtResource("62_s5btj"),
+&"companion.happy": ExtResource("63_6cg4i"),
+&"companion.sad": ExtResource("64_pdleu"),
+&"companion.surprise": ExtResource("65_pv1q7"),
+&"counter": ExtResource("30_pte67"),
+&"death": ExtResource("43_knnsp"),
+&"defeat": ExtResource("52_rcy84"),
+&"draw.game": ExtResource("53_62422"),
+&"enter.big": ExtResource("35_cvayc"),
+&"enter.small": ExtResource("34_ge3hi"),
+&"exile": ExtResource("44_31f0r"),
+&"hit.heavy": ExtResource("41_hjyto"),
+&"hit.light": ExtResource("40_2dfs0"),
+&"land.B": ExtResource("19_ff0el"),
+&"land.C": ExtResource("22_688gn"),
+&"land.G": ExtResource("21_5b2vf"),
+&"land.R": ExtResource("20_sy8mf"),
+&"land.U": ExtResource("18_m16gk"),
+&"land.W": ExtResource("17_g36px"),
+&"life.gain": ExtResource("46_7t8qm"),
+&"life.loss": ExtResource("47_0ujlu"),
+&"prop.bell": ExtResource("56_l4ukc"),
+&"prop.crystal": ExtResource("55_eufb8"),
+&"prop.lantern": ExtResource("57_fhrj8"),
+&"prop.neon": ExtResource("59_2iqnh"),
+&"prop.petal": ExtResource("58_5hdms"),
+&"prop.robot": ExtResource("61_1hsow"),
+&"prop.stone": ExtResource("54_48k6u"),
+&"prop.water": ExtResource("60_glbdn"),
+&"resolve": ExtResource("29_4hqvs"),
+&"signature.hit": ExtResource("37_uf57x"),
+&"signature.rise": ExtResource("36_r7bl5"),
+&"sweep": ExtResource("45_obogk"),
+&"target": ExtResource("33_ehxip"),
+&"timer": ExtResource("50_dommk"),
+&"token": ExtResource("31_ib84l"),
+&"turn.mine": ExtResource("48_atvdt"),
+&"turn.theirs": ExtResource("49_q4bwm"),
+&"ui.back": ExtResource("5_tv0lj"),
+&"ui.click": ExtResource("4_yu0hs"),
+&"ui.error": ExtResource("7_swdj0"),
+&"ui.hover": ExtResource("3_41hco"),
+&"ui.open": ExtResource("6_vec83"),
+&"ui.toggle": ExtResource("8_uxnym"),
+&"victory": ExtResource("51_2nqmg")
+})
+
+[node name="Scenes" type="Node" parent="." unique_id=1874449456]
+
+[node name="Lanes" type="Node" parent="." unique_id=1161710228]
+
+[node name="Centre" type="AudioStreamPlayer" parent="Lanes" unique_id=1313975170]
+stream = SubResource("AudioStreamPolyphonic_r530l")
+bus = &"Effects"
+
+[node name="L5" type="AudioStreamPlayer" parent="Lanes"]
+stream = SubResource("AudioStreamPolyphonic_l5")
+bus = &"Effects L5"
+
+[node name="L4" type="AudioStreamPlayer" parent="Lanes" unique_id=664234406]
+stream = SubResource("AudioStreamPolyphonic_mi4lu")
+bus = &"Effects L4"
+
+[node name="L3" type="AudioStreamPlayer" parent="Lanes" unique_id=1816882752]
+stream = SubResource("AudioStreamPolyphonic_nefj8")
+bus = &"Effects L3"
+
+[node name="L2" type="AudioStreamPlayer" parent="Lanes" unique_id=561165632]
+stream = SubResource("AudioStreamPolyphonic_gfste")
+bus = &"Effects L2"
+
+[node name="L1" type="AudioStreamPlayer" parent="Lanes" unique_id=1175356634]
+stream = SubResource("AudioStreamPolyphonic_qftl8")
+bus = &"Effects L1"
+
+[node name="R1" type="AudioStreamPlayer" parent="Lanes" unique_id=1168983130]
+stream = SubResource("AudioStreamPolyphonic_m27ey")
+bus = &"Effects R1"
+
+[node name="R2" type="AudioStreamPlayer" parent="Lanes" unique_id=751539846]
+stream = SubResource("AudioStreamPolyphonic_n04hn")
+bus = &"Effects R2"
+
+[node name="R3" type="AudioStreamPlayer" parent="Lanes" unique_id=1896479241]
+stream = SubResource("AudioStreamPolyphonic_ha22b")
+bus = &"Effects R3"
+
+[node name="R4" type="AudioStreamPlayer" parent="Lanes" unique_id=447084134]
+stream = SubResource("AudioStreamPolyphonic_5pe5j")
+bus = &"Effects R4"
+
+[node name="R5" type="AudioStreamPlayer" parent="Lanes"]
+stream = SubResource("AudioStreamPolyphonic_r5")
+bus = &"Effects R5"

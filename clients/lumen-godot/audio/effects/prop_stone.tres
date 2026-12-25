@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="SoundEffect" format=3]
+
+[ext_resource type="Script" path="res://audio/sound_effect.gd" id="1_3wial"]
+[ext_resource type="AudioStream" path="res://audio/effects/prop_stone_1.ogg" id="2_cvs80"]
+[ext_resource type="AudioStream" path="res://audio/effects/prop_stone_2.ogg" id="3_an06y"]
+[ext_resource type="AudioStream" path="res://audio/effects/prop_stone_3.ogg" id="4_hoymr"]
+
+[sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_6kwjh"]
+random_pitch = 1.0412621
+random_volume_offset_db = 1.0
+streams_count = 3
+stream_0/stream = ExtResource("2_cvs80")
+stream_1/stream = ExtResource("3_an06y")
+stream_2/stream = ExtResource("4_hoymr")
+
+[resource]
+script = ExtResource("1_3wial")
+takes = SubResource("AudioStreamRandomizer_6kwjh")
+body = 1.2

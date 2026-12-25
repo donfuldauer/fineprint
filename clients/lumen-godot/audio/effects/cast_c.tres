@@ -1,0 +1,7 @@
+[gd_resource type="Resource" script_class="SoundEffect" format=3]
+
+[ext_resource type="Script" path="res://audio/sound_effect.gd" id="1_bfwmc"]
+
+[resource]
+script = ExtResource("1_bfwmc")
+body = 2.7
