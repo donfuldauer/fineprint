@@ -88,6 +88,11 @@ pub(crate) struct Play {
     /// While one cost item is paid with choices: the actions it performs, which are proposed to
     /// the replacement effects afterwards (CR 118.11). Never encoded or hashed.
     pub(super) cost_actions: Option<Vec<(casting::CostAction, Vec<ObjectId>)>>,
+    /// What is still to be paid of the cost being paid. Never encoded or hashed.
+    pub(super) items_ahead: Option<casting::ItemsAhead>,
+    /// On the scratch board of an offer: the cast or activation that is looked at. What announcing
+    /// it would store about its costs is read from it. Never encoded or hashed.
+    pub(super) previewed: Option<Arc<CastRequest>>,
     /// The ability being activated, as it was announced: paying its costs can remove it from its
     /// source. Set only during the activation: never encoded or hashed.
     /// With its [`World::uses_key`].
@@ -1996,7 +2001,7 @@ impl ActionHost for World {
                 }) {
                     continue;
                 }
-                if !self.activatable(&req, &a) {
+                if !self.activatable(&req) {
                     continue;
                 }
                 out.push(AbilityCandidate {

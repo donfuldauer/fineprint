@@ -358,6 +358,13 @@ It also refuses a cost on a mode of a triggered ability, which nothing could
 charge; modes of spells and activated abilities can have one (`docs/DECISIONS.md`,
 "#447 — A cost on a mode of a triggered ability is refused").
 
+Costs that pick objects are paid by the first choice of objects that pays all
+their items (`casting/assign.rs`; `docs/DECISIONS.md`, "#448 — A cost is payable
+if some choice of objects pays all of it"). A known limit is the order of the
+items: with "sacrifice a creature" listed before "tap an untapped creature" on a
+printed ability and only one creature, the cost stays unpayable unless that
+creature is the source (#385).
+
 The two-seat sessions in `tests/spec_api_live_matrix.rs` exercise the following
 operations through the public API.
 

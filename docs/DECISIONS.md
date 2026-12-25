@@ -18697,7 +18697,7 @@ The sandbox still accepts an injected trigger with such a mode. It is placed lik
 
 **Readings where the issue is silent:**
 
-- *Last only while a symbol is unpaid.* After a paid {T}, as in "{T}, sacrifice a creature", the default is still the lowest id, which may be the source. Putting it last there too would make costs unpayable that are offered today: "{T}, sacrifice a creature, sacrifice an artifact" with a creature as the source (lowest id) and one artifact creature. #448 applies "the source only when nothing else suffices" there as well, once its search for an assignment makes that safe.
+- *Last only while a symbol is unpaid.* After a paid {T}, as in "{T}, sacrifice a creature", the default is still the lowest id, which may be the source. Putting it last there too would make costs unpayable that are offered today: "{T}, sacrifice a creature, sacrifice an artifact" with a creature as the source (lowest id) and one artifact creature. #448 applies "the source only when nothing else suffices" there as well, once its search for an assignment makes that safe. **Changed by #448:** the source now comes last after a paid symbol too; see "#448 — A cost is payable if some choice of objects pays all of it".
 - *A source that has to be tapped before it can pay {Q}* stays a candidate for a pick that taps. "Tap an untapped artifact, {Q}" inside a COMPOSITE is offered and paid that way today, and no cost offered before may stop being offered. So a pick that taps leaves the source out only while its next symbol can be paid now. The same cost at top level is still not offered, because the check of the source's status before the offer is kept.
 - *That check now looks at the first listed symbol only*, up to the limit below. It refused every cost with both {T} and {Q}, which can be paid one after the other.
 - *Mana abilities:* the fixed lists gain only "sacrifice this, {T}". Others belong to #449.
@@ -18711,3 +18711,35 @@ The sandbox still accepts an injected trigger with such a mode. It is placed lik
 **Alternatives:** paying {T} first always (changes the order of `costs_paid` and of events for every cost); listing the source by id (the default would sacrifice it although another object suffices); inferring payment from the tapped status (wrong when a replacement applies); refusing costs above the limit (would lose offers made before); searching for the best assignment of all picks (#448).
 
 **Consequences:** #448 and #449 extend `candidates` instead of copying it. While an own symbol is unpaid, a moving pick of a preview that needs the source and each question for a moving pick cost one more scratch copy of the match. Known and unchanged: a question replays the activation from its start, so the payment of a cost with hundreds of separate picks takes time that grows with the square of their number or faster, with or without {T}.
+
+## #448 — A cost is payable if some choice of objects pays all of it
+
+**Decision:** A spell, ability or special action whose cost picks objects is payable if at least one assignment of objects to all its items pays the whole cost, including the items inside `COMPOSITE`. The order in which permanents entered no longer matters. "Sacrifice a creature, sacrifice a creature with power 3 or more" with a 2/2 and a 5/5 is offered whichever is older.
+
+One search, in `casting/assign.rs`, answers this for offers, for the `auto_pay` flag, for the candidates and the default of a question, and for the picks nobody is asked for (total mana value, Food, the permanents tapped for waterbend).
+
+- *Order.* The items are searched in payment order, the candidates of each by ascending id, and the first solution wins. If the lowest ids pay the cost, the result is the same as before.
+- *What one object can do.* A moved object is gone. A tapped one can't be tapped again, but can still be moved. The search also knows the status an item asks for and the counters that earlier items removed.
+- *Groups.* The candidates are read from one board. Objects that the remaining items can't tell apart are one group, and a state that failed once is not searched again. For an offer, the assignment found is paid on a scratch board before it counts.
+- *Bound.* At most 4096 states per cost, shared by all ways to make the mana of one offer. Beyond that the action is offered, the question lists all candidates with the lowest ids as the default, and the payment succeeds or is reversed.
+- *Questions* list only objects that occur in an assignment that pays the rest. The default, a timeout and automatic payment take the first one. If a pick takes several objects, each listed one is possible, but a combination may not be: that answer stays legal and the action is reversed (CR 734.1).
+- *Announced options* that can't be paid are still offered (#412, point 13).
+
+**Readings where the issue is silent:**
+
+- *The source comes last* in a pick that moves permanents if the cost has an own {T} or {Q}, whether that is still unpaid or already paid. A cost without one keeps the plain order by id, and so does one with more than four symbols, as decided in #385.
+- *The source's own {T} next to a pick that taps.* "Sacrifice an artifact, tap an untapped artifact, {T}" with the source and one other artifact is now payable: the source is tapped for its {T} and sacrificed, and the other one is tapped.
+- *The check of the source's status before the offer* (#385) is unchanged. "Tap an untapped artifact, {Q}" at top level with an untapped source is still not offered.
+- *Paying can change more than the search models:* a creature that gives others power leaves, an amount counts permanents, one item puts a card where the next one looks for it, counters are put before they are removed. `CostHost::steady` and `steady` in `assign.rs` recognise this from the cost and the board. Then nothing is grouped, and every step is paid on a scratch board, at most 512 steps per cost. Reaching that number counts as reaching the bound.
+- *Replacement effects* are not seen by offers, as before. If one could keep an object that a cost moves, taps or untaps, a question lists all candidates.
+- *Automatic payment with waterbend.* `auto_pay` is true only if the pool and the permanents pay all remaining items together. It was decided for each waterbend item alone, so "sacrifice an artifact, waterbend {1}" with one artifact said true and was reversed. Now the window asks for the mana first. For the same reason it can be true where it was false, when another choice of objects needs no mana. Costs without waterbend keep their flag.
+- *Hidden information* (REQ-CORE-004). A random discard is only counted: nothing after it is looked at on a scratch board. A pick from a library always lists all candidates.
+- *Impossible at a question.* If earlier answers left nothing that pays the rest, the action is reversed at once instead of after more questions.
+- *Costs paid while something resolves* and special actions use the same search. Mana abilities don't yet (#449): their nested payment puts the outer items aside.
+- *Case B of the owner's second comment* needs the charge counter on the Food. If only the tapped source has counters, nothing pays the cost, and it is not offered.
+
+**Rationale:** CR 601.2h lets the player choose the objects and requires the whole cost to be paid, and CR 118.3 only asks for the resources to do so. A choice made by the engine must not decide whether an action is legal.
+
+**Alternatives:** the narrowest item first (fails for three overlapping items and changes the order of events); correcting only the offer (the default and automatic payment would still fail); refusing a bad combination (new validator rule and a contract change); trying every order of the items (their order is not the problem).
+
+**Consequences:** `World::activation_items` is gone: it paid the items greedily in listed order and hid payable costs. Offers first try the lowest ids, as before, and search only if that fails. What is still to be paid is kept in `Play::items_ahead`, which is never encoded or hashed. No question, wire shape, state encoding or replay format changed; candidate lists only get shorter. Known limit: "sacrifice a creature" listed before "tap an untapped creature" stays unpayable with one creature that is not the source, because the items are paid in their listed order.

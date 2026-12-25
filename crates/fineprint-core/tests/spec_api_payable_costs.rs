@@ -1,0 +1,1511 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! A cost is payable if some choice of objects pays all of its items (issue #448; REQ-CAST-001,
+//! REQ-API-002, REQ-DSL-007; CR 601.2h, 602.2b, 118.3, 701.67a, 734.1), driven through the public
+//! match API. Synthetic cards only.
+
+#[path = "spec_api_support.rs"]
+mod support;
+
+use fineprint_base::hash::sha256;
+use fineprint_base::ids::{ObjectId, PlayerId};
+use fineprint_core::api::{IRulesEngine, MatchSessionId, RulesEngine};
+use fineprint_core::choice::{ChoicePayload, ChoiceResponse as R, PendingChoiceRequest};
+use fineprint_core::events::GameEvent;
+use fineprint_core::sandbox::{PermanentMutation, SandboxCommand, SandboxRequest};
+use fineprint_core::view::Viewer;
+use fineprint_core::zones::{Position, ZoneId};
+use fineprint_dsl::{card::CardDefinitionDSL, mana::ManaCostDSL};
+use serde_json::{Value, json};
+use support::*;
+
+const P1: PlayerId = PlayerId::new(1);
+const P2: PlayerId = PlayerId::new(2);
+const PROBE: &str = "test.probe";
+const FONT: &str = "test.font";
+/// Creatures.
+const SMALL: &str = "test.small";
+const LARGE: &str = "test.large";
+/// Artifacts.
+const OTHER: &str = "test.other";
+const FOOD: &str = "test.food";
+/// A 2/2 and a 5/5 artifact creature.
+const GEAR: &str = "test.gear";
+const FRAME: &str = "test.frame";
+
+// ---------------------------------------------------------------------------------------------
+// Cards and costs.
+
+fn card(id: &str, types: &[&str], subtypes: &[&str], abilities: Value) -> CardDefinitionDSL {
+    let mut d = def(GREEN_2_2);
+    d.card_def_id = id.into();
+    let f = &mut d.faces[0];
+    f.name = id.into();
+    f.card_types = types.iter().map(|t| (*t).to_owned()).collect();
+    f.subtypes = subtypes.iter().map(|t| (*t).to_owned()).collect();
+    if !types.contains(&"Creature") {
+        f.power = None;
+        f.toughness = None;
+    }
+    f.mana_cost = Some(ManaCostDSL::parse("{2}").unwrap());
+    f.abilities = serde_json::from_value(abilities).unwrap();
+    d.seal().unwrap()
+}
+/// `card` as a 5/5.
+fn five(mut card: CardDefinitionDSL) -> CardDefinitionDSL {
+    let f = &mut card.faces[0];
+    f.power = serde_json::from_value(lit(5)).unwrap();
+    f.toughness = serde_json::from_value(lit(5)).unwrap();
+    card.seal().unwrap()
+}
+fn lit(n: i64) -> Value {
+    json!({ "LITERAL": n })
+}
+fn gain() -> Value {
+    json!([{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":lit(1)}])
+}
+/// "go": gain 1 life for `cost`.
+fn go(cost: &Value) -> Value {
+    json!({"kind":"ACTIVATED","abilityId":"go","cost":cost,"effect":gain()})
+}
+fn haste() -> Value {
+    json!({"kind":"KEYWORD","abilityId":"h","keyword":"HASTE"})
+}
+fn mana_ability() -> Value {
+    json!({"kind":"ACTIVATED","abilityId":"m","isManaAbility":true,"cost":[tap()],
+        "effect":[{"op":"NATIVE_EFFECT","id":"native.mana.add","version":1,
+            "params":{"mana":"{C}"}}]})
+}
+fn others() -> Vec<CardDefinitionDSL> {
+    vec![
+        card(FONT, &["Enchantment"], &[], json!([mana_ability()])),
+        card(SMALL, &["Creature"], &[], json!([])),
+        five(card(LARGE, &["Creature"], &[], json!([]))),
+        card(OTHER, &["Artifact"], &[], json!([])),
+        card(FOOD, &["Artifact"], &["Food"], json!([])),
+        card(GEAR, &["Artifact", "Creature"], &[], json!([])),
+        five(card(FRAME, &["Artifact", "Creature"], &[], json!([]))),
+    ]
+}
+
+/// The permanents that all `conditions` hold for.
+fn permanents(conditions: Value) -> Value {
+    json!({"zones":["BATTLEFIELD"],"op":"AND","conditions":conditions})
+}
+fn artifact() -> Value {
+    json!({"pred":"HAS_CARD_TYPE","value":{"name":"Artifact"}})
+}
+fn creature() -> Value {
+    json!({"pred":"IS_CREATURE"})
+}
+fn power(cmp: &str, n: i64) -> Value {
+    json!({"pred":"POWER","cmp":cmp,"value":lit(n)})
+}
+fn artifacts() -> Value {
+    permanents(json!([artifact()]))
+}
+fn creatures() -> Value {
+    permanents(json!([creature()]))
+}
+fn strong() -> Value {
+    permanents(json!([creature(), power("GE", 3)]))
+}
+fn tap() -> Value {
+    json!({"cost":"TAP_SOURCE"})
+}
+fn untap() -> Value {
+    json!({"cost":"UNTAP_SOURCE"})
+}
+fn sacrifice(selector: Value) -> Value {
+    sacrifice_n(selector, 1)
+}
+fn sacrifice_n(selector: Value, count: i64) -> Value {
+    json!({"cost":"SACRIFICE","selector":selector,"count":lit(count)})
+}
+fn tap_objects(selector: Value) -> Value {
+    json!({"cost":"TAP_OBJECTS","selector":selector,"count":lit(1)})
+}
+fn return_to_hand(selector: Value) -> Value {
+    json!({"cost":"RETURN_TO_HAND","selector":selector})
+}
+fn exile_n(selector: Value, count: i64) -> Value {
+    json!({"cost":"EXILE_FROM_ZONE","zone":"BATTLEFIELD","selector":selector,"count":lit(count)})
+}
+fn discard(selector: Value) -> Value {
+    json!({"cost":"DISCARD","selector":selector,"count":lit(1)})
+}
+fn remove_counters(selector: Value, amount: i64) -> Value {
+    json!({"cost":"REMOVE_COUNTERS","from":selector,"kind":"charge","amount":lit(amount)})
+}
+fn waterbend() -> Value {
+    json!({"cost":"WATERBEND","mana":"{1}"})
+}
+fn composite(costs: Value) -> Value {
+    json!({"cost":"COMPOSITE","costs":costs})
+}
+
+// ---------------------------------------------------------------------------------------------
+// The match.
+
+struct Game {
+    e: RulesEngine,
+    s: MatchSessionId,
+    /// "tap", "untap" and "move" events with their object, in order.
+    log: Vec<(&'static str, u64)>,
+}
+
+impl Game {
+    /// P1's first main phase; the battlefield is empty.
+    fn new(cards: Vec<CardDefinitionDSL>) -> Game {
+        let mut e = RulesEngine::new();
+        let mut defs = library();
+        defs.extend(others());
+        defs.extend(cards);
+        let r = e.register_card_definitions(defs);
+        assert!(r.rejected.is_empty(), "{r:?}");
+        for r in e.get_card_support_report() {
+            assert!(r.faults.is_empty(), "{} {:?}", r.card_def_id, r.faults);
+        }
+        let mut c = cfg();
+        c.starting_player = Some(P1);
+        let s = start(&mut e, c, 7);
+        let log = vec![];
+        let mut g = Game { e, s, log };
+        for _ in 0..40 {
+            if g.at_main() {
+                return g;
+            }
+            let a = scripted_answer(&g.request());
+            g.answer(a);
+        }
+        panic!("no main phase");
+    }
+    /// An enchantment with "go" for `cost`, in play. It fits no selector of these tests.
+    fn probe(cost: &Value) -> (Game, ObjectId) {
+        let mut g = Game::new(vec![card(PROBE, &["Enchantment"], &[], json!([go(cost)]))]);
+        let id = g.spawn(PROBE);
+        (g, id)
+    }
+
+    fn view(&self) -> Value {
+        json!(self.e.get_player_view(self.s, Viewer::Player(P1)).unwrap())
+    }
+    fn request(&self) -> PendingChoiceRequest {
+        pending(&self.e, self.s).expect("the match goes on")
+    }
+    fn at_main(&self) -> bool {
+        let r = self.request();
+        r.chooser == P1
+            && matches!(r.payload, ChoicePayload::PriorityAction { .. })
+            && self.view()["turnInfo"]
+                .to_string()
+                .contains("PRECOMBAT_MAIN")
+            && self.view()["zones"]["stack"] == json!([])
+    }
+    fn note(&mut self, r: &fineprint_core::api::StepResult) {
+        for event in &r.events {
+            self.log.extend(match event.instance.event() {
+                GameEvent::Tap { object } => Some(("tap", object.get())),
+                GameEvent::Untap { object } => Some(("untap", object.get())),
+                GameEvent::ZoneChange { object, .. } => Some(("move", object.get())),
+                _ => None,
+            });
+        }
+    }
+    fn answer(&mut self, a: R) {
+        let r = self.request();
+        let step = respond(&mut self.e, self.s, r.chooser, r.request_id, a)
+            .unwrap_or_else(|e| panic!("{r:?}: {e:?}"));
+        self.note(&step);
+    }
+    fn sandbox(&mut self, command: SandboxCommand) {
+        let request = SandboxRequest {
+            command,
+            run_sba_and_triggers_after: false,
+        };
+        self.e.execute_sandbox_command(self.s, &request).unwrap();
+    }
+    fn put(&mut self, name: &str, zone: ZoneId) {
+        self.sandbox(SandboxCommand::SpawnCard {
+            card_def_id: name.into(),
+            zone,
+            position: Position::Top,
+            owner: P1,
+            controller: P1,
+            face_down: false,
+        });
+    }
+    /// A new permanent of P1.
+    fn spawn(&mut self, name: &str) -> ObjectId {
+        self.put(name, ZoneId::Battlefield);
+        *self.board(name).last().unwrap()
+    }
+    fn mutate(&mut self, object: ObjectId, mutation: PermanentMutation) {
+        self.sandbox(SandboxCommand::MutatePermanent {
+            object,
+            mutations: vec![mutation],
+        });
+    }
+    fn set_tapped(&mut self, object: ObjectId, tapped: bool) {
+        self.mutate(object, PermanentMutation::SetTapped(tapped));
+    }
+
+    /// The permanents with this definition, ascending.
+    fn board(&self, name: &str) -> Vec<ObjectId> {
+        let view = self.view();
+        let mut ids: Vec<_> = view["zones"]["battlefield"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|o| o["cardDefId"] == name)
+            .map(id_of)
+            .collect();
+        ids.sort();
+        ids
+    }
+    fn tapped(&self, id: ObjectId) -> bool {
+        let view = self.view();
+        let board = view["zones"]["battlefield"].as_array().unwrap();
+        let object = board.iter().find(|o| id_of(o) == id).expect("in play");
+        object["status"]["tapped"] == true
+    }
+    fn count(&self, zone: &str, name: &str) -> usize {
+        self.view()["zones"][zone]["PLAYER_1"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{zone}"))
+            .iter()
+            .filter(|o| o["cardDefId"] == name)
+            .count()
+    }
+    fn exiled(&self, name: &str) -> usize {
+        let view = self.view();
+        let exile = view["zones"]["exile"].as_array().unwrap();
+        exile.iter().filter(|o| o["cardDefId"] == name).count()
+    }
+    fn life(&self) -> i64 {
+        self.view()["players"][0]["life"].as_i64().unwrap()
+    }
+    /// The state hash with the zones and players that P1 sees, as one digest.
+    fn digest(&self) -> String {
+        let view = self.view();
+        assert!(view["stateHash"].is_string());
+        let parts = ["stateHash", "zones", "players"].map(|part| view[part].to_string());
+        sha256(parts.concat().as_bytes()).to_hex()
+    }
+    /// What an undone activation must leave as it was.
+    fn board_state(&self) -> (Value, Value) {
+        let view = self.view();
+        (view["zones"].clone(), view["players"].clone())
+    }
+
+    fn offered(&self, id: ObjectId, ability: &str) -> bool {
+        let ChoicePayload::PriorityAction { actions, .. } = self.request().payload else {
+            panic!("not priority: {:?}", self.request())
+        };
+        actions.iter().any(
+            |a| matches!(a, R::Activate { object, ability_id } if *object == id && ability_id == ability),
+        )
+    }
+    /// Activates "go", which must be offered, and returns the next question.
+    fn begin(&mut self, id: ObjectId) -> PendingChoiceRequest {
+        assert!(self.offered(id, "go"), "not offered: {:?}", self.request());
+        self.log.clear();
+        self.answer(R::Activate {
+            object: id,
+            ability_id: "go".into(),
+        });
+        self.request()
+    }
+    /// Answers with the defaults, except that a mana window that can't pay yet gets the mana of
+    /// every font, until P1 has priority and the stack is empty.
+    fn settle(&mut self) {
+        for _ in 0..200 {
+            if self.at_main() {
+                return;
+            }
+            let r = self.request();
+            let mut a = scripted_answer(&r);
+            if let ChoicePayload::PayManaAndCosts {
+                auto_pay: false,
+                mana_abilities,
+                ..
+            } = &r.payload
+            {
+                let fonts = self.board(FONT);
+                a = R::PayCosts {
+                    auto_pay: false,
+                    methods: vec![],
+                    mana_abilities: mana_abilities
+                        .iter()
+                        .filter(|m| fonts.contains(&m.0))
+                        .cloned()
+                        .collect(),
+                };
+            }
+            self.answer(a);
+        }
+        panic!("did not settle: {:?}", self.request());
+    }
+    /// Cards that reach a graveyard together are put there in the default order.
+    fn order_cards(&mut self) {
+        while matches!(self.request().payload, ChoicePayload::OrderCards { .. }) {
+            let r = self.request();
+            self.answer(r.default_on_timeout);
+        }
+    }
+    /// Activates "go" with default answers: it is paid and resolves.
+    fn pay(&mut self, id: ObjectId) {
+        let life = self.life();
+        self.begin(id);
+        self.settle();
+        assert_eq!(self.life(), life + 1, "paid and resolved");
+    }
+}
+
+fn id_of(o: &Value) -> ObjectId {
+    let text = o["objectId"].as_str().expect("id");
+    ObjectId::new(text.trim_start_matches("OBJ_").parse().expect("number"))
+}
+
+fn candidates(r: &PendingChoiceRequest) -> Vec<ObjectId> {
+    match &r.payload {
+        ChoicePayload::SelectObjectsFromZone { candidates } => candidates.clone(),
+        _ => panic!("no pick: {r:?}"),
+    }
+}
+
+fn pick(objects: &[ObjectId]) -> R {
+    R::SubmitObjectSelection {
+        objects: objects.to_vec(),
+    }
+}
+
+/// A match with the probe for `cost` and these permanents of P1, in this order.
+fn board(cost: &Value, names: &[&str]) -> (Game, ObjectId, Vec<ObjectId>) {
+    let (mut g, id) = Game::probe(cost);
+    let ids = names.iter().map(|name| g.spawn(name)).collect();
+    (g, id, ids)
+}
+
+/// Every order of `items`.
+fn orders<T: Clone>(items: &[T]) -> Vec<Vec<T>> {
+    if items.is_empty() {
+        return vec![vec![]];
+    }
+    let mut all = Vec::new();
+    for i in 0..items.len() {
+        let mut rest = items.to_vec();
+        let first = rest.remove(i);
+        for mut order in orders(&rest) {
+            order.insert(0, first.clone());
+            all.push(order);
+        }
+    }
+    all
+}
+
+/// `items` as the cost, and as a COMPOSITE.
+fn shapes(items: Value) -> [Value; 2] {
+    [items.clone(), json!([composite(items)])]
+}
+
+// ---------------------------------------------------------------------------------------------
+// The offer.
+
+/// REQ-CAST-001, REQ-API-002, REQ-DSL-007, CR 601.2h, 602.2b, 118.3: "a creature" and "a creature
+/// with power 3 or more", whichever entered first and whichever item is listed first. The default
+/// answers pay it, and nobody is asked about a creature that would leave the rest unpayable.
+#[test]
+fn req_cast_001_entry_order_does_not_matter() {
+    type Item = fn(Value) -> Value;
+    let exile: Item = |s| exile_n(s, 1);
+    let pairs: [(Item, Item); 6] = [
+        (sacrifice, sacrifice),
+        (tap_objects, tap_objects),
+        (return_to_hand, return_to_hand),
+        (sacrifice, return_to_hand),
+        (exile, sacrifice),
+        (return_to_hand, exile),
+    ];
+    for (first, second) in pairs {
+        for items in [
+            json!([first(creatures()), second(strong())]),
+            json!([first(strong()), second(creatures())]),
+        ] {
+            for cost in shapes(items) {
+                for names in [[SMALL, LARGE], [LARGE, SMALL]] {
+                    let (mut g, id, ids) = board(&cost, &names);
+                    let r = g.begin(id);
+                    assert!(
+                        !matches!(r.payload, ChoicePayload::SelectObjectsFromZone { .. }),
+                        "one choice only: {names:?} {cost}: {r:?}"
+                    );
+                    g.settle();
+                    assert_eq!(g.life(), 21, "{names:?} {cost}");
+                    let used = ids
+                        .iter()
+                        .filter(|id| g.log.iter().any(|e| e.1 == id.get()));
+                    assert_eq!(used.count(), 2, "{names:?} {cost}");
+                }
+                // One creature is not enough for both items.
+                for alone in [SMALL, LARGE] {
+                    assert!(!offered_with(&cost, &[alone]), "{alone} {cost}");
+                }
+                assert!(!offered_with(&cost, &[SMALL, SMALL]), "{cost}");
+            }
+        }
+    }
+}
+
+fn offered_with(cost: &Value, names: &[&str]) -> bool {
+    let (g, id, _) = board(cost, names);
+    g.offered(id, "go")
+}
+
+/// REQ-CAST-001, REQ-API-002, CR 601.2h: three items of which each pair overlaps, and counts above
+/// one, in every order of entry.
+#[test]
+fn req_cast_001_overlapping_items_find_their_objects() {
+    let both = || permanents(json!([artifact(), creature()]));
+    let three = json!([
+        sacrifice(artifacts()),
+        sacrifice(creatures()),
+        sacrifice(both())
+    ]);
+    let many = json!([sacrifice_n(creatures(), 2), exile_n(strong(), 1)]);
+    for cost in [shapes(three.clone()), shapes(many.clone())].concat() {
+        let of_three = cost.to_string().contains("Artifact");
+        let names: &[&str] = match of_three {
+            true => &[OTHER, SMALL, GEAR],
+            false => &[SMALL, LARGE, SMALL],
+        };
+        for names in orders(names) {
+            let (mut g, id, ids) = board(&cost, &names);
+            g.pay(id);
+            assert!(
+                ids.iter().all(|id| g.log.contains(&("move", id.get()))),
+                "{names:?} {cost}"
+            );
+        }
+        // One object less, whichever: nothing pays it.
+        for missing in 0..names.len() {
+            let mut names = names.to_vec();
+            names.remove(missing);
+            assert!(!offered_with(&cost, &names), "{names:?} {cost}");
+        }
+    }
+}
+
+/// REQ-CAST-001, CR 601.2f, 601.2h: the additional costs of a spell.
+#[test]
+fn req_cast_001_a_spell_with_two_additional_costs() {
+    const SPELL: &str = "test.spell";
+    let more = |id: &str, cost: Value| {
+        json!({"kind":"STATIC","abilityId":id,"functionsIn":["STACK"],"effects":[{"type":"RULE",
+            "kind":"ADDITIONAL_COST_REQUIRE","keyword":id,"optional":false,"cost":cost}]})
+    };
+    let abilities = json!([
+        {"kind":"SPELL","abilityId":"s","effect":gain()},
+        more("a", json!([sacrifice(creatures())])),
+        more("b", json!([sacrifice(strong())])),
+    ]);
+    let mut spell = card(SPELL, &["Sorcery"], &[], abilities);
+    spell.faces[0].mana_cost = Some(ManaCostDSL::parse("{0}").unwrap());
+    for names in [[SMALL, LARGE], [LARGE, SMALL]] {
+        let mut g = Game::new(vec![spell.clone().seal().unwrap()]);
+        g.put(SPELL, ZoneId::Hand(P1));
+        let cast = |g: &Game| {
+            let ChoicePayload::PriorityAction { actions, .. } = g.request().payload else {
+                panic!("not priority")
+            };
+            let mut casts = actions
+                .into_iter()
+                .filter(|a| matches!(a, R::InitiateCast { .. }));
+            casts.next()
+        };
+        let first = g.spawn(names[0]);
+        assert_eq!(cast(&g), None);
+        let second = g.spawn(names[1]);
+        let action = cast(&g).expect("offered");
+        g.answer(action);
+        g.settle();
+        assert_eq!(g.life(), 21, "{names:?}");
+        assert!(
+            g.board(SMALL).is_empty() && g.board(LARGE).is_empty(),
+            "{first:?} {second:?}"
+        );
+    }
+}
+
+/// REQ-CAST-001, REQ-API-002, CR 116.2, 601.2h: a special action whose cost picks twice.
+#[test]
+fn req_cast_001_a_special_action_with_two_picks() {
+    const LATER: &str = "test.later";
+    for cost in shapes(json!([sacrifice(creatures()), sacrifice(strong())])) {
+        let plot =
+            json!({"kind":"KEYWORD","abilityId":"p","keyword":"PLOT","params":{"cost":cost}});
+        for names in [[SMALL, LARGE], [LARGE, SMALL]] {
+            let spell = json!({"kind":"SPELL","abilityId":"s","effect":gain()});
+            let mut g = Game::new(vec![card(LATER, &["Sorcery"], &[], json!([spell, plot]))]);
+            g.put(LATER, ZoneId::Hand(P1));
+            let special = |g: &Game| {
+                let ChoicePayload::PriorityAction { actions, .. } = g.request().payload else {
+                    panic!("not priority")
+                };
+                let mut found = actions
+                    .into_iter()
+                    .filter(|a| matches!(a, R::SpecialAction { .. }));
+                found.next()
+            };
+            g.spawn(names[0]);
+            assert_eq!(special(&g), None);
+            g.spawn(names[1]);
+            let action = special(&g).unwrap_or_else(|| panic!("not offered: {names:?} {cost}"));
+            g.answer(action);
+            g.settle();
+            assert_eq!(g.exiled(LATER), 1, "{names:?} {cost}");
+            assert!(g.board(SMALL).is_empty() && g.board(LARGE).is_empty());
+        }
+    }
+}
+
+/// REQ-CAST-001, REQ-DSL-007, CR 601.2h: a source that one item of its own cost needs is not taken
+/// for another. Without a symbol of its own it is listed by its id.
+#[test]
+fn req_cast_001_the_source_is_kept_for_the_item_that_needs_it() {
+    let me = || json!({"ref":"SELF"});
+    for cost in [
+        json!([sacrifice(creatures()), sacrifice(me())]),
+        json!([return_to_hand(creatures()), exile_n(strong(), 1)]),
+        json!([
+            tap_objects(creatures()),
+            sacrifice(creatures()),
+            tap_objects(strong())
+        ]),
+    ] {
+        for source_first in [true, false] {
+            let mut g = Game::new(vec![five(card(
+                PROBE,
+                &["Creature"],
+                &[],
+                json!([go(&cost)]),
+            ))]);
+            let id = if source_first {
+                g.spawn(PROBE)
+            } else {
+                g.spawn(SMALL);
+                g.spawn(PROBE)
+            };
+            if source_first {
+                assert!(!g.offered(id, "go"), "{cost}");
+                g.spawn(SMALL);
+            }
+            g.pay(id);
+            assert!(g.log.iter().any(|e| e.1 == id.get()), "{cost}");
+        }
+    }
+    let cost = json!([sacrifice(creatures())]);
+    let source = card(PROBE, &["Creature"], &[], json!([go(&cost)]));
+    let mut g = Game::new(vec![source]);
+    let id = g.spawn(PROBE);
+    let small = g.spawn(SMALL);
+    let r = g.begin(id);
+    assert_eq!(candidates(&r), [id, small]);
+    assert_eq!(r.default_on_timeout, pick(&[id]));
+}
+
+/// REQ-CAST-001, REQ-DSL-007, CR 601.2h, 107.5: "{T}, sacrifice a creature, sacrifice an artifact"
+/// with the source as the oldest creature and one artifact creature. Once the {T} is paid the
+/// source still comes last, but only it leaves the artifact creature for the artifact.
+#[test]
+fn req_cast_001_the_source_is_picked_last_after_its_tap() {
+    for cost in shapes(json!([
+        tap(),
+        sacrifice(creatures()),
+        sacrifice(artifacts())
+    ])) {
+        let source = card(PROBE, &["Creature"], &[], json!([go(&cost), haste()]));
+        let mut g = Game::new(vec![source]);
+        let id = g.spawn(PROBE);
+        assert!(!g.offered(id, "go"));
+        let gear = g.spawn(GEAR);
+        g.pay(id);
+        assert!(g.board(PROBE).is_empty() && g.board(GEAR).is_empty());
+        let events = [("tap", id), ("move", id), ("move", gear)];
+        assert_eq!(g.log[..3], events.map(|(e, id)| (e, id.get())), "{cost}");
+        // With another creature the source is only the last choice.
+        let mut g = Game::new(vec![card(
+            PROBE,
+            &["Creature"],
+            &[],
+            json!([go(&cost), haste()]),
+        )]);
+        let id = g.spawn(PROBE);
+        let (_, small) = (g.spawn(GEAR), g.spawn(SMALL));
+        let r = g.begin(id);
+        assert_eq!(candidates(&r), [small, id], "{cost}");
+        assert_eq!(r.default_on_timeout, pick(&[small]));
+        g.settle();
+        assert_eq!(g.board(PROBE), [id], "{cost}");
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// What one object can do.
+
+/// REQ-DSL-007, CR 601.2h, 118.3: one creature is tapped and then sacrificed, exiled or returned.
+/// It isn't tapped twice, and once it has moved nothing can tap it.
+#[test]
+fn req_dsl_007_one_creature_is_tapped_and_then_moved() {
+    for moving in [
+        sacrifice(creatures()),
+        exile_n(creatures(), 1),
+        return_to_hand(creatures()),
+    ] {
+        for cost in shapes(json!([tap_objects(creatures()), moving])) {
+            let (mut g, id, ids) = board(&cost, &[SMALL]);
+            g.pay(id);
+            let only = ids[0].get();
+            assert_eq!(g.log[..2], [("tap", only), ("move", only)], "{cost}");
+        }
+        for cost in shapes(json!([moving, tap_objects(creatures())])) {
+            assert!(!offered_with(&cost, &[SMALL]), "{cost}");
+            assert!(offered_with(&cost, &[SMALL, SMALL]), "{cost}");
+        }
+    }
+    let twice = json!([tap_objects(creatures()), tap_objects(creatures())]);
+    assert!(!offered_with(&twice, &[SMALL]));
+    // A tapped creature can still be sacrificed, so the untapped one is left for the other item.
+    let cost = json!([sacrifice(creatures()), tap_objects(creatures())]);
+    for tapped in [0, 1] {
+        let (mut g, id, ids) = board(&cost, &[SMALL, SMALL]);
+        g.set_tapped(ids[tapped], true);
+        g.pay(id);
+        let events = [("move", ids[tapped]), ("tap", ids[1 - tapped])];
+        assert_eq!(g.log[..2], events.map(|(e, id)| (e, id.get())));
+    }
+}
+
+/// REQ-DSL-007, REQ-CAST-001, CR 601.2h: an item can want an object tapped that an earlier item
+/// taps, or untapped, so that the earlier one has to take another.
+#[test]
+fn req_dsl_007_an_item_can_depend_on_the_status() {
+    let status = |status: &str| permanents(json!([creature(), {"pred":status}]));
+    for cost in shapes(json!([
+        tap_objects(creatures()),
+        sacrifice(status("TAPPED"))
+    ])) {
+        let (mut g, id, ids) = board(&cost, &[SMALL]);
+        g.pay(id);
+        assert_eq!(g.log[1], ("move", ids[0].get()), "{cost}");
+    }
+    for cost in shapes(json!([
+        tap_objects(creatures()),
+        sacrifice(permanents(
+            json!([creature(), power("GE", 3), {"pred":"UNTAPPED"}])
+        ))
+    ])) {
+        assert!(!offered_with(&cost, &[LARGE]), "{cost}");
+        for names in [[SMALL, LARGE], [LARGE, SMALL]] {
+            let (mut g, id, _) = board(&cost, &names);
+            g.pay(id);
+            assert!(g.board(LARGE).is_empty(), "{names:?} {cost}");
+        }
+    }
+}
+
+/// REQ-DSL-007, CR 601.2h, 122.1: two items that remove counters share those of one object, and the
+/// first leaves the second what it needs.
+#[test]
+fn req_dsl_007_counters_are_counted_for_every_item() {
+    let charge = |g: &mut Game, id: ObjectId, amount: i64| {
+        let kind = "charge".to_owned();
+        g.mutate(id, PermanentMutation::SetCounter { kind, amount });
+    };
+    let both = || permanents(json!([artifact(), creature()]));
+    for cost in shapes(json!([
+        remove_counters(artifacts(), 1),
+        remove_counters(both(), 2)
+    ])) {
+        for (gear, other, offered) in [(3, 0, true), (2, 1, true), (2, 0, false), (1, 5, false)] {
+            for gear_first in [true, false] {
+                let (mut g, id, _) = board(&cost, &[]);
+                let names = if gear_first {
+                    [GEAR, OTHER]
+                } else {
+                    [OTHER, GEAR]
+                };
+                for name in names {
+                    let object = g.spawn(name);
+                    charge(&mut g, object, if name == GEAR { gear } else { other });
+                }
+                assert_eq!(g.offered(id, "go"), offered, "{gear} {other} {cost}");
+                if offered {
+                    g.pay(id);
+                }
+            }
+        }
+    }
+    // A counter put for one item can be removed for the next.
+    let put = json!({"cost":"PUT_COUNTERS","on":artifacts(),"kind":"charge","amount":lit(1)});
+    for cost in shapes(json!([put, remove_counters(both(), 1)])) {
+        for names in [[OTHER, GEAR], [GEAR, OTHER]] {
+            let (mut g, id, _) = board(&cost, &names);
+            g.pay(id);
+        }
+        assert!(!offered_with(&cost, &[OTHER]), "{cost}");
+    }
+}
+
+/// REQ-CAST-001, REQ-API-002, CR 601.2h, 613.1: a creature that makes the others stronger. Whether
+/// it leaves first decides which creatures fit the second item, so the candidates of one board
+/// don't settle it.
+#[test]
+fn req_cast_001_a_permanent_that_changes_others() {
+    const BANNER: &str = "test.banner";
+    let boost = json!({"type":"CHAR","layer":"7c",
+        "affected":permanents(json!([creature(),
+            {"op":"NOT","condition":{"pred":"SAME_AS","ref":"SELF"}}])),
+        "modification":{"op":"MODIFY_PT","power":1,"toughness":1}});
+    let banner = || {
+        card(
+            BANNER,
+            &["Creature"],
+            &[],
+            json!([{"kind":"STATIC","abilityId":"b","effects":[boost]}]),
+        )
+    };
+    let probe = |cost: &Value| card(PROBE, &["Enchantment"], &[], json!([go(cost)]));
+    let run = |cost: &Value, names: &[&str]| {
+        let mut g = Game::new(vec![probe(cost), banner()]);
+        let id = g.spawn(PROBE);
+        let ids: Vec<_> = names.iter().map(|name| g.spawn(name)).collect();
+        let offered = g.offered(id, "go");
+        if offered {
+            g.pay(id);
+        }
+        (offered, ids, g)
+    };
+    // A 2/2 has power 2 or less only once the banner is gone.
+    let weak = permanents(json!([creature(), power("LE", 2)]));
+    for cost in shapes(json!([sacrifice(creatures()), sacrifice(weak)])) {
+        for names in [[SMALL, BANNER], [BANNER, SMALL]] {
+            let (offered, _, g) = run(&cost, &names);
+            assert!(offered, "{names:?} {cost}");
+            let first = g.log.iter().find(|e| e.0 == "move").expect("sacrificed");
+            assert!(g.board(SMALL).is_empty() && g.board(BANNER).is_empty());
+            assert!(first.1 > 0);
+        }
+    }
+    // It has power 3 or more only while the banner is there.
+    for cost in shapes(json!([sacrifice(creatures()), sacrifice(strong())])) {
+        for names in orders(&[SMALL, SMALL, BANNER]) {
+            let (offered, ids, g) = run(&cost, &names);
+            assert!(offered, "{names:?} {cost}");
+            assert_eq!(g.board(BANNER).len(), 1, "{names:?} {cost}");
+            assert_eq!(ids.len(), 3);
+        }
+        assert!(!run(&cost, &[SMALL, BANNER]).0, "{cost}");
+    }
+}
+
+/// REQ-CAST-001, CR 601.2h: a card that one item puts into the graveyard can be exiled for the
+/// next, and it can matter which.
+#[test]
+fn req_cast_001_an_item_can_feed_the_next() {
+    let strong_card = json!({"zones":["GRAVEYARD"],"op":"AND",
+        "conditions":[creature(), power("GE", 3)]});
+    let exile = json!({"cost":"EXILE_FROM_ZONE","zone":"GRAVEYARD","selector":strong_card,
+        "count":lit(1)});
+    for cost in shapes(json!([sacrifice(creatures()), exile])) {
+        for names in [[SMALL, LARGE], [LARGE, SMALL]] {
+            let (mut g, id, _) = board(&cost, &names);
+            g.pay(id);
+            assert_eq!((g.exiled(LARGE), g.board(SMALL).len()), (1, 1), "{cost}");
+        }
+        assert!(!offered_with(&cost, &[SMALL]), "{cost}");
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Automatic payment.
+
+/// REQ-CAST-001, REQ-API-002, REQ-TEST-001, CR 601.2g, 601.2h, 701.67a: waterbend and the picks
+/// share the permanents. If the only artifact is needed for the sacrifice, the pool doesn't cover
+/// the cost yet, and once the mana is made the payment ends.
+#[test]
+fn req_cast_001_waterbend_leaves_the_other_items_their_objects() {
+    for cost in shapes(json!([sacrifice(artifacts()), waterbend()])) {
+        let (mut g, id, ids) = board(&cost, &[OTHER]);
+        assert!(!g.offered(id, "go"), "{cost}");
+        let font = g.spawn(FONT);
+        let r = g.begin(id);
+        let ChoicePayload::PayManaAndCosts { auto_pay, .. } = &r.payload else {
+            panic!("{r:?}")
+        };
+        assert!(!auto_pay, "{cost}");
+        g.settle();
+        assert_eq!(g.life(), 21, "{cost}");
+        assert!(g.tapped(font));
+        assert!(g.log.contains(&("move", ids[0].get())), "{cost}");
+        // A second artifact pays the waterbend.
+        let (mut g, id, _) = board(&cost, &[OTHER, OTHER]);
+        g.pay(id);
+    }
+    // Tapped for waterbend and then sacrificed: one artifact is enough.
+    for cost in shapes(json!([waterbend(), sacrifice(artifacts())])) {
+        let (mut g, id, ids) = board(&cost, &[OTHER]);
+        g.pay(id);
+        let only = ids[0].get();
+        assert_eq!(g.log[..2], [("tap", only), ("move", only)], "{cost}");
+    }
+}
+
+/// REQ-CAST-001, REQ-API-002, CR 601.2h, 701.67a: the artifact tapped for waterbend is one that the
+/// next item doesn't need untapped.
+#[test]
+fn req_cast_001_waterbend_taps_what_no_later_item_needs() {
+    let untapped = permanents(json!([artifact(), creature(), {"pred":"UNTAPPED"}]));
+    for cost in shapes(json!([waterbend(), sacrifice(untapped)])) {
+        for names in [[OTHER, GEAR], [GEAR, OTHER]] {
+            let (mut g, id, _) = board(&cost, &names);
+            g.pay(id);
+            assert!(g.tapped(g.board(OTHER)[0]), "{names:?} {cost}");
+        }
+    }
+}
+
+/// A match with these permanents of P1 in this order, each with its charge counters.
+fn charged(cards: Vec<CardDefinitionDSL>, order: &[(&str, i64)]) -> Game {
+    let mut g = Game::new(cards);
+    for (name, amount) in order {
+        let id = g.spawn(name);
+        let kind = "charge".to_owned();
+        let amount = *amount;
+        g.mutate(id, PermanentMutation::SetCounter { kind, amount });
+    }
+    g
+}
+
+/// REQ-CAST-001, REQ-API-002, CR 601.2h, 701.67a: exiling two artifacts, removing two counters and
+/// "{T}, waterbend {1}" with the source as the only one with two counters: the exile leaves it, and
+/// the mana source pays the {1}.
+#[test]
+fn req_cast_001_automatic_payment_keeps_the_source_for_its_symbol() {
+    let mut either = artifacts();
+    either["zones"] = json!(["BATTLEFIELD", "GRAVEYARD"]);
+    let exile = json!({"cost":"EXILE_FROM_ZONE","zone":"GRAVEYARD","selector":either,
+        "count":lit(2)});
+    let cost = json!([
+        exile,
+        remove_counters(artifacts(), 2),
+        composite(json!([tap(), waterbend()]))
+    ]);
+    for order in orders(&[(PROBE, 2), (FOOD, 1), (OTHER, 1), (FONT, 0)]) {
+        let source = card(PROBE, &["Artifact"], &[], json!([go(&cost)]));
+        let mut g = charged(vec![source], &order);
+        let id = g.board(PROBE)[0];
+        g.pay(id);
+        assert_eq!((g.exiled(FOOD), g.exiled(OTHER)), (1, 1), "{order:?}");
+        assert!(g.tapped(id) && g.tapped(g.board(FONT)[0]), "{order:?}");
+    }
+}
+
+/// REQ-CAST-001, REQ-API-002, CR 601.2h, 107.6, 701.67a: waterbend, a counter from an untapped
+/// artifact, an exile by total mana value and {Q}. The Food can't be tapped for the waterbend,
+/// because its counter is needed while it is untapped. Without that counter nothing pays the cost:
+/// the only other one with counters is the source, which is tapped until it is exiled.
+#[test]
+fn req_cast_001_automatic_payment_covers_waterbend_and_exile() {
+    const RUNE: &str = "test.rune";
+    let untapped = permanents(json!([artifact(), {"pred":"UNTAPPED"}]));
+    let exile = json!({"cost":"EXILE_FROM_ZONE","zone":"BATTLEFIELD","selector":artifacts(),
+        "minTotalMV":lit(4)});
+    let cost = json!([waterbend(), remove_counters(untapped, 1), exile, untap()]);
+    for on_food in [1, 0] {
+        for order in orders(&[(RUNE, 2), (FOOD, on_food), (FONT, 1), (PROBE, 2)]) {
+            let cards = vec![
+                card(RUNE, &["Enchantment"], &[], json!([])),
+                card(PROBE, &["Artifact"], &["Food"], json!([go(&cost)])),
+            ];
+            let mut g = charged(cards, &order);
+            for _ in 0..4 {
+                g.put(OTHER, ZoneId::Graveyard(P1));
+            }
+            let id = g.board(PROBE)[0];
+            g.set_tapped(id, true);
+            assert_eq!(g.offered(id, "go"), on_food == 1, "{order:?}");
+            if on_food == 1 {
+                g.pay(id);
+                assert_eq!((g.exiled(PROBE), g.exiled(FOOD)), (1, 1), "{order:?}");
+                assert_eq!(g.count("graveyards", OTHER), 4);
+                assert!(g.tapped(g.board(FONT)[0]), "{order:?}");
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The question.
+
+/// REQ-API-002, REQ-CAST-001, CR 601.2h: a pick lists exactly the objects that leave the rest
+/// payable. Each of them pays the cost, and so do the default and a timeout.
+#[test]
+fn req_api_002_a_question_lists_no_trap() {
+    for cost in shapes(json!([sacrifice(creatures()), sacrifice(strong())])) {
+        let names = [LARGE, SMALL, GEAR];
+        for choice in [Some(1), Some(2), None] {
+            let (mut g, id, ids) = board(&cost, &names);
+            let r = g.begin(id);
+            assert_eq!(candidates(&r), ids[1..], "{cost}");
+            assert_eq!(r.default_on_timeout, pick(&ids[1..2]));
+            match choice {
+                Some(i) => g.answer(pick(&[ids[i]])),
+                None => {
+                    g.e.submit_timeout(g.s, P1).expect("timeout");
+                }
+            }
+            g.settle();
+            assert_eq!(g.life(), 21, "{choice:?} {cost}");
+            assert!(g.board(LARGE).is_empty());
+            // The trap is refused like any other object that isn't listed.
+            let (mut g, id, ids) = board(&cost, &names);
+            let r = g.begin(id);
+            let answer = pick(&ids[..1]);
+            assert!(respond(&mut g.e, g.s, P1, r.request_id, answer).is_err());
+        }
+        // With two strong ones either can go first.
+        let (mut g, id, ids) = board(&cost, &[LARGE, SMALL, FRAME]);
+        assert_eq!(candidates(&g.begin(id)), ids, "{cost}");
+    }
+}
+
+/// REQ-API-002, REQ-CAST-001, REQ-TEST-001, CR 601.2h, 734.1: each listed object is possible, but
+/// two of them together can leave the rest unpayable. The answer is legal and the action reversed.
+#[test]
+fn req_api_002_a_bad_combination_is_reversed() {
+    for cost in shapes(json!([sacrifice_n(creatures(), 2), sacrifice(strong())])) {
+        let (mut g, id, ids) = board(&cost, &[LARGE, FRAME, SMALL]);
+        let before = g.board_state();
+        let r = g.begin(id);
+        assert_eq!(candidates(&r), ids, "{cost}");
+        assert_eq!(r.default_on_timeout, pick(&[ids[0], ids[2]]));
+        g.answer(pick(&ids[..2]));
+        g.order_cards();
+        assert!(g.at_main(), "{:?}", g.request());
+        assert_eq!(g.board_state(), before);
+        assert_eq!(g.life(), 20);
+        g.pay(id);
+    }
+}
+
+/// REQ-API-002, REQ-CORE-004, CR 601.2h: which cards in a hand can pay is asked of the player who
+/// pays and shown to nobody else, and a random discard says nothing about what will be discarded.
+#[test]
+fn req_api_002_candidates_in_a_hand_stay_hidden() {
+    let in_hand = |conditions: Value| json!({"zones":["HAND"],"op":"AND","conditions":conditions});
+    let cost = json!([
+        discard(in_hand(json!([creature()]))),
+        discard(in_hand(json!([creature(), power("GE", 5)])))
+    ]);
+    let (mut g, id, _) = board(&cost, &[]);
+    for name in [LARGE, SMALL, GEAR] {
+        g.put(name, ZoneId::Hand(P1));
+    }
+    let hand: Vec<_> = g.view()["zones"]["hands"]["PLAYER_1"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(id_of)
+        .collect();
+    let r = g.begin(id);
+    let listed = candidates(&r);
+    assert_eq!(r.chooser, P1);
+    assert!(listed.iter().all(|id| hand.contains(id)) && !listed.is_empty());
+    assert!(
+        listed.len() < hand.len(),
+        "the only strong card is kept: {listed:?}"
+    );
+    for viewer in [Viewer::Player(P2), Viewer::Spectator] {
+        let view = json!(g.e.get_player_view(g.s, viewer).unwrap()).to_string();
+        for id in &hand {
+            assert!(!view.contains(&format!("OBJ_{}\"", id.get())), "{viewer:?}");
+        }
+        assert!(!view.contains(LARGE), "{viewer:?}");
+    }
+    g.settle();
+    assert_eq!(g.life(), 21);
+
+    // At random: offered while there are enough cards, whatever is discarded later.
+    let any = json!({"zones":["HAND"]});
+    let random = json!({"cost":"DISCARD","selector":any,"count":lit(1),"random":true});
+    let cost = json!([
+        random,
+        discard(in_hand(json!([creature(), power("GE", 5)])))
+    ]);
+    let (mut g, id, _) = board(&cost, &[]);
+    let offered = g.offered(id, "go");
+    g.put(LARGE, ZoneId::Hand(P1));
+    assert!(!offered && g.offered(id, "go"));
+}
+
+/// REQ-CORE-006, REQ-API-002, CR 601.2h, 734.1: a cost that no search of 4096 states decides is
+/// offered, and its question lists all candidates with the lowest id as the default.
+#[test]
+fn req_core_006_a_cost_beyond_the_bound_is_offered() {
+    // Every creature has its own set of counters, and the last items want more than there are:
+    // nothing pays it, but no short search can know.
+    let has = |kind: &str| json!({"pred":"HAS_COUNTER","kind":kind,"cmp":"GE","value":lit(1)});
+    let kinds: Vec<String> = (0..12).map(|i| format!("k{i}")).collect();
+    let mut costs: Vec<Value> = kinds
+        .iter()
+        .map(|kind| sacrifice(permanents(json!([creature(), has(kind)]))))
+        .collect();
+    costs.push(sacrifice(permanents(json!([
+        creature(),
+        has("k0"),
+        has("k1")
+    ]))));
+    let (mut g, id, _) = board(&json!(costs), &[]);
+    let mut ids = Vec::new();
+    for i in 0..12 {
+        let object = g.spawn(SMALL);
+        // Object i lacks one kind, so that no two are alike.
+        for (k, kind) in kinds.iter().enumerate() {
+            if k != i {
+                let kind = kind.clone();
+                g.mutate(object, PermanentMutation::SetCounter { kind, amount: 1 });
+            }
+        }
+        ids.push(object);
+    }
+    let before = g.board_state();
+    let r = g.begin(id);
+    assert_eq!(candidates(&r), ids[1..], "all that have the first counter");
+    assert_eq!(r.default_on_timeout, pick(&ids[1..2]));
+    for _ in 0..20 {
+        if g.at_main() {
+            break;
+        }
+        let r = g.request();
+        g.answer(r.default_on_timeout.clone());
+    }
+    assert!(g.at_main(), "{:?}", g.request());
+    assert_eq!((g.life(), g.board_state()), (20, before), "reversed");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Determinism and untrusted costs.
+
+/// What [`Game::digest`] gave after the payments below at commit beede4d3.
+const PINNED: [&str; 5] = [
+    "ae88c5e4ae82e26efb6a8f940e306392fdbe6ee5477175dcc210b5d0c6f2c25d",
+    "ac79e641d2593fc4f027dba57565725694ad01a55b70103d97b5f5faafcdad25",
+    "d8c16993c9fd507c6fb016d46f9ac0a0dedafaeba76820efd1b1f322753635d4",
+    "72ef7a23cb7868619ad5b560fb342101cff57566c1a8ec30b964c701d4036930",
+    "2ef5f439ec82c3d3947ea0ca4afe96e4a3d52ab1bcb3cef4ebbdf890c253fa2a",
+];
+
+/// REQ-CORE-001, REQ-CORE-006, CR 601.2h: the same match gives the same questions and hashes, and
+/// costs without a conflict end in the state they ended in before the search existed.
+#[test]
+fn req_core_006_costs_without_a_conflict_keep_their_state_hash() {
+    let run = |cost: &Value, names: &[&str], symbol: bool| {
+        let types: &[&str] = if symbol {
+            &["Artifact"]
+        } else {
+            &["Enchantment"]
+        };
+        let mut g = Game::new(vec![card(PROBE, types, &[], json!([go(cost)]))]);
+        let id = g.spawn(PROBE);
+        for name in names {
+            g.spawn(name);
+        }
+        g.begin(id);
+        g.settle();
+        assert!(g.life() != 20, "{cost}");
+        g.digest()
+    };
+    let cases = [
+        (
+            json!([sacrifice(creatures()), sacrifice(strong())]),
+            vec![SMALL, LARGE],
+            false,
+        ),
+        (
+            json!([sacrifice(artifacts()), tap()]),
+            vec![OTHER, FOOD],
+            true,
+        ),
+        (
+            json!([composite(json!([
+                tap_objects(creatures()),
+                sacrifice_n(creatures(), 2)
+            ]))]),
+            vec![SMALL, GEAR, LARGE],
+            false,
+        ),
+        (
+            json!([waterbend(), return_to_hand(creatures())]),
+            vec![GEAR, SMALL, OTHER],
+            false,
+        ),
+        (
+            json!([{"cost":"FORAGE"}, {"cost":"PAY_LIFE","amount":lit(2)}]),
+            vec![OTHER, FOOD, FOOD],
+            false,
+        ),
+    ];
+    let hashes = cases.map(|(cost, names, symbol)| {
+        let hash = run(&cost, &names, symbol);
+        assert_eq!(run(&cost, &names, symbol), hash, "{cost}");
+        hash
+    });
+    assert_eq!(hashes, PINNED);
+}
+
+/// REQ-CAST-001, REQ-API-002: costs that no card should have are answered without a panic, a hang
+/// or a guess: deep and wide COMPOSITE nodes, huge and negative amounts.
+#[test]
+fn req_api_002_extreme_costs_are_harmless() {
+    let mut deep = json!([sacrifice(creatures()), sacrifice(strong())]);
+    for _ in 0..12 {
+        deep = json!([composite(deep)]);
+    }
+    assert!(offered_with(&deep, &[LARGE, SMALL]));
+    let huge = 9_007_199_254_740_991;
+    for cost in [
+        json!([
+            sacrifice_n(creatures(), huge),
+            sacrifice_n(creatures(), huge)
+        ]),
+        json!([sacrifice_n(creatures(), huge), sacrifice(strong())]),
+        json!([sacrifice_n(creatures(), -1), sacrifice(strong())]),
+        json!([
+            remove_counters(artifacts(), huge),
+            remove_counters(artifacts(), huge)
+        ]),
+        json!([{"cost":"COLLECT_EVIDENCE","n":lit(huge)}, sacrifice(strong())]),
+        json!([{"cost":"PAY_LIFE","amount":lit(huge)}, {"cost":"PAY_LIFE","amount":lit(huge)},
+            sacrifice(strong())]),
+        json!([{"cost":"EXILE_FROM_ZONE","zone":"BATTLEFIELD","selector":creatures(),
+            "minTotalMV":lit(huge)}, sacrifice(strong())]),
+        json!([{"cost":"PAY_ENERGY","amount":lit(-1)}, sacrifice(strong())]),
+        json!([{"cost":"WATERBEND","mana":"{99}"}, sacrifice(strong())]),
+    ] {
+        for cost in shapes(cost) {
+            assert!(!offered_with(&cost, &[LARGE, SMALL, GEAR]), "{cost}");
+        }
+    }
+    let put = json!({"cost":"PUT_COUNTERS","on":creatures(),"kind":"charge","amount":lit(3)});
+    let zero = json!([
+        sacrifice_n(creatures(), 0),
+        put,
+        sacrifice(creatures()),
+        sacrifice(strong())
+    ]);
+    let (mut g, id, _) = board(&zero, &[LARGE, SMALL]);
+    g.pay(id);
+    // Many items, of which the last is the narrow one.
+    let mut many = vec![sacrifice(creatures()); 40];
+    many.push(sacrifice(strong()));
+    let mut names = vec![LARGE];
+    names.resize(41, SMALL);
+    let (mut g, id, _) = board(&json!(many), &names);
+    let r = g.begin(id);
+    assert!(
+        !matches!(r.payload, ChoicePayload::SelectObjectsFromZone { .. })
+            || candidates(&r).len() == 40,
+        "{r:?}"
+    );
+    g.settle();
+    assert_eq!(g.life(), 21);
+    names.pop();
+    assert!(!offered_with(&json!(many), &names));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Payments while something resolves.
+
+/// REQ-CAST-001, REQ-DSL-007, CR 118.12, 601.2h: a cost paid while an ability resolves asks and
+/// pays in the same way.
+#[test]
+fn req_cast_001_a_cost_paid_on_resolution_looks_ahead() {
+    let costs = json!([sacrifice(creatures()), sacrifice(strong())]);
+    for cost in [costs.clone(), json!([composite(costs)])] {
+        let ability = json!({"kind":"ACTIVATED","abilityId":"go",
+            "cost":[{"cost":"PAY_LIFE","amount":lit(1)}],
+            "effect":[{"op":"UNLESS","payer":{"ref":"CONTROLLER"},"cost":cost,
+                "body":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":lit(5)}]}]});
+        for names in [[SMALL, LARGE], [LARGE, SMALL]] {
+            let mut g = Game::new(vec![card(PROBE, &["Enchantment"], &[], json!([ability]))]);
+            let id = g.spawn(PROBE);
+            for name in names {
+                g.spawn(name);
+            }
+            g.begin(id);
+            for _ in 0..12 {
+                if g.at_main() {
+                    break;
+                }
+                let r = g.request();
+                g.answer(match r.payload {
+                    ChoicePayload::PayManaAndCosts { .. } => R::PayCosts {
+                        auto_pay: true,
+                        methods: vec![],
+                        mana_abilities: vec![],
+                    },
+                    _ => scripted_answer(&r),
+                });
+            }
+            assert_eq!(g.life(), 19, "paid: {names:?} {cost}");
+            assert!(g.board(SMALL).is_empty() && g.board(LARGE).is_empty());
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Property: an independent brute force knows what can be paid.
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Act {
+    Own,
+    Tap,
+    Move,
+}
+
+/// One item of a random cost: what it does to how many objects that fit `fits`.
+#[derive(Clone, Copy, Debug)]
+struct Pay {
+    act: Act,
+    fits: usize,
+    count: usize,
+}
+
+const FITS: [fn(&str) -> bool; 4] = [
+    |name| [SMALL, LARGE, GEAR, FRAME, PROBE].contains(&name),
+    |name| [OTHER, FOOD, GEAR, FRAME, PROBE].contains(&name),
+    |name| [LARGE, FRAME].contains(&name),
+    |name| [GEAR, FRAME, PROBE].contains(&name),
+];
+
+fn selector(fits: usize) -> Value {
+    match fits {
+        0 => creatures(),
+        1 => artifacts(),
+        2 => strong(),
+        _ => permanents(json!([artifact(), creature()])),
+    }
+}
+
+/// A permanent: its id, its name, and whether it is gone and tapped.
+type Piece = (ObjectId, &'static str, bool, bool);
+
+/// What a payment can pick for `pay`, in the order the question lists it. `due`: the own {T} is
+/// unpaid. `symbol`: the cost has one.
+fn eligible(board: &[Piece], pay: Pay, due: bool, symbol: bool) -> Vec<usize> {
+    let mut all: Vec<usize> = (0..board.len())
+        .filter(|&i| {
+            let (_, name, gone, tapped) = board[i];
+            let source_ok = name != PROBE || !due || pay.act == Act::Move && !tapped;
+            !gone && FITS[pay.fits](name) && source_ok && !(pay.act == Act::Tap && tapped)
+        })
+        .collect();
+    if symbol && pay.act == Act::Move {
+        all.sort_by_key(|&i| (board[i].1 == PROBE, i));
+    }
+    all
+}
+
+fn act(board: &mut [Piece], pay: Pay, picked: &[usize], due: &mut bool) {
+    for &i in picked {
+        if pay.act == Act::Move {
+            board[i].2 = true;
+            *due &= board[i].1 != PROBE;
+        } else {
+            board[i].3 = true;
+        }
+    }
+}
+
+fn subsets(all: &[usize], n: usize) -> Vec<Vec<usize>> {
+    if n == 0 {
+        return vec![vec![]];
+    }
+    let mut out = Vec::new();
+    for (at, &first) in all.iter().enumerate() {
+        for mut rest in subsets(&all[at + 1..], n - 1) {
+            rest.insert(0, first);
+            out.push(rest);
+        }
+    }
+    out
+}
+
+/// The first assignment that pays `items`, by trying all.
+fn brute(board: &[Piece], items: &[Pay], due: bool, symbol: bool) -> Option<Vec<Vec<usize>>> {
+    let Some((&pay, rest)) = items.split_first() else {
+        return Some(vec![]);
+    };
+    if pay.act == Act::Own {
+        let mut board = board.to_vec();
+        if due {
+            let source = board.iter_mut().find(|p| p.1 == PROBE).unwrap();
+            if source.2 || source.3 {
+                return None;
+            }
+            source.3 = true;
+        }
+        let mut found = brute(&board, rest, false, symbol)?;
+        found.insert(0, vec![]);
+        return Some(found);
+    }
+    for picked in subsets(&eligible(board, pay, due, symbol), pay.count) {
+        let (mut next, mut due) = (board.to_vec(), due);
+        act(&mut next, pay, &picked, &mut due);
+        if let Some(mut found) = brute(&next, rest, due, symbol) {
+            found.insert(0, picked);
+            return Some(found);
+        }
+    }
+    None
+}
+
+/// REQ-CAST-001, REQ-API-002, REQ-DSL-007, REQ-CORE-006, CR 601.2h, 118.3: for random costs and
+/// boards an ability is offered exactly if some assignment pays it. Every question lists exactly the
+/// objects of such assignments, its default is the first, and a random answer is paid or reversed
+/// as the brute force says.
+#[test]
+fn req_cast_001_offers_and_questions_match_a_brute_force() {
+    let mut rng = Rng::new(448);
+    let (mut offers, mut questions, mut reversed, mut shorter) = (0, 0, 0, 0);
+    for round in 0..260 {
+        let mut items: Vec<Pay> = (0..2 + rng.below(3))
+            .map(|_| Pay {
+                act: if rng.below(3) == 0 {
+                    Act::Tap
+                } else {
+                    Act::Move
+                },
+                fits: usize::try_from(rng.below(4)).unwrap(),
+                count: 1 + usize::from(rng.below(4) == 0),
+            })
+            .collect();
+        let symbol = rng.flip();
+        if symbol {
+            let at = usize::try_from(rng.below(items.len() as u64 + 1)).unwrap();
+            let own = Pay {
+                act: Act::Own,
+                fits: 0,
+                count: 0,
+            };
+            items.insert(at, own);
+        }
+        let node = |rng: &mut Rng, pay: &Pay| {
+            let n = i64::try_from(pay.count).unwrap();
+            match pay.act {
+                Act::Own => tap(),
+                Act::Tap => json!({"cost":"TAP_OBJECTS","selector":selector(pay.fits),
+                    "count":lit(n)}),
+                Act::Move if rng.flip() => exile_n(selector(pay.fits), n),
+                Act::Move => sacrifice_n(selector(pay.fits), n),
+            }
+        };
+        let nodes: Vec<Value> = items.iter().map(|pay| node(&mut rng, pay)).collect();
+        // Any part of the cost can be a COMPOSITE.
+        let from = usize::try_from(rng.below(nodes.len() as u64)).unwrap();
+        let cost = match rng.below(3) {
+            0 => json!(nodes),
+            _ => json!([&nodes[..from], &[composite(json!(nodes[from..]))]].concat()),
+        };
+        let types = ["Artifact", "Creature"];
+        let source = card(PROBE, &types, &[], json!([go(&cost), haste()]));
+        let mut g = Game::new(vec![source]);
+        let n = 2 + rng.below(4);
+        let place = rng.below(n);
+        let mut board: Vec<Piece> = Vec::new();
+        for i in 0..n {
+            let any = [SMALL, LARGE, OTHER, GEAR, FRAME];
+            let name = match i == place {
+                true => PROBE,
+                false => any[usize::try_from(rng.below(5)).unwrap()],
+            };
+            let id = g.spawn(name);
+            let tapped = rng.below(5) == 0;
+            g.set_tapped(id, tapped);
+            board.push((id, name, false, tapped));
+        }
+        let id = board[usize::try_from(place).unwrap()].0;
+        let context = format!("round {round}: {cost} {board:?}");
+        let payable = brute(&board, &items, symbol, symbol).is_some();
+        assert_eq!(g.offered(id, "go"), payable, "{context}");
+        if !payable {
+            continue;
+        }
+        offers += 1;
+        let before = g.board_state();
+        let mut request = g.begin(id);
+        let mut due = symbol;
+        let mut fails = false;
+        for (at, &pay) in items.iter().enumerate() {
+            let rest = &items[at..];
+            if pay.act == Act::Own {
+                if due {
+                    board.iter_mut().find(|p| p.1 == PROBE).unwrap().3 = true;
+                }
+                due = false;
+                continue;
+            }
+            let Some(first) = brute(&board, rest, due, symbol) else {
+                fails = true;
+                break;
+            };
+            let all = eligible(&board, pay, due, symbol);
+            let good: Vec<Vec<usize>> = subsets(&all, pay.count)
+                .into_iter()
+                .filter(|picked| {
+                    let (mut next, mut due) = (board.clone(), due);
+                    act(&mut next, pay, picked, &mut due);
+                    brute(&next, &rest[1..], due, symbol).is_some()
+                })
+                .collect();
+            let listed: Vec<usize> = all
+                .iter()
+                .copied()
+                .filter(|i| good.iter().any(|picked| picked.contains(i)))
+                .collect();
+            shorter += u32::from(listed.len() < all.len());
+            let ids = |at: &[usize]| at.iter().map(|&i| board[i].0).collect::<Vec<_>>();
+            let picked = if listed.len() == pay.count {
+                listed
+            } else {
+                questions += 1;
+                assert_eq!(candidates(&request), ids(&listed), "{at} {context}");
+                assert_eq!(
+                    request.default_on_timeout,
+                    pick(&ids(&first[0])),
+                    "{at} {context}"
+                );
+                let of = subsets(&listed, pay.count);
+                let picked = of[usize::try_from(rng.below(of.len() as u64)).unwrap()].clone();
+                g.answer(pick(&ids(&picked)));
+                g.order_cards();
+                request = g.request();
+                picked
+            };
+            act(&mut board, pay, &picked, &mut due);
+        }
+        if fails {
+            reversed += 1;
+            assert!(g.at_main(), "{context}: {:?}", g.request());
+            assert_eq!(g.board_state(), before, "{context}");
+        } else {
+            g.settle();
+        }
+        assert_eq!(g.life(), 20 + i64::from(!fails), "{context}");
+    }
+    let seen = format!("{offers} offers, {questions} questions, {reversed} reversed, {shorter}");
+    assert!(offers > 60 && questions > 40 && shorter > 20, "{seen}");
+}

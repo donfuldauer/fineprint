@@ -611,26 +611,34 @@ fn req_cast_001_the_source_is_picked_when_nothing_else_suffices() {
     }
 }
 
-/// REQ-CAST-001, CR 601.2h: once {T} is paid as listed, the default is the lowest id as before.
+/// REQ-CAST-001, CR 601.2h: once {T} is paid as listed, the source still comes last (#448).
 /// "{T}, sacrifice a creature, sacrifice an artifact" with a creature as the source and one
-/// artifact creature stays on offer because of that.
+/// artifact creature is payable all the same, because the picks look ahead.
 #[test]
-fn req_cast_001_a_source_whose_symbol_is_paid_keeps_its_place() {
+fn req_cast_001_a_source_whose_symbol_is_paid_comes_last() {
     let creatures = json!({"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"});
-    let cost = json!([tap(), sacrifice_of(creatures, 1), sacrifice()]);
     let haste = json!({"kind":"KEYWORD","abilityId":"h","keyword":"HASTE"});
-    let mut g = Game::new(vec![
-        card(PROBE, &["Creature"], &[], json!([go(&cost), haste])),
-        card("test.both", &["Artifact", "Creature"], &[], json!([])),
-    ]);
-    let id = g.spawn(PROBE);
-    let both = g.spawn("test.both");
-    let r = g.begin(id);
-    assert_eq!(candidates(&r), [id, both]);
-    assert_eq!(r.default_on_timeout, pick(&[id]));
-    g.settle();
-    assert_eq!(g.life(), 21);
+    let game = |cost: &Value| {
+        let mut g = Game::new(vec![
+            card(PROBE, &["Creature"], &[], json!([go(cost), haste])),
+            card("test.both", &["Artifact", "Creature"], &[], json!([])),
+        ]);
+        let id = g.spawn(PROBE);
+        let both = g.spawn("test.both");
+        (g, id, both)
+    };
+    let cost = json!([tap(), sacrifice_of(creatures.clone(), 1), sacrifice()]);
+    let (mut g, id, both) = game(&cost);
+    g.pay(id);
     assert!(g.board(PROBE).is_empty() && g.board("test.both").is_empty());
+    assert_eq!(g.log[1..3], [("move", id.get()), ("move", both.get())]);
+    let cost = json!([tap(), sacrifice_of(creatures, 1)]);
+    let (mut g, id, both) = game(&cost);
+    let r = g.begin(id);
+    assert_eq!(candidates(&r), [both, id]);
+    assert_eq!(r.default_on_timeout, pick(&[both]));
+    g.settle();
+    assert_eq!((g.life(), g.board(PROBE)), (21, vec![id]));
 }
 
 /// The first `n` of {T}, {Q}, {T}, {Q}, ...
@@ -702,7 +710,8 @@ fn req_cast_001_more_than_four_symbols_are_not_paid_early() {
 }
 
 /// REQ-CAST-001, REQ-DSL-007, CR 601.2h: once "{T}, {Q}" is paid the source comes last too, so a
-/// later part of the cost that needs it still finds it. Such costs were always on offer.
+/// later part of the cost that needs it still finds it. Such costs were always on offer. If the
+/// source would be missing later, nobody is asked about it (#448).
 #[test]
 fn req_cast_001_a_source_untapped_again_is_kept_for_later_parts() {
     let foods = json!({"zones":["BATTLEFIELD"],"pred":"HAS_SUBTYPE","value":{"name":"Food"}});
@@ -719,13 +728,13 @@ fn req_cast_001_a_source_untapped_again_is_kept_for_later_parts() {
             let other = g.spawn(OTHER);
             let kind = "charge".to_owned();
             g.mutate(id, PermanentMutation::SetCounter { kind, amount: 1 });
-            assert_eq!(candidates(&g.begin(id)), [other, id], "{cost}");
-            g.settle();
-            assert_eq!(g.life(), 21, "{cost}");
+            g.pay(id);
             assert_eq!(g.board(PROBE), [id], "{cost}");
+            assert_eq!(g.events_of(other).len(), 1, "{cost}");
         }
     }
-    // An exile that names another zone lists the source by its id, as it always did.
+    // Without such a part the source is the last candidate, also for an exile that names another
+    // zone.
     let mut either = artifacts();
     either["zones"] = json!(["BATTLEFIELD", "GRAVEYARD"]);
     let exile = json!({"cost":"EXILE_FROM_ZONE","zone":"GRAVEYARD","selector":either,
@@ -733,13 +742,14 @@ fn req_cast_001_a_source_untapped_again_is_kept_for_later_parts() {
     let cost = json!([composite(json!([tap(), untap(), exile, sacrifice()]))]);
     let (mut g, id) = Game::probe(&cost);
     let other = g.spawn(OTHER);
-    assert_eq!(candidates(&g.begin(id)), [id, other]);
+    assert_eq!(candidates(&g.begin(id)), [other, id]);
     g.settle();
     assert_eq!(g.life(), 21);
 }
 
 /// REQ-CAST-001, REQ-DSL-007, CR 601.2h, 701.26a, 701.67a: a cost that taps a permanent or pays
-/// waterbend never uses up the source that can still pay its own {T}, also next to a sacrifice.
+/// waterbend never uses up the source that can still pay its own {T}, also next to a sacrifice. One
+/// other artifact is enough for both: if the sacrifice comes first it takes the source (#448).
 #[test]
 fn req_cast_001_the_source_never_pays_a_tap_pick() {
     for tapping in [tap_artifact(), waterbend()] {
@@ -750,24 +760,21 @@ fn req_cast_001_the_source_never_pays_a_tap_pick() {
             json!([composite(json!([sacrifice(), tapping, tap()]))]),
         ] {
             assert!(!offered_alone(&cost, false), "{cost}");
-            let sacrifices = cost.to_string().contains("SACRIFICE");
-            // Taken in order, the sacrifice listed first uses up the only other artifact.
-            let needed = 1 + u32::from(
-                cost.to_string().find("SACRIFICE")
-                    < cost.to_string().find(tapping["cost"].as_str().unwrap())
-                    && sacrifices,
-            );
+            // Listed first, the sacrifice takes the source if the tap needs the only other one.
+            let sacrifice_first = cost.to_string().find("SACRIFICE")
+                < cost.to_string().find(tapping["cost"].as_str().unwrap())
+                && cost.to_string().contains("SACRIFICE");
             for n in 1..=2 {
                 let (mut g, id) = Game::probe(&cost);
                 for _ in 0..n {
                     g.spawn(OTHER);
                 }
-                assert_eq!(g.offered(id, "go"), n >= needed, "{n} {cost}");
-                if n < needed {
-                    continue;
-                }
                 g.pay(id);
-                assert_eq!(g.events_of(id), ["tap"], "{cost}");
+                let events: &[&str] = match n == 1 && sacrifice_first {
+                    true => &["tap", "move"],
+                    false => &["tap"],
+                };
+                assert_eq!(g.events_of(id), events, "{cost}");
                 assert_eq!(g.log.iter().filter(|e| e.0 == "tap").count(), 2, "{cost}");
             }
         }
@@ -939,26 +946,40 @@ fn req_cast_001_a_mana_ability_leaves_the_outer_symbol_alone() {
 /// {T}, restores everything, and the next activation works.
 #[test]
 fn req_cast_001_an_undone_payment_takes_the_early_tap_back() {
-    // Of the two artifacts one is a Food: sacrificing both the Food (the source) and then nothing
-    // else fits the second pick.
+    // Two artifacts are sacrificed first and a Food last. The source and another one are the only
+    // Foods: each can go first, but not both.
     let foods = json!({"zones":["BATTLEFIELD"],"pred":"HAS_SUBTYPE","value":{"name":"Food"}});
-    let cost = json!([pay_mana(), sacrifice(), tap(), sacrifice_of(foods, 1)]);
-    let (mut g, id) = Game::probe(&cost);
+    let cost = json!([
+        pay_mana(),
+        sacrifice_of(artifacts(), 2),
+        tap(),
+        sacrifice_of(foods, 1)
+    ]);
+    const SECOND: &str = "test.second";
+    let mut g = Game::new(vec![
+        probe(&cost),
+        card(SECOND, &["Artifact"], &["Food"], json!([])),
+    ]);
+    let id = g.spawn(PROBE);
     let other = g.spawn(OTHER);
+    let second = g.spawn(SECOND);
     g.spawn(FONT);
     let before = g.whole_view();
     g.begin(id);
     g.answer(R::CancelAndRollback);
     assert!(g.at_main());
     assert_eq!(g.whole_view(), before);
-    // The source for the first pick: its {T} is paid, then no Food is left.
+    // Both Foods for the first pick: the {T} of the source is paid, then no Food is left.
     g.begin(id);
     let mut asked = false;
     for _ in 0..10 {
         let r = g.request();
         if matches!(r.payload, ChoicePayload::SelectObjectsFromZone { .. }) {
-            assert_eq!(candidates(&r), [other, id]);
-            g.answer(pick(&[id]));
+            assert_eq!(candidates(&r), [other, second, id]);
+            g.answer(pick(&[second, id]));
+            while matches!(g.request().payload, ChoicePayload::OrderCards { .. }) {
+                g.answer(g.request().default_on_timeout);
+            }
             asked = true;
             break;
         }
@@ -1112,17 +1133,18 @@ fn req_cast_001_a_source_that_stays_after_an_early_untap_comes_last() {
 }
 
 /// REQ-CAST-001, REQ-EVENT-001, CR 601.2h, 118.11: a source that stays although it was sacrificed
-/// after its {T} was paid as listed keeps its place by id.
+/// after its {T} was paid as listed comes last too (#448).
 #[test]
-fn req_cast_001_a_source_that_stays_after_its_tap_keeps_its_place() {
+fn req_cast_001_a_source_that_stays_after_its_tap_comes_last() {
     let costs = json!([tap(), sacrifice_self(), sacrifice()]);
     let (mut g, id, other) = after_a_skipped_sacrifice(costs);
     let r = g.request();
-    assert_eq!(candidates(&r), [id, other]);
-    assert_eq!(r.default_on_timeout, pick(&[id]));
+    assert_eq!(candidates(&r), [other, id]);
+    assert_eq!(r.default_on_timeout, pick(&[other]));
     g.settle();
     assert_eq!(g.life(), 21);
-    assert_eq!(g.board(OTHER), [other]);
+    assert_eq!(g.board(PROBE), [id]);
+    assert!(g.board(OTHER).is_empty());
 }
 
 /// REQ-DSL-007, REQ-EVENT-001, CR 118.11: the sacrifice after the early {T} is replaced too.

@@ -88,8 +88,8 @@ use fineprint_dsl::ability::{CostAST, RuleKind};
 use serde_json::Value;
 
 use crate::casting::{
-    CostBasis, CostError, LockedCost, ManaActivation, ManaComponent, PayError, PayOutcome,
-    PayRolledBack, PayState, PayStopReason, determine_total_cost, pay_total_cost,
+    CostBasis, CostError, ItemsAhead, LockedCost, ManaActivation, ManaComponent, PayError,
+    PayOutcome, PayRolledBack, PayState, PayStopReason, determine_total_cost, pay_total_cost,
 };
 use crate::choice::{ChoiceContext, ChoiceError, ChoicePayload, ChoiceTarget, Interrupt};
 use crate::layers::{CostStages, RuleEntry, RuleSet};
@@ -1048,6 +1048,27 @@ impl<S: PayState> PayState for NoCastHooks<S> {
 
     fn cost_is_late(&self, player: PlayerId, item: &CostAST) -> bool {
         self.inner.cost_is_late(player, item)
+    }
+
+    fn begin_items(&mut self, player: PlayerId, stack_object: ObjectId, items: &[&CostAST]) {
+        self.inner.begin_items(player, stack_object, items);
+    }
+
+    fn items_ahead(&self) -> Option<&ItemsAhead> {
+        self.inner.items_ahead()
+    }
+
+    fn set_items_ahead(&mut self, ahead: Option<ItemsAhead>) {
+        self.inner.set_items_ahead(ahead);
+    }
+
+    fn pool_pays_items(
+        &self,
+        player: PlayerId,
+        stack_object: ObjectId,
+        items: &[&CostAST],
+    ) -> bool {
+        self.inner.pool_pays_items(player, stack_object, items)
     }
 
     fn pay_cost_item(

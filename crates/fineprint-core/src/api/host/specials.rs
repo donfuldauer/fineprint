@@ -188,28 +188,68 @@ impl World {
                     let ManaPart::Payable(m) = cost.mana() else {
                         return false;
                     };
-                    let mut scratch = self.clone();
-                    if (cost.life_payment() > 0
-                        && scratch.pay_life(p, cost.life_payment()).is_err())
-                        || cost
-                            .other()
-                            .iter()
-                            .any(|node| scratch.pay_cost_item(p, id, node).is_err())
-                    {
-                        return false;
-                    }
-                    !preview_auto_tap_with(
-                        scratch.mana_pool(p),
-                        &scratch.mana_sources(p),
-                        |s| scratch.mana_ability_uses_up_source(p, s.source, &s.ability_id),
-                        m,
-                        &SpendPurpose::new(["special"]),
-                        1,
-                    )
-                    .is_empty()
+                    self.can_pay_special(p, id, &cost, m)
                 })
             })
             .collect()
+    }
+
+    /// Whether `p` can pay `cost`, whose mana is `m`, for a special action with `id`.
+    fn can_pay_special(
+        &self,
+        p: PlayerId,
+        id: ObjectId,
+        cost: &LockedCost,
+        m: &casting::ManaComponent,
+    ) -> bool {
+        let purpose = SpendPurpose::new(["special"]);
+        let plans = |board: &World, limit| {
+            preview_auto_tap_with(
+                board.mana_pool(p),
+                &board.mana_sources(p),
+                |s| board.mana_ability_uses_up_source(p, s.source, &s.ability_id),
+                m,
+                &purpose,
+                limit,
+            )
+        };
+        let mut scratch = self.clone();
+        if cost.life_payment() > 0 && scratch.pay_life(p, cost.life_payment()).is_err() {
+            return false;
+        }
+        let items = casting::payment_order(self, p, cost.other());
+        if items.is_empty() {
+            return !plans(&scratch, 1).is_empty();
+        }
+        // The first picks, and the mana from what they leave.
+        let before = scratch.clone();
+        scratch.play.items_ahead = Some(casting::ItemsAhead::nothing());
+        if items
+            .iter()
+            .all(|node| scratch.pay_cost_item(p, id, node).is_ok())
+            && !plans(&scratch, 1).is_empty()
+        {
+            return true;
+        }
+        // CR 116.2, 601.2g. The payment makes the mana first, and what made it can still be picked.
+        let mut budget = casting::Budget::new();
+        plans(&before, crate::mana::MAX_SOLUTIONS)
+            .into_iter()
+            .any(|plan| {
+                let mut board = before.clone();
+                let made = plan.activations.iter().all(|a| {
+                    board
+                        .activate_mana_ability(p, a.source, &a.ability_id)
+                        .is_ok()
+                });
+                let pool = board.mana_pool(p);
+                let Some(payment) = crate::mana::plan_payment(pool, m, &purpose).filter(|_| made)
+                else {
+                    return false;
+                };
+                crate::mana::spend(board.mana_pool_mut(p), &payment);
+                casting::payable(&board, p, id, id, &items, &mut budget)
+            })
     }
 
     pub(super) fn pay_special(
