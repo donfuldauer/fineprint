@@ -79,6 +79,8 @@ pub(in crate::api) struct Unfinished {
     pub(in crate::api) zones: Zones,
     pub(in crate::api) permanents: Permanents,
     pub(in crate::api) knowledge: crate::knowledge::Knowledge,
+    /// The whole world, in a run that records what it shows for a determinized fork.
+    pub(in crate::api) world: Option<std::sync::Arc<World>>,
 }
 
 #[derive(Clone, Debug, Default)]

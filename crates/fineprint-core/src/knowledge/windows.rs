@@ -73,6 +73,10 @@ impl Knowledge {
         self.shows = Shows(Some(Arc::default()));
     }
 
+    pub(crate) fn records_shows(&self) -> bool {
+        self.shows.0.is_some()
+    }
+
     /// The cards recorded as shown to one of `players`, in order, repetitions included.
     pub(crate) fn shown_to(&self, players: &BTreeSet<PlayerId>) -> Vec<CardId> {
         let shows = self.shows.0.iter().flat_map(|shows| shows.iter());

@@ -886,31 +886,11 @@ impl Session {
 
     /// The view source over the live world with `knowledge`.
     fn view_source<'a>(&'a self, id: MatchSessionId, knowledge: &'a Knowledge) -> ViewSource<'a> {
-        let w = &self.live;
-        let source = ViewSource::new(
-            &w.game,
-            &w.zones,
-            &w.permanents,
-            &w.memories,
-            knowledge,
-            &w.defs,
-        )
-        .with_priority(self.pending())
-        .with_planar(w.play.variants.planar())
-        .with_stack(w.stack_entries())
-        .with_command_damage(&w.play.command.damage)
-        .with_control(&w.play.control)
-        .with_events(&w.events)
-        .with_play_state(&w.play.pools, &w.play.lands, &w.play.rules)
-        .with_back_faces(&w.play.back_faces)
-        .with_format(&w.format)
-        .with_state_version(self.state_version())
-        .with_match_id(&format!("match-{}", id.0))
-        .with_sandboxed(self.sandbox.sandboxed());
-        match w.play.day_night {
-            Some(value) => source.with_day_night(value),
-            None => source,
-        }
+        world_source(&self.live, knowledge)
+            .with_priority(self.pending())
+            .with_state_version(self.state_version())
+            .with_match_id(&format!("match-{}", id.0))
+            .with_sandboxed(self.sandbox.sandboxed())
     }
 
     fn is_over(&self) -> bool {
@@ -1248,6 +1228,57 @@ impl Session {
             state: self.live.game.serialize().map_err(internal)?,
         })
     }
+}
+
+/// The view source over `w` with `knowledge`, without anything of the session.
+pub(super) fn world_source<'a>(w: &'a World, knowledge: &'a Knowledge) -> ViewSource<'a> {
+    let source = ViewSource::new(
+        &w.game,
+        &w.zones,
+        &w.permanents,
+        &w.memories,
+        knowledge,
+        &w.defs,
+    )
+    .with_planar(w.play.variants.planar())
+    .with_stack(w.stack_entries())
+    .with_command_damage(&w.play.command.damage)
+    .with_control(&w.play.control)
+    .with_events(&w.events)
+    .with_play_state(&w.play.pools, &w.play.lands, &w.play.rules)
+    .with_back_faces(&w.play.back_faces)
+    .with_format(&w.format);
+    match w.play.day_night {
+        Some(value) => source.with_day_night(value),
+        None => source,
+    }
+}
+
+/// What `viewer` sees of `w` through `source`.
+pub(super) fn world_view(
+    w: &World,
+    source: &ViewSource<'_>,
+    viewer: Viewer,
+) -> Result<RedactedGameStateView, ApiError> {
+    let mut view = project_view(source, viewer).map_err(|e| match e {
+        ViewError::UnknownPlayer(_) => ApiError::UnknownPlayer,
+        other => internal(other),
+    })?;
+    view.zones.ante = w.ante_view();
+    if let Viewer::Player(p) = viewer
+        && let Some(options) = w.play.companion_options.get(&p)
+        && let Some(owner) = view
+            .players
+            .iter_mut()
+            .find(|o| o.player_id == crate::view::player_wire(p))
+    {
+        owner.designations.companion_options = options
+            .iter()
+            .map(|(&id, name)| (crate::view::object_wire(id), name.clone()))
+            .collect();
+    }
+    view.zones.agenda_reveals = w.agenda_reveals();
+    Ok(view)
 }
 
 /// The match checkpoint of the recorded world `w` inside `parent`, without a shortcut (CR-098).
@@ -2223,27 +2254,11 @@ impl IRulesEngine for RulesEngine {
         if let Viewer::Player(p) = viewer {
             s.check_player(p)?;
         }
-        let knowledge = &s.live.play.knowledge;
-        let mut view =
-            project_view(&s.view_source(session, knowledge), viewer).map_err(|e| match e {
-                ViewError::UnknownPlayer(_) => ApiError::UnknownPlayer,
-                other => internal(other),
-            })?;
-        view.zones.ante = s.live.ante_view();
-        if let Viewer::Player(p) = viewer
-            && let Some(options) = s.live.play.companion_options.get(&p)
-            && let Some(owner) = view
-                .players
-                .iter_mut()
-                .find(|o| o.player_id == crate::view::player_wire(p))
-        {
-            owner.designations.companion_options = options
-                .iter()
-                .map(|(&id, name)| (crate::view::object_wire(id), name.clone()))
-                .collect();
-        }
-        view.zones.agenda_reveals = s.live.agenda_reveals();
-        Ok(view)
+        world_view(
+            &s.live,
+            &s.view_source(session, &s.live.play.knowledge),
+            viewer,
+        )
     }
 }
 

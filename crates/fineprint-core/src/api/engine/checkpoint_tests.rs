@@ -1247,7 +1247,7 @@ fn req_api_004_card_known_before_a_secret_pick_does_not_leak() {
             let real = picks(&known)[0].0;
             assert_ne!(real, picks(&other)[0].0);
             let mut picked = BTreeSet::new();
-            for salt in 0..12 {
+            for salt in 0..40 {
                 let fork = sampled(&mut known, salt);
                 assert!(fork == sampled(&mut other, salt), "{at} {salt}");
                 assert_eq!(fork.2.len(), 1);
@@ -1455,4 +1455,194 @@ fn req_nfr_006_answer_before_a_restart_is_covered() {
         t.pass_until(|_, q| is_priority(q));
         (checkpoint, t.life(P1))
     });
+}
+
+/// Artifacts by mana value. Two of them have the same value.
+const VALUED: [(&str, u32); 4] = [
+    ("test.live_two", 2),
+    ("test.live_pair", 2),
+    ("test.live_three", 3),
+    ("test.live_five", 5),
+];
+
+fn value_of(name: &str) -> i64 {
+    let found = VALUED.iter().find(|(id, _)| *id == name);
+    found.map_or(0, |&(_, n)| n.into())
+}
+
+/// Player 2 secretly puts a card of `name` from their library or hand on top of their library, and
+/// player 1 gains life equal to its mana value. The match waits at a question of the same
+/// resolution, in a child game that begins after it (`child`), or at the order of two triggers
+/// after it (`after`).
+fn valued(what: Secretly, name: &str, child: bool, after: bool, known: bool) -> Table {
+    let foe = json!({"ref": "EACH_OPPONENT"});
+    let mut act = match what {
+        Secretly::Finds => json!({"op": "SEARCH_LIBRARY", "player": foe, "position": "TOP",
+            "count": {"LITERAL": 1}, "selector": {"zones": ["LIBRARY"], "pred": "HAS_CARD_TYPE",
+                "value": {"name": "Artifact"}}}),
+        Secretly::PutsBack => json!({"op": "MOVE", "position": "TOP",
+            "objects": {"zones": ["HAND"], "pred": "OWNED_BY", "player": foe},
+            "choice": {"kind": "OBJECTS", "chooser": foe,
+                "min": {"LITERAL": 1}, "max": {"LITERAL": 1}}}),
+    };
+    act["toZone"] = json!("LIBRARY");
+    let top = json!({"zones": ["LIBRARY"], "pred": "OWNED_BY", "player": foe,
+        "count": {"LITERAL": 1}, "ordering": {"by": "ZONE_POSITION", "direction": "ASC"}});
+    let value = json!({"ATTR": {"ref": "BOUND", "var": "$it", "attr": "MANA_VALUE"}});
+    let mut effect = vec![
+        act,
+        json!({"op": "FOR_EACH", "iterator": top, "bind": "$it",
+            "body": [{"op": "GAIN_LIFE", "player": you(), "amount": value}]}),
+    ];
+    if child {
+        effect.push(native("native.subgame.start", json!({})));
+    }
+    if !after {
+        effect.push(may(gain(1)));
+    }
+    let on_gain = |id: &str| {
+        json!({"kind": "TRIGGERED", "abilityId": id, "effect": [draws_nothing()],
+            "trigger": {"mode": "EVENT", "event": {"kind": "LIFE_GAINED", "subject": you()}}})
+    };
+    let watcher = card(OTHER, "Artifact", json!([on_gain("a"), on_gain("b")]));
+    let mut main = vec![spell(SPELL, json!(effect))];
+    main.extend(VALUED.map(|(id, n)| {
+        let mut d = card(id, "Artifact", json!([]));
+        d.faces[0].mana_cost = ManaCostDSL::parse(&format!("{{{n}}}")).ok();
+        d.seal().unwrap()
+    }));
+    let mut t = Table::with(&main, &[watcher], 2, |c| {
+        c.format.format_id = "subgame".into();
+        c.format.starting_hand_size = 20;
+    });
+    if after {
+        t.spawn(OTHER, P1);
+    }
+    let zone = match what {
+        Secretly::Finds => ZoneId::Library(P2),
+        Secretly::PutsBack => ZoneId::Hand(P2),
+    };
+    let w = t.live();
+    let is = |&id: &ObjectId| w.defs[&w.zones.object(id).unwrap().card].card_def_id == name;
+    let object = w.zones.contents(zone).into_iter().find(is).unwrap();
+    if known {
+        let command = SandboxCommand::RevealTo {
+            object,
+            viewers: vec![P1],
+        };
+        t.sandbox(command, false);
+    }
+    t.act(P1, SPELL, None);
+    t.pass_until(|_, q| matches!(q.payload, ChoicePayload::SelectObjectsFromZone { .. }));
+    t.answer(R::SubmitObjectSelection {
+        objects: vec![object],
+    });
+    if child {
+        assert_eq!(t.session().parents.len(), 1);
+    } else if after {
+        assert_eq!(
+            t.question().choice_type,
+            ChoiceType::OrderSimultaneousTriggers
+        );
+        assert_eq!(t.life(P1), 20 + value_of(name));
+    } else {
+        assert!(asks(&t.question(), &R::Yes));
+    }
+    t
+}
+
+fn draws_nothing() -> Value {
+    json!({"op": "DRAW", "player": you(), "count": {"LITERAL": 0}})
+}
+
+/// The places where a match of [`valued`] can wait: `child` and `after`.
+const WAITS: [(bool, bool); 3] = [(false, false), (true, false), (false, true)];
+
+/// REQ-API-004. If a public result depends on a card that another player picked in secret, the
+/// sampled pick has the same result: the viewer saw it.
+#[test]
+fn req_api_004_sampled_pick_fits_its_public_result() {
+    for what in [Secretly::Finds, Secretly::PutsBack] {
+        for (child, after) in WAITS {
+            for (name, value) in VALUED {
+                let at = format!("{what:?} {child} {after} {name}");
+                let mut t = valued(what, name, child, after, false);
+                assert_eq!(picks(&t)[0].1, name);
+                for salt in 0..6 {
+                    let fork = sampled(&mut t, salt).2;
+                    assert_eq!(value_of(&fork[0].1), i64::from(value), "{at} {salt}");
+                }
+            }
+        }
+    }
+}
+
+/// REQ-API-004, REQ-CORE-004. Picks with the same public result look the same to the viewer, so
+/// the forks are equal, and the sample can be any card with that result.
+#[test]
+fn req_api_004_picks_with_the_same_public_result_do_not_leak() {
+    for what in [Secretly::Finds, Secretly::PutsBack] {
+        for (child, after) in WAITS {
+            if what == Secretly::PutsBack && after {
+                // The card has left the hand for good, and the physical ids of the hidden cards
+                // in a hand still tell which one (issue #454).
+                continue;
+            }
+            let at = format!("{what:?} {child} {after}");
+            let mut all =
+                ["test.live_two", "test.live_pair"].map(|n| valued(what, n, child, after, false));
+            assert_eq!(seen(&all[0]), seen(&all[1]), "{at}");
+            assert_ne!(picks(&all[0]), picks(&all[1]), "{at}");
+            let mut names = BTreeSet::new();
+            for salt in 0..12 {
+                let [a, b] = all.each_mut().map(|t| sampled(t, salt));
+                assert!(a == b, "{at} {salt}");
+                names.insert(a.2[0].1.clone());
+            }
+            assert_eq!(names.len(), 2, "{at}");
+        }
+    }
+}
+
+/// REQ-API-004. A pick that alone explains what the viewer saw is kept: they can work it out.
+/// Without such a card in the sample the fork is refused.
+#[test]
+fn req_api_004_only_pick_that_fits_is_kept_or_the_fork_is_refused() {
+    let only = "test.live_five";
+    for known in [true, false] {
+        let mut t = valued(Secretly::Finds, only, false, false, known);
+        // Player 2 has no other card of that value left in the library.
+        let real = picks(&t);
+        let base = outer(&t).base();
+        let library = base.zones.contents(ZoneId::Library(P2)).into_iter();
+        let fits = library
+            .filter(|&id| base.defs[&base.zones.object(id).unwrap().card].card_def_id == only);
+        let alone = fits.count() == 1;
+        for salt in 0..12 {
+            let options = ForkOptions {
+                determinize_for: Some(P1),
+                fork_salt: Some(salt),
+                ..Default::default()
+            };
+            let own = t.id;
+            match t.e.fork_match(own, options) {
+                Ok(id) => {
+                    t.id = id;
+                    let picked = picks(&t);
+                    assert_eq!(picked[0].1, only);
+                    assert!(!(known && alone) || picked == real || library_has(&t, only) > 1);
+                    t.id = own;
+                }
+                Err(e) => assert!(!known && matches!(e, ApiError::IllegalResponse(_)), "{e:?}"),
+            }
+        }
+    }
+}
+
+/// How many cards of `name` the library of player 2 had before the pick.
+fn library_has(t: &Table, name: &str) -> usize {
+    let base = outer(t).base();
+    let library = base.zones.contents(ZoneId::Library(P2)).into_iter();
+    let is = |id: &ObjectId| base.defs[&base.zones.object(*id).unwrap().card].card_def_id == name;
+    library.filter(is).count()
 }

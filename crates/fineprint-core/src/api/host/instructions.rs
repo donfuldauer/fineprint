@@ -237,6 +237,12 @@ impl World {
                 zones: self.zones.clone(),
                 permanents: self.permanents.clone(),
                 knowledge: self.play.knowledge.clone(),
+                world: self.play.knowledge.records_shows().then(|| {
+                    let mut world = self.clone();
+                    // The cell would hold itself.
+                    world.play.unfinished = None;
+                    Arc::new(world)
+                }),
             });
         }
     }
