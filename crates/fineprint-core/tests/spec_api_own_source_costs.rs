@@ -681,6 +681,18 @@ fn req_cast_001_more_than_four_symbols_are_not_paid_early() {
             assert_eq!(g.life(), 21);
             assert_eq!(g.events_of(id), events, "{n}");
         }
+        // An exile that names another zone, but can take permanents too, is no different.
+        let mut either = artifacts();
+        either["zones"] = json!(["BATTLEFIELD", "GRAVEYARD"]);
+        let exile = json!({"cost":"EXILE_FROM_ZONE","zone":"GRAVEYARD","selector":either,
+            "count":lit(1)});
+        let cost = json!([composite(json!([vec![exile], symbols(n)].concat()))]);
+        assert_eq!(offered_alone(&cost, false), within, "{n}");
+        let (mut g, id) = Game::probe(&cost);
+        g.spawn(OTHER);
+        g.pay(id);
+        assert_eq!(g.exiled(OTHER), 1, "{n}");
+        assert_eq!(g.events_of(id), events, "{n}");
         // The symbols first: the source moves after them.
         let cost = json!([composite(json!([symbols(n), vec![sacrifice()]].concat()))]);
         let (mut g, id) = Game::probe(&cost);

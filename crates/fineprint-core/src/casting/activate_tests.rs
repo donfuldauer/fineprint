@@ -1912,6 +1912,17 @@ fn own_symbols_paid_in_full_leave_the_source_last() {
         amount: 1,
     };
     assert_eq!(list(2, false, put), ids(&[SOURCE, 12]));
+    // An early {T} is paid like a listed one, also if a replacement keeps the source in play.
+    let mut fake = Fake::new();
+    let mut own = OwnSymbols::of(o(SOURCE), &symbols(1));
+    assert_eq!(
+        own.pay_early(&CostAction::Sacrifice, &ids(&[SOURCE])).len(),
+        1
+    );
+    fake.symbols = Some(own);
+    let action = CostAction::Sacrifice;
+    let list = cost_candidates(&fake, p(1), o(SOURCE), &action, &creature_sel());
+    assert_eq!(list, ids(&[SOURCE, 12]));
 }
 
 /// REQ-CAST-001, CR 118.3: what was picked together with the source must still fit once the
