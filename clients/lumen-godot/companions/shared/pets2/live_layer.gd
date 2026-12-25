@@ -34,6 +34,7 @@ var _bones: Dictionary[StringName, int] = {}
 
 func _process_modification_with_delta(delta: float) -> void:
 	if delta <= 0.0 or not is_inside_tree(): return
+	delta = minf(delta, 0.05)
 	var now := Vector3(turn, sway, shift.x)
 	var rate := ((now - _last) / delta).clampf(-8.0, 8.0)
 	var  k := 1.0 - exp(-30.0 * delta)

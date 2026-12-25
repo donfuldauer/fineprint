@@ -177,7 +177,9 @@ func perform(clip: StringName) -> void: _play(clip)
 
 func _play(clip: StringName, kind := &"") -> void:
 	for i in SLOTS:
-		if tree.get("parameters/Act%d/active" % i): tree.set("parameters/Act%d/request" % i, AnimationNodeOneShot.ONE_SHOT_REQUEST_FADE_OUT)
+		# One that was asked for a moment ago has not begun yet and never will.
+		var begun: bool = tree.get("parameters/Act%d/active" % i)
+		tree.set("parameters/Act%d/request" % i, AnimationNodeOneShot.ONE_SHOT_REQUEST_FADE_OUT if begun else AnimationNodeOneShot.ONE_SHOT_REQUEST_ABORT)
 	_slot = (_slot + 1) % SLOTS
 	(_shots.get_node("Clip%d" % _slot) as AnimationNodeAnimation).animation = clip
 	tree.set("parameters/Act%d/request" % _slot, AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
@@ -320,6 +322,7 @@ static func _damp(from: float, to: float, rate: float, delta: float) -> float: r
 
 ## A moment in a clip. The method tracks of the clips call this.
 func cue(what: String) -> void:
+	if not _due(what): return
 	var detail := what.get_slice(".", 1)
 	match what.get_slice(".", 0):
 		"voice":
@@ -333,6 +336,16 @@ func cue(what: String) -> void:
 			_say("land.C", 0.25, 1.4)
 		"tear": _fire(^"Tear", face)
 		_: _cue(what)
+
+## A clip that fades out for the next one still runs for a moment, but has nothing more to say.
+func _due(what: String) -> bool:
+	if _act == &"": return false
+	var clip := _player.get_animation(_act)
+	var track := clip.find_track(^".", Animation.TYPE_METHOD)
+	if track < 0: return false
+	for key in clip.track_get_key_count(track):
+		if absf(clip.track_get_key_time(track, key) - _act_time) < 0.1 and clip.method_track_get_params(track, key) == [what]: return true
+	return false
 
 ## Names that only one animal knows.
 func _cue(_what: String) -> void: pass
