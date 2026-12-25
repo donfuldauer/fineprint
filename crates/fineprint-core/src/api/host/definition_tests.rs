@@ -880,6 +880,25 @@ fn req_dsl_010_exile_of_a_spell_until_something_is_left_out() {
     }
 }
 
+// REQ-ING-008, REQ-DSL-010. CR 610.3. What is exiled is the permanent that is the target, though the
+// target could have been a spell: the creature leaves, enters again and no fault is reported.
+#[test]
+fn req_dsl_010_exile_of_the_permanent_that_is_a_target_works() {
+    let exile = json!({"op":"EXILE_UNTIL","duration":{"kind":"UNTIL_END_OF_TURN"},
+        "objects":{"zones":["BATTLEFIELD"],"pred":"SAME_AS","ref":"TARGET","slot":0}});
+    let run = json!([{"kind":"SPELL","abilityId":"run","effect":[exile, gain(&lit(4))],
+        "targets":[{"slot":0,"min":1,"max":1,
+            "selector":{"zones":["BATTLEFIELD","STACK"],"pred":"IS_CREATURE"}}]}]);
+    let next = card("test.next", "Sorcery", "{0}", run);
+    assert_eq!(registered(&next), (SupportStatus::AutoParsed, vec![]));
+    let bear = creature("test.bear", json!([enters(json!([gain(&lit(1))]))]));
+    let (m, faults) = play(&[bear, next], &["test.bear", "test.next"], 1);
+    assert_eq!(faults, Vec::<Vec<String>>::new());
+    assert_eq!(m.permanents("test.bear").len(), 1);
+    // It entered twice.
+    assert_eq!(m.life(0), 26);
+}
+
 // REQ-API-002. A printed prevention of this form is not read by a live match, whatever its amount
 // is: the damage is dealt and the match goes on.
 #[test]

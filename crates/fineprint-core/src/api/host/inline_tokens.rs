@@ -22,7 +22,7 @@ use crate::layers::statics::{check_resolved, check_static, defines_only_itself, 
 use fineprint_dsl::ability::{AbilityBase, KeywordInstanceAST, Layer, StaticEffect};
 use fineprint_dsl::card::{AbilityAST, CardDefinitionDSL, CardFaceDSL};
 use fineprint_dsl::effect::DurationAST;
-use fineprint_dsl::expr::Zone;
+use fineprint_dsl::expr::{ObjectSelectorAST, ReferenceAST, Zone};
 use fineprint_dsl::vocab::RulesVocabulary;
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -134,10 +134,18 @@ fn refused_effects(map: &Map<String, Value>, installed: bool) -> Option<String> 
     None
 }
 
-/// Whether the selector `v` itself names the stack among its zones, without its predicates.
-fn lists_stack(v: &Value) -> bool {
-    let zones = v.get("zones").and_then(Value::as_array);
-    zones.is_some_and(|z| z.iter().any(|z| z == Zone::Stack.as_str()))
+/// The selector `v` as the DSL reads it. A filter writes the members of its predicate beside its
+/// own, so the JSON alone doesn't tell a reference from a filter that names one.
+fn selector(v: &Value) -> Option<ObjectSelectorAST> {
+    serde_json::from_value(v.clone()).ok()
+}
+
+/// Whether `s` itself names the stack among its zones, without its predicates.
+fn lists_stack(s: &ObjectSelectorAST) -> bool {
+    let ObjectSelectorAST::Filter(f) = s else {
+        return false;
+    };
+    f.zones.as_ref().is_some_and(|z| z.contains(&Zone::Stack))
 }
 
 /// The target slots that `v` declares itself and whether each can hold an object on the stack.
@@ -150,7 +158,8 @@ fn declared(v: &Value) -> BTreeMap<u64, bool> {
         .flatten()
     {
         if let Some(slot) = t.get("slot").and_then(Value::as_u64) {
-            *slots.entry(slot).or_default() |= t.get("selector").is_some_and(lists_stack);
+            let read = t.get("selector").and_then(selector);
+            *slots.entry(slot).or_default() |= read.as_ref().is_some_and(lists_stack);
         }
     }
     slots
@@ -223,14 +232,11 @@ pub(super) fn misplaced(
             if duration.is_ok_and(|d| never_returns(&d)) {
                 return None;
             }
-            let objects = map.get("objects")?;
-            let aimed = objects.get("ref").is_some_and(|r| r == "TARGET")
-                && objects
-                    .get("slot")
-                    .and_then(Value::as_u64)
-                    .is_some_and(on_stack);
-            return (aimed || lists_stack(objects))
-                .then(|| format!("{op} from STACK: a spell can't return to this zone"));
+            let spells = match selector(map.get("objects")?)? {
+                ObjectSelectorAST::Ref(ReferenceAST::Target { slot }) => on_stack(slot.into()),
+                objects => lists_stack(&objects),
+            };
+            return spells.then(|| format!("{op} from STACK: a spell can't return to this zone"));
         }
         _ => return None,
     };

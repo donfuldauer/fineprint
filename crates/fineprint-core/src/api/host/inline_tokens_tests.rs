@@ -15,7 +15,7 @@ use crate::sandbox::{SandboxCommand, SandboxRequest};
 use crate::support::{CardOverride, Change, Selector};
 use crate::view::Viewer;
 use fineprint_dsl::card::{AbilityAST, FaceKind, LayoutBehavior, SupportStatus};
-use fineprint_dsl::effect::Instruction;
+use fineprint_dsl::effect::{DurationAST, Instruction};
 use fineprint_dsl::mana::ManaCostDSL;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -2303,6 +2303,83 @@ fn req_ing_008_exiling_a_spell_until_something_is_a_fault() {
         held["targets"] = json!([{"slot":0,"selector":objects,"min":0,"max":1}]);
         assert_eq!(fault_of(&held), None, "{objects}");
     }
+}
+
+/// REQ-ING-007, REQ-ING-008, REQ-DSL-010, CR 610.3: a spell may not be exiled for any duration that can
+/// end, and may be for those that never do. Every kind of the DSL is tried.
+#[test]
+fn req_ing_008_exiling_a_spell_for_any_duration_that_can_end_is_a_fault() {
+    let me = json!({"ref":"CONTROLLER"});
+    let one = json!({"LITERAL":1});
+    for kind in DurationAST::KINDS {
+        let mut duration = json!({"kind":kind});
+        match kind {
+            "UNTIL" => {
+                duration["step"] = json!("END");
+                duration["whose"] = me.clone();
+            }
+            "FOR_AS_LONG_AS" => {
+                duration["predicate"] = json!({"pred":"COMPARE","cmp":"EQ","lhs":one,"rhs":one});
+            }
+            "WHILE_CONTROLLED_BY" => duration["player"] = me.clone(),
+            // A new kind with members of its own can't be read here, and the test fails.
+            _ => {}
+        }
+        let read: DurationAST = serde_json::from_value(duration.clone()).expect(kind);
+        assert_eq!(read.kind(), kind);
+        let held = spell(
+            "held",
+            json!({"op":"EXILE_UNTIL","objects":{"zones":["STACK"]},"duration":duration}),
+        );
+        let why = fault_of(&held);
+        if ["PERMANENT", "PERPETUAL"].contains(&kind) {
+            assert_eq!(why, None, "{kind}");
+        } else {
+            let part = "held: EXILE_UNTIL from STACK";
+            assert!(why.is_some_and(|w| w.starts_with(part)), "{kind}");
+        }
+    }
+}
+
+/// REQ-ING-007, REQ-DSL-010, REQ-DSL-014, CR 610.3: the parameters of a granted keyword belong to the
+/// ability that it stands for, so a target in them is none of the ability that grants it.
+#[test]
+fn req_ing_007_a_granted_keyword_has_no_targets_of_its_giver() {
+    let boast = json!({"op":"ADD_KEYWORD","keyword":"BOAST",
+        "params":{"cost":[{"cost":"PAY_LIFE","amount":{"LITERAL":1}}],"effect":[aimed(0)]}});
+    let mut grant = change("6", boast);
+    grant["affected"] = json!({"ref":"SELF"});
+    let mut held = activated("held", lasting(&json!([grant])));
+    held["targets"] = json!([slot(0, &["STACK"])]);
+    assert_eq!(fault_of(&held), None);
+}
+
+/// REQ-ING-007, REQ-ING-008, REQ-DSL-010, CR 610.3: a filter writes its predicate beside its zones. One
+/// that compares with a target is no target reference, neither as the objects of an exile nor as the
+/// selector of a slot.
+#[test]
+fn req_ing_008_a_predicate_with_a_target_is_no_target() {
+    let same = |zones: Value| json!({"zones":zones,"pred":"SAME_AS","ref":"TARGET","slot":0});
+    let near = exiles(same(json!(["BATTLEFIELD"])), "UNTIL_END_OF_TURN");
+    for (zones, pred) in [
+        (json!(["STACK"]), "IS_CARD_OR_TOKEN"),
+        (json!(["BATTLEFIELD", "STACK"]), "IS_CREATURE"),
+    ] {
+        let mut held = activated("held", near.clone());
+        held["targets"] =
+            json!([{"slot":0,"selector":{"zones":zones,"pred":pred},"min":1,"max":1}]);
+        let d = card("test.maker", "Artifact", json!([held]));
+        assert_eq!(registered(&d), (SupportStatus::AutoParsed, vec![]));
+        // The slot itself is still refused, and so is a filter that lists the stack.
+        for objects in [json!({"ref":"TARGET","slot":0}), same(zones)] {
+            held["effect"] = json!([exiles(objects, "UNTIL_END_OF_TURN")]);
+            unusable("Artifact", &held, &["held: EXILE_UNTIL from STACK: "]);
+        }
+    }
+    let mut held = activated("held", aimed(1));
+    held["targets"] = json!([slot(0, &["STACK"]),
+        {"slot":1,"selector":same(json!(["BATTLEFIELD"])),"min":0,"max":1}]);
+    assert_eq!(fault_of(&held), None);
 }
 
 /// REQ-ING-007, REQ-DSL-010, CR 610.3: a target slot is that of the nearest mode or ability that
