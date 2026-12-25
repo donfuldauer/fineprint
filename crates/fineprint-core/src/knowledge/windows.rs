@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use fineprint_base::encode::{CanonicalEncode, put_len, put_variant};
-use fineprint_base::ids::ObjectId;
+use fineprint_base::ids::{CardId, ObjectId, PlayerId};
 
 use super::{Knowledge, KnowledgeError, record_of};
 use crate::zones::{ObjectRecord, ZoneKind, Zones};
@@ -37,7 +37,51 @@ pub(super) struct Revealed {
     reasons: BTreeSet<RevealedUntil>,
 }
 
+/// Every card that was shown and to whom, in order, also to those who knew it already; `None`
+/// unless it is asked for (REQ-API-004). Only a run that a determinized fork makes and drops asks
+/// for it. So it is no part of the state: never compared, printed, encoded or saved.
+#[derive(Clone, Default)]
+pub(super) struct Shows(Option<Arc<Vec<Show>>>);
+
+type Show = (CardId, BTreeSet<PlayerId>);
+
+impl Shows {
+    pub(super) fn push(&mut self, card: CardId, players: &[PlayerId]) {
+        if let Some(shows) = &mut self.0 {
+            Arc::make_mut(shows).push((card, players.iter().copied().collect()));
+        }
+    }
+}
+
+impl PartialEq for Shows {
+    fn eq(&self, _: &Shows) -> bool {
+        true
+    }
+}
+
+impl Eq for Shows {}
+
+impl std::fmt::Debug for Shows {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Shows")
+    }
+}
+
 impl Knowledge {
+    /// Records from now on what is shown, for [`Knowledge::shown_to`].
+    pub(crate) fn record_shows(&mut self) {
+        self.shows = Shows(Some(Arc::default()));
+    }
+
+    /// The cards recorded as shown to one of `players`, in order, repetitions included.
+    pub(crate) fn shown_to(&self, players: &BTreeSet<PlayerId>) -> Vec<CardId> {
+        let shows = self.shows.0.iter().flat_map(|shows| shows.iter());
+        shows
+            .filter(|(_, to)| !to.is_disjoint(players))
+            .map(|&(card, _)| card)
+            .collect()
+    }
+
     /// Reveals the card `id` to every player and, if it is in a hand, keeps it revealed `until`
     /// then (CR 701.20a).
     ///

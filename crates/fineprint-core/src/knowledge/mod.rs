@@ -133,6 +133,8 @@ pub struct Knowledge {
     positions: Arc<PositionMap>,
     /// The cards in a hand that stay revealed (CR 701.20a), each with at least one reason.
     revealed: Arc<BTreeMap<CardId, windows::Revealed>>,
+    /// What was shown, while a determinized fork replays an unfinished action to find that out.
+    shows: windows::Shows,
 }
 
 impl Knowledge {

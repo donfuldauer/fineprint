@@ -386,8 +386,6 @@ struct Shown {
     now: BTreeMap<CardId, ObjectId>,
     /// Every object there is now.
     objects: BTreeSet<ObjectId>,
-    /// The cards that every player has seen.
-    public: BTreeSet<CardId>,
 }
 
 impl Shown {
@@ -405,13 +403,9 @@ impl Shown {
             |(_, now)| (&now.zones, &now.permanents, &now.knowledge),
         );
         shown.objects = zones.all_object_ids().into_iter().collect();
-        let players: BTreeSet<PlayerId> = zones.players().into_iter().collect();
         for (card, record) in residences_in(zones, permanents) {
             if knows(knowledge, permanents, record, card) {
                 shown.now.insert(card, record.id);
-            }
-            if knowledge.known_set(card).is_superset(&players) {
-                shown.public.insert(card);
             }
         }
         let Some((request, now)) = &unfinished else {
@@ -1019,15 +1013,19 @@ fn private(r: &PendingChoiceRequest, subjects: &BTreeSet<PlayerId>) -> bool {
     r.hidden && !subjects.contains(&r.chooser) && r.reveal_to.iter().all(|p| !subjects.contains(p))
 }
 
-/// The choice of the cards that an effect reveals.
-const REVEALS: &str = "CR 701.20a";
-
 /// The cards that a question let another seat pick without showing them to the viewer, with the
 /// hidden zone they were in: a card found in a library (CR 701.23e) or put there from a hand
 /// (CR 400.2, 402.3). The request itself isn't secret, so its other parts, the number of cards
 /// included, are known.
 #[derive(Default)]
-struct Secret(BTreeMap<ObjectId, crate::zones::ZoneId>);
+struct Secret(BTreeMap<ObjectId, Pick>);
+
+/// A picked card in `zone`. If the viewer was shown something since, the picks that would have
+/// shown them the same.
+struct Pick {
+    zone: crate::zones::ZoneId,
+    alike: Option<BTreeSet<ObjectId>>,
+}
 
 /// A card in a hidden zone at a question of another seat.
 struct Unseen {
@@ -1038,24 +1036,37 @@ struct Unseen {
 }
 
 impl Secret {
-    /// Those of the cards picked by `answer` that the viewer didn't observe since.
+    /// Those of the cards picked by `answer` whose pick the viewer didn't observe since. `alike`
+    /// gives the picks that look the same to the viewer, see [`alike`].
     fn of(
         world: &World,
         r: &PendingChoiceRequest,
         answer: &ChoiceResponse,
         viewer: PlayerId,
         shown: &Shown,
+        alike: impl FnOnce(&[ObjectId]) -> BTreeMap<ObjectId, BTreeSet<ObjectId>>,
     ) -> Secret {
         let mut unseen = Secret::unseen(world, r, picked(answer), viewer);
-        unseen.retain(|id, c| {
-            // What the viewer knew before the pick counts only if it was seen in a new place, or
-            // if the pick was shown to everyone.
-            let observed = shown.now.get(&c.card).is_some_and(|now| {
-                now != id || !c.known || (r.reason.cr == REVEALS && shown.public.contains(&c.card))
-            });
-            !observed
+        // Seen in a new place.
+        unseen.retain(|id, c| shown.now.get(&c.card).is_none_or(|now| now == id));
+        // A card that is still where it was can have been shown there. That it is known doesn't
+        // tell that: the viewer can have known it before, or have seen it for another reason.
+        let there = unseen.keys().filter(|id| shown.objects.contains(id));
+        let there: Vec<ObjectId> = there.copied().collect();
+        let mut alike = if there.is_empty() {
+            BTreeMap::new()
+        } else {
+            alike(&there)
+        };
+        let picks = unseen.into_iter().map(|(id, c)| {
+            let (zone, alike) = (c.zone, alike.remove(&id));
+            (id, Pick { zone, alike })
         });
-        Secret(unseen.into_iter().map(|(id, c)| (id, c.zone)).collect())
+        Secret(
+            picks
+                .filter(|(_, p)| p.alike.as_ref().is_none_or(|a| a.len() > 1))
+                .collect(),
+        )
     }
 
     /// Those of `objects` whose pick `world` doesn't show the viewer when it asks `r`.
@@ -1115,13 +1126,10 @@ impl Secret {
         // that they still know there is not the one that left.
         let left = self.0.keys().any(|id| !shown.objects.contains(id));
         let mut pool = Secret::unseen(world, r, offered, viewer);
-        pool.retain(|id, c| {
-            let elsewhere = shown
-                .now
-                .get(&c.card)
-                .is_some_and(|now| now != id || !c.known || left);
-            !elsewhere && !shown.linked.contains(&c.card)
-        });
+        let elsewhere = |id: &ObjectId, c: &Unseen| {
+            let now = shown.now.get(&c.card);
+            now.is_some_and(|now| now != id || !c.known || left) || shown.linked.contains(&c.card)
+        };
         // A copy: the draws of the resolution don't move.
         let mut prng = world.game.prng().clone();
         let mut answer = answer.clone();
@@ -1135,12 +1143,18 @@ impl Secret {
             _ => return None,
         };
         for object in lists.into_iter().flatten() {
-            let Some(zone) = self.0.get(object) else {
+            let Some(pick) = self.0.get(object) else {
                 continue;
             };
             let rest: Vec<ObjectId> = pool
                 .iter()
-                .filter(|(_, c)| c.zone == *zone)
+                .filter(|(id, c)| {
+                    c.zone == pick.zone
+                        && match &pick.alike {
+                            Some(alike) => alike.contains(id),
+                            None => !elsewhere(id, c),
+                        }
+                })
                 .map(|(&id, _)| id)
                 .collect();
             let index = prng.next_bounded(rest.len() as u64)?;
@@ -1149,6 +1163,99 @@ impl Secret {
         }
         Some(answer)
     }
+}
+
+/// The run after each of `answers` that it accepts: the cards that it showed one of `subjects`.
+fn shows_after<'a>(
+    mut run: Chunk,
+    tap: &Tap,
+    answers: impl Iterator<Item = &'a ChoiceResponse>,
+    subjects: &BTreeSet<PlayerId>,
+) -> Vec<Vec<CardId>> {
+    let mut out = Vec::new();
+    for answer in answers {
+        let Some(id) = run.pending().map(|r| r.request_id) else {
+            break;
+        };
+        if run.submit(id, answer.clone()).is_err() {
+            break;
+        }
+        let Some(world) = run.pending().zip(read_tap(tap)) else {
+            break;
+        };
+        out.push(shows(&world.1, world.0, subjects));
+    }
+    out
+}
+
+/// The cards that the run so far showed one of `subjects`, in order, repetitions included.
+fn shows(world: &World, r: &PendingChoiceRequest, subjects: &BTreeSet<PlayerId>) -> Vec<CardId> {
+    let now = world.unfinished(r).map(|now| now.knowledge);
+    now.as_ref()
+        .unwrap_or(&world.play.knowledge)
+        .shown_to(subjects)
+}
+
+/// Per object of `there`, the candidates that `answer` could have picked in its place without a
+/// difference in what the viewer was shown since, itself included (REQ-API-004, CR 701.20a).
+/// Found by carrying out each of these picks from `run`, which asks the question now, with the
+/// answers `later`. Empty if nothing was shown since. A pick that can't be followed to the end is
+/// compared as far as it goes.
+fn alike(
+    run: &Chunk,
+    tap: &Tap,
+    answer: &ChoiceResponse,
+    later: &[ChoiceResponse],
+    there: &[ObjectId],
+    subjects: &BTreeSet<PlayerId>,
+) -> BTreeMap<ObjectId, BTreeSet<ObjectId>> {
+    let mut out = BTreeMap::new();
+    let (Some(r), ChoiceResponse::SubmitObjectSelection { objects }) = (run.pending(), answer)
+    else {
+        return out;
+    };
+    let Some(before) = read_tap(tap).map(|w| shows(&w, r, subjects)) else {
+        return out;
+    };
+    let follow = |answer: &ChoiceResponse| {
+        let answers = std::iter::once(answer).chain(later);
+        shows_after(run.snapshot(), tap, answers, subjects)
+    };
+    let real = follow(answer);
+    if real.last().is_none_or(|last| *last == before) {
+        return out;
+    }
+    for &id in there {
+        let same = offered(r).into_iter().filter(|other| {
+            if objects.contains(other) {
+                return other == &id;
+            }
+            let swap = |&o: &ObjectId| if o == id { *other } else { o };
+            let objects = objects.iter().map(swap).collect();
+            let seen = follow(&ChoiceResponse::SubmitObjectSelection { objects });
+            let index = seen.len().checked_sub(1);
+            index.is_some_and(|i| seen.get(i) == real.get(i))
+        });
+        out.insert(id, same.collect());
+    }
+    // Two picks that could both have been others could also have been each other.
+    let free = |set: &BTreeSet<ObjectId>| set.len() > 1;
+    let all: BTreeSet<ObjectId> = out
+        .values()
+        .filter(|s| free(s))
+        .flatten()
+        .copied()
+        .collect();
+    for (id, set) in &mut out {
+        if free(set) {
+            set.extend(
+                there
+                    .iter()
+                    .filter(|other| *other != id && all.contains(other)),
+            );
+        }
+    }
+    out
 }
 
 /// The objects that `answer` picks or orders.
@@ -1186,7 +1293,13 @@ fn sampled_prefix(
             .map_err(|_| invalid())
     };
     let true_tap = Arc::new(Mutex::new(None));
-    let mut original = open(source, &[], &true_tap)?;
+    // Only this run records what it shows.
+    let mut watched = source.clone();
+    watched.play.knowledge.record_shows();
+    for world in watched.play.checkpoints.values_mut() {
+        Arc::make_mut(world).play.knowledge.record_shows();
+    }
+    let mut original = open(&watched, &[], &true_tap)?;
     let mut probe = open(anchor, &[], &tap)?;
     let subjects = source.play.control.viewing_players(viewer);
     let window = |r: &PendingChoiceRequest| hidden_window(r, &subjects);
@@ -1205,11 +1318,16 @@ fn sampled_prefix(
             Ok(probe)
         }
     };
-    for input in answers.iter().map(Some).chain([None]) {
+    for (index, input) in answers.iter().map(Some).chain([None]).enumerate() {
         let asked = original.pending().ok_or_else(invalid)?.clone();
         let secret = input
             .zip(read_tap(&true_tap))
-            .map(|(input, world)| Secret::of(&world, &asked, input, viewer, shown))
+            .map(|(input, world)| {
+                let later = answers.get(index + 1..).unwrap_or_default();
+                Secret::of(&world, &asked, input, viewer, shown, |there| {
+                    alike(&original, &true_tap, input, later, there, &subjects)
+                })
+            })
             .unwrap_or_default();
         if let Some(input) = input {
             original

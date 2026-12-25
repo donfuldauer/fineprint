@@ -1299,6 +1299,11 @@ fn req_api_004_known_card_does_not_leak_before_the_pick_is_carried_out() {
 /// A match at a question after player 2 answered `op`, a choice among the cards of their hand,
 /// with the card at `index`. Player 1 knew the first card if `known`.
 fn from_hand(op: &Value, index: usize, known: bool) -> Table {
+    from_hand_then(op, &[], index, known)
+}
+
+/// [`from_hand`], with the instructions `then` between the choice and the question.
+fn from_hand_then(op: &Value, then: &[Value], index: usize, known: bool) -> Table {
     let foe = json!({"ref": "EACH_OPPONENT"});
     let mut op = op.clone();
     op["objects"] = json!({"zones": ["HAND"], "pred": "OWNED_BY", "player": foe});
@@ -1307,10 +1312,10 @@ fn from_hand(op: &Value, index: usize, known: bool) -> Table {
     for bound in ["min", "max"] {
         op["choice"][bound] = json!({"LITERAL": 1});
     }
-    let main = [
-        spell(SPELL, json!([op, may(gain(1))])),
-        permanent(json!([])),
-    ];
+    let mut effect = vec![op];
+    effect.extend_from_slice(then);
+    effect.push(may(gain(1)));
+    let main = [spell(SPELL, json!(effect)), permanent(json!([]))];
     let mut t = Table::with(&main, &[], 2, |c| c.format.starting_hand_size = 5);
     if known {
         knows_first(&mut t, Secretly::PutsBack);
@@ -1333,7 +1338,8 @@ fn req_api_004_observed_picks_are_kept_in_a_fork() {
         "choice": {"revealTo": you()}});
     let discarded = json!({"op": "MOVE", "toZone": "GRAVEYARD"});
     let revealed = json!({"op": "REVEAL"});
-    for op in [shown_to, discarded, revealed] {
+    let revealed_to = json!({"op": "REVEAL", "to": you()});
+    for op in [shown_to, discarded, revealed, revealed_to] {
         for (index, known) in [(0, false), (0, true), (1, true)] {
             let mut t = from_hand(&op, index, known);
             let real = picks(&t);
@@ -1392,4 +1398,61 @@ fn req_api_004_hidden_order_of_another_player_does_not_leak() {
     for salt in 0..4 {
         assert!(sampled(&mut a, salt) == sampled(&mut b, salt), "{salt}");
     }
+}
+
+/// REQ-API-004, REQ-CORE-004, CR 701.20a. A card revealed where it is, to somebody else only,
+/// tells the viewer nothing about the pick, whether they knew one of the cards or not. The same
+/// holds if they see the whole hand, or one kind of card in it, afterwards.
+#[test]
+fn req_api_004_picks_revealed_to_somebody_else_do_not_leak() {
+    let foe = json!({"ref": "EACH_OPPONENT"});
+    let hidden = json!({"op": "REVEAL", "to": foe});
+    let hand = json!({"zones": ["HAND"], "pred": "OWNED_BY", "player": foe});
+    let kind = json!({"zones": ["HAND"], "pred": "HAS_CARD_TYPE",
+        "value": {"name": "Artifact"}});
+    let look = |objects: &Value| json!({"op": "REVEAL", "to": you(), "objects": objects});
+    for then in [vec![], vec![look(&hand)], vec![look(&kind)]] {
+        for known in [false, true] {
+            let at = format!("{then:?} {known}");
+            let mut all: Vec<Table> = (0..5)
+                .map(|n| from_hand_then(&hidden, &then, n, known))
+                .collect();
+            let first = seen(&all[0]);
+            let mut picked = BTreeSet::new();
+            for salt in 0..8 {
+                let forks: Vec<_> = all.iter_mut().map(|t| sampled(t, salt)).collect();
+                assert!(forks.iter().all(|f| *f == forks[0]), "{at} {salt}");
+                picked.insert(forks[0].2[0].0);
+            }
+            assert!(all.iter().all(|t| seen(t) == first), "{at}");
+            assert!(picked.len() > 1, "{at}");
+        }
+    }
+}
+
+/// REQ-NFR-006, CR 614.10b, 728.1, 728.4. An effect that follows a skipped turn restarts the
+/// game. The answer given before the restart decides what it does afterwards, so it counts at the
+/// mulligan questions of the new game.
+#[test]
+fn req_nfr_006_answer_before_a_restart_is_covered() {
+    let restart = native("native.turn.restart_game", json!({}));
+    let effect = json!([native(
+        "native.turn.skip",
+        json!({"player": 2, "then": [
+        {"op": "CHOOSE_MODE", "chooser": you(), "min": 1, "max": 1, "modes": [
+            {"id": "a", "effect": [restart, gain(1)]},
+            {"id": "b", "effect": [restart, gain(5)]}]}]})
+    )]);
+    assert_covered(|second| {
+        let mut t = Table::new(&[spell(SPELL, effect.clone())], &[], 2);
+        t.act(P1, SPELL, None);
+        let mode = |m| R::SelectModes { modes: vec![m] };
+        t.pass_until(|_, q| asks(q, &mode(0)));
+        t.answer(mode(u32::from(second)));
+        assert_eq!(t.question().choice_type, ChoiceType::MulliganDecision);
+        // Not `checkpoint`: a determinized fork is refused in the middle of a restart.
+        let checkpoint = t.session().match_checkpoint();
+        t.pass_until(|_, q| is_priority(q));
+        (checkpoint, t.life(P1))
+    });
 }

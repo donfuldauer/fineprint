@@ -216,8 +216,8 @@ impl World {
             unfinished: _,
             decision: _,
             // Which question the run came from, and what a recorded world adds for the match
-            // checkpoint and for forks (CR-098). Only a question or the end of a sandbox edit
-            // changes them, and no check falls between that and the next run.
+            // checkpoint and for forks (CR-098). No check and nothing that a check carries out
+            // reads them.
             last_decision: _,
             open: _,
             before_child: _,
