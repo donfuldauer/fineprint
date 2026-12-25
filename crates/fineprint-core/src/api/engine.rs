@@ -296,7 +296,9 @@ pub trait IRulesEngine {
     /// the supplied definitions is reported without playing the log. Definitions that the
     /// engine derived during the match (inline tokens, copies) are compared after playback;
     /// a prefix lists those it has not made yet in
-    /// [`ReplayLoadResult::unconfirmed_definitions`]. All applied checkpoints are verified.
+    /// [`ReplayLoadResult::unconfirmed_definitions`]. Definitions that the replayed match made
+    /// and dropped, and that an older log does not pin, are listed in
+    /// [`ReplayLoadResult::unpinned_definitions`]. All applied checkpoints are verified.
     ///
     /// For VERIFIED cards or client overrides, first register the matching
     /// compiled database with its evidence or reproduce the original verification
@@ -342,6 +344,9 @@ type Chunk = ChoiceSession<World, (), Procedure>;
 
 /// Derived output for export only. Never part of the game hash or save file.
 struct Journal {
+    /// The pin of every definition instantiated so far (REQ-API-005), without perpetual edits. It
+    /// only grows, and the first hash of an id stays, so every prefix of the log has its pins.
+    pins: BTreeMap<String, String>,
     // Definitions used by a now-rewound timeline still matter to strict replay.
     rewound: BTreeMap<String, String>,
     // Every id and hash that timeline held, edited definitions included.
@@ -366,6 +371,9 @@ struct Session {
     departures: Vec<(usize, usize, TerminalWire)>,
     delta: Vec<crate::view::OmniscientEvent>,
     journal: Option<Journal>,
+    /// The pins of the games that the running call left. An accepted call moves them to the
+    /// journal, a failed one drops them.
+    passed: BTreeMap<String, String>,
     origin: Origin,
     players: Vec<PlayerId>,
     /// External answers in order. Agreed steps are derived from the proposals.
@@ -682,6 +690,7 @@ impl Session {
             departures: Vec::new(),
             delta: Vec::new(),
             journal: None,
+            passed: BTreeMap::new(),
             origin,
             players,
             answers: Vec::new(),
@@ -735,6 +744,7 @@ impl Session {
             self.sandbox = saved.sandbox;
             self.delta = saved.delta;
             self.departures.truncate(saved.departures);
+            self.passed.clear();
             self.shortcut = saved.shortcut;
             self.excluded = saved.excluded;
             self.control = saved.control;
@@ -763,6 +773,7 @@ impl Session {
                     seen.skip_resumed(&self.live);
                     out.logged = seen.batches;
                     if let Some(seed) = self.live.play.child_seed {
+                        self.live.add_pins(&mut self.passed);
                         out.before.extend(seen.events(&self.live));
                         // CR 730.1a, 730.2, 730.6. No recursive Rust calls are
                         // needed to suspend an arbitrary number of games.
@@ -793,6 +804,7 @@ impl Session {
                     );
                     seen.markers = 0;
                     if state.game_over.is_some() && !self.parents.is_empty() {
+                        state.add_pins(&mut self.passed);
                         out.before.extend(seen.events(&state));
                         seen = self.resume_parent(state.subgame_exclusions())?;
                         out.leave_game([]);
@@ -1182,7 +1194,45 @@ impl Session {
                 journal.match_hashes_v1.push(trusted);
             }
         }
+        self.keep_pins();
         Ok(step)
+    }
+
+    /// REQ-API-005. Adds the definitions of the state after an accepted call, and of the games the
+    /// call left, to the pins of the journal.
+    fn keep_pins(&mut self) {
+        let passed = std::mem::take(&mut self.passed);
+        if let Some(journal) = &mut self.journal {
+            for (id, hash) in &passed {
+                pin_first(&mut journal.pins, id, hash);
+            }
+            self.live.add_pins(&mut journal.pins);
+        }
+    }
+
+    /// The definitions that the header pins even if no card with them enters a zone: the deck
+    /// validation inputs, and the catalog used by Hidden Agenda (CR 201.4, 702.106a).
+    fn listed_definitions(&self) -> impl Iterator<Item = (String, String)> {
+        let cards = &self.origin.cards;
+        let submitted = self
+            .origin
+            .decks
+            .iter()
+            .flat_map(|deck| {
+                deck.command_zone.iter().chain(
+                    deck.main
+                        .iter()
+                        .chain(&deck.sideboard)
+                        .map(|entry| &entry.card_def_id),
+                )
+            })
+            .filter_map(|key| cards.get(key));
+        let names = cards
+            .values()
+            .filter(|_| self.origin.format.format_id == "intrigue");
+        submitted
+            .chain(names)
+            .map(|d| (d.card_def_id.clone(), d.definition_hash.clone()))
     }
 
     /// The serialized session.
@@ -1705,6 +1755,30 @@ impl RulesEngine {
         held.extend(s.live.held_definitions());
         Ok(held)
     }
+
+    /// The pins that a header needs in any case: those of the current state, of the rewound
+    /// timelines and of the listed definitions. The first exporters wrote exactly these, with
+    /// these hashes. The definitions that the match made and dropped are not among them.
+    pub(crate) fn replay_required(
+        &self,
+        id: MatchSessionId,
+    ) -> Result<BTreeMap<String, String>, ReplayError> {
+        let s = self.session(id).map_err(ReplayError::Api)?;
+        let journal = s.journal.as_ref().ok_or(ReplayError::NotRecorded)?;
+        Ok(s.live
+            .definition_pins()
+            .into_iter()
+            .chain(s.listed_definitions())
+            .chain(journal.rewound.clone())
+            .collect())
+    }
+}
+
+/// Pins `id` to `hash` unless it has a pin.
+fn pin_first(pins: &mut BTreeMap<String, String>, id: &str, hash: &str) {
+    if !pins.contains_key(id) {
+        pins.insert(id.to_owned(), hash.to_owned());
+    }
 }
 
 impl World {
@@ -1714,13 +1788,26 @@ impl World {
     /// derived ones. Of those, the first card is not a copy of an edited one.
     fn definition_pins(&self) -> BTreeMap<String, String> {
         let mut pins = BTreeMap::new();
+        self.add_current_pins(&mut pins);
+        pins
+    }
+
+    /// Adds [`Self::definition_pins`] to `pins`, which keep the hash they have.
+    fn add_current_pins(&self, pins: &mut BTreeMap<String, String>) {
         for (&card, def) in self.defs.iter() {
             let id = &def.card_def_id;
             let known = self.catalog.get(id).or_else(|| self.printed_card(card));
-            let hash = &known.unwrap_or(def).definition_hash;
-            pins.entry(id.clone()).or_insert_with(|| hash.clone());
+            pin_first(pins, id, &known.unwrap_or(def).definition_hash);
         }
-        pins
+    }
+
+    /// REQ-API-005. Adds the pins of every definition that this game has or replaced to `pins`,
+    /// which keep the hash they have. What was replaced is older, so it comes first.
+    pub(super) fn add_pins(&self, pins: &mut BTreeMap<String, String>) {
+        for (id, hash) in self.replaced_definitions() {
+            pin_first(pins, id, hash);
+        }
+        self.add_current_pins(pins);
     }
 
     /// The id and hash of every definition in this state, edits included.
@@ -1793,37 +1880,7 @@ impl IRulesEngine for RulesEngine {
             .ok_or(ReplayError::NotRecorded)?;
         let journal = s.journal.as_ref().ok_or(ReplayError::NotRecorded)?;
         let info = self.engine_info();
-        // Pin deck validation inputs and the catalog used by Hidden Agenda
-        // (CR 201.4, 702.106a) even when those cards never enter a zone.
-        let submitted = s
-            .origin
-            .decks
-            .iter()
-            .flat_map(|deck| {
-                deck.command_zone.iter().chain(
-                    deck.main
-                        .iter()
-                        .chain(&deck.sideboard)
-                        .map(|entry| &entry.card_def_id),
-                )
-            })
-            .filter_map(|key| s.origin.cards.get(key));
-        let names = s
-            .origin
-            .cards
-            .values()
-            .filter(|_| s.origin.format.format_id == "intrigue");
-        let definition_hashes = s
-            .live
-            .definition_pins()
-            .into_iter()
-            .chain(
-                submitted
-                    .chain(names)
-                    .map(|d| (d.card_def_id.clone(), d.definition_hash.clone())),
-            )
-            .chain(journal.rewound.clone())
-            .collect();
+        let definition_hashes = s.listed_definitions().chain(journal.pins.clone()).collect();
         let sandboxed = self
             .get_omniscient_state(session)
             .map_err(ReplayError::Api)?
@@ -2035,6 +2092,7 @@ impl IRulesEngine for RulesEngine {
         };
         let mut session = Session::open(origin)?;
         session.journal = Some(Journal {
+            pins: BTreeMap::new(),
             rewound: BTreeMap::new(),
             rewound_held: BTreeSet::new(),
             native_archive: Vec::new(),
@@ -2044,6 +2102,7 @@ impl IRulesEngine for RulesEngine {
             match_hashes_v1: vec![session.match_checkpoint()],
             sandbox_latch_at: None,
         });
+        session.keep_pins();
         self.insert(session)
     }
 

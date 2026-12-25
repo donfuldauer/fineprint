@@ -18667,3 +18667,19 @@ The sandbox still accepts an injected trigger with such a mode. It is placed lik
 - *Saves.* Restoring uses the definitions in the save, doesn't register them and plays the answers again, now with fewer modes offered. If an answer no longer fits or the state differs, the save is refused as corrupt.
 
 **Alternatives:** charging the cost when the trigger is put on the stack or on resolution (both invent a rule, and neither says what happens if the player can't pay); refusing activated abilities too (it removes behaviour that works and has a basis in the rules); removing the member for triggered abilities in the DSL parser (the card would be rejected as malformed instead of reported as UNSUPPORTED); removing the ability with `NoLegalTargets` (a state trigger would be put on the stack again at once).
+
+## #437 — The replay header keeps the pins of dropped definitions
+
+**Decision:** the journal of a match collects the pin of every definition as it appears, and the header exports that collection.
+
+1. The collection only grows, and the first hash of an id stays. So the pins after `k` actions are part of the pins after any later action, and every prefix of a valid log loads.
+2. It takes the definitions of the state after each accepted action. If an action leaves a game, it also takes those of the game that waits for a subgame and of the subgame that ends. They wait in the session until the action is recorded, and an action that fails drops them.
+3. A specialization and a restart of the game can replace a definition in the action that made it. The game notes its pins before either. The note is neither encoded nor part of a state hash, so state hashes, match checkpoints and saves don't change. The loop detector's comparison digest does include it: that digest is compared only within one run of state-based checks and never saved, and neither a specialization nor a restart happens inside such a run. It is part of the digital bookkeeping of `Play` (`Digital::replaced`), not a member of `Play` itself, whose members the loop detector lists one by one.
+4. The loader requires what it required before: the current state, the rewound timelines, the deck lists and the name catalog. A definition that the match made and dropped, and that the header doesn't pin, is listed in `ReplayLoadResult::unpinned_definitions` (CR-112), so nothing unpinned is accepted silently. If the header pins it, the hash is compared.
+5. Logs exported before still load as a whole. For an id whose first definition is gone while an edited copy of it remains, they pin the edited hash. The loader accepts the hash that the former rule gives for the replayed state.
+6. A prefix of an older log that ends inside a subgame, while the unpinned token exists, stays refused.
+7. A log from before #424 can pin the edited hash of a derived id. If a definition with this id was already made and dropped before the edit (for example in a subgame), a prefix that ends between the drop and the edit is now `DefinitionChanged`; before, the id counted as not made yet. This is the exception of #424, point 8, for dropped definitions. The hash can't be told from a wrong one there.
+
+**Rationale:** REQ-API-005 pins every definition instantiated in the match. The final state doesn't have them all, and playback can't tell which of those it lacks a log should have pinned.
+
+**Alternatives:** keeping the pins only where the parent game resumes, as a rewind does (it misses the token that the main game makes in the action that starts the subgame, specializations and restarts); accepting unpinned dropped definitions without a list (silent, against R11 and the issue); refusing them (older logs would stop loading); replaying the log at export to collect the pins (slow); a format version for the new header (the layout doesn't change).

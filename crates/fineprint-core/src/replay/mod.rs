@@ -10,7 +10,8 @@
 //! A [`ReplayLog`] is everything needed to play a match again on the same engine: the
 //! [`ReplayHeader`] (engine semver, rules baseline id, DSL schema version, PRNG algorithm id,
 //! the [`FormatConfig`](crate::format::FormatConfig) with its hash, and the
-//! `{ cardDefId -> definitionHash }` map of every card definition the match instantiated), the
+//! `{ cardDefId -> definitionHash }` map of every card definition the match instantiated, also of
+//! those it no longer has, such as the tokens of a finished subgame), the
 //! seed, the decks and the starting player, every accepted action in order (every pass is an
 //! explicit `Respond` action: a replay never depends on yield settings, SRS 13.2), and the
 //! omniscient state hash after every action (`stateHashes[0]` right after `create_match`).
