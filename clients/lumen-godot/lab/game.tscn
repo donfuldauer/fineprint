@@ -1,0 +1,10 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://lab/game.gd" id="1"]
+[ext_resource type="PackedScene" path="res://game/main.tscn" id="2"]
+
+[node name="Game" type="Node" node_paths=PackedStringArray("main")]
+script = ExtResource("1")
+main = NodePath("Main")
+
+[node name="Main" parent="." instance=ExtResource("2")]

@@ -1,0 +1,77 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://game/loading/loading.gd" id="1"]
+[ext_resource type="Shader" path="res://game/loading/night.gdshader" id="2"]
+[ext_resource type="Shader" path="res://game/loading/ring.gdshader" id="3"]
+[ext_resource type="FontFile" path="res://ui/fonts/cinzel.woff2" id="4"]
+[ext_resource type="Theme" path="res://ui/theme.tres" id="5"]
+[ext_resource type="FontVariation" path="res://ui/fonts/ui_medium.tres" id="6"]
+
+[sub_resource type="ShaderMaterial" id="night"]
+shader = ExtResource("2")
+
+[sub_resource type="ShaderMaterial" id="ring"]
+shader = ExtResource("3")
+
+[sub_resource type="FontVariation" id="wide"]
+base_font = ExtResource("4")
+variation_opentype = {
+2003265652: 500
+}
+spacing_glyph = 25
+
+[node name="Loading" type="ColorRect"]
+material = SubResource("night")
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme = ExtResource("5")
+script = ExtResource("1")
+
+[node name="Middle" type="CenterContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="Column" type="VBoxContainer" parent="Middle"]
+layout_mode = 2
+theme_override_constants/separation = 16
+
+[node name="Ring" type="ColorRect" parent="Middle/Column"]
+unique_name_in_owner = true
+material = SubResource("ring")
+custom_minimum_size = Vector2(72, 72)
+layout_mode = 2
+size_flags_horizontal = 4
+mouse_filter = 2
+
+[node name="Title" type="Label" parent="Middle/Column"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(1, 0.914, 0.741, 1)
+theme_override_colors/font_shadow_color = Color(1, 0.718, 0.353, 0.1)
+theme_override_constants/shadow_offset_x = 0
+theme_override_constants/shadow_offset_y = 0
+theme_override_constants/shadow_outline_size = 24
+theme_override_fonts/font = SubResource("wide")
+theme_override_font_sizes/font_size = 73
+text = "Lumen"
+horizontal_alignment = 1
+
+[node name="Step" type="Label" parent="Middle/Column"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(320, 0)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.812, 0.765, 0.855, 1)
+theme_override_fonts/font = ExtResource("6")
+theme_override_font_sizes/font_size = 16
+text = "Lighting the lanterns"
+horizontal_alignment = 1
+autowrap_mode = 3
+accessibility_live = 1

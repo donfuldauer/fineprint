@@ -1,0 +1,9 @@
+[gd_resource type="Resource" script_class="CameraView" format=3]
+
+[ext_resource type="Script" path="res://game/world/camera_view.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+position = Vector3(-6.4, 4.3, 12.2)
+target = Vector3(-1.6, 1.5, -1.5)
+fov = 40.0
