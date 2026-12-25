@@ -525,6 +525,43 @@ fn req_api_002_malformed_granted_keyword_does_not_panic() {
     }
 }
 
+/// REQ-ING-007, REQ-ING-008, REQ-DSL-014: print, ADD_KEYWORD, ADD_ABILITY and ADD_ABILITIES agree
+/// on the parameters of a keyword. Play reads both of these by name too: an unknown parameter and a
+/// missing cost are refused all the same.
+#[test]
+fn req_dsl_014_printed_and_granted_keywords_take_the_same_parameters() {
+    let cost = json!({"cost":[{"cost":"PAY_MANA","mana":"{2}"}]});
+    for (keyword, params, works) in [
+        ("INDESTRUCTIBLE", None, true),
+        ("INDESTRUCTIBLE", Some(json!({"n":1})), false),
+        ("RECONFIGURE", Some(cost), true),
+        ("RECONFIGURE", None, false),
+    ] {
+        let mut printed = json!({"kind":"KEYWORD","abilityId":"held","keyword":keyword});
+        let mut named = json!({"op":"ADD_KEYWORD","keyword":keyword});
+        if let Some(params) = params {
+            printed["params"] = params.clone();
+            named["params"] = params;
+        }
+        for ability in [
+            printed.clone(),
+            grants("held", named),
+            grants("held", json!({"op":"ADD_ABILITY","ability":printed})),
+            grants("held", json!({"op":"ADD_ABILITIES","abilities":[printed]})),
+        ] {
+            let d = card("test.maker", "Artifact", json!([ability]));
+            let (status, faults) = registered(&d);
+            let expected = if works {
+                SupportStatus::AutoParsed
+            } else {
+                SupportStatus::Unsupported
+            };
+            assert_eq!(status, expected, "{ability}: {faults:?}");
+            assert!(works || faults[0].contains(keyword), "{faults:?}");
+        }
+    }
+}
+
 /// The members of an ADD_KEYWORD that play leaves out.
 fn refused_grants() -> Vec<Value> {
     let mut out: Vec<Value> = [
@@ -1677,6 +1714,23 @@ fn req_ing_007_effects_outside_the_layers_stay_accepted() {
             let d = card("test.maker", kind, json!([ability]));
             assert_eq!(fault(&d), None, "{ability}");
         }
+    }
+}
+
+/// REQ-ING-007, REQ-ING-008, CR 613.10: no layer judges an effect on players, but a keyword that
+/// it grants with a name that can't work is a fault all the same.
+#[test]
+fn req_ing_007_a_malformed_grant_in_an_effect_on_players_is_refused() {
+    let player = |name: &str| {
+        json!({"type":"PLAYER","affected":{"ref":"CONTROLLER"},
+            "modification":{"op":"ADD_KEYWORD","keyword":name}})
+    };
+    for (kind, ability) in changing(&json!([player("double-strike")])) {
+        unusable(kind, &ability, &["ADD_KEYWORD", "double-strike"]);
+    }
+    for (kind, ability) in changing(&json!([player("FLYING")])) {
+        let d = card("test.maker", kind, json!([ability]));
+        assert_eq!(fault(&d), None, "{ability}");
     }
 }
 
