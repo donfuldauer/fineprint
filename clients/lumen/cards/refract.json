@@ -1,0 +1,69 @@
+{
+  "cardDefId": "lumen.refract",
+  "colorIdentity": 2,
+  "definitionHash": "31e1205cd49945a5a093f7b1bc8f21d95befc4b2f5564fadca696b4a13678392",
+  "digitalOnly": false,
+  "dslVersion": "2.0",
+  "faces": [
+    {
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "effect": [
+            {
+              "objects": {
+                "ref": "TARGET",
+                "slot": 0
+              },
+              "op": "MOVE",
+              "toZone": "HAND"
+            }
+          ],
+          "kind": "SPELL",
+          "targets": [
+            {
+              "max": 1,
+              "min": 1,
+              "selector": {
+                "pred": "IS_CREATURE",
+                "zones": [
+                  "BATTLEFIELD"
+                ]
+              },
+              "slot": 0
+            }
+          ],
+          "textSpan": [
+            0,
+            0
+          ]
+        }
+      ],
+      "cardTypes": [
+        "Instant"
+      ],
+      "faceKind": "MAIN",
+      "manaCost": "{1}{U}",
+      "name": "lumen.refract",
+      "subtypes": [],
+      "supertypes": [],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "lumen ability 0"
+        }
+      ]
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "supportStatus": "AUTO_PARSED"
+}

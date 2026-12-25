@@ -1,0 +1,85 @@
+{
+  "cardDefId": "lumen.overvolt",
+  "colorIdentity": 8,
+  "definitionHash": "a822e01bd53b55bc74d69c3834732a58c4b6475c027504c21c25e7d2426edf26",
+  "digitalOnly": false,
+  "dslVersion": "2.0",
+  "faces": [
+    {
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "effect": [
+            {
+              "amount": {
+                "LITERAL": 3
+              },
+              "op": "DEAL_DAMAGE",
+              "recipients": {
+                "ref": "TARGET",
+                "slot": 0
+              },
+              "source": {
+                "ref": "SELF"
+              }
+            }
+          ],
+          "kind": "SPELL",
+          "targets": [
+            {
+              "max": 1,
+              "min": 1,
+              "selector": {
+                "conditions": [
+                  {
+                    "pred": "IS_CREATURE"
+                  },
+                  {
+                    "pred": "IS_PLAYER"
+                  },
+                  {
+                    "pred": "HAS_CARD_TYPE",
+                    "value": {
+                      "name": "Luminary"
+                    }
+                  }
+                ],
+                "op": "OR"
+              },
+              "slot": 0
+            }
+          ],
+          "textSpan": [
+            0,
+            0
+          ]
+        }
+      ],
+      "cardTypes": [
+        "Instant"
+      ],
+      "faceKind": "MAIN",
+      "manaCost": "{R}",
+      "name": "lumen.overvolt",
+      "subtypes": [],
+      "supertypes": [],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "lumen ability 0"
+        }
+      ]
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "supportStatus": "AUTO_PARSED"
+}

@@ -1,0 +1,22 @@
+[package]
+name = "lumen-desktop"
+version = "0.0.0"
+description = "Desktop shell of the Lumen reference client"
+edition = "2024"
+license = "MPL-2.0"
+rust-version = "1.97"
+publish = false
+
+# Keeps this crate out of the engine workspace at the repository root: it has
+# its own lock file, and engine builds never need a webview toolchain.
+[workspace]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+
+[profile.release]
+strip = true
+lto = "thin"

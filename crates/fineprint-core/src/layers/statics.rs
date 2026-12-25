@@ -7,13 +7,14 @@
 
 use fineprint_dsl::ability::{
     AbilityBase, Affected as DslAffected, CharacteristicEffect, KeywordInstanceAST, Layer,
-    Modification, PtValue, StaticEffect,
+    Modification, PtValue, StaticAbilityAST, StaticEffect,
 };
 use fineprint_dsl::card::{ColorBitmask, TextTokenStream};
 use fineprint_dsl::expr::{
     PlayerSelectorAST, PredicateAST, ReferenceAST, ValueExpressionAST, Zone,
 };
 
+use super::lockin::{Flaw, PartView, judge_group};
 use crate::events::History;
 use crate::interp::{
     EvalContext, InterpEnv, ObjectView, PlayerStat, Referent, eval_predicate_object, eval_value,
@@ -402,31 +403,96 @@ pub(crate) fn cleaved_text(stream: &TextTokenStream) -> Result<TextTokenStream, 
     TextTokenStream::new(out).map_err(|e| unsupported(format!("cleave: {e:?}")))
 }
 
-/// Split a layer-six list into a single timestamp group of ordinary grants.
-pub(crate) fn compile_parts(
-    board: &Board<'_>,
-    ctx: &EvalContext,
-    text: &TextTokenStream,
-    values: Option<&CountValues>,
+/// What a modification or a group leaves open in the definition and only play knows. Everything
+/// else is decided by the same code in play and at registration (REQ-ING-007, REQ-ING-008).
+trait Known {
+    /// The power or toughness `value`.
+    fn number(&self, value: Option<&PtValue>) -> Result<i64, String>;
+    /// The rules text without its bracketed parts (CR 702.148b).
+    fn unbracketed(&self) -> Result<TextTokenStream, String>;
+    /// The selector of an effect of a static ability, with the words of the text put in.
+    fn selector(&self, selector: &ObjectSelectorAST) -> Result<ObjectSelectorAST, String>;
+}
+
+/// Play: the values come from the board and from the text of the source.
+struct Live<'a> {
+    board: &'a Board<'a>,
+    ctx: &'a EvalContext,
+    text: &'a TextTokenStream,
+    values: Option<&'a CountValues>,
+}
+
+impl Known for Live<'_> {
+    fn number(&self, value: Option<&PtValue>) -> Result<i64, String> {
+        pt(self.board, self.ctx, self.text, self.values, value)
+    }
+    fn unbracketed(&self) -> Result<TextTokenStream, String> {
+        cleaved_text(self.text)
+    }
+    fn selector(&self, sel: &ObjectSelectorAST) -> Result<ObjectSelectorAST, String> {
+        selector(sel, Zone::Battlefield, self.text)
+    }
+}
+
+/// Registration: there is no board and no object, so what they decide is taken to work. Only a
+/// power or toughness that the definition doesn't state is missing in play too.
+struct Definition;
+
+impl Known for Definition {
+    fn number(&self, value: Option<&PtValue>) -> Result<i64, String> {
+        value
+            .map(|_| 0)
+            .ok_or_else(|| "no power or toughness".into())
+    }
+    fn unbracketed(&self) -> Result<TextTokenStream, String> {
+        Ok(TextTokenStream::default())
+    }
+    fn selector(&self, sel: &ObjectSelectorAST) -> Result<ObjectSelectorAST, String> {
+        Ok(sel.clone())
+    }
+}
+
+/// CR 613.1f. The single grants that an `ADD_ABILITIES` stands for, or `None` for any other
+/// operation. Static abilities, resolved effects and the check at registration all split it here.
+pub(crate) fn split_grants(
     part: &CharacteristicEffect,
-) -> Result<Vec<LayerModification>, String> {
+) -> Result<Option<Vec<CharacteristicEffect>>, String> {
     if part.modification.op != "ADD_ABILITIES" {
-        return compile(board, ctx, text, values, part).map(|one| vec![one]);
+        return Ok(None);
     }
     let params = &part.modification.params;
     let items = params
         .get("abilities")
         .and_then(|v| v.as_array())
         .filter(|v| !v.is_empty() && params.len() == 1)
-        .ok_or_else(|| unsupported("STATIC ADD_ABILITIES"))?;
-    items
-        .iter()
-        .map(|v| {
-            serde_json::from_value(v.clone())
-                .map(LayerModification::AddAbility)
-                .map_err(|_| unsupported("STATIC ADD_ABILITIES member"))
-        })
-        .collect()
+        .ok_or_else(|| unsupported("STATIC modification ADD_ABILITIES"))?;
+    let single = |ability: &serde_json::Value| {
+        let mut one = CharacteristicEffect {
+            layer: part.layer,
+            affected: part.affected.clone(),
+            modification: Modification::new("ADD_ABILITY"),
+            is_cda: part.is_cda,
+        };
+        let params = &mut one.modification.params;
+        params.insert("ability".into(), ability.clone());
+        one
+    };
+    Ok(Some(items.iter().map(single).collect()))
+}
+
+/// The layer modifications of `part`, which share one timestamp (CR 613.7a).
+fn compile_parts(
+    known: &impl Known,
+    part: &CharacteristicEffect,
+) -> Result<Vec<LayerModification>, String> {
+    match split_grants(part)? {
+        None => compile_with(known, part).map(|one| vec![one]),
+        Some(grants) => grants
+            .iter()
+            .map(|one| compile_with(known, one))
+            .collect::<Result<_, _>>()
+            .map_err(|why| format!("ADD_ABILITIES: {why}")),
+    }
 }
 
 // CR 613.1d-e: type and color changes that read nothing but their own parameters.
@@ -569,7 +635,45 @@ pub(crate) fn granted_keyword(
     Ok(k)
 }
 
-// CR 613.1c-f, 613.4: the registry also checks that each op belongs to its declared layer.
+/// REQ-ING-008. The operation and the error of the first effect in `ability` that the DSL can't
+/// read, if that is why it can't read the ability. The parameters of an effect that it can read are
+/// opaque to it, so they are never the reason.
+fn unreadable_effect(ability: &serde_json::Value) -> Option<String> {
+    use serde_json::Value;
+    let mut todo = vec![ability];
+    while let Some(v) = todo.pop() {
+        let Some(op) = v.get("modification").and_then(|m| m.get("op")) else {
+            match v {
+                Value::Object(map) => todo.extend(map.values().rev()),
+                Value::Array(items) => todo.extend(items.iter().rev()),
+                _ => {}
+            }
+            continue;
+        };
+        if let (Some(op), Err(e)) = (
+            op.as_str(),
+            serde_json::from_value::<StaticEffect>(v.clone()),
+        ) {
+            return Some(format!("STATIC modification {op}: {e}"));
+        }
+    }
+    None
+}
+
+/// REQ-DSL-014, REQ-ING-008. The ability that an `ADD_ABILITY` or a member of `ADD_ABILITIES`
+/// grants, or why it is refused: the DSL can't read it (it is no object, has no id, or its keyword
+/// has a malformed name), or it is a keyword that can't work ([`crate::keywords::check_instance`]).
+fn granted_ability(ability: &serde_json::Value) -> Result<AbilityAST, String> {
+    let ability = serde_json::from_value(ability.clone())
+        .map_err(|e| unreadable_effect(ability).unwrap_or_else(|| e.to_string()))?;
+    if let AbilityAST::Keyword(k) = &ability {
+        crate::keywords::check_instance(k)?;
+    }
+    Ok(ability)
+}
+
+/// What `part` does in its layer, in play. The registry also checks that each operation belongs
+/// to its declared layer.
 pub(crate) fn compile(
     board: &Board<'_>,
     ctx: &EvalContext,
@@ -577,12 +681,26 @@ pub(crate) fn compile(
     values: Option<&CountValues>,
     part: &CharacteristicEffect,
 ) -> Result<LayerModification, String> {
+    let live = Live {
+        board,
+        ctx,
+        text,
+        values,
+    };
+    compile_with(&live, part)
+}
+
+// CR 613.1c-f, 613.4. Every operation that the engine carries out, for play and registration.
+fn compile_with(
+    known: &impl Known,
+    part: &CharacteristicEffect,
+) -> Result<LayerModification, String> {
     let m = &part.modification;
     let only = |allowed: &[&str]| m.params.keys().all(|k| allowed.contains(&k.as_str()));
     let invalid = || unsupported(format!("STATIC modification {}", m.op));
     match m.op.as_str() {
         "REMOVE_BRACKETED_TEXT" if m.params.is_empty() => {
-            cleaved_text(text).map(LayerModification::SetText)
+            known.unbracketed().map(LayerModification::SetText)
         }
         Modification::REPLACE_TEXT_WORD => {
             compile_text_effect(part).map_err(|e| unsupported(format!("STATIC: {e}")))
@@ -590,14 +708,16 @@ pub(crate) fn compile(
         "ADD_KEYWORD" => granted_keyword(&m.params)
             .map(|k| LayerModification::AddAbility(AbilityAST::Keyword(k)))
             .map_err(|why| unsupported(format!("STATIC modification {}: {why}", m.op))),
-        "ADD_ABILITY" if only(&["ability"]) => Ok(LayerModification::AddAbility(
-            serde_json::from_value(m.params.get("ability").ok_or_else(invalid)?.clone())
-                .map_err(|_| invalid())?,
-        )),
+        "ADD_ABILITY" if only(&["ability"]) => {
+            granted_ability(m.params.get("ability").ok_or_else(invalid)?)
+                .map(LayerModification::AddAbility)
+                .map_err(|why| unsupported(format!("STATIC modification {}: {why}", m.op)))
+        }
         "REMOVE_ALL_ABILITIES" if m.params.is_empty() => Ok(LayerModification::RemoveAllAbilities),
         "SET_BASE_PT" | "MODIFY_PT" if m.params.is_empty() => {
-            let power = pt(board, ctx, text, values, m.power.as_ref())?;
-            let toughness = pt(board, ctx, text, values, m.toughness.as_ref())?;
+            let named = |why: String| format!("{}: {why}", m.op);
+            let power = known.number(m.power.as_ref()).map_err(named)?;
+            let toughness = known.number(m.toughness.as_ref()).map_err(named)?;
             Ok(if m.op == "SET_BASE_PT" {
                 LayerModification::SetPt {
                     power: Some(power),
@@ -635,6 +755,16 @@ fn graveyard_selector(part: &StaticEffect) -> Option<Affected> {
             ordering: None,
         },
     )))
+}
+
+/// Whether the match host installs the graveyard effects of `a` with its characteristic effects,
+/// for a source in `zone` ([`graveyard_selector`]).
+fn has_zone_effect(a: &StaticAbilityAST, zone: Zone) -> bool {
+    a.base.condition.is_none()
+        && a.base.functions_in.as_deref().is_none_or(|z| z == [zone])
+        && a.effects
+            .iter()
+            .any(|part| graveyard_selector(part).is_some())
 }
 
 /// The static abilities that can't be carried out, by object and ability id, with the reason.
@@ -793,15 +923,7 @@ fn install(
                     continue;
                 };
                 // Non-characteristic effects are compiled by the match host's other passes.
-                let zone_effect = !strict
-                    && a.base.condition.is_none()
-                    && a.base
-                        .functions_in
-                        .as_deref()
-                        .is_none_or(|z| z == [source_zone])
-                    && a.effects
-                        .iter()
-                        .any(|part| graveyard_selector(part).is_some());
+                let zone_effect = !strict && has_zone_effect(a, source_zone);
                 if !strict
                     && !zone_effect
                     && !a.effects.iter().any(|e| matches!(e, StaticEffect::Char(_)))
@@ -826,9 +948,7 @@ fn install(
                     leave_out(unsupported("STATIC condition, zone or empty effects"))?;
                     continue;
                 }
-                let is_text =
-                    |p: &StaticEffect| matches!(p, StaticEffect::Char(c) if c.layer==Layer::L3);
-                if a.effects.iter().any(is_text) != text_pass {
+                if a.effects.iter().any(changes_text) != text_pass {
                     continue;
                 }
                 let text = if text_pass || before.effects().is_empty() {
@@ -843,21 +963,34 @@ fn install(
                     .timestamps()
                     .object_timestamp(source)
                     .ok_or_else(|| unsupported("unstamped STATIC source"))?;
-                let parts = group_parts(
+                let live = Live {
                     board,
-                    &ctx,
-                    &text,
+                    ctx: &ctx,
+                    text: &text,
                     values,
-                    Group {
-                        ability,
-                        effects: &a.effects,
-                        source,
-                        timestamp,
-                        zone_effect,
-                        text_pass,
-                        strict,
-                    },
-                );
+                };
+                let how = Reading {
+                    zone_effect,
+                    text_pass: Some(text_pass),
+                    strict,
+                };
+                let part = |p: Part<'_>| {
+                    (
+                        ContinuousEffect {
+                            source: Some(source),
+                            controller,
+                            timestamp,
+                            layer: p.layer,
+                            is_cda: p.is_cda,
+                            origin: EffectOrigin::Static { granted_at: None },
+                            affected: p.affected,
+                            modification: p.modification,
+                        },
+                        Some(GeneratingAbility::new(source, ability.clone())),
+                    )
+                };
+                let parts = group_parts(&live, &a.effects, how)
+                    .map(|parts| parts.into_iter().map(part).collect());
                 let registered = parts.and_then(|parts| {
                     game.register_effect_group(&env, parts)
                         .map_err(|e| unsupported(format!("STATIC group: {e}")))
@@ -871,80 +1004,141 @@ fn install(
     Ok((game, skipped))
 }
 
-/// One static ability whose effects are installed together (CR 613.6).
-struct Group<'a> {
-    ability: &'a AbilityAST,
-    effects: &'a [StaticEffect],
-    source: ObjectId,
-    timestamp: fineprint_base::ids::Timestamp,
+/// Whether `p` applies in layer 3 (CR 613.1c).
+fn changes_text(p: &StaticEffect) -> bool {
+    matches!(p, StaticEffect::Char(c) if c.layer == Layer::L3)
+}
+
+/// How the effects of one ability or instruction form a group (CR 613.6).
+struct Reading {
+    /// Whether [`graveyard_selector`] parts join it.
     zone_effect: bool,
-    text_pass: bool,
+    /// For a static ability, whether it is installed with those that change text. All of its
+    /// effects must belong there. `None` for a resolved effect.
+    text_pass: Option<bool>,
+    /// Whether an effect that belongs to no layer is an error.
     strict: bool,
 }
 
-/// The continuous effects of the static ability `g` (CR 611.3, 613.6, 613.7a), or why it can't be
-/// carried out.
-fn group_parts(
-    board: &Board<'_>,
-    ctx: &EvalContext,
-    text: &TextTokenStream,
-    values: Option<&CountValues>,
-    g: Group<'_>,
-) -> Result<Vec<(ContinuousEffect, Option<GeneratingAbility>)>, String> {
-    let is_text = |p: &StaticEffect| matches!(p, StaticEffect::Char(c) if c.layer == Layer::L3);
-    let part = |layer, is_cda, affected, modification| {
-        (
-            ContinuousEffect {
-                source: Some(g.source),
-                controller: ctx.controller,
-                timestamp: g.timestamp,
-                layer,
-                is_cda,
-                origin: EffectOrigin::Static { granted_at: None },
-                affected,
-                modification,
-            },
-            Some(GeneratingAbility::new(g.source, g.ability.clone())),
-        )
-    };
+/// One effect in one layer.
+struct Part<'a> {
+    /// The operation that the definition names.
+    op: &'a str,
+    layer: Layer,
+    is_cda: bool,
+    affected: Affected,
+    modification: LayerModification,
+}
+
+/// The parts of a group in the layers (CR 611.3, 613.6, 613.7a), or why it can't be carried out.
+fn group_parts<'a>(
+    known: &impl Known,
+    effects: &'a [StaticEffect],
+    how: Reading,
+) -> Result<Vec<Part<'a>>, String> {
     let mut parts = Vec::new();
-    for p in g.effects {
-        if g.zone_effect
+    for p in effects {
+        if how.zone_effect
             && let Some(affected) = graveyard_selector(p)
         {
-            parts.push(part(
-                Layer::L6,
-                false,
+            parts.push(Part {
+                op: "RULE",
+                layer: Layer::L6,
+                is_cda: false,
                 affected,
-                LayerModification::RemoveAllAbilities,
-            ));
+                modification: LayerModification::RemoveAllAbilities,
+            });
             continue;
         }
         let StaticEffect::Char(c) = p else {
-            if g.strict {
+            if how.strict {
                 return Err(unsupported("non-CHAR STATIC effect"));
             }
             continue;
         };
-        if is_text(p) != g.text_pass {
+        if how.text_pass.is_some_and(|text| changes_text(p) != text) {
             return Err(unsupported("STATIC group mixing text and other effects"));
         }
         let affected = match &c.affected {
             DslAffected::SameAsLayer(l) => Affected::SameAsLayer(*l),
             DslAffected::Selector(sel) => {
-                let resolved = selector(sel, Zone::Battlefield, text)?;
-                if g.text_pass && &resolved != sel {
+                let resolved = known.selector(sel)?;
+                if how.text_pass == Some(true) && &resolved != sel {
                     return Err(unsupported("text-dependent STATIC layer 3 selector"));
                 }
                 Affected::Selector(resolved)
             }
         };
-        for modification in compile_parts(board, ctx, text, values, c)? {
-            let is_cda = c.is_cda.unwrap_or(false);
-            parts.push(part(c.layer, is_cda, affected.clone(), modification));
+        for modification in compile_parts(known, c)? {
+            parts.push(Part {
+                op: &c.modification.op,
+                layer: c.layer,
+                is_cda: c.is_cda.unwrap_or(false),
+                affected: affected.clone(),
+                modification,
+            });
         }
     }
     Ok(parts)
+}
+
+/// Why the registry would refuse the group `parts` ([`judge_group`], CR 613.1, 613.6).
+fn check_group(parts: &[Part<'_>]) -> Result<(), String> {
+    let views: Vec<_> = parts
+        .iter()
+        .map(|p| PartView {
+            layer: p.layer,
+            affected: &p.affected,
+            modification: &p.modification,
+        })
+        .collect();
+    let Err((at, flaw)) = judge_group(&views) else {
+        return Ok(());
+    };
+    let Part { op, layer, .. } = &parts[at];
+    Err(match flaw {
+        Flaw::Layer => format!("STATIC modification {op} does not belong to layer {layer}"),
+        Flaw::Text(e) => format!("STATIC modification {op}: {e}"),
+        Flaw::Link => format!(
+            "STATIC modification {op}: its sameAsLayer does not name the first layer of the \
+             effect, or layer {layer} is not a later one"
+        ),
+    })
+}
+
+/// REQ-ING-007, REQ-ING-008, REQ-LAYER-003. Why play could never carry out the characteristic
+/// effects of a CREATE_CONTINUOUS_EFFECT, as far as the definition alone tells. It reads them with
+/// the functions of play. Values, selectors and the text are known only there, so none of them is
+/// a reason.
+pub(crate) fn check_resolved(effects: &[StaticEffect]) -> Result<(), String> {
+    let how = Reading {
+        zone_effect: false,
+        text_pass: None,
+        strict: false,
+    };
+    check_group(&group_parts(&Definition, effects, how)?)
+}
+
+/// REQ-ING-007, REQ-ING-008, REQ-LAYER-003. As [`check_resolved`], for the effects of a static
+/// ability, which [`install`] leaves out for the same reasons.
+pub(crate) fn check_static(a: &StaticAbilityAST) -> Result<(), String> {
+    let zone = match a.base.functions_in.as_deref() {
+        // CR 901.7, 904.8.
+        Some([Zone::Command]) => Zone::Command,
+        _ => Zone::Battlefield,
+    };
+    let how = Reading {
+        zone_effect: has_zone_effect(a, zone),
+        text_pass: Some(a.effects.iter().any(changes_text)),
+        strict: false,
+    };
+    check_group(&group_parts(&Definition, &a.effects, how)?)
+}
+
+/// CR 604.3, 113.6a. Whether an object outside the battlefield applies every effect of `ability`
+/// to itself ([`cda_parts`]). It isn't installed there, so its group is never judged.
+pub(crate) fn defines_only_itself(ability: &AbilityAST, text: &TextTokenStream) -> bool {
+    matches!(ability, AbilityAST::Static(a) if cda_parts(ability, text).len() == a.effects.len())
 }
 
 /// REQ-DSL-014, CR 702.148b. A bracketed span can cross token boundaries.
@@ -971,3 +1165,7 @@ fn req_dsl_014_action_cleave_text() {
     );
     assert!(cleaved_text(&TextTokenStream::new(vec![literal("x", "[")]).unwrap()).is_err());
 }
+
+#[cfg(test)]
+#[path = "statics_tests.rs"]
+mod check_tests;

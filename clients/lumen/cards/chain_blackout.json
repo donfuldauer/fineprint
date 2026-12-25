@@ -1,0 +1,63 @@
+{
+  "cardDefId": "lumen.chain_blackout",
+  "colorIdentity": 8,
+  "definitionHash": "a73b17a6530840d03de8157face742b374ac24cb2cd9363ca5c9edb56d69a147",
+  "digitalOnly": false,
+  "dslVersion": "2.0",
+  "faces": [
+    {
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "effect": [
+            {
+              "amount": {
+                "LITERAL": 2
+              },
+              "op": "DEAL_DAMAGE",
+              "recipients": {
+                "pred": "IS_CREATURE",
+                "zones": [
+                  "BATTLEFIELD"
+                ]
+              },
+              "source": {
+                "ref": "SELF"
+              }
+            }
+          ],
+          "kind": "SPELL",
+          "textSpan": [
+            0,
+            0
+          ]
+        }
+      ],
+      "cardTypes": [
+        "Sorcery"
+      ],
+      "faceKind": "MAIN",
+      "manaCost": "{2}{R}",
+      "name": "lumen.chain_blackout",
+      "subtypes": [],
+      "supertypes": [],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "lumen ability 0"
+        }
+      ]
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "supportStatus": "AUTO_PARSED"
+}

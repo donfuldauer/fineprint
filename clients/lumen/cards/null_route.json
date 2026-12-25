@@ -1,0 +1,68 @@
+{
+  "cardDefId": "lumen.null_route",
+  "colorIdentity": 2,
+  "definitionHash": "07a7845c8d87cb060b70b8944839100059118e73fda7ac10a624c24205518762",
+  "digitalOnly": false,
+  "dslVersion": "2.0",
+  "faces": [
+    {
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "effect": [
+            {
+              "objects": {
+                "ref": "TARGET",
+                "slot": 0
+              },
+              "op": "COUNTER_SPELL"
+            }
+          ],
+          "kind": "SPELL",
+          "targets": [
+            {
+              "max": 1,
+              "min": 1,
+              "selector": {
+                "pred": "IS_CARD_OR_TOKEN",
+                "zones": [
+                  "STACK"
+                ]
+              },
+              "slot": 0
+            }
+          ],
+          "textSpan": [
+            0,
+            0
+          ]
+        }
+      ],
+      "cardTypes": [
+        "Instant"
+      ],
+      "faceKind": "MAIN",
+      "manaCost": "{1}{U}",
+      "name": "lumen.null_route",
+      "subtypes": [],
+      "supertypes": [],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "lumen ability 0"
+        }
+      ]
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "supportStatus": "AUTO_PARSED"
+}

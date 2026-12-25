@@ -1,0 +1,72 @@
+{
+  "cardDefId": "lumen.nyxaltis",
+  "colorIdentity": 6,
+  "definitionHash": "4b0de49e94ac5dc2d2c34f590294017dcf5e22deac34a20f53d4a64bd4859525",
+  "digitalOnly": false,
+  "dslVersion": "2.0",
+  "faces": [
+    {
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "keyword": "FLYING",
+          "kind": "KEYWORD",
+          "textSpan": [
+            0,
+            0
+          ]
+        },
+        {
+          "abilityId": "a1",
+          "keyword": "HEXPROOF",
+          "kind": "KEYWORD",
+          "textSpan": [
+            1,
+            1
+          ]
+        }
+      ],
+      "cardTypes": [
+        "Creature"
+      ],
+      "faceKind": "MAIN",
+      "manaCost": "{4}{U}{B}",
+      "name": "lumen.nyxaltis",
+      "power": {
+        "LITERAL": 6
+      },
+      "subtypes": [
+        "Horror",
+        "Avatar"
+      ],
+      "supertypes": [
+        "Legendary"
+      ],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "lumen ability 0"
+        },
+        {
+          "id": "t1",
+          "kind": "LITERAL",
+          "text": "lumen ability 1"
+        }
+      ],
+      "toughness": {
+        "LITERAL": 6
+      }
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "supportStatus": "AUTO_PARSED"
+}

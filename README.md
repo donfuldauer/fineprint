@@ -84,6 +84,13 @@ or tap the two in either order. Review the pairings, then press **Declare blocke
 The [web guide](clients/web/README.md) covers keyboard controls, attachments,
 combat pauses, custom collections and browser tests.
 
+## Play the showcase client
+
+[Lumen](clients/lumen/README.md) is a 3D reference client with painted cards, four
+battlefields, animated companions, spell effects and synthesized music. It runs in
+the browser and as a desktop app on Linux, Windows and macOS, with an original set
+of synthetic cards.
+
 ## Embed the engine
 
 | Host | Interface and examples |

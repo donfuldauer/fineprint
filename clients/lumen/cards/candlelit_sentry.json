@@ -1,0 +1,40 @@
+{
+  "cardDefId": "lumen.candlelit_sentry",
+  "colorIdentity": 1,
+  "definitionHash": "2cdef224f7cb06249fffbc109b8f332bc23dd74a39facc0ed1a11db718c120c0",
+  "digitalOnly": false,
+  "dslVersion": "2.0",
+  "faces": [
+    {
+      "abilities": [],
+      "cardTypes": [
+        "Creature"
+      ],
+      "faceKind": "MAIN",
+      "manaCost": "{W}",
+      "name": "lumen.candlelit_sentry",
+      "power": {
+        "LITERAL": 1
+      },
+      "subtypes": [
+        "Spirit",
+        "Soldier"
+      ],
+      "supertypes": [],
+      "text": [],
+      "toughness": {
+        "LITERAL": 3
+      }
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "supportStatus": "AUTO_PARSED"
+}

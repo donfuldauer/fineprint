@@ -1,0 +1,74 @@
+{
+  "cardDefId": "lumen.sunken_sanctum",
+  "colorIdentity": 1,
+  "definitionHash": "2f1ff722ad313f01abc88da6cf9eb237f142fadf032accdf4784ac62c1f63f9b",
+  "digitalOnly": false,
+  "dslVersion": "2.0",
+  "faces": [
+    {
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "effects": [
+            {
+              "affected": {
+                "conditions": [
+                  {
+                    "pred": "IS_CREATURE"
+                  },
+                  {
+                    "player": {
+                      "ref": "CONTROLLER"
+                    },
+                    "pred": "CONTROLLED_BY"
+                  }
+                ],
+                "op": "AND",
+                "zones": [
+                  "BATTLEFIELD"
+                ]
+              },
+              "layer": "7c",
+              "modification": {
+                "op": "MODIFY_PT",
+                "power": 1,
+                "toughness": 1
+              },
+              "type": "CHAR"
+            }
+          ],
+          "kind": "STATIC",
+          "textSpan": [
+            0,
+            0
+          ]
+        }
+      ],
+      "cardTypes": [
+        "Enchantment"
+      ],
+      "faceKind": "MAIN",
+      "manaCost": "{2}{W}",
+      "name": "lumen.sunken_sanctum",
+      "subtypes": [],
+      "supertypes": [],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "lumen ability 0"
+        }
+      ]
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "supportStatus": "AUTO_PARSED"
+}

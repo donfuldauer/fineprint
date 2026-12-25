@@ -1,0 +1,70 @@
+{
+  "cardDefId": "lumen.gilded_antlerking",
+  "colorIdentity": 17,
+  "definitionHash": "89769e8059b031c89128a322eb95aabbaa3c1aee77b59aa91bad7bb274c3e1f7",
+  "digitalOnly": false,
+  "dslVersion": "2.0",
+  "faces": [
+    {
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "keyword": "VIGILANCE",
+          "kind": "KEYWORD",
+          "textSpan": [
+            0,
+            0
+          ]
+        },
+        {
+          "abilityId": "a1",
+          "keyword": "LIFELINK",
+          "kind": "KEYWORD",
+          "textSpan": [
+            1,
+            1
+          ]
+        }
+      ],
+      "cardTypes": [
+        "Creature"
+      ],
+      "faceKind": "MAIN",
+      "manaCost": "{2}{G}{W}",
+      "name": "lumen.gilded_antlerking",
+      "power": {
+        "LITERAL": 4
+      },
+      "subtypes": [
+        "Elk",
+        "Noble"
+      ],
+      "supertypes": [],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "lumen ability 0"
+        },
+        {
+          "id": "t1",
+          "kind": "LITERAL",
+          "text": "lumen ability 1"
+        }
+      ],
+      "toughness": {
+        "LITERAL": 4
+      }
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "supportStatus": "AUTO_PARSED"
+}
