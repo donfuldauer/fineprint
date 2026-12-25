@@ -1938,7 +1938,19 @@ enum Earlier {
 /// that player 2 picks, or by how many places they rotate an order.
 type Secrets = (usize, usize);
 
+/// Where a match waits inside the resolution.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Moment {
+    /// At a choice of player 1 after everything has moved.
+    Moved,
+    /// While player 3 picks. Nothing moves before every player has picked.
+    NextPick,
+    /// While the owner of the picked card chooses one of two effects that replace its move.
+    Replaced,
+}
+
 /// An effect, and matches with different secrets that player 1 can't tell apart.
+#[derive(Clone)]
 struct Row {
     name: &'static str,
     earlier: Earlier,
@@ -1957,6 +1969,8 @@ struct Row {
     refused: [bool; 4],
     /// In which of [`CELLS`] player 1 can tell all matches apart, so that none are compared.
     told: [bool; 4],
+    /// At which question the match waits inside the resolution.
+    moment: Moment,
     /// Whether player 1 saw the hand of player 2, which every fork must then have.
     hand_seen: bool,
 }
@@ -2025,6 +2039,7 @@ fn row(name: &'static str, earlier: Earlier, effect: Vec<Value>, runs: Vec<Secre
         leaks: None,
         refused: [false; 4],
         told: [false; 4],
+        moment: Moment::Moved,
         hand_seen: false,
     }
 }
@@ -2057,6 +2072,11 @@ impl Row {
 
     fn refused(mut self, cells: [bool; 4]) -> Row {
         self.refused = cells;
+        self
+    }
+
+    fn moment(mut self, moment: Moment) -> Row {
+        self.moment = moment;
         self
     }
 
@@ -2282,10 +2302,11 @@ fn rows_with_known_leaks() -> Vec<Row> {
 }
 
 /// Player 1 sees the hand, and one card of it is discarded. A fork inside the resolution tells which
-/// of several equal copies it was. The save and the keys did so before #421, and the checkpoint does
-/// it now that it covers the answers of an unfinished action. Accepted, because the view of player 1
-/// tells the same as soon as the resolution ends. The tests with `discarded` in their name keep the
-/// exception to that.
+/// card it was, and which of several equal copies. The save and the keys did so before #421, and the
+/// checkpoint does it now that it covers the answers of an unfinished action. Accepted, because the
+/// card is in a public zone by then, and so it isn't hidden information (CR 400.2). The view of
+/// player 1 shows it only when the resolution ends.
+/// `req_api_004_fork_differs_only_by_a_card_in_a_public_zone` keeps the exception to that.
 fn discarded() -> Row {
     let hand = foes("HAND");
     let mut discard = one_to("TOP", &hand);
@@ -2296,6 +2317,33 @@ fn discarded() -> Row {
         .hand_seen()
         .leaks("#476, discarded copy", INSIDE)
         .told(AFTER)
+}
+
+/// [`discarded`], but the picked card has not moved yet.
+fn picked_but_not_moved() -> Vec<Row> {
+    let effect = vec![
+        look(&foes("HAND")),
+        json!({"op": "DISCARD", "player": foe(), "count": {"LITERAL": 1}}),
+    ];
+    let rows = [
+        (
+            "look at a hand, the next player still picks",
+            Moment::NextPick,
+        ),
+        ("look at a hand, the discard is replaced", Moment::Replaced),
+    ];
+    let row = |(name, moment)| {
+        row(name, Earlier::Nothing, effect.clone(), later(5))
+            .hand_seen()
+            .moment(moment)
+    };
+    let kinds = |row: Row| {
+        [2, 4].map(|kinds| Row {
+            kinds,
+            ..row.clone()
+        })
+    };
+    rows.into_iter().map(row).flat_map(kinds).collect()
 }
 
 /// [`discarded`], but the card stays hidden: it goes on the library or stays in the hand.
@@ -2362,10 +2410,17 @@ fn observes(t: &Table) -> Value {
 /// The match of `row` with these secrets, and everything that player 1 observed in it.
 fn play(row: &Row, (first, second): Secrets, inside: bool, by_spell: bool) -> (Table, Vec<Value>) {
     const EARLIER: &str = "test.live_earlier";
+    const AWAY: &str = "test.live_away";
     let ability = |id: &str, effect: Value| {
         let mut ability = activated("x", json!(null));
         ability["effect"] = effect;
         card(id, "Artifact", json!([ability]))
+    };
+    let exiles = |id: &str| {
+        json!({"kind": "REPLACEMENT", "abilityId": id, "functionsIn": ["BATTLEFIELD"],
+            "match": {"event": "ZONE_CHANGE", "filters": {"to": "GRAVEYARD"}, "affected":
+                {"zones": ["HAND"], "pred": "HAS_CARD_TYPE", "value": {"name": "Artifact"}}},
+            "replaceWith": [{"op": "MODIFY_EVENT", "set": {"to": "EXILE"}}]})
     };
     let on_gain = |id: &str| {
         json!({"kind": "TRIGGERED", "abilityId": id, "effect": [draws_nothing()],
@@ -2388,6 +2443,7 @@ fn play(row: &Row, (first, second): Secrets, inside: bool, by_spell: bool) -> (T
         ability(EARLIER, json!([before])),
         ability(UNIT, json!(effect)),
         spell(SPELL, json!(effect)),
+        card(AWAY, "Artifact", json!([exiles("a"), exiles("b")])),
     ];
     let deck = |mut variant: usize| {
         // Its number in the factorial system.
@@ -2401,7 +2457,8 @@ fn play(row: &Row, (first, second): Secrets, inside: bool, by_spell: bool) -> (T
         }
         deck
     };
-    let mut t = Table::with(&main, &others, 2, |c| {
+    let seats = 2 + u8::from(row.moment == Moment::NextPick);
+    let mut t = Table::with(&main, &others, seats, |c| {
         c.format.starting_hand_size = row.hand;
         let theirs = if row.earlier == Earlier::Deal {
             first
@@ -2409,6 +2466,7 @@ fn play(row: &Row, (first, second): Secrets, inside: bool, by_spell: bool) -> (T
             0
         };
         c.decks = vec![deck(0), deck(theirs)];
+        c.decks.resize_with(usize::from(seats), || deck(0));
         if by_spell {
             c.decks[0].main.extend(deck_of(SPELL, 40).main);
         }
@@ -2418,6 +2476,9 @@ fn play(row: &Row, (first, second): Secrets, inside: bool, by_spell: bool) -> (T
     }
     if !by_spell {
         t.spawn(UNIT, P1);
+    }
+    if row.moment == Moment::Replaced {
+        t.spawn(AWAY, P1);
     }
     if row.earlier == Earlier::Shown {
         let object = t.live().zones.contents(ZoneId::Hand(P2))[first];
@@ -2472,10 +2533,13 @@ fn play(row: &Row, (first, second): Secrets, inside: bool, by_spell: bool) -> (T
         if q.chooser == P1 && asks(q, &R::Yes) {
             asked.set(asked.get() + 1);
         }
-        if inside {
-            asked.get() > row.asks
-        } else {
-            q.choice_type == ChoiceType::OrderSimultaneousTriggers
+        match row.moment {
+            _ if !inside => q.choice_type == ChoiceType::OrderSimultaneousTriggers,
+            Moment::Moved => asked.get() > row.asks,
+            Moment::NextPick => {
+                q.chooser == P3 && matches!(q.payload, ChoicePayload::SelectObjectsFromZone { .. })
+            }
+            Moment::Replaced => q.choice_type == ChoiceType::ChooseReplacementEffect,
         }
     });
     (t, observed)
@@ -2652,10 +2716,10 @@ fn indistinguishable(row: &Row, by_spell: bool) -> Vec<Vec<Table>> {
     groups.into_iter().map(|(_, tables)| tables).collect()
 }
 
-/// REQ-API-004, REQ-CORE-004, CR 400.2, 402.3, 701.20a. The limit of the exception in
-/// [`discarded`]: such forks have the same cards everywhere before the action and discard an equal
-/// card. Only the copy differs, and it is the one that player 1's own view of the match shows in the
-/// graveyard after the resolution.
+/// REQ-API-004, REQ-CORE-004, CR 400.2, 402.3, 701.20a. What a fork tells about the card of
+/// [`discarded`] among matches that player 1 can't tell apart: such forks have the same cards
+/// everywhere before the action and discard an equal card. Only the copy differs, and it is the one
+/// that player 1's own view of the match shows in the graveyard after the resolution.
 #[test]
 fn req_api_004_fork_tells_only_the_copy_of_a_discarded_card() {
     let row = discarded();
@@ -2706,34 +2770,68 @@ fn req_api_004_fork_tells_only_the_copy_of_a_discarded_card() {
     }
 }
 
-/// REQ-API-004, REQ-CORE-004, CR 400.2, 402.3, 701.20a. The other limit of the exception in
-/// [`discarded`]. If another card than an equal one is discarded, the graveyard of the unfinished
-/// resolution tells it, which is public; the view and the events of player 1 tell it only after the
-/// resolution. If the card stays hidden, equal salts give equal forks or refusals, also for equal
-/// copies.
+/// The zone that the card which player 2 picked is in now, in an unfinished resolution.
+fn zone_of_the_pick(t: &Table) -> ZoneId {
+    let base = before_action(t.session().chunk.as_ref().unwrap())
+        .unwrap()
+        .0;
+    let card = base.zones.object(picks(t)[0].0).unwrap().card;
+    let asked = t.session().chunk.as_ref().and_then(Chunk::pending);
+    let now = t.live().unfinished(asked.unwrap()).unwrap();
+    let mut all = now.zones.all_object_ids().into_iter();
+    all.find_map(|id| now.zones.object(id).filter(|o| o.card == card))
+        .unwrap()
+        .zone
+}
+
+/// REQ-API-004, REQ-CORE-004, CR 400.2, 402.3, 701.20a. The condition of the exception in
+/// [`discarded`]: forks for equal salts, taken in a resolution in which player 2 picked another card,
+/// may differ only if the picked card is in a public zone of that resolution by then. If it has not
+/// moved yet, or if it went to a hidden zone, every output is equal, refusals included, for equal
+/// copies and for different cards.
 #[test]
-fn req_api_004_fork_tells_nothing_about_a_card_that_is_not_discarded() {
-    let row = discarded().kinds(4);
+fn req_api_004_fork_differs_only_by_a_card_in_a_public_zone() {
+    let mut rows = vec![(discarded(), true), (discarded().kinds(4), true)];
+    let hidden = picked_but_not_moved()
+        .into_iter()
+        .chain(picked_but_hidden());
+    rows.extend(hidden.map(|row| (row, false)));
     for by_spell in [false, true] {
-        let mut names = BTreeSet::new();
-        for tables in indistinguishable(&row, by_spell) {
-            let group: BTreeSet<_> = tables.iter().map(|t| picks(t)[0].1.clone()).collect();
-            assert_eq!(group.len(), 1, "{by_spell}: {group:?}");
-            names.extend(group);
+        // Whether a pair of equal copies and one of different cards were compared.
+        let mut compared = BTreeSet::new();
+        for (row, public) in &rows {
+            let at = format!("{} {} kinds by a spell {by_spell}", row.name, row.kinds);
+            let mut runs: Vec<_> = row
+                .runs
+                .iter()
+                .map(|&s| play(row, s, true, by_spell))
+                .collect();
+            for (t, observed) in &runs {
+                assert_eq!(zone_of_the_pick(t).kind().is_public(), *public, "{at}");
+                // Nothing that player 1 observes tells a card that is not in a public zone.
+                assert!(*public || *observed == runs[0].1, "{at}");
+            }
+            let names: Vec<_> = runs.iter().map(|(t, _)| picks(t)[0].1.clone()).collect();
+            let mut accepted = 0;
+            for salt in 0..row.salts {
+                let forks: Vec<_> = runs.iter_mut().map(|(t, _)| fork_of(t, salt).0).collect();
+                accepted += forks.iter().filter(|f| f.is_ok()).count();
+                for (n, fork) in forks.iter().enumerate() {
+                    for m in 0..n {
+                        assert!(*public || *fork == forks[m], "{at} {m} {n} {salt}");
+                        compared.insert((*public, row.moment as u8, names[m] == names[n]));
+                    }
+                }
+            }
+            assert!(accepted > 0, "{at}");
         }
-        assert!(names.len() > 1, "{by_spell}: {names:?}");
-        for row in picked_but_hidden() {
-            let at = format!("{} {by_spell}", row.name);
-            let groups = indistinguishable(&row, by_spell);
-            assert_eq!(groups.len(), 1, "{at}");
-            let names: BTreeSet<_> = groups[0].iter().map(|t| picks(t)[0].1.clone()).collect();
-            assert!(
-                names.len() < groups[0].len(),
-                "{at}: no equal copies {names:?}"
-            );
-            let found = compare(&row, true, by_spell);
-            assert_eq!(found.differ, 0, "{at}: {found:?}");
-            assert!(found.accepted > 0, "{at}: {found:?}");
+        for moment in [Moment::NextPick, Moment::Replaced] {
+            for equal in [false, true] {
+                assert!(
+                    compared.contains(&(false, moment as u8, equal)),
+                    "{moment:?} {equal}"
+                );
+            }
         }
     }
 }
