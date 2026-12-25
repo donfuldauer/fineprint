@@ -133,6 +133,13 @@ impl StateTriggers {
         self.outstanding.remove(&(source, ability_id.to_owned()))
     }
 
+    /// The outstanding instances, each with its source and its [`TriggerEnv::limit_key`], in
+    /// ascending order. One can be used up: a trigger that was left out for its definition stays
+    /// outstanding without being anywhere (docs/DECISIONS.md "#412").
+    pub(crate) fn outstanding(&self) -> impl Iterator<Item = &(ObjectId, String)> {
+        self.outstanding.iter()
+    }
+
     /// Whether the instance (`source`, `ability_id`) is outstanding (waiting or on the stack).
     #[must_use]
     pub fn is_outstanding(&self, source: ObjectId, ability_id: &str) -> bool {

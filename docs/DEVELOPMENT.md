@@ -181,7 +181,11 @@ and member names, unit variants as plain strings, ids as raw `u64`). `stateHashe
 (from `engine_info()`), the full `format` and its `formatHash` (`sha256:` + hex SHA-256 of the
 RFC 8785 canonical JSON of the `FormatConfig`), `definitionHashes` (`cardDefId ->
 definitionHash`, copied verbatim, of every card definition instantiated in the match) and
-`sandboxed` (from the omniscient state).
+`sandboxed` (from the omniscient state). The pins only grow: the journal adds the definitions of
+the state after each accepted action, those of a game around a subgame and of a subgame that ends,
+and those that a specialization or a game restart replaced (#437). The first hash of an id stays, so
+the header after `k` actions is part of the header after any later action. The deck lists and, in
+Intrigue, the name catalog are pinned as well.
 
 **Decoder** (`ReplayLog::decode`, untrusted input, R12), in this order: more than
 `MAX_REPLAY_BYTES` (64 MiB) is `TooLarge`; under 33 bytes or a trailer mismatch is `Malformed`;
@@ -225,6 +229,13 @@ result. After a prefix (`up_to` below the number of actions) an id not made yet 
 is listed in `ReplayLoadResult::unconfirmed_definitions` (`unconfirmedDefinitions` in the
 bindings), which is empty otherwise. A changed token template is drift of the card that holds it.
 A perpetual edit keeps the id of its card, so the header pins the definition without the edit.
+
+**Required and dropped definitions (#437).** After playback every definition of the current state,
+of a rewound timeline, of the deck lists and of the Intrigue name catalog needs a matching pin;
+otherwise the log is `Malformed`. A definition that the replayed match made and dropped (a finished
+subgame, a specialization, a restart) is compared if the header pins it. If it doesn't, the load
+succeeds and lists the id in `ReplayLoadResult::unpinned_definitions` (`unpinnedDefinitions` in the
+bindings). Only logs of an exporter before CR-112 lack such pins. Every prefix of a newer log loads.
 
 Replay headers include the sandbox flag and the hashes of instantiated definitions.
 Sessions restored by `deserialize_state` do not retain an export journal.
@@ -343,6 +354,9 @@ keywords that play can never carry out, in every ability, branch and face
 (`api/host/inline_tokens.rs`; `docs/DECISIONS.md`, "#442 — Modifications that
 play refuses are faults at registration"). Extend the shared functions in
 `layers/statics.rs` when you add an operation, so that both sides know it.
+It also refuses a cost on a mode of a triggered ability, which nothing could
+charge; modes of spells and activated abilities can have one (`docs/DECISIONS.md`,
+"#447 — A cost on a mode of a triggered ability is refused").
 
 The two-seat sessions in `tests/spec_api_live_matrix.rs` exercise the following
 operations through the public API.

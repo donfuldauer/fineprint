@@ -284,3 +284,84 @@ fn req_api_002_definition_error_after_a_subgame_is_left_out() {
         assert_eq!(lives.filter(|p| p["life"] == 23).count(), 1);
     }
 }
+
+/// REQ-API-002, REQ-API-005. An action that made a definition and ended the subgame, and then failed,
+/// leaves no pin and no action behind, not even for the next accepted action.
+#[test]
+fn req_api_002_failed_end_of_a_subgame_pins_nothing() {
+    let spell = |id: &str, effect: Value| {
+        let mut spell = defs().remove(0);
+        spell.card_def_id = id.into();
+        let f = &mut spell.faces[0];
+        f.card_types = vec!["Sorcery".into()];
+        f.power = None;
+        f.toughness = None;
+        f.mana_cost = ManaCostDSL::parse("{0}").ok();
+        f.abilities =
+            serde_json::from_value(json!([{"kind":"SPELL","abilityId":"run","effect":effect}]))
+                .unwrap();
+        spell.seal().unwrap()
+    };
+    let start = json!([{"op":"NATIVE_EFFECT","id":"native.subgame.start","version":1,"params":{}}]);
+    let last = json!([
+        {"op":"CREATE_TOKEN","count":{"LITERAL":1},
+            "inline":{"name":"Thing","cardTypes":["Artifact"]}},
+        {"op":"LOSE_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":99}}
+    ]);
+    let mut e = RulesEngine::new();
+    let report =
+        e.register_card_definitions(vec![spell("test.subgame", start), spell("test.last", last)]);
+    assert!(report.rejected.is_empty(), "{report:?}");
+    let mut c = config(TimeoutPolicy::AutoPass);
+    c.format.format_id = "subgame".into();
+    c.format.deck.max_copies = 12;
+    c.format.card_policy.on_unsupported = PolicyAction::Warn;
+    c.decks = vec![deck_of("test.subgame", 12), deck_of("test.last", 12)];
+    let id = e.create_match(c, 7).unwrap();
+    let journal = e.session(id).unwrap().journal.as_ref().unwrap();
+    assert_eq!(journal.pins.len(), 2, "the pins start with the match");
+    // Player 1 casts only in the main game, player 2 only in the subgame.
+    let next = |e: &RulesEngine| {
+        let q = e.get_pending_choice(id).unwrap().unwrap();
+        let mut a = usual(&q);
+        let caster = 1 + e.session(id).unwrap().parents.len() as u64;
+        if q.chooser == PlayerId::new(caster)
+            && let ChoicePayload::PriorityAction { actions, .. } = &q.payload
+            && let Some(cast) = actions
+                .iter()
+                .find(|a| matches!(a, ChoiceResponse::InitiateCast { .. }))
+        {
+            a = cast.clone();
+        }
+        (q, a)
+    };
+    let pins = |e: &RulesEngine| e.export_replay_log(id).unwrap().header.definition_hashes;
+    let mut intact = None;
+    for _ in 0..100 {
+        if intact.is_none() && !e.session(id).unwrap().parents.is_empty() {
+            intact = Some(break_parent(&mut e, id));
+        }
+        let before = observed(&e, id);
+        let (q, a) = next(&e);
+        if respond(&mut e, id, &q, a.clone()).is_ok() {
+            continue;
+        }
+        assert_eq!(observed(&e, id), before);
+        e.session_mut(id).unwrap().parents = intact.take().into_iter().collect();
+        // The subgame ends in another way, in which it never had the token.
+        let unmade = pins(&e);
+        assert_eq!(unmade.len(), 2, "{unmade:?}");
+        let saved = e.serialize_state(id).unwrap();
+        e.concede(id, q.chooser).unwrap();
+        assert!(e.session(id).unwrap().parents.is_empty());
+        assert_eq!(pins(&e), unmade);
+        // The action that failed does make it.
+        let copy = e.deserialize_state(&saved).unwrap();
+        let s = e.session_mut(copy).unwrap();
+        s.answer(a).unwrap();
+        assert!(s.parents.is_empty());
+        assert_eq!(s.passed.len(), 3, "{:?}", s.passed);
+        return;
+    }
+    panic!("the subgame did not end");
+}

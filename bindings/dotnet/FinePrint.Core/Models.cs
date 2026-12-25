@@ -126,6 +126,11 @@ public sealed record ReplayResult(ulong? Session, string? StateHash, ulong Appli
     /// <summary>Ids, ascending, of tokens and copies that the log pins but the replayed prefix has
     /// not created yet, so nothing confirms their hashes. Empty after a full replay and on drift.</summary>
     public string[] UnconfirmedDefinitions { get; init; } = [];
+
+    /// <summary>Ids, ascending, of definitions that the replayed match made but no longer has, such
+    /// as tokens of a finished subgame, and that the log does not pin. Only older logs have them.
+    /// Empty on drift.</summary>
+    public string[] UnpinnedDefinitions { get; init; } = [];
 }
 
 /// <summary>Visible object and the layer and rule contributions to it.</summary>

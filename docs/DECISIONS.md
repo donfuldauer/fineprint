@@ -18637,6 +18637,53 @@ Two more wrong draws of the same kind (something changes that no ability shows) 
 
 The targets of a `CHOOSE_MODE` mode are never asked for in play (#473), and slots with the same number in one spell or ability overwrite each other (#474). This check judges the slot that the instruction names by its scope, not the target that play then takes.
 
+## #447 — A cost on a mode of a triggered ability is refused
+
+**Decision:** a `cost` on a mode of a triggered ability is refused. A cost on a mode of a spell or of an activated ability stays supported.
+
+1. *Registration.* The walk of #426, #442 and #440 refuses it wherever the ability stands: printed, granted (also by the effect of a delayed or reflexive trigger), in a parameter of a keyword and in what a keyword stands for. The definition becomes UNSUPPORTED and an override is rejected. The fault names the ability of the card, the triggered ability and the mode. The order stays: tokens, then the first other fault.
+2. *What counts.* Only an object of kind `TRIGGERED` that the DSL reads as an ability. An event matcher can have the same kind, and a parameter that nothing reads can look similar. Every cost counts, also one that amounts to nothing, such as {0} mana or 0 life: the decision is about the shape, and there is no step that would pay it.
+3. *Where it can't stand.* `CREATE_DELAYED_TRIGGER` and `REFLEXIVE_TRIGGER` have an effect but no modes, and the abilities of an inline token are phrases without modes. They need no check of their own. An ability that their effects grant is found by the walk. The modes of `CHOOSE_MODE` have no cost.
+4. *Play*, for a card that `Warn` lets in. A mode with a cost isn't offered, and neither its targets nor an X brings it back. The other modes can be chosen. If too few are left, the ability is removed with `RemovedReason::DefinitionError`, also if another mode is missing only for its targets. A state trigger then stays used, as in #412; with `NoLegalTargets` it would trigger again at once. If the ability's own targets are missing, it is removed for them before the modes are looked at, and that stays `NoLegalTargets`.
+   - *No false draw.* A state trigger that is used up and neither waits nor is on the stack is part of the loop position (`used_up_position` in `api/host/loop_state.rs`). So its removal is no repeat, and the match goes on (CR 603.8, 104.4b). The same holds for the other faults of #412 that use one up: choices that can't be asked, and a division with less than one for each target. Without such a trigger the position has no new part.
+   - *What it holds.* The place of the object, the ability id and what granted the ability: a source by its place, an effect without its number, which only grows. Equal ones all count. One whose object, granting source or granting effect is gone never triggers again and is left out, so a loop that creates such objects again and again is still a draw. A delayed trigger that watches a state is left out too: it is never put on the stack, it has a number that only grows, and the position counts it with the delayed triggers.
+   - *Real loops.* A state trigger removed with `NoLegalTargets` isn't used up. It triggers again at once, without end, so the game is still a draw (CR 733.4).
+5. *Report.* Each time such an ability is put on the stack or removed, one `DEFINITION_ERROR` names the ability and its costed modes to the trusted host. Viewers get no details. It is published after the placement has all its answers, so a question doesn't repeat it. Several such abilities in one placement are reported one by one. Only inside an open work scope would `report_definition` publish the first alone, and the placement before priority runs outside one.
+6. *Division.* The X of a mode that can't be chosen no longer keeps the targets of a division in another mode from being limited to its total.
+7. *"You may pay X. If you do, ..."* is written with `MAY` or `UNLESS` in the effect. The parser neither turns a cost before a mode of a triggered ability into `cost` nor guesses a `MAY`.
+
+The sandbox still accepts an injected trigger with such a mode. It is placed like any other, so point 4 applies.
+
+**Rationale:** REQ-ING-008, REQ-DSL-006, REQ-EVENT-002, REQ-NET-004.
+
+- CR 700.2h defines a cost before a mode for modal *spells*, as an additional cost paid under 601.2b and 601.2f-h.
+- *Triggered:* CR 603.3c announces the modes, and 603.3d then applies only 601.2c-d. No step determines or pays a cost. An optional payment on resolution is the construct of CR 118.12.
+- *Activated:* CR 602.2b applies 601.2b-i to activation, so the steps exist, and CR 118.8a speaks of additional costs applied "to an ability as it's being activated". CR 700.2h doesn't mention activated abilities, so allowing them is a judgement: it follows from the general rules, and nothing has to be invented.
+- *Point 4* follows CR 603.3c: a mode that would be illegal can't be chosen, and an ability without a chosen mode is removed.
+
+**Existing replays and saves:** as for #442 and #440.
+
+- *Replays.* Loading a log registers the definitions again. A card that is refused now becomes UNSUPPORTED, so a log recorded while it was accepted doesn't load. A log recorded under `Warn` with a card that was UNSUPPORTED for another reason too can still start. A recorded answer to `CHOOSE_MODES` is an index into the modes offered, which are fewer now. So it is refused, or it means another mode and the state differs from the log, which loading reports. Logs without such a card are unaffected.
+- *Saves.* Restoring uses the definitions in the save, doesn't register them and plays the answers again, now with fewer modes offered. If an answer no longer fits or the state differs, the save is refused as corrupt.
+
+**Alternatives:** charging the cost when the trigger is put on the stack or on resolution (both invent a rule, and neither says what happens if the player can't pay); refusing activated abilities too (it removes behaviour that works and has a basis in the rules); removing the member for triggered abilities in the DSL parser (the card would be rejected as malformed instead of reported as UNSUPPORTED); removing the ability with `NoLegalTargets` (a state trigger would be put on the stack again at once).
+
+## #437 — The replay header keeps the pins of dropped definitions
+
+**Decision:** the journal of a match collects the pin of every definition as it appears, and the header exports that collection.
+
+1. The collection only grows, and the first hash of an id stays. So the pins after `k` actions are part of the pins after any later action, and every prefix of a valid log loads.
+2. It takes the definitions of the state after each accepted action. If an action leaves a game, it also takes those of the game that waits for a subgame and of the subgame that ends. They wait in the session until the action is recorded, and an action that fails drops them.
+3. A specialization and a restart of the game can replace a definition in the action that made it. The game notes its pins before either. The note is neither encoded nor part of a state hash, so state hashes, match checkpoints and saves don't change. The loop detector's comparison digest does include it: that digest is compared only within one run of state-based checks and never saved, and neither a specialization nor a restart happens inside such a run. It is part of the digital bookkeeping of `Play` (`Digital::replaced`), not a member of `Play` itself, whose members the loop detector lists one by one.
+4. The loader requires what it required before: the current state, the rewound timelines, the deck lists and the name catalog. A definition that the match made and dropped, and that the header doesn't pin, is listed in `ReplayLoadResult::unpinned_definitions` (CR-112), so nothing unpinned is accepted silently. If the header pins it, the hash is compared.
+5. Logs exported before still load as a whole. For an id whose first definition is gone while an edited copy of it remains, they pin the edited hash. The loader accepts the hash that the former rule gives for the replayed state.
+6. A prefix of an older log that ends inside a subgame, while the unpinned token exists, stays refused.
+7. A log from before #424 can pin the edited hash of a derived id. If a definition with this id was already made and dropped before the edit (for example in a subgame), a prefix that ends between the drop and the edit is now `DefinitionChanged`; before, the id counted as not made yet. This is the exception of #424, point 8, for dropped definitions. The hash can't be told from a wrong one there.
+
+**Rationale:** REQ-API-005 pins every definition instantiated in the match. The final state doesn't have them all, and playback can't tell which of those it lacks a log should have pinned.
+
+**Alternatives:** keeping the pins only where the parent game resumes, as a rewind does (it misses the token that the main game makes in the action that starts the subgame, specializations and restarts); accepting unpinned dropped definitions without a list (silent, against R11 and the issue); refusing them (older logs would stop loading); replaying the log at export to collect the pins (slow); a format version for the new header (the layout doesn't change).
+
 ## #421 — Triggers, open actions, subgames and other live state in the match checkpoint
 
 **Decision:** the trusted match checkpoint covers the live state that the issue names, in tagged parts that are written only when they are not empty (CR-098).

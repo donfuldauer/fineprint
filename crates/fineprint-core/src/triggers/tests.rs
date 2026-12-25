@@ -9,10 +9,12 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
+use fineprint_base::hash::{Digest, sha256};
 use fineprint_base::ids::{CardId, IdGenerator, ObjectId, PlayerId, Timestamp};
 use fineprint_dsl::ability::{
-    AbilityBase, ActivationLimit, BatchBy, EventBatch as DslEventBatch, EventKind, EventMatcher,
-    EventSubject, FilterValue, StepId, Trigger, TriggeredAbilityAST,
+    AbilityBase, ActivationLimit, BatchBy, CostAST, EventBatch as DslEventBatch, EventKind,
+    EventMatcher, EventSubject, FilterValue, ModeAST, ModeSetAST, StepId, TargetSlotAST, Trigger,
+    TriggeredAbilityAST,
 };
 use fineprint_dsl::card::{ColorBitmask, TextTokenStream};
 use fineprint_dsl::expr::{
@@ -21,6 +23,9 @@ use fineprint_dsl::expr::{
 };
 
 use super::*;
+use crate::choice::{
+    ChoiceContext, ChoicePayload, ChoiceResponse, ChoiceSession, ChoiceTarget, Status,
+};
 use crate::events::{
     CounterTarget, DamageTarget, EventBatch, EventContext, EventInstance, EventState,
     ExecutedBatch, ExecutedEvent, GameEvent, Outcome, Phase, Step, ZoneChangeCause,
@@ -29,6 +34,7 @@ use crate::memory::{CharacteristicsProvider, ChoiceValue, LkiStore, MemoryTable}
 use crate::objects::Characteristics;
 use crate::permanent::{AttachTarget, Permanents};
 use crate::state::GameState;
+use crate::txn::Transactional;
 use crate::zones::{MoveRequest, Moved, Position, ZoneId, ZoneKind, Zones, ZonesConfig};
 
 // The state-based destruction cause in trigger normalization (#209 FP-155, CR 701.8b).
@@ -3731,4 +3737,206 @@ fn req_event_002_object_references_keep_naming_the_object() {
         let no_object = TriggerEvent::new(vec![kind]).with_player(p(1));
         assert!(triggering(kind, &ReferenceAST::SelfRef, &no_object).is_empty());
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Modes with a cost (#447): CR 603.3c, 603.3d
+// ---------------------------------------------------------------------------------------------
+
+/// Every slot has `legal` legal targets, and some X opens every mode if `x_opens`.
+struct ModePlaces {
+    legal: u64,
+    x_opens: bool,
+}
+
+impl PlacementEnv for ModePlaces {
+    fn x_opens_mode(&self, _trigger: &PendingTrigger, _mode: u32) -> bool {
+        self.x_opens
+    }
+
+    fn legal_targets(
+        &self,
+        _trigger: &PendingTrigger,
+        _mode: Option<usize>,
+        _slot: usize,
+        _stacked: &[StackedTrigger],
+    ) -> Vec<ChoiceTarget> {
+        (1..=self.legal)
+            .map(|n| ChoiceTarget::Object(o(n)))
+            .collect()
+    }
+}
+
+/// A slot that needs from `min` to `max` targets.
+fn target_slot(min: u32, max: u32) -> TargetSlotAST {
+    TargetSlotAST {
+        slot: 0,
+        selector: self_sel(),
+        min,
+        max,
+    }
+}
+
+/// A mode, with a cost if `costed`.
+fn choice_mode(id: &str, costed: bool, slot: Option<TargetSlotAST>) -> ModeAST {
+    ModeAST {
+        id: id.to_owned(),
+        cost: costed.then(|| vec![CostAST::TapSource]),
+        targets: slot.map(|s| vec![s]),
+        effect: Vec::new(),
+    }
+}
+
+/// A waiting trigger with `min` to `max` of `modes`.
+fn modal(min: u32, max: u32, modes: Vec<ModeAST>) -> PendingTrigger {
+    let mut a = ability("modal", Trigger::Event(matcher(EventKind::Enters)));
+    a.modes = Some(ModeSetAST { min, max, modes });
+    PendingTrigger::from_waiting(waiting(1, 1), &a, TriggerOrigin::Event)
+}
+
+/// Places `t`. The labels of the modes offered, if they were, and the placement after the last of
+/// them is chosen.
+fn place_modal(env: &ModePlaces, t: &PendingTrigger) -> (Option<Vec<String>>, TriggerPlacement) {
+    let mut session = ChoiceSession::start(
+        Untouched,
+        |_: &mut Untouched, ctx: &mut ChoiceContext<'_>| {
+            place_triggers(env, ctx, &[p(1)], vec![t.clone()])
+        },
+    )
+    .expect("start");
+    let mut offered = None;
+    loop {
+        let r = match session.status() {
+            Status::Done { output, .. } => return (offered, output.clone()),
+            Status::Pending(r) => r.clone(),
+        };
+        let answer = match &r.payload {
+            ChoicePayload::ChooseModes {
+                labels, mode_costs, ..
+            } => {
+                assert!(mode_costs.is_empty());
+                offered = Some(labels.clone());
+                ChoiceResponse::SelectModes {
+                    modes: vec![u32::try_from(labels.len() - 1).expect("index")],
+                }
+            }
+            _ => r.default_on_timeout.clone(),
+        };
+        session.submit(r.request_id, answer).expect("accepted");
+    }
+}
+
+/// Placement doesn't touch the state.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Untouched;
+
+impl Transactional for Untouched {
+    fn state_hash(&self) -> Digest {
+        sha256(b"")
+    }
+
+    fn priority_player(&self) -> Option<PlayerId> {
+        None
+    }
+
+    fn carry_durable(restored: Self, _before: &Self, _after: &Self) -> Self {
+        restored
+    }
+}
+
+/// REQ-EVENT-002, REQ-DSL-006, CR 603.3c, 603.3d: a mode with a cost isn't offered, wherever it
+/// stands. The others are, and the answer names the mode that was meant. An X that would open the
+/// costed mode doesn't bring it back, and its malformed slot harms nothing.
+#[test]
+fn req_event_002_cr_603_3c_modes_with_a_cost_are_not_offered() {
+    let places = |x_opens| ModePlaces { legal: 1, x_opens };
+    let t = modal(
+        1,
+        2,
+        vec![
+            choice_mode("a", true, None),
+            choice_mode("b", false, None),
+            choice_mode("c", true, Some(target_slot(3, 3))),
+            choice_mode("d", false, None),
+            choice_mode("e", true, Some(target_slot(2, 1))),
+        ],
+    );
+    for x_opens in [false, true] {
+        let (offered, placed) = place_modal(&places(x_opens), &t);
+        assert_eq!(offered, Some(vec!["b".to_owned(), "d".to_owned()]));
+        assert!(placed.removed.is_empty());
+        assert_eq!(placed.stacked.len(), 1);
+        assert_eq!(placed.stacked[0].modes, [3]);
+    }
+}
+
+/// REQ-EVENT-002, CR 603.3c, 700.2b (docs/DECISIONS.md "#447"): with too few modes left a trigger
+/// that lost a mode for its cost is removed for its definition, and one that lost none for its
+/// targets.
+#[test]
+fn req_event_002_cr_603_3c_too_few_modes_without_a_cost_remove_the_trigger() {
+    let far = || Some(target_slot(2, 2));
+    let cases = [
+        // None is left.
+        (
+            1,
+            vec![choice_mode("a", true, None)],
+            RemovedReason::DefinitionError,
+        ),
+        (
+            0,
+            vec![choice_mode("a", true, None)],
+            RemovedReason::DefinitionError,
+        ),
+        // Fewer than the minimum are left.
+        (
+            2,
+            vec![choice_mode("a", true, None), choice_mode("b", false, None)],
+            RemovedReason::DefinitionError,
+        ),
+        // The other one has no legal targets.
+        (
+            1,
+            vec![choice_mode("a", false, far()), choice_mode("b", true, None)],
+            RemovedReason::DefinitionError,
+        ),
+        // Only targets are missing.
+        (
+            1,
+            vec![
+                choice_mode("a", false, far()),
+                choice_mode("b", false, far()),
+            ],
+            RemovedReason::NoLegalTargets,
+        ),
+        (
+            2,
+            vec![
+                choice_mode("a", false, far()),
+                choice_mode("b", false, None),
+            ],
+            RemovedReason::NoLegalTargets,
+        ),
+    ];
+    let env = ModePlaces {
+        legal: 1,
+        x_opens: false,
+    };
+    for (min, modes, reason) in cases {
+        let t = modal(min, 2, modes);
+        let (offered, placed) = place_modal(&env, &t);
+        assert_eq!(offered, None, "{t:?}");
+        assert!(placed.stacked.is_empty(), "{t:?}");
+        let reasons: Vec<_> = placed.removed.iter().map(|r| r.reason).collect();
+        assert_eq!(reasons, [reason], "{t:?}");
+    }
+    // CR 603.3d. The targets of the ability itself come first.
+    let mut t = modal(
+        1,
+        1,
+        vec![choice_mode("a", true, None), choice_mode("b", false, None)],
+    );
+    t.targets = vec![target_slot(2, 2)];
+    let (_, placed) = place_modal(&env, &t);
+    assert_eq!(placed.removed[0].reason, RemovedReason::NoLegalTargets);
 }

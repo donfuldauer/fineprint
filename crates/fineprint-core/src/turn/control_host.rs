@@ -121,6 +121,8 @@ impl RestartHost for World {
             game.stamp_object(id, crate::layers::StampReason::EntersZone)
                 .map_err(|e| failure(e.to_string()))?;
         }
+        // REQ-API-005. The replay header still pins the definitions that end here.
+        self.note_definitions();
         self.game = game;
         self.zones = zones;
         self.defs = Arc::new(defs);
@@ -135,6 +137,7 @@ impl RestartHost for World {
         let departures = std::mem::take(&mut self.play.nested_departures);
         self.play = Play {
             nested_departures: departures,
+            digital: self.play.digital.restarted(),
             ..Play::default()
         };
         Ok(())
