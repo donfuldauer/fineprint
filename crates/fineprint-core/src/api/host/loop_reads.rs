@@ -9,11 +9,17 @@
 //! history, nor memory, nor a counter kind that grew. Every match lists all variants, so a new one
 //! needs a decision here. Native code and what can't be decoded count as reading.
 //!
-//! Triggered, activated and spell abilities are left out: they do nothing during a run of checks
-//! of state-based actions, because they go on the stack or are played only after a check that
-//! performs nothing (CR 704.3). Hidden cards are left out as well: no static or replacement
-//! ability of a card in a hand or library, or of a face-down object, takes part in such a check,
-//! and a verdict that depended on one would tell the players about it (REQ-CORE-004).
+//! Triggered, activated and spell abilities are left out: they go on the stack or are played only
+//! after a check that performs nothing (CR 704.3). A waiting trigger can still end the run, because
+//! some checks spare its source; [`World::a_trigger_could_spare`] looks for what they spare,
+//! whatever triggers exist.
+//!
+//! Hidden cards are left out as well: no replacement effect or rule of a card in a hand or library,
+//! or of a face-down object, takes part in such a check, and a verdict that depended on one would
+//! tell the players about it (REQ-CORE-004). Their power and toughness can still change with a
+//! number that grows (CR 604.3). So whatever asks for those among cards that can be hidden counts
+//! as reading, whichever cards are there. So does a face-down card where its abilities can still
+//! function ([`World::a_face_down_card_may_function`]).
 use super::*;
 use crate::effects::ExpiryHook;
 use crate::layers::{Affected, CopyException, LayerModification, PlayerAffected};
@@ -25,8 +31,8 @@ use fineprint_dsl::ability::{
 };
 use fineprint_dsl::effect::Instruction;
 use fineprint_dsl::expr::{
-    ObjectAttr, ObjectSelectorAST, PlayerAttr, PlayerSelectorAST, PredicateAST, ReferenceAST,
-    SelectorFilter, ValueExpressionAST,
+    DistinctAttr, ObjectAttr, ObjectSelectorAST, OrderKey, PlayerAttr, PlayerSelectorAST,
+    PredicateAST, ReferenceAST, SelectorFilter, ValueExpressionAST, Zone,
 };
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -35,12 +41,27 @@ impl World {
     /// Whether something that functions now reads a life total, the history, memory or a counter
     /// kind of `kinds`, or may read one.
     pub(super) fn growth_is_read(&self, kinds: &BTreeSet<String>) -> bool {
-        let reads = Reads { kinds };
+        let mut others = self.public_zones().into_iter();
+        let reads = Reads {
+            kinds,
+            face_down: others.any(|zone| {
+                zone != ZoneId::Battlefield
+                    && self
+                        .zones
+                        .contents(zone)
+                        .into_iter()
+                        .any(|id| self.is_face_down(id))
+            }),
+            hidden: false,
+        };
         // CR 122.4. The checks themselves read a counter with a limit.
-        if !self.sba_env.counter_limits.is_empty() {
+        if !self.sba_env.counter_limits.is_empty()
+            || self.a_trigger_could_spare()
+            || self.a_face_down_card_may_function()
+        {
             return true;
         }
-        let printed = self.any_functioning(|a| reads.ability(a));
+        let printed = self.any_functioning(|a| reads.ability(a)) || self.any_printed_size(&reads);
         let play = &self.play;
         let flow = &play.hooks.flow;
         printed
@@ -48,6 +69,7 @@ impl World {
                 .game
                 .effects()
                 .iter()
+                .filter(|(_, e)| !self.is_from_a_face_down_card(e))
                 .any(|(_, e)| reads.affected(&e.affected) || reads.layer(&e.modification))
             || [&flow.post, &play.injected_layers].into_iter().any(|post| {
                 post.player_effects().any(|(_, e)| {
@@ -60,11 +82,15 @@ impl World {
                 .injected_replacements
                 .iter()
                 .any(|(_, _, a)| reads.replacement(a))
+            // It can only be a reference or a group, so what `players` refuses is memory, which no
+            // run changes: a precaution, as wherever `players` is asked below.
             || flow
                 .unlocked
                 .values()
                 .any(|(players, _)| reads.players(players))
             || flow.conditions().any(|h| reads.expiry(h))
+            // Never true today: nothing but `flow.conditions()` ends by a predicate (see
+            // `effects::hook_expires`). Kept in case that changes.
             || play.hooks.returns.iter().any(|(_, h)| reads.expiry(h))
             || play.hooks.shields.iter().any(|(_, h)| reads.expiry(h))
             || play.hooks.grants.iter().any(|(_, h)| reads.expiry(h))
@@ -76,9 +102,66 @@ impl World {
                 .any(|e| reads.registered(e))
     }
 
-    /// Whether `test` holds for an ability that functions where its object is, among the objects
-    /// that every player can see.
-    fn any_functioning(&self, test: impl Fn(&AbilityAST) -> bool) -> bool {
+    /// CR 704.5v, 310.7, 310.4c; CR 704.5s, 715.2d. Whether a permanent meets the condition of a
+    /// state-based action that spares the source of a waiting trigger: a Siege with defense 0, or
+    /// a Saga with its final number of lore counters. A trigger can then end the run, and nothing
+    /// here says when: printed, granted and delayed ones may all have a condition of their own.
+    /// A chapter ability is recognised by its id, which another ability of the Saga can share.
+    ///
+    /// Nothing can come to meet these conditions later in a run: a change of type, of face or of
+    /// a "defense" or "lore" counter is no growth, or is made by an effect that is looked at.
+    ///
+    /// The other actions that wait for triggers can't be replaced, so they happen in the first
+    /// check or are held by a trigger that already waits, and one that waits stays until the run
+    /// ends: a completed dungeon (CR 704.5t), whatever ability triggered, a non-ongoing scheme
+    /// (CR 704.6e) and a phenomenon (CR 704.6f). Traveling also makes a new object each time.
+    fn a_trigger_could_spare(&self) -> bool {
+        use crate::interp::InterpEnv;
+        self.permanents.ids().into_iter().any(|id| {
+            let Some(o) = self.object(id) else {
+                return false;
+            };
+            let c = &o.characteristics;
+            let markers = self.events.markers();
+            let siege = c.card_types.contains("Battle") && c.subtypes.contains("Siege");
+            let last = c.abilities.iter().filter_map(|a| match a {
+                AbilityAST::Triggered(a) => super::sagas::chapter(a),
+                _ => None,
+            });
+            siege && markers.counter(id, "defense") <= 0
+                || c.subtypes.contains("Saga")
+                    && last.max().is_some_and(|n| markers.counter(id, "lore") >= n)
+        })
+    }
+
+    /// Whether a face-down card is where its printed abilities can still take part in a check:
+    /// in a graveyard, or on the battlefield without the characteristics that turning it face
+    /// down gives it (CR 708.2a). By the rules neither exists (CR 404.2, 708.2a), but a MOVE
+    /// instruction can make both. It counts as reading, whatever the card is (REQ-CORE-004).
+    fn a_face_down_card_may_function(&self) -> bool {
+        let in_a_graveyard = |&p: &PlayerId| {
+            let cards = self.zones.contents(ZoneId::Graveyard(p));
+            cards.into_iter().any(|id| self.is_face_down(id))
+        };
+        self.game.turn_order().iter().any(in_a_graveyard)
+            || self
+                .permanents
+                .ids()
+                .into_iter()
+                .any(|id| self.is_face_down(id) && !self.play.face_down_effects.contains_key(&id))
+    }
+
+    /// CR 708.2, 611.3a. Whether `effect` belongs to a static ability printed on a permanent that
+    /// is face down now. It stays registered but doesn't apply, because the permanent doesn't have
+    /// the ability. If something gives it the same ability, that effect is looked at itself.
+    fn is_from_a_face_down_card(&self, effect: &crate::layers::ContinuousEffect) -> bool {
+        use crate::layers::EffectOrigin;
+        matches!(effect.origin, EffectOrigin::Static { granted_at: None })
+            && effect.source.is_some_and(|id| self.is_face_down(id))
+    }
+
+    /// The zones whose objects every player can see.
+    fn public_zones(&self) -> Vec<ZoneId> {
         let mut zones = vec![
             ZoneId::Battlefield,
             ZoneId::Stack,
@@ -86,7 +169,37 @@ impl World {
             ZoneId::Exile,
         ];
         zones.extend(self.game.turn_order().iter().map(|&p| ZoneId::Graveyard(p)));
-        zones.into_iter().any(|zone| {
+        zones
+    }
+
+    /// Whether `id` is face down.
+    pub(super) fn is_face_down(&self, id: ObjectId) -> bool {
+        self.zones.object(id).is_some_and(|o| o.face_down)
+            || self
+                .permanents
+                .get(id)
+                .is_some_and(|p| p.status().face_down)
+    }
+
+    /// CR 604.3, 208.2. Whether an object that every player can see has a printed power or
+    /// toughness that is an expression which reads. No ability shows it.
+    fn any_printed_size(&self, reads: &Reads<'_>) -> bool {
+        let board = Board::of(self);
+        let mut objects = self.public_zones().into_iter();
+        objects.any(|zone| {
+            self.zones.contents(zone).into_iter().any(|id| {
+                !self.is_face_down(id)
+                    && board
+                        .base(id)
+                        .is_some_and(|b| reads.size(&b.characteristics))
+            })
+        })
+    }
+
+    /// Whether `test` holds for an ability that functions where its object is, among the objects
+    /// that every player can see.
+    fn any_functioning(&self, test: impl Fn(&AbilityAST) -> bool) -> bool {
+        self.public_zones().into_iter().any(|zone| {
             self.zones.contents(zone).into_iter().any(|id| {
                 self.functioning_abilities(id)
                     .iter()
@@ -102,11 +215,7 @@ impl World {
         let Some(object) = self.zones.object(id) else {
             return out;
         };
-        let hidden = object.face_down
-            || self
-                .permanents
-                .get(id)
-                .is_some_and(|p| p.status().face_down);
+        let hidden = self.is_face_down(id);
         if !hidden {
             let faces = self.active_faces(id).into_iter().chain(self.face(id));
             out.extend(faces.flat_map(|f| f.abilities.iter().cloned()));
@@ -141,13 +250,41 @@ fn functions_in(ability: &AbilityAST, zone: ZoneKind) -> bool {
 }
 
 /// The numbers whose readers are looked for: life totals, the history, memory and these counters.
+#[derive(Clone, Copy)]
 struct Reads<'a> {
     kinds: &'a BTreeSet<String>,
+    /// An object outside the battlefield, a hand or a library is face down. A selector there
+    /// still finds the card.
+    face_down: bool,
+    /// The objects looked at can be hidden cards.
+    hidden: bool,
 }
 
 impl Reads<'_> {
     fn kind(&self, kind: &str) -> bool {
         self.kinds.iter().any(|k| k.eq_ignore_ascii_case(kind))
+    }
+
+    /// CR 604.3, 208.2.
+    fn size(&self, c: &crate::objects::Characteristics) -> bool {
+        let mut size = c.power.iter().chain(&c.toughness);
+        size.any(|v| self.value(v))
+    }
+
+    /// Whether hidden cards can be in one of `zones`.
+    fn hidden_in(&self, zones: Option<&[Zone]>) -> bool {
+        zones.into_iter().flatten().any(|z| match z {
+            Zone::Hand | Zone::Library | Zone::Ante | Zone::OutsideGame => true,
+            Zone::Exile | Zone::Graveyard | Zone::Stack | Zone::Command => self.face_down,
+            Zone::Battlefield => false,
+        })
+    }
+
+    fn finds_hidden(&self, selector: &ObjectSelectorAST) -> bool {
+        match selector {
+            ObjectSelectorAST::Filter(f) => self.hidden_in(f.zones.as_deref()),
+            ObjectSelectorAST::Ref(_) => false,
+        }
     }
 
     /// A word in the free-form part of a definition. One that names such a number may read it.
@@ -178,6 +315,7 @@ impl Reads<'_> {
             AbilityAST::Static(a) => self.static_ability(a),
             AbilityAST::Replacement(a) => self.replacement(a),
             AbilityAST::Keyword(a) => {
+                // The abilities it stands for repeat its condition.
                 self.base(&a.base)
                     || combat::ALL_KEYWORDS.expand(a).map_or(true, |e| {
                         e.abilities
@@ -286,7 +424,9 @@ impl Reads<'_> {
                 ReplacementOp::ModifyEvent { set } => self.filters(set),
                 ReplacementOp::Instead { instructions } => self.instructions(instructions),
                 ReplacementOp::Skip => false,
+                // Of damage, which is no growth.
                 ReplacementOp::Prevent { amount } => amount.as_ref().is_some_and(|v| self.value(v)),
+                // It asks a player or draws a random number, and either ends the run.
                 ReplacementOp::Choose { .. } => true,
             })
             || shield.is_some()
@@ -343,16 +483,20 @@ impl Reads<'_> {
         }
     }
 
-    /// A live continuous effect. Its numbers are fixed; only an ability it gives can read.
+    /// A live continuous effect. Its numbers are fixed; only an ability that it gives, or a power
+    /// or toughness that it copies, can read.
     fn layer(&self, m: &LayerModification) -> bool {
         match m {
             LayerModification::CopyValues(c) | LayerModification::FaceDown(c) => {
-                c.abilities.iter().any(|a| self.ability(a))
+                self.size(c) || c.abilities.iter().any(|a| self.ability(a))
             }
             LayerModification::CopyValuesWithProvenance {
                 characteristics,
                 provenance: _,
-            } => characteristics.abilities.iter().any(|a| self.ability(a)),
+            } => {
+                self.size(characteristics)
+                    || characteristics.abilities.iter().any(|a| self.ability(a))
+            }
             LayerModification::ApplyCopyExceptions(all) => all.iter().any(|e| match e {
                 CopyException::GainAbility(a) => self.ability(a),
                 CopyException::SetPower(v) | CopyException::SetToughness(v) => self.value(v),
@@ -416,14 +560,21 @@ impl Reads<'_> {
             ObjectSelectorAST::Ref(r) => self.reference(r),
             ObjectSelectorAST::Filter(f) => {
                 let SelectorFilter {
-                    zones: _,
+                    zones,
                     count,
                     // By a characteristic, a timestamp or a position.
-                    ordering: _,
+                    ordering,
                     predicate,
                 } = f;
+                let hidden = self.hidden || self.hidden_in(zones.as_deref());
+                let inside = Reads { hidden, ..*self };
+                let by_size = |o: &fineprint_dsl::expr::Ordering| match o.by {
+                    OrderKey::Power | OrderKey::Toughness => hidden,
+                    OrderKey::Timestamp | OrderKey::ManaValue | OrderKey::ZonePosition => false,
+                };
                 count.as_deref().is_some_and(|v| self.value(v))
-                    || predicate.as_deref().is_some_and(|p| self.predicate(p))
+                    || ordering.as_ref().is_some_and(by_size)
+                    || predicate.as_deref().is_some_and(|p| inside.predicate(p))
             }
         }
     }
@@ -442,7 +593,8 @@ impl Reads<'_> {
             | ReferenceAST::EachOpponent
             | ReferenceAST::Target { slot: _ }
             | ReferenceAST::Bound { var: _ } => false,
-            // Last known information, a stored choice and what is remembered are memory.
+            // Last known information, a stored choice and what is remembered are memory. It doesn't
+            // change while only numbers grow, so this is a precaution.
             ReferenceAST::SourceLki
             | ReferenceAST::Chosen { key: _ }
             | ReferenceAST::Linked { link_id: _ }
@@ -479,7 +631,7 @@ impl Reads<'_> {
                 text_token: _,
                 value: _,
             } => false,
-            // The history of the spell it was.
+            // The history of the spell it was. It doesn't change either.
             PredicateAST::WasCast => true,
             PredicateAST::HasCounter { kind, compare } => {
                 self.kind(kind) || compare.as_ref().is_some_and(|(_, v)| self.value(v))
@@ -487,9 +639,12 @@ impl Reads<'_> {
             PredicateAST::ControlledBy { player }
             | PredicateAST::OwnedBy { player }
             | PredicateAST::PlayerHasMaxSpeed { player } => self.players(player),
-            PredicateAST::ManaValue { cmp: _, value }
-            | PredicateAST::Power { cmp: _, value }
-            | PredicateAST::Toughness { cmp: _, value } => self.value(value),
+            PredicateAST::ManaValue { cmp: _, value } => self.value(value),
+            // What decides it is an ability or an effect that is looked at itself, except on a
+            // hidden card.
+            PredicateAST::Power { cmp: _, value } | PredicateAST::Toughness { cmp: _, value } => {
+                self.hidden || self.value(value)
+            }
             PredicateAST::SameAs { reference } => self.reference(reference),
             PredicateAST::Controls { selector, player } => {
                 self.objects(selector) || player.as_ref().is_some_and(|p| self.players(p))
@@ -501,16 +656,16 @@ impl Reads<'_> {
     fn value(&self, v: &ValueExpressionAST) -> bool {
         match v {
             ValueExpressionAST::Literal(_) => false,
-            // Nothing says where its value comes from.
+            // Nothing says where its value comes from. It is fixed during a run.
             ValueExpressionAST::X => true,
             ValueExpressionAST::Count(s) => self.objects(s),
             ValueExpressionAST::Attr { reference, attr } => {
                 self.reference(reference)
                     || match attr {
+                        // As for the predicates.
+                        ObjectAttr::Power | ObjectAttr::Toughness => self.hidden,
                         // What decides them is an effect or a counter that is looked at itself.
-                        ObjectAttr::Power
-                        | ObjectAttr::Toughness
-                        | ObjectAttr::ManaValue
+                        ObjectAttr::ManaValue
                         | ObjectAttr::ColorCount
                         | ObjectAttr::Loyalty
                         | ObjectAttr::Defense => false,
@@ -521,6 +676,7 @@ impl Reads<'_> {
                 self.reference(reference)
                     || match attr {
                         PlayerAttr::Life => true,
+                        // Counters put on a player are no growth, so only its name can match.
                         PlayerAttr::Counters(kind) => self.kind(kind),
                         PlayerAttr::Speed
                         | PlayerAttr::HandSize
@@ -530,11 +686,24 @@ impl Reads<'_> {
                     }
             }
             ValueExpressionAST::Math { op: _, lhs, rhs } => self.value(lhs) || self.value(rhs),
-            ValueExpressionAST::Distinct { attr: _, selector } => self.objects(selector),
+            ValueExpressionAST::Distinct { attr, selector } => {
+                let hidden = self.finds_hidden(selector);
+                self.objects(selector)
+                    || match attr {
+                        DistinctAttr::Power | DistinctAttr::Toughness => hidden,
+                        DistinctAttr::CardType
+                        | DistinctAttr::Subtype
+                        | DistinctAttr::Supertype
+                        | DistinctAttr::Color
+                        | DistinctAttr::Name
+                        | DistinctAttr::ManaValue => false,
+                    }
+            }
             ValueExpressionAST::History(_) | ValueExpressionAST::Memory(_) => true,
         }
     }
 
+    /// Nobody pays a cost during a run of checks, so all of this is a precaution.
     fn cost(&self, c: &CostAST) -> bool {
         match c {
             CostAST::PayMana { mana: _ }
@@ -581,7 +750,10 @@ impl Reads<'_> {
                 objects,
                 kind,
                 count,
-            } => self.kind(kind) || self.objects(objects) || self.value(count),
+            } => {
+                // What it removes is no growth, so the kind is a precaution.
+                self.kind(kind) || self.objects(objects) || self.value(count)
+            }
             Instruction::Move {
                 objects,
                 to_zone: _,
@@ -592,6 +764,7 @@ impl Reads<'_> {
                 transformed: _,
                 choice,
             } => {
+                // A choice asks a player or draws a random number, and either ends the run.
                 choice.is_some()
                     || self.objects(objects)
                     || under_control_of.as_ref().is_some_and(|p| self.players(p))
@@ -627,7 +800,14 @@ impl Reads<'_> {
                 iterator,
                 bind: _,
                 body,
-            } => self.subject(iterator) || self.instructions(body),
+            } => {
+                // The body names each object it finds by a variable.
+                let hidden = match iterator {
+                    EventSubject::Object(s) => self.hidden || self.finds_hidden(s),
+                    EventSubject::Players(_) => self.hidden,
+                };
+                self.subject(iterator) || Reads { hidden, ..*self }.instructions(body)
+            }
             Instruction::Repeat { times, body } => self.value(times) || self.instructions(body),
             // These read a life total or counters, ask a player, use memory or leave something
             // behind that isn't an event, or nothing shows that they don't.
@@ -692,3 +872,7 @@ impl Reads<'_> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "loop_reads_tests.rs"]
+mod tests;

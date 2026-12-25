@@ -1913,6 +1913,9 @@ mod token_entry_replacement_tests;
 mod transformed_tests;
 
 #[cfg(test)]
+mod back_face_entry_tests;
+
+#[cfg(test)]
 mod casting_leads_tests;
 #[cfg(test)]
 mod definition_tests;
