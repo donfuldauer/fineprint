@@ -32,3 +32,38 @@ window/dpi/allow_hidpi=true
 
 textures/default_filters/anisotropic_filtering_level=3
 anti_aliasing/quality/msaa_3d=2
+
+[shader_globals]
+
+place_time={
+"type": "float",
+"value": 0.0
+}
+place_drift={
+"type": "float",
+"value": 0.0
+}
+place_wind={
+"type": "float",
+"value": 1.0
+}
+place_sun={
+"type": "vec3",
+"value": Vector3(1, 1, 1)
+}
+place_key={
+"type": "vec3",
+"value": Vector3(-0.5676, 0.6966, -0.4386)
+}
+place_fill_sky={
+"type": "vec3",
+"value": Vector3(0.22, 0.22, 0.19)
+}
+place_fill_ground={
+"type": "vec3",
+"value": Vector3(0.09, 0.07, 0.03)
+}
+place_breeze={
+"type": "vec3",
+"value": Vector3(0.35, 0, 0.12)
+}
