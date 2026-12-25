@@ -193,7 +193,7 @@ fn req_cast_002_costs_stay_paid() {
     });
 }
 
-/// REQ-CAST-002, CR 608.2c: an instruction fails as a whole, although a part of it could have
+/// REQ-CAST-002: an instruction fails as a whole, although a part of it could have
 /// been carried out. A nested instruction that fails takes only itself along.
 #[test]
 fn req_cast_002_the_smallest_instruction_is_left_out_whole() {
@@ -379,8 +379,8 @@ fn req_api_002_only_the_bad_trigger_is_left_out() {
     }
 }
 
-/// REQ-CAST-001, REQ-API-002, CR 614.17b: an ability whose cost or condition has no value is never
-/// offered; the ability next to it is, and the match goes on.
+/// REQ-CAST-001, REQ-API-002, by analogy with CR 601.2h and 602.5: an ability whose cost or
+/// condition has no value is never offered; the ability next to it is, and the match goes on.
 #[test]
 fn req_cast_001_a_cost_without_a_value_is_not_offered() {
     let good = activated("good", json!([tap()]), json!([gain(1)]));
