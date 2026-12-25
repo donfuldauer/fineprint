@@ -100,6 +100,13 @@ func _boot() -> void:
 	_fly(menu_view.menu(_aspect()))
 	await world.enter(MenuWriter.home(collection, save))
 	world.invite("mine", save.loadout.companion)
+	loading.tell("Lighting the candles")
+	var warm_up := WarmUp.new()
+	add_child(warm_up)
+	# From both places of the camera, because only what is in the picture gets ready.
+	_fly(table_view.table(_aspect(), true))
+	await warm_up.run(vfx, collection.pack, world.catalog.sleeves, table_view.target, loading)
+	_fly(menu_view.menu(_aspect()))
 	if options.has("watch"): await start(_watched())
 	else: menus.show_screen("home", _menu_state())
 	loading.leave()

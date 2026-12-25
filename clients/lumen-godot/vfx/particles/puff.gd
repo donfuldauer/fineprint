@@ -31,6 +31,10 @@ func play(kit: VfxKit, options: Dictionary) -> void:
 func halt() -> void:
 	_streaming = false
 	for layer in layers(): layer.emitting = false
+## Ends at once.
+func cut() -> void:
+	_streaming = false
+	_left = -1.0
 ## False when nothing is left to see.
 func tick(dt: float) -> bool:
 	if not _streaming: _left -= dt

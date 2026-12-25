@@ -74,6 +74,13 @@ func _new_number() -> VfxNumber:
 	var one := number_scene.instantiate() as VfxNumber
 	add_child(one)
 	return one
+func warm_up(at: Vector3) -> void:
+	kit.refresh()
+	number(at, "0", "neutral")
+	var shown := arrows.keys().map(func(style: String) -> Node3D: return arrow(style))
+	for one: Node3D in shown: one.set_ends(at, at + Vector3.ONE)
+	await kit.warm_up(at)
+	for one: Node3D in shown: one.release()
 func _process(dt: float) -> void:
 	for one in _numbers:
 		if one.time == INF: continue
