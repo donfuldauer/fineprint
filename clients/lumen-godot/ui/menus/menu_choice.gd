@@ -39,7 +39,7 @@ func fit(tall: float, low: bool) -> void:
 	(%Hint as Control).visible = not low
 
 func _light() -> void:
-	var to := 1.0 if is_hovered() or has_focus() else 0.0
+	var to := 1.0 if is_hovered() or has_focus(true) else 0.0
 	if _run: _run.kill()
 	if UiKit.still or not is_inside_tree():
 		_lit = to

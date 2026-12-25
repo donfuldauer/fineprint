@@ -75,7 +75,7 @@ func _paint_counts(s: UiTypes.SeatState) -> void:
 		node.tooltip_text = ZONES[zone]
 		node.modulate.a = 0.5 if n == 0 else 1.0
 	_count("command").visible = s.command > 0
-	_count("exile").visible = s.exile > 0 or home
+	_count("exile").visible = s.exile > 0 or s.mine
 	_count("library").visible = not crowded
 	_count("hand").visible = not (home and is_inside_tree() and UiKit.phone(self))
 	if crowded and is_inside_tree() and UiKit.phone(self): for zone: String in ["graveyard", "exile", "command"]: _count(zone).hide()

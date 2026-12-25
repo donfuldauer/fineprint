@@ -104,7 +104,7 @@ func render(next: String) -> void:
 	move_child(_page, 0)
 	preview({})
 	var target := _page.first_focus()
-	if target and (UiKit.by_keyboard or next == "home"): target.grab_focus()
+	if target and (UiKit.by_keyboard or next == "home"): target.grab_focus(not UiKit.by_keyboard)
 
 func preview(what: Dictionary) -> void: previewed.emit(what.merged({"screen": screen}))
 
