@@ -7,7 +7,7 @@
 # tools/check.sh runs them all.
 # Needs Godot 4.7 as `godot` or in $GODOT, the engine library, and the data of tools/sync.mjs.
 set -uo pipefail
-cd "$(dirname "$0")/../.."
+cd "$(dirname "$0")/../.." || exit
 failed=0
 for test in "$@"; do
   # shellcheck disable=SC2086 # a name with its arguments

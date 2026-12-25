@@ -6,7 +6,7 @@
 # Closes the window while the game loads, shows its menu, and plays: every time it has to end without
 # an error and with nothing left in memory. With an argument it tests that program, not the project.
 set -uo pipefail
-cd "$(dirname "$0")/../.."
+cd "$(dirname "$0")/../.." || exit
 game=("${GODOT:-godot}" --path .)
 [ $# -eq 0 ] || game=("$1")
 log="$(mktemp)"
