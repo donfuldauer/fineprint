@@ -1,0 +1,17 @@
+[gd_resource type="FontVariation" format=3]
+
+[ext_resource type="FontFile" path="res://ui/fonts/print/manrope.woff2" id="1_ui2c1"]
+[ext_resource type="FontFile" path="res://ui/fonts/print/manrope_ext.woff2" id="2_2x4ft"]
+
+[sub_resource type="FontVariation" id="FontVariation_2ntkh"]
+base_font = ExtResource("2_2x4ft")
+variation_opentype = {
+2003265652: 800
+}
+
+[resource]
+fallbacks = Array[Font]([SubResource("FontVariation_2ntkh")])
+base_font = ExtResource("1_ui2c1")
+variation_opentype = {
+2003265652: 800
+}

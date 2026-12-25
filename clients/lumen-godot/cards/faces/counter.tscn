@@ -1,0 +1,38 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://cards/faces/counter_mark.gd" id="1_cve3s"]
+[ext_resource type="Texture2D" path="res://cards/textures/counter_up.png" id="2_wk0og"]
+[ext_resource type="Texture2D" path="res://cards/textures/counter_down.png" id="3_5bnhw"]
+[ext_resource type="Texture2D" path="res://cards/textures/counter_other.png" id="4_vjubi"]
+[ext_resource type="FontVariation" path="res://ui/fonts/print/ui_extrabold.tres" id="5_dtjeu"]
+
+[node name="Counter" type="Control" unique_id=1935390201]
+layout_mode = 3
+anchors_preset = 0
+script = ExtResource("1_cve3s")
+up = ExtResource("2_wk0og")
+down = ExtResource("3_5bnhw")
+other = ExtResource("4_vjubi")
+
+[node name="Hexagon" type="TextureRect" parent="." unique_id=263870715]
+texture_filter = 4
+layout_mode = 0
+offset_left = -53.333
+offset_top = -53.333
+offset_right = 53.334
+offset_bottom = 53.334
+texture = ExtResource("2_wk0og")
+expand_mode = 1
+
+[node name="Amount" type="Label" parent="." unique_id=272052312]
+layout_mode = 0
+offset_left = -53.0
+offset_top = -30.0
+offset_right = 53.0
+offset_bottom = 30.0
+theme_override_fonts/font = ExtResource("5_dtjeu")
+theme_override_font_sizes/font_size = 42
+theme_override_colors/font_color = Color(0.043137256, 0.043137256, 0.0627451, 1)
+text = "+1"
+horizontal_alignment = 1
+vertical_alignment = 1

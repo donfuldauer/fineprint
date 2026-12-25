@@ -1,0 +1,99 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://cards/card.gd" id="1_0tfah"]
+[ext_resource type="Material" path="res://cards/materials/front_standard.tres" id="2_2eeoa"]
+[ext_resource type="Material" path="res://cards/materials/front_borderless.tres" id="3_hwwr4"]
+[ext_resource type="Material" path="res://cards/materials/front_comic.tres" id="4_1sf5n"]
+[ext_resource type="Material" path="res://cards/materials/front_glass.tres" id="5_acvkr"]
+[ext_resource type="Material" path="res://cards/materials/front_retro.tres" id="6_rhob6"]
+[ext_resource type="Material" path="res://cards/materials/sleeve_ember.tres" id="7_1dpkt"]
+[ext_resource type="Material" path="res://cards/materials/sleeve_umbral.tres" id="8_iijrc"]
+[ext_resource type="Material" path="res://cards/materials/sleeve_prism.tres" id="9_8o0a7"]
+[ext_resource type="Material" path="res://cards/materials/sleeve_gilded.tres" id="10_eyey0"]
+[ext_resource type="Material" path="res://cards/materials/sleeve_tidal.tres" id="11_ijffw"]
+[ext_resource type="Material" path="res://cards/materials/sleeve_static.tres" id="12_p6473"]
+[ext_resource type="ArrayMesh" path="res://cards/meshes/card.res" id="13_mpdjx"]
+[ext_resource type="ArrayMesh" path="res://cards/meshes/token.res" id="14_61onk"]
+[ext_resource type="Material" path="res://cards/materials/aura.tres" id="15_1wco4"]
+[ext_resource type="Texture2D" path="res://cards/textures/badge.png" id="16_vttq4"]
+[ext_resource type="FontVariation" path="res://ui/fonts/print/ui_extrabold.tres" id="17_qfw1p"]
+
+[sub_resource type="QuadMesh" id="QuadMesh_1y3j1"]
+custom_aabb = AABB(-1.2, -1.4, -0.1, 2.4, 2.8, 0.2)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_hd4ey"]
+size = Vector3(1, 1.4, 0.042)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_h3utu"]
+size = Vector3(1, 1, 0.08)
+
+[node name="Card" type="Node3D" unique_id=1114316435]
+script = ExtResource("1_0tfah")
+fronts = Dictionary[String, ShaderMaterial]({
+"borderless": ExtResource("3_hwwr4"),
+"comic": ExtResource("4_1sf5n"),
+"glass": ExtResource("5_acvkr"),
+"retro": ExtResource("6_rhob6"),
+"standard": ExtResource("2_2eeoa")
+})
+sleeves = Dictionary[String, ShaderMaterial]({
+"ember": ExtResource("7_1dpkt"),
+"gilded": ExtResource("10_eyey0"),
+"prism": ExtResource("9_8o0a7"),
+"static": ExtResource("12_p6473"),
+"tidal": ExtResource("11_ijffw"),
+"umbral": ExtResource("8_iijrc")
+})
+card_mesh = ExtResource("13_mpdjx")
+token_mesh = ExtResource("14_61onk")
+
+[node name="Inner" type="Node3D" parent="." unique_id=1609665206]
+rotation_order = 0
+
+[node name="Front" type="MeshInstance3D" parent="Inner" unique_id=1191230550]
+visible = false
+material_override = ExtResource("2_2eeoa")
+mesh = ExtResource("13_mpdjx")
+
+[node name="Back" type="MeshInstance3D" parent="Inner" unique_id=1911733734]
+material_override = ExtResource("10_eyey0")
+mesh = ExtResource("13_mpdjx")
+
+[node name="Aura" type="MeshInstance3D" parent="Inner" unique_id=960584048]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -0.026)
+material_override = ExtResource("15_1wco4")
+cast_shadow = 0
+mesh = SubResource("QuadMesh_1y3j1")
+
+[node name="Badge" type="Node3D" parent="Inner" unique_id=684376120]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.76, 0.07)
+visible = false
+
+[node name="Coin" type="Sprite3D" parent="Inner/Badge" unique_id=995414658]
+pixel_size = 0.00234375
+double_sided = false
+texture_filter = 5
+render_priority = 3
+texture = ExtResource("16_vttq4")
+
+[node name="Number" type="Label3D" parent="Inner/Badge" unique_id=1987266362]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0.001)
+pixel_size = 0.00234375
+double_sided = false
+render_priority = 4
+modulate = Color(1, 0.98039216, 0.9411765, 1)
+text = "1"
+font = ExtResource("17_qfw1p")
+font_size = 68
+outline_size = 0
+
+[node name="Hit" type="StaticBody3D" parent="." unique_id=1358159642]
+collision_layer = 2
+collision_mask = 0
+
+[node name="CardShape" type="CollisionShape3D" parent="Hit" unique_id=83692049]
+shape = SubResource("BoxShape3D_hd4ey")
+
+[node name="TileShape" type="CollisionShape3D" parent="Hit" unique_id=1316238068]
+shape = SubResource("BoxShape3D_h3utu")
+disabled = true

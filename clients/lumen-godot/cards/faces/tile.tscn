@@ -1,0 +1,219 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://cards/faces/tile_sheet.gd" id="1_ov783"]
+[ext_resource type="Texture2D" path="res://cards/frames/tile_unit.png" id="2_lwpib"]
+[ext_resource type="Texture2D" path="res://cards/frames/tile_unit_token.png" id="3_5bmsx"]
+[ext_resource type="Texture2D" path="res://cards/frames/tile_loyalty.png" id="4_t54tw"]
+[ext_resource type="Texture2D" path="res://cards/frames/tile_loyalty_token.png" id="5_8gfd0"]
+[ext_resource type="Texture2D" path="res://cards/frames/tile_land.png" id="6_2ghwr"]
+[ext_resource type="Texture2D" path="res://cards/frames/tile_land_token.png" id="7_ajane"]
+[ext_resource type="Texture2D" path="res://cards/frames/tile_spell.png" id="8_dcpbm"]
+[ext_resource type="Texture2D" path="res://cards/frames/tile_spell_token.png" id="9_1t4o4"]
+[ext_resource type="Texture2D" path="res://cards/frames/tile_unit_tint.png" id="10_oy13k"]
+[ext_resource type="Texture2D" path="res://cards/frames/tile_unit_token_tint.png" id="11_mr3fd"]
+[ext_resource type="Texture2D" path="res://cards/frames/tile_loyalty_tint.png" id="12_j72sp"]
+[ext_resource type="Texture2D" path="res://cards/frames/tile_loyalty_token_tint.png" id="13_otd2s"]
+[ext_resource type="Texture2D" path="res://cards/frames/tile_land_tint.png" id="14_rk0o5"]
+[ext_resource type="Texture2D" path="res://cards/frames/tile_land_token_tint.png" id="15_pbc4q"]
+[ext_resource type="Texture2D" path="res://cards/frames/tile_spell_tint.png" id="16_kdste"]
+[ext_resource type="Texture2D" path="res://cards/frames/tile_spell_token_tint.png" id="17_ohu4f"]
+[ext_resource type="Resource" path="res://cards/faces/preview_face.tres" id="18_jy60h"]
+[ext_resource type="Shader" path="res://cards/shaders/frame.gdshader" id="19_n8tv8"]
+[ext_resource type="Script" path="res://cards/faces/fit_label.gd" id="20_3om4p"]
+[ext_resource type="FontVariation" path="res://ui/fonts/print/title_bold.tres" id="21_52byq"]
+[ext_resource type="PackedScene" path="res://cards/faces/pip.tscn" id="22_spfxh"]
+[ext_resource type="Script" path="res://cards/faces/keyword_pip.gd" id="23_vnatv"]
+[ext_resource type="PackedScene" path="res://cards/faces/counter.tscn" id="24_qbbph"]
+[ext_resource type="Script" path="res://cards/faces/counter_mark.gd" id="25_ckptu"]
+[ext_resource type="Texture2D" path="res://cards/textures/counter_up.png" id="26_qclxq"]
+[ext_resource type="Texture2D" path="res://cards/textures/counter_down.png" id="27_86ikj"]
+[ext_resource type="Texture2D" path="res://cards/textures/counter_other.png" id="28_gyveo"]
+[ext_resource type="Script" path="res://cards/faces/stats_label.gd" id="29_x154i"]
+[ext_resource type="FontVariation" path="res://ui/fonts/print/title_black.tres" id="30_y8r8p"]
+[ext_resource type="Texture2D" path="res://cards/faces/glow.tres" id="31_cp10m"]
+[ext_resource type="Script" path="res://cards/faces/hue_marks.gd" id="32_i187e"]
+[ext_resource type="Texture2D" path="res://cards/glyphs/mark_enchantment.svg" id="33_rin0l"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_euwgy"]
+resource_local_to_scene = true
+shader = ExtResource("19_n8tv8")
+shader_parameter/count = null
+shader_parameter/band_r = null
+shader_parameter/band_g = null
+shader_parameter/tint_b = null
+shader_parameter/tint_a = null
+
+[node name="Tile" type="Control" unique_id=839561363 node_paths=PackedStringArray("title", "stats", "pips", "counters", "land_gem", "kind_mark")]
+layout_mode = 3
+anchors_preset = 0
+offset_right = 512.0
+offset_bottom = 512.0
+mouse_filter = 2
+script = ExtResource("1_ov783")
+title = NodePath("Title")
+stats = NodePath("Stats")
+pips = [NodePath("Pip1"), NodePath("Pip2"), NodePath("Pip3"), NodePath("Pip4"), NodePath("Pip5")]
+counters = [NodePath("Counter1"), NodePath("Counter2"), NodePath("Counter3")]
+land_gem = NodePath("Land")
+kind_mark = NodePath("Kind")
+frames = Dictionary[String, Texture2D]({
+"land": ExtResource("6_2ghwr"),
+"land_token": ExtResource("7_ajane"),
+"loyalty": ExtResource("4_t54tw"),
+"loyalty_token": ExtResource("5_8gfd0"),
+"spell": ExtResource("8_dcpbm"),
+"spell_token": ExtResource("9_1t4o4"),
+"unit": ExtResource("2_lwpib"),
+"unit_token": ExtResource("3_5bmsx")
+})
+tints = Dictionary[String, Texture2D]({
+"land": ExtResource("14_rk0o5"),
+"land_token": ExtResource("15_pbc4q"),
+"loyalty": ExtResource("12_j72sp"),
+"loyalty_token": ExtResource("13_otd2s"),
+"spell": ExtResource("16_kdste"),
+"spell_token": ExtResource("17_ohu4f"),
+"unit": ExtResource("10_oy13k"),
+"unit_token": ExtResource("11_mr3fd")
+})
+preview = ExtResource("18_jy60h")
+
+[node name="Frame" type="TextureRect" parent="." unique_id=1750114820]
+material = SubResource("ShaderMaterial_euwgy")
+layout_mode = 0
+anchor_right = 1.0
+anchor_bottom = 1.0
+expand_mode = 1
+
+[node name="Title" type="Control" parent="." unique_id=1013002736]
+anchors_preset = 0
+offset_left = 41.0
+offset_top = 25.0
+offset_right = 471.0
+offset_bottom = 69.0
+script = ExtResource("20_3om4p")
+font = ExtResource("21_52byq")
+font_size = 41.0
+smallest = 29.0
+color = Color(1, 0.972549, 0.91764706, 1)
+centered = true
+
+[node name="Pip1" type="Control" parent="." unique_id=1143637318 instance=ExtResource("22_spfxh")]
+anchors_preset = 0
+offset_left = 62.0
+offset_top = 434.0
+offset_right = 62.0
+offset_bottom = 434.0
+script = ExtResource("23_vnatv")
+
+[node name="Pip2" type="Control" parent="." unique_id=1065108593 instance=ExtResource("22_spfxh")]
+anchors_preset = 0
+offset_left = 62.0
+offset_top = 358.0
+offset_right = 62.0
+offset_bottom = 358.0
+script = ExtResource("23_vnatv")
+
+[node name="Pip3" type="Control" parent="." unique_id=1660161213 instance=ExtResource("22_spfxh")]
+anchors_preset = 0
+offset_left = 62.0
+offset_top = 282.0
+offset_right = 62.0
+offset_bottom = 282.0
+script = ExtResource("23_vnatv")
+
+[node name="Pip4" type="Control" parent="." unique_id=1113981953 instance=ExtResource("22_spfxh")]
+anchors_preset = 0
+offset_left = 62.0
+offset_top = 206.0
+offset_right = 62.0
+offset_bottom = 206.0
+script = ExtResource("23_vnatv")
+
+[node name="Pip5" type="Control" parent="." unique_id=2145146547 instance=ExtResource("22_spfxh")]
+anchors_preset = 0
+offset_left = 62.0
+offset_top = 130.0
+offset_right = 62.0
+offset_bottom = 130.0
+script = ExtResource("23_vnatv")
+
+[node name="Counter1" type="Control" parent="." unique_id=1935390201 instance=ExtResource("24_qbbph")]
+anchors_preset = 0
+offset_left = 442.0
+offset_top = 132.0
+offset_right = 442.0
+offset_bottom = 132.0
+script = ExtResource("25_ckptu")
+up = ExtResource("26_qclxq")
+down = ExtResource("27_86ikj")
+other = ExtResource("28_gyveo")
+
+[node name="Counter2" type="Control" parent="." unique_id=1805684113 instance=ExtResource("24_qbbph")]
+anchors_preset = 0
+offset_left = 442.0
+offset_top = 206.0
+offset_right = 442.0
+offset_bottom = 206.0
+script = ExtResource("25_ckptu")
+up = ExtResource("26_qclxq")
+down = ExtResource("27_86ikj")
+other = ExtResource("28_gyveo")
+
+[node name="Counter3" type="Control" parent="." unique_id=1886669146 instance=ExtResource("24_qbbph")]
+anchors_preset = 0
+offset_left = 442.0
+offset_top = 280.0
+offset_right = 442.0
+offset_bottom = 280.0
+script = ExtResource("25_ckptu")
+up = ExtResource("26_qclxq")
+down = ExtResource("27_86ikj")
+other = ExtResource("28_gyveo")
+
+[node name="Stats" type="Control" parent="." unique_id=5565811]
+anchors_preset = 0
+offset_left = 233.0
+offset_top = 350.0
+offset_right = 475.0
+offset_bottom = 492.0
+script = ExtResource("29_x154i")
+font = ExtResource("30_y8r8p")
+font_size = 112.0
+
+[node name="Land" type="Control" parent="." unique_id=2119533750]
+anchors_preset = 0
+offset_left = 256.0
+offset_top = 430.0
+offset_right = 256.0
+offset_bottom = 430.0
+
+[node name="Glow" type="TextureRect" parent="Land" unique_id=1757521925]
+modulate = Color(1, 1, 1, 0.9)
+layout_mode = 0
+offset_left = -100.0
+offset_top = -100.0
+offset_right = 100.0
+offset_bottom = 100.0
+texture = ExtResource("31_cp10m")
+expand_mode = 1
+
+[node name="Glyph" type="Control" parent="Land" unique_id=483513721 node_paths=PackedStringArray("glow")]
+anchors_preset = 0
+offset_left = -30.0
+offset_top = -30.0
+offset_right = 30.0
+offset_bottom = 30.0
+script = ExtResource("32_i187e")
+radius = 48.0
+glow = NodePath("../Glow")
+
+[node name="Kind" type="TextureRect" parent="." unique_id=1044335032]
+texture_filter = 4
+layout_mode = 0
+offset_left = 407.0
+offset_top = 401.0
+offset_right = 465.0
+offset_bottom = 459.0
+texture = ExtResource("33_rin0l")
+expand_mode = 1
