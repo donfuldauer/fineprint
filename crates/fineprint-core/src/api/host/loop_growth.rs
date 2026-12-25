@@ -113,17 +113,17 @@ impl World {
     /// CR 122.1a-j and [`RULES_KINDS`]; CR 722.2a, 702.184a: charge counters on a station card.
     /// Spelling variants of such a kind aren't cleared either.
     pub(super) fn counter_has_meaning(&self, id: ObjectId, kind: &str) -> bool {
-        let name = kind.trim().to_lowercase();
-        let first = name.split(' ').next().unwrap_or_default();
-        name.is_empty()
-            || name.starts_with(['+', '-'])
-            || name.contains('/')
-            || RULES_KINDS.contains(&name.as_str())
-            || self.vocabulary.counter_kind(&name).is_some()
+        let lowered = kind.trim().to_lowercase();
+        let first = lowered.split(' ').next().unwrap_or_default();
+        lowered.is_empty()
+            || lowered.starts_with(['+', '-'])
+            || lowered.contains('/')
+            || RULES_KINDS.contains(&lowered.as_str())
+            || self.vocabulary.counter_kind(&lowered).is_some()
             // CR 122.1b: "as well as any variants of those keywords".
             || self.vocabulary.counter_kind(first).is_some()
-            || crate::layers::keyword_counter_keyword(&name).is_some()
-            || (name == "charge" && self.is_station(id))
+            || crate::layers::keyword_counter_keyword(&lowered).is_some()
+            || (lowered == "charge" && self.is_station(id))
     }
 
     /// CR 702.184a, 722.2a. By its layout or its keyword.
