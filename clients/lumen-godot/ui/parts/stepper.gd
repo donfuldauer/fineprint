@@ -52,7 +52,7 @@ func nudge(by: int) -> void:
 
 ## Fits the narrow panels of small windows.
 func small() -> void:
-	field.custom_minimum_size.x = 41.6
+	field.custom_minimum_size.x = 36
 	add_theme_constant_override(&"separation", 4)
 
 static func parse(text: String) -> Variant:

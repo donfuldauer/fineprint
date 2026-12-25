@@ -29,7 +29,7 @@ func _build() -> void:
 
 func _fit() -> void:
 	super()
-	_box.custom_minimum_size.x = minf(608.0, get_viewport_rect().size.x - 52.0)
+	_box.custom_minimum_size.x = minf(588.0, get_viewport_rect().size.x - 52.0)
 
 func _main() -> Dictionary: return {"text": "Confirm order", "ready": true}
 func _submit() -> void: submit({"orderTriggers": {"order": _sort.lanes[0].duplicate()}})

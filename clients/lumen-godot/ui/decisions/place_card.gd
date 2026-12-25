@@ -20,9 +20,8 @@ func fill(label: String, face: CardFace, places: PackedStringArray, full_names: 
 	(%Right as UiButton).named("Move later: " + label)
 	if places.size() > 1:
 		for i in places.size():
-			var b := UiButton.make(places[i], sent.emit.bind(i), &"Chip")
+			var b := UiButton.make(places[i], sent.emit.bind(i), &"ChipSmall")
 			b.least = Vector2(0, 26.4)
-			b.add_theme_font_size_override(&"font_size", 12)
 			b.size_flags_horizontal = SIZE_EXPAND_FILL
 			b.named("Put " + label + " in: " + full_names[i])
 			_go.append(b)

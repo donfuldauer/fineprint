@@ -151,7 +151,7 @@ func _setup(request: Dictionary, context: UiTypes.DecisionContext, advice_: Dict
 		mouse_filter = MOUSE_FILTER_STOP
 		set_anchors_preset(PRESET_FULL_RECT)
 	_build()
-	if ctx.cancel.is_valid(): extra("Take back", ctx.cancel, "ui.back")
+	if ctx.cancel.is_valid(): part("Extras").move_child(extra("Take back", ctx.cancel, "ui.back"), 0)
 	refresh(true)
 
 func part(unique: String) -> Control: return frame.get_node("%" + unique)
@@ -230,7 +230,7 @@ func extra(text: String, run: Callable, sfx := "ui.click") -> UiButton:
 	if layout == "dock":
 		b.add_theme_font_size_override(&"font_size", 13)
 		b.size_flags_horizontal = SIZE_EXPAND_FILL
-	else: b.least = Vector2(140, 46)
+	else: b.least = Vector2(118, 46)
 	part("Extras").add_child(b)
 	return b
 

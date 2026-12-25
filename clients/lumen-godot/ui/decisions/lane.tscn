@@ -1,6 +1,6 @@
 [gd_scene format=3]
 
-[ext_resource type="Script" path="res://ui/parts/ui_icon.gd" id="1_ui_icon"]
+[ext_resource type="DPITexture" path="res://ui/shapes/empty.svg" id="1_empty"]
 
 [node name="Lane" type="VBoxContainer"]
 theme_override_constants/separation = 0
@@ -24,10 +24,9 @@ size_flags_horizontal = 4
 
 [node name="Empty" type="TextureRect" parent="Box"]
 unique_name_in_owner = true
-script = ExtResource("1_ui_icon")
-symbol = "diamond"
-pixels = 34
-modulate = Color(0.894, 0.765, 0.525, 0.4)
+texture = ExtResource("1_empty")
+stretch_mode = 3
+modulate = Color(1, 1, 1, 0.3)
 size_flags_horizontal = 4
 
 [node name="Cards" type="HFlowContainer" parent="Box"]
