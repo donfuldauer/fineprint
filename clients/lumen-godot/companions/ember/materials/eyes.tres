@@ -1,0 +1,17 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://companions/ember/materials/eyes.gdshader" id="1_50k0t"]
+[ext_resource type="Texture2D" path="res://companions/shared/pets1/studio.exr" id="2_vbife"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_50k0t")
+shader_parameter/studio = ExtResource("2_vbife")
+shader_parameter/reflection = 0.22
+shader_parameter/rim_light = Vector3(0.75, 0.3, 0.1)
+shader_parameter/lash = Vector3(0.03, 0.014, 0.012)
+shader_parameter/lid_roughness = 0.6
+shader_parameter/lid_metal = 0.0
+shader_parameter/sink = 0.012
+shader_parameter/coat_roughness = 0.04
+shader_parameter/specular_intensity = 0.5
