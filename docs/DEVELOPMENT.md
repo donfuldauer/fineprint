@@ -349,6 +349,11 @@ The API host checks nested scripts and native calls in
 `api/host/instructions.rs::supported`. It excludes unsupported spell and
 activation scripts from offers and skips unsupported trigger scripts.
 Registration alone does not guarantee that every ability will run.
+It does refuse token instructions, characteristic modifications and granted
+keywords that play can never carry out, in every ability, branch and face
+(`api/host/inline_tokens.rs`; `docs/DECISIONS.md`, "#442 — Modifications that
+play refuses are faults at registration"). Extend the shared functions in
+`layers/statics.rs` when you add an operation, so that both sides know it.
 
 The two-seat sessions in `tests/spec_api_live_matrix.rs` exercise the following
 operations through the public API.
@@ -368,7 +373,7 @@ are separate from modes chosen during casting.
 
 A live match never refuses an answer because of a work limit
 (`docs/DECISIONS.md`, "#409 — What a match does when a work limit is exceeded").
-Each case except the last two rows reports one `EngineFaultEvent` of kind
+Each case except the last four rows reports one `EngineFaultEvent` of kind
 `WORK_LIMIT_EXCEEDED`. The smoke test of a registration still refuses a
 definition that hits a limit.
 
@@ -383,7 +388,15 @@ definition that hits a limit.
 | Any of these while a cost is paid, if it reaches the action | | The action is reversed; the player keeps priority |
 | Life total, number of counters, marked damage | signed 64-bit range | The number stays at the end of the range |
 | Heartbeat without a repeated position | 1,000,000 steps | `STEP_BUDGET_EXCEEDED`; the match pauses |
-| Cleanup steps in one turn; checks of state-based actions while ending the turn or the combat phase | 10,000 | `STEP_BUDGET_EXCEEDED`; the match pauses |
+| Consecutive checks of state-based actions that each perform something, also while ending the turn or the combat phase | 10,000 | `STEP_BUDGET_EXCEEDED`; the match pauses |
+| Those of them that create objects | 500 | `STEP_BUDGET_EXCEEDED`; the match pauses |
+| Cleanup steps in one turn | 10,000 | `STEP_BUDGET_EXCEEDED`; the match pauses |
+
+Such a run of checks ends when a check performs nothing or a player is asked
+something; then the counts start again (`docs/DECISIONS.md`, "#436 — A budget for
+a run of state-based-action checks"). `LoopConfig` holds both limits and `K_max`.
+Tests of live matches use smaller ones through `RUN_LIMITS` in
+`api/host/work_limits.rs`.
 
 A repeated position is a draw, not a limit. So is a chain of state-based actions
 in which only life totals or meaningless counters grow and nothing reads them

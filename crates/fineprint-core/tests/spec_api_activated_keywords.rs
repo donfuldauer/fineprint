@@ -822,12 +822,6 @@ fn req_dsl_014_naming_a_keyword_is_no_grant() {
             ("filter", filtered),
             ("rule", rule),
             (
-                "removal",
-                activated(json!([until_end_of_turn(
-                    json!({"op": "REMOVE_KEYWORD", "keyword": name})
-                )])),
-            ),
-            (
                 "another keyword",
                 keyword(
                     "EXHAUST",
@@ -844,6 +838,15 @@ fn req_dsl_014_naming_a_keyword_is_no_grant() {
                 "{name} {how}: {faults:?}"
             );
         }
+        // No layer carries out REMOVE_KEYWORD (#442), so this card is unsupported. The reason is
+        // the operation and not the keyword that it names.
+        let removal = json!({"op": "REMOVE_KEYWORD", "keyword": name});
+        let removal = activated(json!([until_end_of_turn(removal)]));
+        let (status, faults) = support(creature("{0}", json!([removal])));
+        assert_eq!(status, SupportStatus::Unsupported, "{name}");
+        assert_eq!(faults.len(), 1, "{name}: {faults:?}");
+        assert!(faults[0].contains("REMOVE_KEYWORD"), "{name}: {faults:?}");
+        assert!(!faults[0].contains(name), "{name}: {faults:?}");
     }
 }
 

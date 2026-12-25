@@ -97,7 +97,9 @@ use crate::triggers::TriggerPlacement;
 
 /// The most host calls (state-based-action passes plus trigger placements) one
 /// [`settle_before_priority`] makes before it gives up with an error: a guard against a host
-/// that never settles (REQ-TURN-001).
+/// without a loop detector that never settles (REQ-TURN-001). With a detector, the budget of a
+/// run of checks applies instead
+/// ([`LoopConfig::run_checks`](crate::loops::LoopConfig::run_checks)).
 pub const MAX_SETTLE_ITERATIONS: usize = 10_000;
 
 /// The CR reference of the heartbeat's `PRIORITY_ACTION` request.
@@ -132,7 +134,7 @@ pub trait HeartbeatHost {
     /// memory of the run, the next request id and the step of the loop detector. The draw, if
     /// this check starts from the position of an earlier one apart from numbers that nothing
     /// reads. A host that can't show that answers `None`, which is always right: the chain then
-    /// goes on until it ends or the step budget is spent.
+    /// goes on until it ends or a budget is spent.
     fn loop_growth(
         &self,
         _run: &mut crate::loops::GrowthRun,
@@ -174,6 +176,16 @@ pub trait HeartbeatHost {
     /// # Errors
     /// Whatever the pass returns.
     fn sba_pass(&mut self, choices: &mut ChoiceContext<'_>) -> Result<SbaOutcome, BusInterrupt>;
+
+    /// REQ-LOOP-001. Whether the last [`HeartbeatHost::sba_pass`] created an object: a token, a
+    /// copy of a spell, ability or card, or a conjured, duplicated or drafted card. An object
+    /// that only changed zones is not new (docs/DECISIONS.md "#409", "What counts as an object").
+    /// A run of consecutive checks may hold fewer of these
+    /// ([`LoopConfig::run_creating_checks`](crate::loops::LoopConfig::run_creating_checks)).
+    /// Default: `false`.
+    fn check_created_objects(&self) -> bool {
+        false
+    }
 
     /// Step 2 (CR 603.3b): take the waiting triggers and put them on the stack, the players in
     /// `apnap` order (each player in the game exactly once). The standard body is
@@ -509,10 +521,14 @@ fn tick(iterations: &mut usize) -> Result<(), Interrupt> {
 /// (CR 603.3c, CR 603.3d: a removed trigger was put on the stack first), an empty placement ends
 /// the settle. With no player in the game, the settle ends after step 1 without a placement.
 ///
+/// If the host has a loop detector, the settle also ends when the detector finds a mandatory
+/// loop (CR 104.4b) or a budget is used up (SRS 12.1 item 5): `K_max`, or that of a run of
+/// consecutive checks. The host hears of it through [`HeartbeatHost::loop_halt`].
+///
 /// # Errors
 /// Any interrupt of the host (propagated unchanged; a [`BusInterrupt`] becomes the matching
-/// [`Interrupt`]), or [`ChoiceError::Procedure`] when more than [`MAX_SETTLE_ITERATIONS`] host
-/// calls would be needed.
+/// [`Interrupt`]), or [`ChoiceError::Procedure`] when a host without a loop detector would
+/// need more than [`MAX_SETTLE_ITERATIONS`] calls.
 pub fn settle_before_priority<H: HeartbeatHost + ?Sized>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
@@ -596,6 +612,81 @@ pub(super) fn observe_loop<H: HeartbeatHost + ?Sized>(
     Ok(Observed::Halted)
 }
 
+/// Whose checks [`run_of_checks`] makes.
+pub(super) enum Checks<'a> {
+    /// The heartbeat's, before `intended` gets priority.
+    Heartbeat {
+        /// The player who will have priority.
+        intended: Option<PlayerId>,
+        /// The host calls of this settlement so far, for a host without a loop detector.
+        iterations: &'a mut usize,
+    },
+    /// Those of an effect that is "ending the turn" or "ending the combat phase" (CR 725.1c,
+    /// CR 725.2c).
+    Ending(&'a str),
+}
+
+/// One run of checks of state-based actions. CR 704.3: "If any state-based actions are performed
+/// as a result of a check, the check is repeated". Adds the checks made to `passes` and returns
+/// true once a check performed nothing, false if the game is drawn or the match pauses.
+///
+/// Before each check the loop detector sees the position (CR 104.4b); then the budget of the run
+/// is judged (SRS 12.1 item 5; docs/DECISIONS.md "#436 — A budget for a run of
+/// state-based-action checks"). Its limits are those of the detector. Without a detector the
+/// heartbeat fails after [`MAX_SETTLE_ITERATIONS`] host calls, and an effect that ends the turn
+/// or the phase has the default budget.
+pub(super) fn run_of_checks<H: HeartbeatHost + ?Sized>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    mut checks: Checks<'_>,
+    passes: &mut usize,
+) -> Result<bool, Interrupt> {
+    use crate::loops::{CheckRun, GrowthRun, LoopVerdict};
+    let (intended, what) = match &checks {
+        Checks::Heartbeat { intended, .. } => (*intended, None),
+        Checks::Ending(what) => (None, Some(*what)),
+    };
+    let mut growth = GrowthRun::default();
+    let mut run = CheckRun::default();
+    loop {
+        if choices.loop_halted {
+            return Ok(false);
+        }
+        match (
+            observe_loop(host, choices, intended, &mut growth)?,
+            &mut checks,
+        ) {
+            (Observed::Halted, _) => return Ok(false),
+            (Observed::Restart, _) => {
+                run = CheckRun::default();
+                continue;
+            }
+            (Observed::NoDetector, Checks::Heartbeat { iterations, .. }) => tick(iterations)?,
+            (Observed::NoDetector, Checks::Ending(_)) | (Observed::Continue, _) => {
+                let limits = choices.loops.as_ref().map(|d| d.config());
+                // An answer that no player gave doesn't end the run.
+                let request = choices
+                    .asks_players()
+                    .then(|| choices.next_request_id().get());
+                if let Some(fault) = run.before_check(limits.unwrap_or_default(), request, what) {
+                    if let Some(detector) = choices.loops.as_mut() {
+                        detector.reset();
+                    }
+                    host.loop_halt(LoopVerdict::StepBudgetExceeded(fault));
+                    choices.loop_halted = true;
+                    return Ok(false);
+                }
+            }
+        }
+        let outcome = host.sba_pass(choices).map_err(Interrupt::from)?;
+        *passes += 1;
+        if !outcome.performed {
+            return Ok(true);
+        }
+        run.performed(host.check_created_objects());
+    }
+}
+
 fn settle_for<H: HeartbeatHost + ?Sized>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
@@ -604,24 +695,14 @@ fn settle_for<H: HeartbeatHost + ?Sized>(
     let mut report = SettleReport::default();
     let mut iterations = 0usize;
     loop {
-        // Step 1, CR 704.3: "If any state-based actions are performed as a result of a check,
-        // the check is repeated" (T1); otherwise go to step 2 (T2).
-        let mut run = crate::loops::GrowthRun::default();
-        loop {
-            if choices.loop_halted {
-                return Ok(report);
-            }
-            match observe_loop(host, choices, intended, &mut run)? {
-                Observed::Continue => {}
-                Observed::Restart => continue,
-                Observed::Halted => return Ok(report),
-                Observed::NoDetector => tick(&mut iterations)?,
-            }
-            let outcome = host.sba_pass(choices).map_err(Interrupt::from)?;
-            report.sba_passes += 1;
-            if !outcome.performed {
-                break;
-            }
+        // Step 1, CR 704.3 (T1); once a check performed nothing go to step 2 (T2). Each round
+        // begins a new run.
+        let checks = Checks::Heartbeat {
+            intended,
+            iterations: &mut iterations,
+        };
+        if !run_of_checks(host, choices, checks, &mut report.sba_passes)? {
+            return Ok(report);
         }
         // Step 2, CR 603.3b: "each player, in APNAP order, puts ... triggered abilities they
         // control on the stack ... Then the game once again checks for and performs

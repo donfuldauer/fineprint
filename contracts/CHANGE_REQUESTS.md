@@ -2120,6 +2120,35 @@ Consumers affected: Rust code that matches these enums exhaustively. Clients tha
 show engine faults can meet the new kind and must not treat it as a pause. Saves
 and replays keep their format.
 
+## CR-109 — A budget for a run of state-based-action checks (#436)
+Requested by: #436   Kind: additive   Status: open
+
+Change: `EngineFaultEvent` with kind `"STEP_BUDGET_EXCEEDED"` (SRS §15.4,
+REQ-NET-004) is now also raised when consecutive checks of state-based actions
+use up a budget of their own: 10,000 checks, or 500 that create objects. The
+match pauses, as after `K_max`. `details` stays null for every viewer. The schema
+does not change.
+
+In fineprint-core:
+- `loops::DEFAULT_RUN_CHECKS` (10,000) and `loops::DEFAULT_RUN_CREATING_CHECKS`
+  (500) are new.
+- `LoopConfig` holds both limits: `LoopConfig::with_run_limits`, `run_checks` and
+  `run_creating_checks` are new. `LoopConfig::new` keeps its signature and uses
+  the defaults. `LoopError::ZeroBudget` also reports a limit of 0.
+- `HeartbeatHost::check_created_objects` is a new provided method: whether the
+  last `sba_pass` created an object. Its default is `false`.
+- A host with a loop detector gets the pause through `HeartbeatHost::loop_halt`.
+  Without one, `settle_before_priority` still fails after
+  `MAX_SETTLE_ITERATIONS` calls.
+
+Why: REQ-LOOP-001 (SRS §12.1 item 5), REQ-TURN-001, REQ-TURN-003. A chain that is
+no draw ran for 1,000,000 checks, and the match looked frozen
+(docs/DECISIONS.md "#436 — A budget for a run of state-based-action checks").
+
+Consumers affected: hosts that implement `HeartbeatHost` and create objects in a
+check should override the new method. Clients see a pause earlier than before.
+Saves and replays keep their format.
+
 ## CR-112 — Replay header pins dropped definitions, and `unpinnedDefinitions` (#437)
 Requested by: #437   Kind: additive   Status: open
 
