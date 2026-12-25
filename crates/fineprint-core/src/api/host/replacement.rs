@@ -889,9 +889,14 @@ impl World {
             }
             if accepted && let Some(Field::Zone(to)) = r.field("to") {
                 // Only this effect is left out; the event goes on.
-                let Some(to) = crate::effects::zone_kind(*to) else {
-                    self.report_definition(&r.fault("unsupported destination"));
-                    continue;
+                let to = match crate::effects::destination("MODIFY_EVENT", *to) {
+                    Ok(to) => to,
+                    Err(why) => {
+                        self.report_definition(
+                            &r.fault(&format!("unsupported destination: {why}")),
+                        );
+                        continue;
+                    }
                 };
                 if request.to != to {
                     refused.remove(&id);

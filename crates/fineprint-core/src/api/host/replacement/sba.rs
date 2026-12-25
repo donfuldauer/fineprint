@@ -105,12 +105,15 @@ impl PassReplacements for LiveRedirects<'_> {
                     let Some(Field::Zone(to)) = rule.field("to") else {
                         continue;
                     };
-                    let Some(to) = crate::effects::zone_kind(*to) else {
-                        self.broken.push((
-                            rule.fault("unsupported destination"),
-                            rule.affected_permanents(w).into_iter().collect(),
-                        ));
-                        continue;
+                    let to = match crate::effects::destination("MODIFY_EVENT", *to) {
+                        Ok(to) => to,
+                        Err(why) => {
+                            self.broken.push((
+                                rule.fault(&format!("unsupported destination: {why}")),
+                                rule.affected_permanents(w).into_iter().collect(),
+                            ));
+                            continue;
+                        }
                     };
                     (Action::Modify(Modification::SetDestination(to)), None)
                 }

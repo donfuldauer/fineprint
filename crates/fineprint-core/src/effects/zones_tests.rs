@@ -1368,6 +1368,50 @@ fn move_unsupported_parts_and_gone_objects() {
     assert!(out.submitted.is_empty());
 }
 
+/// REQ-DSL-009, REQ-DSL-010, CR 112.1, CR 405.1, CR 601.2a: an effect sends an object to one of six
+/// zones. The stack stays a zone that a selector or a filter can name.
+#[test]
+fn req_dsl_010_destinations_leave_out_the_stack() {
+    for (zone, kind) in [
+        (Zone::Library, Some(ZoneKind::Library)),
+        (Zone::Hand, Some(ZoneKind::Hand)),
+        (Zone::Battlefield, Some(ZoneKind::Battlefield)),
+        (Zone::Graveyard, Some(ZoneKind::Graveyard)),
+        (Zone::Exile, Some(ZoneKind::Exile)),
+        (Zone::Command, Some(ZoneKind::Command)),
+        (Zone::Stack, None),
+        (Zone::Ante, None),
+        (Zone::OutsideGame, None),
+    ] {
+        let expected = kind.ok_or_else(|| format!("MOVE to {}", zone.as_str()));
+        assert_eq!(destination("MOVE", zone), expected);
+    }
+    assert_eq!(zone_kind(Zone::Stack), Some(ZoneKind::Stack));
+}
+
+/// REQ-DSL-010, CR 112.1, CR 601.2a: a MOVE or a SEARCH_LIBRARY to the stack, ante or outside the
+/// game is refused before anything moves and before anyone is asked.
+#[test]
+fn req_dsl_010_nothing_moves_to_a_zone_that_is_no_destination() {
+    let mut h = Host::new();
+    let victim = h.creature(1, 2, 2);
+    library(&mut h, 1, 2);
+    let ctx = ctx_with(1, &[victim], &[]);
+    for zone in [Zone::Stack, Zone::Ante, Zone::OutsideGame] {
+        let mut find = search(filter(&[Zone::Library], None), 1, None);
+        if let Instruction::SearchLibrary { to_zone, .. } = &mut find {
+            *to_zone = zone;
+        }
+        for (op, i) in [("MOVE", move_ins(zone)), ("SEARCH_LIBRARY", find)] {
+            let (after, result) = direct(zone_exec, &h, &ctx, &i);
+            let expected = format!("unsupported by effects: {op} to {}", zone.as_str());
+            assert_eq!(err_text(result), expected);
+            assert_eq!(after.zones, h.zones);
+            assert!(after.submitted.is_empty());
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // SEARCH_LIBRARY, SHUFFLE
 // ---------------------------------------------------------------------------------------------
@@ -1738,6 +1782,38 @@ fn exile_until_already_ended_does_not_move() {
     assert_eq!(out.zone(ZoneId::Battlefield), vec![victim]);
     assert!(out.submitted.is_empty());
     assert!(out.returns.is_empty());
+}
+
+/// REQ-DSL-010, CR 610.3, CR 112.1, CR 601.2a: a spell can't return to the stack, so nothing is
+/// exiled if one of the objects is there, unless the "until" event already happened (CR 610.3a) or
+/// the exile never ends.
+#[test]
+fn req_dsl_010_exile_until_leaves_spells_alone() {
+    let mut h = Host::new();
+    let victim = h.creature(2, 2, 2);
+    let spell = h.card(2, ZoneKind::Stack);
+    let ctx = ctx_with(1, &[victim, spell], &[]);
+    let (after, result) = direct(zone_exec, &h, &ctx, &exile_until());
+    assert_eq!(
+        err_text(result),
+        "unsupported by effects: EXILE_UNTIL from STACK"
+    );
+    assert_eq!(after.zones, h.zones);
+    assert!(after.submitted.is_empty() && after.returns.is_empty());
+    for lasting in [DurationAST::Permanent, DurationAST::Perpetual] {
+        assert!(never_returns(&lasting));
+        assert_eq!(expiry_hook(&h, &ctx, &lasting), Ok(ExpiryHook::Never));
+        let mut i = exile_until();
+        if let Instruction::ExileUntil { duration, .. } = &mut i {
+            *duration = lasting;
+        }
+        let out = zrun(&h, &ctx, &i, &[]).done();
+        assert_eq!(out.zone(ZoneId::Exile).len(), 2);
+    }
+    assert!(!never_returns(&DurationAST::UntilEndOfTurn));
+    h.ended = true;
+    let out = zrun(&h, &ctx, &exile_until(), &[]).done();
+    assert!(out.submitted.is_empty());
 }
 
 /// REQ-EVENT-001, CR 614.6: the exile is seen by a replacement effect; an object that did not
