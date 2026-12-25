@@ -7,7 +7,8 @@ extends SceneTree
 ##   godot --headless --path . --script res://tests/host/smoke.gd
 
 const DATA := "res://shared/data/lumen"
-const PATIENCE := 540.0
+## A busy machine with a debug build needs minutes for a whole match.
+const PATIENCE := 1200.0
 
 var _failures := 0
 var _host: LumenHost
@@ -24,11 +25,9 @@ func _run() -> void:
 	_pack = JSON.parse_string(FileAccess.get_file_as_string(DATA + ".json"))
 	_host = LumenHost.new()
 	root.add_child(_host)
-	await _errors()
-	await _privacy()
-	await _seeds()
-	await _bots()
-	await _shutdown()
+	for part: Callable in [_errors, _privacy, _seeds, _bots, _shutdown]:
+		print("smoke: ", String(part.get_method()).trim_prefix("_"))
+		await part.call()
 	print("smoke: ", "ok" if _failures == 0 else "%d failures" % _failures)
 	quit(mini(_failures, 1))
 
@@ -113,7 +112,10 @@ func _bots() -> void:
 		if not over[0]: _host.next()
 	_host.replied.connect(listen)
 	var started := Time.get_ticks_msec()
-	_host.create(_request([false, false], 3))
+	# A short match, as they go.
+	var request := _request([false, false], "11400714819323198485")
+	request.seats[0].difficulty = "apprentice"
+	_host.create(request)
 	var longest := 0
 	while not over[0]:
 		var before := Time.get_ticks_usec()

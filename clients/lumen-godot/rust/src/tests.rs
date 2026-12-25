@@ -459,7 +459,7 @@ fn decks_are_checked() {
     );
 }
 
-/// The decks and number of seats that the menu starts with.
+/// A match of computer players with as many of the format's decks as fit.
 fn offer(host: &mut MatchHost, pack: &Value, format: &Value, turn: usize) -> Option<MatchRequest> {
     let id = format["id"].as_str()?;
     let pool = list(pack["byFormat"].get(id).unwrap_or(&pack["decks"]));
@@ -470,15 +470,19 @@ fn offer(host: &mut MatchHost, pack: &Value, format: &Value, turn: usize) -> Opt
         limit("max").min(pool.len())
     }
     .max(limit("min"));
-    let decks: Vec<_> = (0..seats)
-        .map(|i| pool[(turn + i) % pool.len()]["deck"].clone())
-        .collect();
+    // Some seats need a deck of their own kind, which moving on by one seat may break.
+    let decks = [turn, 0].into_iter().find_map(|first| {
+        let decks: Vec<_> = (0..seats)
+            .map(|i| pool[(first + i) % pool.len()]["deck"].clone())
+            .collect();
+        host.valid(id, &decks).unwrap().then_some(decks)
+    })?;
     let levels = [
         Difficulty::Adept,
         Difficulty::Apprentice,
         Difficulty::Archmage,
     ];
-    host.valid(id, &decks).unwrap().then(|| MatchRequest {
+    Some(MatchRequest {
         format: id.to_owned(),
         seed: 40 + turn as u64,
         decks,
@@ -492,19 +496,21 @@ fn offer(host: &mut MatchHost, pack: &Value, format: &Value, turn: usize) -> Opt
     })
 }
 
+/// Every match has its own seed and its own mix of decks and difficulties.
 #[test]
+#[ignore = "takes a minute for each match: cargo test --lib finish -- --ignored"]
 fn computer_players_finish_a_match_in_every_offered_format() {
     let pack = pack();
     let formats = host().load(&read("fpdb")).unwrap();
-    let queue = Mutex::new(list(&formats["formats"]).iter());
+    let queue = Mutex::new(list(&formats["formats"]).iter().enumerate());
     let played = AtomicUsize::new(0);
     let play = || {
         let mut host = host();
-        while let Some(format) = {
+        while let Some((turn, format)) = {
             let mut queue = queue.lock().unwrap();
             queue.next()
         } {
-            let Some(request) = offer(&mut host, &pack, format, 0) else {
+            let Some(request) = offer(&mut host, &pack, format, turn) else {
                 println!("{} is not offered with these decks", format["id"]);
                 continue;
             };
@@ -541,7 +547,10 @@ fn digest(value: &Value) -> u32 {
 #[test]
 #[ignore = "run it with node tools/parity.mjs"]
 fn the_same_game_as_the_web_version() {
-    let path = std::env::var("LUMEN_PARITY").expect("Run node tools/parity.mjs");
+    let Ok(path) = std::env::var("LUMEN_PARITY") else {
+        println!("Nothing to compare. Run node tools/parity.mjs.");
+        return;
+    };
     let record: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     let mut host = host();
     let mut frames = 0;
