@@ -69,6 +69,8 @@ static var _reliefs: Dictionary[String, Texture2D] = {}
 var _slug := RegEx.create_from_string("^[a-z0-9][a-z0-9_-]{0,63}$")
 var _jobs: Array[Dictionary] = [{}, {}]
 var _loading := {}
+## Files that a thread loads. Every one has to be collected, even before the engine quits.
+var _asked: Dictionary[String, bool] = {}
 var _busy := 0
 var _stage: Stage
 
@@ -76,6 +78,8 @@ func _enter_tree() -> void:
 	main = self
 
 func _exit_tree() -> void:
+	for file in _asked: ResourceLoader.load_threaded_get(file)
+	_asked.clear()
 	for card in _pool: card.free()
 	_pool.clear()
 	for cache: PrintCache in [_arts, _inks, _tiles, _portraits]: cache.clear()
@@ -157,6 +161,7 @@ func _load(slug: String) -> CardArt:
 	for file: String in [slug + ".webp", slug + ".d.webp"]:
 		while ResourceLoader.load_threaded_get_status(ART + file) == ResourceLoader.THREAD_LOAD_IN_PROGRESS: await get_tree().process_frame
 		files.append(ResourceLoader.load_threaded_get(ART + file))
+		_asked.erase(ART + file)
 	made.picture = PrintedTexture.copy(files[0], true)
 	made.depth = PrintedTexture.copy(files[1])
 	var cells := "res://cards/cells/%s.png" % slug
@@ -170,7 +175,9 @@ func _load(slug: String) -> CardArt:
 
 func _request_files(slug: String) -> void:
 	for file: String in [slug + ".webp", slug + ".d.webp"]:
-		if ResourceLoader.load_threaded_get_status(ART + file) == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE: ResourceLoader.load_threaded_request(ART + file)
+		if ART + file in _asked: continue
+		ResourceLoader.load_threaded_request(ART + file)
+		_asked[ART + file] = true
 
 func _art_key(face: CardFace) -> Variant:
 	if _legal(face.art): return face.art
