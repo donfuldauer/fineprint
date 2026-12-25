@@ -1,0 +1,253 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+/**
+ * The DOM layer over the 3D scene. The game owns the scene and the engine; the UI owns
+ * menus, the heads-up display and every decision panel. src/ui/index.ts exports
+ *   createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): Menus
+ *   createHud(root: HTMLElement, deps: UiDeps, on: HudHandlers): Hud
+ *   createDecision(q: PendingChoice, context: DecisionContext): Decision
+ * and imports its own CSS and fonts.
+ */
+import type { Answer, Deck, PendingChoice } from "@fineprint/wasm";
+import type {
+  BattlefieldId, BattlefieldInfo, CardFace, CardStyle, CompanionId, CompanionInfo, Halo, ManaColor,
+  QualityTier, SleeveId, Sound, Volumes,
+} from "../contracts";
+
+export interface DeckListing {
+  /** Set for the packaged showcase decks. */
+  id?: string;
+  name: string;
+  description: string;
+  colors?: ManaColor[];
+  /** Card id without its "lumen." prefix, used as cover art. */
+  hero?: string;
+  deck: Deck;
+}
+export interface FormatInfo { id: string; name: string; blurb: string; min: number; max: number }
+
+export type Difficulty = "apprentice" | "adept" | "archmage";
+export interface SeatSetup { human: boolean; deck: number; difficulty: Difficulty }
+
+/** Cosmetics and the last chosen setup. Persisted by the game. */
+export interface Loadout {
+  name: string;
+  battlefield: BattlefieldId | "auto";
+  companion: CompanionId | null;
+  /** Art slug used as portrait. */
+  avatar: string;
+  sleeve: SleeveId;
+  /** Per card id: chosen treatment. Missing means "standard". */
+  styles: Record<string, CardStyle>;
+  foils: Record<string, boolean>;
+  deck: number;
+}
+export interface Settings {
+  volumes: Volumes;
+  quality: QualityTier | "auto";
+  reducedMotion: boolean;
+  /** 0.9 to 1.4 */
+  textScale: number;
+  /** Passes when nothing but passing or mana is possible. */
+  autoPass: boolean;
+  /** Pays for spells automatically when the engine has a safe plan. */
+  autoTap: boolean;
+  /** 0.6 slow .. 1.6 fast */
+  speed: number;
+  /** Colour-blind friendly halos with shapes as well as hues. */
+  patternHalos: boolean;
+}
+export interface MatchSetup { format: string; seed: bigint; seats: SeatSetup[]; battlefield: BattlefieldId | "auto" }
+
+export interface UiDeps {
+  sound: Sound;
+  battlefields: BattlefieldInfo[];
+  companions: CompanionInfo[];
+  sleeves: { id: SleeveId; name: string; tagline: string }[];
+  manaGlyph(symbol: string, size: number): SVGSVGElement;
+  /** Flat picture of a card. */
+  portrait(face: CardFace, width: number): Promise<HTMLCanvasElement>;
+  /** URL of an illustration by slug. */
+  artUrl(slug: string): string;
+}
+
+/* ------------------------------------------------------------------- menus */
+
+export interface MenuState {
+  decks: DeckListing[];
+  /** Deck choices for a format, already de-duplicated; `defaults` has one entry per seat. */
+  decksFor(format: string): { decks: DeckListing[]; defaults: number[] };
+  formats: FormatInfo[];
+  /** Every card in the loaded collection in display order, printed values, current styles. */
+  cards: CardFace[];
+  /** Where the collection came from, for example "Showcase set". */
+  collection: string;
+  loadout: Loadout;
+  settings: Settings;
+  /** True when a paused match can be resumed. */
+  resumable: boolean;
+}
+export type MenuScreen = "home" | "play" | "gallery" | "cosmetics" | "settings" | "help";
+export interface MenuHandlers {
+  start(setup: MatchSetup): void;
+  resume(): void;
+  loadout(next: Loadout): void;
+  settings(next: Settings): void;
+  /** The scene behind the menu follows what is highlighted. */
+  preview(what: { battlefield?: BattlefieldId; companion?: CompanionId | null; card?: CardFace | null; sleeve?: SleeveId; screen: MenuScreen }): void;
+  /** User-supplied unsigned database and deck list. Rejects with a readable Error. */
+  importCollection(db: File, decks: File): Promise<void>;
+  restoreCollection(): Promise<void>;
+}
+export interface Menus {
+  show(screen: MenuScreen, state: MenuState): void;
+  /** Re-render the current screen with new state. */
+  update(state: MenuState): void;
+  hide(): void;
+  readonly visible: boolean;
+  error(message: string): void;
+}
+
+/* --------------------------------------------------------------------- hud */
+
+export interface SeatState {
+  /** Engine id such as "PLAYER_1". */
+  id: string;
+  name: string;
+  avatar: string;
+  mine: boolean;
+  human: boolean;
+  life: number;
+  hand: number;
+  library: number;
+  graveyard: number;
+  exile: number;
+  command: number;
+  mana: { color: ManaColor | "C"; amount: number }[];
+  counters: Record<string, number>;
+  active: boolean;
+  priority: boolean;
+  lost: boolean;
+  /** Set while a choice may target this player. */
+  halo: Halo;
+}
+export interface StackItem {
+  key: string;
+  title: string;
+  kind: "spell" | "activated" | "triggered";
+  controller: string;
+  mine: boolean;
+  face: CardFace | null;
+  /** Readable names. */
+  targets: string[];
+}
+export interface HudState {
+  seats: SeatState[];
+  turn: number;
+  mine: boolean;
+  /** Engine step or phase id, for example "UPKEEP", "PRECOMBAT_MAIN", "DECLARE_BLOCKERS". */
+  step: string;
+  stack: StackItem[];
+  /** Short status such as "Player 2 is thinking". */
+  status: string;
+  spectating: boolean;
+  /** Bot match or auto-run is paused. */
+  paused: boolean;
+  canConcede: boolean;
+  autoPass: boolean;
+  log: { id: number; text: string; tone: "mine" | "theirs" | "system" }[];
+}
+export type ZoneName = "graveyard" | "exile" | "command" | "library";
+export interface HudHandlers {
+  menu(): void;
+  concede(): void;
+  pause(paused: boolean): void;
+  autoPass(on: boolean): void;
+  /** Player portrait clicked: a target, or their zones. */
+  player(id: string): void;
+  zone(player: string, zone: ZoneName): void;
+  /** Hover on a stack entry highlights its arrows. */
+  stackHover(key: string | null): void;
+  emote(kind: "hello" | "cheer" | "gasp" | "taunt"): void;
+  /** Seat asked for its hand on a shared device. */
+  reveal(): void;
+  rematch(): void;
+  leave(): void;
+}
+export interface Hud {
+  show(): void;
+  hide(): void;
+  update(state: HudState): void;
+  /** Dock a decision panel, or remove it. */
+  decision(d: Decision | null): void;
+  /** Big banner such as "Your turn". */
+  banner(title: string, subtitle: string, tone: "mine" | "theirs" | "neutral"): void;
+  /** Transient message. */
+  toast(text: string, tone?: "info" | "error"): void;
+  /** Large readable card beside the pointer, or null to hide it. `anchor` is in CSS pixels. */
+  inspect(face: CardFace | null, anchor?: { x: number; y: number }, notes?: string[]): void;
+  /** Full-screen card with rules help for its keywords. */
+  detail(face: CardFace, notes: string[]): void;
+  zone(title: string, faces: CardFace[]): void;
+  /** Covers everything private until the player confirms. */
+  handoff(name: string | null): void;
+  gameOver(result: { won: boolean | null; title: string; reason: string; turns: number; hash: string; stats: [string, string][] } | null): void;
+  /** Screen position of a player's portrait centre in CSS pixels, for arrows and numbers. */
+  anchor(player: string): { x: number; y: number };
+  /** Height in CSS pixels that the docked decision occupies at each edge. */
+  insets(): { top: number; right: number; bottom: number; left: number };
+}
+
+/* --------------------------------------------------------------- decisions */
+
+export type Pick = { object: string } | { player: string };
+export interface DecisionContext {
+  /** Visible name of "OBJ_n" or "PLAYER_n". Never invents names of hidden cards. */
+  label(id: string): string;
+  /** Is it a permanent, so that the table itself can be used to choose? */
+  onTable?(id: string): boolean;
+  /** Printed face of a visible object, for picture lists. */
+  face(id: string): CardFace | null;
+  portrait(face: CardFace, width: number): Promise<HTMLCanvasElement>;
+  manaGlyph(symbol: string, size: number): SVGSVGElement;
+  sound: Sound;
+  /** Ability text for an activated ability when known. */
+  ability(object: string, abilityId: string): string;
+  /** Dry run in the engine. */
+  legal(answer: Answer): Promise<boolean>;
+  canMulligan: boolean;
+  /** Name of the spell being cast, if any. */
+  casting: string | null;
+  /** Present while an announced spell can still be taken back. */
+  cancel?: () => void;
+  /** Number of items on the stack, so "Pass" can read "Resolve" or "Next". */
+  stack: number;
+  step: string;
+  mine: boolean;
+  send(answer: Answer): void;
+}
+/**
+ * One pending choice as a panel that is complete on its own (keyboard and screen reader),
+ * and that the 3D table can drive too. All twenty choice types are covered.
+ */
+export interface Decision {
+  element: HTMLElement;
+  kind: PendingChoice["choiceType"];
+  /** Compact kinds dock at the lower right; "wide" ones open as a centred sheet with cards. */
+  layout: "dock" | "wide";
+  /** The table reports a click. Returns false when this choice has no use for it. */
+  pick(what: Pick): boolean;
+  /** What to light up, by "OBJ_n" or "PLAYER_n". */
+  halos(): Map<string, Halo>;
+  /** Selection order badges. */
+  badges(): Map<string, number>;
+  /** Arrows to draw while choosing: attacks, blocks and targets. */
+  links(): { from: string; to: string; style: "target" | "attack" | "block" }[];
+  /** The obvious confirmation, bound to Space and Enter. Returns false when incomplete. */
+  confirm(): boolean;
+  /** Subscribe to any change of halos, badges or links. */
+  onChange(fn: () => void): void;
+  dispose(): void;
+}

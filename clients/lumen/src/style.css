@@ -1,0 +1,21 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+   If a copy of the MPL was not distributed with this file, You can obtain one at
+   https://mozilla.org/MPL/2.0/. */
+
+html, body { margin: 0; height: 100%; overflow: hidden; background: #07060d; color: #f3ecdd; overscroll-behavior: none; }
+#stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+#ui { position: fixed; inset: 0; pointer-events: none; }
+#ui > * { pointer-events: auto; }
+#loading {
+  position: fixed; inset: 0; z-index: 50; display: grid; place-content: center; justify-items: center; gap: 1rem;
+  background: radial-gradient(circle at 50% 42%, #2a1c3d, #0a0812 62%, #050409); text-align: center; padding: 2rem;
+  font-family: "Cinzel Variable", Georgia, serif; transition: opacity 0.9s ease;
+}
+#loading.done { opacity: 0; pointer-events: none; }
+#loading h1 { margin: 0; font-size: clamp(2.2rem, 8vw, 4.6rem); letter-spacing: 0.34em; text-indent: 0.34em; font-weight: 500; color: #ffe9bd; text-shadow: 0 0 44px #ffb75a88; }
+#loading p { margin: 0; font: 500 1rem/1.5 "Manrope Variable", system-ui, sans-serif; color: #cfc3da; max-width: 34rem; }
+#loading i { width: 72px; height: 72px; border-radius: 50%; border: 2px solid #ffd28a22; border-top-color: #ffd28a; animation: orbit 1.1s linear infinite; }
+#loading.failed i { display: none; }
+#loading.failed h1 { font-size: clamp(1.5rem, 5vw, 2.6rem); letter-spacing: 0.04em; text-indent: 0; }
+@keyframes orbit { to { rotate: 1turn; } }
+@media (prefers-reduced-motion: reduce) { #loading i { animation-duration: 6s; } }
