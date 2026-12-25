@@ -1,0 +1,34 @@
+{
+  "cardDefId": "lumen.sunfield",
+  "colorIdentity": 0,
+  "definitionHash": "c0b956ece44498dd0e2c1f2aef8b07e62f06a44a638d891f9ebec5b0d03baf97",
+  "digitalOnly": false,
+  "dslVersion": "2.0",
+  "faces": [
+    {
+      "abilities": [],
+      "cardTypes": [
+        "Land"
+      ],
+      "faceKind": "MAIN",
+      "name": "lumen.sunfield",
+      "subtypes": [
+        "Plains"
+      ],
+      "supertypes": [
+        "Basic"
+      ],
+      "text": []
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "supportStatus": "AUTO_PARSED"
+}

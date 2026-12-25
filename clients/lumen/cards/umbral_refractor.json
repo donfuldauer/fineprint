@@ -1,0 +1,84 @@
+{
+  "cardDefId": "lumen.umbral_refractor",
+  "colorIdentity": 4,
+  "definitionHash": "068ac3024c6ae0c0192aa7f2b456c0831e5da3b04a7a8dc0dbee0e7cbe4d0a7e",
+  "digitalOnly": false,
+  "dslVersion": "2.0",
+  "faces": [
+    {
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "effect": [
+            {
+              "amount": {
+                "LITERAL": 2
+              },
+              "op": "LOSE_LIFE",
+              "player": {
+                "ref": "EACH_OPPONENT"
+              }
+            },
+            {
+              "amount": {
+                "LITERAL": 2
+              },
+              "op": "GAIN_LIFE",
+              "player": {
+                "ref": "CONTROLLER"
+              }
+            }
+          ],
+          "kind": "TRIGGERED",
+          "textSpan": [
+            0,
+            0
+          ],
+          "trigger": {
+            "event": {
+              "kind": "ENTERS",
+              "subject": {
+                "ref": "SELF"
+              }
+            },
+            "mode": "EVENT"
+          }
+        }
+      ],
+      "cardTypes": [
+        "Creature"
+      ],
+      "faceKind": "MAIN",
+      "manaCost": "{2}{B}",
+      "name": "lumen.umbral_refractor",
+      "power": {
+        "LITERAL": 2
+      },
+      "subtypes": [
+        "Shade",
+        "Wizard"
+      ],
+      "supertypes": [],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "lumen ability 0"
+        }
+      ],
+      "toughness": {
+        "LITERAL": 2
+      }
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "supportStatus": "AUTO_PARSED"
+}

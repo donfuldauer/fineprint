@@ -20,11 +20,12 @@ mod cr;
 mod demo_db;
 mod golden;
 mod guard;
+mod lumen_db;
 mod pzl;
 
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: cargo xtask <command>\n  fuzz <seed> <games> <output-dir>\n  parser-coverage <cache-dir>\n  coverage [--input <llvm-cov-summary.json>]\n  guard <headers|card-data|card-branch|all>\n  cr <fetch|index|check> [options]\n  pzl [--cards <dir>] <path.pzl|dir>...\n  client-matrix\n  demo-acceptance\n  demo-db [--games <count>] [--seed <first>]\n  bench <criterion-dir> <output.json> [baseline.json [--gate]]\n  golden record [--cards <dir>] --out <dir> <seed>...\n  golden check [--cards <dir>] [--runs <n>] <path.fpreplay|dir>...";
+const USAGE: &str = "usage: cargo xtask <command>\n  fuzz <seed> <games> <output-dir>\n  parser-coverage <cache-dir>\n  coverage [--input <llvm-cov-summary.json>]\n  guard <headers|card-data|card-branch|all>\n  cr <fetch|index|check> [options]\n  pzl [--cards <dir>] <path.pzl|dir>...\n  client-matrix\n  demo-acceptance\n  demo-db [--games <count>] [--seed <first>]\n  lumen-db [--games <count> [<format>]]\n  bench <criterion-dir> <output.json> [baseline.json [--gate]]\n  golden record [--cards <dir>] --out <dir> <seed>...\n  golden check [--cards <dir>] [--runs <n>] <path.fpreplay|dir>...";
 
 /// Dispatch a command line (without the program name) and return the exit code.
 fn dispatch(args: &[String]) -> u8 {
@@ -36,6 +37,7 @@ fn dispatch(args: &[String]) -> u8 {
         }
         Some((cmd, [])) if cmd == "client-matrix" => client_matrix::run(),
         Some((cmd, rest)) if cmd == "demo-db" => demo_db::run(rest),
+        Some((cmd, rest)) if cmd == "lumen-db" => lumen_db::run(rest),
         Some((cmd, rest)) if cmd == "parser-coverage" => coverage_report::run(rest),
         Some((cmd, rest)) if cmd == "coverage" => coverage::run(rest),
         Some((cmd, rest)) if cmd == "guard" => guard::run(rest),

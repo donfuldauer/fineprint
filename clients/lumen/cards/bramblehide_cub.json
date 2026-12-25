@@ -1,0 +1,39 @@
+{
+  "cardDefId": "lumen.bramblehide_cub",
+  "colorIdentity": 16,
+  "definitionHash": "3088a488eb24d72c44a0a42f40536fced1d20d43fc102c7c1fdab371a454c6c8",
+  "digitalOnly": false,
+  "dslVersion": "2.0",
+  "faces": [
+    {
+      "abilities": [],
+      "cardTypes": [
+        "Creature"
+      ],
+      "faceKind": "MAIN",
+      "manaCost": "{G}",
+      "name": "lumen.bramblehide_cub",
+      "power": {
+        "LITERAL": 2
+      },
+      "subtypes": [
+        "Beast"
+      ],
+      "supertypes": [],
+      "text": [],
+      "toughness": {
+        "LITERAL": 1
+      }
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "supportStatus": "AUTO_PARSED"
+}

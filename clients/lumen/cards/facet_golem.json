@@ -1,0 +1,40 @@
+{
+  "cardDefId": "lumen.facet_golem",
+  "colorIdentity": 0,
+  "definitionHash": "1a4d10a52dfd7eca9bea55e9bf50deb21e04c4f2e1d417fe2575e8a9a53a7032",
+  "digitalOnly": false,
+  "dslVersion": "2.0",
+  "faces": [
+    {
+      "abilities": [],
+      "cardTypes": [
+        "Artifact",
+        "Creature"
+      ],
+      "faceKind": "MAIN",
+      "manaCost": "{3}",
+      "name": "lumen.facet_golem",
+      "power": {
+        "LITERAL": 3
+      },
+      "subtypes": [
+        "Golem"
+      ],
+      "supertypes": [],
+      "text": [],
+      "toughness": {
+        "LITERAL": 3
+      }
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "supportStatus": "AUTO_PARSED"
+}

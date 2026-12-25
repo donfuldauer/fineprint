@@ -1,0 +1,75 @@
+{
+  "cardDefId": "lumen.signal_thief",
+  "colorIdentity": 2,
+  "definitionHash": "f44d07c8b0db01c6324a3db781e97ce5c7f3ecf7715f8f605bd169016f820f4c",
+  "digitalOnly": false,
+  "dslVersion": "2.0",
+  "faces": [
+    {
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "effect": [
+            {
+              "count": {
+                "LITERAL": 1
+              },
+              "op": "DRAW",
+              "player": {
+                "ref": "CONTROLLER"
+              }
+            }
+          ],
+          "kind": "TRIGGERED",
+          "textSpan": [
+            0,
+            0
+          ],
+          "trigger": {
+            "event": {
+              "kind": "ENTERS",
+              "subject": {
+                "ref": "SELF"
+              }
+            },
+            "mode": "EVENT"
+          }
+        }
+      ],
+      "cardTypes": [
+        "Creature"
+      ],
+      "faceKind": "MAIN",
+      "manaCost": "{2}{U}",
+      "name": "lumen.signal_thief",
+      "power": {
+        "LITERAL": 2
+      },
+      "subtypes": [
+        "Human",
+        "Rogue"
+      ],
+      "supertypes": [],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "lumen ability 0"
+        }
+      ],
+      "toughness": {
+        "LITERAL": 2
+      }
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "supportStatus": "AUTO_PARSED"
+}

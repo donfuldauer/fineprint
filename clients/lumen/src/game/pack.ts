@@ -1,0 +1,121 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+import type { CardView, Deck } from "@fineprint/wasm";
+import type { BattlefieldId, CardFace, CardStyle, ManaColor, Rarity } from "../contracts";
+import type { DeckListing, Loadout } from "../ui/contract";
+
+/** Presentation data that comes with a card database. Everything is optional for imports. */
+export interface CardMeta {
+  name?: string;
+  description?: string;
+  flavor?: string;
+  cost?: string | null;
+  types?: string[];
+  typeLine?: string;
+  power?: number | null;
+  toughness?: number | null;
+  keywords?: string[];
+  colors?: ManaColor[];
+  rarity?: Rarity;
+  art?: string;
+  signature?: string | null;
+  sweep?: string | null;
+  token?: boolean;
+  land?: ManaColor | null;
+  set?: string;
+}
+export interface Pack {
+  formatId?: string;
+  decks: DeckListing[];
+  byFormat?: Record<string, DeckListing[]>;
+  cards?: Record<string, CardMeta>;
+}
+export interface Collection { label: string; database: Uint8Array; pack: Pack; showcase: boolean }
+
+const COLORS: ManaColor[] = ["W", "U", "B", "R", "G"];
+const BASICS: Record<string, ManaColor> = { Plains: "W", Island: "U", Swamp: "B", Mountain: "R", Forest: "G" };
+const short = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : "");
+
+function deck(value: unknown): value is Deck {
+  const d = value as Deck | undefined;
+  const list = (v: unknown) => Array.isArray(v) && v.length <= 1000 &&
+    v.every((e) => typeof e?.cardDefId === "string" && Number.isSafeInteger(e?.count) && e.count > 0);
+  return !!d && list(d.main) && list(d.sideboard ?? []) &&
+    (d.commandZone === undefined || (Array.isArray(d.commandZone) && d.commandZone.every((c) => typeof c === "string")));
+}
+/** Imported files are untrusted: check the shape, keep only what is understood. */
+export function readPack(value: unknown): Pack {
+  const data = value as Pack | null;
+  const listings = (list: unknown): DeckListing[] => {
+    if (!Array.isArray(list) || !list.length || list.length > 100) throw new Error("Choose a deck file with a decks array.");
+    return list.map((d) => {
+      if (typeof d?.name !== "string" || !deck(d.deck)) throw new Error("Each deck needs a name and main and sideboard lists.");
+      return {
+        id: typeof d.id === "string" ? d.id : undefined, name: short(d.name, 80), description: short(d.description, 300),
+        colors: Array.isArray(d.colors) ? COLORS.filter((c) => d.colors.includes(c)) : undefined,
+        hero: typeof d.hero === "string" ? d.hero : undefined,
+        deck: { ...d.deck, sideboard: d.deck.sideboard ?? [] },
+      };
+    });
+  };
+  if (!data || typeof data !== "object") throw new Error("This is not a deck file.");
+  return {
+    formatId: typeof data.formatId === "string" ? data.formatId : undefined,
+    decks: listings(data.decks),
+    byFormat: Object.fromEntries(Object.entries(data.byFormat ?? {}).map(([k, v]) => [k, listings(v)])),
+    cards: typeof data.cards === "object" && data.cards ? data.cards : {},
+  };
+}
+
+export const words = (id: string) =>
+  id.replace(/^(test|demo|lumen)\./, "").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_.-]+/g, " ")
+    .toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
+export const colorsOf = (cost: string) => COLORS.filter((c) => cost.includes(c));
+
+/** Printed face from pack data alone, for menus. */
+export function printed(id: string, pack: Pack, loadout?: Loadout): CardFace {
+  const m = pack.cards?.[id] ?? {};
+  const types = (m.types ?? []).map((t) => String(t).toUpperCase());
+  const cost = short(m.cost, 60);
+  const land = m.land ?? (types.includes("LAND") ? COLORS.find((c) => new RegExp({ W: "white", U: "blue", B: "black", R: "red", G: "green" }[c], "i").test(m.description ?? "")) ?? null : null);
+  const colors = m.colors ?? colorsOf(cost);
+  return {
+    id, name: short(m.name, 60) || words(id), cost, colors, types,
+    typeLine: short(m.typeLine, 80) || types.map((t) => t[0] + t.slice(1).toLowerCase()).join(" "),
+    text: short(m.description, 600), flavor: short(m.flavor, 300) || undefined,
+    power: m.power ?? null, toughness: m.toughness ?? null, basePower: m.power ?? null, baseToughness: m.toughness ?? null,
+    rarity: m.rarity ?? "common", art: short(m.art, 60).replace(/[^a-z0-9_]/g, "") || "",
+    style: loadout?.styles[id] ?? defaultStyle(m), foil: loadout?.foils[id] ?? m.rarity === "mythic",
+    landColor: land, token: !!m.token,
+  };
+}
+const defaultStyle = (m: CardMeta): CardStyle => (m.rarity === "mythic" ? "borderless" : "standard");
+
+/** Current face of a visible object. Null while its identity is hidden. */
+export function faceOf(view: CardView, pack: Pack, loadout?: Loadout): CardFace | null {
+  const c = view.evaluatedCharacteristics;
+  if (!view.cardDefId || !c) return null;
+  const base = printed(view.cardDefId, pack, loadout);
+  const extra = c as typeof c & { subtypes?: string[]; basePower?: number | null; baseToughness?: number | null };
+  const types = c.cardTypes.map((t) => t.toUpperCase());
+  const subtypes = extra.subtypes ?? [];
+  return {
+    ...base,
+    cost: base.cost || (c.manaCost ?? ""),
+    colors: COLORS.filter((k) => c.colors.includes(k)),
+    types: types.length ? types : base.types,
+    typeLine: base.typeLine || [types.map((t) => t[0] + t.slice(1).toLowerCase()).join(" "), subtypes.join(" ")].filter(Boolean).join(" — "),
+    power: c.power, toughness: c.toughness,
+    basePower: extra.basePower ?? base.basePower, baseToughness: extra.baseToughness ?? base.baseToughness,
+    loyalty: (view.counters.loyalty as number | undefined) ?? (view.counters.LOYALTY as number | undefined) ?? null,
+    landColor: base.landColor ?? (types.includes("LAND") ? BASICS[subtypes.find((s) => s in BASICS) ?? ""] ?? null : null),
+  };
+}
+export const keywordsOf = (view: CardView) =>
+  [...new Set((view.evaluatedCharacteristics?.abilities ?? []).map((a) => a.keyword).filter((k): k is string => typeof k === "string"))];
+
+/** Battlefield that belongs to a deck, when it names one. */
+export const homeOf = (d: DeckListing | undefined): BattlefieldId | undefined =>
+  (["ziggurat", "vesper", "neon", "meridian"] as const).find((id) => id === d?.id);

@@ -1,0 +1,71 @@
+{
+  "cardDefId": "lumen.chorus_of_sprouts",
+  "colorIdentity": 16,
+  "definitionHash": "82ca849f2e6045f7b92b6148baed5178322b6662e72d16aa32282c20aee5c9d9",
+  "digitalOnly": false,
+  "dslVersion": "2.0",
+  "faces": [
+    {
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "effect": [
+            {
+              "effect": [
+                {
+                  "count": {
+                    "LITERAL": 2
+                  },
+                  "op": "CREATE_TOKEN",
+                  "tokenDef": "lumen.sprout"
+                }
+              ],
+              "ifActionTaken": [
+                {
+                  "amount": {
+                    "LITERAL": 2
+                  },
+                  "op": "GAIN_LIFE",
+                  "player": {
+                    "ref": "CONTROLLER"
+                  }
+                }
+              ],
+              "op": "REFLEXIVE_TRIGGER"
+            }
+          ],
+          "kind": "SPELL",
+          "textSpan": [
+            0,
+            0
+          ]
+        }
+      ],
+      "cardTypes": [
+        "Sorcery"
+      ],
+      "faceKind": "MAIN",
+      "manaCost": "{2}{G}",
+      "name": "lumen.chorus_of_sprouts",
+      "subtypes": [],
+      "supertypes": [],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "lumen ability 0"
+        }
+      ]
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "supportStatus": "AUTO_PARSED"
+}

@@ -1,0 +1,132 @@
+{
+  "cardDefId": "lumen.kaida_nine",
+  "colorIdentity": 10,
+  "definitionHash": "28f6c1c3070535f80e499d5d866515208dce8cb06b23e44abc2360966c8674ef",
+  "digitalOnly": false,
+  "dslVersion": "2.0",
+  "faces": [
+    {
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "keyword": "FLYING",
+          "kind": "KEYWORD",
+          "textSpan": [
+            0,
+            0
+          ]
+        },
+        {
+          "abilityId": "a1",
+          "keyword": "HASTE",
+          "kind": "KEYWORD",
+          "textSpan": [
+            1,
+            1
+          ]
+        },
+        {
+          "abilityId": "a2",
+          "effect": [
+            {
+              "amount": {
+                "LITERAL": 3
+              },
+              "op": "DEAL_DAMAGE",
+              "recipients": {
+                "ref": "TARGET",
+                "slot": 0
+              },
+              "source": {
+                "ref": "SELF"
+              }
+            }
+          ],
+          "kind": "TRIGGERED",
+          "targets": [
+            {
+              "max": 1,
+              "min": 1,
+              "selector": {
+                "conditions": [
+                  {
+                    "pred": "IS_CREATURE"
+                  },
+                  {
+                    "pred": "IS_PLAYER"
+                  },
+                  {
+                    "pred": "HAS_CARD_TYPE",
+                    "value": {
+                      "name": "Luminary"
+                    }
+                  }
+                ],
+                "op": "OR"
+              },
+              "slot": 0
+            }
+          ],
+          "textSpan": [
+            2,
+            2
+          ],
+          "trigger": {
+            "event": {
+              "kind": "ENTERS",
+              "subject": {
+                "ref": "SELF"
+              }
+            },
+            "mode": "EVENT"
+          }
+        }
+      ],
+      "cardTypes": [
+        "Creature"
+      ],
+      "faceKind": "MAIN",
+      "manaCost": "{3}{U}{R}",
+      "name": "lumen.kaida_nine",
+      "power": {
+        "LITERAL": 5
+      },
+      "subtypes": [
+        "Android"
+      ],
+      "supertypes": [
+        "Legendary"
+      ],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "lumen ability 0"
+        },
+        {
+          "id": "t1",
+          "kind": "LITERAL",
+          "text": "lumen ability 1"
+        },
+        {
+          "id": "t2",
+          "kind": "LITERAL",
+          "text": "lumen ability 2"
+        }
+      ],
+      "toughness": {
+        "LITERAL": 4
+      }
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "supportStatus": "AUTO_PARSED"
+}
