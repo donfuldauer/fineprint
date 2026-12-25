@@ -23,6 +23,7 @@ import { identify, narrate, Sources } from "./narrate";
 import { faceOf, homeOf, printed, readPack, words, type Collection } from "./pack";
 import { restore, save } from "./store";
 import { Table } from "./table";
+import { isTall } from "./layout";
 import { menuPose, tablePose, World } from "./world";
 
 const RIVALS = ["Marrowquill", "Sable Finch", "Old Tamsin", "Brackwater", "Ysolt", "Corvane", "Hesper", "Dunmark"];
@@ -332,7 +333,7 @@ export class App {
     }
     this.menus.hide();
     this.world.seat(false);
-    this.stage.rig.move(tablePose(innerWidth / innerHeight), 2.2);
+    this.stage.rig.move(tablePose(innerWidth / innerHeight, humans.size > 0), 2.2);
     await Promise.all([
       this.world.enter(wanted), this.world.invite("mine", this.loadout.companion),
       this.world.invite("theirs", pet !== this.loadout.companion ? pet : pet === "umbra" ? "pip" : "umbra"), this.cards.preload([...slugs]),
@@ -346,6 +347,7 @@ export class App {
       },
     }, solo);
     table.timeline.speed = this.settings.speed;
+    table.tall = isTall(innerWidth / innerHeight);
     table.compact = matchMedia("(pointer: coarse)").matches;
     const match: Match = {
       setup, host, table, viewer: solo, sources: new Sources(), frame: null, names, avatars, humans, lives,
@@ -545,7 +547,7 @@ export class App {
     if (!this.match) return;
     this.menus.hide();
     this.hud.show();
-    this.stage.rig.move(tablePose(innerWidth / innerHeight), 1.2);
+    this.stage.rig.move(tablePose(innerWidth / innerHeight, this.match.humans.size > 0), 1.2);
     this.setPaused(false);
   }
   private setPaused(on: boolean) {
@@ -631,7 +633,7 @@ export class App {
         };
       }),
       status: thinking, spectating: match.humans.size === 0 || (match.viewer === null && frame.mode === "auto"), paused: match.paused,
-      canConcede: match.viewer !== null && !match.over, autoPass: this.settings.autoPass, log: match.log,
+      hands: match.humans.size > 0, canConcede: match.viewer !== null && !match.over, autoPass: this.settings.autoPass, log: match.log,
     });
     document.body.dataset.state = match.over ? "over" : frame.mode;
     document.body.dataset.decisions = String(frame.decisions);
@@ -674,7 +676,9 @@ export class App {
   private listen(canvas: HTMLCanvasElement) {
     window.addEventListener("resize", () => {
       this.stage.resize(innerWidth, innerHeight);
-      this.stage.rig.move((this.live ? tablePose : menuPose)(innerWidth / innerHeight), 0);
+      const aspect = innerWidth / innerHeight;
+      this.match?.table.reshape(isTall(aspect));
+      this.stage.rig.move(this.live ? tablePose(aspect, this.live.humans.size > 0) : menuPose(aspect), 0);
     });
     this.stage.resize(innerWidth, innerHeight);
     const unlock = () => void this.sound.unlock();

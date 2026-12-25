@@ -153,6 +153,8 @@ export interface HudState {
   /** Short status such as "Player 2 is thinking". */
   status: string;
   spectating: boolean;
+  /** A person at this device holds cards, so the bottom edge belongs to the hand. */
+  hands: boolean;
   /** Bot match or auto-run is paused. */
   paused: boolean;
   canConcede: boolean;

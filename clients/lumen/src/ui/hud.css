@@ -99,7 +99,7 @@ dialog.lost { filter: none; } .lx-over .box { position: relative; display: grid;
   .lx-stack { width: 12.5rem; max-height: 40vh; } .lx-stack h2 { display: none; } .lx .entry { min-height: 3rem; grid-template-columns: 3.1rem 1fr; } .entry .art { width: 2.7rem; height: 2.6rem; } .entry .to { display: none; } .lx-inspect > .lx-card { width: min(15rem, 66vh); } .lx-over .seal { display: none; } .lx-over .box { gap: .3rem; } .lx-toasts { bottom: 40vh; }
 }
 @media (max-width: 600px) {
-  :root { --lx-hand: 19vh; }
+  :root { --lx-hand: 19vh; } .handless { --lx-hand: 0px; }
   .lx-me { flex-direction: column; align-items: flex-start; } .lx-plate.mine { --size: 4.6rem; } .lx-plate.mine .side { margin-left: -.8rem; } .mine .counts [data-zone="hand"] { display: none; }
   .lx-dock { width: min(12.6rem, 52vw); } .lx-dock:has(.sheet:not([hidden], .folded)) { left: var(--pad); width: auto; z-index: 3; }
   .lx-foes { top: calc(max(var(--pad), env(safe-area-inset-top)) + 3.4rem); } .crowd .lx-foes { flex-wrap: wrap; width: 96vw; row-gap: 1.1rem; } .crowd .lx-foes .lx-plate { --size: 3.2rem; } .crowd .lx-foes .count:not([data-zone="hand"]) { display: none; } .crowd .lx-foes .name { max-width: 5rem; font-size: .72rem; }

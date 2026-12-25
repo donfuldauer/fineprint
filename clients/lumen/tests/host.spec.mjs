@@ -177,3 +177,42 @@ for (const late of [true, false])
     }
     expect(asked).toBe(12);
   });
+
+test("card text keeps clear of the power and toughness plaque", async () => {
+  const { drawRules } = await server.ssrLoadModule("/src/cards/text.ts");
+  const box = { x: 44, y: 566, w: 552, h: 240 }, notch = { w: 380, y: 756 };
+  let widest = 0, plaque = 0, left = Infinity;
+  // Letters of one width are enough: the layout only knows what it measures.
+  const pen = {
+    font: "", globalAlpha: 1, save() {}, restore() {},
+    size() { return Number(/([\d.]+)px/.exec(this.font)[1]); },
+    measureText(s) { return { width: s.length * this.size() * 0.47 }; },
+    fillText(s, x, y) {
+      const end = x + this.measureText(s).width;
+      left = Math.min(left, x);
+      widest = Math.max(widest, end);
+      if (y > notch.y + this.size() * 1.2) plaque = Math.max(plaque, end);
+    },
+  };
+  for (const { description, flavor } of Object.values(pack.cards))
+    for (let max = 30; max <= 44; max++)
+      drawRules(pen, (description ?? "").replace(/\{[^}]*\}/g, "X"), flavor, { family: "x", color: "", strong: "" }, box, max, 18, "center", () => {}, notch);
+  expect(left).toBeGreaterThanOrEqual(box.x - 1);
+  expect(widest).toBeLessThanOrEqual(box.x + box.w + 1);
+  expect(plaque).toBeLessThanOrEqual(box.x + notch.w + 1);
+});
+
+test("REQ-NFR-003: a tall window gets a narrow table with large cards", async () => {
+  const { arrange, pile, seating } = await server.ssrLoadModule("/src/game/layout.ts");
+  const creature = (seat, i) => ({
+    objectId: `${seat}-${i}`, cardDefId: "x", controllerId: seat, status: { tapped: false }, evaluatedCharacteristics: { cardTypes: ["CREATURE"] },
+  });
+  const view = {
+    players: [{ playerId: "a" }, { playerId: "b" }],
+    zones: { stack: [], battlefield: ["a", "b"].flatMap((seat) => Array.from({ length: 9 }, (_, i) => creature(seat, i))) },
+  };
+  const seats = seating(view, "a", true), slots = [...arrange(view, seats).values()];
+  expect(slots).toHaveLength(18);
+  for (const { pose } of slots) expect(Math.abs(pose.position.x) + pose.scale / 2).toBeLessThanOrEqual(4.6);
+  for (const seat of ["a", "b"]) for (const zone of ["library", "graveyard", "exile"]) expect(Math.abs(pile(seat, seats, zone).position.x)).toBeLessThan(4.6);
+});

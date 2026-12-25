@@ -228,7 +228,7 @@ const seat = (n: number, change: Partial<SeatState> = {}): SeatState => ({
 });
 const table = (foes: number, change: Partial<HudState> = {}): HudState => ({
   seats: [seat(1, { mana: [{ color: "G", amount: 2 }, { color: "W", amount: 1 }], exile: 1 }), ...Array.from({ length: foes }, (_, i) => seat(i + 2, i === 1 ? { life: 4, counters: { POISON: 3 } } : i === 4 ? { lost: true, life: 0 } : {}))],
-  turn: 7, mine: true, step: "PRECOMBAT_MAIN", stack: [], status: "", spectating: false, paused: false, canConcede: true, autoPass: true,
+  turn: 7, mine: true, step: "PRECOMBAT_MAIN", stack: [], status: "", spectating: false, hands: true, paused: false, canConcede: true, autoPass: true,
   log: [
     { id: 1, text: "The match begins. Wren takes the first turn.", tone: "system" }, { id: 2, text: "Wren plays Greenhollow.", tone: "mine" }, { id: 3, text: "Wren casts Bramblehide Cub for {G}.", tone: "mine" },
     { id: 4, text: "Countess casts Sanguine Courtier for {2}{B}.", tone: "theirs" }, { id: 5, text: "Sanguine Courtier attacks Wren. Wren loses 3 life.", tone: "theirs" }, { id: 6, text: "Wren casts Gilded Antlerking for {2}{G}{W}.", tone: "mine" },
@@ -307,7 +307,7 @@ export async function run(lab: Lab) {
     const d = decide(kind, variant ? VARIANTS[kind + ":" + variant] : {});
     for (const key of (params.get("pick") ?? "").split(",").filter(Boolean)) d.pick(key.startsWith("P") ? { player: key } : { object: "OBJ_" + key });
     for (const label of (params.get("press") ?? "").split(",").filter(Boolean)) [...d.element.querySelectorAll("button")].find((b) => b.textContent?.includes(label) || b.getAttribute("aria-label")?.includes(label))?.click();
-  } else if (id === "spectate") hud.update({ ...now, spectating: true, status: "Countess is thinking", stack: STACK.slice(1) });
+  } else if (id === "spectate") hud.update({ ...now, spectating: true, hands: false, status: "Countess is thinking", stack: STACK.slice(1) });
   else if (id === "wait") hud.update({ ...now, mine: false, status: "Countess is thinking" });
   else if (id === "emotes") press("Emotes");
   else if (id === "log") press("Match log");

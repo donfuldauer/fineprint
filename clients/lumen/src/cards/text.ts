@@ -84,19 +84,37 @@ export function drawRules(
   const body = parse(rules), quote = flavor ? parse(flavor) : [];
   const lead = style.leading ?? 1.2;
   let size = max, lines: Line[] = [], tail: Line[] = [], height = 0;
+  // Whether every line has room at the height where it will be drawn.
+  const settled = (small: number) => {
+    if (!notch) return true;
+    let y = box.y + Math.max(0, (box.h - height) / 2);
+    const clear = (l: Line, s: number) => {
+      const ok = l.width <= (y + l.gap + s * lead > notch.y ? notch.w : box.w) + 0.5;
+      y += l.gap + s * lead;
+      return ok;
+    };
+    const top = lines.every((l) => clear(l, size));
+    if (tail.length && lines.length) y += size * 1.05;
+    return top && tail.every((l) => clear(l, small));
+  };
   for (let use = quote.length > 0; ; use = false) {
     let fits = 0;
     for (size = max; size >= min; size -= 1) {
       const small = Math.max(min, size * 0.86);
       // Where the block starts depends on its height, so settle in two passes.
+      // Close to the plaque the passes can alternate between two answers. Then the one that has room counts.
+      let good: [Line[], Line[], number] | null = null, ok = false;
       for (let pass = 0, top = 0; pass < 3; pass++, top = Math.max(0, (box.h - height) / 2)) {
         const widthAt = (from: number) => (y: number) => (notch && box.y + top + from + y > notch.y ? notch.w : box.w);
         lines = lay(ctx, body, style, size, widthAt(0), false);
         const above = lines.reduce((h, l) => h + size * lead + l.gap, 0) + (use && lines.length ? size * 1.05 : 0);
         tail = use ? lay(ctx, quote, style, small, widthAt(above), true) : [];
         height = above + tail.reduce((h, l) => h + small * lead + l.gap, 0);
+        ok = settled(small);
+        if (ok) good = [lines, tail, height];
       }
-      if (height > box.h) continue;
+      if (!ok && good) [lines, tail, height] = good;
+      if (height > box.h || (!good && size > min)) continue;
       // Give up a little size to avoid one word alone on the last line.
       const lone = [lines, tail].some((x) => x.length > 1 && x[x.length - 1].runs.length === 1 && !x[x.length - 1].gap);
       if (!lone || (fits ||= size) - size > 4) break;

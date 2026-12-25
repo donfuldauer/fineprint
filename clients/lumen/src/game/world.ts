@@ -8,6 +8,7 @@ import { COMPANIONS } from "../companions/index";
 import type { Battlefield, BattlefieldId, Companion, CompanionId, Prop, Sound, StageEvent } from "../contracts";
 import { TABLE_POSE, type Stage } from "../stage/stage";
 import type { Pose } from "../stage/rig";
+import { isTall } from "./layout";
 
 type Side = "mine" | "theirs";
 const SPOT = {
@@ -17,12 +18,12 @@ const SPOT = {
 };
 
 /** Table view for any window shape. Narrow windows step back and widen, tall ones also give up the margins. */
-export function tablePose(aspect: number): Pose {
-  const k = Math.sqrt(Math.max(1, (aspect < 0.9 ? 1.24 : 1.72) / aspect));
+export function tablePose(aspect: number, hand: boolean): Pose {
+  const tall = isTall(aspect), k = Math.sqrt(Math.max(1, (tall ? 0.94 : 1.72) / aspect));
   const reach = TABLE_POSE.position.clone().sub(TABLE_POSE.target).multiplyScalar(k);
   const target = TABLE_POSE.target.clone();
   // A tall window has room to spare below, where the hand is.
-  target.z += (k - 1) * 1.6;
+  target.z += (k - 1) * 1.6 + (tall ? (hand ? 0.9 : -1.5) : 0);
   return {
     position: target.clone().add(reach), target,
     fov: MathUtils.radToDeg(2 * Math.atan(Math.tan(MathUtils.degToRad(TABLE_POSE.fov / 2)) * k)),

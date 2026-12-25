@@ -47,7 +47,9 @@ export class Table implements Updatable {
   private readonly libraries = new Map<string, Actor[]>();
   private readonly spare: CardObject[] = [];
   private view: View | null = null;
-  private seats: Seating = { near: "", far: [] };
+  private seats: Seating = { near: "", far: [], tall: false };
+  /** Set before the first frame. Later changes go through `reshape`. */
+  tall = false;
   private slots = new Map<string, Slot>();
   private handIds: string[] = [];
   private readonly arrows = new Map<string, { handle: ArrowHandle; link: Link }>();
@@ -146,7 +148,7 @@ export class Table implements Updatable {
     if (this.closed) return;
     const before = this.view;
     const { view, events } = frame;
-    this.seats = seating(view, this.viewer);
+    this.seats = seating(view, this.viewer, this.tall);
     if (!before) {
       await this.sync(view, true);
       this.links(frame);
@@ -353,11 +355,8 @@ export class Table implements Updatable {
     return c.cardId ?? c.objectId;
   }
 
-  /** Brings the actors in line with a view and plays arrivals. */
-  private async sync(view: View, first: boolean, events: DomainEvent[] = []) {
-    const before = this.view;
-    const { vfx, pack } = this.deps;
-    this.view = view;
+  /** Finds the slot of every card on the table. */
+  private place(view: View) {
     this.slots = arrange(view, this.seats);
     const ownHand = this.viewer ? (view.zones.hands[this.viewer] ?? []).filter((c): c is CardView => "objectId" in c) : [];
     const present: { c: CardView; zone: string }[] = [
@@ -377,6 +376,27 @@ export class Table implements Updatable {
         slot.pose.position.y += i * 0.02;
       });
     }
+    return { ownHand, present };
+  }
+  /** The window turned between tall and wide. */
+  reshape(tall: boolean) {
+    if (tall === this.tall) return;
+    this.tall = tall;
+    if (!this.view || this.closed) return;
+    this.seats = { ...this.seats, tall };
+    for (const { c } of this.place(this.view).present) {
+      const slot = this.slots.get(c.objectId);
+      if (slot) this.actorOf(c.objectId)?.setHome(slot.pose);
+    }
+    this.piles(this.view, true);
+  }
+
+  /** Brings the actors in line with a view and plays arrivals. */
+  private async sync(view: View, first: boolean, events: DomainEvent[] = []) {
+    const before = this.view;
+    const { vfx, pack } = this.deps;
+    this.view = view;
+    const { ownHand, present } = this.place(view);
     // Keep an actor when the same card changes zones, under its new object id.
     const keys = new Map<string, string>();
     const wanted = new Set<string>();
@@ -551,7 +571,7 @@ export class Table implements Updatable {
         const step = Math.min(0.36 * a.scale, (a.half * 1.2) / Math.max(1, hidden));
         const near = a.near;
         return {
-          position: new Vector3(a.x + (near ? 0 : this.seats.far.length > 1 ? a.half * 0.4 : 3.5) + k * step, (near ? 1.2 : 0.9) - Math.abs(k) * 0.02 + i * 0.004, near ? 6.4 : -4.75 - a.scale * 0.35),
+          position: new Vector3(a.x + (near ? 0 : this.seats.far.length > 1 ? a.half * 0.4 : this.tall ? 2.6 : 3.5) + k * step, (near ? 1.2 : 0.9) - Math.abs(k) * 0.02 + i * 0.004, near ? (this.tall ? 5.6 : 6.4) : (this.tall ? -5.2 : -4.75) - a.scale * 0.35),
           rotation: tilt().multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), Math.PI)).multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), k * 0.05)),
           scale: BACK_SCALE * a.scale,
         };

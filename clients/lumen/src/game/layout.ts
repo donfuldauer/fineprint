@@ -13,20 +13,24 @@ export interface Seating {
   near: string;
   /** Others from left to right along the far edge. */
   far: string[];
+  /** A window taller than wide gets a narrow, deep table, so cards stay large. */
+  tall: boolean;
 }
-const ROW = { creatures: 1.36, others: 3.1, farCreatures: -1.12, farOthers: -3.02 };
-const HALF = 6.7;
+const WIDE = { half: 6.7, creatures: 1.36, others: 3.1, farCreatures: -1.12, farOthers: -3.02, stack: 4.1 };
+const TALL = { half: 4.5, creatures: 1.55, others: 3.75, farCreatures: -1.35, farOthers: -3.6, stack: 3.1 };
+export const isTall = (aspect: number) => aspect < 0.9;
 const isType = (c: CardView, t: string) => !!c.evaluatedCharacteristics?.cardTypes.includes(t);
 
-export function seating(view: View, viewer: string | null): Seating {
+export function seating(view: View, viewer: string | null, tall: boolean): Seating {
   const ids = view.players.map((p) => p.playerId);
   const near = viewer && ids.includes(viewer) ? viewer : ids[0];
   const at = ids.indexOf(near);
-  return { near, far: [...ids.slice(at + 1), ...ids.slice(0, at)] };
+  return { near, far: [...ids.slice(at + 1), ...ids.slice(0, at)], tall };
 }
 
 /** The strip of table that belongs to a seat. */
 export function area(seat: string, s: Seating) {
+  const HALF = (s.tall ? TALL : WIDE).half;
   if (seat === s.near) return { x: 0, half: HALF, near: true, scale: 1 };
   const n = Math.max(1, s.far.length), i = Math.max(0, s.far.indexOf(seat));
   const width = (HALF * 2) / n;
@@ -35,9 +39,11 @@ export function area(seat: string, s: Seating) {
 export function pile(seat: string, s: Seating, zone: "library" | "graveyard" | "exile" | "command"): Pose {
   const a = area(seat, s);
   const depth = { library: 0, graveyard: 1, exile: 2, command: 3 }[zone];
+  // A tall table has no room at the sides, so piles lie in the corners behind the lands.
+  if (s.tall && (a.near || s.far.length === 1)) return pose((a.near ? -3.75 : -4.1) + depth * 0.85, 0.08, a.near ? 5.55 : -5.5, 0.7, flat(a.near ? 0 : Math.PI));
   if (a.near) return pose(7.75 + (depth === 2 ? 1.05 : 0), 0.08, zone === "command" ? -0.1 : 3.45 - Math.min(depth, 1) * 1.45, 0.82);
   if (s.far.length === 1) return pose(-7.75 - (depth === 2 ? 1.05 : 0), 0.08, zone === "command" ? 0.35 : -3.1 + Math.min(depth, 1) * 1.45, 0.82, flat(Math.PI));
-  return pose(a.x - a.half + 0.35 + depth * 0.62, 0.08, -4.55, 0.42, flat(Math.PI));
+  return pose(a.x - a.half + 0.35 + depth * 0.62, 0.08, s.tall ? -5.2 : -4.55, 0.42, flat(Math.PI));
 }
 /** Where a seat's hand is held, for cards that come and go unseen. */
 export function handPoint(seat: string, s: Seating): Vector3 {
@@ -51,7 +57,7 @@ function row(count: number, x: number, half: number, size: number, gap: number) 
 }
 
 export function arrange(view: View, s: Seating): Map<string, Slot> {
-  const slots = new Map<string, Slot>();
+  const slots = new Map<string, Slot>(), ROW = s.tall ? TALL : WIDE;
   const board = view.zones.battlefield;
   const byId = new Map(board.map((c) => [c.objectId, c]));
   const attached = (c: CardView) => typeof c.attachedTo === "string" && byId.has(c.attachedTo);
@@ -109,7 +115,7 @@ export function arrange(view: View, s: Seating): Map<string, Slot> {
   // The stack stands to the right, facing the players, newest in front.
   view.zones.stack.forEach((c, i) => {
     const n = view.zones.stack.length - 1 - i;
-    slots.set(c.objectId, { mode: "card", pose: pose(4.1 - i * 0.12, 3.1 + n * 0.12 - i * 0.34, 0.35 - i * 0.62, 1.72 - i * 0.12, tilt(0.1)) });
+    slots.set(c.objectId, { mode: "card", pose: pose(ROW.stack - i * 0.12, 3.1 + n * 0.12 - i * 0.34, 0.35 - i * 0.62, 1.72 - i * 0.12, tilt(0.1)) });
   });
   return slots;
 }
@@ -122,7 +128,7 @@ export function hand(camera: PerspectiveCamera, count: number, focus: number, op
   const distance = 9;
   const halfH = distance * Math.tan((camera.fov * Math.PI) / 360);
   const halfW = halfH * camera.aspect;
-  const portrait = camera.aspect < 0.9;
+  const portrait = isTall(camera.aspect);
   const scale = (portrait ? 1.4 : options.compact ? 1.32 : 1.18);
   const room = Math.min(halfW * (portrait ? 1.42 : 0.86), 6.8);
   const step = count > 1 ? Math.min(scale * 0.86, room / (count - 1)) : 0;

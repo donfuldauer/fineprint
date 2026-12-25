@@ -292,6 +292,7 @@ export function createHud(root: HTMLElement, deps: UiDeps, on: HudHandlers): Hud
     const before = state;
     state = next;
     hud.classList.toggle("spectating", next.spectating);
+    hud.classList.toggle("handless", !next.hands);
     const me = next.seats.find((s) => s.mine) ?? (next.spectating ? next.seats[0] : undefined);
     for (const [id, p] of plates) if (!next.seats.some((s) => s.id === id)) { p.element.remove(); plates.delete(id); }
     const foes = next.seats.filter((s) => s !== me);
