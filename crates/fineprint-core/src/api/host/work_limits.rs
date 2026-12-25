@@ -37,6 +37,25 @@ pub(super) struct Work {
     /// New objects: tokens, copies and conjured cards. An object that only changes zones is not
     /// one.
     created: u64,
+    /// Whether the last check of state-based actions created an object. The heartbeat reads it
+    /// right after that check, never after a decision.
+    check_created: bool,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Smaller limits of a run of checks (all checks, those that create objects) for live matches
+    /// in tests, because a full chain takes too long there.
+    pub(crate) static RUN_LIMITS: std::cell::Cell<Option<(u64, u64)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// `config` with [`RUN_LIMITS`], if set.
+#[cfg(test)]
+pub(super) fn with_test_limits(config: crate::loops::LoopConfig) -> crate::loops::LoopConfig {
+    RUN_LIMITS.get().map_or(config, |(checks, creating)| {
+        config.with_run_limits(checks, creating).expect("limits")
+    })
 }
 
 fn wide(n: usize) -> u64 {
@@ -104,6 +123,29 @@ impl World {
         // `f` can restore an earlier copy of the world.
         self.play.hooks.flow.work.depth = depth;
         result
+    }
+
+    /// Runs `check`, a check of state-based actions in an open scope, and notes whether it created
+    /// an object (docs/DECISIONS.md "#436"). Objects that the scope created before don't count.
+    pub(super) fn note_created(
+        &mut self,
+        check: impl FnOnce(&mut Self) -> Result<SbaOutcome, BusInterrupt>,
+    ) -> Result<SbaOutcome, BusInterrupt> {
+        let before = self.play.hooks.flow.work.created;
+        let result = check(self);
+        // The batch of the check itself doesn't pass through `emit_batch`.
+        let token = result.as_ref().is_ok_and(|outcome| {
+            let mut events = outcome.executed.iter().flat_map(|batch| &batch.events);
+            events.any(|e| matches!(e.outcome, crate::events::Outcome::TokenCreated { .. }))
+        });
+        let work = &mut self.play.hooks.flow.work;
+        work.check_created = token || work.created > before;
+        result
+    }
+
+    /// Whether the last check of state-based actions created an object.
+    pub(super) fn last_check_created(&self) -> bool {
+        self.play.hooks.flow.work.check_created
     }
 
     /// SRS 12.1. Counts one instruction against the budget of the scope. Once it is used up no
