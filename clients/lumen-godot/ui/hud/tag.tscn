@@ -1,0 +1,10 @@
+[gd_scene format=3]
+
+
+[node name="Tag" type="PanelContainer"]
+theme_type_variation = &"Tag"
+mouse_filter = 2
+
+[node name="Text" type="Label" parent="."]
+unique_name_in_owner = true
+theme_type_variation = &"TagText"

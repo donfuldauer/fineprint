@@ -1,0 +1,39 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ui/parts/stepper.gd" id="1_stepper"]
+[ext_resource type="Script" path="res://ui/parts/ui_button.gd" id="2_ui_button"]
+
+[node name="Stepper" type="HBoxContainer"]
+script = ExtResource("1_stepper")
+theme_override_constants/separation = 6
+
+[node name="Less" type="Button" parent="."]
+unique_name_in_owner = true
+script = ExtResource("2_ui_button")
+theme_type_variation = &"RoundButton"
+symbol_size = 16
+symbol = "minus"
+least = Vector2(36, 36)
+size_flags_vertical = 4
+icon_alignment = 1
+grow = 1.06
+
+[node name="Field" type="LineEdit" parent="."]
+unique_name_in_owner = true
+theme_type_variation = &"StepperEdit"
+custom_minimum_size = Vector2(54.4, 36)
+alignment = 1
+size_flags_vertical = 4
+context_menu_enabled = false
+virtual_keyboard_type = 2
+
+[node name="More" type="Button" parent="."]
+unique_name_in_owner = true
+script = ExtResource("2_ui_button")
+theme_type_variation = &"RoundButton"
+symbol_size = 16
+symbol = "plus"
+least = Vector2(36, 36)
+size_flags_vertical = 4
+icon_alignment = 1
+grow = 1.06

@@ -1,0 +1,48 @@
+# This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+# If a copy of the MPL was not distributed with this file, You can obtain one at
+# https://mozilla.org/MPL/2.0/.
+@tool
+class_name PrimaryButton
+extends UiButton
+## The one thing to do next: lit brass with a title and a small second line.
+
+@export var title := "": set = _set_title
+@export var hint := "": set = _set_hint
+@export var title_size := 18: set = _set_title_size
+
+func _ready() -> void:
+	super()
+	_set_title(title)
+	_set_hint(hint)
+	_set_title_size(title_size)
+	resized.connect(_shape)
+	_shape()
+
+func say(title_: String, hint_: String, ready_: bool) -> void:
+	title = title_
+	hint = hint_
+	disabled = not ready_
+
+func _shape() -> void: (%Sheen as Control).set_instance_shader_parameter(&"size", (%Sheen as Control).size)
+
+func _notification(what: int) -> void:
+	if what != NOTIFICATION_DRAW or not has_node(^"%Text"): return
+	_content.modulate.a = 1.0
+	(%Sheen as Control).visible = not disabled and not UiKit.still
+	var ink := get_theme_color(&"font_disabled_color" if disabled else &"font_color")
+	(%Text as Label).add_theme_color_override(&"font_color", ink)
+	(%Hint as Label).add_theme_color_override(&"font_color", Color(ink, 0.78))
+
+func _set_title(v: String) -> void:
+	title = v
+	accessibility_name = v
+	if has_node(^"%Text"): (%Text as Label).text = v
+func _set_hint(v: String) -> void:
+	hint = v
+	accessibility_description = v
+	if has_node(^"%Hint"):
+		(%Hint as Label).text = v
+		(%Hint as Label).visible = v != ""
+func _set_title_size(v: int) -> void:
+	title_size = v
+	if has_node(^"%Text"): (%Text as Label).add_theme_font_size_override(&"font_size", v)

@@ -1,0 +1,47 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ui/parts/divider.gd" id="1_divider"]
+[ext_resource type="Script" path="res://ui/parts/ui_icon.gd" id="2_ui_icon"]
+
+[sub_resource type="Gradient" id="gl"]
+colors = PackedColorArray(0.894, 0.765, 0.525, 0, 0.894, 0.765, 0.525, 0.6)
+
+[sub_resource type="GradientTexture2D" id="l"]
+gradient = SubResource("gl")
+height = 4
+
+[sub_resource type="GradientTexture2D" id="r"]
+gradient = SubResource("gl")
+height = 4
+fill_from = Vector2(1, 0)
+fill_to = Vector2(0, 0)
+
+[node name="Divider" type="HBoxContainer"]
+script = ExtResource("1_divider")
+theme_override_constants/separation = 14
+
+[node name="Left" type="TextureRect" parent="."]
+size_flags_horizontal = 3
+size_flags_vertical = 4
+custom_minimum_size = Vector2(12, 1)
+expand_mode = 1
+texture = SubResource("l")
+
+[node name="Text" type="Label" parent="."]
+unique_name_in_owner = true
+theme_type_variation = &"Gold"
+visible = false
+
+[node name="Gem" type="TextureRect" parent="."]
+unique_name_in_owner = true
+script = ExtResource("2_ui_icon")
+symbol = "diamond"
+pixels = 10
+modulate = Color(0.894, 0.765, 0.525, 1)
+
+[node name="Right" type="TextureRect" parent="."]
+size_flags_horizontal = 3
+size_flags_vertical = 4
+custom_minimum_size = Vector2(12, 1)
+expand_mode = 1
+texture = SubResource("r")

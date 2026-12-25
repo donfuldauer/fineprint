@@ -1,0 +1,29 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://lab/ui.gd" id="1_ui"]
+
+[ext_resource type="Shader" path="res://lab/ui_backdrop.gdshader" id="s"]
+[ext_resource type="Texture2D" path="res://ui/pictures/place_ziggurat.webp" id="t"]
+
+[sub_resource type="ShaderMaterial" id="m"]
+shader = ExtResource("s")
+shader_parameter/picture = ExtResource("t")
+shader_parameter/blur = 9.0
+shader_parameter/grade = Vector2(0.8, 0.42)
+
+[node name="Lab" type="Control"]
+script = ExtResource("1_ui")
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Back" type="ColorRect" parent="."]
+unique_name_in_owner = true
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+material = SubResource("m")

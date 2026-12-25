@@ -1,0 +1,92 @@
+# This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+# If a copy of the MPL was not distributed with this file, You can obtain one at
+# https://mozilla.org/MPL/2.0/.
+@tool
+class_name Segments
+extends PanelContainer
+## A choice of one, as a pill with parts. Left and right change it, up and down leave it.
+
+signal chosen(value: Variant)
+
+@export var label := ""
+@export var texts := PackedStringArray()
+## Icon names, or empty.
+@export var symbols := PackedStringArray()
+## What `chosen` reports for each text. The text itself when empty.
+@export var values: Array = []
+## Lets the parts wrap into several lines on a narrow screen.
+@export var wrap := false
+
+var value: Variant: set = _set_value
+var buttons: Array[UiButton] = []
+var _group := ButtonGroup.new()
+
+func _init() -> void: theme_type_variation = &"SegmentsBox"
+func _ready() -> void: if texts: build()
+
+## Fills it from code. `images` may hold textures, for example mana symbols.
+func setup(name_: String, texts_: PackedStringArray, values_: Array, now: Variant, symbols_ := PackedStringArray(), images: Array[Texture2D] = []) -> Segments:
+	label = name_
+	texts = texts_
+	values = values_
+	symbols = symbols_
+	build(images)
+	value = now
+	return self
+
+func build(images: Array[Texture2D] = []) -> void:
+	for child in get_children(): child.free()
+	buttons.clear()
+	accessibility_name = label
+	var row: Container = HFlowContainer.new() if wrap else HBoxContainer.new()
+	row.add_theme_constant_override(&"separation", 3)
+	row.add_theme_constant_override(&"h_separation", 3)
+	row.add_theme_constant_override(&"v_separation", 3)
+	add_child(row, false, INTERNAL_MODE_FRONT if Engine.is_editor_hint() else INTERNAL_MODE_DISABLED)
+	for i in texts.size():
+		var b := UiButton.new()
+		b.theme_type_variation = &"Segment"
+		b.toggle_mode = true
+		b.button_group = _group
+		b.text = texts[i]
+		b.sfx = "ui.toggle"
+		b.symbol_size = 17
+		if i < symbols.size(): b.symbol = symbols[i]
+		if i < images.size() and images[i]:
+			b.icon = images[i]
+			b.expand_icon = true
+			b.add_theme_constant_override(&"icon_max_width", 20)
+			for state: String in ["normal", "hover", "pressed", "hover_pressed", "focus"]: b.add_theme_color_override("icon_%s_color" % state, Color.WHITE)
+		b.size_flags_horizontal = SIZE_EXPAND_FILL
+		b.least = Vector2(0, 30)
+		b.accessibility_name = label + ": " + texts[i]
+		b.pressed.connect(_choose.bind(i))
+		b.gui_input.connect(_keys.bind(i))
+		buttons.append(b)
+		row.add_child(b)
+
+func _choose(i: int) -> void:
+	value = _value_of(i)
+	chosen.emit(value)
+
+func _keys(event: InputEvent, i: int) -> void:
+	var step := 1 if event.is_action_pressed(&"ui_right", true) else -1 if event.is_action_pressed(&"ui_left", true) else 0
+	if step == 0 or i + step < 0 or i + step >= buttons.size() or buttons[i + step].disabled: return
+	accept_event()
+	buttons[i + step].grab_focus()
+	UiKit.sfx("ui.toggle")
+	_choose(i + step)
+
+func _value_of(i: int) -> Variant: return values[i] if i < values.size() else texts[i]
+
+func _set_value(v: Variant) -> void:
+	value = v
+	for i in buttons.size():
+		var on: bool = typeof(_value_of(i)) == typeof(v) and _value_of(i) == v
+		buttons[i].set_pressed_no_signal(on)
+		buttons[i].focus_mode = FOCUS_ALL if on or v == null else FOCUS_CLICK
+	if not buttons.is_empty() and not buttons.any(func(b: UiButton) -> bool: return b.focus_mode == FOCUS_ALL): buttons[0].focus_mode = FOCUS_ALL
+
+func enable(on: bool) -> void:
+	modulate.a = 1.0 if on else 0.3
+	for b in buttons: b.disabled = not on

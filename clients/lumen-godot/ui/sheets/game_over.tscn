@@ -1,0 +1,132 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ui/sheets/game_over.gd" id="1_game_over"]
+[ext_resource type="Theme" path="res://ui/theme.tres" id="2_theme"]
+[ext_resource type="ShaderMaterial" path="res://ui/materials/rays.tres" id="3_rays"]
+[ext_resource type="Script" path="res://ui/parts/ui_icon.gd" id="4_ui_icon"]
+[ext_resource type="ShaderMaterial" path="res://ui/materials/metal_text.tres" id="5_metal_text"]
+[ext_resource type="PackedScene" path="res://ui/parts/primary_button.tscn" id="6_primary_button"]
+[ext_resource type="Script" path="res://ui/parts/ui_button.gd" id="7_ui_button"]
+
+[sub_resource type="Gradient" id="sg"]
+colors = PackedColorArray(0.039, 0.031, 0.055, 0.8, 0.016, 0.012, 0.027, 0.95)
+
+[sub_resource type="GradientTexture2D" id="shade"]
+gradient = SubResource("sg")
+fill = 1
+fill_from = Vector2(0.5, 0.42)
+fill_to = Vector2(1.2, 0.42)
+
+[node name="GameOver" type="Control"]
+script = ExtResource("1_game_over")
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme = ExtResource("2_theme")
+sticky = true
+focus_target = NodePath("Scroll/Center/Column/Row/Again")
+
+[node name="Shade" type="TextureRect" parent="."]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+texture = SubResource("shade")
+expand_mode = 1
+mouse_filter = 2
+
+[node name="RaysBox" type="AspectRatioContainer" parent="."]
+layout_mode = 1
+anchor_left = -0.4
+anchor_right = 1.4
+anchor_top = -1.26
+anchor_bottom = 1.94
+mouse_filter = 2
+stretch_mode = 3
+
+[node name="Rays" type="ColorRect" parent="RaysBox"]
+unique_name_in_owner = true
+mouse_filter = 2
+material = ExtResource("3_rays")
+
+[node name="Scroll" type="ScrollContainer" parent="."]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+offset_left = 16
+offset_top = 16
+offset_right = -16
+offset_bottom = -16
+mouse_filter = 1
+horizontal_scroll_mode = 0
+follow_focus = true
+
+[node name="Center" type="CenterContainer" parent="Scroll"]
+size_flags_horizontal = 3
+size_flags_vertical = 3
+mouse_filter = 1
+
+[node name="Column" type="VBoxContainer" parent="Scroll/Center"]
+theme_override_constants/separation = 13
+
+[node name="Seal" type="PanelContainer" parent="Scroll/Center/Column"]
+unique_name_in_owner = true
+theme_type_variation = &"Seal"
+custom_minimum_size = Vector2(112, 112)
+size_flags_horizontal = 4
+
+[node name="Icon" type="TextureRect" parent="Scroll/Center/Column/Seal"]
+unique_name_in_owner = true
+script = ExtResource("4_ui_icon")
+symbol = "trophy"
+pixels = 50
+modulate = Color(1, 0.94, 0.8, 1)
+size_flags_horizontal = 4
+
+[node name="Title" type="Label" parent="Scroll/Center/Column"]
+unique_name_in_owner = true
+theme_type_variation = &"Triumph"
+horizontal_alignment = 1
+material = ExtResource("5_metal_text")
+
+[node name="Reason" type="Label" parent="Scroll/Center/Column"]
+unique_name_in_owner = true
+theme_type_variation = &"Prose"
+horizontal_alignment = 1
+autowrap_mode = 3
+custom_minimum_size = Vector2(330, 0)
+
+[node name="Figures" type="HFlowContainer" parent="Scroll/Center/Column"]
+unique_name_in_owner = true
+alignment = 1
+theme_override_constants/h_separation = 0
+
+[node name="Row" type="HFlowContainer" parent="Scroll/Center/Column"]
+alignment = 1
+theme_override_constants/h_separation = 10
+
+[node name="Again" parent="Scroll/Center/Column/Row" instance=ExtResource("6_primary_button")]
+unique_name_in_owner = true
+title = "Play again"
+custom_minimum_size = Vector2(240, 54.4)
+least = Vector2(240, 54.4)
+
+[node name="Leave" type="Button" parent="Scroll/Center/Column/Row"]
+unique_name_in_owner = true
+script = ExtResource("7_ui_button")
+text = "Main menu"
+least = Vector2(0, 36)
+size_flags_vertical = 4
+
+[node name="Hash" type="Label" parent="Scroll/Center/Column"]
+unique_name_in_owner = true
+theme_type_variation = &"Record"
+horizontal_alignment = 1
+text_overrun_behavior = 3
+tooltip_text = "Two players with the same record saw exactly the same game."
+mouse_filter = 1
