@@ -1,0 +1,56 @@
+{
+  "cardDefId": "lumen.sunspire_lancer",
+  "colorIdentity": 1,
+  "definitionHash": "7a1a0146de224aba4d9830ed2bc20f733ee7b2a50c4b3fd6d2221765912864f5",
+  "digitalOnly": false,
+  "dslVersion": "2.0",
+  "faces": [
+    {
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "keyword": "LIFELINK",
+          "kind": "KEYWORD",
+          "textSpan": [
+            0,
+            0
+          ]
+        }
+      ],
+      "cardTypes": [
+        "Creature"
+      ],
+      "faceKind": "MAIN",
+      "manaCost": "{1}{W}",
+      "name": "lumen.sunspire_lancer",
+      "power": {
+        "LITERAL": 2
+      },
+      "subtypes": [
+        "Human",
+        "Knight"
+      ],
+      "supertypes": [],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "lumen ability 0"
+        }
+      ],
+      "toughness": {
+        "LITERAL": 2
+      }
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "supportStatus": "AUTO_PARSED"
+}

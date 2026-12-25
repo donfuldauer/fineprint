@@ -1,0 +1,56 @@
+{
+  "cardDefId": "lumen.gutterspark_runner",
+  "colorIdentity": 8,
+  "definitionHash": "6d496eb1cbf0693b504fe724f4da3505846c115f9046bd31bdd9784feb961d0d",
+  "digitalOnly": false,
+  "dslVersion": "2.0",
+  "faces": [
+    {
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "keyword": "HASTE",
+          "kind": "KEYWORD",
+          "textSpan": [
+            0,
+            0
+          ]
+        }
+      ],
+      "cardTypes": [
+        "Creature"
+      ],
+      "faceKind": "MAIN",
+      "manaCost": "{R}",
+      "name": "lumen.gutterspark_runner",
+      "power": {
+        "LITERAL": 1
+      },
+      "subtypes": [
+        "Human",
+        "Rogue"
+      ],
+      "supertypes": [],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "lumen ability 0"
+        }
+      ],
+      "toughness": {
+        "LITERAL": 1
+      }
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "supportStatus": "AUTO_PARSED"
+}

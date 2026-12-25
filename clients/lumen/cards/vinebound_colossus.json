@@ -1,0 +1,56 @@
+{
+  "cardDefId": "lumen.vinebound_colossus",
+  "colorIdentity": 16,
+  "definitionHash": "bdf0549d03be8936788b49732e573ca057e2bdaf67b5e6e0c820f4192d659158",
+  "digitalOnly": false,
+  "dslVersion": "2.0",
+  "faces": [
+    {
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "keyword": "TRAMPLE",
+          "kind": "KEYWORD",
+          "textSpan": [
+            0,
+            0
+          ]
+        }
+      ],
+      "cardTypes": [
+        "Creature"
+      ],
+      "faceKind": "MAIN",
+      "manaCost": "{3}{G}",
+      "name": "lumen.vinebound_colossus",
+      "power": {
+        "LITERAL": 4
+      },
+      "subtypes": [
+        "Plant",
+        "Construct"
+      ],
+      "supertypes": [],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "lumen ability 0"
+        }
+      ],
+      "toughness": {
+        "LITERAL": 4
+      }
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "supportStatus": "AUTO_PARSED"
+}

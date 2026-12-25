@@ -1,0 +1,73 @@
+{
+  "cardDefId": "lumen.belfry_keeper",
+  "colorIdentity": 1,
+  "definitionHash": "4fac8b1fd55977c11d32fa5e4b53ea9e1e39b01aa598641589d06d60899ec0f2",
+  "digitalOnly": false,
+  "dslVersion": "2.0",
+  "faces": [
+    {
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "effect": [
+            {
+              "count": {
+                "LITERAL": 1
+              },
+              "op": "CREATE_TOKEN",
+              "tokenDef": "lumen.bat"
+            }
+          ],
+          "kind": "TRIGGERED",
+          "textSpan": [
+            0,
+            0
+          ],
+          "trigger": {
+            "event": {
+              "kind": "ENTERS",
+              "subject": {
+                "ref": "SELF"
+              }
+            },
+            "mode": "EVENT"
+          }
+        }
+      ],
+      "cardTypes": [
+        "Creature"
+      ],
+      "faceKind": "MAIN",
+      "manaCost": "{2}{W}",
+      "name": "lumen.belfry_keeper",
+      "power": {
+        "LITERAL": 2
+      },
+      "subtypes": [
+        "Human",
+        "Monk"
+      ],
+      "supertypes": [],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "lumen ability 0"
+        }
+      ],
+      "toughness": {
+        "LITERAL": 2
+      }
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "supportStatus": "AUTO_PARSED"
+}

@@ -1,0 +1,73 @@
+{
+  "cardDefId": "lumen.drone_wrangler",
+  "colorIdentity": 2,
+  "definitionHash": "52144f558e6991f427a17ce25a291b11d5366ae82e5b0bc62828076102be8a7b",
+  "digitalOnly": false,
+  "dslVersion": "2.0",
+  "faces": [
+    {
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "effect": [
+            {
+              "count": {
+                "LITERAL": 1
+              },
+              "op": "CREATE_TOKEN",
+              "tokenDef": "lumen.drone"
+            }
+          ],
+          "kind": "TRIGGERED",
+          "textSpan": [
+            0,
+            0
+          ],
+          "trigger": {
+            "event": {
+              "kind": "ENTERS",
+              "subject": {
+                "ref": "SELF"
+              }
+            },
+            "mode": "EVENT"
+          }
+        }
+      ],
+      "cardTypes": [
+        "Creature"
+      ],
+      "faceKind": "MAIN",
+      "manaCost": "{1}{U}",
+      "name": "lumen.drone_wrangler",
+      "power": {
+        "LITERAL": 1
+      },
+      "subtypes": [
+        "Human",
+        "Artificer"
+      ],
+      "supertypes": [],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "lumen ability 0"
+        }
+      ],
+      "toughness": {
+        "LITERAL": 2
+      }
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "supportStatus": "AUTO_PARSED"
+}

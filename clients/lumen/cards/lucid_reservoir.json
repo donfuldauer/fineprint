@@ -1,0 +1,62 @@
+{
+  "cardDefId": "lumen.lucid_reservoir",
+  "colorIdentity": 0,
+  "definitionHash": "832c8238ece8678e59ca304e7387919852dc1fdf49a772778b195da696682b76",
+  "digitalOnly": false,
+  "dslVersion": "2.0",
+  "faces": [
+    {
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "cost": [
+            {
+              "cost": "TAP_SOURCE"
+            }
+          ],
+          "effect": [
+            {
+              "id": "native.mana.add",
+              "op": "NATIVE_EFFECT",
+              "params": {
+                "mana": "{C}"
+              },
+              "version": 1
+            }
+          ],
+          "isManaAbility": true,
+          "kind": "ACTIVATED",
+          "textSpan": [
+            0,
+            0
+          ]
+        }
+      ],
+      "cardTypes": [
+        "Artifact"
+      ],
+      "faceKind": "MAIN",
+      "manaCost": "{2}",
+      "name": "lumen.lucid_reservoir",
+      "subtypes": [],
+      "supertypes": [],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "lumen ability 0"
+        }
+      ]
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "supportStatus": "AUTO_PARSED"
+}
