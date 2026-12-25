@@ -18606,3 +18606,33 @@ Two more wrong draws of the same kind (something changes that no ability shows) 
 **Rationale:** the request was a showpiece. Effects, a camera and procedural pictures inside the plain client would have cost its simplicity, its checks and its reach.
 
 **Alternatives:** restyling `clients/web` (loses the plain reference); a native engine such as Bevy or Godot (a second UI for browsers, or a much larger download); Electron (ships a browser for each platform).
+
+## #440 — No effect puts a card onto the stack
+
+**Decision:** an effect can send a card to the library, the hand, the battlefield, the graveyard, exile or the command zone. `STACK`, `ANTE` and `OUTSIDE_GAME` are refused as destinations, at registration and in play.
+
+1. *One function.* `destination` in `effects/mod.rs` decides it for `MOVE`, `SEARCH_LIBRARY` and the `to` that a replacement sets with `MODIFY_EVENT`. Play and registration both ask it. Selectors and the filters of a matcher don't, so they can still name the stack.
+2. *Registration.* The walk of #426 and #442 checks it in every ability, with nested bodies, modes, branches not taken, granted abilities, token abilities and keyword expansions. The fault names the ability of the card, then the instruction and the zone. The order stays: tokens, then the first other fault.
+3. *Play*, for a card that `Warn` lets in. The instruction is left out with `DEFINITION_ERROR`. A replacement is left out for that event, for the move of an effect and for a state-based one. The sandbox rejects a replacement with such a destination when it freezes it for the objects it affects now. A `ZONE_CHANGE` replacement is read at each event like a printed one, so the sandbox accepts it and play leaves it out.
+4. *`EXILE_UNTIL` on a spell* is refused at registration if its selector lists the zone `STACK`, alone or with others, or if the target slot it names has such a selector. Only the zones of the selector itself count, not those inside its predicates. In play the whole instruction is left out before anything moves if one of the selected objects is on the stack.
+5. *Durations that never end.* `PERMANENT` and `PERPETUAL` are exempt from point 4, at registration and in play (`never_returns`). This is a reading of the decision in the issue: its reason is the return to the stack, and here nothing returns. `main` carries such an instruction out correctly.
+6. *Which slot is meant.* The nearest mode or ability that declares the slot counts. If only modes of the ability declare it, one of them that lists `STACK` is enough, because play puts the slots of the chosen modes and of the ability into one list. A granted ability and a granted keyword have only their own slots. A delayed trigger uses those around it. A mode that names a slot which only another mode declares is treated the same way as the effect of the ability.
+
+**Refused although it can work.** Points 4 and 6 also refuse three shapes that `main` can carry out. The decision in the issue asks for it, because it looks at the zones that are listed.
+
+- A selector or slot that lists `STACK` with other zones works as long as a permanent is chosen. With a spell it doesn't.
+- `WHILE_SOURCE_ON_BATTLEFIELD` in an instant or sorcery never exiles anything, because its source isn't on the battlefield (CR 610.3a). The refusal takes nothing away.
+- A modal ability whose own effect names a slot that several modes declare is refused if one of them lists `STACK`. It works on `main` as long as another mode is chosen. With that mode the spell gets stuck.
+
+**Rationale:** REQ-ING-007, REQ-ING-008, REQ-DSL-009, REQ-DSL-010. A card becomes a spell and goes onto the stack as the first step of casting it (CR 112.1, 601.2a). The stack is entered by casting, activating and triggering (CR 405.1) and by copies (CR 707.10). A move has no targets, modes or costs, so the engine would have to invent them. An exile with an end returns the object to its previous zone (CR 610.3), and no rule was found that says what a card returned to the stack would be. The command zone stays, because the rules move cards there by effect (CR 903.9b).
+
+**Existing replays and saves:** as for #442.
+
+- *Replays.* Loading a log registers the definitions again. A card that is refused now becomes UNSUPPORTED, so its log doesn't load. If a card isn't refused but its instruction is left out in play now (a reference that reaches a spell), the state differs from the log and loading reports that. Logs without such a card are unaffected.
+- *Saves.* Restoring uses the definitions in the save and plays the answers again, now without the instruction or the replacement. If the state then differs, the save is refused as corrupt.
+
+**Alternatives:** treating the move as casting (it would need all of CR 601.2 inside an instruction, and `CAST_FROM` exists for that); leaving the object where it is without a fault (it hides a broken definition); removing the values from the schema (selectors and filters share them); exiling the spell without a return (it silently changes what the card says).
+
+**Not covered:** registration doesn't follow a target that was captured in a variable or remembered, a reference such as `SELF`, a selector without zones, or a slot that another spell ability of the same face declares. Play finds the spell there and leaves the instruction out. `CAST_FROM`, `COPY_SPELL_OR_ABILITY`, the procedures of keywords and exiling a spell with `MOVE` are unchanged.
+
+The targets of a `CHOOSE_MODE` mode are never asked for in play (#473), and slots with the same number in one spell or ability overwrite each other (#474). This check judges the slot that the instruction names by its scope, not the target that play then takes.
