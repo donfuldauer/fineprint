@@ -18458,6 +18458,20 @@ The unit test `req_api_002_malformed_granted_keyword_does_not_panic` of #426 ass
 
 **Not covered:** a keyword inside `ADD_ABILITY` or `ADD_ABILITIES` has the same gap. Play builds it with another function, so this is left to #442, which can use `check_instance`. #442 closes it.
 
+## #445 — Entry rules of a land played with its back face up
+
+**Decision:** `World::entering_face` gives the face an entrant will have up: the back face of the card that `PlayLand` is playing with face 1, otherwise `World::face`. Only the plan of an entry uses it, for the entry rules of the entrant and for the chapters of read ahead. `World::face` is unchanged.
+
+- *Amplify* takes the creature types of a played back face from the world in which the entry is projected (CR 614.12). The cards and permanents that can be chosen are still read from the live world.
+- *A rule that copies its own source* (`copyFrom: SOURCE` on `SELF`) copies the projected land, so the back face.
+- *The registration trial* needed no change: it plays the land through the same code. A back-face land is now refused for its own broken entry rules, and no longer for those of the front face, which face 0 already tries.
+
+**Rationale:** CR 614.12, 712.9, 712.6a. A card in a hand or graveyard has only its front face, also while it is being played, so its other abilities and the rules that move it still read the front.
+
+**Alternatives:** `World::face` reading `play_back` (wrong for the card in its old zone and for spells being cast); marking the card in `back_faces` before it moves (the same problem, and it would have to be undone when the move is replaced); choosing among the objects of the projected world, as for tokens (the static abilities of the land would already count).
+
+**Not changed:** for any other card, amplify still reads the entrant before it enters, so a continuous effect that gives permanents creature types is missed. That is #461. An effect of another permanent that replaces the move itself still judges the card by its front face, which is #460.
+
 ## #442 — Modifications that play refuses are faults at registration
 
 **Decision:** registration compiles every characteristic modification of a definition with the code of play, and judges each group of effects as play registers it.
