@@ -533,3 +533,121 @@ fn req_api_002_play_leaves_out_what_registration_refuses() {
         "{why:?}"
     );
 }
+
+/// The same native effect in another version.
+fn two() -> Value {
+    native("native.nope", 2)
+}
+/// A mana ability with `cost` that makes mana.
+fn paid_mana(cost: Value) -> Value {
+    mana(cost, json!([native("native.mana.add", 1)]))
+}
+/// Asserts that the fault of `a` contains `part`.
+fn has(a: &Value, part: &str) {
+    let w = fault_of(a);
+    assert!(
+        w.as_ref().is_some_and(|w| w.contains(part)),
+        "{part}: {w:?}"
+    );
+}
+
+/// REQ-ING-008: of two unsupported instructions the first one is named.
+#[test]
+fn req_ing_008_the_first_unsupported_instruction_is_named() {
+    let mut a = triggered("held", nope());
+    a["effect"] = json!([nope(), two()]);
+    has(&a, "native.nope@1");
+}
+
+/// REQ-ING-008: the effect of an ability is judged before its modes.
+#[test]
+fn req_ing_008_the_effect_is_judged_before_the_modes() {
+    let mut a = modal(
+        triggered("held", gain(1)),
+        &[json!({"id":"m","effect":[two()]})],
+    );
+    a["effect"] = json!([nope()]);
+    has(&a, "native.nope@1");
+}
+
+/// REQ-ING-008, REQ-API-002: under Warn, play doesn't offer a spell or an activated ability with an
+/// unsupported instruction in a mode.
+#[test]
+fn req_ing_008_play_leaves_out_an_ability_with_an_unsupported_mode() {
+    let mode = json!({"id":"m","effect":[gain(3), nope(), gain(4)]});
+    for (kind, a) in [
+        ("Artifact", activated("held", gain(1))),
+        ("Sorcery", spell("held", gain(1))),
+    ] {
+        let (lives, _, why) = play_modes(kind, &modal(a, std::slice::from_ref(&mode)));
+        assert_eq!(lives, [20].into(), "{kind} {why:?}");
+        assert!(why.is_empty(), "{why:?}");
+    }
+}
+
+/// REQ-ING-008: of two costs that a mana ability can't have the first one is named.
+#[test]
+fn req_ing_008_the_first_cost_that_cannot_be_paid_is_named() {
+    has(
+        &paid_mana(json!([cost_of_life(), {"cost":"PAY_MANA","mana":"{1}"}])),
+        "cost PAY_LIFE",
+    );
+}
+
+/// REQ-ING-008: a mana ability with a target and a mode is refused for the target.
+#[test]
+fn req_ing_008_a_target_is_named_before_a_mode() {
+    let mut a = modal(
+        mana(json!([tap()]), json!([])),
+        &[json!({"id":"m","effect":[native("native.mana.add", 1)]})],
+    );
+    a["targets"] = json!([{"slot":0,"min":1,"max":1,"selector":{"pred":"IS_PLAYER"}}]);
+    has(&a, "can't have a target");
+}
+
+/// REQ-ING-008: a loyalty ability is refused as one, whatever its cost is.
+#[test]
+fn req_ing_008_a_loyalty_ability_is_named_before_its_cost() {
+    for cost in [json!([cost_of_life()]), json!([sacrifice(itself(), 1)])] {
+        let mut a = paid_mana(cost);
+        a["isLoyalty"] = json!(true);
+        has(&a, "loyalty");
+    }
+}
+
+/// REQ-ING-008: a mana ability with a bad cost and a target is refused for the cost.
+#[test]
+fn req_ing_008_a_cost_is_named_before_a_target() {
+    let mut a = paid_mana(json!([cost_of_life()]));
+    a["targets"] = json!([{"slot":0,"min":1,"max":1,"selector":{"pred":"IS_PLAYER"}}]);
+    has(&a, "cost PAY_LIFE");
+}
+
+/// REQ-ING-008: the limit of 4096 counts the symbols times the amount.
+#[test]
+fn req_ing_008_the_limit_of_mana_counts_every_symbol() {
+    let with = |n: u32| {
+        let mut i = native("native.mana.add", 1);
+        i["params"] = json!({"mana":"{G}{G}","amount":n});
+        mana(json!([tap()]), json!([i]))
+    };
+    usable("Artifact", &with(2048));
+    has(&with(2049), "too much mana");
+}
+
+/// REQ-ING-008: an unsupported instruction is found in the first of two bodies too.
+#[test]
+fn req_ing_008_every_instead_body_is_judged() {
+    has(
+        &replaces("held", json!([instead(&nope()), instead(&gain(1))])),
+        "native.nope@1",
+    );
+}
+
+/// REQ-ING-008, REQ-DSL-014: the fault of an ability that a keyword stands for names the keyword.
+#[test]
+fn req_ing_008_the_fault_names_the_keyword_of_an_ability() {
+    let k = json!({"kind":"KEYWORD","abilityId":"held","keyword":"BOAST",
+        "params":{"cost":{"cost":"PAY_MANA","mana":"{1}"},"effect":[nope()]}});
+    has(&k, "ability BOAST");
+}
