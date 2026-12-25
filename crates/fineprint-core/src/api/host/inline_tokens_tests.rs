@@ -548,6 +548,11 @@ fn refused_grants() -> Vec<Value> {
         json!({"op":"ADD_KEYWORD","keyword":"WARD","params":"two"}),
         json!({"op":"ADD_KEYWORD","keyword":"WARD","params":{"":1}}),
         json!({"op":"ADD_KEYWORD","keyword":"FLYING","other":1}),
+        // CR 702.21. Well-formed, but no macro can carry it out.
+        json!({"op":"ADD_KEYWORD","keyword":"WARD"}),
+        json!({"op":"ADD_KEYWORD","keyword":"WARD","params":{"n":2}}),
+        json!({"op":"ADD_KEYWORD","keyword":"WARD","params":{"cost":5}}),
+        json!({"op":"ADD_KEYWORD","keyword":"WARD_2"}),
     ]);
     out
 }
@@ -923,4 +928,451 @@ fn req_ing_008_layer_7a_effects_define_characteristics() {
         assert_eq!(save(&mut e, id), Ok(()), "{ability}");
         assert_eq!(seen, definition_errors(), "{ability}");
     }
+}
+
+/// Ability phrases that name a keyword with text, or one that needs a parameter, and the keyword.
+const PARAMETERS: [(&str, &str); 9] = [
+    ("afterlife 1", "AFTERLIFE"),
+    ("fabricate 1", "FABRICATE"),
+    ("modular 1", "MODULAR"),
+    ("vanishing 2", "VANISHING"),
+    ("fading 2", "FADING"),
+    ("ward 2", "WARD"),
+    ("ward", "WARD"),
+    ("protection from red", "PROTECTION"),
+    ("hexproof from red", "HEXPROOF"),
+];
+
+/// Asserts that the ability "held" makes the card UNSUPPORTED with a fault that names it and holds
+/// each of `parts`, and that an override with it is refused.
+fn unusable(kind: &'static str, ability: &Value, parts: &[&str]) {
+    let d = card("test.maker", kind, json!([ability]));
+    let why = fault(&d).unwrap_or_else(|| panic!("{ability}"));
+    for part in parts {
+        assert!(why.contains(part), "{part}: {why}");
+    }
+    let expected = format!("smoke test: {why}");
+    assert_eq!(
+        registered(&d),
+        (SupportStatus::Unsupported, vec![expected]),
+        "{ability}"
+    );
+    let mut e = RulesEngine::new();
+    e.register_card_definitions(vec![card("test.maker", kind, json!([]))]);
+    let before = e.card_definition("test.maker").cloned();
+    let report = e.register_card_overrides(vec![CardOverride {
+        source_id: "test.maker".into(),
+        rules_text_hash: d.source.rules_text_hash.clone(),
+        override_source: None,
+        change: Change::Definition(Box::new(d)),
+        tests: vec![],
+    }]);
+    assert!(report.accepted.is_empty(), "{ability}");
+    assert!(report.rejected[0].reason.contains(&why), "{report:?}");
+    assert_eq!(e.card_definition("test.maker").cloned(), before);
+}
+
+/// REQ-ING-007, REQ-ING-008, REQ-DSL-014, CR 111.3, 702: a phrase holds no parameter, so a token
+/// with a keyword that needs one is a fault in every kind of ability and in a branch not taken.
+#[test]
+fn req_ing_008_phrases_that_need_a_parameter_are_refused() {
+    for (phrase, id) in PARAMETERS {
+        let parts = ["invalid token: ", id, "parameter"];
+        for (kind, ability) in holders(&token(phrase)) {
+            unusable(kind, &ability, &parts);
+        }
+        for effect in nestings(&token(phrase)) {
+            unusable("Artifact", &activated("held", effect), &parts);
+        }
+    }
+    // Before a refused grant, whatever the order of the abilities.
+    let grant = grants("first", json!({"op":"ADD_KEYWORD","keyword":"WARD"}));
+    let maker = activated("held", token("fading 2"));
+    let why = fault(&card("test.maker", "Artifact", json!([grant, maker]))).expect("fault");
+    assert!(why.contains("FADING"), "{why}");
+}
+
+/// REQ-ING-008, REQ-DSL-014, CR 702, 111.10: every keyword that needs no parameter and every
+/// ability of a predefined token stay accepted as phrases.
+#[test]
+fn req_ing_008_phrases_that_work_stay_accepted() {
+    let unplayable = ["INFINITY", "MAX_SPEED", "POWER_UP", "AURA_SWAP"];
+    let mut phrases = vec!["x".to_owned(), "test ability".into(), "Flying".into()];
+    let macros = super::combat::ALL_KEYWORDS.iter();
+    let alone = macros.filter(|m| m.params.iter().all(|p| !p.required));
+    phrases.extend(
+        alone
+            .filter(|m| !unplayable.contains(&m.id))
+            .map(|m| m.id.to_ascii_lowercase().replace('_', " ")),
+    );
+    assert!(phrases.len() > 50);
+    let vocabulary = RulesVocabulary::bundled().expect("vocabulary");
+    let tokens = &vocabulary.predefined_tokens;
+    phrases.extend(
+        tokens
+            .iter()
+            .flat_map(|t| &t.faces)
+            .flat_map(|f| f.abilities.clone()),
+    );
+    for phrase in phrases {
+        let d = card(
+            "test.maker",
+            "Artifact",
+            json!([activated("held", token(&phrase))]),
+        );
+        assert_eq!(fault(&d), None, "{phrase}");
+        assert_eq!(registered(&d).0, SupportStatus::AutoParsed, "{phrase}");
+    }
+    for t in tokens {
+        let kind = &t.faces[0].name;
+        let create = json!({"op":"CREATE_PREDEFINED_TOKEN","kind":kind,"count":{"LITERAL":1}});
+        let d = card(
+            "test.maker",
+            "Artifact",
+            json!([activated("held", create.clone())]),
+        );
+        if vocabulary.token(kind).is_some() {
+            assert_eq!(fault(&d), None, "{create}");
+        }
+        let spec = crate::effects::token_spec_from_vocabulary(t);
+        assert!(super::tokens::token_card(&spec).is_ok(), "{kind}");
+    }
+}
+
+/// REQ-API-005, CR 111.3: the hash, and so the id, of an accepted token is the one that existing
+/// replay logs pin. The abilities are what the phrase says and nothing more.
+#[test]
+fn req_api_005_accepted_tokens_keep_their_definition() {
+    for (phrase, keyword) in [
+        ("flying", "FLYING"),
+        ("first strike", "FIRST_STRIKE"),
+        ("x", "X"),
+    ] {
+        let t = token(phrase);
+        let spec = serde_json::from_value(t["inline"].clone()).expect("members");
+        let spec = crate::effects::inline_spec(&spec).expect("spec");
+        let d = super::tokens::token_card(&spec).expect("token");
+        assert_eq!(
+            json!(d.faces[0].abilities),
+            json!([{"kind":"KEYWORD","abilityId":"token0","keyword":keyword}])
+        );
+        let mut plain = d.clone();
+        plain.card_def_id = "inline".into();
+        plain.definition_hash.clear();
+        let hash = plain.compute_hash().expect("hash");
+        assert_eq!(d.card_def_id, crate::replay::derived_id(&hash));
+    }
+}
+
+/// REQ-ING-007, REQ-ING-009, CR 205.2a, 205.3d, 205.4a, 707.9: a type line that no token can have
+/// is a fault, for a new token and for a copy with exceptions, on each face.
+#[test]
+fn req_ing_009_type_lines_that_no_token_can_have_are_refused() {
+    let bad = [
+        json!({"cardTypes":["Gadget"]}),
+        json!({"cardTypes":["Creature"],"supertypes":["Sparkly"]}),
+        json!({"cardTypes":["Creature"],"subtypes":["Nonesuch"]}),
+        json!({"cardTypes":["Creature"],"subtypes":["Forest"]}),
+    ];
+    for line in &bad {
+        let new = json!({"op":"CREATE_TOKEN","count":{"LITERAL":1},"inline":line});
+        let copy = json!({"op":"CREATE_COPY_TOKEN","of":{"ref":"SELF"},"except":line});
+        for t in [new.clone(), copy] {
+            for (kind, ability) in holders(&t) {
+                unusable(kind, &ability, &["invalid token: "]);
+            }
+        }
+        // The back face of the card, and the back face of a token.
+        let mut d = card("test.maker", "Artifact", json!([]));
+        let mut back = d.faces[0].clone();
+        back.face_kind = FaceKind::Back;
+        back.abilities = vec![serde_json::from_value(activated("held", new)).expect("ability")];
+        d.faces.push(back);
+        d.layout = LayoutBehavior::DfcNonmodal;
+        assert!(fault(&d).expect("fault").contains("invalid token: "));
+        let face = |line: &Value| {
+            let map = serde_json::from_value(line.clone()).expect("members");
+            crate::effects::inline_spec(&map).expect("spec").front
+        };
+        let mut spec = crate::effects::TokenSpec {
+            front: face(&json!({"cardTypes":["Creature"]})),
+            back: Some(face(line)),
+        };
+        assert!(super::tokens::token_card(&spec).is_err(), "{line}");
+        spec.back = Some(spec.front.clone());
+        assert!(super::tokens::token_card(&spec).is_ok());
+    }
+    let good = json!({"cardTypes":["Land"],"supertypes":["Legendary"],"subtypes":["Forest"]});
+    let t = json!({"op":"CREATE_TOKEN","count":{"LITERAL":1},"inline":good});
+    let d = card("test.maker", "Artifact", json!([activated("held", t)]));
+    assert_eq!(registered(&d), (SupportStatus::AutoParsed, vec![]));
+}
+
+/// REQ-ING-007, REQ-ING-008, REQ-DSL-014, CR 702: a granted keyword without a parameter that its
+/// macro needs, or with one that it can't read, is a fault wherever it is granted.
+#[test]
+fn req_ing_007_grants_that_the_macro_refuses_are_faults() {
+    let mana = json!({"cost":"PAY_MANA","mana":"{2}"});
+    for (keyword, params, id) in [
+        ("WARD", None, "WARD"),
+        ("AFTERLIFE", Some(json!({})), "AFTERLIFE"),
+        ("SUSPEND", None, "SUSPEND"),
+        ("WARD", Some(json!({"cost":[mana],"n":1})), "WARD"),
+        ("FLYING", Some(json!({"n":1})), "FLYING"),
+        ("WARD", Some(json!({"cost":mana})), "WARD"),
+        ("MODULAR", Some(json!({"n":0})), "MODULAR"),
+        ("MODULAR", Some(json!({"n":"1"})), "MODULAR"),
+        ("AFTERLIFE_1", None, "AFTERLIFE"),
+        ("HEXPROOF_FROM_RED", None, "HEXPROOF"),
+    ] {
+        let mut m = json!({"op":"ADD_KEYWORD","keyword":keyword});
+        if let Some(params) = params {
+            m["params"] = params;
+        }
+        for (kind, ability) in granting(&m) {
+            unusable(kind, &ability, &[id, "parameter"]);
+        }
+    }
+}
+
+/// REQ-ING-008, CR 702: a grant that its macro or the host can read stays accepted, and a match
+/// grants it without a fault.
+#[test]
+fn req_ing_008_grants_that_play_reads_stay_accepted() {
+    let mana = json!({"cost":"PAY_MANA","mana":"{2}"});
+    let creature = json!({"pred":"IS_CREATURE"});
+    for (keyword, params) in [
+        ("WARD", json!({"cost":[mana]})),
+        ("PROTECTION", json!({"from":[creature]})),
+        ("HEXPROOF", json!({"from":[creature]})),
+        ("TRAMPLE", json!({})),
+        ("VANISHING", json!({})),
+        ("CYCLING", json!({"cost":mana})),
+        ("EQUIP", json!({"cost":"{2}"})),
+        ("ENCHANT", json!({"what":"CREATURE"})),
+        ("MORPH", json!({"cost":"{2}"})),
+        ("MORPH", json!({"cost":[mana]})),
+        ("DISGUISE", json!({"cost":"{2}"})),
+        ("SUSPEND", json!({"n":2,"cost":"{2}"})),
+        ("SUSPEND", json!({"n":2,"cost":mana})),
+        ("PLOT", json!({"cost":"{2}"})),
+        ("PLOT", json!({"cost":mana})),
+        ("FORETELL", json!({"cost":"{2}"})),
+        ("NO_SUCH_KEYWORD", json!({"n":1})),
+    ] {
+        let m = json!({"op":"ADD_KEYWORD","keyword":keyword,"params":params});
+        for (kind, ability) in granting(&m) {
+            let d = card("test.maker", kind, json!([ability]));
+            assert_eq!(fault(&d), None, "{ability}");
+        }
+        let mut seen = BTreeSet::new();
+        let cards = [
+            card("test.maker", "Artifact", json!([grants("held", m.clone())])),
+            card(
+                "test.user",
+                "Sorcery",
+                json!([spell("use", resolved("6", m.clone()))]),
+            ),
+        ];
+        for d in &cards {
+            assert_eq!(registered(d), (SupportStatus::AutoParsed, vec![]), "{m}");
+        }
+        let (mut e, id, ended) = play(&cards, 30, |e, id| note_faults(e, id, &mut seen));
+        assert_eq!(ended, None, "{m}");
+        assert_eq!(seen, BTreeSet::new(), "{m}");
+        assert_eq!(save(&mut e, id), Ok(()), "{m}");
+    }
+}
+
+/// Parameters of each shape that a macro can take, as JSON, by the name of the parameter.
+fn values(p: &crate::keywords::ParamSpec) -> Vec<Value> {
+    use crate::keywords::ParamKind as K;
+    let cost = json!({"cost":"PAY_MANA","mana":"{1}"});
+    let creature = json!({"pred":"IS_CREATURE"});
+    let gain = json!({"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":1}});
+    match p.kind {
+        K::Cost => vec![cost],
+        K::CostList => vec![json!([cost])],
+        K::Quality => vec![creature, json!("FOOD")],
+        K::QualityList => vec![json!([creature]), json!(["Island"])],
+        K::Selector => vec![json!({"ref":"SELF"}), creature],
+        K::Flag => vec![json!(true)],
+        K::Count => vec![json!(1)],
+        K::Player => vec![json!({"ref":"CONTROLLER"})],
+        K::Name => vec![json!("x"), json!("LIFE"), json!("POWER")],
+        K::Duration => vec![json!({"kind":"UNTIL_END_OF_TURN"})],
+        K::Instructions => vec![json!([gain]), activated("inner", gain)],
+    }
+}
+
+/// Instances of a macro with each combination of `values`, without and with the optional ones.
+fn instances(
+    id: &str,
+    params: &[crate::keywords::ParamSpec],
+) -> Vec<fineprint_dsl::ability::KeywordInstanceAST> {
+    let mut all = vec![serde_json::Map::new()];
+    for p in params {
+        let with = all.iter().flat_map(|base| {
+            values(p).into_iter().map(|v| {
+                let mut more = base.clone();
+                more.insert(p.name.to_owned(), v);
+                more
+            })
+        });
+        let with: Vec<_> = with.collect();
+        if p.required {
+            all.clear();
+        }
+        all.extend(with);
+    }
+    let instance = |params| {
+        serde_json::from_value(
+            json!({"kind":"KEYWORD","abilityId":"held","keyword":id,"params":params}),
+        )
+        .expect("instance")
+    };
+    all.into_iter().map(instance).collect()
+}
+
+/// REQ-ING-008, REQ-DSL-014, CR 701, 702: nothing that a keyword or a keyword action stands for is
+/// refused, the tokens it creates from phrases and the keywords it grants included.
+#[test]
+fn req_dsl_014_every_expansion_passes_the_check() {
+    let holding = |abilities: Vec<AbilityAST>| {
+        let mut d = card("test.maker", "Artifact", json!([]));
+        d.faces[0].abilities = abilities;
+        check_inline_tokens(&d)
+    };
+    let mut untested = Vec::new();
+    for m in super::combat::ALL_KEYWORDS.iter() {
+        let mut expanded = 0;
+        for k in instances(m.id, m.params) {
+            let Ok(e) = super::combat::ALL_KEYWORDS.expand(&k) else {
+                continue;
+            };
+            expanded += 1;
+            assert_eq!(holding(e.abilities), Ok(()), "{k:?}");
+            // The walk expands the keyword itself, printed and granted.
+            assert_eq!(holding(vec![AbilityAST::Keyword(k.clone())]), Ok(()));
+            let grant = json!({"op":"ADD_KEYWORD","keyword":m.id,"params":k.params});
+            let grant = serde_json::from_value(grants("held", grant)).expect("grant");
+            assert_eq!(holding(vec![grant]), Ok(()), "{k:?}");
+        }
+        if expanded == 0 {
+            untested.push(m.id);
+        }
+    }
+    for id in crate::keywords::ACTION_MACRO_IDS {
+        let m = crate::keywords::action_macro(id).expect("macro");
+        let mut expanded = 0;
+        for k in instances(id, m.params) {
+            let Ok(effect) = crate::keywords::expand_action(&k) else {
+                continue;
+            };
+            expanded += 1;
+            let ability = json!({"kind":"SPELL","abilityId":"held","effect":effect});
+            let ability = serde_json::from_value(ability).expect("ability");
+            assert_eq!(holding(vec![ability]), Ok(()), "{k:?}");
+        }
+        if expanded == 0 {
+            untested.push(id);
+        }
+    }
+    assert_eq!(untested, Vec::<&str>::new());
+}
+
+/// REQ-ING-008, REQ-API-002, REQ-API-005, CR 111.3: under the Warn policy a match with such a card
+/// goes on, leaves the token out, reports the fault and can be saved at every decision.
+#[test]
+fn req_api_002_match_leaves_out_a_token_that_needs_a_parameter() {
+    for (phrase, id) in PARAMETERS {
+        // Three phrases stand for all in whole matches; the instruction is tried with each below.
+        let played = ["ward", "ward 2", "afterlife 1"].contains(&phrase);
+        for (kind, ability) in holders(&token(phrase))
+            .into_iter()
+            .take(3 * usize::from(played))
+        {
+            let d = card("test.maker", kind, json!([ability]));
+            let mut seen = BTreeSet::new();
+            let mut made = 0;
+            let (mut e, id, ended) = play(&[d], 40, |e, id| {
+                note_faults(e, id, &mut seen);
+                let state = e.get_omniscient_state(id).expect("state");
+                let objects = json!(state.zones.battlefield).to_string();
+                made += usize::from(objects.contains("inline."));
+                e.serialize_state(id).expect("saved");
+            });
+            assert_eq!(ended, None, "{ability}");
+            assert_eq!(made, 0, "{ability}");
+            assert_eq!(seen, definition_errors(), "{ability}");
+            assert_eq!(save(&mut e, id), Ok(()), "{ability}");
+        }
+        // Registration and play give the same reason, and only the trusted host gets it.
+        let d = card(
+            "test.maker",
+            "Artifact",
+            json!([activated("held", token(phrase))]),
+        );
+        let why = fault(&d).expect("fault");
+        let why = why.strip_prefix("held: ").expect("ability").to_owned();
+        assert!(why.contains(id), "{why}");
+        let i: Instruction = serde_json::from_value(token(phrase)).expect("instruction");
+        let (w, object) = world(0, 0);
+        with_choices(w, move |w, c| {
+            let ctx = super::environment::context(P1, object);
+            w.instruction(c, &ctx, &i).expect("the match goes on");
+            let all = faults(w);
+            assert!(all.len() == 1 && all[0].1.contains(&why), "{all:?}");
+        });
+    }
+}
+
+/// REQ-ING-007, R12: grants inside grants are checked with work that grows with the size of the
+/// definition and not with the power of its depth.
+#[test]
+fn req_ing_007_nested_grants_are_bounded() {
+    let deepest = json!({"op":"ADD_KEYWORD","keyword":"WARD"});
+    for (m, ok) in [
+        (json!({"op":"ADD_KEYWORD","keyword":"HASTE"}), true),
+        (deepest, false),
+    ] {
+        let mut m = m;
+        for i in 0..12 {
+            m = json!({"op":"ADD_KEYWORD","keyword":"BACKUP",
+                "params":{"n":1,"ability":grants(&format!("inner{i}"), m)}});
+        }
+        let d = card("test.maker", "Artifact", json!([grants("held", m)]));
+        assert_eq!(fault(&d).is_none(), ok);
+    }
+}
+
+/// REQ-API-005, REQ-ING-008: a replay log from before a card became UNSUPPORTED is refused and never
+/// played with another meaning, whatever the policy says.
+#[test]
+fn req_api_005_logs_with_a_card_that_is_refused_now_do_not_load() {
+    use crate::replay::{ReplayError, ReplayLog, load_replay_log};
+    let ability = activated("held", token("ward 2"));
+    let usable = card("test.maker", "Artifact", json!([ability]));
+    let (mut e, id) = create(std::slice::from_ref(&usable));
+    for _ in 0..3 {
+        step(&mut e, id);
+    }
+    let mut log = e.export_replay_log(id).expect("log");
+    let pin = log.header.definition_hashes.get_mut("test.maker");
+    // As the engine wrote it while the card was AUTO_PARSED.
+    *pin.expect("pin") = usable.definition_hash.clone();
+    let database = [usable];
+    let load = |log: &ReplayLog| load_replay_log(&mut RulesEngine::new(), log, &database, None);
+    let refused = load(&log).expect_err("refused");
+    assert!(
+        matches!(
+            refused,
+            ReplayError::Malformed(_) | ReplayError::Diverged { .. }
+        ),
+        "{refused}"
+    );
+    log.header.format.card_policy.on_unsupported = PolicyAction::Reject;
+    log.header.format_hash = crate::replay::format_hash(&log.header.format).expect("hash");
+    let refused = load(&log).expect_err("refused");
+    assert!(matches!(refused, ReplayError::Api(_)), "{refused}");
 }
