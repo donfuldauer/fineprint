@@ -4,15 +4,16 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://44iv24vw7wm2"
 path.bptc="res://.godot/imported/canopy.png-e3c815a8ea7556422a5b93adc8826aeb.bptc.ctex"
+path.astc="res://.godot/imported/canopy.png-e3c815a8ea7556422a5b93adc8826aeb.astc.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 
 [deps]
 
 source_file="res://battlefields/ziggurat/textures/canopy.png"
-dest_files=["res://.godot/imported/canopy.png-e3c815a8ea7556422a5b93adc8826aeb.bptc.ctex"]
+dest_files=["res://.godot/imported/canopy.png-e3c815a8ea7556422a5b93adc8826aeb.bptc.ctex", "res://.godot/imported/canopy.png-e3c815a8ea7556422a5b93adc8826aeb.astc.ctex"]
 
 [params]
 

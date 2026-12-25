@@ -4,15 +4,16 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://leh7svr7jsp4"
 path.bptc="res://.godot/imported/table_albedo.webp-64263a6409886c15f308cdaeb1a825c9.bptc.ctex"
+path.astc="res://.godot/imported/table_albedo.webp-64263a6409886c15f308cdaeb1a825c9.astc.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 
 [deps]
 
 source_file="res://battlefields/ziggurat/textures/table_albedo.webp"
-dest_files=["res://.godot/imported/table_albedo.webp-64263a6409886c15f308cdaeb1a825c9.bptc.ctex"]
+dest_files=["res://.godot/imported/table_albedo.webp-64263a6409886c15f308cdaeb1a825c9.bptc.ctex", "res://.godot/imported/table_albedo.webp-64263a6409886c15f308cdaeb1a825c9.astc.ctex"]
 
 [params]
 

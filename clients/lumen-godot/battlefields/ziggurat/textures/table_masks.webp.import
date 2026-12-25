@@ -4,15 +4,16 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://c1rvc3avm3la5"
 path.bptc="res://.godot/imported/table_masks.webp-2455c1fc5e12c80ceedf1e91fd7589bc.bptc.ctex"
+path.astc="res://.godot/imported/table_masks.webp-2455c1fc5e12c80ceedf1e91fd7589bc.astc.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 
 [deps]
 
 source_file="res://battlefields/ziggurat/textures/table_masks.webp"
-dest_files=["res://.godot/imported/table_masks.webp-2455c1fc5e12c80ceedf1e91fd7589bc.bptc.ctex"]
+dest_files=["res://.godot/imported/table_masks.webp-2455c1fc5e12c80ceedf1e91fd7589bc.bptc.ctex", "res://.godot/imported/table_masks.webp-2455c1fc5e12c80ceedf1e91fd7589bc.astc.ctex"]
 
 [params]
 
