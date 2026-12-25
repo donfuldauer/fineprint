@@ -1210,3 +1210,5 @@ merges get their own rows. Fable uses carry the classifier's evidence in Notes.
 | — | #436 | work-classifier | T1 | 1 | done | Two briefs; blast radius very-high (state-based-action loop and heartbeat), complex | Design settled beforehand; T2 is enough |
 | — | #436 | Implementer | T2 | 1 | done | 880 unit tests of turn, loops and the host pass; each of 23 conditions removed or weakened once, each caught by a test; fmt, clippy, guards clean | T2. CR-109 |
 | — | #436 | Independent Tester | T1 | 1 | done | 19 black-box tests pass with the default limits | A live token chain at the default limit passed but takes 59 s in a plain debug build, so it is left out |
+| — | #436 | work-verifier | T1 | 1 | fail | Part 1, tracing and mutations on 5718e538: 78 of 86 variants caught, no wrong behaviour; 8 conditions without a test | The suite and coverage run after the fix |
+| — | #436 | Fixer | T1 | 1 | done | Tests for the 8 conditions; each mutation now fails an assertion; 14 tests pass; fmt, clippy, guards clean | triage T1: tests only, spelled out by the verifier |
