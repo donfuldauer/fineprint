@@ -1,0 +1,57 @@
+{
+  "cardDefId": "lumen.midnight_download",
+  "colorIdentity": 2,
+  "definitionHash": "91efd211102d1c6159f08e38043032dc5d52f16afb9e498ae0c676a8ab9e48ff",
+  "digitalOnly": false,
+  "dslVersion": "2.0",
+  "faces": [
+    {
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "effect": [
+            {
+              "count": {
+                "LITERAL": 2
+              },
+              "op": "DRAW",
+              "player": {
+                "ref": "CONTROLLER"
+              }
+            }
+          ],
+          "kind": "SPELL",
+          "textSpan": [
+            0,
+            0
+          ]
+        }
+      ],
+      "cardTypes": [
+        "Sorcery"
+      ],
+      "faceKind": "MAIN",
+      "manaCost": "{2}{U}",
+      "name": "lumen.midnight_download",
+      "subtypes": [],
+      "supertypes": [],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "lumen ability 0"
+        }
+      ]
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "supportStatus": "AUTO_PARSED"
+}

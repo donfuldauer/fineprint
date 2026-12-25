@@ -1,0 +1,457 @@
+{
+  "lumen.bat": {
+    "art": "bat",
+    "description": "Flying.",
+    "flavor": "It knows every note the bell has left.",
+    "name": "Belfry Bat",
+    "rarity": "common",
+    "set": "vesper"
+  },
+  "lumen.belfry_keeper": {
+    "art": "belfry_keeper",
+    "description": "When Belfry Keeper enters, create a 1/1 black Belfry Bat creature token with flying.",
+    "flavor": "He rings for the hours, and the hours come home to roost.",
+    "name": "Belfry Keeper",
+    "rarity": "uncommon",
+    "set": "vesper"
+  },
+  "lumen.bramblehide_cub": {
+    "art": "bramblehide_cub",
+    "description": "",
+    "flavor": "It has never lost an argument with a tree.",
+    "name": "Bramblehide Cub",
+    "rarity": "common",
+    "set": "ziggurat"
+  },
+  "lumen.candlelit_sentry": {
+    "art": "candlelit_sentry",
+    "description": "",
+    "flavor": "She will leave her post when the last candle does.",
+    "name": "Candlelit Sentry",
+    "rarity": "common",
+    "set": "vesper"
+  },
+  "lumen.cathedral_gargoyle": {
+    "art": "cathedral_gargoyle",
+    "description": "Flying, indestructible.",
+    "flavor": "Rain has tried for centuries.",
+    "name": "Cathedral Gargoyle",
+    "rarity": "rare",
+    "set": "vesper"
+  },
+  "lumen.chain_blackout": {
+    "art": "chain_blackout",
+    "description": "Chain Blackout deals 2 damage to each creature.",
+    "flavor": "Block by block, the skyline forgot itself.",
+    "name": "Chain Blackout",
+    "rarity": "rare",
+    "set": "neon",
+    "sweep": "storm"
+  },
+  "lumen.chorus_of_sprouts": {
+    "art": "chorus_of_sprouts",
+    "description": "You gain 2 life. When you do, create two 1/1 green Canopy Sprout creature tokens.",
+    "flavor": "Listen closely after rain. They are practicing.",
+    "name": "Chorus of Sprouts",
+    "rarity": "common",
+    "set": "ziggurat"
+  },
+  "lumen.chrome_ronin": {
+    "art": "chrome_ronin",
+    "description": "First strike.",
+    "flavor": "He sold the arm, kept the sword, and won back the arm.",
+    "name": "Chrome Ronin",
+    "rarity": "uncommon",
+    "set": "neon"
+  },
+  "lumen.countess_orsolya": {
+    "art": "countess_orsolya",
+    "description": "Flying, lifelink.",
+    "flavor": "The invitation said dusk. It did not say which one.",
+    "name": "Countess Orsolya Vane",
+    "rarity": "mythic",
+    "set": "vesper",
+    "signature": "spectral"
+  },
+  "lumen.dawnpetal_scout": {
+    "art": "dawnpetal_scout",
+    "description": "Vigilance.",
+    "flavor": "She reads the ruins by which flowers open first.",
+    "name": "Dawnpetal Scout",
+    "rarity": "common",
+    "set": "ziggurat"
+  },
+  "lumen.drone": {
+    "art": "drone",
+    "description": "Flying.",
+    "flavor": "Three lost umbrellas and a will to live.",
+    "name": "Scrap Drone",
+    "rarity": "common",
+    "set": "neon"
+  },
+  "lumen.drone_wrangler": {
+    "art": "drone_wrangler",
+    "description": "When Drone Wrangler enters, create a 1/1 colorless Scrap Drone artifact creature token with flying.",
+    "flavor": "He names each one. He should stop doing that.",
+    "name": "Drone Wrangler",
+    "rarity": "common",
+    "set": "neon"
+  },
+  "lumen.duskfen": {
+    "art": "duskfen",
+    "description": "Tap: Add {B}.",
+    "flavor": "The lights out there are not lanterns.",
+    "name": "Duskfen",
+    "rarity": "common",
+    "set": "vesper"
+  },
+  "lumen.emberpeak": {
+    "art": "emberpeak",
+    "description": "Tap: Add {R}.",
+    "flavor": "The mountain is awake. It is only being patient.",
+    "name": "Emberpeak",
+    "rarity": "common",
+    "set": "neon"
+  },
+  "lumen.entropy_lance": {
+    "art": "entropy_lance",
+    "description": "Target creature gets −3/−3 until end of turn.",
+    "flavor": "It does not wound. It subtracts.",
+    "name": "Entropy Lance",
+    "rarity": "common",
+    "set": "meridian"
+  },
+  "lumen.facet_golem": {
+    "art": "facet_golem",
+    "description": "",
+    "flavor": "Every side of it is the front.",
+    "name": "Facet Golem",
+    "rarity": "common",
+    "set": "meridian"
+  },
+  "lumen.gilded_antlerking": {
+    "art": "gilded_antlerking",
+    "description": "Vigilance, lifelink.",
+    "flavor": "Where he sheds his crown, an orchard grows by spring.",
+    "name": "Gilded Antlerking",
+    "rarity": "rare",
+    "set": "ziggurat"
+  },
+  "lumen.gravewarden_acolyte": {
+    "art": "gravewarden_acolyte",
+    "description": "Deathtouch.",
+    "flavor": "His lantern keeps the living out.",
+    "name": "Gravewarden Acolyte",
+    "rarity": "common",
+    "set": "vesper"
+  },
+  "lumen.greenhollow": {
+    "art": "greenhollow",
+    "description": "Tap: Add {G}.",
+    "flavor": "Every path in leads deeper in.",
+    "name": "Greenhollow",
+    "rarity": "common",
+    "set": "ziggurat"
+  },
+  "lumen.gutterspark_runner": {
+    "art": "gutterspark_runner",
+    "description": "Haste.",
+    "flavor": "The city never sleeps. She never slows.",
+    "name": "Gutterspark Runner",
+    "rarity": "common",
+    "set": "neon"
+  },
+  "lumen.hollow_leviathan": {
+    "art": "hollow_leviathan",
+    "description": "Hexproof.",
+    "flavor": "Whole constellations swim inside it, and none can find the shore.",
+    "name": "Hollow Leviathan",
+    "rarity": "rare",
+    "set": "meridian"
+  },
+  "lumen.holo_courier": {
+    "art": "holo_courier",
+    "description": "Flying.",
+    "flavor": "Ninety floors, no stairs, no body to be late.",
+    "name": "Holo Courier",
+    "rarity": "common",
+    "set": "neon"
+  },
+  "lumen.ixaru": {
+    "art": "ixaru",
+    "description": "Vigilance, trample, indestructible.",
+    "flavor": "Dawn is only Ixaru, standing up.",
+    "name": "Ixaru, the Rooted Sun",
+    "rarity": "mythic",
+    "set": "ziggurat",
+    "signature": "titan"
+  },
+  "lumen.ixaru_unbound": {
+    "art": "ixaru",
+    "description": "+1: You gain 2 life.\n−2: Create a 1/1 green Canopy Sprout creature token.",
+    "flavor": "The roots let go, and the morning rose with them.",
+    "name": "Ixaru, Dawn Unbound",
+    "rarity": "mythic",
+    "set": "ziggurat"
+  },
+  "lumen.kaida_nine": {
+    "art": "kaida_nine",
+    "description": "Flying, haste.\nWhen Kaida-9, Storm Circuit enters, it deals 3 damage to any target.",
+    "flavor": "Eight prototypes begged for silence. The ninth asked for thunder.",
+    "name": "Kaida-9, Storm Circuit",
+    "rarity": "mythic",
+    "set": "neon",
+    "signature": "storm"
+  },
+  "lumen.kaida_unchained": {
+    "art": "kaida_nine",
+    "description": "+1: Kaida, Voice of the Grid deals 1 damage to any target.\n−2: Create a 1/1 colorless Scrap Drone artifact creature token with flying.",
+    "flavor": "Every screen in the city said her name at once.",
+    "name": "Kaida, Voice of the Grid",
+    "rarity": "mythic",
+    "set": "neon"
+  },
+  "lumen.last_bell": {
+    "art": "last_bell",
+    "description": "Destroy all creatures.",
+    "flavor": "No one has ever heard it twice.",
+    "name": "The Last Bell",
+    "rarity": "mythic",
+    "set": "vesper",
+    "sweep": "bell"
+  },
+  "lumen.lucid_reservoir": {
+    "art": "lucid_reservoir",
+    "description": "Tap: Add one colorless mana.",
+    "flavor": "Still water from a place that never had rain.",
+    "name": "Lucid Reservoir",
+    "rarity": "common",
+    "set": "meridian"
+  },
+  "lumen.meridian_collapse": {
+    "art": "meridian_collapse",
+    "description": "Exile all creatures.",
+    "flavor": "The line between here and elsewhere simply let go.",
+    "name": "Meridian Collapse",
+    "rarity": "mythic",
+    "set": "meridian",
+    "sweep": "horizon"
+  },
+  "lumen.meridian_oracle": {
+    "art": "meridian_oracle",
+    "description": "When Meridian Oracle enters, draw a card.",
+    "flavor": "She remembers tomorrow and is polite about it.",
+    "name": "Meridian Oracle",
+    "rarity": "uncommon",
+    "set": "meridian"
+  },
+  "lumen.midnight_download": {
+    "art": "midnight_download",
+    "description": "Draw two cards.",
+    "flavor": "Ninety-eight percent. Ninety-nine. Footsteps.",
+    "name": "Midnight Download",
+    "rarity": "common",
+    "set": "neon"
+  },
+  "lumen.mossveil_caller": {
+    "art": "mossveil_caller",
+    "description": "When Mossveil Caller enters, create a 1/1 green Canopy Sprout creature token.",
+    "flavor": "She hums, and the floor of the forest hums back.",
+    "name": "Mossveil Caller",
+    "rarity": "common",
+    "set": "ziggurat"
+  },
+  "lumen.mourning_moth": {
+    "art": "mourning_moth",
+    "description": "Flying.",
+    "flavor": "It feeds on black silk and unfinished letters.",
+    "name": "Mourning Moth",
+    "rarity": "common",
+    "set": "vesper"
+  },
+  "lumen.null_route": {
+    "art": "null_route",
+    "description": "Counter target spell.",
+    "flavor": "Delivered successfully to nowhere.",
+    "name": "Null Route",
+    "rarity": "uncommon",
+    "set": "neon"
+  },
+  "lumen.nyxaltis": {
+    "art": "nyxaltis",
+    "description": "Flying, hexproof.",
+    "flavor": "Astronomers chart it by what is missing.",
+    "name": "Nyxaltis, the Unlit Star",
+    "rarity": "mythic",
+    "set": "meridian",
+    "signature": "eclipse"
+  },
+  "lumen.nyxaltis_radiant": {
+    "art": "nyxaltis",
+    "description": "+1: Each opponent loses 1 life.\n−2: Draw a card.",
+    "flavor": "It finally shone, and nobody looked up twice.",
+    "name": "Nyxaltis, Hollow Radiance",
+    "rarity": "mythic",
+    "set": "meridian"
+  },
+  "lumen.orsolya_eternal": {
+    "art": "countess_orsolya",
+    "description": "+1: Each opponent loses 1 life and you gain 1 life.\n−2: Create a 1/1 black Belfry Bat creature token with flying.",
+    "flavor": "Her crown is the hour itself.",
+    "name": "Orsolya, Midnight Regent",
+    "rarity": "mythic",
+    "set": "vesper"
+  },
+  "lumen.overvolt": {
+    "art": "overvolt",
+    "description": "Overvolt deals 3 damage to any target.",
+    "flavor": "The safety label was the first thing to burn.",
+    "name": "Overvolt",
+    "rarity": "common",
+    "set": "neon"
+  },
+  "lumen.refract": {
+    "art": "refract",
+    "description": "Return target creature to its owner's hand.",
+    "flavor": "The light goes on. You go back.",
+    "name": "Refract",
+    "rarity": "common",
+    "set": "meridian"
+  },
+  "lumen.rite_of_ashen_roses": {
+    "art": "rite_of_ashen_roses",
+    "description": "Destroy target creature.",
+    "flavor": "One petal for the name, one for the breath, one for the door.",
+    "name": "Rite of Ashen Roses",
+    "rarity": "uncommon",
+    "set": "vesper"
+  },
+  "lumen.sanguine_courtier": {
+    "art": "sanguine_courtier",
+    "description": "Lifelink.",
+    "flavor": "He never drinks before the third dance.",
+    "name": "Sanguine Courtier",
+    "rarity": "uncommon",
+    "set": "vesper"
+  },
+  "lumen.shardling": {
+    "art": "shardling",
+    "description": "Flying.",
+    "flavor": "A splinter of the first horizon, still looking for the rest.",
+    "name": "Shardling",
+    "rarity": "common",
+    "set": "meridian"
+  },
+  "lumen.signal_thief": {
+    "art": "signal_thief",
+    "description": "When Signal Thief enters, draw a card.",
+    "flavor": "She only steals what is already in the air.",
+    "name": "Signal Thief",
+    "rarity": "common",
+    "set": "neon"
+  },
+  "lumen.skyrail_enforcer": {
+    "art": "skyrail_enforcer",
+    "description": "Haste.",
+    "flavor": "Tickets, please.",
+    "name": "Skyrail Enforcer",
+    "rarity": "uncommon",
+    "set": "neon"
+  },
+  "lumen.sprout": {
+    "art": "sprout",
+    "description": "",
+    "flavor": "Small enough to hide. Too curious to try.",
+    "name": "Canopy Sprout",
+    "rarity": "common",
+    "set": "ziggurat"
+  },
+  "lumen.sunfield": {
+    "art": "sunfield",
+    "description": "Tap: Add {W}.",
+    "flavor": "The wheat leans toward morning, even at night.",
+    "name": "Sunfield",
+    "rarity": "common",
+    "set": "ziggurat"
+  },
+  "lumen.sunken_sanctum": {
+    "art": "sunken_sanctum",
+    "description": "Creatures you control get +1/+1.",
+    "flavor": "The roof fell a thousand years ago. The blessing did not.",
+    "name": "Sunken Sanctum",
+    "rarity": "rare",
+    "set": "ziggurat"
+  },
+  "lumen.sunspire_lancer": {
+    "art": "sunspire_lancer",
+    "description": "Lifelink.",
+    "flavor": "Every oath sworn at noon casts no shadow.",
+    "name": "Sunspire Lancer",
+    "rarity": "uncommon",
+    "set": "ziggurat"
+  },
+  "lumen.tidemere": {
+    "art": "tidemere",
+    "description": "Tap: Add {U}.",
+    "flavor": "Two tides meet here and trade secrets.",
+    "name": "Tidemere",
+    "rarity": "common",
+    "set": "meridian"
+  },
+  "lumen.umbral_refractor": {
+    "art": "umbral_refractor",
+    "description": "When Umbral Refractor enters, each opponent loses 2 life and you gain 2 life.",
+    "flavor": "It bends light the way hunger bends a promise.",
+    "name": "Umbral Refractor",
+    "rarity": "uncommon",
+    "set": "meridian"
+  },
+  "lumen.verdant_surge": {
+    "art": "verdant_surge",
+    "description": "Target creature gets +3/+3 until end of turn.",
+    "flavor": "One breath of the old green, and bark became armor.",
+    "name": "Verdant Surge",
+    "rarity": "common",
+    "set": "ziggurat"
+  },
+  "lumen.vesper_duelist": {
+    "art": "vesper_duelist",
+    "description": "First strike.",
+    "flavor": "Courtesy demands a bow. Hers comes afterward.",
+    "name": "Vesper Duelist",
+    "rarity": "common",
+    "set": "vesper"
+  },
+  "lumen.vigil_for_the_fallen": {
+    "art": "vigil_for_the_fallen",
+    "description": "Draw two cards. You lose 2 life.",
+    "flavor": "The dead answer any question, at a fair price.",
+    "name": "Vigil for the Fallen",
+    "rarity": "common",
+    "set": "vesper"
+  },
+  "lumen.vinebound_colossus": {
+    "art": "vinebound_colossus",
+    "description": "Trample.",
+    "flavor": "The builders carved it. The jungle taught it to walk.",
+    "name": "Vinebound Colossus",
+    "rarity": "uncommon",
+    "set": "ziggurat"
+  },
+  "lumen.voidglass_stalker": {
+    "art": "voidglass_stalker",
+    "description": "Deathtouch.",
+    "flavor": "You see it only in your own reflection.",
+    "name": "Voidglass Stalker",
+    "rarity": "common",
+    "set": "meridian"
+  },
+  "lumen.ziggurat_warden": {
+    "art": "ziggurat_warden",
+    "description": "Vigilance.",
+    "flavor": "The steps remember every foot. The warden remembers every name.",
+    "name": "Ziggurat Warden",
+    "rarity": "uncommon",
+    "set": "ziggurat"
+  }
+}

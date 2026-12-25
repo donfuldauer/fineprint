@@ -1,0 +1,56 @@
+{
+  "cardDefId": "lumen.chrome_ronin",
+  "colorIdentity": 8,
+  "definitionHash": "402784e2b1a9d64ad231be00f087ff1518bd32f05f139b2f9d7a9358aad3982b",
+  "digitalOnly": false,
+  "dslVersion": "2.0",
+  "faces": [
+    {
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "keyword": "FIRST_STRIKE",
+          "kind": "KEYWORD",
+          "textSpan": [
+            0,
+            0
+          ]
+        }
+      ],
+      "cardTypes": [
+        "Creature"
+      ],
+      "faceKind": "MAIN",
+      "manaCost": "{1}{R}",
+      "name": "lumen.chrome_ronin",
+      "power": {
+        "LITERAL": 2
+      },
+      "subtypes": [
+        "Human",
+        "Samurai"
+      ],
+      "supertypes": [],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "lumen ability 0"
+        }
+      ],
+      "toughness": {
+        "LITERAL": 2
+      }
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "supportStatus": "AUTO_PARSED"
+}

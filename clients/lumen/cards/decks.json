@@ -1,0 +1,282 @@
+[
+  {
+    "colors": [
+      "G",
+      "W"
+    ],
+    "deck": {
+      "main": [
+        {
+          "cardDefId": "lumen.greenhollow",
+          "count": 12
+        },
+        {
+          "cardDefId": "lumen.sunfield",
+          "count": 12
+        },
+        {
+          "cardDefId": "lumen.dawnpetal_scout",
+          "count": 4
+        },
+        {
+          "cardDefId": "lumen.bramblehide_cub",
+          "count": 4
+        },
+        {
+          "cardDefId": "lumen.mossveil_caller",
+          "count": 4
+        },
+        {
+          "cardDefId": "lumen.sunspire_lancer",
+          "count": 4
+        },
+        {
+          "cardDefId": "lumen.ziggurat_warden",
+          "count": 3
+        },
+        {
+          "cardDefId": "lumen.vinebound_colossus",
+          "count": 3
+        },
+        {
+          "cardDefId": "lumen.gilded_antlerking",
+          "count": 3
+        },
+        {
+          "cardDefId": "lumen.verdant_surge",
+          "count": 3
+        },
+        {
+          "cardDefId": "lumen.chorus_of_sprouts",
+          "count": 3
+        },
+        {
+          "cardDefId": "lumen.sunken_sanctum",
+          "count": 3
+        },
+        {
+          "cardDefId": "lumen.ixaru",
+          "count": 2
+        }
+      ],
+      "sideboard": []
+    },
+    "description": "Fill the table with sprouts and guardians, raise them with the Sanctum, then let the Rooted Sun walk over whatever is left.",
+    "hero": "ixaru",
+    "id": "ziggurat",
+    "luminary": "lumen.ixaru_unbound",
+    "name": "Canopy Ascendant",
+    "signatureSpell": "lumen.verdant_surge",
+    "swap": "lumen.bramblehide_cub"
+  },
+  {
+    "colors": [
+      "W",
+      "B"
+    ],
+    "deck": {
+      "main": [
+        {
+          "cardDefId": "lumen.duskfen",
+          "count": 12
+        },
+        {
+          "cardDefId": "lumen.sunfield",
+          "count": 12
+        },
+        {
+          "cardDefId": "lumen.gravewarden_acolyte",
+          "count": 4
+        },
+        {
+          "cardDefId": "lumen.candlelit_sentry",
+          "count": 4
+        },
+        {
+          "cardDefId": "lumen.vesper_duelist",
+          "count": 4
+        },
+        {
+          "cardDefId": "lumen.mourning_moth",
+          "count": 3
+        },
+        {
+          "cardDefId": "lumen.belfry_keeper",
+          "count": 4
+        },
+        {
+          "cardDefId": "lumen.sanguine_courtier",
+          "count": 4
+        },
+        {
+          "cardDefId": "lumen.cathedral_gargoyle",
+          "count": 3
+        },
+        {
+          "cardDefId": "lumen.rite_of_ashen_roses",
+          "count": 3
+        },
+        {
+          "cardDefId": "lumen.vigil_for_the_fallen",
+          "count": 3
+        },
+        {
+          "cardDefId": "lumen.last_bell",
+          "count": 2
+        },
+        {
+          "cardDefId": "lumen.countess_orsolya",
+          "count": 2
+        }
+      ],
+      "sideboard": []
+    },
+    "description": "Trade politely, drink deeply, and ring the Last Bell when the party gets out of hand. The Countess always leaves last.",
+    "hero": "countess_orsolya",
+    "id": "vesper",
+    "luminary": "lumen.orsolya_eternal",
+    "name": "Vesper Court",
+    "signatureSpell": "lumen.rite_of_ashen_roses",
+    "swap": "lumen.candlelit_sentry"
+  },
+  {
+    "colors": [
+      "U",
+      "R"
+    ],
+    "deck": {
+      "main": [
+        {
+          "cardDefId": "lumen.emberpeak",
+          "count": 12
+        },
+        {
+          "cardDefId": "lumen.tidemere",
+          "count": 12
+        },
+        {
+          "cardDefId": "lumen.gutterspark_runner",
+          "count": 4
+        },
+        {
+          "cardDefId": "lumen.holo_courier",
+          "count": 4
+        },
+        {
+          "cardDefId": "lumen.chrome_ronin",
+          "count": 4
+        },
+        {
+          "cardDefId": "lumen.signal_thief",
+          "count": 4
+        },
+        {
+          "cardDefId": "lumen.skyrail_enforcer",
+          "count": 4
+        },
+        {
+          "cardDefId": "lumen.drone_wrangler",
+          "count": 4
+        },
+        {
+          "cardDefId": "lumen.overvolt",
+          "count": 4
+        },
+        {
+          "cardDefId": "lumen.chain_blackout",
+          "count": 2
+        },
+        {
+          "cardDefId": "lumen.null_route",
+          "count": 2
+        },
+        {
+          "cardDefId": "lumen.midnight_download",
+          "count": 2
+        },
+        {
+          "cardDefId": "lumen.kaida_nine",
+          "count": 2
+        }
+      ],
+      "sideboard": []
+    },
+    "description": "Move first, fly high, and keep one bolt in reserve. When Kaida-9 lands, the whole skyline flickers.",
+    "hero": "kaida_nine",
+    "id": "neon",
+    "luminary": "lumen.kaida_unchained",
+    "name": "Neon Static",
+    "signatureSpell": "lumen.overvolt",
+    "swap": "lumen.gutterspark_runner"
+  },
+  {
+    "colors": [
+      "U",
+      "B"
+    ],
+    "deck": {
+      "main": [
+        {
+          "cardDefId": "lumen.tidemere",
+          "count": 12
+        },
+        {
+          "cardDefId": "lumen.duskfen",
+          "count": 12
+        },
+        {
+          "cardDefId": "lumen.shardling",
+          "count": 4
+        },
+        {
+          "cardDefId": "lumen.voidglass_stalker",
+          "count": 4
+        },
+        {
+          "cardDefId": "lumen.facet_golem",
+          "count": 3
+        },
+        {
+          "cardDefId": "lumen.meridian_oracle",
+          "count": 4
+        },
+        {
+          "cardDefId": "lumen.umbral_refractor",
+          "count": 4
+        },
+        {
+          "cardDefId": "lumen.hollow_leviathan",
+          "count": 3
+        },
+        {
+          "cardDefId": "lumen.entropy_lance",
+          "count": 4
+        },
+        {
+          "cardDefId": "lumen.refract",
+          "count": 3
+        },
+        {
+          "cardDefId": "lumen.lucid_reservoir",
+          "count": 3
+        },
+        {
+          "cardDefId": "lumen.meridian_collapse",
+          "count": 2
+        },
+        {
+          "cardDefId": "lumen.nyxaltis",
+          "count": 2
+        }
+      ],
+      "sideboard": []
+    },
+    "description": "Bend, drain and erase. Outlast the early turns, collapse the horizon, and let the Unlit Star finish the sky.",
+    "hero": "nyxaltis",
+    "id": "meridian",
+    "luminary": "lumen.nyxaltis_radiant",
+    "name": "Shattered Meridian",
+    "signatureSpell": "lumen.entropy_lance",
+    "swap": "lumen.shardling"
+  }
+]

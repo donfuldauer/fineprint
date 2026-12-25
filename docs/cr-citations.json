@@ -32651,6 +32651,7 @@
     "702.194a": {
       "sha256": "bb4e36ad3138a54c17deb9dc08841bf9a8d109ab54255533571cfcba75f49d24",
       "locations": [
+        "clients/lumen/src/ui/decision.ts:791",
         "clients/web/src/choices.ts:212",
         "crates/fineprint-bindings/src/choice.rs:152",
         "crates/fineprint-bot/src/lib.rs:242",
@@ -39791,6 +39792,7 @@
     "733.2b": {
       "sha256": "b8db5635621399e7e2b1d5bc8d5684752160aacf1bc6569c4af1ba1d59729246",
       "locations": [
+        "clients/lumen/src/ui/decision.ts:779",
         "clients/web/src/choices.ts:667",
         "crates/fineprint-bot/src/lib.rs:307",
         "crates/fineprint-bot/tests/answers.rs:536",
@@ -40037,6 +40039,7 @@
     "734.1": {
       "sha256": "2ae9e792e4106f420029775edc9e1c90658f3a5c60da10790ba4ae8708b6285b",
       "locations": [
+        "clients/lumen/src/host/host.ts:209",
         "crates/fineprint-core/src/api/fork.rs:351",
         "crates/fineprint-core/src/api/fork.rs:926",
         "crates/fineprint-core/src/api/fork_resolution_tests.rs:496",

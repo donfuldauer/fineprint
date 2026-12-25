@@ -1,0 +1,56 @@
+{
+  "cardDefId": "lumen.skyrail_enforcer",
+  "colorIdentity": 8,
+  "definitionHash": "2810609f08b364b305c00d54ef5894e092978a1cf57cb4271d00bc5f8a539b26",
+  "digitalOnly": false,
+  "dslVersion": "2.0",
+  "faces": [
+    {
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "keyword": "HASTE",
+          "kind": "KEYWORD",
+          "textSpan": [
+            0,
+            0
+          ]
+        }
+      ],
+      "cardTypes": [
+        "Creature"
+      ],
+      "faceKind": "MAIN",
+      "manaCost": "{3}{R}",
+      "name": "lumen.skyrail_enforcer",
+      "power": {
+        "LITERAL": 4
+      },
+      "subtypes": [
+        "Robot",
+        "Soldier"
+      ],
+      "supertypes": [],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "lumen ability 0"
+        }
+      ],
+      "toughness": {
+        "LITERAL": 3
+      }
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "supportStatus": "AUTO_PARSED"
+}

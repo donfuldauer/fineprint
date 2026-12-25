@@ -1,0 +1,6 @@
+public/data/
+node_modules/
+dist/
+test-results/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
