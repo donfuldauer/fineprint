@@ -1,0 +1,56 @@
+{
+  "cardDefId": "lumen.mourning_moth",
+  "colorIdentity": 4,
+  "definitionHash": "5f2ecd75b7aa5a08db7484d0b8b76a5efc168bff93524246a57d494d921c7b36",
+  "digitalOnly": false,
+  "dslVersion": "2.0",
+  "faces": [
+    {
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "keyword": "FLYING",
+          "kind": "KEYWORD",
+          "textSpan": [
+            0,
+            0
+          ]
+        }
+      ],
+      "cardTypes": [
+        "Creature"
+      ],
+      "faceKind": "MAIN",
+      "manaCost": "{1}{B}",
+      "name": "lumen.mourning_moth",
+      "power": {
+        "LITERAL": 1
+      },
+      "subtypes": [
+        "Insect",
+        "Spirit"
+      ],
+      "supertypes": [],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "lumen ability 0"
+        }
+      ],
+      "toughness": {
+        "LITERAL": 2
+      }
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "supportStatus": "AUTO_PARSED"
+}

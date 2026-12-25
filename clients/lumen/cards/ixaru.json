@@ -1,0 +1,86 @@
+{
+  "cardDefId": "lumen.ixaru",
+  "colorIdentity": 17,
+  "definitionHash": "328b5b714ce43f78a3dde993ebfeceb4311f3a6046db6be6ebfbfd5ca5202aaa",
+  "digitalOnly": false,
+  "dslVersion": "2.0",
+  "faces": [
+    {
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "keyword": "VIGILANCE",
+          "kind": "KEYWORD",
+          "textSpan": [
+            0,
+            0
+          ]
+        },
+        {
+          "abilityId": "a1",
+          "keyword": "TRAMPLE",
+          "kind": "KEYWORD",
+          "textSpan": [
+            1,
+            1
+          ]
+        },
+        {
+          "abilityId": "a2",
+          "keyword": "INDESTRUCTIBLE",
+          "kind": "KEYWORD",
+          "textSpan": [
+            2,
+            2
+          ]
+        }
+      ],
+      "cardTypes": [
+        "Creature"
+      ],
+      "faceKind": "MAIN",
+      "manaCost": "{4}{G}{W}",
+      "name": "lumen.ixaru",
+      "power": {
+        "LITERAL": 7
+      },
+      "subtypes": [
+        "Giant",
+        "Avatar"
+      ],
+      "supertypes": [
+        "Legendary"
+      ],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "lumen ability 0"
+        },
+        {
+          "id": "t1",
+          "kind": "LITERAL",
+          "text": "lumen ability 1"
+        },
+        {
+          "id": "t2",
+          "kind": "LITERAL",
+          "text": "lumen ability 2"
+        }
+      ],
+      "toughness": {
+        "LITERAL": 7
+      }
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "supportStatus": "AUTO_PARSED"
+}

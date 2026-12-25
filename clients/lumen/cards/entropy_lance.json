@@ -1,0 +1,82 @@
+{
+  "cardDefId": "lumen.entropy_lance",
+  "colorIdentity": 4,
+  "definitionHash": "a137ec0e1693bb576cb7d29738f5afb22c0bcb9ff16bc0d641b40183fdb2a883",
+  "digitalOnly": false,
+  "dslVersion": "2.0",
+  "faces": [
+    {
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "effect": [
+            {
+              "duration": {
+                "kind": "UNTIL_END_OF_TURN"
+              },
+              "effects": [
+                {
+                  "affected": {
+                    "ref": "TARGET",
+                    "slot": 0
+                  },
+                  "layer": "7c",
+                  "modification": {
+                    "op": "MODIFY_PT",
+                    "power": -3,
+                    "toughness": -3
+                  },
+                  "type": "CHAR"
+                }
+              ],
+              "op": "CREATE_CONTINUOUS_EFFECT"
+            }
+          ],
+          "kind": "SPELL",
+          "targets": [
+            {
+              "max": 1,
+              "min": 1,
+              "selector": {
+                "pred": "IS_CREATURE",
+                "zones": [
+                  "BATTLEFIELD"
+                ]
+              },
+              "slot": 0
+            }
+          ],
+          "textSpan": [
+            0,
+            0
+          ]
+        }
+      ],
+      "cardTypes": [
+        "Instant"
+      ],
+      "faceKind": "MAIN",
+      "manaCost": "{1}{B}",
+      "name": "lumen.entropy_lance",
+      "subtypes": [],
+      "supertypes": [],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "lumen ability 0"
+        }
+      ]
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "supportStatus": "AUTO_PARSED"
+}

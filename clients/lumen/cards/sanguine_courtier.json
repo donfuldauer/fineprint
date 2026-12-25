@@ -1,0 +1,56 @@
+{
+  "cardDefId": "lumen.sanguine_courtier",
+  "colorIdentity": 4,
+  "definitionHash": "f15e25a1bbefcb788fb9fcc91853839ed4548ae0240ed29879bbbac356bd9426",
+  "digitalOnly": false,
+  "dslVersion": "2.0",
+  "faces": [
+    {
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "keyword": "LIFELINK",
+          "kind": "KEYWORD",
+          "textSpan": [
+            0,
+            0
+          ]
+        }
+      ],
+      "cardTypes": [
+        "Creature"
+      ],
+      "faceKind": "MAIN",
+      "manaCost": "{2}{B}",
+      "name": "lumen.sanguine_courtier",
+      "power": {
+        "LITERAL": 3
+      },
+      "subtypes": [
+        "Vampire",
+        "Noble"
+      ],
+      "supertypes": [],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "lumen ability 0"
+        }
+      ],
+      "toughness": {
+        "LITERAL": 2
+      }
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "supportStatus": "AUTO_PARSED"
+}

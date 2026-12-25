@@ -1,0 +1,73 @@
+{
+  "cardDefId": "lumen.mossveil_caller",
+  "colorIdentity": 16,
+  "definitionHash": "0690d07a89429df61de0ca9810954b2aa5a2a433321075dba597d6dbedfa486f",
+  "digitalOnly": false,
+  "dslVersion": "2.0",
+  "faces": [
+    {
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "effect": [
+            {
+              "count": {
+                "LITERAL": 1
+              },
+              "op": "CREATE_TOKEN",
+              "tokenDef": "lumen.sprout"
+            }
+          ],
+          "kind": "TRIGGERED",
+          "textSpan": [
+            0,
+            0
+          ],
+          "trigger": {
+            "event": {
+              "kind": "ENTERS",
+              "subject": {
+                "ref": "SELF"
+              }
+            },
+            "mode": "EVENT"
+          }
+        }
+      ],
+      "cardTypes": [
+        "Creature"
+      ],
+      "faceKind": "MAIN",
+      "manaCost": "{1}{G}",
+      "name": "lumen.mossveil_caller",
+      "power": {
+        "LITERAL": 2
+      },
+      "subtypes": [
+        "Human",
+        "Druid"
+      ],
+      "supertypes": [],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "lumen ability 0"
+        }
+      ],
+      "toughness": {
+        "LITERAL": 2
+      }
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "supportStatus": "AUTO_PARSED"
+}

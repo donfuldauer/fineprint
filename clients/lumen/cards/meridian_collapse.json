@@ -1,0 +1,58 @@
+{
+  "cardDefId": "lumen.meridian_collapse",
+  "colorIdentity": 4,
+  "definitionHash": "be03a42a757d2d753890b0b19466116cb4c1dfa2cb613c802bfd86e8e7433467",
+  "digitalOnly": false,
+  "dslVersion": "2.0",
+  "faces": [
+    {
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "effect": [
+            {
+              "objects": {
+                "pred": "IS_CREATURE",
+                "zones": [
+                  "BATTLEFIELD"
+                ]
+              },
+              "op": "MOVE",
+              "toZone": "EXILE"
+            }
+          ],
+          "kind": "SPELL",
+          "textSpan": [
+            0,
+            0
+          ]
+        }
+      ],
+      "cardTypes": [
+        "Sorcery"
+      ],
+      "faceKind": "MAIN",
+      "manaCost": "{4}{B}",
+      "name": "lumen.meridian_collapse",
+      "subtypes": [],
+      "supertypes": [],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "lumen ability 0"
+        }
+      ]
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "supportStatus": "AUTO_PARSED"
+}

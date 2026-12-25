@@ -1,0 +1,3 @@
+# Stops Clippy from picking up the repository root's clippy.toml. Its bans (floats,
+# hash maps) are for the engine's rules paths, and this shell has none; Tauri's
+# generated code uses hash maps.

@@ -1,0 +1,39 @@
+{
+  "cardDefId": "lumen.sprout",
+  "colorIdentity": 16,
+  "definitionHash": "721577657b81cd45d4a874c756d961c70b24dc26237f953700930f16870634d8",
+  "digitalOnly": false,
+  "dslVersion": "2.0",
+  "faces": [
+    {
+      "abilities": [],
+      "cardTypes": [
+        "Creature"
+      ],
+      "colorIndicator": 16,
+      "faceKind": "MAIN",
+      "name": "lumen.sprout",
+      "power": {
+        "LITERAL": 1
+      },
+      "subtypes": [
+        "Plant"
+      ],
+      "supertypes": [],
+      "text": [],
+      "toughness": {
+        "LITERAL": 1
+      }
+    }
+  ],
+  "layout": "TOKEN",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "supportStatus": "AUTO_PARSED"
+}
