@@ -10,7 +10,7 @@ extends Node3D
 const PROPS := 4
 const FALLBACK := "ziggurat"
 ## Moments with a place on the table that companions look at.
-const VISIBLE: Array[String] = ["enter", "impact", "death", "life"]
+const VISIBLE: Array[String] = ["enter", "impact", "death", "life", "sweep"]
 
 @export var catalog: UiCatalog
 @export_group("Spots of the companions")

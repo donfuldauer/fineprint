@@ -68,7 +68,7 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	_measure(delta)
-	delta = minf(delta, 0.05)
+	delta = step(delta)
 	time += delta
 	rig.still = reduced_motion
 	rig.advance(delta, time)

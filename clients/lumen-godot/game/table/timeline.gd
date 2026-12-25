@@ -32,6 +32,7 @@ func together() -> Together:
 	return group
 
 func _process(delta: float) -> void:
+	delta = Stage.step(delta)
 	_groups = _groups.filter(func(group: Together) -> bool: return group.is_open())
 	for step: Step in _running.duplicate():
 		step.age += delta * speed

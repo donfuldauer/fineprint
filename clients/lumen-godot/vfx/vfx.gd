@@ -75,6 +75,7 @@ func _new_number() -> VfxNumber:
 	add_child(one)
 	return one
 func _process(dt: float) -> void:
+	dt = Stage.step(dt)
 	for one in _numbers:
 		if one.time == INF: continue
 		if not one.tick(dt, kit.calm): one.time = INF
