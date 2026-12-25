@@ -1,0 +1,19 @@
+[gd_resource type="FontVariation" format=3]
+
+[ext_resource type="FontFile" path="res://ui/fonts/print/manrope.woff2" id="1_bnvqf"]
+[ext_resource type="FontFile" path="res://ui/fonts/print/manrope_ext.woff2" id="2_8kh36"]
+
+[sub_resource type="FontVariation" id="FontVariation_uwk0t"]
+base_font = ExtResource("2_8kh36")
+variation_opentype = {
+2003265652: 800
+}
+variation_transform = Transform2D(1, 0.25, 0, 1, 0, 0)
+
+[resource]
+fallbacks = Array[Font]([SubResource("FontVariation_uwk0t")])
+base_font = ExtResource("1_bnvqf")
+variation_opentype = {
+2003265652: 800
+}
+variation_transform = Transform2D(1, 0.25, 0, 1, 0, 0)

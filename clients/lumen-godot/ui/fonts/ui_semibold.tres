@@ -1,0 +1,17 @@
+[gd_resource type="FontVariation" format=3]
+
+[ext_resource type="FontFile" path="res://ui/fonts/manrope.woff2" id="1_jl4db"]
+[ext_resource type="FontFile" path="res://ui/fonts/manrope_ext.woff2" id="2_0bmwl"]
+
+[sub_resource type="FontVariation" id="FontVariation_lnpja"]
+base_font = ExtResource("2_0bmwl")
+variation_opentype = {
+2003265652: 600
+}
+
+[resource]
+fallbacks = Array[Font]([SubResource("FontVariation_lnpja")])
+base_font = ExtResource("1_jl4db")
+variation_opentype = {
+2003265652: 600
+}
