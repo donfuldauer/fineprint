@@ -660,3 +660,50 @@ fn req_core_006_req_api_002_restored_match_ends_the_same_way() {
         restored_match_agrees(path, lose.clone(), false);
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// A trigger that the checks themselves wait for.
+
+/// REQ-LOOP-001, REQ-SBA-001; CR 104.4b, 704.3, 704.5v, 310.7: a Siege with defense 0 isn't put
+/// into a graveyard while an ability of its own that triggered hasn't left the stack. "Whenever you
+/// gain life, if you have 30 or more life, exile this" therefore ends the chain. Control: without
+/// that ability nothing does.
+#[test]
+fn req_loop_001_a_siege_that_its_own_trigger_spares_ends_the_chain() {
+    const SIEGE: &str = "test.siege";
+    let event = json!({"kind": "LIFE_GAINED", "subject": you()});
+    let mut leaves = triggered("leaves", event, json!([exile_it()]));
+    leaves["interveningIf"] = compare(life(), "GE", 30);
+    let abilities = json!([stays(gain(1)), leaves]);
+    // CR 704.5w spares no other battle.
+    for (subtypes, ends) in [(&["Siege"][..], true), (&[], false)] {
+        let siege = card(SIEGE, "Battle", subtypes, "{0}", abilities.clone());
+        let mut t = game(vec![siege]);
+        in_hand(&mut t, SIEGE);
+        let it = found(&t, "hands", SIEGE);
+        cast(&mut t, it, "NORMAL");
+        finish(&mut t);
+        let mut over = None;
+        for _ in 0..40 {
+            // Its controller chooses the protector (CR 310.11).
+            let answer = if has_priority(&t) {
+                R::PassPriority
+            } else {
+                reply(&t.request(), true)
+            };
+            let r = submit(&mut t, answer);
+            assert!(r.pending.is_some() || r.game_over.is_some(), "paused");
+            over = r.game_over;
+            if over.is_some() || t.count("exile", SIEGE) == 1 {
+                break;
+            }
+        }
+        if ends {
+            assert_eq!(over, None);
+            assert_eq!((t.life(1), t.count("exile", SIEGE)), (30, 1));
+        } else {
+            assert_eq!(over, draw_game());
+            assert!((20..30).contains(&t.life(1)), "life {}", t.life(1));
+        }
+    }
+}

@@ -660,3 +660,236 @@ fn req_loop_001_a_replacement_that_requires_the_counter_prevents_the_draw() {
         assert_eq!(end(w).0, expected, "{kind}");
     }
 }
+
+/// The same world where nothing can be a draw by growing numbers, because of an unrelated limit
+/// on counters (CR 122.4): how the chain really ends.
+fn end_undetected(mut w: World) -> End {
+    let other = permanent(&mut w, json!([]));
+    let limits = BTreeMap::from([("test".to_owned(), 5)]);
+    w.sba_env.counter_limits.insert(other, limits);
+    end(w).0
+}
+
+/// The world of [`hurt`] with this card type and subtype instead of a creature, and no damage.
+fn typed(abilities: Value, card_type: &str, subtype: &str) -> (World, ObjectId) {
+    let (mut w, id) = hurt(abilities);
+    w.events.markers_mut().clear_all_damage();
+    retype(&mut w, id, card_type, subtype);
+    (w, id)
+}
+
+fn retype(w: &mut World, id: ObjectId, card_type: &str, subtype: &str) {
+    let card = w.zones.object(id).expect("object").card;
+    let def = Arc::make_mut(&mut w.defs).get_mut(&card);
+    let face = &mut def.expect("definition").faces[0];
+    face.card_types = vec![card_type.into()];
+    face.subtypes = vec![subtype.into()];
+}
+
+fn counters(w: &mut World, id: ObjectId, kind: &str, amount: i64) {
+    w.execute_one(crate::events::GameEvent::AddCounters {
+        target: crate::events::CounterTarget::Object(id),
+        kind: kind.into(),
+        amount,
+    })
+    .expect("counters");
+}
+
+/// "Whenever a player gains life, if you have `n` or more life, exile this."
+fn leaves_at(id: &str, n: i64) -> Value {
+    json!({"kind":"TRIGGERED","abilityId":id,"interveningIf":compare(my_life(), "GE", n),
+        "trigger":{"mode":"EVENT","event":{"kind":"LIFE_GAINED",
+            "subject":{"players":"ALL_PLAYERS"}}},
+        "effect":[{"op":"MOVE","objects":me(),"toZone":"EXILE"}]})
+}
+
+/// The same trigger as a delayed one of `source`.
+fn delay(w: &mut World, source: ObjectId, id: &str, n: i64) {
+    let ability = serde_json::from_value(leaves_at(id, n)).expect("ability");
+    let fineprint_dsl::ability::AbilityAST::Triggered(ability) = ability else {
+        panic!("not a trigger");
+    };
+    let all = &mut w.play.hooks.flow.delayed;
+    all.register(source, P1, ability, BTreeMap::new(), true);
+}
+
+/// Where the trigger of a permanent comes from.
+#[derive(Clone, Copy, Debug)]
+enum From {
+    Printed,
+    Granted,
+    Delayed,
+}
+
+/// The chain that a trigger with a condition ends: it reaches the condition, and then the trigger
+/// is on the stack.
+fn assert_spared(all: &[From], world: impl Fn(From, i64) -> World) {
+    for &from in all {
+        for n in [23, 30] {
+            let w = world(from, n);
+            assert_eq!(end_undetected(w.clone()), End::Itself, "{from:?} {n}");
+            let (over, w) = end(w);
+            assert_eq!((over, life(&w, P1)), (End::Itself, n), "{from:?} {n}");
+            assert_eq!(w.play.stack.len(), 1, "{from:?} {n}");
+        }
+    }
+}
+
+/// "This has `ability`", from another permanent.
+fn grant(w: &mut World, subtype: &str, ability: &Value) {
+    let gives = json!([{"kind":"STATIC","abilityId":"gives","effects":[{"type":"CHAR","layer":"6",
+        "affected":{"zones":["BATTLEFIELD"],"pred":"HAS_SUBTYPE","value":{"name":subtype}},
+        "modification":{"op":"ADD_ABILITY","ability":ability}}]}]);
+    permanent(w, gives);
+    for id in w.permanents.ids() {
+        let entered = crate::layers::StampReason::EntersZone;
+        w.game.stamp_object(id, entered).expect("stamp");
+    }
+    w.rebuild_statics().expect("statics");
+}
+
+/// REQ-LOOP-001; CR 104.4b, 704.5v, 310.7, 704.3: a Siege with defense 0 stays while an ability of
+/// its own that triggered hasn't left the stack, so such a trigger ends the chain, wherever the
+/// ability comes from.
+#[test]
+fn req_loop_001_a_trigger_that_spares_a_siege_is_no_draw() {
+    assert_spared(&[From::Printed, From::Granted, From::Delayed], |from, n| {
+        let mut all = vec![stay(gain(1), json!({}))];
+        if let From::Printed = from {
+            all.push(leaves_at("end", n));
+        }
+        let (mut w, id) = typed(json!(all), "Battle", "Siege");
+        match from {
+            From::Printed => {}
+            From::Granted => grant(&mut w, "Siege", &leaves_at("end", n)),
+            From::Delayed => delay(&mut w, id, "end", n),
+        }
+        w
+    });
+}
+
+/// REQ-LOOP-001; CR 104.4b, 704.5s, 715.2d: a Saga with its final number of lore counters stays
+/// while its chapter ability hasn't left the stack. Another ability with the id of the chapter
+/// ability counts as one; here the chapter ability is printed after it, or granted.
+#[test]
+fn req_loop_001_a_trigger_that_spares_a_saga_is_no_draw() {
+    let chapter = json!({"kind":"TRIGGERED","abilityId":"end","trigger":{"mode":"EVENT","event":{
+        "kind":"COUNTERS_PUT","subject":me(),"filters":{"chapter":1}}},"effect":[gain(1)]});
+    assert_spared(&[From::Printed, From::Granted], |from, n| {
+        let mut all = vec![stay(gain(1), json!({})), leaves_at("end", n)];
+        if let From::Printed = from {
+            all.push(chapter.clone());
+        }
+        let (mut w, id) = typed(json!(all), "Enchantment", "Saga");
+        if let From::Granted = from {
+            grant(&mut w, "Saga", &chapter);
+        }
+        counters(&mut w, id, "lore", 1);
+        w.play.waiting.clear();
+        w
+    });
+}
+
+/// REQ-LOOP-001; CR 104.4b, 704.5s, 704.5v, 704.5w: battles with defense and Sagas that aren't
+/// complete are no reason to go on.
+#[test]
+fn req_loop_001_other_battles_and_sagas_are_a_draw() {
+    let chapter = json!([{"kind":"TRIGGERED","abilityId":"c","trigger":{"mode":"EVENT","event":{
+        "kind":"COUNTERS_PUT","subject":me(),"filters":{"chapter":3}}},"effect":[gain(1)]}]);
+    for (abilities, card_type, subtype, kind, amount) in [
+        (json!([]), "Battle", "Siege", "defense", 1),
+        (json!([]), "Battle", "Siege", "defense", 3),
+        (json!([]), "Battle", "Test", "defense", 1),
+        (chapter, "Enchantment", "Saga", "lore", 2),
+        (json!([]), "Enchantment", "Saga", "lore", 1),
+        (json!([]), "Artifact", "Siege", "test", 1),
+    ] {
+        let (mut w, _) = hurt(json!([stay(gain(1), json!({}))]));
+        let other = permanent(&mut w, abilities);
+        retype(&mut w, other, card_type, subtype);
+        counters(&mut w, other, kind, amount);
+        let (over, w) = end(w);
+        assert_eq!(over, End::Draw, "{card_type} {subtype} {kind} {amount}");
+        let left = w.zones.contents(ZoneId::Battlefield);
+        assert!(left.contains(&other), "{card_type} {subtype}");
+    }
+}
+
+/// "The number of permanents with 30 or more `kind` counters."
+fn rich(kind: &str) -> Value {
+    json!({"COUNT":{"zones":["BATTLEFIELD"],"pred":"HAS_COUNTER","kind":kind,"cmp":"GE",
+        "value":lit(30)}})
+}
+
+/// REQ-LOOP-001; CR 104.4b, 208.2, 604.3, 704.5f: a printed toughness that counts the counters. No
+/// ability shows it.
+#[test]
+fn req_loop_001_a_printed_toughness_that_reads_ends_the_chain() {
+    for (kind, expected) in [("charge", End::Itself), ("test", End::Draw)] {
+        let (mut w, id) = hurt(json!([stay(put("charge", me()), json!({}))]));
+        w.events.markers_mut().clear_all_damage();
+        let card = w.zones.object(id).expect("object").card;
+        let def = Arc::make_mut(&mut w.defs).get_mut(&card);
+        def.expect("definition").faces[0].toughness =
+            Some(serde_json::from_value(rich(kind)).expect("toughness"));
+        let (over, w) = end(w);
+        assert_eq!(over, expected, "{kind}");
+        let left = w.events.markers().counter(id, "charge");
+        assert_eq!(left == 30, expected == End::Itself, "{kind}: {left}");
+        assert_eq!(w.zones.len(ZoneId::Graveyard(P1)), 0);
+    }
+}
+
+/// REQ-LOOP-001, REQ-CORE-004; CR 104.4b, 208.2, 604.3: a card whose power counts the counters, by
+/// an ability or as printed. Where the players may not see it, whoever asks for a power reads it,
+/// whether or not there is such a card, so that the verdict says nothing about it.
+#[test]
+fn req_loop_001_req_core_004_the_power_of_a_card_elsewhere_ends_the_chain() {
+    let power = json!({"pred":"POWER","cmp":"GE","value":lit(1)});
+    let land = json!({"pred":"IS_LAND"});
+    for (zone, name, face_down) in [
+        (ZoneKind::Hand, "HAND", false),
+        (ZoneKind::Library, "LIBRARY", false),
+        (ZoneKind::Exile, "EXILE", true),
+        (ZoneKind::Exile, "EXILE", false),
+        (ZoneKind::Graveyard, "GRAVEYARD", false),
+    ] {
+        for printed in [false, true] {
+            let world = |asks: &Value, there: bool| {
+                // It stays while no artifact with power 1 or more (or no land) is in that zone.
+                let artifact = json!({"pred":"HAS_CARD_TYPE","value":{"name":"Artifact"}});
+                let none =
+                    json!({"COUNT":{"zones":[name],"op":"AND","conditions":[artifact, asks]}});
+                let condition = json!({"condition":compare(none, "EQ", 0)});
+                let (mut w, _) = hurt(json!([stay(put("charge", me()), condition)]));
+                let mut def = w.defs.values().next().expect("definition").clone();
+                let face = &mut def.faces[0];
+                face.card_types = vec!["Creature".into(), "Artifact".into()];
+                let amount = if there { rich("charge") } else { lit(0) };
+                let cda = json!([{"kind":"STATIC","abilityId":"cda","effects":[{"type":"CHAR",
+                    "layer":"7a","isCDA":true,"affected":me(),
+                    "modification":{"op":"SET_BASE_PT","power":amount,"toughness":1}}]}]);
+                let abilities = if printed { json!([]) } else { cda };
+                face.abilities = serde_json::from_value(abilities).expect("abilities");
+                let base = if printed { amount } else { lit(0) };
+                face.power = Some(serde_json::from_value(base).expect("power"));
+                let card = w.game.issue_card_id().expect("card");
+                Arc::make_mut(&mut w.defs).insert(card, def);
+                let mut to = MoveRequest::new(zone);
+                to.face_down = face_down;
+                w.zones.create_object(&mut w.ids, card, P1, to).expect("id");
+                w
+            };
+            let row = format!("{name} face down: {face_down} printed: {printed}");
+            let hidden = face_down || matches!(zone, ZoneKind::Hand | ZoneKind::Library);
+            let w = world(&power, true);
+            assert_eq!(end_undetected(w.clone()), End::Itself, "{row}");
+            assert_eq!(end(w).0, End::Itself, "{row}");
+            let without = if hidden { End::Pause } else { End::Draw };
+            assert_eq!(end(world(&power, false)).0, without, "{row}");
+            if hidden {
+                assert_eq!(end(world(&land, true)).0, End::Draw, "{row}");
+            }
+        }
+    }
+}

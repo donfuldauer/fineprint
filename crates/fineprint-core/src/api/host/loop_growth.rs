@@ -143,7 +143,8 @@ impl World {
     /// may grow: a life total counts only up to 1, because CR 704.5a reads no more of it, and
     /// counters without a meaning in the rules are left out. Unlike
     /// [`World::loop_position`](super::loop_state) it caps no count, so what is used up one by
-    /// one never looks alike; waiting triggers are a set, because they only wait (CR 704.3).
+    /// one never looks alike; waiting triggers are a set, because what waits can only spare its
+    /// source, however often it triggered (CR 704.3, 704.5v; see [`super::loop_reads`]).
     /// The event log and the history are left out as well: what reads them is a reader.
     ///
     /// The digest is compared within one run only and never saved. It holds hidden cards, but
@@ -310,7 +311,8 @@ impl World {
         if error.is_some() {
             return None;
         }
-        // CR 603.3b, 704.3. They wait until no state-based action is performed.
+        // CR 603.3b, 704.3. They wait until no state-based action is performed. That one waits can
+        // matter (CR 704.5s, 704.5v), but not how many.
         let waiting: BTreeSet<String> = waiting.iter().map(|t| format!("{t:?}")).collect();
         let inherent: BTreeSet<String> = inherent.iter().map(|t| format!("{t:?}")).collect();
         put("waiting", &(waiting, inherent));
