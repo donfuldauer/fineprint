@@ -18533,8 +18533,8 @@ The bindings and abilities of triggers, player control and an open proposal are 
 
 **Not covered here** (outside the parts that the issue decides on):
 
-- While a player decides on a mulligan, the decisions that others made in the same round are in no part: "keep" and "mulligan" of the first player give equal checkpoints at the question of the second. Reproduced. `root_key` has them (`StartCursor`).
-- Rewinding from a child game to a decision before it began leaves the parent in the session. Reproduced; older than this change.
-- The new ids of library cards after a child game follow the real order, and a hidden card in a hand keeps its physical id in the sample. Two matches that differ there, and look the same to the viewer, still give different fork keys, checkpoints and samples at later decisions. Reproduced; older than this change.
+- While a player decides on a mulligan, the decisions that others made in the same round are in no part: "keep" and "mulligan" of the first player give equal checkpoints at the question of the second. Reproduced. `root_key` has them (`StartCursor`). Filed as #452.
+- Rewinding from a child game to a decision before it began leaves the parent in the session. Reproduced; older than this change. Filed as #453.
+- The new ids of library cards after a child game follow the real order, and a hidden card in a hand keeps its physical id in the sample. Two matches that differ there, and look the same to the viewer, still give different fork keys, checkpoints and samples at later decisions. Reproduced; older than this change. Filed as #454.
 
 **Alternatives:** relying on the recorded actions for earlier answers, hashing the working state of a resolution, encoding the whole parent, encoding both registries of injected effects, one pull request per part, a new checkpoint version (all rejected in the issue). For the picks: leaving such answers out of `open-action` (matches with different answers must differ); setting `hidden` on the requests (see above); the default answer (it finds nothing, although the viewer saw that a card was found).
