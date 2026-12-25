@@ -10,7 +10,7 @@ extends RefCounted
 ## watch     computer players start at once    format=, decks=0,1, place=   what they play, and where
 ## seed=     of every match                    skip=n     opens a watched match at its n-th decision
 ## quality=  not saved                         ratio=     most pixels per point, for slow renderers
-## steps=n   the clock runs n times as fast
+## steps=n   the clock runs n times as fast    quit=n     closes the window after n seconds
 
 var _values: Dictionary[String, String] = {}
 

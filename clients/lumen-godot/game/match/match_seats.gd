@@ -5,12 +5,12 @@ class_name MatchSeats
 extends Resource
 ## Names, sleeves and animals of the computer players. Edit game/match/seats.tres.
 
-@export var rivals: PackedStringArray = []
+@export var rivals: PackedStringArray
 ## Deck id to sleeve, companion and home of the computer player who holds that deck.
 @export var sleeves: Dictionary[String, String] = {}
 @export var companions: Dictionary[String, String] = {}
 ## Sleeves of other decks, by seat.
-@export var other_sleeves: PackedStringArray = []
+@export var other_sleeves: PackedStringArray
 
 ## Seats of a match from the player ids of the engine.
 func assign(ids: Array[String], setup: UiTypes.MatchSetup, decks: Array[UiTypes.DeckListing], loadout: UiTypes.Loadout) -> Array[MatchState.Seat]:

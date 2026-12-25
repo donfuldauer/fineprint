@@ -32,6 +32,12 @@ window/size/initial_position_type=2
 window/stretch/mode="disabled"
 window/dpi/allow_hidpi=true
 
+[editor]
+
+; Exports hold the scenes as they are here. Conversion packs them anew, in an order in which _init
+; of a script overwrites properties of its scene.
+export/convert_text_resources_to_binary=false
+
 [layer_names]
 
 3d_render/layer_1="World"

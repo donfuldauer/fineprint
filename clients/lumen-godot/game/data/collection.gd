@@ -21,26 +21,22 @@ var host: LumenHost
 var formats: Array[UiTypes.FormatInfo] = []
 
 ## await. The cards that come with the game. `parent` holds the engine.
-static func open_showcase(parent: Node) -> Collection:
-	var out := Collection.new()
-	out.label = "Showcase set"
-	out.showcase = true
+func open_showcase(parent: Node) -> void:
+	label = "Showcase set"
+	showcase = true
 	var texts := FileAccess.get_file_as_string(PACK)
 	var database := FileAccess.get_file_as_bytes(DATABASE)
 	if texts == "" or database.is_empty():
-		out.problem = "The cards are missing. Run tools/sync.mjs first."
-		return out
-	await out._open(parent, texts, database)
-	return out
+		problem = "The cards are missing. Run tools/sync.mjs first."
+		return
+	await _open(parent, texts, database)
 
 ## await. Files of the player, which are untrusted. Sizes are checked before anything is read.
-static func open_files(parent: Node, database: String, decks: String) -> Collection:
-	var out := Collection.new()
-	out.label = CardPack.words(database.get_file().get_basename()).left(60)
-	if not FileAccess.file_exists(database) or not FileAccess.file_exists(decks): out.problem = "These files cannot be read."
-	elif FileAccess.get_size(database) > MOST_DATABASE or FileAccess.get_size(decks) > MOST_DECKS: out.problem = "These files are too large."
-	else: await out._open(parent, FileAccess.get_file_as_bytes(decks).get_string_from_utf8(), FileAccess.get_file_as_bytes(database))
-	return out
+func open_files(parent: Node, database: String, decks: String) -> void:
+	label = CardPack.words(database.get_file().get_basename()).left(60)
+	if not FileAccess.file_exists(database) or not FileAccess.file_exists(decks): problem = "These files cannot be read."
+	elif FileAccess.get_size(database) > MOST_DATABASE or FileAccess.get_size(decks) > MOST_DECKS: problem = "These files are too large."
+	else: await _open(parent, FileAccess.get_file_as_bytes(decks).get_string_from_utf8(), FileAccess.get_file_as_bytes(database))
 
 func close() -> void:
 	if is_instance_valid(host): host.queue_free()

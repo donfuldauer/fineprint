@@ -12,10 +12,11 @@ extends TextureRect
 func _init(name := "diamond", size_in_pixels := 20, tint := Color.WHITE) -> void:
 	symbol = name
 	pixels = size_in_pixels
-	modulate = tint
+	# A scene saved by the editor sets these before the script.
+	if tint != Color.WHITE: modulate = tint
 	mouse_filter = MOUSE_FILTER_IGNORE
 	stretch_mode = STRETCH_KEEP_CENTERED
-	size_flags_vertical = SIZE_SHRINK_CENTER
+	if size_flags_vertical == SIZE_FILL: size_flags_vertical = SIZE_SHRINK_CENTER
 
 func _set_symbol(v: String) -> void:
 	symbol = v

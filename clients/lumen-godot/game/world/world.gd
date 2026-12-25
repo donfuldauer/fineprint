@@ -81,6 +81,9 @@ func _load(path: String) -> PackedScene:
 	_loading.erase(path)
 	return ResourceLoader.load_threaded_get(path)
 
+## await. Returns when everything that was asked for has come.
+func settle() -> void: while _loading: await get_tree().process_frame
+
 ## In a match both companions sit at their corners.
 func seat(lounging: bool) -> void:
 	_lounging = lounging

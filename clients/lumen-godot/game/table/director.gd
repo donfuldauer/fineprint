@@ -115,7 +115,7 @@ func _clash(before: TableView, hits: Array[Dictionary]) -> void:
 	for i in fights.size():
 		var actor := _table.actor_of(fights[i].attacker)
 		if actor and _table.point(fights[i].target).is_finite():
-			all.add(actor.hold.bind(_strike.bind(actor, fights[i], i * (crowded_gap if fights.size() > 5 else gap), by_target, told)))
+			all.add(_timeline.hold.bind(actor, _strike.bind(actor, fights[i], i * (crowded_gap if fights.size() > 5 else gap), by_target, told)))
 	await all.done()
 	# Damage that no attacker told, for example from more blockers than one.
 	for id: String in by_target: if id not in told: _wound(by_target[id])
@@ -235,7 +235,7 @@ func _depart(before: TableView, after: TableView) -> void:
 		var to := _whereabouts(c, after)
 		if actor == null or to == "hand": continue
 		gone.append(c.objectId)
-		all.add(actor.hold.bind(_end.bind(c, actor, to, minf(i * 0.07, 0.5), before, after)))
+		all.add(_timeline.hold.bind(actor, _end.bind(c, actor, to, minf(i * 0.07, 0.5), before, after)))
 	await all.done()
 	for id in gone: _table.drop(id)
 
@@ -305,11 +305,11 @@ func arrive(c: Dictionary, actor: CardActor, home: CardPose, token: bool, create
 	var signature := _table.state.pack.signature(c.get("cardDefId", ""))
 	if signature:
 		_announce("enter", {"colors": colors, "mine": mine, "at": at, "id": signature})
-		await actor.hold(_vfx.signature.bind(signature, card, at, mine))
+		await _timeline.hold(actor, _vfx.signature.bind(signature, card, at, mine))
 		return
 	var big := TableView.is_type(c, "CREATURE") and TableView.power(c) >= big_power
 	_announce_later(0.33 if big else 0.19, {"colors": colors, "mine": mine, "at": at})
-	await actor.hold(_vfx.arrive.bind(card, at, colors, big))
+	await _timeline.hold(actor, _vfx.arrive.bind(card, at, colors, big))
 
 func _announce_later(seconds: float, values: Dictionary) -> void:
 	await _timeline.wait(seconds)

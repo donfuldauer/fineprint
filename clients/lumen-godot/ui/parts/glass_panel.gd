@@ -9,7 +9,8 @@ extends PanelContainer
 const PAD := 60.0
 
 func _init() -> void:
-	theme_type_variation = &"Glass"
+	# A scene saved by the editor sets it before the script.
+	if theme_type_variation.is_empty(): theme_type_variation = &"Glass"
 	material = preload("res://ui/materials/glass.tres")
 
 func _notification(what: int) -> void:
