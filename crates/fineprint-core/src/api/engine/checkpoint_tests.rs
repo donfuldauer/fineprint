@@ -1955,6 +1955,8 @@ struct Row {
     leaks: Option<(&'static str, [bool; 4])>,
     /// In which of [`CELLS`] every fork is refused, so that only the refusals are compared.
     refused: [bool; 4],
+    /// In which of [`CELLS`] player 1 can tell all matches apart, so that none are compared.
+    told: [bool; 4],
     /// Whether player 1 saw the hand of player 2, which every fork must then have.
     hand_seen: bool,
 }
@@ -2022,6 +2024,7 @@ fn row(name: &'static str, earlier: Earlier, effect: Vec<Value>, runs: Vec<Secre
         asks,
         leaks: None,
         refused: [false; 4],
+        told: [false; 4],
         hand_seen: false,
     }
 }
@@ -2054,6 +2057,11 @@ impl Row {
 
     fn refused(mut self, cells: [bool; 4]) -> Row {
         self.refused = cells;
+        self
+    }
+
+    fn told(mut self, cells: [bool; 4]) -> Row {
+        self.told = cells;
         self
     }
 }
@@ -2253,6 +2261,7 @@ fn rows_with_known_leaks() -> Vec<Row> {
         row("draw", Order(60), vec![draw], first(2))
             .kinds(4)
             .leaks("#454", AFTER),
+        discarded(),
         // Which copy of the card player 1 still identifies.
         row(
             "look at the top card, know it",
@@ -2270,6 +2279,43 @@ fn rows_with_known_leaks() -> Vec<Row> {
         .leaks("#454", INSIDE)
         .refused(AFTER),
     ]
+}
+
+/// Player 1 sees the hand, and one card of it is discarded. A fork inside the resolution tells which
+/// of several equal copies it was. The save and the keys did so before #421, and the checkpoint does
+/// it now that it covers the answers of an unfinished action. Accepted, because the view of player 1
+/// tells the same as soon as the resolution ends. The tests with `discarded` in their name keep the
+/// exception to that.
+fn discarded() -> Row {
+    let hand = foes("HAND");
+    let mut discard = one_to("TOP", &hand);
+    discard["toZone"] = json!("GRAVEYARD");
+    let effect = vec![look(&hand), discard];
+    let name = "look at a hand, one card discarded";
+    row(name, Earlier::Nothing, effect, later(5))
+        .hand_seen()
+        .leaks("#476, discarded copy", INSIDE)
+        .told(AFTER)
+}
+
+/// [`discarded`], but the card stays hidden: it goes on the library or stays in the hand.
+fn picked_but_hidden() -> Vec<Row> {
+    let hand = foes("HAND");
+    let put = one_to("TOP", &hand);
+    let mut choice = put["choice"].clone();
+    choice["hidden"] = json!(true);
+    let stays = json!({"op": "REVEAL", "to": foe(), "objects": hand, "choice": choice});
+    let rows = [
+        ("look at a hand, an equal card on top", put),
+        ("look at a hand, an equal card stays", stays),
+    ];
+    rows.map(|(name, op)| {
+        let effect = vec![look(&hand), op];
+        row(name, Earlier::Nothing, effect, later(3))
+            .hand(3)
+            .hand_seen()
+    })
+    .into()
 }
 
 /// Matches with another secret decision while the source resolves.
@@ -2547,7 +2593,11 @@ fn check(rows: Vec<Row>) {
         for (cell, (inside, by_spell)) in CELLS.into_iter().enumerate() {
             let at = format!("{} inside {inside} by a spell {by_spell}", row.name);
             let found = compare(&row, inside, by_spell);
-            assert!(found.groups.iter().any(|&n| n > 1), "{at}: {found:?}");
+            if row.told[cell] {
+                assert_eq!(found.groups, vec![1; row.runs.len()], "{at}: {found:?}");
+            } else {
+                assert!(found.groups.iter().any(|&n| n > 1), "{at}: {found:?}");
+            }
             match row.leaks {
                 Some((issue, cells)) if cells[cell] => {
                     assert!(found.differ > 0, "{at}: is {issue} fixed? {found:?}");
@@ -2587,4 +2637,103 @@ fn req_api_004_cards_seen_and_lost_again_do_not_leak() {
 #[test]
 fn req_api_004_known_leaks_of_a_fork_are_listed() {
     check(rows_with_known_leaks());
+}
+
+/// The matches of `row` inside the resolution, in groups that player 1 can't tell apart.
+fn indistinguishable(row: &Row, by_spell: bool) -> Vec<Vec<Table>> {
+    let mut groups: Vec<(Vec<Value>, Vec<Table>)> = Vec::new();
+    for &secrets in &row.runs {
+        let (t, observed) = play(row, secrets, true, by_spell);
+        match groups.iter_mut().find(|(o, _)| *o == observed) {
+            Some((_, tables)) => tables.push(t),
+            None => groups.push((observed, vec![t])),
+        }
+    }
+    groups.into_iter().map(|(_, tables)| tables).collect()
+}
+
+/// REQ-API-004, REQ-CORE-004, CR 400.2, 402.3, 701.20a. The limit of the exception in
+/// [`discarded`]: such forks have the same cards everywhere before the action and discard an equal
+/// card. Only the copy differs, and it is the one that player 1's own view of the match shows in the
+/// graveyard after the resolution.
+#[test]
+fn req_api_004_fork_tells_only_the_copy_of_a_discarded_card() {
+    let row = discarded();
+    for by_spell in [false, true] {
+        let mut copies = BTreeSet::new();
+        for mut tables in indistinguishable(&row, by_spell) {
+            let mut shown: Vec<BTreeSet<String>> = vec![BTreeSet::new(); tables.len()];
+            for salt in 0..row.salts {
+                let mut first = None;
+                for (t, shown) in tables.iter_mut().zip(&mut shown) {
+                    let fork = sampled_as(t, salt, |t| {
+                        let answers = t.session().chunk.as_ref().unwrap();
+                        let w = before_action(answers).unwrap().0;
+                        let cards = w.zones.all_object_ids().into_iter().map(|id| {
+                            let o = w.zones.object(id).unwrap();
+                            let name = &w.printed_card(o.card).unwrap().card_def_id;
+                            format!("{id:?} {:?} {:?} {name}", o.zone, o.card)
+                        });
+                        let [(id, name)] = &picks(t)[..] else {
+                            panic!("one card is discarded")
+                        };
+                        let card = format!("CARD_{}", w.zones.object(*id).unwrap().card.get());
+                        ((cards.collect::<Vec<_>>(), name.clone()), card)
+                    });
+                    let (same, card) = fork.expect("no fork is refused");
+                    shown.insert(card);
+                    let first = first.get_or_insert_with(|| same.clone());
+                    assert_eq!(*first, same, "{by_spell} {salt}");
+                }
+            }
+            for (mut t, shown) in tables.into_iter().zip(shown) {
+                let yard = |t: &Table| seen(t).0["zones"]["graveyards"]["PLAYER_2"].clone();
+                assert_eq!(yard(&t), json!([]), "{by_spell}: not yet in the view");
+                // The first priority after the resolution.
+                t.pass_until(|_, q| is_priority(q));
+                let yard = yard(&t);
+                let ids = yard
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|c| c["cardId"].as_str().unwrap().to_owned());
+                let yard: BTreeSet<String> = ids.collect();
+                assert_eq!(shown, yard, "{by_spell}");
+                copies.extend(yard);
+            }
+        }
+        assert_eq!(copies.len(), row.runs.len(), "{by_spell}");
+    }
+}
+
+/// REQ-API-004, REQ-CORE-004, CR 400.2, 402.3, 701.20a. The other limit of the exception in
+/// [`discarded`]. If another card than an equal one is discarded, the graveyard of the unfinished
+/// resolution tells it, which is public; the view and the events of player 1 tell it only after the
+/// resolution. If the card stays hidden, equal salts give equal forks or refusals, also for equal
+/// copies.
+#[test]
+fn req_api_004_fork_tells_nothing_about_a_card_that_is_not_discarded() {
+    let row = discarded().kinds(4);
+    for by_spell in [false, true] {
+        let mut names = BTreeSet::new();
+        for tables in indistinguishable(&row, by_spell) {
+            let group: BTreeSet<_> = tables.iter().map(|t| picks(t)[0].1.clone()).collect();
+            assert_eq!(group.len(), 1, "{by_spell}: {group:?}");
+            names.extend(group);
+        }
+        assert!(names.len() > 1, "{by_spell}: {names:?}");
+        for row in picked_but_hidden() {
+            let at = format!("{} {by_spell}", row.name);
+            let groups = indistinguishable(&row, by_spell);
+            assert_eq!(groups.len(), 1, "{at}");
+            let names: BTreeSet<_> = groups[0].iter().map(|t| picks(t)[0].1.clone()).collect();
+            assert!(
+                names.len() < groups[0].len(),
+                "{at}: no equal copies {names:?}"
+            );
+            let found = compare(&row, true, by_spell);
+            assert_eq!(found.differ, 0, "{at}: {found:?}");
+            assert!(found.accepted > 0, "{at}: {found:?}");
+        }
+    }
 }
