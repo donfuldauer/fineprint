@@ -33,6 +33,8 @@ func set_width(width: float) -> void:
 	picture.card_width = width
 	(%Slot as Control).custom_minimum_size = Vector2(width, roundf(width * 1.4))
 	(%Tools as Control).custom_minimum_size.x = width
+	# Two arrows for fingers just fit below a small card.
+	if UiKit.touch: (%Tools as Control).add_theme_constant_override(&"h_separation", 0)
 
 func place(at: int, count: int, lane: int) -> void:
 	(%Number as Label).text = str(at + 1)

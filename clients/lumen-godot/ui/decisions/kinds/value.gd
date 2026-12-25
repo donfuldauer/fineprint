@@ -19,6 +19,7 @@ func _build() -> void:
 	var box: Container = list(UiKit.words(type))
 	if colors:
 		var line := HBoxContainer.new()
+		line.add_theme_constant_override(&"separation", 0)
 		box.add_child(line)
 		box = line
 	var nodes: Array[Control] = []
@@ -52,7 +53,7 @@ func _swatch(text: String, run: Callable) -> UiButton:
 	var gem := TextureRect.new()
 	gem.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	gem.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	gem.custom_minimum_size = Vector2(0, 40)
+	gem.custom_minimum_size = Vector2(30, 40)
 	gem.texture = UiKit.symbol(SYMBOL[text.to_upper()], 40, frame)
 	column.add_child(gem)
 	var words := UiKit.label(UiKit.words(text), &"Caption")

@@ -34,7 +34,7 @@ func show_items(items: Array[UiTypes.StackItem]) -> void:
 			e.pressed.connect(func() -> void: opened.emit(e.item))
 			for on: Array in [[e.mouse_entered, item.key], [e.mouse_exited, ""], [e.focus_entered, item.key], [e.focus_exited, ""]]: (on[0] as Signal).connect(hovered.emit.bind(on[1]))
 		var entry := _entries[item.key]
-		entry.fill(item, i == 0, UiKit.phone(self) or UiKit.low(self))
+		entry.fill(item, i == 0)
 		entry.size.x = size.x
 		# Later entries lie below.
 		move_child(entry, 0)
@@ -57,4 +57,7 @@ func _arrange() -> void:
 		y += height - (3.2 if i else 0.0)
 	custom_minimum_size.y = y
 
-func _notification(what: int) -> void: if what == NOTIFICATION_RESIZED: _later()
+func _notification(what: int) -> void:
+	if what != NOTIFICATION_RESIZED: return
+	for entry: StackEntry in _entries.values(): entry.fit()
+	_later()

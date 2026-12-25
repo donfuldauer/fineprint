@@ -45,6 +45,19 @@ unique_name_in_owner = true
 script = ExtResource("3_stack_column")
 mouse_filter = 2
 
+[node name="Ticker" type="PanelContainer" parent="."]
+unique_name_in_owner = true
+theme_type_variation = &"TickerBox"
+visible = false
+mouse_filter = 2
+
+[node name="TickerText" type="RichTextLabel" parent="Ticker"]
+unique_name_in_owner = true
+theme_type_variation = &"RichTicker"
+fit_content = true
+scroll_active = false
+mouse_filter = 2
+
 [node name="Dock" type="VBoxContainer" parent="."]
 unique_name_in_owner = true
 theme_override_constants/separation = 10
@@ -336,19 +349,6 @@ tooltip_text = "Pass automatically when nothing can be done"
 size_flags_vertical = 4
 size_flags_horizontal = 4
 toggle_mode = true
-
-[node name="Ticker" type="PanelContainer" parent="."]
-unique_name_in_owner = true
-theme_type_variation = &"TickerBox"
-visible = false
-mouse_filter = 2
-
-[node name="TickerText" type="RichTextLabel" parent="Ticker"]
-unique_name_in_owner = true
-theme_type_variation = &"RichTicker"
-fit_content = true
-scroll_active = false
-mouse_filter = 2
 
 [node name="Log" parent="." instance=ExtResource("8_log")]
 unique_name_in_owner = true

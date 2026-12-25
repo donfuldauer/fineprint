@@ -168,7 +168,7 @@ func _ready() -> void:
 ## The list of a docked choice scrolls before the panel covers too much of the table.
 func _fit() -> void:
 	if layout != "dock": return
-	if part("Title") is Label and UiKit.low(self):
+	if part("Title") is Label and (UiKit.low(self) or UiKit.phone(self)):
 		(part("Title") as Label).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		part("Title").size_flags_horizontal = SIZE_EXPAND_FILL
 	for line: Control in part("Head").get_children(): if line is Label: UiKit.tight(line, 15, 1.2)

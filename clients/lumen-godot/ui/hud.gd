@@ -192,6 +192,7 @@ func _place_plates() -> void:
 	for p: PlayerPlate in foes.get_children(): p.face_size = 56.0 if low else (51.2 if phone else 62.4) if crowd else 80.0
 	var pad := clampf(size.x * 0.014, 9.6, 22.4)
 	foes.add_theme_constant_override(&"h_separation", int(clampf(size.x * 0.014, 6.4, 20.8)))
+	foes.add_theme_constant_override(&"v_separation", 16 if phone else 4)
 	foes.custom_minimum_size.x = size.x * 0.96 if phone and crowd else size.x - 420.0 if size.x > 1100 else size.x * 0.6
 	foes.size = foes.get_combined_minimum_size()
 	foes.position = Vector2((size.x - foes.size.x) * 0.5, pad * 0.7 + (54.4 if phone else 0.0))
