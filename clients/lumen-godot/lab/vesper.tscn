@@ -1,0 +1,182 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://lab/vesper.gd" id="1_adi70"]
+[ext_resource type="PackedScene" path="res://stage/stage.tscn" id="2_rku53"]
+[ext_resource type="Resource" path="res://battlefields/vesper/mood.tres" id="3_36rw8"]
+[ext_resource type="PackedScene" path="res://battlefields/vesper/vesper.tscn" id="4_nhn7m"]
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_ji77w"]
+albedo_color = Color(0.58, 0.22, 0.22, 1)
+roughness = 0.55
+
+[sub_resource type="BoxMesh" id="BoxMesh_sy7av"]
+size = Vector3(1, 0.03, 1)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_06ulr"]
+albedo_color = Color(0.22, 0.32512, 0.58, 1)
+roughness = 0.55
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_erl2s"]
+albedo_color = Color(0.43024, 0.58, 0.22, 1)
+roughness = 0.55
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_hcgr7"]
+albedo_color = Color(0.58, 0.22, 0.53536, 1)
+roughness = 0.55
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_geupw"]
+albedo_color = Color(0.22, 0.58, 0.51952, 1)
+roughness = 0.55
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_6brjf"]
+albedo_color = Color(0.58, 0.4144, 0.22, 1)
+roughness = 0.55
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_ymfkh"]
+albedo_color = Color(0.30928, 0.22, 0.58, 1)
+roughness = 0.55
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_7lhw2"]
+albedo_color = Color(0.23584, 0.58, 0.22, 1)
+roughness = 0.55
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_yxyye"]
+albedo_color = Color(0.58, 0.22, 0.34096, 1)
+roughness = 0.55
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_qofhp"]
+albedo_color = Color(0.22, 0.44608, 0.58, 1)
+roughness = 0.55
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_7t2qy"]
+albedo_color = Color(0.5512, 0.58, 0.22, 1)
+roughness = 0.55
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_qc6j6"]
+albedo_color = Color(0.50368, 0.22, 0.58, 1)
+roughness = 0.55
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_ik2a1"]
+albedo_color = Color(0.22, 0.58, 0.39856, 1)
+roughness = 0.55
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_ek5yi"]
+albedo_color = Color(0.58, 0.29344, 0.22, 1)
+roughness = 0.55
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_qykmk"]
+albedo_color = Color(0.22, 0.25168, 0.58, 1)
+roughness = 0.55
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_8kt2e"]
+albedo_color = Color(0.3568, 0.58, 0.22, 1)
+roughness = 0.55
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_xbank"]
+albedo_color = Color(0.58, 0.22, 0.46192, 1)
+roughness = 0.55
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_7yiy2"]
+albedo_color = Color(0.22, 0.56704, 0.58, 1)
+roughness = 0.55
+
+[node name="VesperBench" type="Node3D" unique_id=2006615553]
+script = ExtResource("1_adi70")
+
+[node name="Stage" parent="." unique_id=1253199728 instance=ExtResource("2_rku53")]
+mood = ExtResource("3_36rw8")
+
+[node name="Vesper" parent="." unique_id=957766715 instance=ExtResource("4_nhn7m")]
+
+[node name="Cards" type="Node3D" parent="." unique_id=1466119284]
+visible = false
+
+[node name="Card0" type="MeshInstance3D" parent="Cards" unique_id=2129694089]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.7, 0.09, 4.3)
+material_override = SubResource("StandardMaterial3D_ji77w")
+mesh = SubResource("BoxMesh_sy7av")
+
+[node name="Card1" type="MeshInstance3D" parent="Cards" unique_id=112798169]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.35, 0.09, 4.3)
+material_override = SubResource("StandardMaterial3D_06ulr")
+mesh = SubResource("BoxMesh_sy7av")
+
+[node name="Card2" type="MeshInstance3D" parent="Cards" unique_id=86331820]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.09, 4.3)
+material_override = SubResource("StandardMaterial3D_erl2s")
+mesh = SubResource("BoxMesh_sy7av")
+
+[node name="Card3" type="MeshInstance3D" parent="Cards" unique_id=24645009]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.35, 0.09, 4.3)
+material_override = SubResource("StandardMaterial3D_hcgr7")
+mesh = SubResource("BoxMesh_sy7av")
+
+[node name="Card4" type="MeshInstance3D" parent="Cards" unique_id=166620632]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.7, 0.09, 4.3)
+material_override = SubResource("StandardMaterial3D_geupw")
+mesh = SubResource("BoxMesh_sy7av")
+
+[node name="Card5" type="MeshInstance3D" parent="Cards" unique_id=526702686]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.025, 0.09, 2)
+material_override = SubResource("StandardMaterial3D_6brjf")
+mesh = SubResource("BoxMesh_sy7av")
+
+[node name="Card6" type="MeshInstance3D" parent="Cards" unique_id=1137892638]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.675, 0.09, 2)
+material_override = SubResource("StandardMaterial3D_ymfkh")
+mesh = SubResource("BoxMesh_sy7av")
+
+[node name="Card7" type="MeshInstance3D" parent="Cards" unique_id=2085667869]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.675, 0.09, 2)
+material_override = SubResource("StandardMaterial3D_7lhw2")
+mesh = SubResource("BoxMesh_sy7av")
+
+[node name="Card8" type="MeshInstance3D" parent="Cards" unique_id=37841412]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.025, 0.09, 2)
+material_override = SubResource("StandardMaterial3D_yxyye")
+mesh = SubResource("BoxMesh_sy7av")
+
+[node name="Card9" type="MeshInstance3D" parent="Cards" unique_id=1505032525]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.025, 0.09, -1.7)
+material_override = SubResource("StandardMaterial3D_qofhp")
+mesh = SubResource("BoxMesh_sy7av")
+
+[node name="Card10" type="MeshInstance3D" parent="Cards" unique_id=1149044038]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.675, 0.09, -1.7)
+material_override = SubResource("StandardMaterial3D_7t2qy")
+mesh = SubResource("BoxMesh_sy7av")
+
+[node name="Card11" type="MeshInstance3D" parent="Cards" unique_id=1208594334]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.675, 0.09, -1.7)
+material_override = SubResource("StandardMaterial3D_qc6j6")
+mesh = SubResource("BoxMesh_sy7av")
+
+[node name="Card12" type="MeshInstance3D" parent="Cards" unique_id=308712623]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.025, 0.09, -1.7)
+material_override = SubResource("StandardMaterial3D_ik2a1")
+mesh = SubResource("BoxMesh_sy7av")
+
+[node name="Card13" type="MeshInstance3D" parent="Cards" unique_id=1664896698]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.7, 0.09, -3.9)
+material_override = SubResource("StandardMaterial3D_ek5yi")
+mesh = SubResource("BoxMesh_sy7av")
+
+[node name="Card14" type="MeshInstance3D" parent="Cards" unique_id=2020557599]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.35, 0.09, -3.9)
+material_override = SubResource("StandardMaterial3D_qykmk")
+mesh = SubResource("BoxMesh_sy7av")
+
+[node name="Card15" type="MeshInstance3D" parent="Cards" unique_id=1137985296]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.09, -3.9)
+material_override = SubResource("StandardMaterial3D_8kt2e")
+mesh = SubResource("BoxMesh_sy7av")
+
+[node name="Card16" type="MeshInstance3D" parent="Cards" unique_id=650357913]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.35, 0.09, -3.9)
+material_override = SubResource("StandardMaterial3D_xbank")
+mesh = SubResource("BoxMesh_sy7av")
+
+[node name="Card17" type="MeshInstance3D" parent="Cards" unique_id=1900076177]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.7, 0.09, -3.9)
+material_override = SubResource("StandardMaterial3D_7yiy2")
+mesh = SubResource("BoxMesh_sy7av")

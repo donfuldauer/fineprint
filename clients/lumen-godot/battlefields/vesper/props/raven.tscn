@@ -1,0 +1,105 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://battlefields/vesper/props/raven.gd" id="1_sfo5y"]
+[ext_resource type="Script" path="res://battlefields/shared/handle.gd" id="2_atpt0"]
+[ext_resource type="PackedScene" path="res://battlefields/vesper/models/raven.glb" id="3_tixy6"]
+[ext_resource type="Shader" path="res://battlefields/shared/particles/burst.gdshader" id="4_in5wh"]
+[ext_resource type="QuadMesh" path="res://battlefields/shared/particles/leaf.tres" id="5_2qlxp"]
+[ext_resource type="Script" path="res://battlefields/shared/burst.gd" id="6_b6kiu"]
+
+[sub_resource type="Curve3D" id="Curve3D_7frku"]
+_data = {
+"points": PackedVector3Array(0, 0, 0, -0.6533333, 0.5666666, 0.2733333, 10.36, 0.4, -3.02, 0.8544176, -0.43898442, 0.069304705, -1.2220076, 0.6278456, -0.099121176, 8.4, 2.1, -2.2, 1.8578416, -0.25028414, 0.66655123, -2.188472, 0.29482588, -0.78517383, 3.5, 3.2, -4.6, 2.432654, -0.20236067, 0.74042195, -2.398819, 0.19954611, -0.7301237, -4, 3.6, -6.4, 0.21541576, -0.29575366, 1.2426738, -0.22057468, 0.30283657, -1.2724341, -11, 4.4, -9, -2.4437406, -0.06638903, 0.74655455, 2.7651796, 0.07512155, -0.8447531, -5, 5.4, -14, -2.9894574, 0.38600442, -0.9872949, 2.80213, -0.36181638, 0.9254284, 5, 4.6, -13, -0.72771436, 0.6649056, -1.7028321, 0.51255965, -0.46832085, 1.1993757, 12.5, 3.2, -8.5, 0.43971896, 0.5390788, -0.9754038, -0.3102903, -0.38040414, 0.6882995, 11.4, 1.5, -4.6, 0.34666666, 0.36666667, -0.52666664, 0, 0, 0, 10.36, 0.4, -3.02),
+"tilts": PackedFloat32Array(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+}
+point_count = 10
+
+[sub_resource type="ConvexPolygonShape3D" id="ConvexPolygonShape3D_7ceas"]
+points = PackedVector3Array(0, 0.34, 0, 0, -0.34, 0, 0.16, 0.29444864, 0, 0.12944272, 0.29444864, 0.10580135, 0.04944272, 0.29444864, 0.17119019, -0.04944272, 0.29444864, 0.17119019, -0.12944272, 0.29444864, 0.10580135, -0.16, 0.29444864, 2.2043644e-17, -0.12944272, 0.29444864, -0.10580135, -0.04944272, 0.29444864, -0.17119019, 0.04944272, 0.29444864, -0.17119019, 0.12944272, 0.29444864, -0.10580135, 0.27712813, 0.17, 0, 0.22420137, 0.17, 0.18325332, 0.0856373, 0.17, 0.2965101, -0.0856373, 0.17, 0.2965101, -0.22420137, 0.17, 0.18325332, -0.27712813, 0.17, 3.818071e-17, -0.22420137, 0.17, -0.18325332, -0.0856373, 0.17, -0.2965101, 0.0856373, 0.17, -0.2965101, 0.22420137, 0.17, -0.18325332, 0.32, 2.0818996e-17, 0, 0.25888544, 2.0818996e-17, 0.2116027, 0.09888544, 2.0818996e-17, 0.34238037, -0.09888544, 2.0818996e-17, 0.34238037, -0.25888544, 2.0818996e-17, 0.2116027, -0.32, 2.0818996e-17, 4.4087287e-17, -0.25888544, 2.0818996e-17, -0.2116027, -0.09888544, 2.0818996e-17, -0.34238037, 0.09888544, 2.0818996e-17, -0.34238037, 0.25888544, 2.0818996e-17, -0.2116027, 0.27712813, -0.17, 0, 0.22420137, -0.17, 0.18325332, 0.0856373, -0.17, 0.2965101, -0.0856373, -0.17, 0.2965101, -0.22420137, -0.17, 0.18325332, -0.27712813, -0.17, 3.818071e-17, -0.22420137, -0.17, -0.18325332, -0.0856373, -0.17, -0.2965101, 0.0856373, -0.17, -0.2965101, 0.22420137, -0.17, -0.18325332, 0.16, -0.29444864, 0, 0.12944272, -0.29444864, 0.10580135, 0.04944272, -0.29444864, 0.17119019, -0.04944272, -0.29444864, 0.17119019, -0.12944272, -0.29444864, 0.10580135, -0.16, -0.29444864, 2.2043644e-17, -0.12944272, -0.29444864, -0.10580135, -0.04944272, -0.29444864, -0.17119019, 0.04944272, -0.29444864, -0.17119019, 0.12944272, -0.29444864, -0.10580135)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_8ty07"]
+shader = ExtResource("4_in5wh")
+shader_parameter/direction = Vector3(0, 0, 0)
+shader_parameter/spread = 1.0
+shader_parameter/speed = Vector2(0.5, 1.5)
+shader_parameter/from = 0.05
+shader_parameter/size = Vector2(0.05, 0.09)
+shader_parameter/life = Vector2(1.6, 2.8)
+shader_parameter/grow = null
+shader_parameter/gravity = 0.9
+shader_parameter/drag = 1.8
+shader_parameter/bounce = null
+shader_parameter/floor_height = -0.1
+shader_parameter/fade_in = null
+shader_parameter/tumbles = true
+shader_parameter/breeze = 0.8
+shader_parameter/roll = null
+shader_parameter/streaks = null
+shader_parameter/color_a = Color(0.18974829, 0.18974829, 0.24780053, 1)
+shader_parameter/color_b = Color(0.24780053, 0.24780053, 0.33183005, 1)
+shader_parameter/color_c = null
+shader_parameter/color_d = null
+shader_parameter/color_count = 2
+shader_parameter/brightness = null
+
+[node name="Raven" type="Node3D" unique_id=1043673242]
+script = ExtResource("1_sfo5y")
+
+[node name="Flight" type="Path3D" parent="." unique_id=1457778744]
+curve = SubResource("Curve3D_7frku")
+
+[node name="Bird" type="Node3D" parent="." unique_id=257627654]
+transform = Transform3D(0.9146111, 0, -0.85204846, 0, 1.25, 0, 0.85204846, 0, 0.9146111, 10.36, 0.4, -3.02)
+script = ExtResource("2_atpt0")
+
+[node name="Model" parent="Bird" unique_id=1093783476 instance=ExtResource("3_tixy6")]
+
+[node name="Bird" parent="Bird/Model/Raven" parent_id_path=PackedInt32Array(1093783476, 98110647) index="0" unique_id=1453583359]
+layers = 2
+
+[node name="Crest" parent="Bird/Model/Raven/Neck" parent_id_path=PackedInt32Array(1093783476, 150983648) index="0" unique_id=249403653]
+layers = 2
+
+[node name="WingL" parent="Bird/Model/Raven" parent_id_path=PackedInt32Array(1093783476, 98110647) index="2" unique_id=1061183180]
+visible = false
+
+[node name="FeathersL" parent="Bird/Model/Raven/WingL" index="0" unique_id=2089490966]
+layers = 2
+
+[node name="WingR" parent="Bird/Model/Raven" parent_id_path=PackedInt32Array(1093783476, 98110647) index="3" unique_id=1600677681]
+visible = false
+
+[node name="FeathersR" parent="Bird/Model/Raven/WingR" index="0" unique_id=1396539363]
+layers = 2
+
+[node name="Tail" parent="Bird/Model/Raven" parent_id_path=PackedInt32Array(1093783476, 98110647) index="4" unique_id=1788453209]
+layers = 2
+
+[node name="Folded" parent="Bird/Model/Raven" parent_id_path=PackedInt32Array(1093783476, 98110647) index="5" unique_id=1972878104]
+layers = 2
+
+[node name="Hit" type="StaticBody3D" parent="Bird" unique_id=849960567]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.22, 0)
+collision_layer = 4
+collision_mask = 0
+metadata/label = "Raven"
+
+[node name="Shape" type="CollisionShape3D" parent="Bird/Hit" unique_id=1885680187]
+shape = SubResource("ConvexPolygonShape3D_7ceas")
+
+[node name="Feathers" type="GPUParticles3D" parent="." unique_id=1786815930]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 10.36, 0.7, -3.02)
+cast_shadow = 0
+emitting = false
+amount = 7
+lifetime = 2.8
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-30, -10, -30, 60, 30, 60)
+process_material = SubResource("ShaderMaterial_8ty07")
+draw_pass_1 = ExtResource("5_2qlxp")
+script = ExtResource("6_b6kiu")
+
+[editable path="Bird/Model"]

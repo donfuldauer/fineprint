@@ -1,0 +1,23 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://battlefields/shared/shaders/surface.gdshader" id="1_quh4v"]
+[ext_resource type="Texture2D" path="res://battlefields/vesper/textures/windows.png" id="2_pobcy"]
+[ext_resource type="Texture2D" path="res://battlefields/vesper/textures/environment.exr" id="3_mjfhv"]
+[ext_resource type="Texture2D" path="res://battlefields/vesper/textures/grain.png" id="4_bsqqo"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_quh4v")
+shader_parameter/environment = ExtResource("3_mjfhv")
+shader_parameter/reflection = 1.0
+shader_parameter/grain = ExtResource("4_bsqqo")
+shader_parameter/grain_scale = 0.95
+shader_parameter/relief = 0.6
+shader_parameter/roughness = null
+shader_parameter/moss = Color(0.22091636, 0.26006746, 0.18281268, 1)
+shader_parameter/wet = null
+shader_parameter/highlight = null
+shader_parameter/canopy = ExtResource("2_pobcy")
+shader_parameter/canopy_amount = 0.9
+shader_parameter/canopy_kind = 1
+shader_parameter/lamp_shade = 0.0

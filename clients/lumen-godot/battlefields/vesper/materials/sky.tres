@@ -1,0 +1,8 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://battlefields/vesper/shaders/sky.gdshader" id="1_x2k2f"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_x2k2f")
+shader_parameter/moon = null
