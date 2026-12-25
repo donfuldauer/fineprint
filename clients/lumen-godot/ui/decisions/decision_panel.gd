@@ -175,7 +175,9 @@ func _fit() -> void:
 	var most := tall - 176.0 if UiKit.low(self) else tall * 0.4 if UiKit.phone(self) else minf(tall * 0.52, 480.0)
 	var scroll := part("Scroll") as FitScroll
 	var rest := (scroll.get_parent() as Control).get_combined_minimum_size().y - scroll.get_combined_minimum_size().y
-	scroll.most = maxf(most - 34.0 - rest, 48.0 if UiKit.low(self) else 90.0)
+	# A few pixels too many are no reason for a scroll bar.
+	var needs := (body.get_combined_minimum_size().y) - (most - 34.0 - rest)
+	scroll.most = maxf(most - 34.0 - rest + (needs if needs < 14.0 and not UiKit.low(self) else 0.0), 48.0 if UiKit.low(self) else 90.0)
 
 ## Runs now and after every change.
 func watch(update: Callable) -> void:
@@ -316,7 +318,7 @@ func foldable(rows: int) -> void:
 func _fold(away: bool) -> void:
 	body.set_meta(&"folded", away)
 	for child: Control in body.get_children(): if not child is RichTextLabel: child.visible = not away
-	(part("Folder") as UiButton).icon = UiKit.icon("up" if away else "down", 16)
+	(part("Folder") as UiButton).symbol = "up" if away else "down"
 	part("Folder").accessibility_description = "Hidden" if away else "Shown"
 	folded.emit()
 
@@ -326,9 +328,11 @@ func check(answer: Callable, text: String) -> void:
 	watch(func() -> void:
 		_check += 1
 		var ticket := _check
-		_ask(ctx.legal, answer.call(), func(ok: bool) -> void: if ticket == _check: part("Warn").visible = not ok))
+		_ask(ctx.legal, answer.call(), _warn.bind(ticket)))
 
-## Static, so that a panel that is gone meanwhile does no harm.
+func _warn(ok: bool, ticket: int) -> void: if ticket == _check: part("Warn").visible = not ok
+
+## Static, and `done` is a method: a panel that is gone meanwhile does no harm, but a lambda of it would.
 static func _ask(legal: Callable, answer: Variant, done: Callable) -> void:
 	await (Engine.get_main_loop() as SceneTree).create_timer(0.09).timeout
 	if not legal.is_valid(): return

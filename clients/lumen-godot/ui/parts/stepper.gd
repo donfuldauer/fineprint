@@ -50,6 +50,11 @@ func nudge(by: int) -> void:
 	# Compared before adding, so the largest integers cannot wrap around.
 	put(clampi(now + by, low, high) if (now < high if by > 0 else now > low) else now)
 
+## Fits the narrow panels of small windows.
+func small() -> void:
+	field.custom_minimum_size.x = 41.6
+	add_theme_constant_override(&"separation", 4)
+
 static func parse(text: String) -> Variant:
 	var t := text.strip_edges()
 	if not t.is_valid_int(): return null

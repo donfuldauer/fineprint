@@ -9,6 +9,13 @@ func fill(label: String, face: CardFace, least: int) -> ShareRow:
 	(%Name as Label).text = label
 	(%Least as Label).text = "At least %d" % least
 	(%Least as Label).visible = least > 0
-	(%Lead as Control).tree_entered.connect(func() -> void: if UiKit.room(self).x <= 1000: (%Lead as Control).custom_minimum_size = Vector2(35, 35))
+	tree_entered.connect(_shrink)
 	OptionRow.lead(%Lead, face, "" if face else "person")
 	return self
+
+func _shrink() -> void:
+	if UiKit.room(self).x > 1000: return
+	(%Lead as Control).custom_minimum_size = Vector2(35, 35)
+	for picture in %Lead.get_children(): if picture is CardPicture: (picture as CardPicture).crop(Vector2(35, 35))
+	(%Line as Control).add_theme_constant_override(&"separation", 6)
+	(%Stepper as Stepper).small()

@@ -746,7 +746,6 @@ texture = SubResource("GradientTexture2D_rjrv3")
 
 [sub_resource type="Resource" id="Resource_y1cng"]
 script = ExtResource("6_6eqeh")
-inset = -1.0
 width = 1.0
 color = Color(0.89411765, 0.7647059, 0.5254902, 0.26)
 
@@ -781,7 +780,6 @@ texture = SubResource("GradientTexture2D_24btm")
 
 [sub_resource type="Resource" id="Resource_el1u2"]
 script = ExtResource("6_6eqeh")
-inset = -1.0
 width = 1.0
 color = Color(1, 0.5019608, 0.4, 1)
 
@@ -822,7 +820,6 @@ texture = SubResource("GradientTexture2D_0plt0")
 
 [sub_resource type="Resource" id="Resource_6trpq"]
 script = ExtResource("6_6eqeh")
-inset = -1.0
 width = 1.0
 color = Color(0.89411765, 0.7647059, 0.5254902, 1)
 
@@ -857,7 +854,6 @@ texture = SubResource("GradientTexture2D_oasy5")
 
 [sub_resource type="Resource" id="Resource_63nwq"]
 script = ExtResource("6_6eqeh")
-inset = -1.0
 width = 1.0
 color = Color(0.89411765, 0.7647059, 0.5254902, 1)
 
@@ -892,7 +888,6 @@ texture = SubResource("GradientTexture2D_2o2g4")
 
 [sub_resource type="Resource" id="Resource_gf52r"]
 script = ExtResource("6_6eqeh")
-inset = -1.0
 width = 1.0
 color = Color(0.89411765, 0.7647059, 0.5254902, 0.26)
 
@@ -927,7 +922,6 @@ texture = SubResource("GradientTexture2D_wyfna")
 
 [sub_resource type="Resource" id="Resource_ns5ls"]
 script = ExtResource("6_6eqeh")
-inset = -1.0
 width = 1.0
 color = Color(0.89411765, 0.7647059, 0.5254902, 1)
 
@@ -1832,38 +1826,44 @@ script = ExtResource("7_qx2h7")
 radii = Vector4(99, 99, 99, 99)
 layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_3nvoo"), SubResource("Resource_lt27x"), SubResource("Resource_nkx88")])
 
-[sub_resource type="Resource" id="Resource_482ud"]
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_482ud"]
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+
+[sub_resource type="Resource" id="Resource_tuw0e"]
 script = ExtResource("6_6eqeh")
 offset = Vector2(0, 6)
 blur = 12.0
 color = Color(0, 0, 0, 0.4)
 
-[sub_resource type="Gradient" id="Gradient_tuw0e"]
+[sub_resource type="Gradient" id="Gradient_pdl65"]
 colors = PackedColorArray(0.56078434, 0.49803922, 0.4117647, 1, 0.29803923, 0.2509804, 0.21176471, 1)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_pdl65"]
-gradient = SubResource("Gradient_tuw0e")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_7y0tb"]
+gradient = SubResource("Gradient_pdl65")
 width = 4
 fill_to = Vector2(0, 1)
 
-[sub_resource type="Resource" id="Resource_7y0tb"]
+[sub_resource type="Resource" id="Resource_ofrwl"]
 script = ExtResource("6_6eqeh")
-texture = SubResource("GradientTexture2D_pdl65")
+texture = SubResource("GradientTexture2D_7y0tb")
 
-[sub_resource type="Gradient" id="Gradient_ofrwl"]
+[sub_resource type="Gradient" id="Gradient_5gwwv"]
 colors = PackedColorArray(0.24313726, 0.21176471, 0.22745098, 1, 0.13725491, 0.11764706, 0.13725491, 1)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_5gwwv"]
-gradient = SubResource("Gradient_ofrwl")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_qc8xi"]
+gradient = SubResource("Gradient_5gwwv")
 width = 4
 fill_to = Vector2(0, 1)
 
-[sub_resource type="Resource" id="Resource_qc8xi"]
+[sub_resource type="Resource" id="Resource_g2l7v"]
 script = ExtResource("6_6eqeh")
 inset = 2.0
-texture = SubResource("GradientTexture2D_5gwwv")
+texture = SubResource("GradientTexture2D_qc8xi")
 
-[sub_resource type="StyleBox" id="StyleBox_g2l7v"]
+[sub_resource type="StyleBox" id="StyleBox_2cuxe"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 29.0
@@ -1874,20 +1874,20 @@ script = ExtResource("7_qx2h7")
 shape = 1
 radii = Vector4(0, 0, 0, 0)
 cut = 16.8
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_482ud"), SubResource("Resource_7y0tb"), SubResource("Resource_qc8xi")])
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_tuw0e"), SubResource("Resource_ofrwl"), SubResource("Resource_g2l7v")])
 
-[sub_resource type="Resource" id="Resource_2cuxe"]
+[sub_resource type="Resource" id="Resource_ub6tl"]
 script = ExtResource("6_6eqeh")
 blur = 18.0
 outside = true
 color = Color(1, 0.7764706, 0.41960785, 0.9)
 
-[sub_resource type="Resource" id="Resource_ub6tl"]
+[sub_resource type="Resource" id="Resource_ji8ju"]
 script = ExtResource("6_6eqeh")
 inset = -1.5
 width = 2.0
 
-[sub_resource type="StyleBox" id="StyleBox_ji8ju"]
+[sub_resource type="StyleBox" id="StyleBox_o7jcv"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 0.0
@@ -1898,62 +1898,62 @@ script = ExtResource("7_qx2h7")
 shape = 1
 radii = Vector4(0, 0, 0, 0)
 cut = 17.6
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_2cuxe"), SubResource("Resource_ub6tl")])
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_ub6tl"), SubResource("Resource_ji8ju")])
 
-[sub_resource type="Resource" id="Resource_o7jcv"]
+[sub_resource type="Resource" id="Resource_fywiy"]
 script = ExtResource("6_6eqeh")
 offset = Vector2(0, 6)
 blur = 12.0
 color = Color(0, 0, 0, 0.5)
 
-[sub_resource type="Resource" id="Resource_fywiy"]
+[sub_resource type="Resource" id="Resource_5j5ks"]
 script = ExtResource("6_6eqeh")
 blur = 30.0
 color = Color(1, 0.72, 0.33, 0.8)
 
-[sub_resource type="Gradient" id="Gradient_5j5ks"]
+[sub_resource type="Gradient" id="Gradient_gjf7x"]
 offsets = PackedFloat32Array(0, 0.55, 1)
 colors = PackedColorArray(1, 0.9529412, 0.8235294, 1, 0.7764706, 0.5411765, 0.22745098, 1, 0.43137255, 0.25882354, 0.08235294, 1)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_gjf7x"]
-gradient = SubResource("Gradient_5j5ks")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_0qcbq"]
+gradient = SubResource("Gradient_gjf7x")
 width = 4
 fill_to = Vector2(0, 1)
 
-[sub_resource type="Resource" id="Resource_0qcbq"]
+[sub_resource type="Resource" id="Resource_r2jqj"]
 script = ExtResource("6_6eqeh")
-texture = SubResource("GradientTexture2D_gjf7x")
+texture = SubResource("GradientTexture2D_0qcbq")
 
-[sub_resource type="Gradient" id="Gradient_r2jqj"]
+[sub_resource type="Gradient" id="Gradient_1dkkl"]
 offsets = PackedFloat32Array(0, 0.48, 0.52, 1)
 colors = PackedColorArray(1, 0.8832941, 0.6316471, 1, 0.94529414, 0.7009412, 0.3471765, 1, 0.8468235, 0.55505884, 0.2122353, 1, 0.9197647, 0.67541176, 0.33988237, 1)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_1dkkl"]
-gradient = SubResource("Gradient_r2jqj")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_76pnb"]
+gradient = SubResource("Gradient_1dkkl")
 width = 4
 fill_to = Vector2(0, 1)
 
-[sub_resource type="Resource" id="Resource_76pnb"]
+[sub_resource type="Resource" id="Resource_gig2r"]
 script = ExtResource("6_6eqeh")
 inset = 2.0
-texture = SubResource("GradientTexture2D_1dkkl")
+texture = SubResource("GradientTexture2D_76pnb")
 
-[sub_resource type="Gradient" id="Gradient_gig2r"]
+[sub_resource type="Gradient" id="Gradient_ayjoj"]
 offsets = PackedFloat32Array(0, 0.7)
 colors = PackedColorArray(1, 0.98, 0.88, 0.85, 1, 0.98, 0.88, 0)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_ayjoj"]
-gradient = SubResource("Gradient_gig2r")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_guajd"]
+gradient = SubResource("Gradient_ayjoj")
 fill = 1
 fill_from = Vector2(0.5, 0)
 fill_to = Vector2(0.5, 0.9)
 
-[sub_resource type="Resource" id="Resource_guajd"]
+[sub_resource type="Resource" id="Resource_n6avt"]
 script = ExtResource("6_6eqeh")
 inset = 2.0
-texture = SubResource("GradientTexture2D_ayjoj")
+texture = SubResource("GradientTexture2D_guajd")
 
-[sub_resource type="StyleBox" id="StyleBox_n6avt"]
+[sub_resource type="StyleBox" id="StyleBox_elwnv"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 29.0
@@ -1964,62 +1964,62 @@ script = ExtResource("7_qx2h7")
 shape = 1
 radii = Vector4(0, 0, 0, 0)
 cut = 16.8
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_o7jcv"), SubResource("Resource_fywiy"), SubResource("Resource_0qcbq"), SubResource("Resource_76pnb"), SubResource("Resource_guajd")])
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_fywiy"), SubResource("Resource_5j5ks"), SubResource("Resource_r2jqj"), SubResource("Resource_gig2r"), SubResource("Resource_n6avt")])
 
-[sub_resource type="Resource" id="Resource_elwnv"]
+[sub_resource type="Resource" id="Resource_pur52"]
 script = ExtResource("6_6eqeh")
 offset = Vector2(0, 6)
 blur = 12.0
 color = Color(0, 0, 0, 0.5)
 
-[sub_resource type="Resource" id="Resource_pur52"]
+[sub_resource type="Resource" id="Resource_ev3nx"]
 script = ExtResource("6_6eqeh")
 blur = 20.0
 color = Color(1, 0.72, 0.33, 0.6)
 
-[sub_resource type="Gradient" id="Gradient_ev3nx"]
+[sub_resource type="Gradient" id="Gradient_gwbni"]
 offsets = PackedFloat32Array(0, 0.55, 1)
 colors = PackedColorArray(1, 0.9529412, 0.8235294, 1, 0.7764706, 0.5411765, 0.22745098, 1, 0.43137255, 0.25882354, 0.08235294, 1)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_gwbni"]
-gradient = SubResource("Gradient_ev3nx")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_gk8pn"]
+gradient = SubResource("Gradient_gwbni")
 width = 4
 fill_to = Vector2(0, 1)
 
-[sub_resource type="Resource" id="Resource_gk8pn"]
+[sub_resource type="Resource" id="Resource_dwap7"]
 script = ExtResource("6_6eqeh")
-texture = SubResource("GradientTexture2D_gwbni")
+texture = SubResource("GradientTexture2D_gk8pn")
 
-[sub_resource type="Gradient" id="Gradient_dwap7"]
+[sub_resource type="Gradient" id="Gradient_wynhs"]
 offsets = PackedFloat32Array(0, 0.48, 0.52, 1)
 colors = PackedColorArray(1, 0.8745098, 0.6039216, 1, 0.9411765, 0.6784314, 0.29803923, 1, 0.8352941, 0.52156866, 0.15294118, 1, 0.9137255, 0.6509804, 0.2901961, 1)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_wynhs"]
-gradient = SubResource("Gradient_dwap7")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_1kp0a"]
+gradient = SubResource("Gradient_wynhs")
 width = 4
 fill_to = Vector2(0, 1)
 
-[sub_resource type="Resource" id="Resource_1kp0a"]
+[sub_resource type="Resource" id="Resource_vkh4g"]
 script = ExtResource("6_6eqeh")
 inset = 2.0
-texture = SubResource("GradientTexture2D_wynhs")
+texture = SubResource("GradientTexture2D_1kp0a")
 
-[sub_resource type="Gradient" id="Gradient_vkh4g"]
+[sub_resource type="Gradient" id="Gradient_raa1v"]
 offsets = PackedFloat32Array(0, 0.7)
 colors = PackedColorArray(1, 0.98, 0.88, 0.85, 1, 0.98, 0.88, 0)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_raa1v"]
-gradient = SubResource("Gradient_vkh4g")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_3nyd6"]
+gradient = SubResource("Gradient_raa1v")
 fill = 1
 fill_from = Vector2(0.5, 0)
 fill_to = Vector2(0.5, 0.9)
 
-[sub_resource type="Resource" id="Resource_3nyd6"]
+[sub_resource type="Resource" id="Resource_jjnfn"]
 script = ExtResource("6_6eqeh")
 inset = 2.0
-texture = SubResource("GradientTexture2D_raa1v")
+texture = SubResource("GradientTexture2D_3nyd6")
 
-[sub_resource type="StyleBox" id="StyleBox_jjnfn"]
+[sub_resource type="StyleBox" id="StyleBox_0u4wr"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 29.0
@@ -2030,62 +2030,62 @@ script = ExtResource("7_qx2h7")
 shape = 1
 radii = Vector4(0, 0, 0, 0)
 cut = 16.8
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_elwnv"), SubResource("Resource_pur52"), SubResource("Resource_gk8pn"), SubResource("Resource_1kp0a"), SubResource("Resource_3nyd6")])
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_pur52"), SubResource("Resource_ev3nx"), SubResource("Resource_dwap7"), SubResource("Resource_vkh4g"), SubResource("Resource_jjnfn")])
 
-[sub_resource type="Resource" id="Resource_0u4wr"]
+[sub_resource type="Resource" id="Resource_vyukd"]
 script = ExtResource("6_6eqeh")
 offset = Vector2(0, 6)
 blur = 12.0
 color = Color(0, 0, 0, 0.5)
 
-[sub_resource type="Resource" id="Resource_vyukd"]
+[sub_resource type="Resource" id="Resource_nvpql"]
 script = ExtResource("6_6eqeh")
 blur = 20.0
 color = Color(1, 0.72, 0.33, 0.5)
 
-[sub_resource type="Gradient" id="Gradient_nvpql"]
+[sub_resource type="Gradient" id="Gradient_4btfc"]
 offsets = PackedFloat32Array(0, 0.55, 1)
 colors = PackedColorArray(1, 0.9529412, 0.8235294, 1, 0.7764706, 0.5411765, 0.22745098, 1, 0.43137255, 0.25882354, 0.08235294, 1)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_4btfc"]
-gradient = SubResource("Gradient_nvpql")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_7i15y"]
+gradient = SubResource("Gradient_4btfc")
 width = 4
 fill_to = Vector2(0, 1)
 
-[sub_resource type="Resource" id="Resource_7i15y"]
+[sub_resource type="Resource" id="Resource_2s0rp"]
 script = ExtResource("6_6eqeh")
-texture = SubResource("GradientTexture2D_4btfc")
+texture = SubResource("GradientTexture2D_7i15y")
 
-[sub_resource type="Gradient" id="Gradient_2s0rp"]
+[sub_resource type="Gradient" id="Gradient_rd6yq"]
 offsets = PackedFloat32Array(0, 0.48, 0.52, 1)
 colors = PackedColorArray(1, 0.8745098, 0.6039216, 1, 0.9411765, 0.6784314, 0.29803923, 1, 0.8352941, 0.52156866, 0.15294118, 1, 0.9137255, 0.6509804, 0.2901961, 1)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_rd6yq"]
-gradient = SubResource("Gradient_2s0rp")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_2cksm"]
+gradient = SubResource("Gradient_rd6yq")
 width = 4
 fill_to = Vector2(0, 1)
 
-[sub_resource type="Resource" id="Resource_2cksm"]
+[sub_resource type="Resource" id="Resource_jbwbc"]
 script = ExtResource("6_6eqeh")
 inset = 2.0
-texture = SubResource("GradientTexture2D_rd6yq")
+texture = SubResource("GradientTexture2D_2cksm")
 
-[sub_resource type="Gradient" id="Gradient_jbwbc"]
+[sub_resource type="Gradient" id="Gradient_11ugv"]
 offsets = PackedFloat32Array(0, 0.7)
 colors = PackedColorArray(1, 0.98, 0.88, 0.85, 1, 0.98, 0.88, 0)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_11ugv"]
-gradient = SubResource("Gradient_jbwbc")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_ja7ux"]
+gradient = SubResource("Gradient_11ugv")
 fill = 1
 fill_from = Vector2(0.5, 0)
 fill_to = Vector2(0.5, 0.9)
 
-[sub_resource type="Resource" id="Resource_ja7ux"]
+[sub_resource type="Resource" id="Resource_6jks5"]
 script = ExtResource("6_6eqeh")
 inset = 2.0
-texture = SubResource("GradientTexture2D_11ugv")
+texture = SubResource("GradientTexture2D_ja7ux")
 
-[sub_resource type="StyleBox" id="StyleBox_6jks5"]
+[sub_resource type="StyleBox" id="StyleBox_cre5r"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 29.0
@@ -2096,62 +2096,62 @@ script = ExtResource("7_qx2h7")
 shape = 1
 radii = Vector4(0, 0, 0, 0)
 cut = 16.8
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_0u4wr"), SubResource("Resource_vyukd"), SubResource("Resource_7i15y"), SubResource("Resource_2cksm"), SubResource("Resource_ja7ux")])
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_vyukd"), SubResource("Resource_nvpql"), SubResource("Resource_2s0rp"), SubResource("Resource_jbwbc"), SubResource("Resource_6jks5")])
 
-[sub_resource type="Resource" id="Resource_cre5r"]
+[sub_resource type="Resource" id="Resource_5ilks"]
 script = ExtResource("6_6eqeh")
 offset = Vector2(0, 6)
 blur = 12.0
 color = Color(0, 0, 0, 0.5)
 
-[sub_resource type="Resource" id="Resource_5ilks"]
+[sub_resource type="Resource" id="Resource_6uvne"]
 script = ExtResource("6_6eqeh")
 blur = 20.0
 color = Color(1, 0.72, 0.33, 0.6)
 
-[sub_resource type="Gradient" id="Gradient_6uvne"]
+[sub_resource type="Gradient" id="Gradient_tbeo2"]
 offsets = PackedFloat32Array(0, 0.55, 1)
 colors = PackedColorArray(1, 0.9529412, 0.8235294, 1, 0.7764706, 0.5411765, 0.22745098, 1, 0.43137255, 0.25882354, 0.08235294, 1)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_tbeo2"]
-gradient = SubResource("Gradient_6uvne")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_tpesm"]
+gradient = SubResource("Gradient_tbeo2")
 width = 4
 fill_to = Vector2(0, 1)
 
-[sub_resource type="Resource" id="Resource_tpesm"]
+[sub_resource type="Resource" id="Resource_nghcn"]
 script = ExtResource("6_6eqeh")
-texture = SubResource("GradientTexture2D_tbeo2")
+texture = SubResource("GradientTexture2D_tpesm")
 
-[sub_resource type="Gradient" id="Gradient_nghcn"]
+[sub_resource type="Gradient" id="Gradient_5j2h0"]
 offsets = PackedFloat32Array(0, 0.48, 0.52, 1)
 colors = PackedColorArray(1, 0.8682353, 0.58411765, 1, 0.9382353, 0.662353, 0.26294118, 1, 0.82705885, 0.49764708, 0.11058824, 1, 0.9094118, 0.6335294, 0.2547059, 1)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_5j2h0"]
-gradient = SubResource("Gradient_nghcn")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_xw0d5"]
+gradient = SubResource("Gradient_5j2h0")
 width = 4
 fill_to = Vector2(0, 1)
 
-[sub_resource type="Resource" id="Resource_xw0d5"]
+[sub_resource type="Resource" id="Resource_g23mw"]
 script = ExtResource("6_6eqeh")
 inset = 2.0
-texture = SubResource("GradientTexture2D_5j2h0")
+texture = SubResource("GradientTexture2D_xw0d5")
 
-[sub_resource type="Gradient" id="Gradient_g23mw"]
+[sub_resource type="Gradient" id="Gradient_xvv0d"]
 offsets = PackedFloat32Array(0, 0.7)
 colors = PackedColorArray(1, 0.98, 0.88, 0.85, 1, 0.98, 0.88, 0)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_xvv0d"]
-gradient = SubResource("Gradient_g23mw")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_hvwvk"]
+gradient = SubResource("Gradient_xvv0d")
 fill = 1
 fill_from = Vector2(0.5, 0)
 fill_to = Vector2(0.5, 0.9)
 
-[sub_resource type="Resource" id="Resource_hvwvk"]
+[sub_resource type="Resource" id="Resource_t0y5t"]
 script = ExtResource("6_6eqeh")
 inset = 2.0
-texture = SubResource("GradientTexture2D_xvv0d")
+texture = SubResource("GradientTexture2D_hvwvk")
 
-[sub_resource type="StyleBox" id="StyleBox_t0y5t"]
+[sub_resource type="StyleBox" id="StyleBox_405ja"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 29.0
@@ -2162,13 +2162,7 @@ script = ExtResource("7_qx2h7")
 shape = 1
 radii = Vector4(0, 0, 0, 0)
 cut = 16.8
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_cre5r"), SubResource("Resource_5ilks"), SubResource("Resource_tpesm"), SubResource("Resource_xw0d5"), SubResource("Resource_hvwvk")])
-
-[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_405ja"]
-content_margin_left = 0.0
-content_margin_top = 0.0
-content_margin_right = 0.0
-content_margin_bottom = 0.0
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_5ilks"), SubResource("Resource_6uvne"), SubResource("Resource_nghcn"), SubResource("Resource_g23mw"), SubResource("Resource_t0y5t")])
 
 [sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_x67tr"]
 content_margin_left = 0.0
@@ -2176,20 +2170,26 @@ content_margin_top = 0.0
 content_margin_right = 0.0
 content_margin_bottom = 0.0
 
-[sub_resource type="Resource" id="Resource_jtsfg"]
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_jtsfg"]
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+
+[sub_resource type="Resource" id="Resource_y14gh"]
 script = ExtResource("6_6eqeh")
 offset = Vector2(0, 4)
 blur = 10.0
 outside = true
 color = Color(0, 0, 0, 0.53)
 
-[sub_resource type="Resource" id="Resource_y14gh"]
+[sub_resource type="Resource" id="Resource_nrua1"]
 script = ExtResource("6_6eqeh")
 inset = -1.0
 width = 1.0
 color = Color(0.89411765, 0.7647059, 0.5254902, 0.26)
 
-[sub_resource type="StyleBox" id="StyleBox_nrua1"]
+[sub_resource type="StyleBox" id="StyleBox_2b6gb"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 0.0
@@ -2198,27 +2198,27 @@ content_margin_right = 0.0
 content_margin_bottom = 0.0
 script = ExtResource("7_qx2h7")
 radii = Vector4(5, 5, 5, 5)
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_jtsfg"), SubResource("Resource_y14gh")])
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_y14gh"), SubResource("Resource_nrua1")])
 
-[sub_resource type="Resource" id="Resource_2b6gb"]
+[sub_resource type="Resource" id="Resource_73w6h"]
 script = ExtResource("6_6eqeh")
 inset = -4.0
 width = 3.0
 color = Color(0, 0, 0, 0.5)
 
-[sub_resource type="Resource" id="Resource_73w6h"]
+[sub_resource type="Resource" id="Resource_ntmgt"]
 script = ExtResource("6_6eqeh")
 inset = -1.0
 width = 1.0
 color = Color(0.89411765, 0.7647059, 0.5254902, 1)
 
-[sub_resource type="Resource" id="Resource_ntmgt"]
+[sub_resource type="Resource" id="Resource_w0u76"]
 script = ExtResource("6_6eqeh")
 inset = -5.0
 width = 1.0
 color = Color(0.89411765, 0.7647059, 0.5254902, 0.26)
 
-[sub_resource type="StyleBox" id="StyleBox_w0u76"]
+[sub_resource type="StyleBox" id="StyleBox_jbcsm"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 0.0
@@ -2227,21 +2227,21 @@ content_margin_right = 0.0
 content_margin_bottom = 0.0
 script = ExtResource("7_qx2h7")
 radii = Vector4(99, 99, 99, 99)
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_2b6gb"), SubResource("Resource_73w6h"), SubResource("Resource_ntmgt")])
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_73w6h"), SubResource("Resource_ntmgt"), SubResource("Resource_w0u76")])
 
-[sub_resource type="Resource" id="Resource_jbcsm"]
+[sub_resource type="Resource" id="Resource_cbvqy"]
 script = ExtResource("6_6eqeh")
 blur = 20.0
 outside = true
 color = Color(1, 0.74509805, 0.37254903, 0.7)
 
-[sub_resource type="Resource" id="Resource_cbvqy"]
+[sub_resource type="Resource" id="Resource_rhvnb"]
 script = ExtResource("6_6eqeh")
 inset = -2.0
 width = 2.0
 color = Color(1, 0.9411765, 0.8039216, 1)
 
-[sub_resource type="StyleBox" id="StyleBox_rhvnb"]
+[sub_resource type="StyleBox" id="StyleBox_ajh4l"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 0.0
@@ -2249,22 +2249,22 @@ content_margin_top = 0.0
 content_margin_right = 0.0
 content_margin_bottom = 0.0
 script = ExtResource("7_qx2h7")
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_jbcsm"), SubResource("Resource_cbvqy")])
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_cbvqy"), SubResource("Resource_rhvnb")])
 
-[sub_resource type="Resource" id="Resource_ajh4l"]
+[sub_resource type="Resource" id="Resource_y621a"]
 script = ExtResource("6_6eqeh")
 offset = Vector2(0, 4)
 blur = 10.0
 outside = true
 color = Color(0, 0, 0, 0.53)
 
-[sub_resource type="Resource" id="Resource_y621a"]
+[sub_resource type="Resource" id="Resource_opgn1"]
 script = ExtResource("6_6eqeh")
 inset = -1.0
 width = 1.0
 color = Color(0.89411765, 0.7647059, 0.5254902, 0.26)
 
-[sub_resource type="StyleBox" id="StyleBox_opgn1"]
+[sub_resource type="StyleBox" id="StyleBox_rb6w7"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 0.0
@@ -2273,21 +2273,21 @@ content_margin_right = 0.0
 content_margin_bottom = 0.0
 script = ExtResource("7_qx2h7")
 radii = Vector4(99, 99, 99, 99)
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_ajh4l"), SubResource("Resource_y621a")])
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_y621a"), SubResource("Resource_opgn1")])
 
-[sub_resource type="Resource" id="Resource_rb6w7"]
+[sub_resource type="Resource" id="Resource_5falm"]
 script = ExtResource("6_6eqeh")
 blur = 20.0
 outside = true
 color = Color(1, 0.74509805, 0.37254903, 0.7)
 
-[sub_resource type="Resource" id="Resource_5falm"]
+[sub_resource type="Resource" id="Resource_yser4"]
 script = ExtResource("6_6eqeh")
 inset = -2.0
 width = 2.0
 color = Color(1, 0.9411765, 0.8039216, 1)
 
-[sub_resource type="StyleBox" id="StyleBox_yser4"]
+[sub_resource type="StyleBox" id="StyleBox_8seoc"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 0.0
@@ -2296,21 +2296,21 @@ content_margin_right = 0.0
 content_margin_bottom = 0.0
 script = ExtResource("7_qx2h7")
 radii = Vector4(99, 99, 99, 99)
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_rb6w7"), SubResource("Resource_5falm")])
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_5falm"), SubResource("Resource_yser4")])
 
-[sub_resource type="Resource" id="Resource_8seoc"]
+[sub_resource type="Resource" id="Resource_6oowd"]
 script = ExtResource("6_6eqeh")
 inset = -1.8
 width = 0.8
 color = Color(0.89411765, 0.7647059, 0.5254902, 0.26)
 
-[sub_resource type="Resource" id="Resource_6oowd"]
+[sub_resource type="Resource" id="Resource_r5fue"]
 script = ExtResource("6_6eqeh")
 inset = -1.0
 width = 1.0
 color = Color(0, 0, 0, 0.7)
 
-[sub_resource type="StyleBox" id="StyleBox_r5fue"]
+[sub_resource type="StyleBox" id="StyleBox_p0ed0"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 0.0
@@ -2319,51 +2319,51 @@ content_margin_right = 0.0
 content_margin_bottom = 0.0
 script = ExtResource("7_qx2h7")
 radii = Vector4(4, 4, 4, 4)
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_8seoc"), SubResource("Resource_6oowd")])
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_6oowd"), SubResource("Resource_r5fue")])
 
-[sub_resource type="Resource" id="Resource_p0ed0"]
+[sub_resource type="Resource" id="Resource_ptwis"]
 script = ExtResource("6_6eqeh")
 offset = Vector2(0, 4)
 blur = 12.0
 outside = true
 color = Color(0, 0, 0, 0.45)
 
-[sub_resource type="Resource" id="Resource_ptwis"]
+[sub_resource type="Resource" id="Resource_pm1h3"]
 script = ExtResource("6_6eqeh")
 color = Color(0.078431375, 0.06666667, 0.09411765, 0.82)
 
-[sub_resource type="Gradient" id="Gradient_pm1h3"]
+[sub_resource type="Gradient" id="Gradient_nabo1"]
 offsets = PackedFloat32Array(0, 0.6)
 colors = PackedColorArray(1, 0.8862745, 0.6666667, 0.12, 1, 0.8862745, 0.6666667, 0)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_nabo1"]
-gradient = SubResource("Gradient_pm1h3")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_4hqnv"]
+gradient = SubResource("Gradient_nabo1")
 fill = 1
 fill_from = Vector2(0.5, 0.18)
 fill_to = Vector2(0.5, 1)
 
-[sub_resource type="Resource" id="Resource_4hqnv"]
-script = ExtResource("6_6eqeh")
-texture = SubResource("GradientTexture2D_nabo1")
-
 [sub_resource type="Resource" id="Resource_1ctpq"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_4hqnv")
+
+[sub_resource type="Resource" id="Resource_i8p22"]
 script = ExtResource("6_6eqeh")
 inset = 1.0
 width = 2.0
 color = Color(0.039215688, 0.03137255, 0.047058824, 0.6)
 
-[sub_resource type="Resource" id="Resource_i8p22"]
+[sub_resource type="Resource" id="Resource_55x45"]
 script = ExtResource("6_6eqeh")
 width = 1.0
 color = Color(0.89411765, 0.7647059, 0.5254902, 0.2)
 
-[sub_resource type="Resource" id="Resource_55x45"]
+[sub_resource type="Resource" id="Resource_sn1wt"]
 script = ExtResource("6_6eqeh")
 inset = 3.0
 width = 0.8
 color = Color(0.89411765, 0.7647059, 0.5254902, 0.2)
 
-[sub_resource type="StyleBox" id="StyleBox_sn1wt"]
+[sub_resource type="StyleBox" id="StyleBox_qx338"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 0.0
@@ -2372,57 +2372,57 @@ content_margin_right = 0.0
 content_margin_bottom = 0.0
 script = ExtResource("7_qx2h7")
 radii = Vector4(99, 99, 99, 99)
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_p0ed0"), SubResource("Resource_ptwis"), SubResource("Resource_4hqnv"), SubResource("Resource_1ctpq"), SubResource("Resource_i8p22"), SubResource("Resource_55x45")])
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_ptwis"), SubResource("Resource_pm1h3"), SubResource("Resource_1ctpq"), SubResource("Resource_i8p22"), SubResource("Resource_55x45"), SubResource("Resource_sn1wt")])
 
-[sub_resource type="Resource" id="Resource_qx338"]
+[sub_resource type="Resource" id="Resource_u8ais"]
 script = ExtResource("6_6eqeh")
 offset = Vector2(0, 4)
 blur = 12.0
 outside = true
 color = Color(0, 0, 0, 0.45)
 
-[sub_resource type="Resource" id="Resource_u8ais"]
+[sub_resource type="Resource" id="Resource_mxxqc"]
 script = ExtResource("6_6eqeh")
 blur = 16.0
 outside = true
 color = Color(1, 0.74509805, 0.37254903, 0.4)
 
-[sub_resource type="Resource" id="Resource_mxxqc"]
+[sub_resource type="Resource" id="Resource_2yj37"]
 script = ExtResource("6_6eqeh")
 color = Color(0.078431375, 0.06666667, 0.09411765, 0.82)
 
-[sub_resource type="Gradient" id="Gradient_2yj37"]
+[sub_resource type="Gradient" id="Gradient_37hnu"]
 offsets = PackedFloat32Array(0, 0.6)
 colors = PackedColorArray(1, 0.8862745, 0.6666667, 0.39, 1, 0.8862745, 0.6666667, 0)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_37hnu"]
-gradient = SubResource("Gradient_2yj37")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_76x76"]
+gradient = SubResource("Gradient_37hnu")
 fill = 1
 fill_from = Vector2(0.5, 0.18)
 fill_to = Vector2(0.5, 1)
 
-[sub_resource type="Resource" id="Resource_76x76"]
-script = ExtResource("6_6eqeh")
-texture = SubResource("GradientTexture2D_37hnu")
-
 [sub_resource type="Resource" id="Resource_ii6to"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_76x76")
+
+[sub_resource type="Resource" id="Resource_5foco"]
 script = ExtResource("6_6eqeh")
 inset = 1.0
 width = 2.0
 color = Color(0.039215688, 0.03137255, 0.047058824, 0.6)
 
-[sub_resource type="Resource" id="Resource_5foco"]
+[sub_resource type="Resource" id="Resource_t6xxa"]
 script = ExtResource("6_6eqeh")
 width = 1.0
 color = Color(1, 0.9411765, 0.8039216, 1)
 
-[sub_resource type="Resource" id="Resource_t6xxa"]
+[sub_resource type="Resource" id="Resource_ekpk2"]
 script = ExtResource("6_6eqeh")
 inset = 3.0
 width = 0.8
 color = Color(0.89411765, 0.7647059, 0.5254902, 0.2)
 
-[sub_resource type="StyleBox" id="StyleBox_ekpk2"]
+[sub_resource type="StyleBox" id="StyleBox_c5v7k"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 0.0
@@ -2431,57 +2431,57 @@ content_margin_right = 0.0
 content_margin_bottom = 0.0
 script = ExtResource("7_qx2h7")
 radii = Vector4(99, 99, 99, 99)
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_qx338"), SubResource("Resource_u8ais"), SubResource("Resource_mxxqc"), SubResource("Resource_76x76"), SubResource("Resource_ii6to"), SubResource("Resource_5foco"), SubResource("Resource_t6xxa")])
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_u8ais"), SubResource("Resource_mxxqc"), SubResource("Resource_2yj37"), SubResource("Resource_ii6to"), SubResource("Resource_5foco"), SubResource("Resource_t6xxa"), SubResource("Resource_ekpk2")])
 
-[sub_resource type="Resource" id="Resource_c5v7k"]
+[sub_resource type="Resource" id="Resource_xo60g"]
 script = ExtResource("6_6eqeh")
 offset = Vector2(0, 4)
 blur = 12.0
 outside = true
 color = Color(0, 0, 0, 0.45)
 
-[sub_resource type="Resource" id="Resource_xo60g"]
+[sub_resource type="Resource" id="Resource_krqc4"]
 script = ExtResource("6_6eqeh")
 blur = 16.0
 outside = true
 color = Color(1, 0.74509805, 0.37254903, 0.5)
 
-[sub_resource type="Resource" id="Resource_krqc4"]
+[sub_resource type="Resource" id="Resource_qitxy"]
 script = ExtResource("6_6eqeh")
 color = Color(0.078431375, 0.06666667, 0.09411765, 0.82)
 
-[sub_resource type="Gradient" id="Gradient_qitxy"]
+[sub_resource type="Gradient" id="Gradient_es5xs"]
 offsets = PackedFloat32Array(0, 0.6)
 colors = PackedColorArray(1, 0.8862745, 0.6666667, 0.49, 1, 0.8862745, 0.6666667, 0)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_es5xs"]
-gradient = SubResource("Gradient_qitxy")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_usp3n"]
+gradient = SubResource("Gradient_es5xs")
 fill = 1
 fill_from = Vector2(0.5, 0.18)
 fill_to = Vector2(0.5, 1)
 
-[sub_resource type="Resource" id="Resource_usp3n"]
-script = ExtResource("6_6eqeh")
-texture = SubResource("GradientTexture2D_es5xs")
-
 [sub_resource type="Resource" id="Resource_5v6rq"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_usp3n")
+
+[sub_resource type="Resource" id="Resource_nsb8s"]
 script = ExtResource("6_6eqeh")
 inset = 1.0
 width = 2.0
 color = Color(0.039215688, 0.03137255, 0.047058824, 0.6)
 
-[sub_resource type="Resource" id="Resource_nsb8s"]
+[sub_resource type="Resource" id="Resource_dbna5"]
 script = ExtResource("6_6eqeh")
 width = 1.0
 color = Color(1, 0.9411765, 0.8039216, 1)
 
-[sub_resource type="Resource" id="Resource_dbna5"]
+[sub_resource type="Resource" id="Resource_7plb4"]
 script = ExtResource("6_6eqeh")
 inset = 3.0
 width = 0.8
 color = Color(0.89411765, 0.7647059, 0.5254902, 0.2)
 
-[sub_resource type="StyleBox" id="StyleBox_7plb4"]
+[sub_resource type="StyleBox" id="StyleBox_subt8"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 0.0
@@ -2490,51 +2490,51 @@ content_margin_right = 0.0
 content_margin_bottom = 0.0
 script = ExtResource("7_qx2h7")
 radii = Vector4(99, 99, 99, 99)
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_c5v7k"), SubResource("Resource_xo60g"), SubResource("Resource_krqc4"), SubResource("Resource_usp3n"), SubResource("Resource_5v6rq"), SubResource("Resource_nsb8s"), SubResource("Resource_dbna5")])
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_xo60g"), SubResource("Resource_krqc4"), SubResource("Resource_qitxy"), SubResource("Resource_5v6rq"), SubResource("Resource_nsb8s"), SubResource("Resource_dbna5"), SubResource("Resource_7plb4")])
 
-[sub_resource type="Resource" id="Resource_subt8"]
+[sub_resource type="Resource" id="Resource_uwy0e"]
 script = ExtResource("6_6eqeh")
 offset = Vector2(0, 4)
 blur = 12.0
 outside = true
 color = Color(0, 0, 0, 0.45)
 
-[sub_resource type="Resource" id="Resource_uwy0e"]
+[sub_resource type="Resource" id="Resource_mawnl"]
 script = ExtResource("6_6eqeh")
 color = Color(0.078431375, 0.06666667, 0.09411765, 0.82)
 
-[sub_resource type="Gradient" id="Gradient_mawnl"]
+[sub_resource type="Gradient" id="Gradient_kuk6o"]
 offsets = PackedFloat32Array(0, 0.6)
 colors = PackedColorArray(1, 0.8862745, 0.6666667, 0.24, 1, 0.8862745, 0.6666667, 0)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_kuk6o"]
-gradient = SubResource("Gradient_mawnl")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_x1xw0"]
+gradient = SubResource("Gradient_kuk6o")
 fill = 1
 fill_from = Vector2(0.5, 0.18)
 fill_to = Vector2(0.5, 1)
 
-[sub_resource type="Resource" id="Resource_x1xw0"]
-script = ExtResource("6_6eqeh")
-texture = SubResource("GradientTexture2D_kuk6o")
-
 [sub_resource type="Resource" id="Resource_5gr1v"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_x1xw0")
+
+[sub_resource type="Resource" id="Resource_ggq70"]
 script = ExtResource("6_6eqeh")
 inset = 1.0
 width = 2.0
 color = Color(0.039215688, 0.03137255, 0.047058824, 0.6)
 
-[sub_resource type="Resource" id="Resource_ggq70"]
+[sub_resource type="Resource" id="Resource_24t7y"]
 script = ExtResource("6_6eqeh")
 width = 1.0
 color = Color(0.89411765, 0.7647059, 0.5254902, 0.5)
 
-[sub_resource type="Resource" id="Resource_24t7y"]
+[sub_resource type="Resource" id="Resource_igtks"]
 script = ExtResource("6_6eqeh")
 inset = 3.0
 width = 0.8
 color = Color(0.89411765, 0.7647059, 0.5254902, 0.2)
 
-[sub_resource type="StyleBox" id="StyleBox_igtks"]
+[sub_resource type="StyleBox" id="StyleBox_tbvkb"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 0.0
@@ -2543,57 +2543,57 @@ content_margin_right = 0.0
 content_margin_bottom = 0.0
 script = ExtResource("7_qx2h7")
 radii = Vector4(99, 99, 99, 99)
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_subt8"), SubResource("Resource_uwy0e"), SubResource("Resource_x1xw0"), SubResource("Resource_5gr1v"), SubResource("Resource_ggq70"), SubResource("Resource_24t7y")])
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_uwy0e"), SubResource("Resource_mawnl"), SubResource("Resource_5gr1v"), SubResource("Resource_ggq70"), SubResource("Resource_24t7y"), SubResource("Resource_igtks")])
 
-[sub_resource type="Resource" id="Resource_tbvkb"]
+[sub_resource type="Resource" id="Resource_u0typ"]
 script = ExtResource("6_6eqeh")
 offset = Vector2(0, 4)
 blur = 12.0
 outside = true
 color = Color(0, 0, 0, 0.45)
 
-[sub_resource type="Resource" id="Resource_u0typ"]
+[sub_resource type="Resource" id="Resource_hlugd"]
 script = ExtResource("6_6eqeh")
 blur = 16.0
 outside = true
 color = Color(1, 0.74509805, 0.37254903, 0.4)
 
-[sub_resource type="Resource" id="Resource_hlugd"]
+[sub_resource type="Resource" id="Resource_j3o4m"]
 script = ExtResource("6_6eqeh")
 color = Color(0.078431375, 0.06666667, 0.09411765, 0.82)
 
-[sub_resource type="Gradient" id="Gradient_j3o4m"]
+[sub_resource type="Gradient" id="Gradient_7ddfb"]
 offsets = PackedFloat32Array(0, 0.6)
 colors = PackedColorArray(1, 0.8862745, 0.6666667, 0.44, 1, 0.8862745, 0.6666667, 0)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_7ddfb"]
-gradient = SubResource("Gradient_j3o4m")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_au04l"]
+gradient = SubResource("Gradient_7ddfb")
 fill = 1
 fill_from = Vector2(0.5, 0.18)
 fill_to = Vector2(0.5, 1)
 
-[sub_resource type="Resource" id="Resource_au04l"]
-script = ExtResource("6_6eqeh")
-texture = SubResource("GradientTexture2D_7ddfb")
-
 [sub_resource type="Resource" id="Resource_npxoq"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_au04l")
+
+[sub_resource type="Resource" id="Resource_us84y"]
 script = ExtResource("6_6eqeh")
 inset = 1.0
 width = 2.0
 color = Color(0.039215688, 0.03137255, 0.047058824, 0.6)
 
-[sub_resource type="Resource" id="Resource_us84y"]
+[sub_resource type="Resource" id="Resource_wvnu7"]
 script = ExtResource("6_6eqeh")
 width = 1.0
 color = Color(1, 0.9411765, 0.8039216, 1)
 
-[sub_resource type="Resource" id="Resource_wvnu7"]
+[sub_resource type="Resource" id="Resource_bkall"]
 script = ExtResource("6_6eqeh")
 inset = 3.0
 width = 0.8
 color = Color(0.89411765, 0.7647059, 0.5254902, 0.2)
 
-[sub_resource type="StyleBox" id="StyleBox_bkall"]
+[sub_resource type="StyleBox" id="StyleBox_e6dhl"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 0.0
@@ -2602,13 +2602,7 @@ content_margin_right = 0.0
 content_margin_bottom = 0.0
 script = ExtResource("7_qx2h7")
 radii = Vector4(99, 99, 99, 99)
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_tbvkb"), SubResource("Resource_u0typ"), SubResource("Resource_hlugd"), SubResource("Resource_au04l"), SubResource("Resource_npxoq"), SubResource("Resource_us84y"), SubResource("Resource_wvnu7")])
-
-[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_e6dhl"]
-content_margin_left = 0.0
-content_margin_top = 0.0
-content_margin_right = 0.0
-content_margin_bottom = 0.0
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_u0typ"), SubResource("Resource_hlugd"), SubResource("Resource_j3o4m"), SubResource("Resource_npxoq"), SubResource("Resource_us84y"), SubResource("Resource_wvnu7"), SubResource("Resource_bkall")])
 
 [sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_a2q25"]
 content_margin_left = 0.0
@@ -2616,42 +2610,48 @@ content_margin_top = 0.0
 content_margin_right = 0.0
 content_margin_bottom = 0.0
 
-[sub_resource type="Resource" id="Resource_6kqdi"]
-script = ExtResource("6_6eqeh")
-blur = 56.0
-outside = true
-color = Color(1, 0.74509805, 0.37254903, 0.5)
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_6kqdi"]
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
 
 [sub_resource type="Resource" id="Resource_y6vv5"]
 script = ExtResource("6_6eqeh")
+blur = 56.0
+outside = true
+color = Color(1, 0.74509805, 0.37254903, 0.5)
+
+[sub_resource type="Resource" id="Resource_qnba0"]
+script = ExtResource("6_6eqeh")
 inset = -8.0
 color = Color(0.5529412, 0.42352942, 0.23529412, 1)
 
-[sub_resource type="Resource" id="Resource_qnba0"]
+[sub_resource type="Resource" id="Resource_aoiqd"]
 script = ExtResource("6_6eqeh")
 inset = -7.0
 color = Color(0.07058824, 0.05490196, 0.09019608, 1)
 
-[sub_resource type="Resource" id="Resource_aoiqd"]
+[sub_resource type="Resource" id="Resource_dsyyv"]
 script = ExtResource("6_6eqeh")
 inset = -1.5
 color = Color(0.89411765, 0.7647059, 0.5254902, 1)
 
-[sub_resource type="Gradient" id="Gradient_dsyyv"]
+[sub_resource type="Gradient" id="Gradient_dp4t0"]
 offsets = PackedFloat32Array(0, 0.74)
 colors = PackedColorArray(0.47843137, 0.3529412, 0.20392157, 1, 0.10980392, 0.08235294, 0.1254902, 1)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_dp4t0"]
-gradient = SubResource("Gradient_dsyyv")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_a0twr"]
+gradient = SubResource("Gradient_dp4t0")
 fill = 1
 fill_from = Vector2(0.5, 0.24)
 fill_to = Vector2(0.5, 1.1)
 
-[sub_resource type="Resource" id="Resource_a0twr"]
+[sub_resource type="Resource" id="Resource_7qvjc"]
 script = ExtResource("6_6eqeh")
-texture = SubResource("GradientTexture2D_dp4t0")
+texture = SubResource("GradientTexture2D_a0twr")
 
-[sub_resource type="StyleBox" id="StyleBox_7qvjc"]
+[sub_resource type="StyleBox" id="StyleBox_spxdr"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 0.0
@@ -2660,44 +2660,44 @@ content_margin_right = 0.0
 content_margin_bottom = 0.0
 script = ExtResource("7_qx2h7")
 radii = Vector4(99, 99, 99, 99)
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_6kqdi"), SubResource("Resource_y6vv5"), SubResource("Resource_qnba0"), SubResource("Resource_aoiqd"), SubResource("Resource_a0twr")])
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_y6vv5"), SubResource("Resource_qnba0"), SubResource("Resource_aoiqd"), SubResource("Resource_dsyyv"), SubResource("Resource_7qvjc")])
 
-[sub_resource type="Resource" id="Resource_spxdr"]
+[sub_resource type="Resource" id="Resource_bpp6e"]
 script = ExtResource("6_6eqeh")
 blur = 56.0
 outside = true
 color = Color(1, 0.74509805, 0.37254903, 0.5)
 
-[sub_resource type="Resource" id="Resource_bpp6e"]
+[sub_resource type="Resource" id="Resource_i3lko"]
 script = ExtResource("6_6eqeh")
 inset = -8.0
 color = Color(0.5529412, 0.42352942, 0.23529412, 1)
 
-[sub_resource type="Resource" id="Resource_i3lko"]
+[sub_resource type="Resource" id="Resource_m22jn"]
 script = ExtResource("6_6eqeh")
 inset = -7.0
 color = Color(0.07058824, 0.05490196, 0.09019608, 1)
 
-[sub_resource type="Resource" id="Resource_m22jn"]
+[sub_resource type="Resource" id="Resource_hdu1u"]
 script = ExtResource("6_6eqeh")
 inset = -1.5
 color = Color(0.89411765, 0.7647059, 0.5254902, 1)
 
-[sub_resource type="Gradient" id="Gradient_hdu1u"]
+[sub_resource type="Gradient" id="Gradient_fxatr"]
 offsets = PackedFloat32Array(0, 0.74)
 colors = PackedColorArray(0.2901961, 0.30980393, 0.5254902, 1, 0.078431375, 0.07058824, 0.12156863, 1)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_fxatr"]
-gradient = SubResource("Gradient_hdu1u")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_5ipqv"]
+gradient = SubResource("Gradient_fxatr")
 fill = 1
 fill_from = Vector2(0.5, 0.24)
 fill_to = Vector2(0.5, 1.1)
 
-[sub_resource type="Resource" id="Resource_5ipqv"]
+[sub_resource type="Resource" id="Resource_aw5a1"]
 script = ExtResource("6_6eqeh")
-texture = SubResource("GradientTexture2D_fxatr")
+texture = SubResource("GradientTexture2D_5ipqv")
 
-[sub_resource type="StyleBox" id="StyleBox_aw5a1"]
+[sub_resource type="StyleBox" id="StyleBox_djkys"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 0.0
@@ -2706,33 +2706,33 @@ content_margin_right = 0.0
 content_margin_bottom = 0.0
 script = ExtResource("7_qx2h7")
 radii = Vector4(99, 99, 99, 99)
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_spxdr"), SubResource("Resource_bpp6e"), SubResource("Resource_i3lko"), SubResource("Resource_m22jn"), SubResource("Resource_5ipqv")])
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_bpp6e"), SubResource("Resource_i3lko"), SubResource("Resource_m22jn"), SubResource("Resource_hdu1u"), SubResource("Resource_aw5a1")])
 
-[sub_resource type="Resource" id="Resource_djkys"]
+[sub_resource type="Resource" id="Resource_sr1sd"]
 script = ExtResource("6_6eqeh")
 color = Color(0.07058824, 0.05882353, 0.08627451, 0.74)
 
-[sub_resource type="Resource" id="Resource_sr1sd"]
+[sub_resource type="Resource" id="Resource_wdj48"]
 script = ExtResource("6_6eqeh")
 width = 1.0
 color = Color(0.89411765, 0.7647059, 0.5254902, 0.26)
 
-[sub_resource type="Gradient" id="Gradient_wdj48"]
+[sub_resource type="Gradient" id="Gradient_ci5yc"]
 offsets = PackedFloat32Array(0, 0.05)
 colors = PackedColorArray(1, 0.92156863, 0.74509805, 0.12, 1, 0.92156863, 0.74509805, 0)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_ci5yc"]
-gradient = SubResource("Gradient_wdj48")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_lpc1i"]
+gradient = SubResource("Gradient_ci5yc")
 width = 4
 fill_to = Vector2(0, 1)
 
-[sub_resource type="Resource" id="Resource_lpc1i"]
+[sub_resource type="Resource" id="Resource_i7fur"]
 script = ExtResource("6_6eqeh")
 inset = 1.0
 width = 1.0
-texture = SubResource("GradientTexture2D_ci5yc")
+texture = SubResource("GradientTexture2D_lpc1i")
 
-[sub_resource type="StyleBox" id="StyleBox_i7fur"]
+[sub_resource type="StyleBox" id="StyleBox_54mf0"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 9.0
@@ -2740,13 +2740,7 @@ content_margin_top = 9.0
 content_margin_right = 11.0
 content_margin_bottom = 9.0
 script = ExtResource("7_qx2h7")
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_djkys"), SubResource("Resource_sr1sd"), SubResource("Resource_lpc1i")])
-
-[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_54mf0"]
-content_margin_left = 12.0
-content_margin_top = 3.0
-content_margin_right = 12.0
-content_margin_bottom = 3.0
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_sr1sd"), SubResource("Resource_wdj48"), SubResource("Resource_i7fur")])
 
 [sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_ngmpq"]
 content_margin_left = 12.0
@@ -2754,26 +2748,32 @@ content_margin_top = 3.0
 content_margin_right = 12.0
 content_margin_bottom = 3.0
 
-[sub_resource type="Resource" id="Resource_jm3pr"]
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_jm3pr"]
+content_margin_left = 12.0
+content_margin_top = 3.0
+content_margin_right = 12.0
+content_margin_bottom = 3.0
+
+[sub_resource type="Resource" id="Resource_sl5cq"]
 script = ExtResource("6_6eqeh")
 offset = Vector2(0, 1)
 blur = 8.0
 outside = true
 color = Color(1, 0.7058824, 0.3137255, 0.7)
 
-[sub_resource type="Gradient" id="Gradient_sl5cq"]
+[sub_resource type="Gradient" id="Gradient_dxf83"]
 colors = PackedColorArray(1, 0.9137255, 0.7137255, 1, 0.8980392, 0.6509804, 0.3019608, 1)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_dxf83"]
-gradient = SubResource("Gradient_sl5cq")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_g0lyu"]
+gradient = SubResource("Gradient_dxf83")
 width = 4
 fill_to = Vector2(0, 1)
 
-[sub_resource type="Resource" id="Resource_g0lyu"]
+[sub_resource type="Resource" id="Resource_pcld6"]
 script = ExtResource("6_6eqeh")
-texture = SubResource("GradientTexture2D_dxf83")
+texture = SubResource("GradientTexture2D_g0lyu")
 
-[sub_resource type="StyleBox" id="StyleBox_pcld6"]
+[sub_resource type="StyleBox" id="StyleBox_5op5w"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 12.0
@@ -2782,49 +2782,49 @@ content_margin_right = 12.0
 content_margin_bottom = 3.0
 script = ExtResource("7_qx2h7")
 radii = Vector4(99, 99, 99, 99)
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_jm3pr"), SubResource("Resource_g0lyu")])
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_sl5cq"), SubResource("Resource_pcld6")])
 
-[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_5op5w"]
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_tr711"]
 content_margin_left = 12.0
 content_margin_top = 3.0
 content_margin_right = 12.0
 content_margin_bottom = 3.0
 
-[sub_resource type="Resource" id="Resource_tr711"]
+[sub_resource type="Resource" id="Resource_6k2uj"]
 script = ExtResource("6_6eqeh")
 offset = Vector2(0, 1)
 blur = 7.0
 outside = true
 color = Color(1, 0.7058824, 0.3137255, 0.6)
 
-[sub_resource type="Gradient" id="Gradient_6k2uj"]
+[sub_resource type="Gradient" id="Gradient_h1or2"]
 colors = PackedColorArray(1, 0.8862745, 0.6431373, 1, 0.8666667, 0.60784316, 0.2509804, 1)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_h1or2"]
-gradient = SubResource("Gradient_6k2uj")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_48mvt"]
+gradient = SubResource("Gradient_h1or2")
 width = 4
 fill_to = Vector2(0, 1)
 
-[sub_resource type="Resource" id="Resource_48mvt"]
+[sub_resource type="Resource" id="Resource_ygqmj"]
 script = ExtResource("6_6eqeh")
-texture = SubResource("GradientTexture2D_h1or2")
+texture = SubResource("GradientTexture2D_48mvt")
 
-[sub_resource type="Gradient" id="Gradient_ygqmj"]
+[sub_resource type="Gradient" id="Gradient_oqh4y"]
 offsets = PackedFloat32Array(0, 0.2)
 colors = PackedColorArray(1, 1, 1, 0.5, 1, 1, 1, 0)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_oqh4y"]
-gradient = SubResource("Gradient_ygqmj")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_b24j3"]
+gradient = SubResource("Gradient_oqh4y")
 width = 4
 fill_to = Vector2(0, 1)
 
-[sub_resource type="Resource" id="Resource_b24j3"]
+[sub_resource type="Resource" id="Resource_7etbe"]
 script = ExtResource("6_6eqeh")
 inset = 0.5
 width = 1.0
-texture = SubResource("GradientTexture2D_oqh4y")
+texture = SubResource("GradientTexture2D_b24j3")
 
-[sub_resource type="StyleBox" id="StyleBox_7etbe"]
+[sub_resource type="StyleBox" id="StyleBox_antqt"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 12.0
@@ -2833,19 +2833,19 @@ content_margin_right = 12.0
 content_margin_bottom = 3.0
 script = ExtResource("7_qx2h7")
 radii = Vector4(99, 99, 99, 99)
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_tr711"), SubResource("Resource_48mvt"), SubResource("Resource_b24j3")])
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_6k2uj"), SubResource("Resource_ygqmj"), SubResource("Resource_7etbe")])
 
-[sub_resource type="Resource" id="Resource_antqt"]
+[sub_resource type="Resource" id="Resource_xpuw5"]
 script = ExtResource("6_6eqeh")
 color = Color(0.023529412, 0.019607844, 0.03529412, 0.55)
 
-[sub_resource type="Resource" id="Resource_xpuw5"]
+[sub_resource type="Resource" id="Resource_p6gv2"]
 script = ExtResource("6_6eqeh")
 inset = -1.0
 width = 1.0
 color = Color(0.89411765, 0.7647059, 0.5254902, 0.26)
 
-[sub_resource type="StyleBox" id="StyleBox_p6gv2"]
+[sub_resource type="StyleBox" id="StyleBox_omf0x"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 3.0
@@ -2854,18 +2854,18 @@ content_margin_right = 3.0
 content_margin_bottom = 3.0
 script = ExtResource("7_qx2h7")
 radii = Vector4(99, 99, 99, 99)
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_antqt"), SubResource("Resource_xpuw5")])
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_xpuw5"), SubResource("Resource_p6gv2")])
 
-[sub_resource type="Resource" id="Resource_omf0x"]
+[sub_resource type="Resource" id="Resource_ys8cm"]
 script = ExtResource("6_6eqeh")
 color = Color(1, 0.9254902, 0.78431374, 0.06)
 
-[sub_resource type="Resource" id="Resource_ys8cm"]
+[sub_resource type="Resource" id="Resource_bec1f"]
 script = ExtResource("6_6eqeh")
 width = 1.0
 color = Color(0.89411765, 0.7647059, 0.5254902, 0.15)
 
-[sub_resource type="StyleBox" id="StyleBox_bec1f"]
+[sub_resource type="StyleBox" id="StyleBox_g8hys"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 7.0
@@ -2874,33 +2874,33 @@ content_margin_right = 7.0
 content_margin_bottom = 7.0
 script = ExtResource("7_qx2h7")
 radii = Vector4(5, 5, 5, 5)
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_omf0x"), SubResource("Resource_ys8cm")])
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_ys8cm"), SubResource("Resource_bec1f")])
 
-[sub_resource type="Gradient" id="Gradient_g8hys"]
+[sub_resource type="Gradient" id="Gradient_umhjk"]
 offsets = PackedFloat32Array(0, 0.62, 1)
 colors = PackedColorArray(0.050980393, 0.043137256, 0.06666667, 0.86, 0.050980393, 0.043137256, 0.06666667, 0.86, 0.050980393, 0.043137256, 0.06666667, 0)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_umhjk"]
-gradient = SubResource("Gradient_g8hys")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_mews2"]
+gradient = SubResource("Gradient_umhjk")
 height = 4
 
-[sub_resource type="Resource" id="Resource_mews2"]
+[sub_resource type="Resource" id="Resource_ilde8"]
 script = ExtResource("6_6eqeh")
-texture = SubResource("GradientTexture2D_umhjk")
+texture = SubResource("GradientTexture2D_mews2")
 
-[sub_resource type="Gradient" id="Gradient_ilde8"]
+[sub_resource type="Gradient" id="Gradient_8qhg3"]
 colors = PackedColorArray(0.89411765, 0.7647059, 0.5254902, 0.7, 0.89411765, 0.7647059, 0.5254902, 0)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_8qhg3"]
-gradient = SubResource("Gradient_ilde8")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_ujw1t"]
+gradient = SubResource("Gradient_8qhg3")
 height = 4
 
-[sub_resource type="Resource" id="Resource_ujw1t"]
+[sub_resource type="Resource" id="Resource_w6lq0"]
 script = ExtResource("6_6eqeh")
 width = 1.0
-texture = SubResource("GradientTexture2D_8qhg3")
+texture = SubResource("GradientTexture2D_ujw1t")
 
-[sub_resource type="StyleBox" id="StyleBox_w6lq0"]
+[sub_resource type="StyleBox" id="StyleBox_hwqnb"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 22.0
@@ -2909,15 +2909,15 @@ content_margin_right = 16.0
 content_margin_bottom = 4.0
 script = ExtResource("7_qx2h7")
 radii = Vector4(0, 0, 0, 0)
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_mews2"), SubResource("Resource_ujw1t")])
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_ilde8"), SubResource("Resource_w6lq0")])
 
-[sub_resource type="Resource" id="Resource_hwqnb"]
+[sub_resource type="Resource" id="Resource_55kbr"]
 script = ExtResource("6_6eqeh")
 inset = -5.0
 width = 2.0
 color = Color(1, 0.9411765, 0.8039216, 1)
 
-[sub_resource type="StyleBox" id="StyleBox_55kbr"]
+[sub_resource type="StyleBox" id="StyleBox_28u00"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 0.0
@@ -2926,61 +2926,61 @@ content_margin_right = 0.0
 content_margin_bottom = 0.0
 script = ExtResource("7_qx2h7")
 radii = Vector4(10, 18, 18, 10)
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_hwqnb")])
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_55kbr")])
 
-[sub_resource type="Resource" id="Resource_28u00"]
+[sub_resource type="Resource" id="Resource_yhwd1"]
 script = ExtResource("6_6eqeh")
 offset = Vector2(0, 6)
 blur = 16.0
 outside = true
 color = Color(0, 0, 0, 0.67)
 
-[sub_resource type="Gradient" id="Gradient_yhwd1"]
+[sub_resource type="Gradient" id="Gradient_3k1ve"]
 offsets = PackedFloat32Array(0, 0.6, 1)
 colors = PackedColorArray(0.1629804, 0.14854902, 0.17741176, 1, 0.14494118, 0.13411765, 0.15937255, 0.95, 0.14494118, 0.13411765, 0.15937255, 0.95)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_3k1ve"]
-gradient = SubResource("Gradient_yhwd1")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_tnu4v"]
+gradient = SubResource("Gradient_3k1ve")
 height = 4
 
-[sub_resource type="Resource" id="Resource_tnu4v"]
+[sub_resource type="Resource" id="Resource_leghk"]
 script = ExtResource("6_6eqeh")
-texture = SubResource("GradientTexture2D_3k1ve")
+texture = SubResource("GradientTexture2D_tnu4v")
 
-[sub_resource type="Gradient" id="Gradient_leghk"]
+[sub_resource type="Gradient" id="Gradient_0x777"]
 offsets = PackedFloat32Array(0, 0.05)
 colors = PackedColorArray(1, 1, 1, 0.13, 1, 1, 1, 0)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_0x777"]
-gradient = SubResource("Gradient_leghk")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_uu8tp"]
+gradient = SubResource("Gradient_0x777")
 width = 4
 fill_to = Vector2(0, 1)
-
-[sub_resource type="Resource" id="Resource_uu8tp"]
-script = ExtResource("6_6eqeh")
-inset = 1.0
-width = 1.0
-texture = SubResource("GradientTexture2D_0x777")
 
 [sub_resource type="Resource" id="Resource_t8lh6"]
 script = ExtResource("6_6eqeh")
+inset = 1.0
+width = 1.0
+texture = SubResource("GradientTexture2D_uu8tp")
+
+[sub_resource type="Resource" id="Resource_5encr"]
+script = ExtResource("6_6eqeh")
 width = 1.0
 color = Color(1, 0.7764706, 0.41960785, 0.6)
 
-[sub_resource type="Gradient" id="Gradient_5encr"]
+[sub_resource type="Gradient" id="Gradient_ssr1p"]
 offsets = PackedFloat32Array(0, 0.0155, 0.0157, 1)
 colors = PackedColorArray(1, 0.7764706, 0.41960785, 1, 1, 0.7764706, 0.41960785, 1, 1, 0.7764706, 0.41960785, 0, 1, 0.7764706, 0.41960785, 0)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_ssr1p"]
-gradient = SubResource("Gradient_5encr")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_d8ddo"]
+gradient = SubResource("Gradient_ssr1p")
 width = 1024
 height = 4
 
-[sub_resource type="Resource" id="Resource_d8ddo"]
+[sub_resource type="Resource" id="Resource_efwaq"]
 script = ExtResource("6_6eqeh")
-texture = SubResource("GradientTexture2D_ssr1p")
+texture = SubResource("GradientTexture2D_d8ddo")
 
-[sub_resource type="StyleBox" id="StyleBox_efwaq"]
+[sub_resource type="StyleBox" id="StyleBox_jiqwn"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 10.4
@@ -2989,61 +2989,61 @@ content_margin_right = 12.8
 content_margin_bottom = 4.8
 script = ExtResource("7_qx2h7")
 radii = Vector4(6, 14, 14, 6)
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_28u00"), SubResource("Resource_tnu4v"), SubResource("Resource_uu8tp"), SubResource("Resource_t8lh6"), SubResource("Resource_d8ddo")])
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_yhwd1"), SubResource("Resource_leghk"), SubResource("Resource_t8lh6"), SubResource("Resource_5encr"), SubResource("Resource_efwaq")])
 
-[sub_resource type="Resource" id="Resource_jiqwn"]
+[sub_resource type="Resource" id="Resource_wv8pg"]
 script = ExtResource("6_6eqeh")
 offset = Vector2(0, 6)
 blur = 16.0
 outside = true
 color = Color(0, 0, 0, 0.67)
 
-[sub_resource type="Gradient" id="Gradient_wv8pg"]
+[sub_resource type="Gradient" id="Gradient_mjok4"]
 offsets = PackedFloat32Array(0, 0.6, 1)
 colors = PackedColorArray(0.09019608, 0.07450981, 0.105882354, 1, 0.07058824, 0.05882353, 0.08627451, 0.95, 0.07058824, 0.05882353, 0.08627451, 0.95)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_mjok4"]
-gradient = SubResource("Gradient_wv8pg")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_neb30"]
+gradient = SubResource("Gradient_mjok4")
 height = 4
 
-[sub_resource type="Resource" id="Resource_neb30"]
+[sub_resource type="Resource" id="Resource_vwro6"]
 script = ExtResource("6_6eqeh")
-texture = SubResource("GradientTexture2D_mjok4")
+texture = SubResource("GradientTexture2D_neb30")
 
-[sub_resource type="Gradient" id="Gradient_vwro6"]
+[sub_resource type="Gradient" id="Gradient_ky77m"]
 offsets = PackedFloat32Array(0, 0.05)
 colors = PackedColorArray(1, 1, 1, 0.13, 1, 1, 1, 0)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_ky77m"]
-gradient = SubResource("Gradient_vwro6")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_alm0f"]
+gradient = SubResource("Gradient_ky77m")
 width = 4
 fill_to = Vector2(0, 1)
-
-[sub_resource type="Resource" id="Resource_alm0f"]
-script = ExtResource("6_6eqeh")
-inset = 1.0
-width = 1.0
-texture = SubResource("GradientTexture2D_ky77m")
 
 [sub_resource type="Resource" id="Resource_x6w22"]
 script = ExtResource("6_6eqeh")
+inset = 1.0
+width = 1.0
+texture = SubResource("GradientTexture2D_alm0f")
+
+[sub_resource type="Resource" id="Resource_j3ann"]
+script = ExtResource("6_6eqeh")
 width = 1.0
 color = Color(1, 0.7764706, 0.41960785, 0.6)
 
-[sub_resource type="Gradient" id="Gradient_j3ann"]
+[sub_resource type="Gradient" id="Gradient_syue6"]
 offsets = PackedFloat32Array(0, 0.0155, 0.0157, 1)
 colors = PackedColorArray(1, 0.7764706, 0.41960785, 1, 1, 0.7764706, 0.41960785, 1, 1, 0.7764706, 0.41960785, 0, 1, 0.7764706, 0.41960785, 0)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_syue6"]
-gradient = SubResource("Gradient_j3ann")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_w8pbe"]
+gradient = SubResource("Gradient_syue6")
 width = 1024
 height = 4
 
-[sub_resource type="Resource" id="Resource_w8pbe"]
+[sub_resource type="Resource" id="Resource_arv4h"]
 script = ExtResource("6_6eqeh")
-texture = SubResource("GradientTexture2D_syue6")
+texture = SubResource("GradientTexture2D_w8pbe")
 
-[sub_resource type="StyleBox" id="StyleBox_arv4h"]
+[sub_resource type="StyleBox" id="StyleBox_pr6km"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 10.4
@@ -3052,15 +3052,15 @@ content_margin_right = 12.8
 content_margin_bottom = 4.8
 script = ExtResource("7_qx2h7")
 radii = Vector4(6, 14, 14, 6)
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_jiqwn"), SubResource("Resource_neb30"), SubResource("Resource_alm0f"), SubResource("Resource_x6w22"), SubResource("Resource_w8pbe")])
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_wv8pg"), SubResource("Resource_vwro6"), SubResource("Resource_x6w22"), SubResource("Resource_j3ann"), SubResource("Resource_arv4h")])
 
-[sub_resource type="Resource" id="Resource_pr6km"]
+[sub_resource type="Resource" id="Resource_6vpmk"]
 script = ExtResource("6_6eqeh")
 inset = -5.0
 width = 2.0
 color = Color(1, 0.9411765, 0.8039216, 1)
 
-[sub_resource type="StyleBox" id="StyleBox_6vpmk"]
+[sub_resource type="StyleBox" id="StyleBox_7mnin"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 0.0
@@ -3069,67 +3069,67 @@ content_margin_right = 0.0
 content_margin_bottom = 0.0
 script = ExtResource("7_qx2h7")
 radii = Vector4(10, 18, 18, 10)
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_pr6km")])
-
-[sub_resource type="Resource" id="Resource_7mnin"]
-script = ExtResource("6_6eqeh")
-offset = Vector2(0, 6)
-blur = 16.0
-outside = true
-color = Color(0, 0, 0, 0.67)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_6vpmk")])
 
 [sub_resource type="Resource" id="Resource_26brx"]
 script = ExtResource("6_6eqeh")
+offset = Vector2(0, 6)
+blur = 16.0
+outside = true
+color = Color(0, 0, 0, 0.67)
+
+[sub_resource type="Resource" id="Resource_qeto8"]
+script = ExtResource("6_6eqeh")
 blur = 20.0
 outside = true
 color = Color(1, 0.7764706, 0.41960785, 0.45)
 
-[sub_resource type="Gradient" id="Gradient_qeto8"]
+[sub_resource type="Gradient" id="Gradient_e6evk"]
 offsets = PackedFloat32Array(0, 0.6, 1)
 colors = PackedColorArray(0.1629804, 0.14854902, 0.17741176, 1, 0.14494118, 0.13411765, 0.15937255, 0.95, 0.14494118, 0.13411765, 0.15937255, 0.95)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_e6evk"]
-gradient = SubResource("Gradient_qeto8")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_3dvdy"]
+gradient = SubResource("Gradient_e6evk")
 height = 4
 
-[sub_resource type="Resource" id="Resource_3dvdy"]
+[sub_resource type="Resource" id="Resource_agijh"]
 script = ExtResource("6_6eqeh")
-texture = SubResource("GradientTexture2D_e6evk")
+texture = SubResource("GradientTexture2D_3dvdy")
 
-[sub_resource type="Gradient" id="Gradient_agijh"]
+[sub_resource type="Gradient" id="Gradient_bs808"]
 offsets = PackedFloat32Array(0, 0.05)
 colors = PackedColorArray(1, 1, 1, 0.13, 1, 1, 1, 0)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_bs808"]
-gradient = SubResource("Gradient_agijh")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_u3744"]
+gradient = SubResource("Gradient_bs808")
 width = 4
 fill_to = Vector2(0, 1)
-
-[sub_resource type="Resource" id="Resource_u3744"]
-script = ExtResource("6_6eqeh")
-inset = 1.0
-width = 1.0
-texture = SubResource("GradientTexture2D_bs808")
 
 [sub_resource type="Resource" id="Resource_yhl7f"]
 script = ExtResource("6_6eqeh")
+inset = 1.0
+width = 1.0
+texture = SubResource("GradientTexture2D_u3744")
+
+[sub_resource type="Resource" id="Resource_4f88o"]
+script = ExtResource("6_6eqeh")
 width = 1.0
 color = Color(1, 0.7764706, 0.41960785, 1)
 
-[sub_resource type="Gradient" id="Gradient_4f88o"]
+[sub_resource type="Gradient" id="Gradient_s4quu"]
 offsets = PackedFloat32Array(0, 0.0155, 0.0157, 1)
 colors = PackedColorArray(1, 0.7764706, 0.41960785, 1, 1, 0.7764706, 0.41960785, 1, 1, 0.7764706, 0.41960785, 0, 1, 0.7764706, 0.41960785, 0)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_s4quu"]
-gradient = SubResource("Gradient_4f88o")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_mhakg"]
+gradient = SubResource("Gradient_s4quu")
 width = 1024
 height = 4
 
-[sub_resource type="Resource" id="Resource_mhakg"]
+[sub_resource type="Resource" id="Resource_1s3jb"]
 script = ExtResource("6_6eqeh")
-texture = SubResource("GradientTexture2D_s4quu")
+texture = SubResource("GradientTexture2D_mhakg")
 
-[sub_resource type="StyleBox" id="StyleBox_1s3jb"]
+[sub_resource type="StyleBox" id="StyleBox_3kc86"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 10.4
@@ -3138,67 +3138,67 @@ content_margin_right = 12.8
 content_margin_bottom = 4.8
 script = ExtResource("7_qx2h7")
 radii = Vector4(6, 14, 14, 6)
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_7mnin"), SubResource("Resource_26brx"), SubResource("Resource_3dvdy"), SubResource("Resource_u3744"), SubResource("Resource_yhl7f"), SubResource("Resource_mhakg")])
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_26brx"), SubResource("Resource_qeto8"), SubResource("Resource_agijh"), SubResource("Resource_yhl7f"), SubResource("Resource_4f88o"), SubResource("Resource_1s3jb")])
 
-[sub_resource type="Resource" id="Resource_3kc86"]
+[sub_resource type="Resource" id="Resource_wq8kc"]
 script = ExtResource("6_6eqeh")
 offset = Vector2(0, 6)
 blur = 16.0
 outside = true
 color = Color(0, 0, 0, 0.67)
 
-[sub_resource type="Resource" id="Resource_wq8kc"]
+[sub_resource type="Resource" id="Resource_rh6f6"]
 script = ExtResource("6_6eqeh")
 blur = 20.0
 outside = true
 color = Color(1, 0.7764706, 0.41960785, 0.45)
 
-[sub_resource type="Gradient" id="Gradient_rh6f6"]
+[sub_resource type="Gradient" id="Gradient_lq2jj"]
 offsets = PackedFloat32Array(0, 0.6, 1)
 colors = PackedColorArray(0.09019608, 0.07450981, 0.105882354, 1, 0.07058824, 0.05882353, 0.08627451, 0.95, 0.07058824, 0.05882353, 0.08627451, 0.95)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_lq2jj"]
-gradient = SubResource("Gradient_rh6f6")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_yaiyy"]
+gradient = SubResource("Gradient_lq2jj")
 height = 4
 
-[sub_resource type="Resource" id="Resource_yaiyy"]
+[sub_resource type="Resource" id="Resource_wekyw"]
 script = ExtResource("6_6eqeh")
-texture = SubResource("GradientTexture2D_lq2jj")
+texture = SubResource("GradientTexture2D_yaiyy")
 
-[sub_resource type="Gradient" id="Gradient_wekyw"]
+[sub_resource type="Gradient" id="Gradient_u2cxi"]
 offsets = PackedFloat32Array(0, 0.05)
 colors = PackedColorArray(1, 1, 1, 0.13, 1, 1, 1, 0)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_u2cxi"]
-gradient = SubResource("Gradient_wekyw")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_yms6u"]
+gradient = SubResource("Gradient_u2cxi")
 width = 4
 fill_to = Vector2(0, 1)
 
-[sub_resource type="Resource" id="Resource_yms6u"]
+[sub_resource type="Resource" id="Resource_vdfx4"]
 script = ExtResource("6_6eqeh")
 inset = 1.0
 width = 1.0
-texture = SubResource("GradientTexture2D_u2cxi")
+texture = SubResource("GradientTexture2D_yms6u")
 
-[sub_resource type="Resource" id="Resource_vdfx4"]
+[sub_resource type="Resource" id="Resource_fc17u"]
 script = ExtResource("6_6eqeh")
 width = 1.0
 color = Color(1, 0.7764706, 0.41960785, 1)
 
-[sub_resource type="Gradient" id="Gradient_fc17u"]
+[sub_resource type="Gradient" id="Gradient_rs6om"]
 offsets = PackedFloat32Array(0, 0.0155, 0.0157, 1)
 colors = PackedColorArray(1, 0.7764706, 0.41960785, 1, 1, 0.7764706, 0.41960785, 1, 1, 0.7764706, 0.41960785, 0, 1, 0.7764706, 0.41960785, 0)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_rs6om"]
-gradient = SubResource("Gradient_fc17u")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_yw7jn"]
+gradient = SubResource("Gradient_rs6om")
 width = 1024
 height = 4
 
-[sub_resource type="Resource" id="Resource_yw7jn"]
+[sub_resource type="Resource" id="Resource_qabq4"]
 script = ExtResource("6_6eqeh")
-texture = SubResource("GradientTexture2D_rs6om")
+texture = SubResource("GradientTexture2D_yw7jn")
 
-[sub_resource type="StyleBox" id="StyleBox_qabq4"]
+[sub_resource type="StyleBox" id="StyleBox_y5umx"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 10.4
@@ -3207,15 +3207,15 @@ content_margin_right = 12.8
 content_margin_bottom = 4.8
 script = ExtResource("7_qx2h7")
 radii = Vector4(6, 14, 14, 6)
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_3kc86"), SubResource("Resource_wq8kc"), SubResource("Resource_yaiyy"), SubResource("Resource_yms6u"), SubResource("Resource_vdfx4"), SubResource("Resource_yw7jn")])
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_wq8kc"), SubResource("Resource_rh6f6"), SubResource("Resource_wekyw"), SubResource("Resource_vdfx4"), SubResource("Resource_fc17u"), SubResource("Resource_qabq4")])
 
-[sub_resource type="Resource" id="Resource_y5umx"]
+[sub_resource type="Resource" id="Resource_u5op3"]
 script = ExtResource("6_6eqeh")
 inset = -5.0
 width = 2.0
 color = Color(1, 0.9411765, 0.8039216, 1)
 
-[sub_resource type="StyleBox" id="StyleBox_u5op3"]
+[sub_resource type="StyleBox" id="StyleBox_0d653"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 0.0
@@ -3224,61 +3224,61 @@ content_margin_right = 0.0
 content_margin_bottom = 0.0
 script = ExtResource("7_qx2h7")
 radii = Vector4(10, 18, 18, 10)
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_y5umx")])
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_u5op3")])
 
-[sub_resource type="Resource" id="Resource_0d653"]
+[sub_resource type="Resource" id="Resource_lcxe1"]
 script = ExtResource("6_6eqeh")
 offset = Vector2(0, 6)
 blur = 16.0
 outside = true
 color = Color(0, 0, 0, 0.67)
 
-[sub_resource type="Gradient" id="Gradient_lcxe1"]
+[sub_resource type="Gradient" id="Gradient_q4dvb"]
 offsets = PackedFloat32Array(0, 0.6, 1)
 colors = PackedColorArray(0.1629804, 0.14854902, 0.17741176, 1, 0.14494118, 0.13411765, 0.15937255, 0.95, 0.14494118, 0.13411765, 0.15937255, 0.95)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_q4dvb"]
-gradient = SubResource("Gradient_lcxe1")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_5gyfp"]
+gradient = SubResource("Gradient_q4dvb")
 height = 4
 
-[sub_resource type="Resource" id="Resource_5gyfp"]
+[sub_resource type="Resource" id="Resource_4p0y6"]
 script = ExtResource("6_6eqeh")
-texture = SubResource("GradientTexture2D_q4dvb")
+texture = SubResource("GradientTexture2D_5gyfp")
 
-[sub_resource type="Gradient" id="Gradient_4p0y6"]
+[sub_resource type="Gradient" id="Gradient_cta7e"]
 offsets = PackedFloat32Array(0, 0.05)
 colors = PackedColorArray(1, 1, 1, 0.13, 1, 1, 1, 0)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_cta7e"]
-gradient = SubResource("Gradient_4p0y6")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_d5t11"]
+gradient = SubResource("Gradient_cta7e")
 width = 4
 fill_to = Vector2(0, 1)
-
-[sub_resource type="Resource" id="Resource_d5t11"]
-script = ExtResource("6_6eqeh")
-inset = 1.0
-width = 1.0
-texture = SubResource("GradientTexture2D_cta7e")
 
 [sub_resource type="Resource" id="Resource_v85fj"]
 script = ExtResource("6_6eqeh")
+inset = 1.0
+width = 1.0
+texture = SubResource("GradientTexture2D_d5t11")
+
+[sub_resource type="Resource" id="Resource_j6arm"]
+script = ExtResource("6_6eqeh")
 width = 1.0
 color = Color(1, 0.49019608, 0.38431373, 0.6)
 
-[sub_resource type="Gradient" id="Gradient_j6arm"]
+[sub_resource type="Gradient" id="Gradient_h83uo"]
 offsets = PackedFloat32Array(0, 0.0155, 0.0157, 1)
 colors = PackedColorArray(1, 0.49019608, 0.38431373, 1, 1, 0.49019608, 0.38431373, 1, 1, 0.49019608, 0.38431373, 0, 1, 0.49019608, 0.38431373, 0)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_h83uo"]
-gradient = SubResource("Gradient_j6arm")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_80q3q"]
+gradient = SubResource("Gradient_h83uo")
 width = 1024
 height = 4
 
-[sub_resource type="Resource" id="Resource_80q3q"]
+[sub_resource type="Resource" id="Resource_5uj6p"]
 script = ExtResource("6_6eqeh")
-texture = SubResource("GradientTexture2D_h83uo")
+texture = SubResource("GradientTexture2D_80q3q")
 
-[sub_resource type="StyleBox" id="StyleBox_5uj6p"]
+[sub_resource type="StyleBox" id="StyleBox_6n167"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 10.4
@@ -3287,61 +3287,61 @@ content_margin_right = 12.8
 content_margin_bottom = 4.8
 script = ExtResource("7_qx2h7")
 radii = Vector4(6, 14, 14, 6)
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_0d653"), SubResource("Resource_5gyfp"), SubResource("Resource_d5t11"), SubResource("Resource_v85fj"), SubResource("Resource_80q3q")])
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_lcxe1"), SubResource("Resource_4p0y6"), SubResource("Resource_v85fj"), SubResource("Resource_j6arm"), SubResource("Resource_5uj6p")])
 
-[sub_resource type="Resource" id="Resource_6n167"]
+[sub_resource type="Resource" id="Resource_tcd5k"]
 script = ExtResource("6_6eqeh")
 offset = Vector2(0, 6)
 blur = 16.0
 outside = true
 color = Color(0, 0, 0, 0.67)
 
-[sub_resource type="Gradient" id="Gradient_tcd5k"]
+[sub_resource type="Gradient" id="Gradient_12odx"]
 offsets = PackedFloat32Array(0, 0.6, 1)
 colors = PackedColorArray(0.09019608, 0.07450981, 0.105882354, 1, 0.07058824, 0.05882353, 0.08627451, 0.95, 0.07058824, 0.05882353, 0.08627451, 0.95)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_12odx"]
-gradient = SubResource("Gradient_tcd5k")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_qqgvt"]
+gradient = SubResource("Gradient_12odx")
 height = 4
 
-[sub_resource type="Resource" id="Resource_qqgvt"]
+[sub_resource type="Resource" id="Resource_2noys"]
 script = ExtResource("6_6eqeh")
-texture = SubResource("GradientTexture2D_12odx")
+texture = SubResource("GradientTexture2D_qqgvt")
 
-[sub_resource type="Gradient" id="Gradient_2noys"]
+[sub_resource type="Gradient" id="Gradient_5a5gp"]
 offsets = PackedFloat32Array(0, 0.05)
 colors = PackedColorArray(1, 1, 1, 0.13, 1, 1, 1, 0)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_5a5gp"]
-gradient = SubResource("Gradient_2noys")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_yjvhw"]
+gradient = SubResource("Gradient_5a5gp")
 width = 4
 fill_to = Vector2(0, 1)
 
-[sub_resource type="Resource" id="Resource_yjvhw"]
+[sub_resource type="Resource" id="Resource_its3r"]
 script = ExtResource("6_6eqeh")
 inset = 1.0
 width = 1.0
-texture = SubResource("GradientTexture2D_5a5gp")
+texture = SubResource("GradientTexture2D_yjvhw")
 
-[sub_resource type="Resource" id="Resource_its3r"]
+[sub_resource type="Resource" id="Resource_b8wtr"]
 script = ExtResource("6_6eqeh")
 width = 1.0
 color = Color(1, 0.49019608, 0.38431373, 0.6)
 
-[sub_resource type="Gradient" id="Gradient_b8wtr"]
+[sub_resource type="Gradient" id="Gradient_alpcm"]
 offsets = PackedFloat32Array(0, 0.0155, 0.0157, 1)
 colors = PackedColorArray(1, 0.49019608, 0.38431373, 1, 1, 0.49019608, 0.38431373, 1, 1, 0.49019608, 0.38431373, 0, 1, 0.49019608, 0.38431373, 0)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_alpcm"]
-gradient = SubResource("Gradient_b8wtr")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_74m0r"]
+gradient = SubResource("Gradient_alpcm")
 width = 1024
 height = 4
 
-[sub_resource type="Resource" id="Resource_74m0r"]
+[sub_resource type="Resource" id="Resource_qm82w"]
 script = ExtResource("6_6eqeh")
-texture = SubResource("GradientTexture2D_alpcm")
+texture = SubResource("GradientTexture2D_74m0r")
 
-[sub_resource type="StyleBox" id="StyleBox_qm82w"]
+[sub_resource type="StyleBox" id="StyleBox_evvsw"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 10.4
@@ -3350,15 +3350,15 @@ content_margin_right = 12.8
 content_margin_bottom = 4.8
 script = ExtResource("7_qx2h7")
 radii = Vector4(6, 14, 14, 6)
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_6n167"), SubResource("Resource_qqgvt"), SubResource("Resource_yjvhw"), SubResource("Resource_its3r"), SubResource("Resource_74m0r")])
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_tcd5k"), SubResource("Resource_2noys"), SubResource("Resource_its3r"), SubResource("Resource_b8wtr"), SubResource("Resource_qm82w")])
 
-[sub_resource type="Resource" id="Resource_evvsw"]
+[sub_resource type="Resource" id="Resource_3g41y"]
 script = ExtResource("6_6eqeh")
 inset = -5.0
 width = 2.0
 color = Color(1, 0.9411765, 0.8039216, 1)
 
-[sub_resource type="StyleBox" id="StyleBox_3g41y"]
+[sub_resource type="StyleBox" id="StyleBox_ljyhy"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 0.0
@@ -3367,67 +3367,67 @@ content_margin_right = 0.0
 content_margin_bottom = 0.0
 script = ExtResource("7_qx2h7")
 radii = Vector4(10, 18, 18, 10)
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_evvsw")])
-
-[sub_resource type="Resource" id="Resource_ljyhy"]
-script = ExtResource("6_6eqeh")
-offset = Vector2(0, 6)
-blur = 16.0
-outside = true
-color = Color(0, 0, 0, 0.67)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_3g41y")])
 
 [sub_resource type="Resource" id="Resource_mi2sr"]
 script = ExtResource("6_6eqeh")
+offset = Vector2(0, 6)
+blur = 16.0
+outside = true
+color = Color(0, 0, 0, 0.67)
+
+[sub_resource type="Resource" id="Resource_f8381"]
+script = ExtResource("6_6eqeh")
 blur = 20.0
 outside = true
 color = Color(1, 0.49019608, 0.38431373, 0.45)
 
-[sub_resource type="Gradient" id="Gradient_f8381"]
+[sub_resource type="Gradient" id="Gradient_4imdr"]
 offsets = PackedFloat32Array(0, 0.6, 1)
 colors = PackedColorArray(0.1629804, 0.14854902, 0.17741176, 1, 0.14494118, 0.13411765, 0.15937255, 0.95, 0.14494118, 0.13411765, 0.15937255, 0.95)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_4imdr"]
-gradient = SubResource("Gradient_f8381")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_sk6s6"]
+gradient = SubResource("Gradient_4imdr")
 height = 4
 
-[sub_resource type="Resource" id="Resource_sk6s6"]
+[sub_resource type="Resource" id="Resource_16ul1"]
 script = ExtResource("6_6eqeh")
-texture = SubResource("GradientTexture2D_4imdr")
+texture = SubResource("GradientTexture2D_sk6s6")
 
-[sub_resource type="Gradient" id="Gradient_16ul1"]
+[sub_resource type="Gradient" id="Gradient_1ypbo"]
 offsets = PackedFloat32Array(0, 0.05)
 colors = PackedColorArray(1, 1, 1, 0.13, 1, 1, 1, 0)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_1ypbo"]
-gradient = SubResource("Gradient_16ul1")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_h07ej"]
+gradient = SubResource("Gradient_1ypbo")
 width = 4
 fill_to = Vector2(0, 1)
 
-[sub_resource type="Resource" id="Resource_h07ej"]
+[sub_resource type="Resource" id="Resource_p1m3m"]
 script = ExtResource("6_6eqeh")
 inset = 1.0
 width = 1.0
-texture = SubResource("GradientTexture2D_1ypbo")
+texture = SubResource("GradientTexture2D_h07ej")
 
-[sub_resource type="Resource" id="Resource_p1m3m"]
+[sub_resource type="Resource" id="Resource_l5ben"]
 script = ExtResource("6_6eqeh")
 width = 1.0
 color = Color(1, 0.49019608, 0.38431373, 1)
 
-[sub_resource type="Gradient" id="Gradient_l5ben"]
+[sub_resource type="Gradient" id="Gradient_4hxuy"]
 offsets = PackedFloat32Array(0, 0.0155, 0.0157, 1)
 colors = PackedColorArray(1, 0.49019608, 0.38431373, 1, 1, 0.49019608, 0.38431373, 1, 1, 0.49019608, 0.38431373, 0, 1, 0.49019608, 0.38431373, 0)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_4hxuy"]
-gradient = SubResource("Gradient_l5ben")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_5t1ng"]
+gradient = SubResource("Gradient_4hxuy")
 width = 1024
 height = 4
 
-[sub_resource type="Resource" id="Resource_5t1ng"]
+[sub_resource type="Resource" id="Resource_4j8mr"]
 script = ExtResource("6_6eqeh")
-texture = SubResource("GradientTexture2D_4hxuy")
+texture = SubResource("GradientTexture2D_5t1ng")
 
-[sub_resource type="StyleBox" id="StyleBox_4j8mr"]
+[sub_resource type="StyleBox" id="StyleBox_xhpjm"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 10.4
@@ -3436,67 +3436,67 @@ content_margin_right = 12.8
 content_margin_bottom = 4.8
 script = ExtResource("7_qx2h7")
 radii = Vector4(6, 14, 14, 6)
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_ljyhy"), SubResource("Resource_mi2sr"), SubResource("Resource_sk6s6"), SubResource("Resource_h07ej"), SubResource("Resource_p1m3m"), SubResource("Resource_5t1ng")])
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_mi2sr"), SubResource("Resource_f8381"), SubResource("Resource_16ul1"), SubResource("Resource_p1m3m"), SubResource("Resource_l5ben"), SubResource("Resource_4j8mr")])
 
-[sub_resource type="Resource" id="Resource_xhpjm"]
+[sub_resource type="Resource" id="Resource_t8a5m"]
 script = ExtResource("6_6eqeh")
 offset = Vector2(0, 6)
 blur = 16.0
 outside = true
 color = Color(0, 0, 0, 0.67)
 
-[sub_resource type="Resource" id="Resource_t8a5m"]
+[sub_resource type="Resource" id="Resource_eqem5"]
 script = ExtResource("6_6eqeh")
 blur = 20.0
 outside = true
 color = Color(1, 0.49019608, 0.38431373, 0.45)
 
-[sub_resource type="Gradient" id="Gradient_eqem5"]
+[sub_resource type="Gradient" id="Gradient_2mfok"]
 offsets = PackedFloat32Array(0, 0.6, 1)
 colors = PackedColorArray(0.09019608, 0.07450981, 0.105882354, 1, 0.07058824, 0.05882353, 0.08627451, 0.95, 0.07058824, 0.05882353, 0.08627451, 0.95)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_2mfok"]
-gradient = SubResource("Gradient_eqem5")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_jpxoc"]
+gradient = SubResource("Gradient_2mfok")
 height = 4
 
-[sub_resource type="Resource" id="Resource_jpxoc"]
+[sub_resource type="Resource" id="Resource_d073n"]
 script = ExtResource("6_6eqeh")
-texture = SubResource("GradientTexture2D_2mfok")
+texture = SubResource("GradientTexture2D_jpxoc")
 
-[sub_resource type="Gradient" id="Gradient_d073n"]
+[sub_resource type="Gradient" id="Gradient_17rsa"]
 offsets = PackedFloat32Array(0, 0.05)
 colors = PackedColorArray(1, 1, 1, 0.13, 1, 1, 1, 0)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_17rsa"]
-gradient = SubResource("Gradient_d073n")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_y3fbf"]
+gradient = SubResource("Gradient_17rsa")
 width = 4
 fill_to = Vector2(0, 1)
 
-[sub_resource type="Resource" id="Resource_y3fbf"]
+[sub_resource type="Resource" id="Resource_suinq"]
 script = ExtResource("6_6eqeh")
 inset = 1.0
 width = 1.0
-texture = SubResource("GradientTexture2D_17rsa")
+texture = SubResource("GradientTexture2D_y3fbf")
 
-[sub_resource type="Resource" id="Resource_suinq"]
+[sub_resource type="Resource" id="Resource_hsksc"]
 script = ExtResource("6_6eqeh")
 width = 1.0
 color = Color(1, 0.49019608, 0.38431373, 1)
 
-[sub_resource type="Gradient" id="Gradient_hsksc"]
+[sub_resource type="Gradient" id="Gradient_rrehl"]
 offsets = PackedFloat32Array(0, 0.0155, 0.0157, 1)
 colors = PackedColorArray(1, 0.49019608, 0.38431373, 1, 1, 0.49019608, 0.38431373, 1, 1, 0.49019608, 0.38431373, 0, 1, 0.49019608, 0.38431373, 0)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_rrehl"]
-gradient = SubResource("Gradient_hsksc")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_575k0"]
+gradient = SubResource("Gradient_rrehl")
 width = 1024
 height = 4
 
-[sub_resource type="Resource" id="Resource_575k0"]
+[sub_resource type="Resource" id="Resource_tvrbb"]
 script = ExtResource("6_6eqeh")
-texture = SubResource("GradientTexture2D_rrehl")
+texture = SubResource("GradientTexture2D_575k0")
 
-[sub_resource type="StyleBox" id="StyleBox_tvrbb"]
+[sub_resource type="StyleBox" id="StyleBox_r4kfm"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 10.4
@@ -3505,32 +3505,32 @@ content_margin_right = 12.8
 content_margin_bottom = 4.8
 script = ExtResource("7_qx2h7")
 radii = Vector4(6, 14, 14, 6)
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_xhpjm"), SubResource("Resource_t8a5m"), SubResource("Resource_jpxoc"), SubResource("Resource_y3fbf"), SubResource("Resource_suinq"), SubResource("Resource_575k0")])
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_t8a5m"), SubResource("Resource_eqem5"), SubResource("Resource_d073n"), SubResource("Resource_suinq"), SubResource("Resource_hsksc"), SubResource("Resource_tvrbb")])
 
-[sub_resource type="Resource" id="Resource_r4kfm"]
+[sub_resource type="Resource" id="Resource_ujfxy"]
 script = ExtResource("6_6eqeh")
 blur = 14.0
 outside = true
 color = Color(1, 0.74509805, 0.37254903, 0.4)
 
-[sub_resource type="Gradient" id="Gradient_ujfxy"]
+[sub_resource type="Gradient" id="Gradient_rw6yk"]
 colors = PackedColorArray(1, 0.90588236, 0.6901961, 1, 0.8352941, 0.56078434, 0.2, 1)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_rw6yk"]
-gradient = SubResource("Gradient_ujfxy")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_mvoau"]
+gradient = SubResource("Gradient_rw6yk")
 width = 4
 fill_to = Vector2(0, 1)
 
-[sub_resource type="Resource" id="Resource_mvoau"]
-script = ExtResource("6_6eqeh")
-texture = SubResource("GradientTexture2D_rw6yk")
-
 [sub_resource type="Resource" id="Resource_bvo5u"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_mvoau")
+
+[sub_resource type="Resource" id="Resource_13q0a"]
 script = ExtResource("6_6eqeh")
 width = 2.0
 color = Color(1, 1, 1, 0.33)
 
-[sub_resource type="StyleBox" id="StyleBox_13q0a"]
+[sub_resource type="StyleBox" id="StyleBox_hi5ef"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 0.0
@@ -3539,15 +3539,15 @@ content_margin_right = 0.0
 content_margin_bottom = 0.0
 script = ExtResource("7_qx2h7")
 radii = Vector4(99, 99, 99, 99)
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_r4kfm"), SubResource("Resource_mvoau"), SubResource("Resource_bvo5u")])
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_ujfxy"), SubResource("Resource_bvo5u"), SubResource("Resource_13q0a")])
 
-[sub_resource type="Resource" id="Resource_hi5ef"]
+[sub_resource type="Resource" id="Resource_awpdm"]
 script = ExtResource("6_6eqeh")
 inset = -1.0
 width = 1.0
 color = Color(0.89411765, 0.7647059, 0.5254902, 1)
 
-[sub_resource type="StyleBox" id="StyleBox_awpdm"]
+[sub_resource type="StyleBox" id="StyleBox_56hat"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 0.0
@@ -3556,33 +3556,32 @@ content_margin_right = 0.0
 content_margin_bottom = 0.0
 script = ExtResource("7_qx2h7")
 radii = Vector4(4, 4, 4, 4)
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_hi5ef")])
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_awpdm")])
 
-[sub_resource type="Resource" id="Resource_56hat"]
+[sub_resource type="Resource" id="Resource_qjblo"]
 script = ExtResource("6_6eqeh")
 color = Color(0.023529412, 0.019607844, 0.03529412, 0.6)
 
-[sub_resource type="Gradient" id="Gradient_qjblo"]
+[sub_resource type="Gradient" id="Gradient_dg120"]
 offsets = PackedFloat32Array(0, 0.15)
 colors = PackedColorArray(0, 0, 0, 0.5, 0, 0, 0, 0)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_dg120"]
-gradient = SubResource("Gradient_qjblo")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_ucbka"]
+gradient = SubResource("Gradient_dg120")
 width = 4
 fill_to = Vector2(0, 1)
 
-[sub_resource type="Resource" id="Resource_ucbka"]
-script = ExtResource("6_6eqeh")
-width = 3.0
-texture = SubResource("GradientTexture2D_dg120")
-
 [sub_resource type="Resource" id="Resource_f6uk2"]
 script = ExtResource("6_6eqeh")
-inset = -1.0
+width = 3.0
+texture = SubResource("GradientTexture2D_ucbka")
+
+[sub_resource type="Resource" id="Resource_52mso"]
+script = ExtResource("6_6eqeh")
 width = 1.0
 color = Color(0.89411765, 0.7647059, 0.5254902, 0.26)
 
-[sub_resource type="StyleBox" id="StyleBox_52mso"]
+[sub_resource type="StyleBox" id="StyleBox_hpd20"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 4.0
@@ -3591,18 +3590,18 @@ content_margin_right = 4.0
 content_margin_bottom = 0.0
 script = ExtResource("7_qx2h7")
 radii = Vector4(4, 4, 4, 4)
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_56hat"), SubResource("Resource_ucbka"), SubResource("Resource_f6uk2")])
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_qjblo"), SubResource("Resource_f6uk2"), SubResource("Resource_52mso")])
 
-[sub_resource type="Resource" id="Resource_hpd20"]
+[sub_resource type="Resource" id="Resource_ejt5v"]
 script = ExtResource("6_6eqeh")
 color = Color(0.29803923, 0.47058824, 0.22745098, 0.55)
 
-[sub_resource type="Resource" id="Resource_ejt5v"]
+[sub_resource type="Resource" id="Resource_eaddx"]
 script = ExtResource("6_6eqeh")
 width = 1.0
 color = Color(0.6039216, 0.87058824, 0.49803922, 0.53)
 
-[sub_resource type="StyleBox" id="StyleBox_eaddx"]
+[sub_resource type="StyleBox" id="StyleBox_r7ss1"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 7.0
@@ -3611,22 +3610,22 @@ content_margin_right = 7.0
 content_margin_bottom = 1.0
 script = ExtResource("7_qx2h7")
 radii = Vector4(99, 99, 99, 99)
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_hpd20"), SubResource("Resource_ejt5v")])
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_ejt5v"), SubResource("Resource_eaddx")])
 
-[sub_resource type="Gradient" id="Gradient_r7ss1"]
+[sub_resource type="Gradient" id="Gradient_eteh6"]
 offsets = PackedFloat32Array(0, 0.0074, 0.0076, 1)
 colors = PackedColorArray(0.89411765, 0.7647059, 0.5254902, 1, 0.89411765, 0.7647059, 0.5254902, 1, 0.050980393, 0.043137256, 0.06666667, 0.8, 0.050980393, 0.043137256, 0.06666667, 0)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_eteh6"]
-gradient = SubResource("Gradient_r7ss1")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_yca27"]
+gradient = SubResource("Gradient_eteh6")
 width = 1024
 height = 4
 
-[sub_resource type="Resource" id="Resource_yca27"]
+[sub_resource type="Resource" id="Resource_m0bbf"]
 script = ExtResource("6_6eqeh")
-texture = SubResource("GradientTexture2D_eteh6")
+texture = SubResource("GradientTexture2D_yca27")
 
-[sub_resource type="StyleBox" id="StyleBox_m0bbf"]
+[sub_resource type="StyleBox" id="StyleBox_pytyj"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 13.0
@@ -3635,13 +3634,7 @@ content_margin_right = 22.0
 content_margin_bottom = 5.0
 script = ExtResource("7_qx2h7")
 radii = Vector4(0, 0, 0, 0)
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_yca27")])
-
-[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_pytyj"]
-content_margin_left = 0.0
-content_margin_top = 0.0
-content_margin_right = 0.0
-content_margin_bottom = 0.0
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_m0bbf")])
 
 [sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_c62t3"]
 content_margin_left = 0.0
@@ -3661,16 +3654,22 @@ content_margin_top = 0.0
 content_margin_right = 0.0
 content_margin_bottom = 0.0
 
-[sub_resource type="Resource" id="Resource_i08v7"]
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_i08v7"]
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+
+[sub_resource type="Resource" id="Resource_jvabv"]
 script = ExtResource("6_6eqeh")
 color = Color(0.05490196, 0.043137256, 0.07058824, 0.96)
 
-[sub_resource type="Resource" id="Resource_jvabv"]
+[sub_resource type="Resource" id="Resource_c51jh"]
 script = ExtResource("6_6eqeh")
 width = 1.0
 color = Color(0.89411765, 0.7647059, 0.5254902, 0.4)
 
-[sub_resource type="StyleBox" id="StyleBox_c51jh"]
+[sub_resource type="StyleBox" id="StyleBox_348ta"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 10.0
@@ -3679,19 +3678,19 @@ content_margin_right = 10.0
 content_margin_bottom = 5.0
 script = ExtResource("7_qx2h7")
 radii = Vector4(4, 4, 4, 4)
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_i08v7"), SubResource("Resource_jvabv")])
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_jvabv"), SubResource("Resource_c51jh")])
 
-[sub_resource type="Resource" id="Resource_348ta"]
+[sub_resource type="Resource" id="Resource_fcxnx"]
 script = ExtResource("6_6eqeh")
 blur = 9.0
 outside = true
 color = Color(1, 0.70980394, 0.3019608, 1)
 
-[sub_resource type="Resource" id="Resource_fcxnx"]
+[sub_resource type="Resource" id="Resource_htob2"]
 script = ExtResource("6_6eqeh")
 color = Color(1, 0.70980394, 0.3019608, 1)
 
-[sub_resource type="StyleBox" id="StyleBox_htob2"]
+[sub_resource type="StyleBox" id="StyleBox_dutpq"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 0.0
@@ -3700,13 +3699,13 @@ content_margin_right = 0.0
 content_margin_bottom = 0.0
 script = ExtResource("7_qx2h7")
 radii = Vector4(0.5, 0.5, 0.5, 0.5)
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_348ta"), SubResource("Resource_fcxnx")])
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_fcxnx"), SubResource("Resource_htob2")])
 
-[sub_resource type="Resource" id="Resource_dutpq"]
+[sub_resource type="Resource" id="Resource_g5044"]
 script = ExtResource("6_6eqeh")
 color = Color(0.89411765, 0.7647059, 0.5254902, 0.35)
 
-[sub_resource type="StyleBox" id="StyleBox_g5044"]
+[sub_resource type="StyleBox" id="StyleBox_og6u0"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 0.0
@@ -3715,13 +3714,13 @@ content_margin_right = 0.0
 content_margin_bottom = 0.0
 script = ExtResource("7_qx2h7")
 radii = Vector4(9, 9, 9, 9)
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_dutpq")])
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_g5044")])
 
-[sub_resource type="Resource" id="Resource_og6u0"]
+[sub_resource type="Resource" id="Resource_v8wwb"]
 script = ExtResource("6_6eqeh")
 color = Color(0.89411765, 0.7647059, 0.5254902, 0.6)
 
-[sub_resource type="StyleBox" id="StyleBox_v8wwb"]
+[sub_resource type="StyleBox" id="StyleBox_7i5ty"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 0.0
@@ -3730,13 +3729,13 @@ content_margin_right = 0.0
 content_margin_bottom = 0.0
 script = ExtResource("7_qx2h7")
 radii = Vector4(9, 9, 9, 9)
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_og6u0")])
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_v8wwb")])
 
-[sub_resource type="Resource" id="Resource_7i5ty"]
+[sub_resource type="Resource" id="Resource_77bgh"]
 script = ExtResource("6_6eqeh")
 color = Color(0.89411765, 0.7647059, 0.5254902, 0.6)
 
-[sub_resource type="StyleBox" id="StyleBox_77bgh"]
+[sub_resource type="StyleBox" id="StyleBox_r173p"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 0.0
@@ -3745,34 +3744,34 @@ content_margin_right = 0.0
 content_margin_bottom = 0.0
 script = ExtResource("7_qx2h7")
 radii = Vector4(9, 9, 9, 9)
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_7i5ty")])
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_77bgh")])
 
-[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_r173p"]
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_4rj6k"]
 content_margin_left = 4.0
 content_margin_top = 0.0
 content_margin_right = 4.0
 content_margin_bottom = 0.0
 
-[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_4rj6k"]
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_vn8y7"]
 content_margin_left = 0.0
 content_margin_top = 0.0
 content_margin_right = 0.0
 content_margin_bottom = 0.0
 
-[sub_resource type="Gradient" id="Gradient_vn8y7"]
+[sub_resource type="Gradient" id="Gradient_ogc67"]
 offsets = PackedFloat32Array(0, 0.18, 0.82, 1)
 colors = PackedColorArray(0.050980393, 0.043137256, 0.06666667, 0, 0.050980393, 0.043137256, 0.06666667, 0.85, 0.050980393, 0.043137256, 0.06666667, 0.85, 0.050980393, 0.043137256, 0.06666667, 0)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_ogc67"]
-gradient = SubResource("Gradient_vn8y7")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_5ayfd"]
+gradient = SubResource("Gradient_ogc67")
 width = 1024
 height = 4
 
-[sub_resource type="Resource" id="Resource_5ayfd"]
+[sub_resource type="Resource" id="Resource_s76hg"]
 script = ExtResource("6_6eqeh")
-texture = SubResource("GradientTexture2D_ogc67")
+texture = SubResource("GradientTexture2D_5ayfd")
 
-[sub_resource type="StyleBox" id="StyleBox_s76hg"]
+[sub_resource type="StyleBox" id="StyleBox_sdeu1"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 22.0
@@ -3781,41 +3780,41 @@ content_margin_right = 22.0
 content_margin_bottom = 6.0
 script = ExtResource("7_qx2h7")
 radii = Vector4(0, 0, 0, 0)
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_5ayfd")])
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_s76hg")])
 
-[sub_resource type="Resource" id="Resource_sdeu1"]
+[sub_resource type="Resource" id="Resource_2o2w1"]
 script = ExtResource("6_6eqeh")
 offset = Vector2(0, 6)
 blur = 16.0
 outside = true
 color = Color(0, 0, 0, 0.67)
 
-[sub_resource type="Gradient" id="Gradient_2o2w1"]
+[sub_resource type="Gradient" id="Gradient_xvldk"]
 offsets = PackedFloat32Array(0, 0.75)
 colors = PackedColorArray(0.3529412, 0.2901961, 0.3137255, 1, 0.101960786, 0.08627451, 0.11764706, 1)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_xvldk"]
-gradient = SubResource("Gradient_2o2w1")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_a1m7w"]
+gradient = SubResource("Gradient_xvldk")
 fill = 1
 fill_from = Vector2(0.5, 0.2)
 fill_to = Vector2(0.5, 1.2)
-
-[sub_resource type="Resource" id="Resource_a1m7w"]
-script = ExtResource("6_6eqeh")
-texture = SubResource("GradientTexture2D_xvldk")
 
 [sub_resource type="Resource" id="Resource_pkaul"]
 script = ExtResource("6_6eqeh")
-inset = 1.0
-width = 3.0
-color = Color(0, 0, 0, 0.4)
+texture = SubResource("GradientTexture2D_a1m7w")
 
 [sub_resource type="Resource" id="Resource_wkllp"]
 script = ExtResource("6_6eqeh")
+inset = 1.0
+width = 3.0
+color = Color(0, 0, 0, 0.4)
+
+[sub_resource type="Resource" id="Resource_x6xv0"]
+script = ExtResource("6_6eqeh")
 width = 1.0
 color = Color(1, 0.9411765, 0.8039216, 1)
 
-[sub_resource type="StyleBox" id="StyleBox_x6xv0"]
+[sub_resource type="StyleBox" id="StyleBox_5spxr"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 8.0
@@ -3824,41 +3823,41 @@ content_margin_right = 8.0
 content_margin_bottom = 8.0
 script = ExtResource("7_qx2h7")
 radii = Vector4(99, 99, 99, 99)
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_sdeu1"), SubResource("Resource_a1m7w"), SubResource("Resource_pkaul"), SubResource("Resource_wkllp")])
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_2o2w1"), SubResource("Resource_pkaul"), SubResource("Resource_wkllp"), SubResource("Resource_x6xv0")])
 
-[sub_resource type="Resource" id="Resource_5spxr"]
+[sub_resource type="Resource" id="Resource_r25i0"]
 script = ExtResource("6_6eqeh")
 offset = Vector2(0, 6)
 blur = 16.0
 outside = true
 color = Color(0, 0, 0, 0.67)
 
-[sub_resource type="Gradient" id="Gradient_r25i0"]
+[sub_resource type="Gradient" id="Gradient_b1cvc"]
 offsets = PackedFloat32Array(0, 0.75)
 colors = PackedColorArray(0.3529412, 0.2901961, 0.3137255, 1, 0.101960786, 0.08627451, 0.11764706, 1)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_b1cvc"]
-gradient = SubResource("Gradient_r25i0")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_f61nj"]
+gradient = SubResource("Gradient_b1cvc")
 fill = 1
 fill_from = Vector2(0.5, 0.2)
 fill_to = Vector2(0.5, 1.2)
-
-[sub_resource type="Resource" id="Resource_f61nj"]
-script = ExtResource("6_6eqeh")
-texture = SubResource("GradientTexture2D_b1cvc")
 
 [sub_resource type="Resource" id="Resource_jsjwu"]
 script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_f61nj")
+
+[sub_resource type="Resource" id="Resource_ff7x7"]
+script = ExtResource("6_6eqeh")
 inset = 1.0
 width = 3.0
 color = Color(0, 0, 0, 0.4)
 
-[sub_resource type="Resource" id="Resource_ff7x7"]
+[sub_resource type="Resource" id="Resource_1sjo0"]
 script = ExtResource("6_6eqeh")
 width = 1.0
 color = Color(1, 0.9411765, 0.8039216, 1)
 
-[sub_resource type="StyleBox" id="StyleBox_1sjo0"]
+[sub_resource type="StyleBox" id="StyleBox_qq41g"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 8.0
@@ -3867,41 +3866,41 @@ content_margin_right = 8.0
 content_margin_bottom = 8.0
 script = ExtResource("7_qx2h7")
 radii = Vector4(99, 99, 99, 99)
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_5spxr"), SubResource("Resource_f61nj"), SubResource("Resource_jsjwu"), SubResource("Resource_ff7x7")])
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_r25i0"), SubResource("Resource_jsjwu"), SubResource("Resource_ff7x7"), SubResource("Resource_1sjo0")])
 
-[sub_resource type="Resource" id="Resource_qq41g"]
+[sub_resource type="Resource" id="Resource_l3ypv"]
 script = ExtResource("6_6eqeh")
 offset = Vector2(0, 6)
 blur = 16.0
 outside = true
 color = Color(0, 0, 0, 0.67)
 
-[sub_resource type="Gradient" id="Gradient_l3ypv"]
+[sub_resource type="Gradient" id="Gradient_2ygme"]
 offsets = PackedFloat32Array(0, 0.75)
 colors = PackedColorArray(0.3529412, 0.2901961, 0.3137255, 1, 0.101960786, 0.08627451, 0.11764706, 1)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_2ygme"]
-gradient = SubResource("Gradient_l3ypv")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_b71ii"]
+gradient = SubResource("Gradient_2ygme")
 fill = 1
 fill_from = Vector2(0.5, 0.2)
 fill_to = Vector2(0.5, 1.2)
 
-[sub_resource type="Resource" id="Resource_b71ii"]
-script = ExtResource("6_6eqeh")
-texture = SubResource("GradientTexture2D_2ygme")
-
 [sub_resource type="Resource" id="Resource_qejvv"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_b71ii")
+
+[sub_resource type="Resource" id="Resource_iun4o"]
 script = ExtResource("6_6eqeh")
 inset = 1.0
 width = 3.0
 color = Color(0, 0, 0, 0.4)
 
-[sub_resource type="Resource" id="Resource_iun4o"]
+[sub_resource type="Resource" id="Resource_7wyal"]
 script = ExtResource("6_6eqeh")
 width = 1.0
 color = Color(0.89411765, 0.7647059, 0.5254902, 1)
 
-[sub_resource type="StyleBox" id="StyleBox_7wyal"]
+[sub_resource type="StyleBox" id="StyleBox_a51wl"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 8.0
@@ -3910,41 +3909,41 @@ content_margin_right = 8.0
 content_margin_bottom = 8.0
 script = ExtResource("7_qx2h7")
 radii = Vector4(99, 99, 99, 99)
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_qq41g"), SubResource("Resource_b71ii"), SubResource("Resource_qejvv"), SubResource("Resource_iun4o")])
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_l3ypv"), SubResource("Resource_qejvv"), SubResource("Resource_iun4o"), SubResource("Resource_7wyal")])
 
-[sub_resource type="Resource" id="Resource_a51wl"]
+[sub_resource type="Resource" id="Resource_pu054"]
 script = ExtResource("6_6eqeh")
 offset = Vector2(0, 6)
 blur = 16.0
 outside = true
 color = Color(0, 0, 0, 0.67)
 
-[sub_resource type="Gradient" id="Gradient_pu054"]
+[sub_resource type="Gradient" id="Gradient_b3s2e"]
 offsets = PackedFloat32Array(0, 0.75)
 colors = PackedColorArray(0.3529412, 0.2901961, 0.3137255, 1, 0.101960786, 0.08627451, 0.11764706, 1)
 
-[sub_resource type="GradientTexture2D" id="GradientTexture2D_b3s2e"]
-gradient = SubResource("Gradient_pu054")
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_1d486"]
+gradient = SubResource("Gradient_b3s2e")
 fill = 1
 fill_from = Vector2(0.5, 0.2)
 fill_to = Vector2(0.5, 1.2)
 
-[sub_resource type="Resource" id="Resource_1d486"]
-script = ExtResource("6_6eqeh")
-texture = SubResource("GradientTexture2D_b3s2e")
-
 [sub_resource type="Resource" id="Resource_t8g7u"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_1d486")
+
+[sub_resource type="Resource" id="Resource_ldeg5"]
 script = ExtResource("6_6eqeh")
 inset = 1.0
 width = 3.0
 color = Color(0, 0, 0, 0.4)
 
-[sub_resource type="Resource" id="Resource_ldeg5"]
+[sub_resource type="Resource" id="Resource_8pgmc"]
 script = ExtResource("6_6eqeh")
 width = 1.0
 color = Color(1, 0.9411765, 0.8039216, 1)
 
-[sub_resource type="StyleBox" id="StyleBox_8pgmc"]
+[sub_resource type="StyleBox" id="StyleBox_t1iit"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 8.0
@@ -3953,7 +3952,7 @@ content_margin_right = 8.0
 content_margin_bottom = 8.0
 script = ExtResource("7_qx2h7")
 radii = Vector4(99, 99, 99, 99)
-layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_a51wl"), SubResource("Resource_1d486"), SubResource("Resource_t8g7u"), SubResource("Resource_ldeg5")])
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_pu054"), SubResource("Resource_t8g7u"), SubResource("Resource_ldeg5"), SubResource("Resource_8pgmc")])
 
 [resource]
 default_font = ExtResource("1_iag4h")
@@ -4437,6 +4436,8 @@ PhaseBar/colors/rail = Color(0.89411765, 0.7647059, 0.5254902, 1)
 PhaseBar/styles/beat = SubResource("StyleBox_kknug")
 PhaseBar/styles/lit_mine = SubResource("StyleBox_c1lq7")
 PhaseBar/styles/lit_theirs = SubResource("StyleBox_x24l4")
+PlainBox/base_type = &"PanelContainer"
+PlainBox/styles/panel = SubResource("StyleBoxEmpty_482ud")
 PlateName/base_type = &"Label"
 PlateName/colors/font_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
 PlateName/colors/font_shadow_color = Color(0, 0, 0, 0.8)
@@ -4460,12 +4461,12 @@ PrimaryButton/colors/icon_normal_color = Color(0.16862746, 0.09019608, 0.0156862
 PrimaryButton/colors/icon_pressed_color = Color(0.16862746, 0.09019608, 0.015686275, 1)
 PrimaryButton/font_sizes/font_size = 18
 PrimaryButton/fonts/font = ExtResource("12_mjtt5")
-PrimaryButton/styles/disabled = SubResource("StyleBox_g2l7v")
-PrimaryButton/styles/focus = SubResource("StyleBox_ji8ju")
-PrimaryButton/styles/hover = SubResource("StyleBox_n6avt")
-PrimaryButton/styles/hover_pressed = SubResource("StyleBox_jjnfn")
-PrimaryButton/styles/normal = SubResource("StyleBox_6jks5")
-PrimaryButton/styles/pressed = SubResource("StyleBox_t0y5t")
+PrimaryButton/styles/disabled = SubResource("StyleBox_2cuxe")
+PrimaryButton/styles/focus = SubResource("StyleBox_o7jcv")
+PrimaryButton/styles/hover = SubResource("StyleBox_elwnv")
+PrimaryButton/styles/hover_pressed = SubResource("StyleBox_0u4wr")
+PrimaryButton/styles/normal = SubResource("StyleBox_cre5r")
+PrimaryButton/styles/pressed = SubResource("StyleBox_405ja")
 PrimaryHint/base_type = &"Label"
 PrimaryHint/colors/font_color = Color(0.16862746, 0.09019608, 0.015686275, 0.78)
 PrimaryHint/font_sizes/font_size = 11
@@ -4547,8 +4548,8 @@ RichStrong/fonts/normal_font = ExtResource("5_2d6lx")
 RichTextLabel/colors/default_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
 RichTextLabel/font_sizes/normal_font_size = 14
 RichTextLabel/fonts/normal_font = ExtResource("1_iag4h")
-RichTextLabel/styles/focus = SubResource("StyleBoxEmpty_405ja")
-RichTextLabel/styles/normal = SubResource("StyleBoxEmpty_x67tr")
+RichTextLabel/styles/focus = SubResource("StyleBoxEmpty_x67tr")
+RichTextLabel/styles/normal = SubResource("StyleBoxEmpty_jtsfg")
 RichTicker/base_type = &"RichTextLabel"
 RichTicker/colors/default_color = Color(0.9098039, 0.87058824, 0.80784315, 1)
 RichTicker/constants/line_separation = -3
@@ -4559,17 +4560,17 @@ RichTitle/colors/default_color = Color(1, 0.9411765, 0.8039216, 1)
 RichTitle/font_sizes/normal_font_size = 17
 RichTitle/fonts/normal_font = ExtResource("4_o3grh")
 Rim/base_type = &"Panel"
-Rim/styles/panel = SubResource("StyleBox_nrua1")
+Rim/styles/panel = SubResource("StyleBox_2b6gb")
 RimAvatar/base_type = &"Panel"
-RimAvatar/styles/panel = SubResource("StyleBox_w0u76")
+RimAvatar/styles/panel = SubResource("StyleBox_jbcsm")
 RimOn/base_type = &"Panel"
-RimOn/styles/panel = SubResource("StyleBox_rhvnb")
+RimOn/styles/panel = SubResource("StyleBox_ajh4l")
 RimRound/base_type = &"Panel"
-RimRound/styles/panel = SubResource("StyleBox_opgn1")
+RimRound/styles/panel = SubResource("StyleBox_rb6w7")
 RimRoundOn/base_type = &"Panel"
-RimRoundOn/styles/panel = SubResource("StyleBox_yser4")
+RimRoundOn/styles/panel = SubResource("StyleBox_8seoc")
 RimThumb/base_type = &"Panel"
-RimThumb/styles/panel = SubResource("StyleBox_r5fue")
+RimThumb/styles/panel = SubResource("StyleBox_p0ed0")
 RoundButton/base_type = &"Button"
 RoundButton/colors/font_color = Color(0.89411765, 0.7647059, 0.5254902, 1)
 RoundButton/colors/font_disabled_color = Color(0.89411765, 0.7647059, 0.5254902, 0.35)
@@ -4583,20 +4584,20 @@ RoundButton/colors/icon_hover_color = Color(1, 0.9411765, 0.8039216, 1)
 RoundButton/colors/icon_hover_pressed_color = Color(1, 0.9411765, 0.8039216, 1)
 RoundButton/colors/icon_normal_color = Color(0.89411765, 0.7647059, 0.5254902, 1)
 RoundButton/colors/icon_pressed_color = Color(1, 0.9411765, 0.8039216, 1)
-RoundButton/styles/disabled = SubResource("StyleBox_sn1wt")
+RoundButton/styles/disabled = SubResource("StyleBox_qx338")
 RoundButton/styles/focus = SubResource("StyleBox_04j4i")
-RoundButton/styles/hover = SubResource("StyleBox_ekpk2")
-RoundButton/styles/hover_pressed = SubResource("StyleBox_7plb4")
-RoundButton/styles/normal = SubResource("StyleBox_igtks")
-RoundButton/styles/pressed = SubResource("StyleBox_bkall")
-ScrollContainer/styles/focus = SubResource("StyleBoxEmpty_e6dhl")
-ScrollContainer/styles/panel = SubResource("StyleBoxEmpty_a2q25")
+RoundButton/styles/hover = SubResource("StyleBox_c5v7k")
+RoundButton/styles/hover_pressed = SubResource("StyleBox_subt8")
+RoundButton/styles/normal = SubResource("StyleBox_tbvkb")
+RoundButton/styles/pressed = SubResource("StyleBox_e6dhl")
+ScrollContainer/styles/focus = SubResource("StyleBoxEmpty_a2q25")
+ScrollContainer/styles/panel = SubResource("StyleBoxEmpty_6kqdi")
 Seal/base_type = &"PanelContainer"
-Seal/styles/panel = SubResource("StyleBox_7qvjc")
+Seal/styles/panel = SubResource("StyleBox_spxdr")
 SealLost/base_type = &"PanelContainer"
-SealLost/styles/panel = SubResource("StyleBox_aw5a1")
+SealLost/styles/panel = SubResource("StyleBox_djkys")
 SeatBox/base_type = &"PanelContainer"
-SeatBox/styles/panel = SubResource("StyleBox_i7fur")
+SeatBox/styles/panel = SubResource("StyleBox_54mf0")
 SeatName/base_type = &"Label"
 SeatName/colors/font_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
 SeatName/font_sizes/font_size = 16
@@ -4615,16 +4616,16 @@ Segment/colors/icon_hover_pressed_color = Color(0.16862746, 0.09019608, 0.015686
 Segment/colors/icon_normal_color = Color(0.7254902, 0.6901961, 0.6431373, 1)
 Segment/colors/icon_pressed_color = Color(0.16862746, 0.09019608, 0.015686275, 1)
 Segment/constants/h_separation = 6
-Segment/styles/disabled = SubResource("StyleBoxEmpty_54mf0")
+Segment/styles/disabled = SubResource("StyleBoxEmpty_ngmpq")
 Segment/styles/focus = SubResource("StyleBox_04j4i")
-Segment/styles/hover = SubResource("StyleBoxEmpty_ngmpq")
-Segment/styles/hover_pressed = SubResource("StyleBox_pcld6")
-Segment/styles/normal = SubResource("StyleBoxEmpty_5op5w")
-Segment/styles/pressed = SubResource("StyleBox_7etbe")
+Segment/styles/hover = SubResource("StyleBoxEmpty_jm3pr")
+Segment/styles/hover_pressed = SubResource("StyleBox_5op5w")
+Segment/styles/normal = SubResource("StyleBoxEmpty_tr711")
+Segment/styles/pressed = SubResource("StyleBox_antqt")
 SegmentsBox/base_type = &"PanelContainer"
-SegmentsBox/styles/panel = SubResource("StyleBox_p6gv2")
+SegmentsBox/styles/panel = SubResource("StyleBox_omf0x")
 ShareBox/base_type = &"PanelContainer"
-ShareBox/styles/panel = SubResource("StyleBox_bec1f")
+ShareBox/styles/panel = SubResource("StyleBox_g8hys")
 SheetFrom/base_type = &"Label"
 SheetFrom/colors/font_color = Color(0.8627451, 0.8117647, 0.7372549, 1)
 SheetFrom/font_sizes/font_size = 18
@@ -4640,14 +4641,14 @@ SheetName/font_sizes/font_size = 23
 SheetName/fonts/font = ExtResource("4_o3grh")
 SheetTitle/base_type = &"Label"
 SheetTitle/colors/font_color = Color(1, 0.9411765, 0.8039216, 1)
-SheetTitle/colors/font_shadow_color = Color(1, 0.7058824, 0.3137255, 0.22)
+SheetTitle/colors/font_shadow_color = Color(1, 0.7058824, 0.3137255, 0.1)
 SheetTitle/constants/shadow_offset_x = 0
 SheetTitle/constants/shadow_offset_y = 1
 SheetTitle/constants/shadow_outline_size = 14
 SheetTitle/font_sizes/font_size = 33
 SheetTitle/fonts/font = ExtResource("15_rjlhu")
 SideBox/base_type = &"PanelContainer"
-SideBox/styles/panel = SubResource("StyleBox_w6lq0")
+SideBox/styles/panel = SubResource("StyleBox_hwqnb")
 Small/base_type = &"Label"
 Small/colors/font_color = Color(0.7254902, 0.6901961, 0.6431373, 1)
 Small/colors/font_shadow_color = Color(0, 0, 0, 0.5)
@@ -4665,29 +4666,29 @@ SmallPlateName/constants/shadow_outline_size = 3
 SmallPlateName/font_sizes/font_size = 13
 SmallPlateName/fonts/font = ExtResource("9_rkkq4")
 StackMine/base_type = &"Button"
-StackMine/styles/focus = SubResource("StyleBox_55kbr")
-StackMine/styles/hover = SubResource("StyleBox_efwaq")
-StackMine/styles/hover_pressed = SubResource("StyleBox_efwaq")
-StackMine/styles/normal = SubResource("StyleBox_arv4h")
-StackMine/styles/pressed = SubResource("StyleBox_efwaq")
+StackMine/styles/focus = SubResource("StyleBox_28u00")
+StackMine/styles/hover = SubResource("StyleBox_jiqwn")
+StackMine/styles/hover_pressed = SubResource("StyleBox_jiqwn")
+StackMine/styles/normal = SubResource("StyleBox_pr6km")
+StackMine/styles/pressed = SubResource("StyleBox_jiqwn")
 StackMineNext/base_type = &"Button"
-StackMineNext/styles/focus = SubResource("StyleBox_6vpmk")
-StackMineNext/styles/hover = SubResource("StyleBox_1s3jb")
-StackMineNext/styles/hover_pressed = SubResource("StyleBox_1s3jb")
-StackMineNext/styles/normal = SubResource("StyleBox_qabq4")
-StackMineNext/styles/pressed = SubResource("StyleBox_1s3jb")
+StackMineNext/styles/focus = SubResource("StyleBox_7mnin")
+StackMineNext/styles/hover = SubResource("StyleBox_3kc86")
+StackMineNext/styles/hover_pressed = SubResource("StyleBox_3kc86")
+StackMineNext/styles/normal = SubResource("StyleBox_y5umx")
+StackMineNext/styles/pressed = SubResource("StyleBox_3kc86")
 StackTheirs/base_type = &"Button"
-StackTheirs/styles/focus = SubResource("StyleBox_u5op3")
-StackTheirs/styles/hover = SubResource("StyleBox_5uj6p")
-StackTheirs/styles/hover_pressed = SubResource("StyleBox_5uj6p")
-StackTheirs/styles/normal = SubResource("StyleBox_qm82w")
-StackTheirs/styles/pressed = SubResource("StyleBox_5uj6p")
+StackTheirs/styles/focus = SubResource("StyleBox_0d653")
+StackTheirs/styles/hover = SubResource("StyleBox_6n167")
+StackTheirs/styles/hover_pressed = SubResource("StyleBox_6n167")
+StackTheirs/styles/normal = SubResource("StyleBox_evvsw")
+StackTheirs/styles/pressed = SubResource("StyleBox_6n167")
 StackTheirsNext/base_type = &"Button"
-StackTheirsNext/styles/focus = SubResource("StyleBox_3g41y")
-StackTheirsNext/styles/hover = SubResource("StyleBox_4j8mr")
-StackTheirsNext/styles/hover_pressed = SubResource("StyleBox_4j8mr")
-StackTheirsNext/styles/normal = SubResource("StyleBox_tvrbb")
-StackTheirsNext/styles/pressed = SubResource("StyleBox_4j8mr")
+StackTheirsNext/styles/focus = SubResource("StyleBox_ljyhy")
+StackTheirsNext/styles/hover = SubResource("StyleBox_xhpjm")
+StackTheirsNext/styles/hover_pressed = SubResource("StyleBox_xhpjm")
+StackTheirsNext/styles/normal = SubResource("StyleBox_r4kfm")
+StackTheirsNext/styles/pressed = SubResource("StyleBox_xhpjm")
 StackTitle/base_type = &"Label"
 StackTitle/colors/font_color = Color(0.89411765, 0.7647059, 0.5254902, 1)
 StackTitle/colors/font_shadow_color = Color(0, 0, 0, 0.8)
@@ -4705,7 +4706,7 @@ StepNo/colors/font_color = Color(0.16862746, 0.09019608, 0.015686275, 1)
 StepNo/font_sizes/font_size = 16
 StepNo/fonts/font = ExtResource("3_0xrcv")
 StepNumber/base_type = &"PanelContainer"
-StepNumber/styles/panel = SubResource("StyleBox_13q0a")
+StepNumber/styles/panel = SubResource("StyleBox_hi5ef")
 StepText/base_type = &"Label"
 StepText/colors/font_color = Color(0.16862746, 0.09019608, 0.015686275, 1)
 StepText/font_sizes/font_size = 16
@@ -4716,22 +4717,23 @@ StepTitle/font_sizes/font_size = 16
 StepTitle/fonts/font = ExtResource("9_rkkq4")
 StepperEdit/base_type = &"LineEdit"
 StepperEdit/colors/font_color = Color(1, 0.9411765, 0.8039216, 1)
+StepperEdit/constants/minimum_character_width = 0
 StepperEdit/font_sizes/font_size = 19
 StepperEdit/fonts/font = ExtResource("3_0xrcv")
-StepperEdit/styles/focus = SubResource("StyleBox_awpdm")
-StepperEdit/styles/normal = SubResource("StyleBox_52mso")
+StepperEdit/styles/focus = SubResource("StyleBox_56hat")
+StepperEdit/styles/normal = SubResource("StyleBox_hpd20")
 Strong/base_type = &"Label"
 Strong/colors/font_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
 Strong/font_sizes/font_size = 14
 Strong/fonts/font = ExtResource("5_2d6lx")
 Tag/base_type = &"PanelContainer"
-Tag/styles/panel = SubResource("StyleBox_eaddx")
+Tag/styles/panel = SubResource("StyleBox_r7ss1")
 TagText/base_type = &"Label"
 TagText/colors/font_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
 TagText/font_sizes/font_size = 12
 TagText/fonts/font = ExtResource("5_2d6lx")
 TickerBox/base_type = &"PanelContainer"
-TickerBox/styles/panel = SubResource("StyleBox_m0bbf")
+TickerBox/styles/panel = SubResource("StyleBox_pytyj")
 Tile/base_type = &"Button"
 Tile/colors/font_color = Color(0.7254902, 0.6901961, 0.6431373, 1)
 Tile/colors/font_disabled_color = Color(0.7254902, 0.6901961, 0.6431373, 0.45)
@@ -4746,20 +4748,20 @@ Tile/colors/icon_hover_pressed_color = Color(1, 0.9411765, 0.8039216, 1)
 Tile/colors/icon_normal_color = Color(0.7254902, 0.6901961, 0.6431373, 1)
 Tile/colors/icon_pressed_color = Color(1, 0.9411765, 0.8039216, 1)
 Tile/styles/focus = SubResource("StyleBox_f266t")
-Tile/styles/hover = SubResource("StyleBoxEmpty_pytyj")
-Tile/styles/hover_pressed = SubResource("StyleBoxEmpty_c62t3")
-Tile/styles/normal = SubResource("StyleBoxEmpty_2t5xb")
-Tile/styles/pressed = SubResource("StyleBoxEmpty_26ggh")
+Tile/styles/hover = SubResource("StyleBoxEmpty_c62t3")
+Tile/styles/hover_pressed = SubResource("StyleBoxEmpty_2t5xb")
+Tile/styles/normal = SubResource("StyleBoxEmpty_26ggh")
+Tile/styles/pressed = SubResource("StyleBoxEmpty_i08v7")
 Tiny/base_type = &"Label"
 Tiny/colors/font_color = Color(0.7254902, 0.6901961, 0.6431373, 1)
 Tiny/font_sizes/font_size = 12
 Tiny/fonts/font = ExtResource("8_p22xw")
 TipBox/base_type = &"PanelContainer"
-TipBox/styles/panel = SubResource("StyleBox_c51jh")
+TipBox/styles/panel = SubResource("StyleBox_348ta")
 TooltipLabel/colors/font_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
 TooltipLabel/font_sizes/font_size = 13
 TooltipLabel/fonts/font = ExtResource("1_iag4h")
-TooltipPanel/styles/panel = SubResource("StyleBox_c51jh")
+TooltipPanel/styles/panel = SubResource("StyleBox_348ta")
 Triumph/base_type = &"Label"
 Triumph/colors/font_color = Color(1, 1, 1, 1)
 Triumph/font_sizes/font_size = 72
@@ -4773,13 +4775,13 @@ TypeLine/colors/font_color = Color(0.7254902, 0.6901961, 0.6431373, 1)
 TypeLine/font_sizes/font_size = 14
 TypeLine/fonts/font = ExtResource("8_p22xw")
 UnreadGem/base_type = &"Panel"
-UnreadGem/styles/panel = SubResource("StyleBox_htob2")
+UnreadGem/styles/panel = SubResource("StyleBox_dutpq")
 VBoxContainer/constants/separation = 8
-VScrollBar/styles/grabber = SubResource("StyleBox_g5044")
-VScrollBar/styles/grabber_highlight = SubResource("StyleBox_v8wwb")
-VScrollBar/styles/grabber_pressed = SubResource("StyleBox_77bgh")
-VScrollBar/styles/scroll = SubResource("StyleBoxEmpty_r173p")
-VScrollBar/styles/scroll_focus = SubResource("StyleBoxEmpty_4rj6k")
+VScrollBar/styles/grabber = SubResource("StyleBox_og6u0")
+VScrollBar/styles/grabber_highlight = SubResource("StyleBox_7i5ty")
+VScrollBar/styles/grabber_pressed = SubResource("StyleBox_r173p")
+VScrollBar/styles/scroll = SubResource("StyleBoxEmpty_4rj6k")
+VScrollBar/styles/scroll_focus = SubResource("StyleBoxEmpty_vn8y7")
 Value/base_type = &"Label"
 Value/colors/font_color = Color(0.89411765, 0.7647059, 0.5254902, 1)
 Value/font_sizes/font_size = 14
@@ -4789,7 +4791,7 @@ Waiting/colors/font_color = Color(0.8862745, 0.84313726, 0.7764706, 1)
 Waiting/font_sizes/font_size = 17
 Waiting/fonts/font = ExtResource("2_8v3t1")
 WaitingBox/base_type = &"PanelContainer"
-WaitingBox/styles/panel = SubResource("StyleBox_s76hg")
+WaitingBox/styles/panel = SubResource("StyleBox_sdeu1")
 Warn/base_type = &"Label"
 Warn/colors/font_color = Color(1, 0.8117647, 0.5411765, 1)
 Warn/font_sizes/font_size = 13
@@ -4808,10 +4810,10 @@ Wedge/colors/icon_hover_pressed_color = Color(1, 0.9411765, 0.8039216, 1)
 Wedge/colors/icon_normal_color = Color(1, 0.9411765, 0.8039216, 1)
 Wedge/colors/icon_pressed_color = Color(1, 0.9411765, 0.8039216, 1)
 Wedge/styles/focus = SubResource("StyleBox_04j4i")
-Wedge/styles/hover = SubResource("StyleBox_x6xv0")
-Wedge/styles/hover_pressed = SubResource("StyleBox_1sjo0")
-Wedge/styles/normal = SubResource("StyleBox_7wyal")
-Wedge/styles/pressed = SubResource("StyleBox_8pgmc")
+Wedge/styles/hover = SubResource("StyleBox_5spxr")
+Wedge/styles/hover_pressed = SubResource("StyleBox_qq41g")
+Wedge/styles/normal = SubResource("StyleBox_a51wl")
+Wedge/styles/pressed = SubResource("StyleBox_t1iit")
 WedgeText/base_type = &"Label"
 WedgeText/colors/font_color = Color(1, 0.9411765, 0.8039216, 1)
 WedgeText/font_sizes/font_size = 11

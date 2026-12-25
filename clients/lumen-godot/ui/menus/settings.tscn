@@ -146,7 +146,7 @@ size_flags_vertical = 3
 theme_override_constants/separation = 9
 
 [node name="HeadSound" type="VBoxContainer" parent="Frame/Scroll/Pad/Columns/Sound/Column"]
-theme_override_constants/separation = 6
+theme_override_constants/separation = 4
 
 [node name="Title" type="Label" parent="Frame/Scroll/Pad/Columns/Sound/Column/HeadSound"]
 theme_type_variation = &"H2"
@@ -184,7 +184,7 @@ size_flags_vertical = 3
 theme_override_constants/separation = 9
 
 [node name="HeadPicture" type="VBoxContainer" parent="Frame/Scroll/Pad/Columns/Picture/Column"]
-theme_override_constants/separation = 6
+theme_override_constants/separation = 4
 
 [node name="Title" type="Label" parent="Frame/Scroll/Pad/Columns/Picture/Column/HeadPicture"]
 theme_type_variation = &"H2"
@@ -238,7 +238,7 @@ size_flags_vertical = 3
 theme_override_constants/separation = 9
 
 [node name="HeadPlay" type="VBoxContainer" parent="Frame/Scroll/Pad/Columns/Play/Column"]
-theme_override_constants/separation = 6
+theme_override_constants/separation = 4
 
 [node name="Title" type="Label" parent="Frame/Scroll/Pad/Columns/Play/Column/HeadPlay"]
 theme_type_variation = &"H2"
@@ -270,7 +270,7 @@ size_flags_vertical = 3
 theme_override_constants/separation = 9
 
 [node name="HeadCollection" type="VBoxContainer" parent="Frame/Scroll/Pad/Columns/Collection/Column"]
-theme_override_constants/separation = 6
+theme_override_constants/separation = 4
 
 [node name="Title" type="Label" parent="Frame/Scroll/Pad/Columns/Collection/Column/HeadCollection"]
 theme_type_variation = &"H2"

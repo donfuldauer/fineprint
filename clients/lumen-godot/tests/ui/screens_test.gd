@@ -53,6 +53,7 @@ func _initialize() -> void:
 	UiKit.glyph = func(_s: String, _n: int) -> Texture2D: return null
 	UiKit.portrait = func(_f: CardFace, _w: int) -> Texture2D: return null
 	await _menus()
+	await _choices()
 	await _hud()
 	print("ALL PASS (%d checks)" % _count if _failed == 0 else "%d of %d checks failed" % [_failed, _count])
 	# A lambda in a static variable must not outlive this script.
@@ -167,6 +168,30 @@ func _gallery(menus: Menus) -> void:
 	check("treatment", menus.state.loadout.styles[face.id] == "comic" and menus.state.loadout.foils[face.id] == true)
 	await key(KEY_ESCAPE)
 	check("close detail", menus.screen == "gallery" and not menus.get_children().any(func(c: Node) -> bool: return c is DetailSheet) and _got[-1].card == null, _got.back())
+
+## Every kind of choice in the smallest and largest rooms: the main button has room for its words and the panel fits the window.
+func _choices() -> void:
+	for scale: float in [1.0, 1.4]: for room in ROOMS:
+		root.size = room
+		UiKit.text_scale = scale
+		var hud := (load("res://ui/hud.tscn") as PackedScene).instantiate() as Hud
+		root.add_child(hud)
+		hud.update_state(UiSamples.table(1))
+		for kind: String in UiSamples.data.samples:
+			var panel := ChoicePanel.create(UiSamples.request(kind), UiSamples.context(func(_a: Variant) -> void: pass))
+			hud.decision(panel)
+			await settle()
+			var where := "%s %s x%.1f" % [kind, room, scale]
+			inspect(where, panel)
+			var primary := panel.part("Primary") as PrimaryButton
+			if primary.is_visible_in_tree():
+				var text := primary.get_node(^"%Text") as Label
+				check("words " + where, text.get_theme_font(&"font").get_string_size(text.text, HORIZONTAL_ALIGNMENT_LEFT, -1, text.get_theme_font_size(&"font_size")).x <= text.size.x + 1, [text.text, text.size])
+				var view := root.get_visible_rect().size
+				check("below " + where, primary.get_global_rect().end.y <= view.y + 1 and primary.get_global_rect().position.y >= 0, primary.get_global_rect())
+			hud.decision(null)
+		hud.queue_free()
+		await settle()
 
 func _hud() -> void:
 	for scale: float in [1.0, 1.4]: for room in ROOMS:

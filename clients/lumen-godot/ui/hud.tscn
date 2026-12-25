@@ -172,7 +172,6 @@ size_flags_horizontal = 4
 theme_type_variation = &"WedgeText"
 text = "Hello"
 horizontal_alignment = 1
-autowrap_mode = 3
 
 [node name="Wellplayed" type="Button" parent="Me/Wheel"]
 script = ExtResource("6_ui_button")
@@ -201,7 +200,6 @@ size_flags_horizontal = 4
 theme_type_variation = &"WedgeText"
 text = "Well played"
 horizontal_alignment = 1
-autowrap_mode = 3
 
 [node name="Whoa" type="Button" parent="Me/Wheel"]
 script = ExtResource("6_ui_button")
@@ -230,7 +228,6 @@ size_flags_horizontal = 4
 theme_type_variation = &"WedgeText"
 text = "Whoa"
 horizontal_alignment = 1
-autowrap_mode = 3
 
 [node name="Isthatall" type="Button" parent="Me/Wheel"]
 script = ExtResource("6_ui_button")
@@ -259,7 +256,6 @@ size_flags_horizontal = 4
 theme_type_variation = &"WedgeText"
 text = "Is that all?"
 horizontal_alignment = 1
-autowrap_mode = 3
 
 [node name="Tools" type="HBoxContainer" parent="."]
 unique_name_in_owner = true

@@ -78,4 +78,3 @@ unique_name_in_owner = true
 theme_type_variation = &"DeckText"
 autowrap_mode = 3
 max_lines_visible = 2
-text_overrun_behavior = 3

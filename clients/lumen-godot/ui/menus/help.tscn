@@ -146,7 +146,7 @@ size_flags_vertical = 3
 theme_override_constants/separation = 9
 
 [node name="HeadYourfirstturn" type="VBoxContainer" parent="Frame/Scroll/Pad/Body/Columns/FirstTurn/Column"]
-theme_override_constants/separation = 6
+theme_override_constants/separation = 4
 
 [node name="Title" type="Label" parent="Frame/Scroll/Pad/Body/Columns/FirstTurn/Column/HeadYourfirstturn"]
 theme_type_variation = &"H2"
@@ -196,7 +196,7 @@ size_flags_vertical = 3
 theme_override_constants/separation = 9
 
 [node name="HeadThestack" type="VBoxContainer" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column"]
-theme_override_constants/separation = 6
+theme_override_constants/separation = 4
 
 [node name="Title" type="Label" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column/HeadThestack"]
 theme_type_variation = &"H2"
@@ -214,7 +214,7 @@ text = "Spells wait on the right side of the screen before they happen, and both
 autowrap_mode = 3
 
 [node name="HeadControls" type="VBoxContainer" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column"]
-theme_override_constants/separation = 6
+theme_override_constants/separation = 4
 
 [node name="Title" type="Label" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column/HeadControls"]
 theme_type_variation = &"H2"
@@ -393,7 +393,7 @@ size_flags_vertical = 3
 theme_override_constants/separation = 9
 
 [node name="HeadKeywords" type="VBoxContainer" parent="Frame/Scroll/Pad/Body/Keywords/Column"]
-theme_override_constants/separation = 6
+theme_override_constants/separation = 4
 
 [node name="Title" type="Label" parent="Frame/Scroll/Pad/Body/Keywords/Column/HeadKeywords"]
 theme_type_variation = &"H2"

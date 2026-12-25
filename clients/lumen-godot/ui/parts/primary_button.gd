@@ -31,9 +31,11 @@ func _shape() -> void:
 func _fit_title() -> void:
 	if not is_inside_tree(): return
 	var text := %Text as Label
-	var room := size.x - 50.0
-	var wide := text.get_theme_font(&"font").get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, title_size).x
-	text.add_theme_font_size_override(&"font_size", clampi(floori(title_size * minf(1.0, room / maxf(wide, 1.0))), 11, title_size))
+	var room := size.x - 58.0
+	var font := text.get_theme_font(&"font")
+	var fit := title_size
+	while fit > 11 and font.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, fit).x > room: fit -= 1
+	text.add_theme_font_size_override(&"font_size", fit)
 
 func _notification(what: int) -> void:
 	if what != NOTIFICATION_DRAW or not has_node(^"%Text"): return

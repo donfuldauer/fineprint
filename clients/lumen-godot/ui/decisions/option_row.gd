@@ -14,12 +14,12 @@ func fill(o: ChoicePanel.Option) -> OptionRow:
 	if o.end:
 		(%End as Control).show()
 		(%End as Control).add_child(UiKit.rich(o.end, &"RichStrong", 16, true))
-	lead(%Lead, o.face, o.icon)
+	lead(%Lead, o.face, o.icon, o.style == &"RichOption")
 	toggle_mode = false
 	return self
 
 ## A thumbnail of a card, or an icon.
-static func lead(into: PanelContainer, face: CardFace, icon_name: String) -> void:
+static func lead(into: PanelContainer, face: CardFace, icon_name: String, large := false) -> void:
 	into.visible = face != null or icon_name != ""
 	if face:
 		into.add_child(CardPicture.new(face).crop(into.custom_minimum_size))
@@ -28,8 +28,8 @@ static func lead(into: PanelContainer, face: CardFace, icon_name: String) -> voi
 		rim.mouse_filter = MOUSE_FILTER_IGNORE
 		into.add_child(rim)
 	elif icon_name:
-		into.theme_type_variation = &"GlyphBox"
-		var icon := UiIcon.new(icon_name, 17, UiKit.color(&"gold"))
+		into.theme_type_variation = &"PlainBox" if large else &"GlyphBox"
+		var icon := UiIcon.new(icon_name, 21 if large else 17, UiKit.color(&"gold"))
 		icon.size_flags_horizontal = SIZE_SHRINK_CENTER
 		into.add_child(icon)
 

@@ -2,8 +2,8 @@
 
 [ext_resource type="Script" path="res://ui/menus/home.gd" id="1_home"]
 [ext_resource type="Theme" path="res://ui/theme.tres" id="2_theme"]
-[ext_resource type="ShaderMaterial" path="res://ui/materials/crest.tres" id="3_crest"]
-[ext_resource type="ShaderMaterial" path="res://ui/materials/wordmark.tres" id="4_wordmark"]
+[ext_resource type="ShaderMaterial" path="res://ui/materials/wordmark.tres" id="3_wordmark"]
+[ext_resource type="ShaderMaterial" path="res://ui/materials/crest.tres" id="4_crest"]
 [ext_resource type="Script" path="res://ui/parts/auto_grid.gd" id="5_auto_grid"]
 [ext_resource type="Script" path="res://ui/parts/ui_button.gd" id="6_ui_button"]
 [ext_resource type="Script" path="res://ui/parts/art_picture.gd" id="7_art_picture"]
@@ -141,19 +141,6 @@ size_flags_horizontal = 0
 unique_name_in_owner = true
 theme_override_constants/separation = 11
 
-[node name="CrestAt" type="Control" parent="Scroll/Pad/Column/Brand"]
-mouse_filter = 2
-
-[node name="Crest" type="ColorRect" parent="Scroll/Pad/Column/Brand/CrestAt"]
-unique_name_in_owner = true
-mouse_filter = 2
-modulate = Color(1, 1, 1, 0.3)
-offset_left = -90
-offset_top = -215
-offset_right = 454
-offset_bottom = 329
-material = ExtResource("3_crest")
-
 [node name="Letters" type="HBoxContainer" parent="Scroll/Pad/Column/Brand"]
 unique_name_in_owner = true
 theme_override_constants/separation = 8
@@ -161,35 +148,49 @@ theme_override_constants/separation = 8
 [node name="L0" type="Label" parent="Scroll/Pad/Column/Brand/Letters"]
 theme_type_variation = &"Wordmark"
 text = "L"
-material = ExtResource("4_wordmark")
+material = ExtResource("3_wordmark")
 vertical_alignment = 1
 accessibility_name = ""
+
+[node name="CrestAt" type="Control" parent="Scroll/Pad/Column/Brand/Letters/L0"]
+mouse_filter = 2
+show_behind_parent = true
+
+[node name="Crest" type="ColorRect" parent="Scroll/Pad/Column/Brand/Letters/L0/CrestAt"]
+unique_name_in_owner = true
+mouse_filter = 2
+modulate = Color(1, 1, 1, 0.3)
+offset_left = -90
+offset_top = -215
+offset_right = 454
+offset_bottom = 329
+material = ExtResource("4_crest")
 
 [node name="U1" type="Label" parent="Scroll/Pad/Column/Brand/Letters"]
 theme_type_variation = &"Wordmark"
 text = "U"
-material = ExtResource("4_wordmark")
+material = ExtResource("3_wordmark")
 vertical_alignment = 1
 accessibility_name = ""
 
 [node name="M2" type="Label" parent="Scroll/Pad/Column/Brand/Letters"]
 theme_type_variation = &"Wordmark"
 text = "M"
-material = ExtResource("4_wordmark")
+material = ExtResource("3_wordmark")
 vertical_alignment = 1
 accessibility_name = ""
 
 [node name="E3" type="Label" parent="Scroll/Pad/Column/Brand/Letters"]
 theme_type_variation = &"Wordmark"
 text = "E"
-material = ExtResource("4_wordmark")
+material = ExtResource("3_wordmark")
 vertical_alignment = 1
 accessibility_name = ""
 
 [node name="N4" type="Label" parent="Scroll/Pad/Column/Brand/Letters"]
 theme_type_variation = &"Wordmark"
 text = "N"
-material = ExtResource("4_wordmark")
+material = ExtResource("3_wordmark")
 vertical_alignment = 1
 accessibility_name = ""
 

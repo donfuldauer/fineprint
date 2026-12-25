@@ -47,7 +47,8 @@ size_flags_vertical = 4
 unique_name_in_owner = true
 theme_type_variation = &"Alert"
 autowrap_mode = 3
-custom_minimum_size = Vector2(380, 0)
+custom_minimum_size = Vector2(400, 0)
+theme_override_colors/font_color = Color(1, 0.835, 0.788, 1)
 size_flags_vertical = 4
 
 [node name="Dismiss" type="Button" parent="Error/Row"]

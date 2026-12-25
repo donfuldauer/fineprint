@@ -127,6 +127,7 @@ static func _packaged_art(slug: String) -> Texture2D:
 
 ## Writes text in which "{G}" and friends become symbols. Everything else stays literal.
 static func write(into: RichTextLabel, text: String, size := 16) -> void:
+	into.set_meta(&"text", text)
 	into.clear()
 	append(into, text, size)
 
@@ -153,7 +154,9 @@ static func rich(text: String, style: StringName, size := 16, line := false) -> 
 	out.focus_mode = Control.FOCUS_NONE
 	out.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN if line else Control.SIZE_EXPAND_FILL
 	out.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	out.tree_entered.connect(func() -> void: write(out, text, size))
+	# Pictures of symbols need the screen, so what was written before is written again there.
+	out.set_meta(&"text", text)
+	out.tree_entered.connect(func() -> void: write(out, out.get_meta(&"text"), size))
 	out.accessibility_name = text
 	return out
 
@@ -172,10 +175,10 @@ static func tight(node: Label, size: int, line: float, font: Font = null) -> voi
 	var base := font if font else node.get_theme_font(&"font")
 	if base.has_meta(&"loose"): base = base.get_meta(&"loose")
 	var spare := roundi(base.get_height(size) - size * line)
-	var narrow := FontVariation.new()
-	narrow.base_font = base
-	narrow.spacing_top = -floori(spare * 0.5)
-	narrow.spacing_bottom = -ceili(spare * 0.5)
+	var narrow: FontVariation = base.duplicate() if base is FontVariation else FontVariation.new()
+	if not base is FontVariation: narrow.base_font = base
+	narrow.spacing_top -= floori(spare * 0.5)
+	narrow.spacing_bottom -= ceili(spare * 0.5)
 	narrow.set_meta(&"loose", base)
 	node.add_theme_font_override(&"font", narrow)
 	node.add_theme_font_size_override(&"font_size", size)

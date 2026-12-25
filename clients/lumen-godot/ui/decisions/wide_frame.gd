@@ -14,7 +14,7 @@ func _fit() -> void:
 	(%Title as Label).add_theme_font_size_override(&"font_size", roundi(clampf(size.y * 0.046, 22.0, 37.6)))
 	(%Page as Control).add_theme_constant_override(&"margin_top", 58 if UiKit.phone(self) else 8 if low else 22)
 	(%Page as Control).add_theme_constant_override(&"margin_bottom", 8 if low else 18)
-	(%Primary as Control).custom_minimum_size.x = minf(320.0, size.x * 0.86)
+	(%Primary as UiButton).least = Vector2(minf(320.0, size.x * 0.86), 46.0 if low else 54.4)
 
 ## Puts the choice away for a look at the table.
 func peek(on: bool) -> void:

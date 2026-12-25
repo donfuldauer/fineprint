@@ -54,6 +54,8 @@ func _submit() -> void:
 	var answer := {"submitObjectSelection": {"objects": sel.values()}}
 	if not _rule: return submit(answer)
 	# The engine decides. The displayed total alone never authorizes the choice.
-	_ask(ctx.legal, answer, func(ok: bool) -> void:
-		if ok: submit(answer)
-		else: fail("Total power must be at least %d." % _rule.minimum))
+	_ask(ctx.legal, answer, _answered.bind(answer))
+
+func _answered(ok: bool, answer: Dictionary) -> void:
+	if ok: submit(answer)
+	else: fail("Total power must be at least %d." % _rule.minimum)

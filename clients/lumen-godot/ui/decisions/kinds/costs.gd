@@ -67,6 +67,10 @@ func _x_row(least: int, most: int) -> void:
 	line.add_child(s)
 	body.add_child(line)
 	s.large()
+	line.tree_entered.connect(func() -> void:
+		if UiKit.room(line).x > 1000: return
+		line.add_theme_constant_override(&"separation", 6)
+		s.small())
 	if most <= least or most - least > 60 or most - least < 0: return note("From %d to %d" % [least, most]).queue_redraw()
 	var slider := HSlider.new()
 	slider.max_value = most - least
