@@ -1,0 +1,11 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://battlefields/meridian/shaders/crystal.gdshader" id="1"]
+[ext_resource type="Cubemap" path="res://battlefields/meridian/textures/nebula.webp" id="2"]
+
+[resource]
+shader = ExtResource("1")
+shader_parameter/nebula = ExtResource("2")
+shader_parameter/body = 0.05
+shader_parameter/glitter = 0.08
+shader_parameter/brightness = 0.6
