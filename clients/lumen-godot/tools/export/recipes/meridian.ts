@@ -21,6 +21,8 @@ const ORDER: [string, string?][] = [
 const HUES = ["#8fe9ff", "#6fb8ff", "#a878ff", "#7fd8f0", "#ff7fc8", "#9a8cff"].map((c) => new Color(c));
 const FORKS = [0, 1, 2, 3, 4];
 
+// After export.mjs and link.mjs: import chart.png and cut.png without loss (compress/mode=0), nebula.webp as a
+// cubemap of 2x3 tiles, run instances.gd on models/crystals.glb with Giants=_TONE Orbit=_TONE, then delete that GLB.
 export default {
   prepare(made) {
     const list: Mesh[] = [];
