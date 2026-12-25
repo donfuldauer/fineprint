@@ -1,0 +1,89 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://stage/stage.gd" id="1_fwirk"]
+[ext_resource type="Resource" path="res://stage/moods/menu.tres" id="2_eefs8"]
+[ext_resource type="Script" path="res://stage/quality/stage_tier.gd" id="3_xcdwj"]
+[ext_resource type="Resource" path="res://stage/quality/low.tres" id="4_56s0g"]
+[ext_resource type="Resource" path="res://stage/quality/medium.tres" id="5_tcqas"]
+[ext_resource type="Resource" path="res://stage/quality/high.tres" id="6_2c823"]
+[ext_resource type="Resource" path="res://stage/quality/ultra.tres" id="7_qrooq"]
+[ext_resource type="Script" path="res://stage/post/stage_post.gd" id="8_mleil"]
+[ext_resource type="Script" path="res://stage/camera_rig.gd" id="9_mit7y"]
+[ext_resource type="Shader" path="res://stage/hemisphere.gdshader" id="10_sauut"]
+
+[sub_resource type="CompositorEffect" id="CompositorEffect_ibwyk"]
+enabled = true
+effect_callback_type = 4
+needs_motion_vectors = false
+needs_normal_roughness = false
+script = ExtResource("8_mleil")
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_mg53l"]
+shader = ExtResource("10_sauut")
+
+[sub_resource type="Sky" id="Sky_t3urm"]
+sky_material = SubResource("ShaderMaterial_mg53l")
+process_mode = 1
+
+[sub_resource type="Environment" id="Environment_xtv6y"]
+background_mode = 1
+sky = SubResource("Sky_t3urm")
+ambient_light_source = 3
+ambient_light_sky_contribution = 0.955
+reflected_light_source = 2
+tonemap_mode = 3
+tonemap_white = 14.26
+fog_enabled = true
+fog_mode = 1
+fog_density = 1.0
+fog_sky_affect = 0.0
+volumetric_fog_density = 0.003
+volumetric_fog_anisotropy = 0.5
+volumetric_fog_length = 48.0
+volumetric_fog_sky_affect = 0.0
+
+[sub_resource type="Compositor" id="Compositor_vi4xo"]
+compositor_effects = Array[CompositorEffect]([SubResource("CompositorEffect_ibwyk")])
+
+[node name="Stage" type="Node3D" unique_id=1253199728 node_paths=PackedStringArray("rig", "key", "rim", "surroundings") groups=["stage"]]
+script = ExtResource("1_fwirk")
+mood = ExtResource("2_eefs8")
+tiers = Dictionary[String, ExtResource("3_xcdwj")]({
+"high": ExtResource("6_2c823"),
+"low": ExtResource("4_56s0g"),
+"medium": ExtResource("5_tcqas"),
+"ultra": ExtResource("7_qrooq")
+})
+rig = NodePath("Rig")
+key = NodePath("Key")
+rim = NodePath("Rim")
+surroundings = NodePath("Surroundings")
+post = SubResource("CompositorEffect_ibwyk")
+
+[node name="Rig" type="Node3D" parent="." unique_id=727078421 node_paths=PackedStringArray("camera")]
+script = ExtResource("9_mit7y")
+camera = NodePath("Camera")
+
+[node name="Camera" type="Camera3D" parent="Rig" unique_id=1756419109]
+transform = Transform3D(1, 0, 0, 0, 0.56405836, 0.8257349, 0, -0.8257349, 0.56405836, 0, 14.2, 10.6)
+current = true
+fov = 36.0
+near = 0.1
+far = 400.0
+
+[node name="Key" type="DirectionalLight3D" parent="." unique_id=118971340]
+shadow_enabled = true
+shadow_blur = 0.7
+directional_shadow_mode = 1
+directional_shadow_split_1 = 0.46
+directional_shadow_split_2 = 0.54
+directional_shadow_split_3 = 0.66
+directional_shadow_blend_splits = true
+directional_shadow_fade_start = 0.9
+directional_shadow_max_distance = 35.0
+
+[node name="Rim" type="DirectionalLight3D" parent="." unique_id=1304955863]
+
+[node name="Surroundings" type="WorldEnvironment" parent="." unique_id=733091407]
+environment = SubResource("Environment_xtv6y")
+compositor = SubResource("Compositor_vi4xo")

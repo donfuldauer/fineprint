@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="StageTier" format=3]
+
+[ext_resource type="Script" path="res://stage/quality/stage_tier.gd" id="1_6yj4u"]
+
+[resource]
+script = ExtResource("1_6yj4u")
+pixel_ratio = 1.0
+msaa = 0
+particles = 0.35
+bloom = false
+shadow_size = 0
+shadow_mode = 0
+shadow_filter = 1

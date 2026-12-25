@@ -30,5 +30,21 @@ window/dpi/allow_hidpi=true
 
 [rendering]
 
+reflections/specular_occlusion/enabled=false
+shading/overrides/force_lambert_over_burley=true
 textures/default_filters/anisotropic_filtering_level=3
 anti_aliasing/quality/msaa_3d=2
+anti_aliasing/screen_space_roughness_limiter/amount=1.0
+anti_aliasing/screen_space_roughness_limiter/limit=0.04
+environment/defaults/default_clear_color=Color(0, 0, 0, 1)
+
+[shader_globals]
+
+stage_fog_color={
+"type": "vec3",
+"value": Vector3(0, 0, 0)
+}
+stage_fog_range={
+"type": "vec2",
+"value": Vector2(40, 120)
+}
