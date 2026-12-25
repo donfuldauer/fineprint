@@ -76,6 +76,18 @@ func _initialize() -> void:
 	_expect(is_same(picture, await cards.portrait(CardSamples.make("countess_orsolya", "glass"), 210)), "portraits are kept")
 	for symbol: String in ["{W}", "T", "2/W", "12", "<b>", "../x", "é", ""]: _expect(CardFactory.glyph(symbol, 24).get_size() == Vector2(24, 24), "glyph %s" % symbol)
 
+	var stage := Stage.new()
+	stage.tier = "low"
+	stage.add_to_group(&"stage")
+	root.add_child(stage)
+	for i in 3: await process_frame
+	await cards.settle()
+	await process_frame
+	_expect(cards.tile_lanes[0].size.x == 256 and (_value(card, &"tile_map") as Texture2D).get_width() == 256, "quality changes the size of prints")
+	_expect(_value(card, &"depth_steps") == 1, "quality changes the depth of illustrations")
+	stage.free()
+	await process_frame
+
 	card.free()
 	twin.free()
 	var table: Array[Card] = []
