@@ -5,7 +5,7 @@ extends Node3D
 ## Bench of the battlefield Meridian in the light of the real stage.
 ##   tools/shot.sh res://lab/meridian.tscn out.png 0.5,1.2 "cam=table&q=high" 960x540
 ## The options are those of the web version (src/lab/neon.lab.ts), so pictures can be compared:
-## cam=table|menu|corner|left|right|back|centre|rim|prop:<n>   q=low|medium|high|ultra
+## cam=table|menu|corner|left|right|back|centre|rim|home|prop:<n>   q=low|medium|high|ultra
 ## poke=0@0.5,3@1 (prop index @ seconds)   event=signature@0.5   still=1 (reduced motion)
 ## live=1 draws every frame, which flying particles need. stats=1 prints what was drawn.
 ## Clicking pokes a prop. Keys 1 to 9 and 0 fire moments of the match.
@@ -27,6 +27,7 @@ const VIEWS: Dictionary[String, Array] = {
 	"corner": [Vector3(4.5, 5.5, 3), Vector3(10, -0.2, -4)], "left": [Vector3(-4.2, 4.6, 5), Vector3(-10, -0.4, -1.4)],
 	"right": [Vector3(4.2, 4.6, 5), Vector3(10, -0.4, -1.4)], "back": [Vector3(0, 4.6, 1), Vector3(0, 0, -7.5)],
 	"centre": [Vector3(0, 6, 5), Vector3.ZERO], "rim": [Vector3(13, 3, 11), Vector3(7, 0, 4)],
+	"home": [Vector3(-6.4, 4.3, 12.2), Vector3(-1.6, 1.5, -1.5)], # The start screen of the game.
 }
 
 var _time := 0.0
