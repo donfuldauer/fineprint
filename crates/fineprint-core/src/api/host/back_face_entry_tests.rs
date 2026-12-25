@@ -290,6 +290,23 @@ fn req_event_001_back_face_copying_itself_stays_the_back_face() {
     }
 }
 
+/// REQ-EVENT-001. CR 614.12, 707.2. A rule of another permanent copies that permanent, not the
+/// land that enters.
+#[test]
+fn req_event_001_back_face_copies_the_permanent_whose_rule_says_so() {
+    let mut rule = entry("copy", json!({"copyFrom":"SOURCE"}));
+    rule["match"]["affected"] = json!({"zones":["BATTLEFIELD"],"pred":"IS_LAND"});
+    let watcher = face("test.watcher", "Artifact", &[], json!([rule]));
+    let (mut w, _) = world(0, 0);
+    put(&mut w, single(watcher), ZoneKind::Battlefield);
+    let front = face("test.front", "Creature", &[], json!([]));
+    for (w, id, _) in both(&w, front, &land(json!([])), usual) {
+        let names = w.object(id).unwrap().characteristics.names;
+        assert!(names.contains("test.watcher"), "{names:?}");
+        assert_eq!(names.len(), 1, "{names:?}");
+    }
+}
+
 /// REQ-EVENT-001. CR 614.12. A rule of another permanent sees the land that enters.
 #[test]
 fn req_event_001_other_permanents_modify_a_played_back_face() {
