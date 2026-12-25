@@ -23,78 +23,78 @@ fog_density = 1.0
 fog_sky_affect = 0.0
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_jikis"]
-albedo_color = Color(0.52315027, 0.2814552, 0.36042258, 1)
+albedo_color = Color(0.7504, 0.5671, 0.6346, 1)
 roughness = 0.55
 
 [sub_resource type="BoxMesh" id="BoxMesh_8mvfi"]
 size = Vector3(1, 0.03, 1)
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_7cdq3"]
-albedo_color = Color(0.22011697, 0.39674085, 0.45788962, 1)
+albedo_color = Color(0.5065, 0.6627, 0.7069, 1)
 roughness = 0.55
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_y17ee"]
-albedo_color = Color(0.42885786, 0.35892272, 0.21104783, 1)
+albedo_color = Color(0.6864, 0.6334, 0.4968, 1)
 roughness = 0.55
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_c7178"]
-albedo_color = Color(0.4245033, 0.30872425, 0.52873874, 1)
+albedo_color = Color(0.6832, 0.5915, 0.7540, 1)
 roughness = 0.55
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_s0hhr"]
-albedo_color = Color(0.23394883, 0.4094755, 0.34931397, 1)
+albedo_color = Color(0.5210, 0.6722, 0.6257, 1)
 roughness = 0.55
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_iiayg"]
-albedo_color = Color(0.5189508, 0.3008319, 0.25624883, 1)
+albedo_color = Color(0.7477, 0.5846, 0.5432, 1)
 roughness = 0.55
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_k2veb"]
-albedo_color = Color(0.24966246, 0.37520307, 0.53444815, 1)
+albedo_color = Color(0.5368, 0.6462, 0.7576, 1)
 roughness = 0.55
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_froum"]
-albedo_color = Color(0.3572462, 0.38763863, 0.22276896, 1)
+albedo_color = Color(0.6321, 0.6558, 0.5093, 1)
 roughness = 0.55
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_tr3ne"]
-albedo_color = Color(0.5002885, 0.28377765, 0.43227953, 1)
+albedo_color = Color(0.7355, 0.5692, 0.6889, 1)
 roughness = 0.55
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_3fpb7"]
-albedo_color = Color(0.21724412, 0.40358433, 0.418581, 1)
+albedo_color = Color(0.5034, 0.6679, 0.6789, 1)
 roughness = 0.55
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_kjrbs"]
-albedo_color = Color(0.4663322, 0.33910245, 0.21443802, 1)
+albedo_color = Color(0.7127, 0.6173, 0.5004, 1)
 roughness = 0.55
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_76rrv"]
-albedo_color = Color(0.35730016, 0.33255622, 0.5630669, 1)
+albedo_color = Color(0.6321, 0.6119, 0.7755, 1)
 roughness = 0.55
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_ebfwr"]
-albedo_color = Color(0.26389015, 0.40890285, 0.29274514, 1)
+albedo_color = Color(0.5506, 0.6718, 0.5773, 1)
 roughness = 0.55
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_8s0a1"]
-albedo_color = Color(0.52827454, 0.28500703, 0.31747487, 1)
+albedo_color = Color(0.7537, 0.5703, 0.5991, 1)
 roughness = 0.55
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_hv0gi"]
-albedo_color = Color(0.2260404, 0.39087674, 0.48396248, 1)
+albedo_color = Color(0.5128, 0.6583, 0.7247, 1)
 roughness = 0.55
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_k6ojq"]
-albedo_color = Color(0.40464163, 0.36983126, 0.21267727, 1)
+albedo_color = Color(0.6687, 0.6420, 0.4985, 1)
 roughness = 0.55
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_tb7me"]
-albedo_color = Color(0.45839518, 0.29668617, 0.4972611, 1)
+albedo_color = Color(0.7073, 0.5809, 0.7336, 1)
 roughness = 0.55
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_y5kgq"]
-albedo_color = Color(0.2243534, 0.40791735, 0.37754625, 1)
+albedo_color = Color(0.5110, 0.6711, 0.6481, 1)
 roughness = 0.55
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_uyx3n"]

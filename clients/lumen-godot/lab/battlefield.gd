@@ -7,6 +7,7 @@ extends Stage
 ## cam=table|menu|x,y,z,tx,ty,tz[,fov]   poke=0@1,3@1.5 (prop index @ seconds)   react=signature@1
 ## lights=0 leaves only the ambient light of the materials, lights=open casts no shadows.
 ## cards=1 lays plain cards on the rows. live=1 draws every frame, which flying particles need.
+## stats=1 prints what the graphics card had to draw.
 ## Clicking a prop pokes it. Keys 1 to 9 and 0 fire moments of the match.
 
 const PROPS := 4
@@ -53,8 +54,16 @@ func shot_setup(options: Dictionary) -> void:
 	$View/Cards.visible = options.has("cards")
 	for light: Light3D in [$View/Key, $View/Rim]: light.visible = options.get("lights", "1") != "0"
 	if options.get("lights") == "open": $View/Key.shadow_enabled = false
+	if options.has("stats"): RenderingServer.frame_post_draw.connect(_print_stats)
 	for item: String in str(options.get("poke", "")).split(",", false): _plan.append({"at": _when(item), "do": _poke.bind(item.get_slice("@", 0).to_int())})
 	for item: String in str(options.get("react", "")).split(",", false): _plan.append({"at": _when(item), "do": _react.bind(item.get_slice("@", 0))})
+
+func _print_stats() -> void:
+	var kinds: Dictionary[String, Viewport.RenderInfoType] = {"seen": Viewport.RENDER_INFO_TYPE_VISIBLE, "shadows": Viewport.RENDER_INFO_TYPE_SHADOW}
+	for kind in kinds:
+		print("%s: %d draw calls, %d triangles" % [kind,
+			_view.get_render_info(kinds[kind], Viewport.RENDER_INFO_DRAW_CALLS_IN_FRAME),
+			_view.get_render_info(kinds[kind], Viewport.RENDER_INFO_PRIMITIVES_IN_FRAME)])
 
 func show_field(name_: String) -> void:
 	if field: field.free()
