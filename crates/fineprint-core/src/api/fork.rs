@@ -239,11 +239,6 @@ impl RulesEngine {
         let supplementary = supplements::split_prior(&live.format, &mut context);
         let pending = chunk.and_then(Chunk::pending);
         let mut shown = Shown::of(live, pending, viewer);
-        if let Some(chunk) = chunk
-            && pending.is_none_or(|r| !boundary(live, r))
-        {
-            shown.add_earlier(live, chunk, viewer)?;
-        }
         shown.linked = linked.keys().copied().collect();
         let mut linked = linked.clone();
         linked.extend(shown.definitions());
@@ -261,10 +256,10 @@ impl RulesEngine {
             if !residences.contains_key(&card)
                 || (!hidden.contains(&card) && live.printed_card(card) != Some(def))
             {
-                return Err(inconsistent_links());
+                return Err(refused());
             }
         }
-        hidden.retain(|&card| !shown.holds(card));
+        hidden.retain(|card| !shown.cards.contains_key(card));
         let mut world = live.clone();
         world.game = sampled.game;
         world.zones = sampled.zones;
@@ -391,15 +386,10 @@ const SEARCHES: [&str; 2] = ["CR 701.23a", "CR 734.1"];
 struct Shown {
     /// Cards that were in a zone, with their definition and the zone they are in now.
     cards: BTreeMap<CardId, (CardDefinitionDSL, crate::zones::ZoneId)>,
-    /// Cards that the viewer identified at an earlier question of it, whether they still do or
-    /// not: a move that they didn't observe ends that.
-    earlier: BTreeMap<CardId, CardDefinitionDSL>,
     /// Cards that were in a supplementary deck.
     decks: BTreeSet<CardId>,
     /// Cards that a child game showed to have been in the library as it began.
     linked: BTreeSet<CardId>,
-    /// [`before_action`], if the match is at a question of an unfinished action.
-    start: Option<(World, usize)>,
     /// The cards that the viewer identifies now, as which objects.
     now: BTreeMap<CardId, ObjectId>,
     /// Every object there is now.
@@ -468,45 +458,9 @@ impl Shown {
         shown
     }
 
-    /// Adds what the viewer identified at the questions that `chunk` has answered since the last
-    /// decision. It counts only if every card is still where it was then in `live`, the world to
-    /// be sampled. Otherwise the place of a card there could tell of a move that the viewer didn't
-    /// observe.
-    fn add_earlier(
-        &mut self,
-        live: &World,
-        chunk: &Chunk,
-        viewer: PlayerId,
-    ) -> Result<(), ApiError> {
-        let (source, index) = self.start.insert(before_action(chunk)?).clone();
-        let tap = Arc::new(Mutex::new(None));
-        let mut run =
-            ChoiceSession::replay(source, procedure(Arc::clone(&tap)), &[]).map_err(internal)?;
-        for answer in &chunk.answers()[index..] {
-            let Some((r, world)) = run.pending().zip(read_tap(&tap)) else {
-                break;
-            };
-            if world.zones == live.zones {
-                let then = Shown::of(&world, Some(r), viewer);
-                let cards = then.cards.into_iter().map(|(card, (def, _))| (card, def));
-                self.earlier.extend(cards);
-            }
-            let id = r.request_id;
-            run.submit(id, answer.clone()).map_err(internal)?;
-        }
-        Ok(())
-    }
-
-    fn holds(&self, card: CardId) -> bool {
-        self.cards.contains_key(&card) || self.earlier.contains_key(&card)
-    }
-
     fn definitions(&self) -> Assignments {
-        let cards = self.cards.iter().map(|(&card, (def, _))| (card, def));
-        let all = self.earlier.iter().map(|(&card, def)| (card, def));
-        all.chain(cards)
-            .map(|(card, def)| (card, def.clone()))
-            .collect()
+        let cards = self.cards.iter();
+        cards.map(|(&card, (def, _))| (card, def.clone())).collect()
     }
 
     /// Puts the library cards among them back at the index they have in `live`. The card that
@@ -517,7 +471,10 @@ impl Shown {
             let mut order = world.zones.contents(library);
             let sampled = order.clone();
             for (index, id) in live.zones.contents(library).into_iter().enumerate() {
-                if live.zones.object(id).is_some_and(|o| self.holds(o.card))
+                if live
+                    .zones
+                    .object(id)
+                    .is_some_and(|o| self.cards.contains_key(&o.card))
                     && let Some(at) = order.iter().position(|&o| o == id)
                 {
                     order.swap(index, at);
@@ -612,8 +569,12 @@ fn residences_in(
         .collect()
 }
 
-fn inconsistent_links() -> ApiError {
-    ApiError::IllegalResponse("inconsistent subgame card evidence".into())
+/// The text of every refusal of a determinized fork (see [`IRulesEngine::fork_match`]). It is the
+/// same whatever didn't fit, because that can depend on hidden cards (REQ-API-004, REQ-CORE-004).
+const REFUSED: &str = "no sample fits this question for this viewer and salt";
+
+pub(super) fn refused() -> ApiError {
+    ApiError::IllegalResponse(REFUSED.into())
 }
 
 /// This pass must not consult the original definition of any unknown
@@ -640,12 +601,12 @@ fn observed_links(
                 &subjects,
             );
         let definition = if known {
-            let visible = child.printed_card(card).ok_or_else(inconsistent_links)?;
+            let visible = child.printed_card(card).ok_or_else(refused)?;
             if deeper
                 .get(&card)
                 .is_some_and(|required| required != visible)
             {
-                return Err(inconsistent_links());
+                return Err(refused());
             }
             visible
         } else if let Some(def) = deeper.get(&card) {
@@ -682,7 +643,7 @@ fn sample_parents(
         let mut sources = sources.into_iter().filter(|c| !known.contains_key(c));
         for source in pairs.values_mut() {
             if own.contains(source) && !known.contains_key(source) {
-                *source = sources.next().ok_or_else(inconsistent_links)?;
+                *source = sources.next().ok_or_else(refused)?;
             }
         }
     }
@@ -699,7 +660,7 @@ fn inherited_links(child: &World, parent: &World) -> Result<Assignments, ApiErro
         .iter()
         .filter(|(card, _)| residences.contains_key(card))
         .map(|(&card, &source)| {
-            let def = parent.printed_card(source).ok_or_else(inconsistent_links)?;
+            let def = parent.printed_card(source).ok_or_else(refused)?;
             Ok((card, def.clone()))
         })
         .collect()
@@ -708,6 +669,7 @@ fn inherited_links(child: &World, parent: &World) -> Result<Assignments, ApiErro
 fn fork_error(error: crate::fork::ForkError) -> ApiError {
     match error {
         crate::fork::ForkError::Internal(message) => ApiError::Internal(message),
+        crate::fork::ForkError::Unsatisfiable => refused(),
         other => ApiError::IllegalResponse(other.to_string()),
     }
 }
@@ -723,7 +685,7 @@ fn suspended_parent(base: &World, answers: &[ChoiceResponse]) -> Result<(Chunk, 
         .map_err(internal)?;
     let live = read_tap(&tap)
         .filter(|w| w.play.child_seed.is_some())
-        .ok_or_else(|| ApiError::IllegalResponse("sample cannot resume parent".into()))?;
+        .ok_or_else(refused)?;
     Ok((chunk, live))
 }
 
@@ -744,9 +706,7 @@ fn verify_hands(live: &World, resumed: &World, viewer: PlayerId) -> Result<(), A
                     || live.defs.get(&card) != resumed.defs.get(&card)
             })
         {
-            return Err(ApiError::IllegalResponse(
-                "sample changed an observed hand".into(),
-            ));
+            return Err(refused());
         }
     }
     Ok(())
@@ -882,10 +842,7 @@ fn continuation(
     {
         return Ok((sampled, vec![]));
     }
-    let (mut anchor, index) = match &shown.start {
-        Some(start) => start.clone(),
-        None => before_action(chunk)?,
-    };
+    let (mut anchor, index) = before_action(chunk)?;
     let asked = chunk
         .pending()
         .map(|r| (r.chooser, r.choice_type, ordinary(&sampled, r)));
@@ -961,7 +918,6 @@ fn continuation(
         source.play.interventions.push(original);
         anchor.play.interventions.push(edit);
     }
-    let invalid = || ApiError::IllegalResponse("sample cannot resume this action".into());
     if setup {
         let probe = setup_prefix(&anchor, &source, viewer, chunk.answers(), names)?;
         return Ok((anchor, probe.answers().to_vec()));
@@ -971,7 +927,7 @@ fn continuation(
     let secret = chunk.pending().is_some_and(hidden);
     // A random result of the unfinished resolution that the viewer saw should come out again. If
     // it never does, the last sample that asks the same question is used.
-    let mut last = Err(invalid());
+    let mut last = Err(refused());
     for _ in 0..SHOWN_ATTEMPTS {
         let mut start = anchor.clone();
         let answers = &chunk.answers()[index..];
@@ -1019,7 +975,6 @@ fn setup_prefix(
     answers: &[ChoiceResponse],
     names: &SecretNames,
 ) -> Result<Chunk, ApiError> {
-    let invalid = || ApiError::IllegalResponse("sample cannot resume this action".into());
     let subjects = BTreeSet::from([viewer]);
     let private = |r: &PendingChoiceRequest| private(r, &subjects);
     let secret =
@@ -1027,23 +982,23 @@ fn setup_prefix(
     let decision = |r: &PendingChoiceRequest| (r.chooser, r.choice_type, r.reason.source);
     let start = |world: &World| {
         ChoiceSession::start(world.clone(), procedure(Arc::new(Mutex::new(None))))
-            .map_err(|_| invalid())
+            .map_err(|_| refused())
     };
     let mut original = start(source)?;
     let mut kept = std::collections::VecDeque::new();
     for answer in answers {
-        let r = original.pending().ok_or_else(invalid)?;
+        let r = original.pending().ok_or_else(refused)?;
         if !secret(r) {
             kept.push_back(answer.clone());
         }
         let id = r.request_id;
-        original.submit(id, answer.clone()).map_err(|_| invalid())?;
+        original.submit(id, answer.clone()).map_err(|_| refused())?;
     }
-    let target = original.pending().map(decision).ok_or_else(invalid)?;
+    let target = original.pending().map(decision).ok_or_else(refused)?;
     let mut probe = start(anchor)?;
     let mut asked = BTreeMap::<ObjectId, usize>::new();
     loop {
-        let r = probe.pending().ok_or_else(invalid)?;
+        let r = probe.pending().ok_or_else(refused)?;
         if kept.is_empty() && decision(r) == target {
             return Ok(probe);
         }
@@ -1058,7 +1013,7 @@ fn setup_prefix(
                 |name| ChoiceResponse::SubmitCardName { name },
             )
         } else {
-            let answer = kept.pop_front().ok_or_else(invalid)?;
+            let answer = kept.pop_front().ok_or_else(refused)?;
             if private(r) {
                 r.default_on_timeout.clone()
             } else {
@@ -1066,7 +1021,7 @@ fn setup_prefix(
             }
         };
         let id = r.request_id;
-        probe.submit(id, answer).map_err(|_| invalid())?;
+        probe.submit(id, answer).map_err(|_| refused())?;
     }
 }
 
@@ -1270,7 +1225,9 @@ fn fill(
 struct Sight {
     view: Option<crate::view::RedactedGameStateView>,
     events: Option<Vec<crate::view::EngineDomainEvent>>,
-    shows: Vec<CardId>,
+    /// The definitions of the cards shown since `from`, sorted: neither which copy it was nor the
+    /// order in which the engine went through them is something that the viewer sees.
+    shows: Vec<Option<String>>,
     chooser: PlayerId,
     choice: ChoiceType,
     /// The whole question, if it is the viewer's.
@@ -1322,11 +1279,15 @@ impl Sight {
         // It names the hidden cards too.
         #[cfg(any(debug_assertions, feature = "rules-trace"))]
         events.retain(|e| !matches!(e, crate::view::OmniscientEvent::RulesTrace(_)));
-        let mut shows = w.play.knowledge.shown_to(subjects);
+        let shows = w.play.knowledge.shown_to(subjects);
+        let shows = shows.into_iter().skip(from.shows);
+        let definition = |card| Some(w.printed_card(card)?.definition_hash.clone());
+        let mut shows: Vec<_> = shows.map(definition).collect();
+        shows.sort_unstable();
         Sight {
             view,
             events: redact_events(&source, &events, Viewer::Player(viewer)).ok(),
-            shows: shows.split_off(from.shows.min(shows.len())),
+            shows,
             chooser: r.chooser,
             choice: r.choice_type,
             own: subjects
@@ -1398,7 +1359,6 @@ fn sampled_prefix(
     shown: &Shown,
     tries: &mut Tries,
 ) -> Result<(Chunk, World), ApiError> {
-    let invalid = || ApiError::IllegalResponse("sample cannot resume this action".into());
     let tap = Arc::new(Mutex::new(None));
     // Only these runs record what they show. They are dropped.
     let open = |world: &World, answers: &[ChoiceResponse], tap: &Tap| {
@@ -1407,7 +1367,7 @@ fn sampled_prefix(
         for world in watched.play.checkpoints.values_mut() {
             Arc::make_mut(world).play.knowledge.record_shows();
         }
-        ChoiceSession::replay(watched, procedure(Arc::clone(tap)), answers).map_err(|_| invalid())
+        ChoiceSession::replay(watched, procedure(Arc::clone(tap)), answers).map_err(|_| refused())
     };
     let subjects = source.play.control.viewing_players(viewer);
     // The questions of the match, each with the world that it left.
@@ -1415,11 +1375,11 @@ fn sampled_prefix(
     let mut original = open(source, &[], &true_tap)?;
     let mut real = Vec::with_capacity(answers.len() + 1);
     for input in answers.iter().map(Some).chain([None]) {
-        let asked = original.pending().ok_or_else(invalid)?.clone();
+        let asked = original.pending().ok_or_else(refused)?.clone();
         let id = asked.request_id;
-        real.push((asked, read_tap(&true_tap).ok_or_else(invalid)?));
+        real.push((asked, read_tap(&true_tap).ok_or_else(refused)?));
         if let Some(input) = input {
-            original.submit(id, input.clone()).map_err(|_| invalid())?;
+            original.submit(id, input.clone()).map_err(|_| refused())?;
         }
     }
     let mut sights: BTreeMap<usize, Sight> = BTreeMap::new();
@@ -1446,7 +1406,7 @@ fn sampled_prefix(
                     from: &mut Option<(Before, Before)>,
                     index: usize|
      -> Result<Step, ApiError> {
-        let (asked, world) = real.get(index).ok_or_else(invalid)?;
+        let (asked, world) = real.get(index).ok_or_else(refused)?;
         let input = answers.get(index);
         let pass = matches!(input, Some(ChoiceResponse::PassPriority));
         // Pass every window that only the sample has.
@@ -1458,17 +1418,17 @@ fn sampled_prefix(
             shift(anchor, probe, id.get(), true)?;
             probe
                 .submit(id, ChoiceResponse::PassPriority)
-                .map_err(|_| invalid())?;
+                .map_err(|_| refused())?;
         }
-        let r = probe.pending().ok_or_else(invalid)?;
+        let r = probe.pending().ok_or_else(refused)?;
         let alone = window(asked) && !(window(r) && r.chooser == asked.chooser);
         let mut fits = |from: (Before, Before), r: &PendingChoiceRequest| {
-            let sampled = read_tap(&tap).ok_or_else(invalid)?;
+            let sampled = read_tap(&tap).ok_or_else(refused)?;
             let now = Sight::of(&sampled, r, viewer, &subjects, from.1);
             let then = sights
                 .entry(index)
                 .or_insert_with(|| Sight::of(world, asked, viewer, &subjects, from.0));
-            if now == *then { Ok(()) } else { Err(invalid()) }
+            if now == *then { Ok(()) } else { Err(refused()) }
         };
         if let Some(from) = *from
             && !alone
@@ -1480,7 +1440,7 @@ fn sampled_prefix(
         };
         if alone {
             if !pass {
-                return Err(invalid());
+                return Err(refused());
             }
             let id = r.request_id.get();
             shift(anchor, probe, id + 1, false)?;
@@ -1492,7 +1452,7 @@ fn sampled_prefix(
         }
         if let crate::choice::ChoicePayload::PriorityAction { actions, .. } = &r.payload {
             let found = actions.iter().find(|candidate| *candidate == input);
-            return Ok(Step::Answer(found.ok_or_else(invalid)?.clone()));
+            return Ok(Step::Answer(found.ok_or_else(refused)?.clone()));
         }
         if r.reason.cr == "CR 702.94a" && *input == ChoiceResponse::Yes && r.validate(input).is_ok()
         {
@@ -1511,7 +1471,7 @@ fn sampled_prefix(
         if secret.0.is_empty() {
             return Ok(Step::Answer(input.clone()));
         }
-        let sampled = read_tap(&tap).ok_or_else(invalid)?;
+        let sampled = read_tap(&tap).ok_or_else(refused)?;
         if from.is_none() {
             let marks = (
                 Before::of(world, asked, &subjects),
@@ -1535,27 +1495,27 @@ fn sampled_prefix(
                 Step::Finished => return Ok(true),
                 Step::Skip => (),
                 Step::Answer(answer) => {
-                    let id = probe.pending().ok_or_else(invalid)?.request_id;
-                    probe.submit(id, answer).map_err(|_| invalid())?;
+                    let id = probe.pending().ok_or_else(refused)?.request_id;
+                    probe.submit(id, answer).map_err(|_| refused())?;
                 }
                 Step::Pick(picks) => {
                     branches.push(Branch {
                         index,
                         departures: anchor.play.nested_departures.clone(),
                         probe: probe.snapshot(),
-                        world: read_tap(&tap).ok_or_else(invalid)?,
+                        world: read_tap(&tap).ok_or_else(refused)?,
                         rest: picks.into_iter(),
                     });
                     // Go on with the first of them.
                     picking = true;
-                    return Err(invalid());
+                    return Err(refused());
                 }
             }
             Ok(false)
         });
         match result {
             Ok(true) => {
-                let world = read_tap(&tap).ok_or_else(invalid)?;
+                let world = read_tap(&tap).ok_or_else(refused)?;
                 return Ok((probe, world));
             }
             Ok(false) => {
@@ -1573,16 +1533,16 @@ fn sampled_prefix(
         }
         // The next pick of the last question that has one left.
         loop {
-            let branch = branches.last_mut().ok_or_else(invalid)?;
+            let branch = branches.last_mut().ok_or_else(refused)?;
             let Some(pick) = branch.rest.next() else {
                 branches.pop();
                 continue;
             };
-            tries.left = tries.left.checked_sub(1).ok_or_else(invalid)?;
+            tries.left = tries.left.checked_sub(1).ok_or_else(refused)?;
             anchor.play.nested_departures.clone_from(&branch.departures);
             probe = branch.probe.snapshot();
             write_tap(&tap, Some(branch.world.clone()));
-            let id = probe.pending().ok_or_else(invalid)?.request_id;
+            let id = probe.pending().ok_or_else(refused)?.request_id;
             if probe.submit(id, pick).is_ok() {
                 index = branch.index + 1;
                 break;

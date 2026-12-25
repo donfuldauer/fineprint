@@ -6,6 +6,7 @@
 //! differently have different trusted checkpoints, and a restored match or a plain fork has that
 //! of the original. A determinized fork takes nothing hidden from its viewer into its save or its
 //! checkpoint (REQ-API-004, REQ-CORE-004). Synthetic cards only.
+use super::fork::{before_action, refused};
 use super::*;
 use crate::api::test_support::{P1, P2, config, deck_of, defs, engine};
 use crate::choice::{ChoicePayload, ChoiceTarget};
@@ -1663,13 +1664,24 @@ fn req_api_004_picks_with_the_same_public_result_do_not_leak() {
 /// each deck and `hand` cards in each starting hand.
 fn few_fives(fives: u32, hand: u32, after: bool, known: bool, first: &[Value]) -> Table {
     valued_from(Secretly::Finds, FIVE, false, after, known, first, |c| {
-        c.format.starting_hand_size = hand;
-        let mut deck = deck_of(FIVE, fives);
-        for (name, count) in [(SPELL, 9), ("test.live_two", 12), ("test.live_pair", 12)] {
-            deck.main.extend(deck_of(name, count).main);
-        }
-        c.decks = vec![deck; 2];
+        few_fives_decks(c, fives, hand);
     })
+}
+
+/// [`few_fives`] with one of them, in a child game that begins after the search.
+fn few_fives_in_a_child() -> Table {
+    valued_from(Secretly::Finds, FIVE, true, false, false, &[], |c| {
+        few_fives_decks(c, 1, 7);
+    })
+}
+
+fn few_fives_decks(c: &mut MatchConfig, fives: u32, hand: u32) {
+    c.format.starting_hand_size = hand;
+    let mut deck = deck_of(FIVE, fives);
+    for (name, count) in [(SPELL, 9), ("test.live_two", 12), ("test.live_pair", 12)] {
+        deck.main.extend(deck_of(name, count).main);
+    }
+    c.decks = vec![deck; 2];
 }
 
 const FIVE: &str = "test.live_five";
@@ -1750,8 +1762,9 @@ fn req_api_004_reveal_of_a_known_card_is_kept_in_a_fork() {
 }
 
 /// REQ-API-004, CR 701.20a. The viewer sees the whole hand, then a card of it is put into the
-/// library in secret. They no longer know which card is where, but the sample had to deal the hand
-/// that they saw, whichever card was picked. The same holds for library cards that they saw.
+/// library in secret. No fork has another hand than the one that they saw: a sample that deals
+/// another one is refused, whichever card was picked. The same holds for library cards that they
+/// saw.
 #[test]
 fn req_api_004_hand_seen_before_a_secret_pick_stays_in_a_fork() {
     let foe = json!({"ref": "EACH_OPPONENT"});
@@ -1771,17 +1784,76 @@ fn req_api_004_hand_seen_before_a_secret_pick_stays_in_a_fork() {
         let mut all: Vec<Table> = (0..5)
             .map(|n| from_hand_after(std::slice::from_ref(&look), &put, &[], n, |_| ()))
             .collect();
-        let real = names(&all[0], zone, count);
-        let mut picked = BTreeSet::new();
-        for salt in 0..12 {
-            let forks: Vec<_> = all.iter_mut().map(|t| sampled(t, salt)).collect();
-            assert!(forks.iter().all(|f| *f == forks[0]), "{zone:?} {salt}");
-            picked.insert(forks[0].2[0].0);
-            let seen = sampled_as(&mut all[0], salt, |t| names(t, zone, count));
-            assert_eq!(seen.unwrap(), real, "{zone:?} {salt}");
+        let mut real = names(&all[0], zone, count);
+        if zone == ZoneId::Hand(P2) {
+            real.sort_unstable();
         }
-        assert!(picked.len() > 1, "{zone:?}");
+        let mut picked = BTreeSet::new();
+        let mut kept = 0;
+        for salt in 0..60 {
+            let forks: Vec<_> = all.iter_mut().map(|t| try_sampled(t, salt)).collect();
+            assert!(forks.iter().all(|f| *f == forks[0]), "{zone:?} {salt}");
+            let seen = sampled_as(&mut all[0], salt, |t| names(t, zone, count));
+            assert_eq!(seen.is_some(), forks[0].is_some());
+            let Some((mut seen, fork)) = seen.zip(forks[0].as_ref()) else {
+                continue;
+            };
+            if zone == ZoneId::Hand(P2) {
+                // Only which cards they are, not the order.
+                seen.sort_unstable();
+            }
+            assert_eq!(seen, real, "{zone:?} {salt}");
+            picked.insert(fork.2[0].0);
+            kept += 1;
+        }
+        // The viewer still knows that the library cards are there, so every sample has them.
+        let all_kept = kept == 60;
+        assert_eq!(all_kept, zone != ZoneId::Hand(P2), "{zone:?} {kept}");
+        assert!(picked.len() > 1, "{zone:?} {picked:?}");
     }
+}
+
+/// REQ-API-004, REQ-CORE-004. A fork whose sample doesn't fit is refused with one error, whatever
+/// the cause: in a resolution, after it and in a child game. It differs from the errors for a bad
+/// request, and another salt or an ordinary decision gives a fork.
+#[test]
+fn req_api_004_refusal_of_a_sample_is_one_documented_error() {
+    let expected =
+        ApiError::IllegalResponse("no sample fits this question for this viewer and salt".into());
+    let fork = |t: &mut Table, viewer: u64, salt: u64| {
+        let options = ForkOptions {
+            determinize_for: Some(PlayerId::new(viewer)),
+            fork_salt: Some(salt),
+            ..Default::default()
+        };
+        let made = t.e.fork_match(t.id, options);
+        made.map(|id| assert!(t.e.sessions.remove(&id).is_some()))
+    };
+    let look = [look(&foes("HAND"))];
+    let put = json!({"op": "MOVE", "toZone": "LIBRARY", "position": "TOP"});
+    let mut all = [
+        from_hand_after(&look, &put, &[], 0, |_| ()),
+        few_fives(1, 7, false, false, &[]),
+        few_fives(1, 7, true, false, &[]),
+        few_fives_in_a_child(),
+    ];
+    for (n, t) in all.iter_mut().enumerate() {
+        let made: Vec<_> = (0..60).map(|salt| fork(t, 1, salt)).collect();
+        let kept = made.iter().filter(|r| r.is_ok()).count();
+        assert!(kept > 0 && kept < made.len(), "{n}: {kept}");
+        let mut errors = made.into_iter().filter_map(Result::err);
+        assert!(errors.all(|e| e == expected), "{n}");
+        assert_eq!(fork(t, 9, 0), Err(ApiError::UnknownPlayer), "{n}");
+    }
+    let t = &mut all[0];
+    t.pass_until(|t, q| is_priority(q) && q.chooser == P1 && t.stack().is_empty());
+    assert!((0..60).all(|salt| fork(t, 1, salt).is_ok()));
+    // The lists are closed, and the request has no prior for the cards of player 2.
+    let mut closed = Table::with(&[permanent(json!([]))], &[], 2, |c| {
+        c.format.deck_lists_open = false;
+    });
+    let error = fork(&mut closed, 1, 0).unwrap_err();
+    assert!(matches!(&error, ApiError::IllegalResponse(_)) && error != expected);
 }
 
 /// REQ-API-004, REQ-CORE-004. The viewer sees the top of the library, then a card found in secret
@@ -1833,4 +1905,648 @@ fn library_has(t: &Table, name: &str) -> usize {
     let library = base.zones.contents(ZoneId::Library(P2)).into_iter();
     let is = |id: &ObjectId| base.defs[&base.zones.object(*id).unwrap().card].card_def_id == name;
     library.filter(is).count()
+}
+
+/// How the matches of a [`Row`] differ before the source is used.
+#[derive(Clone, Copy, PartialEq)]
+enum Earlier {
+    Nothing,
+    /// The submitted deck of player 2 lists the kinds of cards in another order, so each hidden
+    /// card is another one.
+    Deal,
+    /// An ability had player 2 reorder the top `n` cards of their library in secret.
+    Order(u32),
+    /// An ability had player 2 put a card from their hand on top of their library in secret.
+    Pick,
+    /// A card in the hand of player 2 was shown to player 2 only.
+    Shown,
+}
+
+/// The secret decisions of a match: the variant of [`Earlier`], and then the index of the card
+/// that player 2 picks, or by how many places they rotate an order.
+type Secrets = (usize, usize);
+
+/// An effect, and matches with different secrets that player 1 can't tell apart.
+struct Row {
+    name: &'static str,
+    earlier: Earlier,
+    effect: Vec<Value>,
+    /// How many kinds of cards the decks have, 8 of each.
+    kinds: u32,
+    /// How many cards the players start with.
+    hand: u32,
+    salts: u64,
+    runs: Vec<Secrets>,
+    /// How many questions the effect asks player 1 before the one at which the match waits.
+    asks: usize,
+    /// The issue that covers a known leak in these of [`CELLS`]. Forks of the row differ there.
+    leaks: Option<(u32, [bool; 4])>,
+    /// In which of [`CELLS`] every fork is refused, so that only the refusals are compared.
+    refused: [bool; 4],
+    /// Whether player 1 saw the hand of player 2, which every fork must then have.
+    hand_seen: bool,
+}
+
+/// Whether the match waits inside the resolution or after it, and whether the source is a spell
+/// or an ability, which moves nothing.
+const CELLS: [(bool, bool); 4] = [(true, false), (true, true), (false, false), (false, true)];
+
+fn foe() -> Value {
+    json!({"ref": "EACH_OPPONENT"})
+}
+
+fn foes(zone: &str) -> Value {
+    json!({"zones": [zone], "pred": "OWNED_BY", "player": foe()})
+}
+
+/// The top `n` cards of player 2's library.
+fn top(n: u32) -> Value {
+    let mut objects = foes("LIBRARY");
+    objects["count"] = json!({"LITERAL": n});
+    objects["ordering"] = json!({"by": "ZONE_POSITION", "direction": "ASC"});
+    objects
+}
+
+/// Shows `objects` to player 1.
+fn look(objects: &Value) -> Value {
+    json!({"op": "REVEAL", "to": you(), "objects": objects})
+}
+
+/// Player 2 puts one of `objects` on the top or bottom of their library, in secret.
+fn one_to(position: &str, objects: &Value) -> Value {
+    json!({"op": "MOVE", "toZone": "LIBRARY", "position": position, "objects": objects,
+        "choice": {"kind": "OBJECTS", "chooser": foe(),
+            "min": {"LITERAL": 1}, "max": {"LITERAL": 1}}})
+}
+
+/// Player 2 puts the top `n` cards of their library back in any order (CR 401.4).
+fn reorder(n: u32) -> Value {
+    json!({"op": "MOVE", "toZone": "LIBRARY", "position": "TOP", "objects": top(n)})
+}
+
+fn search(zone: &str) -> Value {
+    json!({"op": "SEARCH_LIBRARY", "player": foe(), "count": {"LITERAL": 1}, "toZone": zone,
+        "selector": {"zones": ["LIBRARY"]}})
+}
+
+/// Player 2 shuffles and draws a card. Player 1 then identifies no card of the library.
+fn shuffle_and_draw() -> [Value; 2] {
+    [
+        json!({"op": "SHUFFLE", "player": foe()}),
+        json!({"op": "DRAW", "player": foe(), "count": {"LITERAL": 1}}),
+    ]
+}
+
+fn row(name: &'static str, earlier: Earlier, effect: Vec<Value>, runs: Vec<Secrets>) -> Row {
+    let asks = effect.iter().filter(|op| op["op"] == "MAY").count();
+    Row {
+        name,
+        earlier,
+        effect,
+        kinds: 2,
+        hand: 5,
+        salts: 8,
+        runs,
+        asks,
+        leaks: None,
+        refused: [false; 4],
+        hand_seen: false,
+    }
+}
+
+impl Row {
+    fn kinds(mut self, kinds: u32) -> Row {
+        self.kinds = kinds;
+        self
+    }
+
+    fn hand(mut self, hand: u32) -> Row {
+        self.hand = hand;
+        self
+    }
+
+    fn salts(mut self, salts: u64) -> Row {
+        self.salts = salts;
+        self
+    }
+
+    fn hand_seen(mut self) -> Row {
+        self.hand_seen = true;
+        self
+    }
+
+    fn leaks(mut self, issue: u32, cells: [bool; 4]) -> Row {
+        self.leaks = Some((issue, cells));
+        self
+    }
+
+    fn refused(mut self, cells: [bool; 4]) -> Row {
+        self.refused = cells;
+        self
+    }
+}
+
+const ALL: [bool; 4] = [true; 4];
+const INSIDE: [bool; 4] = [true, true, false, false];
+const AFTER: [bool; 4] = [false, false, true, true];
+const ABILITY_ONLY: [bool; 4] = [true, false, true, false];
+const SPELL_ONLY: [bool; 4] = [false, true, false, true];
+const AFTER_ABILITY: [bool; 4] = [false, false, true, false];
+const AFTER_SPELL: [bool; 4] = [false, false, false, true];
+
+/// Rows in which player 1 sees cards, and then a secret move or pick is made among them.
+fn rows_seen_before_a_pick() -> Vec<Row> {
+    use Earlier::{Deal, Nothing, Order};
+    let hand = foes("HAND");
+    let library = foes("LIBRARY");
+    let look_put = || vec![look(&hand), one_to("TOP", &hand)];
+    let look_find = || vec![look(&library), search("HAND")];
+    let order = vec![look(&top(2)), reorder(2)];
+    let one = vec![look(&top(2)), one_to("TOP", &top(2))];
+    vec![
+        row("look at the top 2, reorder them", Nothing, order, later(2)),
+        row("look at the top 2, one on top", Nothing, one, later(2))
+            .salts(24)
+            .refused(AFTER_ABILITY),
+        row(
+            "look at a hand, one card on top",
+            Nothing,
+            look_put(),
+            later(5),
+        )
+        .hand_seen()
+        .leaks(454, AFTER_ABILITY)
+        .refused(SPELL_ONLY),
+        row(
+            "look at a hand of 3, one card on top",
+            Nothing,
+            look_put(),
+            later(3),
+        )
+        .hand_seen()
+        .hand(3)
+        .leaks(454, AFTER),
+        row(
+            "look at a hand of 4 kinds, one card on top",
+            Nothing,
+            look_put(),
+            later(5),
+        )
+        .hand_seen()
+        .kinds(4)
+        .refused(ALL),
+        row(
+            "another deal, look at a hand, one card on top",
+            Deal,
+            look_put(),
+            first(6),
+        )
+        .hand_seen()
+        .kinds(3),
+        row("look at a library, search", Nothing, look_find(), later(5))
+            .leaks(454, AFTER_ABILITY)
+            .refused(SPELL_ONLY),
+        row(
+            "look at a library, search with a hand of 3",
+            Nothing,
+            look_find(),
+            later(3),
+        )
+        .hand(3)
+        .leaks(454, AFTER),
+        row(
+            "another deal, look at a library, search",
+            Deal,
+            look_find(),
+            first(6),
+        )
+        .kinds(3),
+        row(
+            "another order, look at a library, search",
+            Order(5),
+            look_find(),
+            first(5),
+        )
+        .hand(3),
+    ]
+}
+
+/// Rows in which player 1 sees cards that they can't identify any more at the end.
+fn rows_seen_and_lost() -> Vec<Row> {
+    use Earlier::{Deal, Nothing, Order};
+    let ask = || may(gain(1));
+    let hand = foes("HAND");
+    let lost = |mut effect: Vec<Value>| {
+        effect.extend(shuffle_and_draw());
+        effect
+    };
+    let [shuffle, _] = shuffle_and_draw();
+    let n1 = lost(vec![reorder(5), look(&top(1)), ask()]);
+    let n2 = lost(vec![one_to("TOP", &hand), look(&top(1)), ask()]);
+    let n3 = lost(vec![shuffle, look(&top(1)), ask()]);
+    let n4 = lost(vec![look(&top(5)), ask()]);
+    let n6 = vec![look(&top(1)), search("HAND")];
+    let n8 = lost(vec![look(&top(1)), ask()]);
+    let n10 = lost(vec![look(&top(1)), one_to("TOP", &hand)]);
+    let m1 = lost(vec![one_to("BOTTOM", &hand), look(&top(1)), ask()]);
+    let o1 = lost(vec![one_to("BOTTOM", &hand), look(&top(5)), ask()]);
+    let bottom = one_to("BOTTOM", &hand);
+    let o2 = vec![bottom.clone(), look(&hand), ask(), bottom];
+    vec![
+        row("secret order, look at the top card", Nothing, n1, later(5)),
+        row("hand card on top, look at it", Nothing, n2, later(5)).leaks(454, AFTER),
+        row("shuffle, look at the top card", Order(5), n3, first(5)).leaks(454, AFTER_SPELL),
+        row("look at the top 5", Order(5), n4, first(5)).kinds(4),
+        row("look at the top card, search", Order(5), n6, first(5)),
+        row("look at the top card", Order(5), n8.clone(), first(5)),
+        row("another deal, look at the top card", Deal, n8, first(6)).kinds(3),
+        row(
+            "look at the top card, hand card on it",
+            Order(5),
+            n10,
+            first(5),
+        )
+        .leaks(454, AFTER),
+        // The same card is picked, and then another copy of a card is shown.
+        row(
+            "hand card to the bottom, look at the top",
+            Order(5),
+            m1,
+            first(5),
+        )
+        .leaks(454, AFTER),
+        // Then the same cards are shown in another order.
+        row(
+            "hand card to the bottom, look at the top 5",
+            Order(5),
+            o1,
+            first(5),
+        )
+        .salts(16)
+        .leaks(454, AFTER_SPELL)
+        .refused(AFTER_ABILITY),
+        row(
+            "hand card to the bottom, look at the hand",
+            Deal,
+            o2,
+            first(6),
+        )
+        .kinds(3),
+    ]
+}
+
+/// Rows with a leak that is older than the picks of a sample.
+fn rows_with_known_leaks() -> Vec<Row> {
+    use Earlier::{Nothing, Order, Pick, Shown};
+    let hand = foes("HAND");
+    let [_, draw] = shuffle_and_draw();
+    let two = vec![one_to("TOP", &hand), look(&foes("LIBRARY"))];
+    let mut stays = one_to("TOP", &hand);
+    stays["choice"]["hidden"] = json!(true);
+    let stays = json!({"op": "REVEAL", "to": foe(), "objects": hand, "choice": stays["choice"]});
+    let copy = vec![one_to("BOTTOM", &hand), look(&top(1))];
+    vec![
+        row(
+            "two hand cards on top, look at a library",
+            Pick,
+            two,
+            first(2),
+        )
+        .kinds(4)
+        .leaks(476, ALL),
+        row(
+            "search to the battlefield",
+            Order(5),
+            vec![search("BATTLEFIELD")],
+            first(5),
+        )
+        .kinds(4)
+        .leaks(476, ABILITY_ONLY),
+        row(
+            "a hand card shown to its owner's side",
+            Shown,
+            vec![],
+            first(5),
+        )
+        .kinds(4)
+        .leaks(476, ALL),
+        row(
+            "hidden pick that stays, look at the hand",
+            Nothing,
+            vec![stays, look(&hand)],
+            later(5),
+        )
+        .kinds(4)
+        .leaks(476, ALL),
+        row("draw", Order(60), vec![draw], first(2))
+            .kinds(4)
+            .leaks(454, AFTER),
+        // Which copy of the card player 1 still identifies.
+        row(
+            "look at the top card, know it",
+            Order(5),
+            vec![look(&top(1))],
+            first(5),
+        )
+        .leaks(454, ALL),
+        row(
+            "hand card to the bottom, look at the top card, know it",
+            Order(5),
+            copy,
+            first(5),
+        )
+        .leaks(454, INSIDE)
+        .refused(AFTER),
+    ]
+}
+
+/// Matches with another secret decision while the source resolves.
+fn later(count: usize) -> Vec<Secrets> {
+    (0..count).map(|n| (0, n)).collect()
+}
+
+/// Matches with another variant of [`Earlier`].
+fn first(count: usize) -> Vec<Secrets> {
+    (0..count).map(|n| (n, 0)).collect()
+}
+
+/// What player 1 observes at the current question: their view and events, the cards that an
+/// unfinished resolution lets them identify, and who is asked for what.
+fn observes(t: &Table) -> Value {
+    let q = t.question();
+    let own = (q.chooser == P1).then_some(&q.payload);
+    let mut out = json!([
+        seen(t),
+        format!("{:?} {:?} {own:?}", q.chooser, q.choice_type)
+    ]);
+    let asked = t.session().chunk.as_ref().and_then(Chunk::pending);
+    if let Some(now) = asked.and_then(|q| t.live().unfinished(q)) {
+        let known = now.zones.all_object_ids().into_iter().map(|id| {
+            let o = now.zones.object(id).unwrap();
+            let known = now.knowledge.can_identify(&now.zones, P1, id).unwrap();
+            let name = known.then(|| &t.live().printed_card(o.card).unwrap().card_def_id);
+            let public = o.zone.kind().is_public() || o.zone == ZoneId::Hand(P1);
+            // Without the object, it is only known which cards are in the zone.
+            format!("{:?} {:?} {name:?}", o.zone, public.then_some(id))
+        });
+        let known: BTreeSet<(String, usize)> = known
+            .fold(BTreeMap::new(), |mut all, card| {
+                *all.entry(card).or_insert(0) += 1;
+                all
+            })
+            .into_iter()
+            .collect();
+        out.as_array_mut().unwrap().push(json!(known));
+    }
+    out
+}
+
+/// The match of `row` with these secrets, and everything that player 1 observed in it.
+fn play(row: &Row, (first, second): Secrets, inside: bool, by_spell: bool) -> (Table, Vec<Value>) {
+    const EARLIER: &str = "test.live_earlier";
+    let ability = |id: &str, effect: Value| {
+        let mut ability = activated("x", json!(null));
+        ability["effect"] = effect;
+        card(id, "Artifact", json!([ability]))
+    };
+    let on_gain = |id: &str| {
+        json!({"kind": "TRIGGERED", "abilityId": id, "effect": [draws_nothing()],
+            "trigger": {"mode": "EVENT", "event": {"kind": "LIFE_GAINED", "subject": you()}}})
+    };
+    let mut effect = row.effect.clone();
+    effect.push(gain(1));
+    if inside {
+        effect.push(may(gain(1)));
+    }
+    let before = match row.earlier {
+        Earlier::Order(n) => reorder(n),
+        _ => one_to("TOP", &foes("HAND")),
+    };
+    let main: Vec<_> = (0..row.kinds)
+        .map(|n| card(&format!("test.live_kind_{n}"), "Artifact", json!([])))
+        .collect();
+    let others = [
+        card(OTHER, "Artifact", json!([on_gain("a"), on_gain("b")])),
+        ability(EARLIER, json!([before])),
+        ability(UNIT, json!(effect)),
+        spell(SPELL, json!(effect)),
+    ];
+    let deck = |mut variant: usize| {
+        // Its number in the factorial system.
+        let mut left: Vec<_> = main.iter().map(|d| &d.card_def_id).collect();
+        let mut deck = deck_of(left.remove(variant % left.len()), 8);
+        variant /= main.len();
+        while !left.is_empty() {
+            let name = left.remove(variant % left.len());
+            variant /= left.len() + 1;
+            deck.main.extend(deck_of(name, 8).main);
+        }
+        deck
+    };
+    let mut t = Table::with(&main, &others, 2, |c| {
+        c.format.starting_hand_size = row.hand;
+        let theirs = if row.earlier == Earlier::Deal {
+            first
+        } else {
+            0
+        };
+        c.decks = vec![deck(0), deck(theirs)];
+        if by_spell {
+            c.decks[0].main.extend(deck_of(SPELL, 40).main);
+        }
+    });
+    if !inside {
+        t.spawn(OTHER, P1);
+    }
+    if !by_spell {
+        t.spawn(UNIT, P1);
+    }
+    if row.earlier == Earlier::Shown {
+        let object = t.live().zones.contents(ZoneId::Hand(P2))[first];
+        let viewers = vec![P2];
+        t.sandbox(SandboxCommand::RevealTo { object, viewers }, false);
+    }
+    let mut observed = Vec::new();
+    let mut resolve = |t: &mut Table, secret: usize, stop: &dyn Fn(&Table, &Q) -> bool| {
+        for _ in 0..40 {
+            observed.push(observes(t));
+            let q = t.question();
+            if stop(t, &q) {
+                return;
+            }
+            t.answer(match &q.payload {
+                ChoicePayload::SelectObjectsFromZone { candidates } => R::SubmitObjectSelection {
+                    objects: vec![candidates[secret]],
+                },
+                ChoicePayload::OrderCards { cards, .. } => {
+                    let mut top = cards.clone();
+                    // Two cards have two orders, more cards also the reverse of the first.
+                    if secret == 1 {
+                        top.reverse();
+                    } else {
+                        top.rotate_left(secret.min(cards.len()));
+                    }
+                    R::SubmitOrdering {
+                        top,
+                        bottom: vec![],
+                        graveyard: vec![],
+                    }
+                }
+                _ => usual(&q),
+            });
+        }
+        panic!("not reached: {:?}", t.question());
+    };
+    if matches!(row.earlier, Earlier::Order(_) | Earlier::Pick) {
+        t.spawn(EARLIER, P1);
+        t.act(P1, EARLIER, Some("x"));
+        resolve(&mut t, first, &|t, q| {
+            is_priority(q) && q.chooser == P1 && t.stack().is_empty()
+        });
+    }
+    if by_spell {
+        t.act(P1, SPELL, None);
+    } else {
+        t.act(P1, UNIT, Some("x"));
+    }
+    let asked = std::cell::Cell::new(0);
+    resolve(&mut t, second, &|_, q| {
+        if q.chooser == P1 && asks(q, &R::Yes) {
+            asked.set(asked.get() + 1);
+        }
+        if inside {
+            asked.get() > row.asks
+        } else {
+            q.choice_type == ChoiceType::OrderSimultaneousTriggers
+        }
+    });
+    (t, observed)
+}
+
+/// The save, the checkpoint and the keys of a fork for player 1, or the error.
+type Fork = Result<(Vec<u8>, String, Vec<String>), ApiError>;
+
+fn fork_of(t: &mut Table, salt: u64) -> (Fork, Option<Vec<String>>) {
+    let options = ForkOptions {
+        determinize_for: Some(P1),
+        fork_salt: Some(salt),
+        ..Default::default()
+    };
+    t.e.roots.clear();
+    match t.e.fork_match(t.id, options) {
+        Ok(id) => {
+            let session = t.e.session(id).unwrap();
+            let hand = hand_before(session);
+            let keys = t.e.roots.keys().cloned().collect();
+            let fork = (t.save(id), session.match_checkpoint(), keys);
+            t.e.sessions.remove(&id);
+            (Ok(fork), Some(hand))
+        }
+        Err(e) => (Err(e), None),
+    }
+}
+
+/// The names of player 2's cards in hand before the unfinished action, sorted.
+fn hand_before(session: &Session) -> Vec<String> {
+    let answers = session.chunk.as_ref().unwrap();
+    let w = before_action(answers).unwrap().0;
+    let ids = w.zones.contents(ZoneId::Hand(P2)).into_iter();
+    let name = |id| {
+        let card = w.zones.object(id).unwrap().card;
+        w.printed_card(card).unwrap().card_def_id.clone()
+    };
+    let mut names: Vec<String> = ids.map(name).collect();
+    names.sort_unstable();
+    names
+}
+
+/// How the forks of matches compare that player 1 can't tell apart.
+#[derive(Debug, Default)]
+struct Compared {
+    /// The sizes of the groups of such matches.
+    groups: Vec<usize>,
+    pairs: usize,
+    differ: usize,
+    forks: usize,
+    accepted: usize,
+}
+
+fn compare(row: &Row, inside: bool, by_spell: bool) -> Compared {
+    let at = format!("{} inside {inside} by a spell {by_spell}", row.name);
+    let mut groups: Vec<(Vec<Value>, Vec<Table>)> = Vec::new();
+    for &secrets in &row.runs {
+        let (t, observed) = play(row, secrets, inside, by_spell);
+        match groups.iter_mut().find(|(o, _)| *o == observed) {
+            Some((_, tables)) => tables.push(t),
+            None => groups.push((observed, vec![t])),
+        }
+    }
+    let mut out = Compared::default();
+    for (_, tables) in &mut groups {
+        out.groups.push(tables.len());
+        for salt in 0..row.salts {
+            let mut first = None;
+            for t in tables.iter_mut() {
+                let (fork, hand) = fork_of(t, salt);
+                out.forks += 1;
+                match &fork {
+                    Ok(_) => out.accepted += 1,
+                    Err(e) => assert_eq!(*e, refused(), "{at} {salt}"),
+                }
+                if row.hand_seen && hand.is_some() {
+                    assert_eq!(hand, Some(hand_before(t.session())), "{at} {salt}");
+                }
+                match &first {
+                    None => first = Some(fork),
+                    Some(first) => {
+                        out.pairs += 1;
+                        out.differ += usize::from(*first != fork);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Matches that player 1 can't tell apart give equal forks for equal salts, or are refused alike:
+/// the save, the checkpoint and the keys, or the error.
+fn check(rows: Vec<Row>) {
+    for row in rows {
+        for (cell, (inside, by_spell)) in CELLS.into_iter().enumerate() {
+            let at = format!("{} inside {inside} by a spell {by_spell}", row.name);
+            let found = compare(&row, inside, by_spell);
+            assert!(found.groups.iter().any(|&n| n > 1), "{at}: {found:?}");
+            match row.leaks {
+                Some((issue, cells)) if cells[cell] => {
+                    assert!(found.differ > 0, "{at}: is #{issue} fixed? {found:?}");
+                }
+                _ => assert_eq!(found.differ, 0, "{at}: {found:?}"),
+            }
+            assert_eq!(found.accepted == 0, row.refused[cell], "{at}: {found:?}");
+        }
+    }
+}
+
+/// REQ-API-004, REQ-CORE-004, CR 400.2, 401.2, 402.3, 701.20a, 701.20e, 701.23e. Player 1 sees
+/// cards of player 2, who then picks one of them or reorders them in secret. No fork, and no
+/// refusal, depends on what they did, and no fork contradicts the hand that player 1 saw.
+#[test]
+fn req_api_004_picks_among_seen_cards_do_not_leak() {
+    check(rows_seen_before_a_pick());
+}
+
+/// REQ-API-004, REQ-CORE-004, CR 401.2, 402.3, 701.20d, 701.20e. Player 1 sees a card, and then
+/// can't identify it any more. Neither where it was, nor which copy of it was shown, nor the order
+/// of several cards changes a fork or a refusal.
+#[test]
+fn req_api_004_cards_seen_and_lost_again_do_not_leak() {
+    check(rows_seen_and_lost());
+}
+
+/// REQ-API-004, REQ-CORE-004. The known exceptions, issues #454 and #476. The forks still have to
+/// differ here, so that whoever fixes one changes this table.
+#[test]
+fn req_api_004_known_leaks_of_a_fork_are_listed() {
+    check(rows_with_known_leaks());
 }

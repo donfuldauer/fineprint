@@ -103,9 +103,24 @@ pub trait IRulesEngine {
     /// Branch the match at its current decision (REQ-API-004). A determinization
     /// starts an independent search. Its saves require this engine's root store.
     ///
+    /// A determinization can be refused while an action is unfinished: at a question inside a
+    /// resolution, or after one before a player next gets priority, for example at the order of
+    /// triggers. There the sample has to lead to the same question, and secret choices that other
+    /// players made in the action have to fit what the viewer saw. A decision with priority has no
+    /// such refusal, except in a child game, because the game around it is inside a resolution.
+    ///
+    /// The refusal is always the same [`ApiError::IllegalResponse`], with the text
+    /// `no sample fits this question for this viewer and salt`. It doesn't tell the cause, which
+    /// can depend on hidden cards. The request itself is not at fault, and nothing has changed. The
+    /// host can try another [`ForkOptions::fork_salt`] (the same salt is refused again), or fork at
+    /// an ordinary decision, before the action or after it. In some situations hardly any salt
+    /// gives a fork, so it should limit its attempts.
+    ///
     /// # Errors
-    /// Unknown session or viewer, missing or inconsistent prior, or a request
-    /// suspended inside a procedure without a resumable decision boundary.
+    /// [`ApiError::UnknownSession`], [`ApiError::UnknownPlayer`] for the viewer,
+    /// [`ApiError::IllegalResponse`] with that text for the refusal and with another one for a
+    /// missing or inconsistent prior, or a request suspended inside a procedure without a
+    /// resumable decision boundary.
     fn fork_match(
         &mut self,
         session: MatchSessionId,
