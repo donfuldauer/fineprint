@@ -1219,18 +1219,39 @@ fn seen(t: &Table) -> (Value, Value) {
     )
 }
 
-/// The save, the checkpoint and the picks of a fork for player 1.
-fn sampled(t: &mut Table, salt: u64) -> (Vec<u8>, String, Vec<(ObjectId, String)>) {
+/// The save, the checkpoint and the picks of a fork.
+type Sampled = (Vec<u8>, String, Vec<(ObjectId, String)>);
+
+/// The [`Sampled`] parts of a fork for player 1.
+fn sampled(t: &mut Table, salt: u64) -> Sampled {
+    try_sampled(t, salt).unwrap()
+}
+
+/// [`sampled`], or `None` if the fork is refused because the sample doesn't fit.
+fn try_sampled(t: &mut Table, salt: u64) -> Option<Sampled> {
+    sampled_as(t, salt, |t| {
+        (t.save(t.id), t.session().match_checkpoint(), picks(t))
+    })
+}
+
+/// What `read` finds in a fork for player 1, or `None` if the fork is refused because the sample
+/// doesn't fit.
+fn sampled_as<T>(t: &mut Table, salt: u64, read: impl Fn(&Table) -> T) -> Option<T> {
     let own = t.id;
     let options = ForkOptions {
         determinize_for: Some(P1),
         fork_salt: Some(salt),
         ..Default::default()
     };
-    t.id = t.e.fork_match(own, options).unwrap();
-    let out = (t.save(t.id), t.session().match_checkpoint(), picks(t));
+    match t.e.fork_match(own, options) {
+        Ok(id) => t.id = id,
+        Err(ApiError::IllegalResponse(_)) => return None,
+        Err(e) => panic!("{e:?}"),
+    }
+    let out = read(t);
+    t.e.sessions.remove(&t.id);
     t.id = own;
-    out
+    Some(out)
 }
 
 /// REQ-API-004, REQ-CORE-004, CR 400.2, 701.23e. A viewer who knew one of the cards before a
@@ -1304,6 +1325,22 @@ fn from_hand(op: &Value, index: usize, known: bool) -> Table {
 
 /// [`from_hand`], with the instructions `then` between the choice and the question.
 fn from_hand_then(op: &Value, then: &[Value], index: usize, known: bool) -> Table {
+    from_hand_after(&[], op, then, index, |t| {
+        if known {
+            knows_first(t, Secretly::PutsBack);
+        }
+    })
+}
+
+/// [`from_hand_then`], with the instructions `first` before the choice, and `prepare` before the
+/// spell is cast.
+fn from_hand_after(
+    first: &[Value],
+    op: &Value,
+    then: &[Value],
+    index: usize,
+    prepare: impl FnOnce(&mut Table),
+) -> Table {
     let foe = json!({"ref": "EACH_OPPONENT"});
     let mut op = op.clone();
     op["objects"] = json!({"zones": ["HAND"], "pred": "OWNED_BY", "player": foe});
@@ -1312,14 +1349,13 @@ fn from_hand_then(op: &Value, then: &[Value], index: usize, known: bool) -> Tabl
     for bound in ["min", "max"] {
         op["choice"][bound] = json!({"LITERAL": 1});
     }
-    let mut effect = vec![op];
+    let mut effect = first.to_vec();
+    effect.push(op);
     effect.extend_from_slice(then);
     effect.push(may(gain(1)));
     let main = [spell(SPELL, json!(effect)), permanent(json!([]))];
     let mut t = Table::with(&main, &[], 2, |c| c.format.starting_hand_size = 5);
-    if known {
-        knows_first(&mut t, Secretly::PutsBack);
-    }
+    prepare(&mut t);
     t.act(P1, SPELL, None);
     t.pass_until(|_, q| matches!(q.payload, ChoicePayload::SelectObjectsFromZone { .. }));
     let object = offered(&t.question())[index];
@@ -1402,7 +1438,8 @@ fn req_api_004_hidden_order_of_another_player_does_not_leak() {
 
 /// REQ-API-004, REQ-CORE-004, CR 701.20a. A card revealed where it is, to somebody else only,
 /// tells the viewer nothing about the pick, whether they knew one of the cards or not. The same
-/// holds if they see the whole hand, or one kind of card in it, afterwards.
+/// holds if they see the whole hand, or one kind of card in it, afterwards. A sampled hand with
+/// more cards of that kind than they saw contradicts them, so that fork is refused, for every pick.
 #[test]
 fn req_api_004_picks_revealed_to_somebody_else_do_not_leak() {
     let foe = json!({"ref": "EACH_OPPONENT"});
@@ -1419,10 +1456,11 @@ fn req_api_004_picks_revealed_to_somebody_else_do_not_leak() {
                 .collect();
             let first = seen(&all[0]);
             let mut picked = BTreeSet::new();
-            for salt in 0..8 {
-                let forks: Vec<_> = all.iter_mut().map(|t| sampled(t, salt)).collect();
+            for salt in 0..12 {
+                let forks: Vec<_> = all.iter_mut().map(|t| try_sampled(t, salt)).collect();
                 assert!(forks.iter().all(|f| *f == forks[0]), "{at} {salt}");
-                picked.insert(forks[0].2[0].0);
+                assert!(forks[0].is_some() || then == [look(&kind)], "{at} {salt}");
+                picked.extend(forks[0].iter().map(|f| f.2[0].0));
             }
             assert!(all.iter().all(|t| seen(t) == first), "{at}");
             assert!(picked.len() > 1, "{at}");
@@ -1475,6 +1513,22 @@ fn value_of(name: &str) -> i64 {
 /// resolution, in a child game that begins after it (`child`), or at the order of two triggers
 /// after it (`after`).
 fn valued(what: Secretly, name: &str, child: bool, after: bool, known: bool) -> Table {
+    valued_from(what, name, child, after, known, &[], |c| {
+        c.format.starting_hand_size = 20;
+    })
+}
+
+/// [`valued`], with the instructions `first` before the pick and a match configuration changed by
+/// `edit`.
+fn valued_from(
+    what: Secretly,
+    name: &str,
+    child: bool,
+    after: bool,
+    known: bool,
+    first: &[Value],
+    edit: impl FnOnce(&mut MatchConfig),
+) -> Table {
     let foe = json!({"ref": "EACH_OPPONENT"});
     let mut act = match what {
         Secretly::Finds => json!({"op": "SEARCH_LIBRARY", "player": foe, "position": "TOP",
@@ -1489,11 +1543,12 @@ fn valued(what: Secretly, name: &str, child: bool, after: bool, known: bool) -> 
     let top = json!({"zones": ["LIBRARY"], "pred": "OWNED_BY", "player": foe,
         "count": {"LITERAL": 1}, "ordering": {"by": "ZONE_POSITION", "direction": "ASC"}});
     let value = json!({"ATTR": {"ref": "BOUND", "var": "$it", "attr": "MANA_VALUE"}});
-    let mut effect = vec![
+    let mut effect = first.to_vec();
+    effect.extend([
         act,
         json!({"op": "FOR_EACH", "iterator": top, "bind": "$it",
             "body": [{"op": "GAIN_LIFE", "player": you(), "amount": value}]}),
-    ];
+    ]);
     if child {
         effect.push(native("native.subgame.start", json!({})));
     }
@@ -1513,7 +1568,7 @@ fn valued(what: Secretly, name: &str, child: bool, after: bool, known: bool) -> 
     }));
     let mut t = Table::with(&main, &[watcher], 2, |c| {
         c.format.format_id = "subgame".into();
-        c.format.starting_hand_size = 20;
+        edit(c);
     });
     if after {
         t.spawn(OTHER, P1);
@@ -1604,39 +1659,172 @@ fn req_api_004_picks_with_the_same_public_result_do_not_leak() {
     }
 }
 
-/// REQ-API-004. A pick that alone explains what the viewer saw is kept: they can work it out.
-/// Without such a card in the sample the fork is refused.
+/// [`valued`] for a search after the instructions `first`, with `fives` cards of mana value 5 in
+/// each deck and `hand` cards in each starting hand.
+fn few_fives(fives: u32, hand: u32, after: bool, known: bool, first: &[Value]) -> Table {
+    valued_from(Secretly::Finds, FIVE, false, after, known, first, |c| {
+        c.format.starting_hand_size = hand;
+        let mut deck = deck_of(FIVE, fives);
+        for (name, count) in [(SPELL, 9), ("test.live_two", 12), ("test.live_pair", 12)] {
+            deck.main.extend(deck_of(name, count).main);
+        }
+        c.decks = vec![deck; 2];
+    })
+}
+
+const FIVE: &str = "test.live_five";
+
+/// REQ-API-004, REQ-CORE-004. The library has one card that explains what the viewer saw. A
+/// sample that has it there, too, picks it. In any other sample no pick fits, although all of them
+/// look the same to the viewer, and the fork is refused.
 #[test]
 fn req_api_004_only_pick_that_fits_is_kept_or_the_fork_is_refused() {
-    let only = "test.live_five";
-    for known in [true, false] {
-        let mut t = valued(Secretly::Finds, only, false, false, known);
-        // Player 2 has no other card of that value left in the library.
-        let real = picks(&t);
-        let base = outer(&t).base();
-        let library = base.zones.contents(ZoneId::Library(P2)).into_iter();
-        let fits = library
-            .filter(|&id| base.defs[&base.zones.object(id).unwrap().card].card_def_id == only);
-        let alone = fits.count() == 1;
-        for salt in 0..12 {
-            let options = ForkOptions {
-                determinize_for: Some(P1),
-                fork_salt: Some(salt),
-                ..Default::default()
-            };
-            let own = t.id;
-            match t.e.fork_match(own, options) {
-                Ok(id) => {
-                    t.id = id;
-                    let picked = picks(&t);
-                    assert_eq!(picked[0].1, only);
-                    assert!(!(known && alone) || picked == real || library_has(&t, only) > 1);
-                    t.id = own;
-                }
-                Err(e) => assert!(!known && matches!(e, ApiError::IllegalResponse(_)), "{e:?}"),
+    for after in [false, true] {
+        for known in [false, true] {
+            let at = format!("{after} {known}");
+            let mut t = few_fives(1, 7, after, known, &[]);
+            let real = picks(&t);
+            assert_eq!((real[0].1.as_str(), library_has(&t, FIVE)), (FIVE, 1));
+            let (mut kept, mut refused) = (0, 0);
+            for salt in 0..24 {
+                let fork = sampled_as(&mut t, salt, |t| (picks(t), library_has(t, FIVE)));
+                let Some((picked, fits)) = fork else {
+                    refused += 1;
+                    continue;
+                };
+                assert_eq!((picked[0].1.as_str(), fits), (FIVE, 1), "{at} {salt}");
+                assert!(!known || picked == real, "{at} {salt}");
+                kept += 1;
             }
+            // A viewer who knew that the card was in the library has it there in every sample.
+            assert!(
+                kept > 0 && (refused == 0) == known,
+                "{at}: {kept} {refused}"
+            );
         }
     }
+}
+
+/// REQ-API-004. The match waits at the order of two triggers after the resolution, where the life
+/// total is in everyone's view. No fork shows another one: if the sampled hand has both cards of
+/// mana value 5, all picks look the same, and yet the pick is what doesn't fit. That something else
+/// differed before the pick, here a card discarded at random, is no excuse either.
+#[test]
+fn req_api_004_no_fork_contradicts_the_public_result_of_a_pick() {
+    for first in [vec![], vec![discards_at_random()]] {
+        let mut t = few_fives(2, 14, true, false, &first);
+        let life = |t: &Table| seen(t).0["players"][0]["life"].clone();
+        assert_eq!(life(&t), 25);
+        let forks: Vec<_> = (0..40).map(|salt| sampled_as(&mut t, salt, life)).collect();
+        assert!(forks.iter().flatten().all(|life| *life == 25), "{forks:?}");
+        let kept = forks.iter().flatten().count();
+        assert!(kept > 0 && kept < forks.len(), "{forks:?}");
+    }
+}
+
+/// Player 2 discards a card at random.
+fn discards_at_random() -> Value {
+    let foe = json!({"ref": "EACH_OPPONENT"});
+    json!({"op": "DISCARD", "player": foe, "count": {"LITERAL": 1},
+        "choice": {"chooser": foe, "kind": "OBJECTS", "random": true}})
+}
+
+/// REQ-API-004, CR 701.20a. The viewer knows two cards of the hand, and one of them is picked and
+/// revealed to them where it is. That changes nothing in their view. Only the reveal itself tells
+/// which one it was, and they saw it.
+#[test]
+fn req_api_004_reveal_of_a_known_card_is_kept_in_a_fork() {
+    for index in [0, 1] {
+        let reveal = json!({"op": "REVEAL", "to": you()});
+        let mut t = from_hand_after(&[], &reveal, &[], index, |t| {
+            for object in t.live().zones.contents(ZoneId::Hand(P2)) {
+                let viewers = vec![P1];
+                t.sandbox(SandboxCommand::RevealTo { object, viewers }, false);
+            }
+        });
+        let real = picks(&t);
+        for salt in 0..6 {
+            assert_eq!(sampled(&mut t, salt).2, real, "{index} {salt}");
+        }
+    }
+}
+
+/// REQ-API-004, CR 701.20a. The viewer sees the whole hand, then a card of it is put into the
+/// library in secret. They no longer know which card is where, but the sample had to deal the hand
+/// that they saw, whichever card was picked. The same holds for library cards that they saw.
+#[test]
+fn req_api_004_hand_seen_before_a_secret_pick_stays_in_a_fork() {
+    let foe = json!({"ref": "EACH_OPPONENT"});
+    let hand = json!({"zones": ["HAND"], "pred": "OWNED_BY", "player": foe});
+    let top = json!({"zones": ["LIBRARY"], "pred": "OWNED_BY", "player": foe,
+        "count": {"LITERAL": 3}, "ordering": {"by": "ZONE_POSITION", "direction": "ASC"}});
+    let put = json!({"op": "MOVE", "toZone": "LIBRARY", "position": "TOP"});
+    let names = |t: &Table, zone: ZoneId, count: usize| -> Vec<String> {
+        let base = outer(t).base();
+        let ids = base.zones.contents(zone).into_iter().take(count);
+        let card = |id| base.zones.object(id).unwrap().card;
+        ids.map(|id| base.defs[&card(id)].card_def_id.clone())
+            .collect()
+    };
+    for (objects, zone, count) in [(hand, ZoneId::Hand(P2), 5), (top, ZoneId::Library(P2), 3)] {
+        let look = json!({"op": "REVEAL", "to": you(), "objects": objects});
+        let mut all: Vec<Table> = (0..5)
+            .map(|n| from_hand_after(std::slice::from_ref(&look), &put, &[], n, |_| ()))
+            .collect();
+        let real = names(&all[0], zone, count);
+        let mut picked = BTreeSet::new();
+        for salt in 0..12 {
+            let forks: Vec<_> = all.iter_mut().map(|t| sampled(t, salt)).collect();
+            assert!(forks.iter().all(|f| *f == forks[0]), "{zone:?} {salt}");
+            picked.insert(forks[0].2[0].0);
+            let seen = sampled_as(&mut all[0], salt, |t| names(t, zone, count));
+            assert_eq!(seen.unwrap(), real, "{zone:?} {salt}");
+        }
+        assert!(picked.len() > 1, "{zone:?}");
+    }
+}
+
+/// REQ-API-004, REQ-CORE-004. The viewer sees the top of the library, then a card found in secret
+/// is put on top of it, and the match waits after the resolution. Where the seen cards are now
+/// would tell which one was found, so forks take nothing from it. Refusals are compared, too.
+#[test]
+fn req_api_004_cards_seen_before_a_recorded_pick_do_not_leak() {
+    let foe = json!({"ref": "EACH_OPPONENT"});
+    let top = json!({"zones": ["LIBRARY"], "pred": "OWNED_BY", "player": foe,
+        "count": {"LITERAL": 3}, "ordering": {"by": "ZONE_POSITION", "direction": "ASC"}});
+    let look = [json!({"op": "REVEAL", "to": you(), "objects": top})];
+    let mut all = ["test.live_two", "test.live_pair"].map(|name| {
+        valued_from(Secretly::Finds, name, false, true, false, &look, |c| {
+            c.format.starting_hand_size = 20;
+        })
+    });
+    assert_eq!(seen(&all[0]), seen(&all[1]));
+    assert_ne!(picks(&all[0]), picks(&all[1]));
+    for salt in 0..12 {
+        let [a, b] = all.each_mut().map(|t| try_sampled(t, salt));
+        assert!(a == b, "{salt}");
+    }
+}
+
+/// REQ-API-004. A card is discarded at random after a secret pick. The fork tries other random
+/// results until the viewer sees the same card discarded as in the match.
+#[test]
+fn req_api_004_random_result_after_a_pick_fits() {
+    let put = json!({"op": "MOVE", "toZone": "LIBRARY", "position": "TOP"});
+    let graveyard = |t: &Table| {
+        let now = t.live().unfinished(outer(t).pending().unwrap()).unwrap();
+        let ids = now.zones.contents(ZoneId::Graveyard(P2)).into_iter();
+        let cards = ids.map(|id| now.zones.object(id).unwrap().card);
+        cards.collect::<Vec<_>>()
+    };
+    let mut t = from_hand_then(&put, &[discards_at_random()], 0, false);
+    let real = graveyard(&t);
+    assert_eq!(real.len(), 1);
+    let forks: Vec<_> = (0..12)
+        .filter_map(|salt| sampled_as(&mut t, salt, graveyard))
+        .collect();
+    assert!(forks.iter().all(|cards| *cards == real), "{forks:?}");
+    assert!(forks.len() > 8, "{forks:?}");
 }
 
 /// How many cards of `name` the library of player 2 had before the pick.

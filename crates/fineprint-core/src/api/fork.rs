@@ -237,7 +237,13 @@ impl RulesEngine {
             }
         }
         let supplementary = supplements::split_prior(&live.format, &mut context);
-        let mut shown = Shown::of(live, chunk.and_then(Chunk::pending), viewer);
+        let pending = chunk.and_then(Chunk::pending);
+        let mut shown = Shown::of(live, pending, viewer);
+        if let Some(chunk) = chunk
+            && pending.is_none_or(|r| !boundary(live, r))
+        {
+            shown.add_earlier(live, chunk, viewer)?;
+        }
         shown.linked = linked.keys().copied().collect();
         let mut linked = linked.clone();
         linked.extend(shown.definitions());
@@ -258,7 +264,7 @@ impl RulesEngine {
                 return Err(inconsistent_links());
             }
         }
-        hidden.retain(|card| !shown.cards.contains_key(card));
+        hidden.retain(|&card| !shown.holds(card));
         let mut world = live.clone();
         world.game = sampled.game;
         world.zones = sampled.zones;
@@ -385,10 +391,15 @@ const SEARCHES: [&str; 2] = ["CR 701.23a", "CR 734.1"];
 struct Shown {
     /// Cards that were in a zone, with their definition and the zone they are in now.
     cards: BTreeMap<CardId, (CardDefinitionDSL, crate::zones::ZoneId)>,
+    /// Cards that the viewer identified at an earlier question of it, whether they still do or
+    /// not: a move that they didn't observe ends that.
+    earlier: BTreeMap<CardId, CardDefinitionDSL>,
     /// Cards that were in a supplementary deck.
     decks: BTreeSet<CardId>,
     /// Cards that a child game showed to have been in the library as it began.
     linked: BTreeSet<CardId>,
+    /// [`before_action`], if the match is at a question of an unfinished action.
+    start: Option<(World, usize)>,
     /// The cards that the viewer identifies now, as which objects.
     now: BTreeMap<CardId, ObjectId>,
     /// Every object there is now.
@@ -457,9 +468,45 @@ impl Shown {
         shown
     }
 
+    /// Adds what the viewer identified at the questions that `chunk` has answered since the last
+    /// decision. It counts only if every card is still where it was then in `live`, the world to
+    /// be sampled. Otherwise the place of a card there could tell of a move that the viewer didn't
+    /// observe.
+    fn add_earlier(
+        &mut self,
+        live: &World,
+        chunk: &Chunk,
+        viewer: PlayerId,
+    ) -> Result<(), ApiError> {
+        let (source, index) = self.start.insert(before_action(chunk)?).clone();
+        let tap = Arc::new(Mutex::new(None));
+        let mut run =
+            ChoiceSession::replay(source, procedure(Arc::clone(&tap)), &[]).map_err(internal)?;
+        for answer in &chunk.answers()[index..] {
+            let Some((r, world)) = run.pending().zip(read_tap(&tap)) else {
+                break;
+            };
+            if world.zones == live.zones {
+                let then = Shown::of(&world, Some(r), viewer);
+                let cards = then.cards.into_iter().map(|(card, (def, _))| (card, def));
+                self.earlier.extend(cards);
+            }
+            let id = r.request_id;
+            run.submit(id, answer.clone()).map_err(internal)?;
+        }
+        Ok(())
+    }
+
+    fn holds(&self, card: CardId) -> bool {
+        self.cards.contains_key(&card) || self.earlier.contains_key(&card)
+    }
+
     fn definitions(&self) -> Assignments {
-        let cards = self.cards.iter();
-        cards.map(|(&card, (def, _))| (card, def.clone())).collect()
+        let cards = self.cards.iter().map(|(&card, (def, _))| (card, def));
+        let all = self.earlier.iter().map(|(&card, def)| (card, def));
+        all.chain(cards)
+            .map(|(card, def)| (card, def.clone()))
+            .collect()
     }
 
     /// Puts the library cards among them back at the index they have in `live`. The card that
@@ -470,10 +517,7 @@ impl Shown {
             let mut order = world.zones.contents(library);
             let sampled = order.clone();
             for (index, id) in live.zones.contents(library).into_iter().enumerate() {
-                if live
-                    .zones
-                    .object(id)
-                    .is_some_and(|o| self.cards.contains_key(&o.card))
+                if live.zones.object(id).is_some_and(|o| self.holds(o.card))
                     && let Some(at) = order.iter().position(|&o| o == id)
                 {
                     order.swap(index, at);
@@ -838,7 +882,10 @@ fn continuation(
     {
         return Ok((sampled, vec![]));
     }
-    let (mut anchor, index) = before_action(chunk)?;
+    let (mut anchor, index) = match &shown.start {
+        Some(start) => start.clone(),
+        None => before_action(chunk)?,
+    };
     let asked = chunk
         .pending()
         .map(|r| (r.chooser, r.choice_type, ordinary(&sampled, r)));
@@ -928,7 +975,7 @@ fn continuation(
     for _ in 0..SHOWN_ATTEMPTS {
         let mut start = anchor.clone();
         let answers = &chunk.answers()[index..];
-        if let Ok((probe, world, fits)) =
+        if let Ok((probe, world)) =
             sampled_prefix(&mut start, &source, viewer, answers, shown, &mut tries)
         {
             let reached = probe
@@ -937,7 +984,7 @@ fn continuation(
             // The viewer can't notice that the sample has no such window. It goes on.
             let without = secret && !probe.pending().is_some_and(hidden);
             if without || reached == asked {
-                let same = fits && (without || shown.reached(&world, probe.pending()));
+                let same = without || shown.reached(&world, probe.pending());
                 last = Ok((start, probe.answers().to_vec()));
                 if same {
                     break;
@@ -1330,35 +1377,6 @@ enum Step {
     Pick(Vec<ChoiceResponse>),
     /// The sample has no such question.
     Skip,
-    /// The viewer would see something else here than in the match.
-    Differs(Box<Sight>),
-}
-
-/// How the picks failed so far.
-#[derive(Default)]
-struct Failures {
-    /// Where the viewer saw something else after each of them, and what, if that was always the
-    /// same.
-    sight: Option<(usize, Sight)>,
-    count: u32,
-    other: bool,
-}
-
-impl Failures {
-    fn add(&mut self, sight: Option<(usize, Sight)>) {
-        self.count += 1;
-        match (&self.sight, sight) {
-            (None, Some(new)) if self.count == 1 => self.sight = Some(new),
-            (Some(old), Some(new)) if *old == new => (),
-            _ => self.other = true,
-        }
-    }
-
-    /// Whether the difference doesn't come from the picks: several of them were tried, and the
-    /// viewer saw the same after each.
-    fn unrelated(&self) -> bool {
-        self.count > 1 && !self.other
-    }
 }
 
 /// Re-derives the unfinished action in the sampled world: from `anchor`, the sampled copy of
@@ -1369,9 +1387,9 @@ impl Failures {
 /// The picks that a viewer didn't see are drawn from the sample. The first ones are used with
 /// which the viewer observes the same at every later question as in the match. Both the draws
 /// and that test depend only on the sample and on what the viewer observed, so the result tells
-/// nothing else about the real picks. If what the viewer observes doesn't depend on the picks at
-/// all, for example a random result, they aren't at fault, and the first ones are used. The last
-/// member of the result is then false.
+/// nothing else about the real picks. If no pick fits, there is no result. That the viewer sees the
+/// same after all of them doesn't show that the picks aren't at fault: the real one can be a kind
+/// of card that the sample doesn't have there.
 fn sampled_prefix(
     anchor: &mut World,
     source: &World,
@@ -1379,7 +1397,7 @@ fn sampled_prefix(
     answers: &[ChoiceResponse],
     shown: &Shown,
     tries: &mut Tries,
-) -> Result<(Chunk, World, bool), ApiError> {
+) -> Result<(Chunk, World), ApiError> {
     let invalid = || ApiError::IllegalResponse("sample cannot resume this action".into());
     let tap = Arc::new(Mutex::new(None));
     // Only these runs record what they show. They are dropped.
@@ -1421,13 +1439,11 @@ fn sampled_prefix(
         }
         Ok::<(), ApiError>(())
     };
-    // Where the first secret pick was made, in the match and in the sample. The board and the
-    // events are compared only if the viewer sees the same there.
-    let mut from: Option<(Before, Before, bool)> = None;
+    // Where the first secret pick was made, in the match and in the sample.
+    let mut from: Option<(Before, Before)> = None;
     let mut step = |anchor: &mut World,
                     probe: &mut Chunk,
-                    from: &mut Option<(Before, Before, bool)>,
-                    compare: bool,
+                    from: &mut Option<(Before, Before)>,
                     index: usize|
      -> Result<Step, ApiError> {
         let (asked, world) = real.get(index).ok_or_else(invalid)?;
@@ -1446,23 +1462,18 @@ fn sampled_prefix(
         }
         let r = probe.pending().ok_or_else(invalid)?;
         let alone = window(asked) && !(window(r) && r.chooser == asked.chooser);
-        if let Some((before, sampled, whole)) = from
-            && !alone
-            && compare
-        {
-            let sampled_world = read_tap(&tap).ok_or_else(invalid)?;
-            let now = Sight::of(&sampled_world, r, viewer, &subjects, *sampled);
+        let mut fits = |from: (Before, Before), r: &PendingChoiceRequest| {
+            let sampled = read_tap(&tap).ok_or_else(invalid)?;
+            let now = Sight::of(&sampled, r, viewer, &subjects, from.1);
             let then = sights
                 .entry(index)
-                .or_insert_with(|| Sight::of(world, asked, viewer, &subjects, *before));
-            let same = if *whole {
-                now == *then
-            } else {
-                now.shows == then.shows
-            };
-            if !same {
-                return Ok(Step::Differs(Box::new(now)));
-            }
+                .or_insert_with(|| Sight::of(world, asked, viewer, &subjects, from.0));
+            if now == *then { Ok(()) } else { Err(invalid()) }
+        };
+        if let Some(from) = *from
+            && !alone
+        {
+            fits(from, r)?;
         }
         let Some(input) = input else {
             return Ok(Step::Finished);
@@ -1506,24 +1517,20 @@ fn sampled_prefix(
                 Before::of(world, asked, &subjects),
                 Before::of(&sampled, r, &subjects),
             );
-            let same = Sight::of(world, asked, viewer, &subjects, marks.0)
-                == Sight::of(&sampled, r, viewer, &subjects, marks.1);
-            *from = Some((marks.0, marks.1, same));
+            *from = Some(marks);
+            // Something that differs already, for example after a random result, would still
+            // differ after every pick.
+            fits(marks, r)?;
         }
         Ok(Step::Pick(
             secret.samples(&sampled, r, input, viewer, shown),
         ))
     };
     let mut branches: Vec<Branch> = Vec::new();
-    let mut failures = Failures::default();
-    // The first pick, to come back to if the picks are not at fault.
-    let mut first: Option<(Branch, ChoiceResponse)> = None;
-    let mut compare = true;
     let mut index = 0;
     loop {
-        let mut differs = None;
         let mut picking = false;
-        let result = step(anchor, &mut probe, &mut from, compare, index).and_then(|step| {
+        let result = step(anchor, &mut probe, &mut from, index).and_then(|step| {
             match step {
                 Step::Finished => return Ok(true),
                 Step::Skip => (),
@@ -1532,26 +1539,15 @@ fn sampled_prefix(
                     probe.submit(id, answer).map_err(|_| invalid())?;
                 }
                 Step::Pick(picks) => {
-                    let branch = |rest: Vec<ChoiceResponse>, world| Branch {
+                    branches.push(Branch {
                         index,
                         departures: anchor.play.nested_departures.clone(),
                         probe: probe.snapshot(),
-                        world,
-                        rest: rest.into_iter(),
-                    };
-                    let world = read_tap(&tap).ok_or_else(invalid)?;
-                    if first.is_none()
-                        && let Some(pick) = picks.first()
-                    {
-                        first = Some((branch(vec![], world.clone()), pick.clone()));
-                    }
-                    branches.push(branch(picks, world));
+                        world: read_tap(&tap).ok_or_else(invalid)?,
+                        rest: picks.into_iter(),
+                    });
                     // Go on with the first of them.
                     picking = true;
-                    return Err(invalid());
-                }
-                Step::Differs(sight) => {
-                    differs = Some((index, *sight));
                     return Err(invalid());
                 }
             }
@@ -1560,33 +1556,24 @@ fn sampled_prefix(
         match result {
             Ok(true) => {
                 let world = read_tap(&tap).ok_or_else(invalid)?;
-                return Ok((probe, world, compare));
+                return Ok((probe, world));
             }
             Ok(false) => {
                 index += 1;
                 continue;
             }
-            Err(_) if branches.is_empty() => return Err(invalid()),
             Err(_) if picking => (),
             Err(_) => {
-                failures.add(differs);
-                let now = read_tap(&tap);
-                tries.random |= now.is_some_and(|w| w.game.prng() != anchor.game.prng());
+                // Inside the resolution, if one asks.
+                let now = probe.pending().zip(read_tap(&tap));
+                let random =
+                    now.is_some_and(|(r, w)| working(&w, r).game.prng() != anchor.game.prng());
+                tries.random |= random && from.is_some();
             }
         }
         // The next pick of the last question that has one left.
         loop {
-            let Some(branch) = branches.last_mut() else {
-                // None is left.
-                let (branch, pick) = first.take().ok_or_else(invalid)?;
-                if !compare || !failures.unrelated() {
-                    return Err(invalid());
-                }
-                compare = false;
-                let rest = vec![pick].into_iter();
-                branches.push(Branch { rest, ..branch });
-                continue;
-            };
+            let branch = branches.last_mut().ok_or_else(invalid)?;
             let Some(pick) = branch.rest.next() else {
                 branches.pop();
                 continue;
@@ -1600,7 +1587,6 @@ fn sampled_prefix(
                 index = branch.index + 1;
                 break;
             }
-            failures.add(None);
         }
     }
 }
