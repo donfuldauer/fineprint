@@ -1,0 +1,7 @@
+[gd_resource type="Resource" script_class="StageTier" format=3]
+
+[ext_resource type="Script" path="res://stage/quality/stage_tier.gd" id="1_ogwrj"]
+
+[resource]
+script = ExtResource("1_ogwrj")
+shadow_filter = 3

@@ -1,5 +1,10 @@
 ; Engine configuration file.
-; It's best edited using the editor UI and not directly.
+; It's best edited using the editor UI and not directly,
+; since the parameters that go here are not all obvious.
+;
+; Format:
+;   [section] ; section goes between []
+;   param=value ; assign values to parameters
 
 config_version=5
 
@@ -18,8 +23,6 @@ buses/default_bus_layout="res://audio/bus_layout.tres"
 window/size/viewport_width=1280
 window/size/viewport_height=720
 window/size/initial_position_type=2
-window/stretch/mode="disabled"
-window/dpi/allow_hidpi=true
 
 [layer_names]
 
@@ -30,5 +33,21 @@ window/dpi/allow_hidpi=true
 
 [rendering]
 
+reflections/specular_occlusion/enabled=false
+shading/overrides/force_lambert_over_burley=true
 textures/default_filters/anisotropic_filtering_level=3
 anti_aliasing/quality/msaa_3d=2
+anti_aliasing/screen_space_roughness_limiter/amount=1.0
+anti_aliasing/screen_space_roughness_limiter/limit=0.04
+environment/defaults/default_clear_color=Color(0, 0, 0, 1)
+
+[shader_globals]
+
+stage_fog_color={
+"type": "vec3",
+"value": Vector3(0, 0, 0)
+}
+stage_fog_range={
+"type": "vec2",
+"value": Vector2(40, 120)
+}

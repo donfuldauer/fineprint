@@ -1,0 +1,28 @@
+[gd_resource type="Resource" script_class="Mood" format=3]
+
+[ext_resource type="Script" path="res://core/mood.gd" id="1_aemj8"]
+
+[resource]
+script = ExtResource("1_aemj8")
+background = Color(0.00303527, 0.005181516, 0.015996292, 1)
+fog_color = Color(0.01032982, 0.005181516, 0.029556833, 1)
+fog_near = 45.0
+fog_far = 170.0
+key_color = Color(0.5209956, 0.6724432, 1, 1)
+key_intensity = 2.5
+key_position = Vector3(-6, 15, 3)
+fill_sky = Color(0.15896082, 0.2746773, 0.6307571, 1)
+fill_ground = Color(0.102241725, 0.014443844, 0.08021981, 1)
+fill_intensity = 0.95
+rim_color = Color(1, 0.07818741, 0.35153264, 1)
+rim_intensity = 1.7
+rim_position = Vector3(9, 5, -11)
+exposure = 1.06
+bloom_strength = 0.42
+bloom_radius = 0.55
+lift = Color(0.004, 0.003, 0.011, 1)
+gain = Color(1, 0.99, 1.04, 1)
+saturation = 1.1
+vignette = 0.34
+accent_a = Color(0.13333334, 0.84705883, 1, 1)
+accent_b = Color(1, 0.18431373, 0.57254905, 1)
