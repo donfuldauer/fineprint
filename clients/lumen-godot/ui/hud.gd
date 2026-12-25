@@ -305,7 +305,8 @@ func _wait() -> void:
 
 ## Shows the choice, or removes it with null.
 func decision(panel: DecisionPanel) -> void:
-	var had := _decision != null and _decision.is_ancestor_of(_focus_owner())
+	var owner_now := _focus_owner()
+	var had := _decision != null and owner_now != null and _decision.is_ancestor_of(owner_now)
 	if _decision and _decision != panel and is_instance_valid(_decision):
 		if _decision is ChoicePanel: (_decision as ChoicePanel).dispose()
 		else: _decision.queue_free()
