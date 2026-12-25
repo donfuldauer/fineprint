@@ -1182,7 +1182,8 @@ fn req_ing_008_limits_are_refused_at_registration() {
 // ---------------------------------------------------------------------------------------------
 
 /// Player 1 has a 2/2 that never goes to the graveyard: `instead` happens. Player 1 then casts a
-/// spell that deals 2 damage to it and ends the turn or the combat phase, and both players pass.
+/// spell that deals 2 damage to it and ends the turn or the combat phase (unless `end` is
+/// [`ENDS_NOTHING`]), and both players pass.
 /// Returns the match before the last pass.
 fn undying(instead: Value, end: &str) -> Match {
     let creature = card(
@@ -1194,11 +1195,15 @@ fn undying(instead: Value, end: &str) -> Match {
             "match":{"event":"ZONE_CHANGE","affected":{"ref":"SELF"},"filters":{"to":"GRAVEYARD"}},
             "replaceWith":[{"op":"INSTEAD","instructions":[instead]}]}]),
     );
-    let run = json!([{"kind":"SPELL","abilityId":"run","effect":[
+    let mut effect = json!([
         {"op":"DEAL_DAMAGE","source":{"ref":"SELF"},"amount":lit(2),
             "recipients":{"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"}},
         {"op":"NATIVE_EFFECT","id":end,"version":1,"params":{}},
-        gain(lit(100))]}]);
+        gain(lit(100))]);
+    if end == ENDS_NOTHING {
+        effect.as_array_mut().expect("list").truncate(1);
+    }
+    let run = json!([{"kind":"SPELL","abilityId":"run","effect":effect}]);
     let mut m = Match::with_policy(&[creature, card("test.end", "Instant", "{0}", run)], false);
     // The first priority is in the upkeep, where only the instant is offered.
     while m.offers("test.undying").is_none() {
@@ -1224,6 +1229,8 @@ fn undying(instead: Value, end: &str) -> Match {
 }
 
 const ENDS: [&str; 2] = ["native.turn.end_turn", "native.turn.end_combat"];
+/// For [`undying`]: the spell only deals its damage, so the heartbeat makes the checks.
+const ENDS_NOTHING: &str = "";
 
 /// REQ-LOOP-001, REQ-TURN-003, REQ-API-002; CR 104.4b, 725.1c, 725.2c: a position that repeats
 /// while the turn or the combat phase ends is a mandatory loop, so the game is a draw.
@@ -1280,8 +1287,7 @@ fn req_loop_001_ending_the_turn_while_a_number_grows_is_a_draw() {
 /// done. The answer is accepted, a timeout and a restored match do the same.
 #[test]
 fn req_loop_001_ending_the_turn_in_an_endless_chain_pauses() {
-    use crate::turn::SETTLE_LIMIT;
-    SETTLE_LIMIT.set(12);
+    RUN_LIMITS.set(Some((12, 500)));
     for end in ENDS {
         // The amount reads the life total, so nothing shows that the chain never ends.
         let one = json!({"MATH":{"op":"MIN","lhs":lit(1),
@@ -1324,7 +1330,7 @@ fn req_loop_001_ending_the_turn_in_an_endless_chain_pauses() {
         }
         assert!(seen.iter().all(|s| *s == seen[0]), "{seen:?}");
     }
-    SETTLE_LIMIT.set(crate::turn::MAX_SETTLE_ITERATIONS);
+    RUN_LIMITS.set(None);
 }
 
 /// REQ-TURN-003, REQ-LOOP-001; CR 725.1c, 725.2c, 704.5a: a chain that ends by itself, here
@@ -1339,4 +1345,57 @@ fn req_turn_003_ending_the_turn_in_a_finite_chain_loses() {
         assert_eq!((over.losers, over.winners), (vec![P1], vec![P2]), "{end}");
         assert_eq!(m.life(P1), 0);
     }
+}
+
+/// REQ-LOOP-001, REQ-TURN-001, REQ-TURN-003, REQ-API-002, REQ-CORE-001, REQ-CORE-006; SRS 12.1 item
+/// 5; CR 704.3, 725.1c, 725.2c: a match pauses exactly at a limit of the run, in the heartbeat and
+/// while the turn or the combat phase ends. An answer, a timeout and a restored match give the same
+/// state. A match saved during the pause has the same hash, asks nothing and goes on: a player can
+/// concede, which ends it as in the original.
+#[test]
+fn req_loop_001_a_paused_run_can_be_saved_and_goes_on() {
+    // The amount reads the life total, so nothing shows that the chain never ends.
+    let reads = json!({"MATH":{"op":"MIN","lhs":lit(1),
+        "rhs":{"PLAYER_ATTR":{"ref":"CONTROLLER","attr":"LIFE"}}}});
+    // The limits, then the life total and the number of tokens at the pause.
+    for (instead, limits, expected) in [
+        (gain(reads), (6, 500), (26, 0)),
+        (things(lit(1)), (100, 4), (20, 4)),
+    ] {
+        RUN_LIMITS.set(Some(limits));
+        for end in [ENDS_NOTHING, ENDS[0], ENDS[1]] {
+            let mut m = undying(instead.clone(), end);
+            let saved = m.e.serialize_state(m.id).expect("saved");
+            let restored = m.e.deserialize_state(&saved).expect("restored");
+            let late = m.e.deserialize_state(&saved).expect("restored");
+            let mut seen = vec![];
+            for id in [m.id, restored, late] {
+                m.id = id;
+                if id == late {
+                    m.e.submit_timeout(id, P2).expect("accepted");
+                } else {
+                    assert_eq!(m.try_answer(R::PassPriority).expect("accepted"), None);
+                }
+                assert_eq!((m.life(P1), m.count("Thing")), expected, "{end}");
+                let paused = (m.hash(), m.e.replay_checkpoint(id).expect("session"));
+                let copy = m.e.serialize_state(id).expect("saved");
+                let copy = m.e.deserialize_state(&copy).expect("restored");
+                let mut ended = vec![];
+                for id in [id, copy] {
+                    m.id = id;
+                    assert_eq!(m.e.get_pending_choice(id).expect("session"), None);
+                    assert_eq!(m.hash(), paused.0);
+                    assert_eq!(m.e.replay_checkpoint(id).expect("session"), paused.1);
+                    let over = m.e.concede(id, P1).expect("accepted").game_over;
+                    let over = over.expect("over");
+                    assert_eq!((over.winners, over.losers), (vec![P2], vec![P1]));
+                    ended.push(m.hash());
+                }
+                assert_eq!(ended[0], ended[1]);
+                seen.push((paused, ended));
+            }
+            assert!(seen.iter().all(|s| *s == seen[0]), "{seen:?}");
+        }
+    }
+    RUN_LIMITS.set(None);
 }

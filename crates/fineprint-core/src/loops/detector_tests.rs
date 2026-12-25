@@ -151,6 +151,28 @@ fn req_loop_001_budget_configuration() {
     assert_eq!(STEP_BUDGET_EXCEEDED, "STEP_BUDGET_EXCEEDED");
 }
 
+/// REQ-LOOP-001 item 5: the limits of a run of checks are part of the configuration; a limit of 0
+/// is refused, and the other values stay.
+#[test]
+fn req_loop_001_run_limit_configuration() {
+    let run = |c: LoopConfig| (c.k_max(), c.run_checks(), c.run_creating_checks());
+    assert_eq!(run(LoopConfig::default()), (1_000_000, 10_000, 500));
+    assert_eq!(run(LoopConfig::new(5).unwrap()), (5, 10_000, 500));
+    let config = LoopConfig::new(5).unwrap();
+    let changed = config.with_run_limits(3, 7).unwrap();
+    assert_eq!(run(changed), (5, 3, 7));
+    assert_eq!(run(LoopDetector::new(changed).config()), (5, 3, 7));
+    for (checks, creating) in [(0, 1), (1, 0), (0, 0)] {
+        let refused = config.with_run_limits(checks, creating);
+        assert_eq!(refused, Err(LoopError::ZeroBudget));
+    }
+    assert!(
+        LoopError::ZeroBudget
+            .to_string()
+            .contains("limits of a run")
+    );
+}
+
 /// REQ-LOOP-001 item 5, SRS 12.1 item 5: with `K_max` = 5, observes 1 to 5 continue and the
 /// 6th distinct one raises the `STEP_BUDGET_EXCEEDED` fault (not a mandatory loop); the window
 /// then restarts and the detector keeps working.

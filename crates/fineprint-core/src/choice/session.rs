@@ -214,6 +214,12 @@ impl ChoiceContext<'_> {
         )
     }
 
+    /// Whether questions go to players. A context that answers each one by its default asks nobody,
+    /// although its request ids move too.
+    pub(crate) fn asks_players(&self) -> bool {
+        !self.auto_default
+    }
+
     /// The id of the last question this run asked, whose answer is the one to refuse.
     pub(crate) fn last_request_id(&self) -> RequestId {
         let last = self.position.saturating_sub(1);
