@@ -10,6 +10,8 @@
 // synthetic in-test host with neutral ids only (R5).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use fineprint_base::hash::{Digest, sha256};
 use fineprint_base::ids::{EffectId, ObjectId, PlayerId, Timestamp};
@@ -23,6 +25,7 @@ use fineprint_dsl::expr::{
 };
 use fineprint_dsl::mana::ManaCostDSL;
 
+use super::activate::{MAX_EARLY_SYMBOLS, cost_candidates, pay_composite_with_choices};
 use super::*;
 use crate::actions::TimingContext;
 use crate::choice::{
@@ -177,6 +180,17 @@ fn request() -> CastRequest {
     }
 }
 
+/// A counter that clones share. It isn't part of the state, so `Debug`, from which the hash is
+/// made, leaves the count out.
+#[derive(Clone, Default)]
+struct Scratches(Arc<AtomicUsize>);
+
+impl std::fmt::Debug for Scratches {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Scratches")
+    }
+}
+
 /// The synthetic host. Player 1 controls the battlefield objects 11 (the source, a creature),
 /// 12 (a creature), 13 (an artifact) and 14 (a Food); hand 20-22; graveyard 30-32 (mana values
 /// 1, 2, 3); library 40-41.
@@ -213,6 +227,15 @@ struct Fake {
     fault: Option<ChoiceError>,
     noted: Vec<ChoiceError>,
     random_repeat: bool,
+    /// This object can be picked only while the source is untapped.
+    shy: Option<ObjectId>,
+    /// Whether the host tracks the own symbols of a whole cost, and what it tracks.
+    tracks: bool,
+    symbols: Option<OwnSymbols>,
+    /// While set, actions are only recorded here.
+    deferred: Option<Vec<(CostAction, Vec<ObjectId>)>>,
+    /// How often a pick looked at a scratch copy, over all clones of this host.
+    scratches: Scratches,
     history: Option<SpellHistory>,
     recorded: u32,
     log: Vec<String>,
@@ -258,6 +281,11 @@ impl Fake {
             fault: None,
             noted: Vec::new(),
             random_repeat: false,
+            shy: None,
+            tracks: false,
+            symbols: None,
+            deferred: None,
+            scratches: Scratches::default(),
             history: None,
             recorded: 0,
             log: Vec::new(),
@@ -285,12 +313,17 @@ impl Fake {
     }
 
     fn matches(&self, source: ObjectId, selector: Option<&ObjectSelectorAST>, x: ObjectId) -> bool {
+        if self.shy == Some(x) && self.tapped.contains(&source) {
+            return false;
+        }
         match selector {
             None => false,
             Some(ObjectSelectorAST::Ref(ReferenceAST::SelfRef)) => x == source,
             Some(ObjectSelectorAST::Ref(_)) => false,
             Some(ObjectSelectorAST::Filter(f)) => match f.predicate.as_deref() {
                 Some(PredicateAST::IsCreature) => self.creatures.contains(&x),
+                Some(PredicateAST::Tapped) => self.tapped.contains(&x),
+                Some(PredicateAST::Untapped) => !self.tapped.contains(&x),
                 _ => true,
             },
         }
@@ -505,6 +538,25 @@ impl PayState for Fake {
 }
 
 impl CostHost for Fake {
+    fn own_symbols(&self) -> Option<&OwnSymbols> {
+        self.symbols.as_ref()
+    }
+
+    fn set_own_symbols(&mut self, symbols: Option<OwnSymbols>) {
+        if self.tracks {
+            self.symbols = symbols;
+        }
+    }
+
+    fn defers_actions(&self) -> bool {
+        self.deferred.is_some()
+    }
+
+    fn act_at_once(&mut self) {
+        self.scratches.0.fetch_add(1, Ordering::Relaxed);
+        self.deferred = None;
+    }
+
     fn amount(
         &self,
         _player: PlayerId,
@@ -617,6 +669,10 @@ impl CostHost for Fake {
     ) -> Result<ManaActivation, PayError> {
         if self.fail_apply {
             return Err(PayError::Illegal("refused".to_owned()));
+        }
+        if let Some(actions) = &mut self.deferred {
+            actions.push((action.clone(), objects.to_vec()));
+            return Ok(ManaActivation::default());
         }
         let names: Vec<String> = objects.iter().map(|x| x.get().to_string()).collect();
         self.log.push(format!("{action:?} {}", names.join(",")));
@@ -1465,29 +1521,597 @@ fn node_composite_atomic() {
     );
 }
 
-/// REQ-DSL-007, CR 601.2h: parts are paid in order, each seeing the earlier ones: {T} then
-/// sacrifice self is payable, sacrifice self then {T} is not.
+/// REQ-DSL-007, CR 601.2h: {T} and sacrifice self are payable in either listed order, and the
+/// tap comes first in both.
 #[test]
 fn node_composite_order() {
-    let fake = Fake::new();
-    let sac_self = CostAST::Sacrifice {
-        selector: self_sel(),
+    for costs in [
+        vec![CostAST::TapSource, sacrifice(self_sel(), 1)],
+        vec![sacrifice(self_sel(), 1), CostAST::TapSource],
+    ] {
+        let (s, r) = pay(&Fake::new(), &CostAST::Composite { costs });
+        assert!(r.is_ok());
+        assert!(!s.battlefield.contains(&o(SOURCE)));
+        assert_eq!(s.log, ["Tap 11", "Sacrifice 11"]);
+    }
+}
+
+fn sacrifice(selector: ObjectSelectorAST, n: i64) -> CostAST {
+    CostAST::Sacrifice {
+        selector,
+        count: lit(n),
+    }
+}
+
+fn composite(costs: Vec<CostAST>) -> CostAST {
+    CostAST::Composite { costs }
+}
+
+fn status_sel(predicate: PredicateAST) -> ObjectSelectorAST {
+    ObjectSelectorAST::Filter(SelectorFilter {
+        zones: None,
+        count: None,
+        ordering: None,
+        predicate: Some(Box::new(predicate)),
+    })
+}
+
+/// The source is the only permanent (a creature and a Food); the graveyard is empty.
+fn alone() -> Fake {
+    let mut fake = Fake::new();
+    fake.battlefield = set(&[SOURCE]);
+    fake.foods = set(&[SOURCE]);
+    fake.graveyard.clear();
+    fake.mana_values.insert(o(SOURCE), 2);
+    fake
+}
+
+/// REQ-DSL-007, REQ-CAST-001, CR 601.2h, 107.5, 107.6: every pick that moves permanents can take
+/// the source while its own {T} or {Q} is unpaid, which is then paid immediately before; at top
+/// level of a COMPOSITE, nested, and with the symbol first.
+#[test]
+fn own_symbol_is_paid_before_the_source_moves() {
+    let exile = |count, min_total_mv| CostAST::ExileFromZone {
+        zone: Zone::Battlefield,
+        selector: any_sel(),
+        count,
+        min_total_mv,
+    };
+    let exiled = "Exile { zone: Battlefield } 11";
+    for (node, moved) in [
+        (sacrifice(any_sel(), 1), "Sacrifice 11"),
+        (
+            CostAST::ReturnToHand {
+                selector: any_sel(),
+            },
+            "ReturnToHand 11",
+        ),
+        (exile(Some(lit(1)), None), exiled),
+        (exile(None, Some(lit(2))), exiled),
+        (CostAST::Forage, "Sacrifice 11"),
+    ] {
+        for (symbol, name, tapped) in [
+            (CostAST::TapSource, "Tap 11", false),
+            (CostAST::UntapSource, "Untap 11", true),
+        ] {
+            let mut fake = alone();
+            if tapped {
+                fake.tapped = set(&[SOURCE]);
+            }
+            for cost in [
+                composite(vec![node.clone(), symbol.clone()]),
+                composite(vec![symbol.clone(), node.clone()]),
+                composite(vec![
+                    composite(vec![node.clone()]),
+                    composite(vec![composite(vec![symbol.clone()])]),
+                ]),
+            ] {
+                let (s, r) = pay(&fake, &cost);
+                assert!(r.is_ok(), "{cost:?}");
+                assert_eq!(s.log, [name, moved], "{cost:?}");
+                // A source that can't pay its symbol pays nothing.
+                let mut other = fake.clone();
+                other.tapped = if tapped { set(&[]) } else { set(&[SOURCE]) };
+                assert_unpayable(&other, &cost);
+            }
+        }
+    }
+}
+
+/// REQ-DSL-007, CR 601.2h: the source comes last while its symbol is unpaid, and in id order once
+/// it is paid. A minimum total mana value and a Food are taken in the same order.
+#[test]
+fn own_symbol_puts_the_source_last() {
+    let mut fake = Fake::new();
+    fake.foods = set(&[SOURCE, 14]);
+    fake.graveyard.clear();
+    fake.mana_values.extend([(o(SOURCE), 1), (o(12), 1)]);
+    let min_mv = |n| CostAST::ExileFromZone {
+        zone: Zone::Battlefield,
+        selector: creature_sel(),
+        count: None,
+        min_total_mv: Some(lit(n)),
+    };
+    let tap = || CostAST::TapSource;
+    for (costs, log) in [
+        (
+            vec![sacrifice(creature_sel(), 1), tap()],
+            vec!["Sacrifice 12", "Tap 11"],
+        ),
+        (
+            vec![tap(), sacrifice(creature_sel(), 1)],
+            vec!["Tap 11", "Sacrifice 11"],
+        ),
+        (
+            vec![sacrifice(creature_sel(), 2), tap()],
+            vec!["Tap 11", "Sacrifice 12,11"],
+        ),
+        (
+            vec![min_mv(1), tap()],
+            vec!["Exile { zone: Battlefield } 12", "Tap 11"],
+        ),
+        (
+            vec![min_mv(2), tap()],
+            vec!["Tap 11", "Exile { zone: Battlefield } 12,11"],
+        ),
+        (vec![CostAST::Forage, tap()], vec!["Sacrifice 14", "Tap 11"]),
+        // Two picks that both want the source: the second gets it.
+        (
+            vec![
+                sacrifice(creature_sel(), 1),
+                sacrifice(creature_sel(), 1),
+                tap(),
+            ],
+            vec!["Sacrifice 12", "Tap 11", "Sacrifice 11"],
+        ),
+    ] {
+        let (s, r) = pay(&fake, &composite(costs.clone()));
+        assert!(r.is_ok(), "{costs:?}");
+        assert_eq!(s.log, log, "{costs:?}");
+    }
+    assert_unpayable(&fake, &composite(vec![sacrifice(creature_sel(), 3), tap()]));
+    // Nothing moves for a total of 0.
+    let (s, r) = pay(&fake, &composite(vec![min_mv(0), tap()]));
+    assert!(r.is_ok());
+    assert_eq!(s.log, ["Tap 11"]);
+}
+
+/// REQ-DSL-007, CR 701.26a, 701.67a: a pick that taps never uses up the source while it can pay
+/// its own symbol. If the source has to be tapped before its {Q} can be paid, it may be picked.
+#[test]
+fn own_symbol_keeps_the_source_from_tap_picks() {
+    let tap_one = || CostAST::TapObjects {
+        selector: creature_sel(),
         count: lit(1),
     };
-    let (s, r) = pay(
-        &fake,
-        &CostAST::Composite {
-            costs: vec![CostAST::TapSource, sac_self.clone()],
-        },
-    );
+    let bend = || CostAST::Waterbend { mana: mana("{1}") };
+    let mut fake = alone();
+    for pick in [tap_one(), bend()] {
+        assert_unpayable(&fake, &composite(vec![pick.clone(), CostAST::TapSource]));
+        let (s, r) = pay(&fake, &composite(vec![pick, CostAST::UntapSource]));
+        assert!(r.is_ok());
+        assert_eq!(s.log, ["Tap 11", "Untap 11"]);
+    }
+    // The next symbol decides, not a later one that could be paid now.
+    let costs = vec![tap_one(), CostAST::UntapSource, CostAST::TapSource];
+    let (s, r) = pay(&fake, &composite(costs));
     assert!(r.is_ok());
-    assert!(!s.battlefield.contains(&o(SOURCE)));
+    assert_eq!(s.log, ["Tap 11", "Untap 11", "Tap 11"]);
+    fake.battlefield.insert(o(12));
+    for pick in [tap_one(), bend()] {
+        let (s, r) = pay(&fake, &composite(vec![pick, CostAST::TapSource]));
+        assert!(r.is_ok());
+        assert_eq!(s.log, ["Tap 12", "Tap 11"]);
+    }
+    let all = vec![sacrifice(creature_sel(), 1), tap_one(), CostAST::TapSource];
+    assert_unpayable(&fake, &composite(all));
+}
+
+/// REQ-DSL-007, CR 601.2h, 107.5, 107.6: the source fits the pick as it is once its symbols are
+/// paid; all of them are paid, each listed one once.
+#[test]
+fn own_symbols_are_paid_once_and_decide_what_fits() {
+    let tap = || CostAST::TapSource;
+    let untap = || CostAST::UntapSource;
+    let fake = alone();
+    let mut tapped = alone();
+    tapped.tapped = set(&[SOURCE]);
+    let untapped_only = || sacrifice(status_sel(PredicateAST::Untapped), 1);
+    let tapped_only = || sacrifice(status_sel(PredicateAST::Tapped), 1);
+    for (fake, costs, symbols) in [
+        (&fake, vec![tapped_only(), tap()], vec!["Tap 11"]),
+        (
+            &fake,
+            vec![untapped_only(), tap(), untap()],
+            vec!["Tap 11", "Untap 11"],
+        ),
+        (
+            &tapped,
+            vec![tapped_only(), untap(), tap()],
+            vec!["Untap 11", "Tap 11"],
+        ),
+        (&tapped, vec![untapped_only(), untap()], vec!["Untap 11"]),
+        (
+            &fake,
+            vec![tap(), untapped_only(), untap()],
+            vec!["Tap 11", "Untap 11"],
+        ),
+    ] {
+        let (s, r) = pay(fake, &composite(costs.clone()));
+        assert!(r.is_ok(), "{costs:?}");
+        let mut log = symbols;
+        log.push("Sacrifice 11");
+        assert_eq!(s.log, log, "{costs:?}");
+    }
+    for (fake, costs) in [
+        (&fake, vec![untapped_only(), tap()]),
+        (&tapped, vec![tapped_only(), untap()]),
+        (&fake, vec![sacrifice(any_sel(), 1), tap(), tap()]),
+        (&fake, vec![tap(), sacrifice(any_sel(), 1), tap()]),
+        (&fake, vec![sacrifice(any_sel(), 1), untap(), tap()]),
+    ] {
+        assert_unpayable(fake, &composite(costs));
+    }
+}
+
+/// The first `n` of {T}, {Q}, {T}, {Q}, ...
+fn symbols(n: usize) -> Vec<CostAST> {
+    let both = [CostAST::TapSource, CostAST::UntapSource];
+    both.into_iter().cycle().take(n).collect()
+}
+
+/// REQ-DSL-007, REQ-CAST-001, CR 601.2h: a cost with up to `MAX_EARLY_SYMBOLS` symbols has them
+/// paid early for a source that moves. With more, each is paid when its item comes: the source is
+/// left out of a moving pick while its next symbol can be paid, and nothing is tried on a scratch
+/// copy.
+#[test]
+fn own_symbols_are_paid_early_up_to_a_limit() {
+    for n in 1..=MAX_EARLY_SYMBOLS + 2 {
+        let within = n <= MAX_EARLY_SYMBOLS;
+        let sequence: Vec<_> = ["Tap 11", "Untap 11"].into_iter().cycle().take(n).collect();
+        let cost = |first: CostAST| composite([vec![first], symbols(n)].concat());
+        // The source alone.
+        let fake = alone();
+        let (s, r) = pay(&fake, &cost(sacrifice(any_sel(), 1)));
+        assert_eq!(r.is_ok(), within, "{n}");
+        if within {
+            assert_eq!(s.log, [&sequence[..], &["Sacrifice 11"]].concat());
+        }
+        // The symbols first: then the source can move in any case.
+        let (s, r) = pay(
+            &fake,
+            &composite([symbols(n), vec![sacrifice(any_sel(), 1)]].concat()),
+        );
+        assert!(r.is_ok(), "{n}");
+        assert_eq!(s.log.last().expect("paid"), "Sacrifice 11");
+        assert_eq!(
+            fake.scratches.0.load(Ordering::Relaxed),
+            usize::from(within),
+            "{n}"
+        );
+        // Another object: the source pays its symbols where they are listed.
+        let mut fake = alone();
+        fake.battlefield.insert(o(12));
+        let (s, r) = pay(&fake, &cost(sacrifice(any_sel(), 1)));
+        assert!(r.is_ok(), "{n}");
+        assert_eq!(s.log, [&["Sacrifice 12"], &sequence[..]].concat());
+        // A pick that taps leaves the source out on both sides of the limit.
+        let tap_one = CostAST::TapObjects {
+            selector: any_sel(),
+            count: lit(1),
+        };
+        let (s, r) = pay(&fake, &cost(tap_one));
+        assert!(r.is_ok(), "{n}");
+        assert_eq!(s.log, [&["Tap 12"], &sequence[..]].concat());
+        // The list for the question.
+        fake.symbols = Some(OwnSymbols::of(o(SOURCE), &symbols(n)));
+        let list = |fake: &Fake| {
+            let action = CostAction::Sacrifice;
+            cost_candidates(fake, p(1), o(SOURCE), &action, &any_sel())
+        };
+        let both = ids(&[12, SOURCE]);
+        assert_eq!(list(&fake), both[..if within { 2 } else { 1 }], "{n}");
+        // While its next symbol can't be paid the source is no candidate, or an ordinary one.
+        fake.tapped = set(&[SOURCE]);
+        let listed = if within {
+            ids(&[12])
+        } else {
+            ids(&[SOURCE, 12])
+        };
+        assert_eq!(list(&fake), listed, "{n}");
+        // Moving it pays nothing early above the limit.
+        let own = fake.symbols.as_mut().expect("tracked");
+        let early = own.pay_early(&CostAction::Sacrifice, &ids(&[SOURCE]));
+        assert_eq!(early.len(), if within { n } else { 0 });
+        assert_eq!(own.is_due(), !within);
+    }
+}
+
+/// REQ-DSL-007, REQ-CAST-001, CR 601.2h: the number that counts is that of the whole cost, not of
+/// the symbols still unpaid or of the item being paid.
+#[test]
+fn own_symbols_are_counted_over_the_whole_cost() {
+    let mut fake = alone();
+    fake.tracks = true;
+    fake.symbols = Some(OwnSymbols::of(o(SOURCE), &symbols(MAX_EARLY_SYMBOLS + 1)));
+    let mut s = fake.clone();
+    for symbol in symbols(MAX_EARLY_SYMBOLS) {
+        s = pay(&s, &symbol).0;
+    }
+    assert!(s.symbols.as_ref().expect("tracked").is_due());
+    assert_unpayable(&s, &sacrifice(any_sel(), 1));
+    let (s, r) = pay(&s, &CostAST::TapSource);
+    assert!(r.is_ok());
+    assert!(pay(&s, &sacrifice(any_sel(), 1)).1.is_ok());
+}
+
+/// REQ-CAST-001, REQ-DSL-007, CR 601.2h: a pick that finds enough other objects doesn't try the
+/// source on a scratch copy; the question for the payer does, since the payer may prefer it.
+#[test]
+fn own_symbols_are_tried_only_if_the_source_is_needed() {
+    let min_mv = |n| CostAST::ExileFromZone {
+        zone: Zone::Battlefield,
+        selector: any_sel(),
+        count: None,
+        min_total_mv: Some(lit(n)),
+    };
+    for (node, scratches, moved) in [
+        (sacrifice(any_sel(), 2), 0, "Sacrifice 12,13"),
+        (sacrifice(any_sel(), 3), 1, "Sacrifice 12,13,11"),
+        (min_mv(2), 0, "Exile { zone: Battlefield } 12,13"),
+        (min_mv(3), 1, "Exile { zone: Battlefield } 12,13,11"),
+        (CostAST::Forage, 0, "Sacrifice 13"),
+    ] {
+        let mut fake = alone();
+        fake.battlefield = set(&[SOURCE, 12, 13]);
+        fake.foods = set(&[SOURCE, 13]);
+        fake.mana_values.extend([(o(12), 1), (o(13), 1)]);
+        let (s, r) = pay(&fake, &composite(vec![node.clone(), CostAST::TapSource]));
+        assert!(r.is_ok(), "{node:?}");
+        assert!(s.log.contains(&moved.to_owned()), "{node:?} {:?}", s.log);
+        let count = || fake.scratches.0.load(Ordering::Relaxed);
+        assert_eq!(count(), scratches, "{node:?}");
+    }
+    let mut fake = Fake::new();
+    fake.symbols = Some(OwnSymbols::of(o(SOURCE), &[CostAST::TapSource]));
+    let action = CostAction::Sacrifice;
+    let list = cost_candidates(&fake, p(1), o(SOURCE), &action, &creature_sel());
+    assert_eq!(list, ids(&[12, SOURCE]));
+    assert_eq!(fake.scratches.0.load(Ordering::Relaxed), 1);
+}
+
+/// REQ-CAST-001, REQ-DSL-007, CR 601.2h: a source that its paid symbols left as it was comes last
+/// in picks that would use it up, so that a later part of the cost still finds it.
+#[test]
+fn own_symbols_paid_in_full_leave_the_source_last() {
+    let list = |paid: usize, tapped: bool, action| {
+        let mut fake = Fake::new();
+        fake.tracks = true;
+        fake.symbols = Some(OwnSymbols::of(o(SOURCE), &symbols(paid)));
+        for symbol in symbols(paid) {
+            fake = pay(&fake, &symbol).0;
+        }
+        assert_eq!(fake.tapped.contains(&o(SOURCE)), tapped);
+        cost_candidates(&fake, p(1), o(SOURCE), &action, &creature_sel())
+    };
+    let exile = |zone| CostAction::Exile { zone };
+    let moves = [
+        CostAction::Sacrifice,
+        CostAction::ReturnToHand,
+        exile(Zone::Battlefield),
+    ];
+    for action in moves {
+        assert_eq!(list(2, false, action.clone()), ids(&[12, SOURCE]));
+        assert_eq!(list(6, false, action.clone()), ids(&[12, SOURCE]));
+        assert_eq!(list(1, true, action.clone()), ids(&[SOURCE, 12]));
+        assert_eq!(list(3, true, action), ids(&[SOURCE, 12]));
+    }
+    assert_eq!(list(2, false, CostAction::Tap), ids(&[12, SOURCE]));
+    let put = CostAction::PutCounters {
+        kind: "test".to_owned(),
+        amount: 1,
+    };
+    assert_eq!(list(2, false, put), ids(&[SOURCE, 12]));
+    // Early payments count like listed ones, also if a replacement keeps the source in play:
+    // the last early one decides, or the last listed one if none was left to pay early.
+    for (n, listed, expected) in [
+        (1, 0, [SOURCE, 12]),
+        (2, 0, [12, SOURCE]),
+        (1, 1, [SOURCE, 12]),
+    ] {
+        let mut fake = Fake::new();
+        fake.tracks = true;
+        fake.symbols = Some(OwnSymbols::of(o(SOURCE), &symbols(n)));
+        for symbol in symbols(listed) {
+            fake = pay(&fake, &symbol).0;
+        }
+        let own = fake.symbols.as_mut().expect("tracked");
+        let early = own.pay_early(&CostAction::Sacrifice, &ids(&[SOURCE]));
+        assert_eq!(early.len(), n - listed);
+        let action = CostAction::Sacrifice;
+        let list = cost_candidates(&fake, p(1), o(SOURCE), &action, &creature_sel());
+        assert_eq!(list, ids(&expected), "{n} {listed}");
+    }
+}
+
+/// REQ-CAST-001, CR 118.3: what was picked together with the source must still fit once the
+/// source's symbol is paid; otherwise nothing is paid.
+#[test]
+fn own_symbol_paid_early_is_followed_by_a_check() {
+    let mut fake = Fake::new();
+    let cost = composite(vec![sacrifice(creature_sel(), 2), CostAST::TapSource]);
+    assert!(pay(&fake, &cost).1.is_ok());
+    fake.shy = Some(o(12));
+    assert_unpayable(&fake, &cost);
+}
+
+/// REQ-DSL-007, CR 601.2h: a random discard and a library exile keep their place after the first
+/// group when the symbol is in the late group.
+#[test]
+fn own_symbol_of_the_late_group_is_paid_early() {
+    let late = composite(vec![
+        CostAST::ExileFromZone {
+            zone: Zone::Library,
+            selector: any_sel(),
+            count: Some(lit(1)),
+            min_total_mv: None,
+        },
+        CostAST::TapSource,
+    ]);
+    let (s, r) = pay(
+        &Fake::new(),
+        &composite(vec![late, sacrifice(self_sel(), 1)]),
+    );
+    assert!(r.expect("paid").library_touching);
+    assert_eq!(
+        s.log,
+        ["Tap 11", "Sacrifice 11", "Exile { zone: Library } 40"]
+    );
+}
+
+/// REQ-DSL-007, CR 601.2h: a host that tracks the symbols of a whole cost gets them paid across
+/// items: an early {T} is skipped once when its item comes, and an unpayable item changes nothing.
+#[test]
+fn own_symbols_of_a_tracking_host_span_items() {
+    let mut fake = alone();
+    fake.tracks = true;
+    let costs = [
+        composite(vec![sacrifice(self_sel(), 1)]),
+        CostAST::TapSource,
+    ];
+    fake.symbols = Some(OwnSymbols::of(o(SOURCE), &costs));
+    let (s, r) = pay(&fake, &costs[0]);
+    assert!(r.is_ok());
+    assert_eq!(s.log, ["Tap 11", "Sacrifice 11"]);
+    assert!(
+        !s.symbols.as_ref().expect("tracked").is_due(),
+        "paid early is paid"
+    );
+    let (s, r) = pay(&s, &costs[1]);
+    assert!(r.is_ok());
+    assert_eq!(s.log.len(), 2, "not paid twice");
+    assert_eq!(pay(&s, &costs[1]).1, Err(PayError::Unpayable));
+    // The listed symbol first: the source is no longer kept back.
+    let (s, r) = pay(&fake, &costs[1]);
+    assert!(r.is_ok() && !s.symbols.as_ref().expect("tracked").is_due());
+    assert!(pay(&s, &costs[0]).1.is_ok());
     assert_unpayable(
         &fake,
-        &CostAST::Composite {
-            costs: vec![sac_self, CostAST::TapSource],
-        },
+        &composite(vec![sacrifice(self_sel(), 1), sacrifice(any_sel(), 1)]),
     );
+}
+
+/// REQ-DSL-007, CR 701.67a: what the host tracks for the source counts for an item paid by the
+/// ability itself, unless that item has symbols of its own.
+#[test]
+fn own_symbols_of_another_payer() {
+    let mut fake = alone();
+    fake.tracks = true;
+    fake.symbols = Some(OwnSymbols::of(o(SOURCE), &[CostAST::TapSource]));
+    let bend = CostAST::Waterbend { mana: mana("{1}") };
+    let by = |fake: &Fake, payer, node: &CostAST| {
+        let mut s = fake.clone();
+        let r = pay_cost_node(&mut s, p(1), o(payer), node);
+        (s, r)
+    };
+    assert_eq!(by(&fake, STACK, &bend).1, Err(PayError::Unpayable));
+    fake.battlefield.insert(o(12));
+    let own = composite(vec![sacrifice(self_sel(), 1), CostAST::TapSource]);
+    let (s, r) = by(&fake, 12, &own);
+    assert!(r.is_ok());
+    assert_eq!(s.log, ["Tap 12", "Sacrifice 12"]);
+    assert_eq!(s.symbols, fake.symbols, "those of the source are kept");
+}
+
+/// REQ-DSL-007, CR 118.11: a host that records the actions gets the symbol before the move, and a
+/// source is judged as it will be, although nothing has happened yet.
+#[test]
+fn own_symbol_is_recorded_before_the_move() {
+    let mut fake = alone();
+    fake.deferred = Some(Vec::new());
+    let of = |predicate| sacrifice(status_sel(predicate), 1);
+    let (s, r) = pay(
+        &fake,
+        &composite(vec![of(PredicateAST::Tapped), CostAST::TapSource]),
+    );
+    assert!(r.is_ok());
+    assert_eq!(
+        s.deferred.expect("recorded"),
+        [
+            (CostAction::Tap, ids(&[SOURCE])),
+            (CostAction::Sacrifice, ids(&[SOURCE]))
+        ]
+    );
+    let stays = composite(vec![of(PredicateAST::Untapped), CostAST::TapSource]);
+    assert_unpayable(&fake, &stays);
+}
+
+/// REQ-DSL-007, REQ-CAST-001, CR 601.2h: a COMPOSITE paid with choices outside an activation
+/// tracks its symbols while it is paid, and leaves nothing behind.
+#[test]
+fn own_symbols_of_a_composite_paid_with_choices() {
+    let mut fake = alone();
+    fake.tracks = true;
+    let pay = |costs: Vec<CostAST>| {
+        let mut s = fake.clone();
+        let ctx = &mut ChoiceContext::auto_default();
+        let r = pay_composite_with_choices(&mut s, ctx, p(1), o(STACK), o(SOURCE), &costs);
+        (s, r.expect("no question"))
+    };
+    let (s, r) = pay(vec![sacrifice(self_sel(), 1), CostAST::TapSource]);
+    assert!(r.is_ok());
+    assert_eq!(s.log, ["Tap 11", "Sacrifice 11"]);
+    assert_eq!(s.symbols, None);
+    let (s, r) = pay(vec![
+        sacrifice(self_sel(), 1),
+        CostAST::TapSource,
+        CostAST::TapSource,
+    ]);
+    assert!(r.is_err());
+    assert_eq!(format!("{s:?}"), format!("{fake:?}"));
+}
+
+/// REQ-CAST-001, CR 118.3: the source isn't listed if its symbol can't be paid now.
+#[test]
+fn cost_candidates_leave_out_a_source_that_cannot_pay() {
+    let mut fake = Fake::new();
+    fake.symbols = Some(OwnSymbols::of(o(SOURCE), &[CostAST::TapSource]));
+    let list =
+        |fake: &Fake, action| cost_candidates(fake, p(1), o(SOURCE), &action, &creature_sel());
+    assert_eq!(list(&fake, CostAction::Sacrifice), ids(&[12, SOURCE]));
+    assert_eq!(list(&fake, CostAction::Tap), ids(&[12]));
+    let put = CostAction::PutCounters {
+        kind: "test".to_owned(),
+        amount: 1,
+    };
+    assert_eq!(list(&fake, put), ids(&[SOURCE, 12]));
+    fake.fail_apply = true;
+    assert_eq!(list(&fake, CostAction::Sacrifice), ids(&[12]));
+    fake.fail_apply = false;
+    fake.tapped = set(&[SOURCE]);
+    assert_eq!(list(&fake, CostAction::Sacrifice), ids(&[12]));
+}
+
+/// REQ-CAST-001, REQ-DSL-007, CR 601.2h, 734.1: a whole activation pays the {T} first, lists the
+/// paid costs in their order, and takes an early {T} back when a later item can't be paid.
+#[test]
+fn activate_pays_its_symbol_early_or_reverses() {
+    let me = || sacrifice(self_sel(), 1);
+    let (s, out) = go(&alone().with_cost(vec![composite(vec![me(), CostAST::TapSource])]));
+    assert!(matches!(out, ActivateOutcome::Activated { .. }), "{out:?}");
+    assert_eq!(&s.log[..2], ["Tap 11", "Sacrifice 11"]);
+    let mut fake = alone().with_cost(vec![me(), CostAST::TapSource]);
+    fake.tracks = true;
+    fake.symbols = Some(OwnSymbols::of(o(SOURCE), fake.basis.other.as_slice()));
+    let (s, out) = go(&fake);
+    assert!(matches!(out, ActivateOutcome::Activated { .. }), "{out:?}");
+    let paid = s.history.expect("recorded").costs_paid;
+    assert_eq!(paid, ["mana", "sacrifice", "tap_source"]);
+    fake.basis.other.push(CostAST::PayEnergy { amount: lit(4) });
+    let before = fake.state_hash();
+    let (s, out) = go(&fake);
+    assert_eq!(rolled(&out).state_hash, before);
+    assert_eq!(s.state_hash(), before);
 }
 
 /// REQ-DSL-007, CR 601.2h: inside a COMPOSITE, the random discard (group 2) is paid after the

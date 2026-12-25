@@ -224,7 +224,7 @@ fn req_ing_008_mana_abilities_that_the_adapter_cannot_run_are_faults() {
             "cost SACRIFICE",
         ),
         (
-            json!([sacrifice(itself(), 1), tap()]),
+            json!([sacrifice(itself(), 1), tap(), tap()]),
             "combination of costs",
         ),
         (json!([tap(), tap()]), "combination of costs"),
@@ -332,6 +332,7 @@ fn req_ing_008_mana_abilities_that_work_stay_accepted() {
             json!([tap()]),
             json!([sacrifice(itself(), 1)]),
             json!([tap(), sacrifice(itself(), 1)]),
+            json!([sacrifice(itself(), 1), tap()]),
         ] {
             for kind in ["Artifact", "Land"] {
                 usable(kind, &mana(cost.clone(), effect.clone()));

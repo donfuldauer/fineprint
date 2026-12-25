@@ -122,9 +122,9 @@ pub(crate) struct Play {
     pub(super) last_players: BTreeMap<PlayerId, super::environment::LastPlayerInfo>,
     pub(super) departed: BTreeSet<PlayerId>,
     pub(super) sneak: BTreeMap<ObjectId, Option<crate::permanent::AttackTarget>>,
-    /// The source of the activation being paid and its own `{T}` or `{Q}` item, set only while
-    /// costs are paid or previewed: never encoded or hashed.
-    pub(super) source_symbol: Option<(ObjectId, CostAST)>,
+    /// The own `{T}` and `{Q}` items of the activation being paid, set only while costs are paid
+    /// or previewed: never encoded or hashed.
+    pub(super) own_symbols: Option<casting::OwnSymbols>,
     /// While one cost item is paid with choices: the actions it performs, which are proposed to
     /// the replacement effects afterwards (CR 118.11). Never encoded or hashed.
     pub(super) cost_actions: Option<Vec<(casting::CostAction, Vec<ObjectId>)>>,
@@ -759,7 +759,7 @@ impl World {
         };
         match a.cost.as_slice() {
             [CostAST::TapSource] => {}
-            [cost] | [CostAST::TapSource, cost] if itself(cost) => {}
+            [cost] | [CostAST::TapSource, cost] | [cost, CostAST::TapSource] if itself(cost) => {}
             costs => {
                 let payable = |cost: &CostAST| *cost == CostAST::TapSource || itself(cost);
                 return Err(NoMana::Cost(costs.iter().find(|cost| !payable(cost))));
@@ -1056,7 +1056,7 @@ impl World {
                         },
                     };
                     self.play.costs = self.spell_stages(&req, *object);
-                    self.play.source_symbol = self.source_symbol(&req);
+                    self.play.own_symbols = self.request_symbols(&req);
                     // CR 113.7a, 602.2a. The ability no longer depends on its source.
                     let previous = self.play.activating.take();
                     self.play.activating = self.activation_with_key(*object, ability_id);
@@ -1064,7 +1064,7 @@ impl World {
                     // CR 608.2h. The cost can remove what the source is attached to.
                     let host = crate::interp::InterpEnv::attached_to(self, *object);
                     let outcome = casting::activate(self, choices, &req);
-                    self.play.source_symbol = None;
+                    self.play.own_symbols = None;
                     match outcome? {
                         ActivateOutcome::Activated {
                             stack_object,
@@ -2027,11 +2027,17 @@ impl ActionHost for World {
                 {
                     continue;
                 }
-                let tap = a.cost.contains(&CostAST::TapSource);
-                if tap && perm.is_none_or(|perm| perm.status().tapped)
-                    || a.cost.contains(&CostAST::UntapSource)
-                        && perm.is_none_or(|perm| !perm.status().tapped)
-                {
+                // CR 107.5, 107.6. The first symbol decides: {T} makes a later {Q} payable. In a
+                // cost with too many symbols each has to be payable now.
+                let own = casting::OwnSymbols::of(object, &a.cost);
+                let mut symbols = a
+                    .cost
+                    .iter()
+                    .filter(|c| matches!(c, CostAST::TapSource | CostAST::UntapSource))
+                    .take(if own.over_limit() { usize::MAX } else { 1 });
+                if symbols.any(|symbol| {
+                    perm.is_none_or(|p| p.status().tapped == (*symbol == CostAST::TapSource))
+                }) {
                     continue;
                 }
                 if !self.activatable(&req, &a) {

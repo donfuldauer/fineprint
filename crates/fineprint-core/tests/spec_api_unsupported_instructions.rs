@@ -541,10 +541,11 @@ fn green() -> Value {
     makes(json!([add("{G}")]))
 }
 /// The costs that a mana ability can have.
-fn mana_costs() -> [(&'static str, Value); 3] {
+fn mana_costs() -> [(&'static str, Value); 4] {
     [
         ("{T}", json!([tap()])),
         ("{T}, sacrifice", json!([tap(), sacrifice(itself(), 1)])),
+        ("sacrifice, {T}", json!([sacrifice(itself(), 1), tap()])),
         ("sacrifice", json!([sacrifice(itself(), 1)])),
     ]
 }
@@ -572,8 +573,9 @@ fn req_ing_008_mana_ability_with_another_cost_is_a_fault() {
         (json!([tap(), sacrifice(itself(), 2)]), "SACRIFICE"),
         (json!([tap(), counters]), "REMOVE_COUNTERS"),
         (json!([{"cost": "UNTAP_SOURCE"}]), "UNTAP_SOURCE"),
-        // Both parts are fine, but not in this order.
-        (json!([sacrifice(itself(), 1), tap()]), "cost"),
+        // Each part is fine, but not twice.
+        (json!([tap(), tap()]), "cost"),
+        (json!([sacrifice(itself(), 1), tap(), tap()]), "cost"),
     ];
     let cases = costs.map(|(cost, item)| (cost.to_string(), (cost, item)));
     each_case(cases, |(cost, item)| {

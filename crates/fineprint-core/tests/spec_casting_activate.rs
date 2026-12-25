@@ -1300,31 +1300,26 @@ fn req_dsl_007_composite_atomic() {
     assert_unpayable(&mut f, &composite(vec![CostAST::TapSource, pay_life(1)]));
 }
 
-/// REQ-DSL-007: COMPOSITE parts are paid sequentially in list order within a group: TAP_SOURCE
-/// then SACRIFICE of the source is payable, the reverse is not (CR 601.2h, 113.7a, 107.5).
+/// REQ-DSL-007: TAP_SOURCE and SACRIFICE of the source in one COMPOSITE are payable in either
+/// listed order (CR 601.2h "in any order"): the source is tapped before it is sacrificed.
 #[test]
 fn req_dsl_007_composite_tap_then_sacrifice_self() {
     // CR 601.2h, CR 107.5, CR 701.21a
-    let base = || Fake::new().with_selector(0, &[SOURCE]);
-    let mut f = base();
-    assert_paid(
-        &mut f,
-        &composite(vec![CostAST::TapSource, sacrifice(0, 1)]),
-    );
-    assert_eq!(f.zone(SOURCE), Zone::Graveyard);
-    assert_eq!(
-        f.calls,
-        vec![
-            apply_call(&CostAction::Tap, &[SOURCE]),
-            apply_call(&CostAction::Sacrifice, &[SOURCE])
-        ]
-    );
-
-    let mut f = base();
-    assert_unpayable(
-        &mut f,
-        &composite(vec![sacrifice(0, 1), CostAST::TapSource]),
-    );
+    for parts in [
+        vec![CostAST::TapSource, sacrifice(0, 1)],
+        vec![sacrifice(0, 1), CostAST::TapSource],
+    ] {
+        let mut f = Fake::new().with_selector(0, &[SOURCE]);
+        assert_paid(&mut f, &composite(parts));
+        assert_eq!(f.zone(SOURCE), Zone::Graveyard);
+        assert_eq!(
+            f.calls,
+            vec![
+                apply_call(&CostAction::Tap, &[SOURCE]),
+                apply_call(&CostAction::Sacrifice, &[SOURCE])
+            ]
+        );
+    }
 }
 
 /// REQ-DSL-007: COMPOSITE pays group 1 before group 2 whatever the list order, and a group-2
