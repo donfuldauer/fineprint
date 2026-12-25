@@ -7,10 +7,12 @@ extends RefCounted
 ##   godot --path . -- watch seed=300 decks=1,3 skip=330 quality=low
 ## `a=1&b=2` in one argument works too, which is how tools/shot.sh passes them.
 ##
-## watch     computer players start at once    format=, decks=0,1, place=   what they play, and where
+## watch     computer players start at once, with a line on the console for every turn
+##          format=, decks=0,1, place=   what they play, and where
 ## seed=     of every match                    skip=n     opens a watched match at its n-th decision
 ## quality=  not saved                         ratio=     most pixels per point, for slow renderers
-## steps=n   the clock runs n times as fast    quit=n     closes the window after n seconds
+## steps=n   the clock runs n times as fast    quit=n     closes the window after n seconds, or
+##                                             quit=end when the match is over
 
 var _values: Dictionary[String, String] = {}
 

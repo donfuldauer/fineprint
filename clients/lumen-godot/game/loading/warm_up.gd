@@ -25,6 +25,7 @@ func run(vfx: Vfx, pack: CardPack, sleeves: Array[UiChoice], at: Vector3, cover:
 	var styles := {}
 	for id: String in pack.cards:
 		var face := pack.printed(id)
+		CardFactory.relief(face)
 		if face.style in styles: continue
 		styles[face.style] = true
 		for mode: String in ["card", "tile"]:

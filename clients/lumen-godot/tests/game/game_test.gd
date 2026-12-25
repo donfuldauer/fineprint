@@ -12,7 +12,7 @@ class Watcher extends Logger:
 		problems.append("%s:%d %s %s %s" % [file, line, function, code, rationale])
 
 ## Seconds that a wait may take. The engine thinks in real time.
-const PATIENCE := 90.0
+var patience := 90.0
 
 var game: Main
 var failures := 0
@@ -49,6 +49,7 @@ func open_game() -> void:
 	get_tree().root.add_child(game)
 	# The game sets it from its options.
 	Engine.time_scale = haste
+	Engine.physics_ticks_per_second = roundi(60.0 / haste)
 	await game.started
 
 func close_game() -> void:
@@ -61,7 +62,7 @@ func wait(seconds: float) -> void: await get_tree().create_timer(seconds).timeou
 
 ## await. False when it never happens.
 func until(what: Callable, name: String) -> bool:
-	var end := Time.get_ticks_msec() + int(PATIENCE * 1000.0)
+	var end := Time.get_ticks_msec() + int(patience * 1000.0)
 	while Time.get_ticks_msec() < end:
 		if what.call(): return true
 		await get_tree().process_frame
@@ -172,7 +173,7 @@ func push(text: String) -> bool:
 
 ## await. Plays the suggested answers with Space until something holds.
 func play_until(what: Callable, name: String) -> bool:
-	var end := Time.get_ticks_msec() + int(PATIENCE * 1000.0)
+	var end := Time.get_ticks_msec() + int(patience * 1000.0)
 	while Time.get_ticks_msec() < end:
 		if what.call(): return true
 		if kind():

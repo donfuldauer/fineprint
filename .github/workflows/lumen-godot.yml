@@ -30,6 +30,8 @@ env:
   CARGO_INCREMENTAL: "0"
   # Nobody debugs here, and the cache stays small.
   CARGO_PROFILE_DEV_DEBUG: "0"
+  # The tests play whole matches.
+  CARGO_PROFILE_DEV_OPT_LEVEL: "2"
   GODOT_RELEASE: https://github.com/godotengine/godot/releases/download/4.7.2-stable
   # SHA-512 of the archives, computed from downloads of the project's own mirror
   # (https://godot-releases.nbg1.your-objectstorage.com/4.7.2-stable/). They equal the
@@ -49,9 +51,14 @@ defaults:
 
 jobs:
   test:
-    name: lumen godot tests
+    name: lumen godot tests (${{ matrix.part }})
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # The parts of tools/check.sh.
+        part: [rust, parts, places, game, matches]
     steps:
       - uses: actions/checkout@v4.2.2
       - uses: actions/cache@v4.2.0
@@ -85,10 +92,8 @@ jobs:
           "$path" --version
       - name: Build the extension and import the project
         run: clients/lumen-godot/tools/build.sh --prepare
-      - name: Format, lint and test the extension
-        run: clients/lumen-godot/tools/check.sh rust
-      - name: Test the project without a display
-        run: clients/lumen-godot/tools/check.sh godot
+      - name: Test
+        run: clients/lumen-godot/tools/check.sh ${{ matrix.part }}
 
   app:
     name: lumen godot app (${{ matrix.os }})
@@ -142,34 +147,40 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: clients/lumen-godot/tools/build.ps1
-      # A match between computer players. Linux draws it in software. The runners of the other
-      # systems have no graphics hardware that Godot supports, so there the app runs without a
-      # display: that proves the package, the extension and the game, but not the rendering.
+      # A whole match between computer players, without a display: that proves the package, the
+      # extension and the game. The app prints a line for every turn and one for the end. Linux also
+      # draws the start of a match in software. The runners of the other systems have no graphics
+      # hardware that Godot supports, so there nothing tests the rendering.
       - name: Let the app play
-        timeout-minutes: 20
+        timeout-minutes: 30
         working-directory: clients/lumen-godot/build/${{ matrix.system }}
         run: |
           log=$RUNNER_TEMP/lumen.log
+          whole=(--headless --max-fps 60)
+          match=(-- watch seed=7 steps=20 quit=end)
           case "$RUNNER_OS" in
             Linux)
+              ./lumen.x86_64 "${whole[@]}" "${match[@]}" 2>&1 | tee "$log"
               sudo apt-get update
               sudo apt-get install -y xvfb mesa-vulkan-drivers libvulkan1
-              xvfb-run -a ./lumen.x86_64 --audio-driver Dummy --resolution 640x360 --quit-after 200 \
-                -- watch seed=7 quality=low ratio=1 2>&1 | tee "$log"
+              xvfb-run -a ./lumen.x86_64 --audio-driver Dummy --resolution 640x360 \
+                -- watch seed=7 quality=low ratio=1 steps=4 quit=300 2>&1 | tee "$RUNNER_TEMP/drawn.log"
+              grep '^Turn 2:' "$RUNNER_TEMP/drawn.log"
+              cat "$RUNNER_TEMP/drawn.log" >> "$log"
               ;;
             Windows)
-              ./Lumen.exe --headless --max-fps 60 --quit-after 3600 --log-file "$(cygpath -m "$log")" -- watch seed=7 || code=$?
+              ./Lumen.exe "${whole[@]}" --log-file "$(cygpath -m "$log")" "${match[@]}" || code=$?
               cat "$log"
               ;;
             macOS)
               ditto -xk Lumen.zip "$RUNNER_TEMP/app"
               codesign --verify --deep --strict "$RUNNER_TEMP/app/Lumen.app"
-              "$RUNNER_TEMP/app/Lumen.app/Contents/MacOS/Lumen" --headless --max-fps 60 --quit-after 3600 \
-                -- watch seed=7 2>&1 | tee "$log"
+              "$RUNNER_TEMP/app/Lumen.app/Contents/MacOS/Lumen" "${whole[@]}" "${match[@]}" 2>&1 | tee "$log"
               ;;
           esac
-          # Godot goes on after a script error.
-          if [ "${code:-0}" != 0 ] || [ ! -s "$log" ] || grep -E 'SCRIPT ERROR|GDExtension|Failed loading' "$log"; then
+          grep '^Match over after' "$log"
+          # Godot goes on after an error.
+          if [ "${code:-0}" != 0 ] || grep -E '^(SCRIPT )?ERROR|GDExtension|Failed loading' "$log"; then
             exit 1
           fi
       # The artifact service forgets which files are programs, a tar file doesn't.

@@ -44,8 +44,10 @@ func _enter_tree() -> void:
 
 func _ready() -> void:
 	get_tree().auto_accept_quit = false
-	if options.has("quit"): get_tree().create_timer(options.number("quit"), true, false, true).timeout.connect(quit)
+	if options.number("quit", -1.0) >= 0.0: get_tree().create_timer(options.number("quit"), true, false, true).timeout.connect(quit)
 	Engine.time_scale = clampf(options.number("steps", 1.0), 1.0, 20.0)
+	# The clock only runs as fast as physics can follow, and Godot allows it a few steps a picture.
+	Engine.physics_ticks_per_second = roundi(60.0 / Engine.time_scale)
 	UiKit.portrait = Cards.portrait
 	UiKit.glyph = CardFactory.glyph
 	input.world = world
@@ -267,6 +269,7 @@ func _open_table(state: MatchState, host: LumenHost, first: Dictionary) -> void:
 	flow.announced.connect(world.react)
 	flow.tension_changed.connect(Sound.intensity)
 	flow.finished.connect(_on_finished)
+	if options.has("watch"): flow.reported.connect(func(line: String) -> void: print(line))
 	flow.setup(state, host, hud, vfx, _seat_point)
 	input.match_flow = flow
 	hud.game_over(null)
@@ -282,6 +285,7 @@ func _arts(decks: Array[UiTypes.DeckListing]) -> PackedStringArray:
 	return out
 
 func _on_finished(result: int) -> void:
+	if options.text("quit") == "end": quit()
 	if match_flow.state.view == null: return leave()
 	vfx.victory(result)
 	Sound.sfx("victory" if result > 0 else "defeat" if result < 0 else "draw.game")
