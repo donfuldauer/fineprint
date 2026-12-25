@@ -24,7 +24,9 @@ use super::error::LayerError;
 #[cfg(doc)]
 use super::pipeline::evaluate;
 use super::pipeline::{LayerEnvironment, MatchContext, evaluate_all};
-use super::registry::{Affected, ContinuousEffect, ContinuousEffects, EffectOrigin};
+use super::registry::{
+    Affected, ContinuousEffect, ContinuousEffects, EffectOrigin, LayerModification,
+};
 use super::text::validate_modification;
 
 /// The set of objects a selector picks now, for an effect of `source` controlled by
@@ -110,6 +112,63 @@ pub(super) struct PreparedGroup {
     pub links: BTreeMap<EffectId, EffectId>,
 }
 
+/// One part of a group, as far as [`judge_group`] reads it.
+#[derive(Clone, Copy)]
+pub(super) struct PartView<'a> {
+    /// The layer it declares.
+    pub layer: Layer,
+    /// The objects it applies to.
+    pub affected: &'a Affected,
+    /// What it does.
+    pub modification: &'a LayerModification,
+}
+
+/// Why a part can't be registered with its group.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Flaw {
+    /// Its modification belongs to another layer.
+    Layer,
+    /// It is an invalid text change (CR 612.2).
+    Text(LayerError),
+    /// It is a `SameAsLayer` part without a valid anchor.
+    Link,
+}
+
+/// Judges what a group says by itself, without the registry or the board (REQ-LAYER-001,
+/// REQ-LAYER-003). Registering an effect and registering a card definition both use it. The result
+/// is the position of the anchor that the `SameAsLayer` parts follow, if the group has a part of
+/// its own, or the first part with a flaw: first the layer mismatches (CR 613.1), then the invalid
+/// text changes (CR 612.2), then the links (CR 613.6).
+pub(super) fn judge_group(parts: &[PartView<'_>]) -> Result<Option<usize>, (usize, Flaw)> {
+    for (i, part) in parts.iter().enumerate() {
+        if !part.modification.belongs_to(part.layer) {
+            return Err((i, Flaw::Layer));
+        }
+    }
+    for (i, part) in parts.iter().enumerate() {
+        validate_modification(part.modification).map_err(|e| (i, Flaw::Text(e)))?;
+    }
+    // CR 613.6: an effect that "starts to apply in one layer" continues to apply to "the same
+    // set of objects" in each later layer; SRS 6.3: the set chosen "in the first layer where it
+    // applies". INFERENCE (docs/DECISIONS.md): a SameAsLayer part may only follow the group's
+    // first layer, the earliest layer of its non-linked parts; its anchor is the lowest-id
+    // non-linked part of that layer. Other non-linked parts stay independent (CR 611.2c).
+    let anchor = parts
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| !matches!(p.affected, Affected::SameAsLayer(_)))
+        .min_by_key(|(_, p)| layer_index(p.layer));
+    let first = anchor.map(|(_, p)| p.layer);
+    for (i, part) in parts.iter().enumerate() {
+        if let Affected::SameAsLayer(named) = part.affected
+            && (first != Some(*named) || layer_index(*named) >= layer_index(part.layer))
+        {
+            return Err((i, Flaw::Link));
+        }
+    }
+    Ok(anchor.map(|(i, _)| i))
+}
+
 /// Validates a group against `registry` and locks its resolved selector parts (CR 613.6,
 /// 611.2c). Nothing is modified; every part locks against the registry as it is now.
 ///
@@ -149,46 +208,29 @@ pub(super) fn prepare_group(
             return Err(LayerError::DuplicateEffect(*id));
         }
     }
-    // Pass 2: layer mismatches (ids are unique now, so the first is well defined).
-    for (_, part) in &parts {
-        if !part.modification.belongs_to(part.layer) {
-            return Err(LayerError::LayerMismatch { layer: part.layer });
-        }
-    }
-    // Pass 2b: invalid text-changing modifications (CR 612.2), as `register` rejects them.
-    for (_, part) in &parts {
-        validate_modification(&part.modification)?;
-    }
-    // CR 613.6: an effect that "starts to apply in one layer" continues to apply to "the same
-    // set of objects" in each later layer; SRS 6.3: the set chosen "in the first layer where it
-    // applies". INFERENCE (docs/DECISIONS.md): a SameAsLayer part may only follow the group's
-    // first layer, the earliest layer of its non-linked parts; its anchor is the lowest-id
-    // non-linked part of that layer. Other non-linked parts stay independent (CR 611.2c).
-    let first_layer = parts
+    // Passes 2, 2b and 3 (ids are unique now, so the first flaw is well defined).
+    let views: Vec<_> = parts
         .iter()
-        .filter(|(_, a)| !matches!(a.affected, Affected::SameAsLayer(_)))
-        .map(|(_, a)| a.layer)
-        .min_by_key(|l| layer_index(*l));
+        .map(|(_, part)| PartView {
+            layer: part.layer,
+            affected: &part.affected,
+            modification: &part.modification,
+        })
+        .collect();
+    let anchor = judge_group(&views).map_err(|(i, flaw)| match flaw {
+        Flaw::Layer => LayerError::LayerMismatch {
+            layer: parts[i].1.layer,
+        },
+        Flaw::Text(e) => e,
+        Flaw::Link => LayerError::BadLink(parts[i].0),
+    })?;
     let mut links = BTreeMap::new();
-    for (id, part) in &parts {
-        let Affected::SameAsLayer(anchor_layer) = part.affected else {
-            continue;
-        };
-        let anchor = parts
+    if let Some(anchor) = anchor {
+        let anchor = parts[anchor].0;
+        let linked = parts
             .iter()
-            .find(|(_, a)| {
-                a.layer == anchor_layer && !matches!(a.affected, Affected::SameAsLayer(_))
-            })
-            .map(|(aid, _)| *aid);
-        match anchor {
-            Some(aid)
-                if first_layer == Some(anchor_layer)
-                    && layer_index(anchor_layer) < layer_index(part.layer) =>
-            {
-                links.insert(*id, aid);
-            }
-            _ => return Err(LayerError::BadLink(*id)),
-        }
+            .filter(|(_, p)| matches!(p.affected, Affected::SameAsLayer(_)));
+        links.extend(linked.map(|(id, _)| (*id, anchor)));
     }
     // CR 611.2c: a resolved part's set is determined when the effect begins, each part
     // independently; CR 611.3a: a static part keeps its selector.
