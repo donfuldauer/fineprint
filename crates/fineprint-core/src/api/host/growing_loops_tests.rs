@@ -984,5 +984,266 @@ fn req_loop_001_req_core_004_a_face_down_reader_changes_no_verdict() {
     }
 }
 
+/// REQ-CORE-004, REQ-LOOP-001; CR 104.4b, 702.184a, 708.2, 708.2a, 722.2a: charge counters have a
+/// meaning on a station card, but a face-down permanent has no station ability. Two worlds that
+/// differ only in the face-down card end alike.
+#[test]
+fn req_core_004_a_face_down_station_card_changes_no_verdict() {
+    use fineprint_dsl::card::LayoutBehavior;
+    let verdict = |station: bool, face_down: bool, kind: &str| {
+        let on = json!({"zones":["BATTLEFIELD"]});
+        let (mut w, _) = hurt(json!([stay(put(kind, on), json!({}))]));
+        let other = permanent(&mut w, json!([]));
+        let card = w.zones.object(other).expect("object").card;
+        let def = Arc::make_mut(&mut w.defs).get_mut(&card);
+        let def = def.expect("definition");
+        if station {
+            def.layout = LayoutBehavior::Station;
+        }
+        if face_down {
+            w.permanents.set_face_down(other, true).expect("status");
+            w.set_face_down_profile(other, "DEFAULT").expect("profile");
+        }
+        let (over, w) = end(w);
+        let row = format!("station: {station} face down: {face_down} {kind}");
+        assert!(w.events.markers().counter(other, kind) > 0, "{row}");
+        over
+    };
+    for face_down in [true, false] {
+        for kind in ["charge", "quest"] {
+            for station in [false, true] {
+                let expected = if station && !face_down && kind == "charge" {
+                    End::Pause
+                } else {
+                    End::Draw
+                };
+                let row = format!("station: {station} face down: {face_down} {kind}");
+                assert_eq!(verdict(station, face_down, kind), expected, "{row}");
+            }
+        }
+    }
+}
+
+/// Where a card is that not every player can look at.
+#[derive(Clone, Copy, Debug)]
+enum Hidden {
+    /// CR 708.2a.
+    Permanent,
+    /// CR 701.58a.
+    Cloaked,
+    /// Under a face-up component (CR 731.2e).
+    Component,
+    /// Put onto the battlefield by a move that gives it no characteristics.
+    Bare,
+    /// CR 402.3, 401.2.
+    In(ZoneKind),
+    /// CR 406.3, and wherever else a move can put a card face down.
+    FaceDownIn(ZoneKind),
+}
+
+/// The chain `instead` with the card `def` of player 1 in the place `at`.
+fn with_hidden(
+    at: Hidden,
+    instead: &Value,
+    edit: &dyn Fn(&mut fineprint_dsl::card::CardDefinitionDSL),
+) -> World {
+    let (mut w, _) = hurt(json!([stay(instead.clone(), json!({}))]));
+    let mut def = w.defs.values().next().expect("definition").clone();
+    def.faces[0].abilities.clear();
+    let plain = def.clone();
+    edit(&mut def);
+    let card = w.game.issue_card_id().expect("card");
+    Arc::make_mut(&mut w.defs).insert(card, def);
+    let zone = match at {
+        Hidden::In(zone) | Hidden::FaceDownIn(zone) => zone,
+        _ => ZoneKind::Battlefield,
+    };
+    let mut to = MoveRequest::new(zone);
+    to.face_down = !matches!(at, Hidden::In(_));
+    let id = w.zones.create_object(&mut w.ids, card, P1, to).expect("id");
+    if zone == ZoneKind::Battlefield {
+        w.permanents.enter(id, P1, 0).expect("enters");
+        w.permanents.set_face_down(id, true).expect("status");
+        w.game
+            .stamp_object(id, crate::layers::StampReason::EntersZone)
+            .expect("stamp");
+    }
+    match at {
+        Hidden::Permanent => w.set_face_down_profile(id, "DEFAULT").expect("profile"),
+        Hidden::Cloaked => w.set_face_down_profile(id, "CLOAK").expect("profile"),
+        Hidden::Component => {
+            w.set_face_down_profile(id, "DEFAULT").expect("profile");
+            let top = w.game.issue_card_id().expect("card");
+            Arc::make_mut(&mut w.defs).insert(top, plain);
+            let to = MoveRequest::new(ZoneKind::Stack);
+            let spell = w.zones.create_object(&mut w.ids, top, P1, to).expect("id");
+            assert_eq!(w.merge(spell, id, true).expect("merges"), id);
+            assert!(!w.permanents.get(id).expect("held").status().face_down);
+        }
+        Hidden::Bare | Hidden::In(_) | Hidden::FaceDownIn(_) => {}
+    }
+    w.rebuild_statics().expect("statics");
+    w
+}
+
+/// REQ-CORE-004, REQ-LOOP-001; CR 104.4b, 400.2, 406.3a, 708.2, 731.2e: two worlds that differ only
+/// in a card that players can't look at end alike, whatever the card is.
+#[test]
+fn req_core_004_no_hidden_card_changes_a_verdict() {
+    use fineprint_dsl::card::{CardDefinitionDSL, LayoutBehavior};
+    fn abilities(def: &mut CardDefinitionDSL, all: Value) {
+        def.faces[0].abilities = serde_json::from_value(all).expect("abilities");
+    }
+    type Edit = Box<dyn Fn(&mut CardDefinitionDSL)>;
+    let everywhere = json!([
+        "BATTLEFIELD",
+        "HAND",
+        "LIBRARY",
+        "GRAVEYARD",
+        "EXILE",
+        "STACK",
+        "COMMAND"
+    ]);
+    let cards: Vec<(&str, Edit)> = vec![
+        (
+            "station layout",
+            Box::new(|d| d.layout = LayoutBehavior::Station),
+        ),
+        (
+            "station keyword",
+            Box::new(|d| {
+                let station = json!({"kind":"KEYWORD","abilityId":"s","keyword":"STATION"});
+                abilities(d, json!([station]));
+            }),
+        ),
+        (
+            "replacement that reads",
+            Box::new(move |d| {
+                abilities(d, json!([instead_of_drawing(&my_life(), &everywhere)]));
+            }),
+        ),
+        (
+            "rule that reads",
+            Box::new(|d| {
+                let reads = json!({"condition":compare(my_life(), "GE", 1000)});
+                abilities(d, json!([rule("MAX_HAND_SIZE", reads)]));
+            }),
+        ),
+        (
+            "static ability that gives a reader",
+            Box::new(|d| {
+                let reads = json!({"condition":compare(my_life(), "GE", 1000)});
+                let gives = json!({"kind":"STATIC","abilityId":"gives","effects":[{
+                    "type":"CHAR","layer":"6",
+                    "affected":{"zones":["BATTLEFIELD"],"pred":"IS_LAND"},
+                    "modification":{"op":"ADD_ABILITY","ability":rule("MAX_HAND_SIZE", reads)}}]});
+                abilities(d, json!([gives]));
+            }),
+        ),
+        (
+            "static ability for objects with a counter",
+            Box::new(|d| {
+                let gives = json!({"kind":"STATIC","abilityId":"gives","effects":[{
+                    "type":"CHAR","layer":"6","affected":{"zones":["BATTLEFIELD"],
+                        "pred":"HAS_COUNTER","kind":"charge","cmp":"GE","value":lit(1000)},
+                    "modification":{"op":"ADD_KEYWORD","keyword":"FLYING"}}]});
+                abilities(d, json!([gives]));
+            }),
+        ),
+        (
+            "printed size that reads",
+            Box::new(|d| {
+                d.faces[0].power = Some(serde_json::from_value(rich("charge")).expect("power"));
+            }),
+        ),
+        (
+            "Siege",
+            Box::new(|d| {
+                d.faces[0].card_types = vec!["Battle".into()];
+                d.faces[0].subtypes = vec!["Siege".into()];
+            }),
+        ),
+    ];
+    use Hidden::{Bare, Cloaked, Component, FaceDownIn, In, Permanent};
+    // Ward counts as reading, on every cloaked permanent alike. A move that gives a face-down permanent no characteristics leaves it with those of its card,
+    // and a replacement ability of a face-down card in a graveyard functions. There both pause.
+    let places = [
+        (Permanent, "BATTLEFIELD", End::Draw),
+        (Cloaked, "BATTLEFIELD", End::Pause),
+        (Component, "BATTLEFIELD", End::Draw),
+        (Bare, "BATTLEFIELD", End::Pause),
+        (In(ZoneKind::Hand), "HAND", End::Draw),
+        (In(ZoneKind::Library), "LIBRARY", End::Draw),
+        (FaceDownIn(ZoneKind::Exile), "EXILE", End::Draw),
+        (FaceDownIn(ZoneKind::Command), "COMMAND", End::Draw),
+        (FaceDownIn(ZoneKind::Stack), "STACK", End::Draw),
+        (FaceDownIn(ZoneKind::Graveyard), "GRAVEYARD", End::Pause),
+    ];
+    let mut wrong = Vec::new();
+    for (at, name, expected) in places {
+        for (what, instead) in [
+            ("life", gain(1)),
+            ("charge", put("charge", json!({"zones":[name]}))),
+        ] {
+            let mut check = |card: &str, edit: &dyn Fn(&mut CardDefinitionDSL)| {
+                let (over, w) = end(with_hidden(at, &instead, edit));
+                assert!(w.events.log().len() > 1, "{at:?}, {what}, {card}: no chain");
+                if over != expected {
+                    wrong.push(format!("{at:?}, {what}, {card}: {over:?}"));
+                }
+            };
+            check("ordinary", &|_| {});
+            for (card, edit) in &cards {
+                // With the characteristics of its card, a Siege without defense is put into the
+                // graveyard at once (CR 704.5v), and nothing is hidden any more.
+                if !(matches!(at, Bare) && *card == "Siege") {
+                    check(card, edit);
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// REQ-LOOP-001, REQ-CORE-004; CR 104.4b, 404.2, 614.1, 708.2a: a MOVE instruction can put a card
+/// face down into a graveyard, where its replacement ability functions, or onto the battlefield
+/// without the characteristics of a face-down permanent, where it doesn't. At 30 life the ability
+/// in the graveyard ends the chain.
+#[test]
+fn req_loop_001_req_core_004_a_reader_moved_face_down_prevents_the_draw() {
+    let exiles = |zone: &str| {
+        json!({"kind":"REPLACEMENT","abilityId":"exiles","functionsIn":[zone],
+            "isSelfReplacement":true,"condition":compare(my_life(), "GE", 30),
+            "match":{"event":"ZONE_CHANGE","filters":{"to":"GRAVEYARD"},
+                "affected":{"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"}},
+            "replaceWith":[{"op":"INSTEAD","instructions":[{"op":"MOVE","toZone":"EXILE",
+                "objects":{"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"}}]}]})
+    };
+    for (name, expected) in [("GRAVEYARD", End::Itself), ("BATTLEFIELD", End::Pause)] {
+        let (mut w, chain) = hurt(json!([stay(gain(1), json!({}))]));
+        let mut def = w.defs.values().next().expect("definition").clone();
+        def.faces[0].abilities = serde_json::from_value(json!([exiles(name)])).expect("abilities");
+        let card = w.game.issue_card_id().expect("card");
+        Arc::make_mut(&mut w.defs).insert(card, def);
+        let to = MoveRequest::new(ZoneKind::Exile);
+        w.zones.create_object(&mut w.ids, card, P1, to).expect("id");
+        let moves: Instruction = serde_json::from_value(json!({"op":"MOVE",
+            "objects":{"zones":["EXILE"]},"toZone":name,"faceDown":true}))
+        .expect("instruction");
+        let w = super::host_tests::with_choices(w, move |w, c| {
+            let ctx = environment::context(P1, chain);
+            crate::effects::execute_zone_instruction(w, c, &ctx, &moves).expect("moves");
+            w.clone()
+        });
+        let id = w.zones.object_of_card(card).expect("moved");
+        assert!(w.is_face_down(id), "{name}");
+        assert!(!w.play.face_down_effects.contains_key(&id), "{name}");
+        assert_eq!(end_undetected(w.clone()), expected, "{name}");
+        let (over, w) = end(w);
+        assert_eq!(over, expected, "{name}");
+        assert_eq!(life(&w, P1) == 30, over == End::Itself, "{name}");
+    }
+}
+
 #[path = "run_budget_tests.rs"]
 mod run_budget;

@@ -18458,6 +18458,20 @@ The unit test `req_api_002_malformed_granted_keyword_does_not_panic` of #426 ass
 
 **Not covered:** a keyword inside `ADD_ABILITY` or `ADD_ABILITIES` has the same gap. Play builds it with another function, so this is left to #442, which can use `check_instance`.
 
+## #445 — Entry rules of a land played with its back face up
+
+**Decision:** `World::entering_face` gives the face an entrant will have up: the back face of the card that `PlayLand` is playing with face 1, otherwise `World::face`. Only the plan of an entry uses it, for the entry rules of the entrant and for the chapters of read ahead. `World::face` is unchanged.
+
+- *Amplify* takes the creature types of a played back face from the world in which the entry is projected (CR 614.12). The cards and permanents that can be chosen are still read from the live world.
+- *A rule that copies its own source* (`copyFrom: SOURCE` on `SELF`) copies the projected land, so the back face.
+- *The registration trial* needed no change: it plays the land through the same code. A back-face land is now refused for its own broken entry rules, and no longer for those of the front face, which face 0 already tries.
+
+**Rationale:** CR 614.12, 712.9, 712.6a. A card in a hand or graveyard has only its front face, also while it is being played, so its other abilities and the rules that move it still read the front.
+
+**Alternatives:** `World::face` reading `play_back` (wrong for the card in its old zone and for spells being cast); marking the card in `back_faces` before it moves (the same problem, and it would have to be undone when the move is replaced); choosing among the objects of the projected world, as for tokens (the static abilities of the land would already count).
+
+**Not changed:** for any other card, amplify still reads the entrant before it enters, so a continuous effect that gives permanents creature types is missed. That is #461. An effect of another permanent that replaces the move itself still judges the card by its front face, which is #460.
+
 ## #422 — Endless chains of state-based actions
 
 **Decision:** a chain of state-based actions in which only numbers grow that nothing reads is a mandatory loop, so the game is a draw. The event log no longer copies itself at each step.
@@ -18488,6 +18502,8 @@ The unit test `req_api_002_malformed_granted_keyword_does_not_panic` of #426 ass
 - *Power and toughness aren't readers.* What sets them is an effect, a counter, a characteristic-defining ability or a printed expression, and each is looked at itself.
 - *Free-form parameters* of static abilities pass if they are plain values or decode as a typed part of the DSL. A word that names a life total, counters, history, memory or native code counts as reading, except for the known actions and events.
 - *Hidden cards are not looked at* (hands, libraries, face-down objects). No replacement effect or rule of theirs takes part in a check, and a verdict that depended on one would reveal it (REQ-CORE-004). Their power and toughness can still change with a number that grows (CR 604.3). So whatever asks for the power or toughness of cards in a hand, a library, the ante or outside the game, or in another zone but the battlefield while a card there is face down, counts as reading, whichever cards are there.
+- *What a hidden card's definition says doesn't count either.* `charge` has a meaning by the station layout or keyword only where players can see it: not on a face-down object or component, nor in a hand or library. No code gives those counters a meaning there. The effect of a static ability printed on a face-down permanent stays registered but doesn't apply, so it is no reader.
+- *Face-down cards whose printed abilities still function.* A `MOVE` instruction can put a card face down into a graveyard, where its replacement abilities function, or onto the battlefield without the characteristics of CR 708.2a. The rules know neither (CR 404.2, 708.2a). While there is such a card, no growing chain is a draw, whatever the card is.
 - *Several players.* With a limited range of influence, a growing chain ends for the players of `exit_loop_group`, as a repeating one does.
 - *A printed replacement ability with a number of uses* (`shield`). The host never counts its uses: `rules_for_entrant` hands it out each time without reading `shield`, which only registered effects and sandbox injections honour. While such an ability functions, a chain in which a number grows is therefore never a draw, because it may be one that uses the ability up. The check for a repeated hash is unchanged: a position that repeats is a draw, whatever else is on the battlefield. So "gain 0 life instead" with a limited number of uses is still drawn, although it should run out. That case belongs to the separate defect that the uses are never counted (#451).
 

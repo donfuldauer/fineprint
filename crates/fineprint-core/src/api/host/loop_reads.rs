@@ -18,7 +18,8 @@
 //! or of a face-down object, takes part in such a check, and a verdict that depended on one would
 //! tell the players about it (REQ-CORE-004). Their power and toughness can still change with a
 //! number that grows (CR 604.3). So whatever asks for those among cards that can be hidden counts
-//! as reading, whichever cards are there.
+//! as reading, whichever cards are there. So does a face-down card where its abilities can still
+//! function ([`World::a_face_down_card_may_function`]).
 use super::*;
 use crate::effects::ExpiryHook;
 use crate::layers::{Affected, CopyException, LayerModification, PlayerAffected};
@@ -54,7 +55,10 @@ impl World {
             hidden: false,
         };
         // CR 122.4. The checks themselves read a counter with a limit.
-        if !self.sba_env.counter_limits.is_empty() || self.a_trigger_could_spare() {
+        if !self.sba_env.counter_limits.is_empty()
+            || self.a_trigger_could_spare()
+            || self.a_face_down_card_may_function()
+        {
             return true;
         }
         let printed = self.any_functioning(|a| reads.ability(a)) || self.any_printed_size(&reads);
@@ -65,6 +69,7 @@ impl World {
                 .game
                 .effects()
                 .iter()
+                .filter(|(_, e)| !self.is_from_a_face_down_card(e))
                 .any(|(_, e)| reads.affected(&e.affected) || reads.layer(&e.modification))
             || [&flow.post, &play.injected_layers].into_iter().any(|post| {
                 post.player_effects().any(|(_, e)| {
@@ -129,6 +134,32 @@ impl World {
         })
     }
 
+    /// Whether a face-down card is where its printed abilities can still take part in a check:
+    /// in a graveyard, or on the battlefield without the characteristics that turning it face
+    /// down gives it (CR 708.2a). By the rules neither exists (CR 404.2, 708.2a), but a MOVE
+    /// instruction can make both. It counts as reading, whatever the card is (REQ-CORE-004).
+    fn a_face_down_card_may_function(&self) -> bool {
+        let in_a_graveyard = |&p: &PlayerId| {
+            let cards = self.zones.contents(ZoneId::Graveyard(p));
+            cards.into_iter().any(|id| self.is_face_down(id))
+        };
+        self.game.turn_order().iter().any(in_a_graveyard)
+            || self
+                .permanents
+                .ids()
+                .into_iter()
+                .any(|id| self.is_face_down(id) && !self.play.face_down_effects.contains_key(&id))
+    }
+
+    /// CR 708.2, 611.3a. Whether `effect` belongs to a static ability printed on a permanent that
+    /// is face down now. It stays registered but doesn't apply, because the permanent doesn't have
+    /// the ability. If something gives it the same ability, that effect is looked at itself.
+    fn is_from_a_face_down_card(&self, effect: &crate::layers::ContinuousEffect) -> bool {
+        use crate::layers::EffectOrigin;
+        matches!(effect.origin, EffectOrigin::Static { granted_at: None })
+            && effect.source.is_some_and(|id| self.is_face_down(id))
+    }
+
     /// The zones whose objects every player can see.
     fn public_zones(&self) -> Vec<ZoneId> {
         let mut zones = vec![
@@ -142,7 +173,7 @@ impl World {
     }
 
     /// Whether `id` is face down.
-    fn is_face_down(&self, id: ObjectId) -> bool {
+    pub(super) fn is_face_down(&self, id: ObjectId) -> bool {
         self.zones.object(id).is_some_and(|o| o.face_down)
             || self
                 .permanents
