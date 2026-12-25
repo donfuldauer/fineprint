@@ -110,7 +110,7 @@ void fragment() {
 
 void light() {
 	vec3 fresnel, spec = glint(NORMAL, VIEW, LIGHT, ROUGHNESS, mix(vec3(0.04), ALBEDO, METALLIC), fresnel);
-	vec3 ray = clamp(dot(NORMAL, LIGHT), 0.0, 1.0) * ATTENUATION * LIGHT_COLOR * daylight;
+	vec3 ray = clamp(dot(NORMAL, LIGHT), 0.0, 1.0) * ATTENUATION * LIGHT_COLOR * shaded(daylight, LIGHT_IS_DIRECTIONAL);
 	DIFFUSE_LIGHT += ray * (1.0 - fresnel) / PI * mix(1.0, open, 0.55);
 	SPECULAR_LIGHT += min(ray * spec * open, vec3(highlight));
 }
