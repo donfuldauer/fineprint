@@ -1,0 +1,51 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://game/main.gd" id="1"]
+[ext_resource type="Resource" path="res://game/world/table_view.tres" id="2"]
+[ext_resource type="Resource" path="res://game/world/menu_view.tres" id="3"]
+[ext_resource type="PackedScene" path="res://stage/stage.tscn" id="4"]
+[ext_resource type="PackedScene" path="res://game/world/world.tscn" id="5"]
+[ext_resource type="PackedScene" path="res://vfx/vfx.tscn" id="6"]
+[ext_resource type="Script" path="res://game/world/exhibit.gd" id="7"]
+[ext_resource type="Script" path="res://game/table_input.gd" id="8"]
+[ext_resource type="PackedScene" path="res://ui/hud.tscn" id="9"]
+[ext_resource type="PackedScene" path="res://ui/menus.tscn" id="10"]
+[ext_resource type="PackedScene" path="res://game/loading/loading.tscn" id="11"]
+
+[node name="Main" type="Node" node_paths=PackedStringArray("stage", "world", "vfx", "exhibit", "input", "hud", "menus", "loading")]
+script = ExtResource("1")
+table_view = ExtResource("2")
+menu_view = ExtResource("3")
+stage = NodePath("Stage")
+world = NodePath("World")
+vfx = NodePath("Vfx")
+exhibit = NodePath("Exhibit")
+input = NodePath("Interface/TableInput")
+hud = NodePath("Interface/Hud")
+menus = NodePath("Interface/Menus")
+loading = NodePath("Interface/Loading")
+
+[node name="Stage" parent="." instance=ExtResource("4")]
+
+[node name="World" parent="." instance=ExtResource("5")]
+
+[node name="Vfx" parent="." instance=ExtResource("6")]
+
+[node name="Exhibit" type="Node3D" parent="."]
+script = ExtResource("7")
+
+[node name="Interface" type="CanvasLayer" parent="."]
+
+[node name="TableInput" type="Control" parent="Interface"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("8")
+
+[node name="Hud" parent="Interface" instance=ExtResource("9")]
+
+[node name="Menus" parent="Interface" instance=ExtResource("10")]
+
+[node name="Loading" parent="Interface" instance=ExtResource("11")]

@@ -47,4 +47,4 @@ func sync() -> void: (%InUse as Label).text = "In use: " + state.collection
 func fit() -> void:
 	super()
 	(%Columns as AutoGrid).columns = 1 if size.x < 942 else 2
-	(%QualityRow as BoxContainer).vertical = UiKit.narrow(self)
+	(%QualityRow as BoxContainer).vertical = size.x < 1010

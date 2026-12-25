@@ -119,4 +119,4 @@ func fit() -> void:
 	if %Filters.get_parent() != home:
 		%Filters.reparent(home, false)
 		home.move_child(%Filters, 0)
-	(%Search as Control).custom_minimum_size.x = size.x - 32.0 if narrow else 288.0
+	(%Search as Control).custom_minimum_size.x = size.x - 54.0 if narrow else 288.0

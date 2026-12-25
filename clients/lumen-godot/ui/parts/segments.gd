@@ -27,9 +27,9 @@ func _ready() -> void:
 	(get_parent() as Control).resized.connect(_fit)
 	_fit()
 
-## A row that may wrap is as wide as its parts, or as its parent.
+## A row that may wrap is as wide as its parts, or as its parent. An expanding one gets its width anyway.
 func _fit() -> void:
-	if not wrap or buttons.is_empty() or not is_inside_tree(): return
+	if not wrap or size_flags_horizontal & SIZE_EXPAND or buttons.is_empty() or not is_inside_tree(): return
 	var wide := buttons.reduce(func(sum: float, b: UiButton) -> float: return sum + b.get_combined_minimum_size().x + 3.0, 0.0) as float
 	var box := get_theme_stylebox(&"panel")
 	custom_minimum_size.x = clampf((get_parent() as Control).size.x, 0.0, ceilf(wide) + box.get_minimum_size().x)
