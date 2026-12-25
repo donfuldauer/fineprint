@@ -1617,6 +1617,29 @@ impl World {
         }
     }
 
+    /// Reports the modes of `t` that have a cost, which no step of putting it on the stack could
+    /// pay, so they weren't offered (REQ-NET-004, CR 603.3c, 603.3d). Whether there are any.
+    fn report_costed_modes(&mut self, t: &PendingTrigger) -> bool {
+        let modes = t.modes.iter().flat_map(|set| &set.modes);
+        let costed: Vec<_> = modes
+            .filter(|m| m.cost.is_some())
+            .map(|m| m.id.as_str())
+            .collect();
+        if costed.is_empty() {
+            return false;
+        }
+        let why = format!(
+            "a mode of a triggered ability can't have a cost, so it can't be chosen: {}",
+            costed.join(", ")
+        );
+        self.report_definition(
+            &DefinitionError::new(why)
+                .of_ability(&t.ability_id)
+                .of_object(t.source),
+        );
+        true
+    }
+
     pub(super) fn stack_waiting(
         &mut self,
         apnap: &[PlayerId],
@@ -1647,12 +1670,13 @@ impl World {
         }
         let mut pending = std::mem::take(&mut self.play.waiting);
         for (trigger, ability) in &mut pending {
-            // CR 107.3f. An X that is chosen on placement gives the total then.
+            // CR 107.3f. An X that is chosen on placement gives the total then. A mode with a cost
+            // can't be chosen, so its X never is.
             if self.trigger_needs_x(trigger, &[])
                 || trigger.modes.as_ref().is_some_and(|set| {
                     (0u32..)
-                        .take(set.modes.len())
-                        .any(|i| self.trigger_needs_x(trigger, &[i]))
+                        .zip(&set.modes)
+                        .any(|(i, m)| m.cost.is_none() && self.trigger_needs_x(trigger, &[i]))
                 })
             {
                 continue;
@@ -1677,6 +1701,7 @@ impl World {
         };
         for s in &placement.stacked {
             let t = &s.trigger;
+            self.report_costed_modes(t);
             let a = t
                 .snapshot
                 .as_deref()
@@ -1774,12 +1799,17 @@ impl World {
             }
         }
         for removed in &placement.removed {
+            let reported = self.report_costed_modes(&removed.trigger);
             if removed.reason == crate::triggers::RemovedReason::DefinitionError {
-                self.report_definition(
-                    &DefinitionError::new("its choices as it is put on the stack are malformed")
+                if !reported {
+                    self.report_definition(
+                        &DefinitionError::new(
+                            "its choices as it is put on the stack are malformed",
+                        )
                         .of_ability(&removed.trigger.ability_id)
                         .of_object(removed.trigger.source),
-                );
+                    );
+                }
                 continue;
             }
             if let Some(id) = removed.trigger.source {
@@ -2109,5 +2139,228 @@ mod registration_tests {
                 ));
             }
         }
+    }
+
+    /// A triggered ability `held` of the permanent itself with these modes: one is chosen.
+    fn modal(trigger: serde_json::Value, modes: serde_json::Value) -> AbilityAST {
+        serde_json::from_value(json!({
+            "kind":"TRIGGERED","abilityId":"held","trigger":trigger,"effect":[],
+            "modes":{"min":1,"max":1,"modes":modes}
+        }))
+        .expect("ability")
+    }
+
+    fn enters() -> serde_json::Value {
+        json!({"mode":"EVENT","event":{"kind":"ENTERS","subject":{"ref":"SELF"}}})
+    }
+
+    fn always() -> serde_json::Value {
+        json!({"mode":"STATE","state":{"pred":"COMPARE","cmp":"EQ",
+            "lhs":{"LITERAL":0},"rhs":{"LITERAL":0}}})
+    }
+
+    fn gains(id: &str, costed: bool) -> serde_json::Value {
+        let mut mode = json!({"id":id,"effect":[
+            {"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":5}}]});
+        if costed {
+            mode["cost"] = json!([{"cost":"PAY_LIFE","amount":{"LITERAL":3}}]);
+        }
+        mode
+    }
+
+    /// A world whose permanent has `ability` and entered `times` times.
+    fn entered(ability: AbilityAST, times: usize) -> World {
+        let (mut w, id) = world(1, 0);
+        set_ability(&mut w, id, ability);
+        let event = TriggerEvent::new(vec![fineprint_dsl::ability::EventKind::Enters])
+            .with_object(None, Some(id));
+        for _ in 0..times {
+            w.detect_events(std::slice::from_ref(&event)).unwrap();
+        }
+        w
+    }
+
+    /// The abilities put on the stack, the abilities reported as removed and the faults of `w` after
+    /// each question of its placement got the default answer.
+    fn placed(w: World) -> (usize, usize, Vec<String>) {
+        use crate::choice::{ChoiceSession, Status};
+        let mut session = ChoiceSession::start(w, |w, c| {
+            w.stack_waiting(&[P1, P2], c)?;
+            Ok::<_, Interrupt>(())
+        })
+        .unwrap();
+        while let Some(r) = session.pending().cloned() {
+            session.submit(r.request_id, r.default_on_timeout).unwrap();
+        }
+        let Status::Done { state, .. } = session.status() else {
+            panic!("placed")
+        };
+        let removed = |(_, e): &&(_, Domain)| matches!(e, Domain::TriggerRemoved { .. });
+        let faults = crate::api::host::host_tests::faults(state);
+        assert!(
+            faults
+                .iter()
+                .all(|(kind, _)| kind == crate::loops::DEFINITION_ERROR)
+        );
+        (
+            state.play.stack.len(),
+            state.play.domain.iter().filter(removed).count(),
+            faults.into_iter().map(|(_, details)| details).collect(),
+        )
+    }
+
+    /// REQ-NET-004, REQ-EVENT-002, CR 603.3c, 603.3d: each time an ability with a costed mode is put
+    /// on the stack, one fault names the ability and its costed modes, whether another mode is
+    /// chosen, none is left or a target of the ability is missing. Without a cost there is none.
+    #[test]
+    fn req_net_004_costed_modes_are_reported_once_per_placement() {
+        let modes = json!([gains("one", true), gains("two", false), gains("six", true)]);
+        // Two abilities are ordered first, so the placement runs again after two answers.
+        for times in [1, 2] {
+            let (stacked, removed, faults) = placed(entered(modal(enters(), modes.clone()), times));
+            assert_eq!(
+                (stacked, removed, faults.len()),
+                (times, 0, times),
+                "{faults:?}"
+            );
+            for why in &faults {
+                assert!(why.contains(": one, six; ability=held object="), "{why}");
+            }
+        }
+        let none = modal(enters(), json!([gains("one", true)]));
+        let (stacked, removed, faults) = placed(entered(none, 1));
+        assert_eq!((stacked, removed, faults.len()), (0, 0, 1), "{faults:?}");
+        assert!(faults[0].contains(": one; ability=held"), "{faults:?}");
+
+        let AbilityAST::Triggered(mut a) = modal(enters(), modes) else {
+            unreachable!()
+        };
+        a.targets = serde_json::from_value(
+            json!([{"slot":0,"min":9,"max":9,"selector":{"zones":["BATTLEFIELD"]}}]),
+        )
+        .unwrap();
+        let (stacked, removed, faults) = placed(entered(AbilityAST::Triggered(a), 1));
+        assert_eq!((stacked, removed, faults.len()), (0, 1, 1), "{faults:?}");
+
+        let free = modal(enters(), json!([gains("one", false), gains("two", false)]));
+        assert_eq!(placed(entered(free, 1)), (1, 0, vec![]));
+    }
+
+    /// REQ-EVENT-002, CR 603.3c, 603.3d: a trigger that the sandbox injected or another effect grants
+    /// is placed like a printed one, so its costed mode isn't chosen either.
+    #[test]
+    fn req_event_002_injected_and_granted_costed_modes_are_not_chosen() {
+        let ability = modal(enters(), json!([gains("one", true)]));
+        for injected in [true, false] {
+            let (mut w, id) = world(1, 0);
+            if injected {
+                let AbilityAST::Triggered(ability) = ability.clone() else {
+                    unreachable!()
+                };
+                w.play.injected.push(TriggerRegistration {
+                    source: id,
+                    controller: P1,
+                    ability,
+                });
+            } else {
+                let timestamp = w.game.stamp_resolved_effect().unwrap();
+                let effect = ContinuousEffect {
+                    controller: P1,
+                    source: None,
+                    timestamp,
+                    layer: Layer::L6,
+                    is_cda: false,
+                    origin: EffectOrigin::Resolved,
+                    affected: Affected::Objects([id].into()),
+                    modification: LayerModification::AddAbility(ability.clone()),
+                };
+                w.game.register_effect(effect, None).unwrap();
+            }
+            let event = TriggerEvent::new(vec![fineprint_dsl::ability::EventKind::Enters])
+                .with_object(None, Some(id));
+            w.detect_events(&[event]).unwrap();
+            assert_eq!(w.play.waiting.len(), 1, "{injected}");
+            let (stacked, removed, faults) = placed(w);
+            assert_eq!((stacked, removed, faults.len()), (0, 0, 1), "{faults:?}");
+        }
+    }
+
+    /// REQ-NET-004, REQ-EVENT-002: another malformed choice still has its own report.
+    #[test]
+    fn req_net_004_other_malformed_choices_keep_their_report() {
+        let AbilityAST::Triggered(mut a) = modal(enters(), json!([gains("one", false)])) else {
+            unreachable!()
+        };
+        a.modes.as_mut().unwrap().max = 0;
+        // The DSL reads no such set of modes, so the trigger waits without a definition.
+        let (mut w, id) = world(1, 0);
+        let waiting = WaitingTrigger {
+            source: id,
+            controller: P1,
+            ability_id: "held".into(),
+            look_back: None,
+            event_indices: vec![],
+            bindings: BTreeMap::new(),
+        };
+        let t = PendingTrigger::from_waiting(waiting, &a, TriggerOrigin::Event);
+        w.play.waiting.push((t, a));
+        let (stacked, removed, faults) = placed(w);
+        assert_eq!((stacked, removed, faults.len()), (0, 0, 1), "{faults:?}");
+        assert!(faults[0].contains("malformed"), "{faults:?}");
+    }
+
+    /// REQ-EVENT-002, CR 603.8: a state trigger with only costed modes isn't put on the stack again
+    /// at once, so the match goes on and reports it once.
+    #[test]
+    fn req_event_002_state_trigger_with_only_costed_modes_stays_used() {
+        let (mut w, id) = world(1, 0);
+        set_ability(&mut w, id, modal(always(), json!([gains("one", true)])));
+        let mut c = ChoiceContext::auto_default();
+        let first = w.stack_waiting(&[P1, P2], &mut c).unwrap();
+        assert_eq!(first.removed.len(), 1);
+        for _ in 0..3 {
+            let next = w.stack_waiting(&[P1, P2], &mut c).unwrap();
+            assert_eq!(next, TriggerPlacement::default());
+        }
+        assert_eq!(crate::api::host::host_tests::faults(&w).len(), 1);
+    }
+
+    /// REQ-CAST-001, CR 601.2d, 603.3d: the X of a mode that can't be chosen doesn't keep the
+    /// targets of a division in another mode from being limited to its total.
+    #[test]
+    fn req_cast_001_costed_mode_with_x_keeps_the_division_cap() {
+        use crate::choice::{ChoicePayload, ChoiceSession};
+        let divides = |id: &str, amount: serde_json::Value| {
+            json!({"id":id,
+                "targets":[{"slot":0,"min":1,"max":2,"selector":{"zones":["BATTLEFIELD"]}}],
+                "effect":[{"op":"DEAL_DAMAGE","source":{"ref":"SELF"},
+                    "recipients":{"ref":"TARGET","slot":0},"amount":amount,"divided":true}]})
+        };
+        let mut costed = divides("one", json!("X"));
+        costed["cost"] = json!([{"cost":"PAY_LIFE","amount":{"LITERAL":3}}]);
+        let modes = json!([costed, divides("two", json!({"LITERAL":1}))]);
+        let mut w = entered(modal(enters(), modes), 1);
+        let other = w.library(P2)[0];
+        w.move_card(
+            other,
+            ZoneKind::Battlefield,
+            Some(P2),
+            ZoneChangeCause::Other,
+        )
+        .unwrap();
+        assert!(w.trigger_needs_x(&w.play.waiting[0].0, &[0]));
+        let mut session = ChoiceSession::start(w, |w, c| {
+            w.stack_waiting(&[P1, P2], c)?;
+            Ok::<_, Interrupt>(())
+        })
+        .unwrap();
+        let r = session.pending().cloned().expect("modes");
+        session.submit(r.request_id, r.default_on_timeout).unwrap();
+        let ChoicePayload::ChooseTargets { slots, .. } =
+            &session.pending().expect("targets").payload
+        else {
+            panic!("target prompt")
+        };
+        assert_eq!((slots[0].legal.len(), slots[0].max), (2, 1));
     }
 }

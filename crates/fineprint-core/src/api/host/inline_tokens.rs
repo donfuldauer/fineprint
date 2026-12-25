@@ -5,7 +5,8 @@
 //! The check that every token instruction of a definition can be read and its token built, and that
 //! every modification of characteristics, every granted keyword and every destination of a moved card
 //! can be carried out, as far as the definition alone tells, whatever kind of ability holds it
-//! (REQ-ING-007, REQ-ING-009, REQ-ING-010a).
+//! (REQ-ING-007, REQ-ING-009, REQ-ING-010a). It also refuses a mode of a triggered ability that has
+//! a cost, which nothing could charge (REQ-ING-008).
 //!
 //! The trial of the smoke test resolves only the spell, so it never creates the tokens and the
 //! effects of the other abilities. This check builds each of them with the functions that play uses
@@ -245,10 +246,36 @@ pub(super) fn misplaced(
     Some(format!("{why}: a card can't be moved to this zone"))
 }
 
-/// Why play would leave out the continuous effects or the modification `map`, if it can never carry
-/// them out, or if they would make a match impossible to save (REQ-ING-008).
+/// Why play would never offer a mode of `map`, if that is a triggered ability with a cost on a mode
+/// (REQ-ING-008, REQ-DSL-006). CR 603.3c, 603.3d: only 601.2c-d apply to it after the modes are
+/// announced, so no step determines or pays a cost (docs/DECISIONS.md "#447"). CR 700.2h: a spell
+/// pays it as an additional cost, and so does an activated ability (CR 118.8a, 602.2b).
+fn costed_mode(map: &Map<String, Value>) -> Option<String> {
+    // The matcher of an event can have this kind too, but no modes.
+    if map.get("kind").and_then(Value::as_str) != Some("TRIGGERED") {
+        return None;
+    }
+    let modes = map.get("modes")?.get("modes")?.as_array()?;
+    if !modes.iter().any(|m| m.get("cost").is_some()) {
+        return None;
+    }
+    // Nothing reads an ability that the DSL can't read.
+    let ability = serde_json::from_value(Value::Object(map.clone())).ok()?;
+    let AbilityAST::Triggered(a) = ability else {
+        return None;
+    };
+    let mode = a.modes?.modes.into_iter().find(|m| m.cost.is_some())?;
+    Some(format!(
+        "TRIGGERED ability {}: mode {} has a cost, which a triggered ability can't charge",
+        a.base.ability_id, mode.id
+    ))
+}
+
+/// Why play would leave out the continuous effects, the modification or a mode of the triggered
+/// ability `map`, if it can never carry them out, or if they would make a match impossible to save
+/// (REQ-ING-008).
 fn refused(map: &Map<String, Value>, installed: bool) -> Option<String> {
-    if let Some(why) = refused_effects(map, installed) {
+    if let Some(why) = refused_effects(map, installed).or_else(|| costed_mode(map)) {
         return Some(why);
     }
     let text = |key: &str| map.get(key).and_then(Value::as_str);
@@ -340,9 +367,9 @@ fn check(f: &CardFaceDSL, ability: &AbilityAST, seen: &mut Seen) -> Result<Optio
 
 /// REQ-ING-007, REQ-ING-008, REQ-ING-010a, CR 111.3, 613.1. Refuses a definition with a token
 /// instruction, a modification of characteristics, a granted keyword or a destination that play
-/// could not carry out, or with an effect that play leaves out because the match could not be saved
-/// with it, on any face and in any ability. The fault names the ability of the card. A fault of a
-/// token is reported before the others.
+/// could not carry out, with a cost on a mode of a triggered ability, or with an effect that play
+/// leaves out because the match could not be saved with it, on any face and in any ability. The
+/// fault names the ability of the card. A fault of a token is reported before the others.
 pub(crate) fn check_inline_tokens(d: &CardDefinitionDSL) -> Result<(), String> {
     let mut seen = Seen::new();
     let mut first = None;

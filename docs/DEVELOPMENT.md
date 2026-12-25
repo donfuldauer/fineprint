@@ -354,6 +354,9 @@ keywords that play can never carry out, in every ability, branch and face
 (`api/host/inline_tokens.rs`; `docs/DECISIONS.md`, "#442 — Modifications that
 play refuses are faults at registration"). Extend the shared functions in
 `layers/statics.rs` when you add an operation, so that both sides know it.
+It also refuses a cost on a mode of a triggered ability, which nothing could
+charge; modes of spells and activated abilities can have one (`docs/DECISIONS.md`,
+"#447 — A cost on a mode of a triggered ability is refused").
 
 The two-seat sessions in `tests/spec_api_live_matrix.rs` exercise the following
 operations through the public API.
