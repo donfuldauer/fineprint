@@ -1,0 +1,148 @@
+# Lumen in Godot
+
+This is the native version of [Lumen](../lumen/README.md), the showcase client of the Fine Print
+rules engine, made with Godot 4.7. It is the same game: the same table, places, companions, cards,
+effects, sounds, menus and controls. It is built the way a game team works, with scenes, materials,
+animations and sound buses that you open and change in an editor.
+
+The rules engine runs inside the app as a Rust library. There is no server and nothing is sent
+anywhere.
+
+## Run it
+
+You need Godot 4.7.2 (the standard edition, not .NET) as `godot` or in `$GODOT`, Node.js 22 and the
+Rust toolchain of this repository. The computer needs a graphics card with Vulkan, Direct3D 12 or
+Metal.
+
+```bash
+clients/lumen-godot/tools/build.sh --prepare
+```
+
+```bash
+godot --path clients/lumen-godot
+```
+
+On Windows run `powershell -ExecutionPolicy Bypass -File clients\lumen-godot\tools\build.ps1 -Prepare`.
+
+The first command builds the card database, copies it and the pictures from the web version to
+`shared/`, builds the extension and imports all assets. Run it again after a change to the engine,
+the extension or the cards. [Play](../lumen/README.md#play) lists the controls.
+
+## Open it in the editor
+
+```bash
+godot --editor --path clients/lumen-godot
+```
+
+Prepare the project first. Without the extension the scripts of the match don't compile, and without
+`shared/` there are no cards. F5 starts the game, F6 the open scene. Scenes in `lab/` show one module at
+a time, and the comment at the top of each script lists its options.
+
+## Build the app
+
+Install the export templates once, in the editor under *Editor > Manage Export Templates*. Then:
+
+| System | Command | Result |
+|---|---|---|
+| Linux x86_64 | `tools/build.sh` | `build/linux/lumen.x86_64`, with its data and the extension beside it |
+| macOS, Apple and Intel | `tools/build.sh` | `build/macos/Lumen.zip` with `Lumen.app` |
+| Windows x86_64 | `tools\build.ps1` | `build\windows\Lumen.exe`, with its data and the extension beside it |
+
+Build on the system you target, because the extension is compiled there. The version of all three is
+`config/version` in `project.godot`.
+
+The apps have no certificate. macOS apps carry an ad-hoc signature, so macOS stops a downloaded one
+until its user allows it under *Privacy & Security*, and Windows shows a warning. To distribute an app,
+sign it with a certificate of your own, and never put it or its password into `export_presets.cfg`:
+Godot keeps secrets in `.godot/export_credentials.cfg`, which git ignores. Also add the
+[license notices of Godot](https://docs.godotengine.org/en/stable/about/complying_with_licenses.html).
+The font licenses are inside the app.
+
+## Test
+
+```bash
+clients/lumen-godot/tools/check.sh
+```
+
+It checks the format, lints and tests of the extension, then runs the tests of the host, the interface,
+the cards and the game in Godot. `check.sh rust` and `check.sh godot` run one half. No display is needed.
+A new test runs too if its name ends in `_test.gd` and it extends `SceneTree`, or if it extends `GameTest`.
+
+| Tool | Purpose |
+|---|---|
+| `tools/shot.sh` | Photographs a scene. It needs `xvfb-run` and a Vulkan driver, which can be a software one |
+| `tools/parity.mjs` | Repeats matches of the web version in the native host and compares every frame |
+| `tools/icons.gd` | Draws the icon files again after a change to `app/icon.svg` |
+
+The workflow `lumen-godot.yml` tests on Linux and builds and starts the app on all three systems. Its
+Windows and macOS runners have no graphics card that Godot supports. There the app plays without a
+display, so the picture is only checked on Linux, with software rendering.
+
+## Replace an asset
+
+Replace the file, keep its name, and Godot imports it again. No code changes.
+
+| To change | Edit |
+|---|---|
+| A model | The `.glb` in `battlefields/<id>/models` or `companions/<id>`. Keep the node names, because scenes and animations refer to them |
+| The look of a surface | The `.tres` material beside it, in the inspector |
+| A texture | The file in `textures/`. Its `.import` file holds mipmaps and compression |
+| Light, fog and colors of a place | `stage/moods/<id>.tres`. Open `stage/stage.tscn` to see it |
+| A particle effect | Its scene in `vfx/` |
+| A sound or music | The `.ogg` in `audio/`. The mix is `audio/bus_layout.tres` |
+| The look of the interface | `ui/theme.tres`, icons in `ui/icons` |
+| A card picture | `clients/lumen/public/art`, then `node tools/sync.mjs`. Both versions use it |
+| The app icon | `app/icon.svg`, then `godot --headless --path . --script res://tools/icons.gd` |
+
+Models and sounds were exported from the web version, see [tools/export](tools/export/README.md).
+Running an export again overwrites a file that you replaced by hand.
+
+## Layout
+
+| Path | Contents |
+|---|---|
+| `core/` | Contracts between the modules |
+| `rust/` | The extension: match host, computer players, hidden information |
+| `game/` | Main scene, match flow, table, input, storage |
+| `stage/` | Camera, light, post-processing, quality tiers |
+| `cards/`, `vfx/`, `battlefields/`, `companions/`, `audio/`, `ui/` | One module each |
+| `app/` | App icons |
+| `lab/`, `tests/`, `tools/` | Benches, tests and tools. Not part of the app |
+| `shared/` | Card data and pictures of the web version, copied by `tools/sync.mjs`. Not committed |
+
+[DESIGN.md](DESIGN.md) holds the architecture, conventions and budgets. All cards, names, pictures and
+sounds are original.
+
+## Web or native?
+
+Both versions use the same rules engine and look alike, so you can compare how they are made.
+
+| | [Web version](../lumen/README.md), Three.js | This version, Godot |
+|---|---|---|
+| Players get it | From a link. Touch screens work too | By a download for each system. No phone build is set up |
+| Size | About 10 MB to download | More than 120 MB to download. Godot is a third of it |
+| Updates | The next visit has them | You ship a new build, or build an updater |
+| Trust | The browser isolates it | Without paid certificates, Windows and macOS warn about it |
+| Rules engine | WebAssembly in a worker | A native library on a thread of its own |
+| Hardware | WebGL 2, nearly everywhere | Vulkan, Direct3D 12 or Metal for this renderer |
+| Rendering | What WebGL 2 can do | Also compute shaders, volumetric fog and particles that live on the graphics card |
+| Changing a look | Edit TypeScript or a shader, and the page reloads | Move a slider in the inspector. Artists need no code |
+| Who can work on it | Web developers with 3D knowledge | A game team: artists, animators, sound designers and programmers |
+| Reviewing changes | All of it is readable code | Scenes are text but long, and models and sounds are binary files |
+| Interface and accessibility | HTML: screen readers, zoom, translation and text selection come with the browser | Godot's own controls. Their screen reader support is young, and nobody has tested it here |
+| Automatic tests | Playwright plays the real page in three browsers | Headless tests of modules. Pictures need a virtual display and are slow |
+| Tools to build it | Node.js, Rust, wasm-bindgen | Godot and its templates (1.3 GB to download), Rust, Node.js, and a computer or runner for each system |
+| Repository | Small: models and sounds are made by code at run time | Up to 65 MB of assets are committed |
+
+**Take the web version** when people should play within seconds of a click, on any device, or when a
+small team of programmers makes the whole game.
+
+**Take the native version** when you sell or install a desktop game, when artists and sound designers
+own its content, or when you want effects beyond WebGL 2.
+
+Godot can also export to the web, but not this project as it is: the Forward+ renderer, compute
+shaders and the threads of the extension don't work there without a rewrite.
+
+If you only need rules and have your own engine, neither client is the place to start. Use the
+bindings for [WebAssembly](../../bindings/wasm-js/README.md) or [.NET](../../bindings/dotnet/README.md),
+or the Rust crates.
