@@ -4,7 +4,7 @@
 
 //! Loop detection and shortcuts (REQ-LOOP-001 items 1 to 6; REQ-NFR-006; REQ-NET-003;
 //! SRS 12.1): the canonical rules-relevant hash, mandatory-loop detection, choices that cannot
-//! break a loop, the `K_max` step budget, the shortcut protocol, fragmented loops,
+//! break a loop, the `K_max` step budget, the budget of a run of checks, the shortcut protocol, fragmented loops,
 //! fast-forwarding and the tournament loop policy.
 //!
 //! **The rules-relevant hash** ([`rules_relevant_hash`], [`rules_relevant_tree`]) is the root
@@ -41,6 +41,27 @@
 //! heartbeat keeps a [`GrowthRun`] and asks the host through
 //! [`HeartbeatHost::loop_growth`](crate::turn::HeartbeatHost::loop_growth) (docs/DECISIONS.md
 //! "#422 — Endless chains of state-based actions").
+//!
+//! **Runs of checks.** Consecutive checks of state-based actions that each perform something
+//! (CR 704.3) are a run with a budget of its own: [`LoopConfig::run_checks`] checks, of which
+//! [`LoopConfig::run_creating_checks`] may create objects. The heartbeat and the check while an
+//! effect ends the turn or the combat phase judge it after `observe` said `Continue`:
+//!
+//! ```text
+//!   Continue
+//!      |
+//!   a limit of the run used up? --yes--> StepBudgetExceeded(EngineFault)   (SRS 12.1 item 5)
+//!      | no                               window cleared; NOT a game result; the host decides
+//!      v
+//!   check; it performed nothing? --yes--> the run ends
+//!      | no
+//!      v
+//!   count the check, and whether it created an object; observe again
+//! ```
+//!
+//! So a draw and a smaller `K_max` come first. A question to a player and the placement of
+//! triggers also end a run (docs/DECISIONS.md "#436 — A budget for a run of state-based-action
+//! checks").
 //!
 //! **Choices.** When a player must answer a choice, the host lists every possible answer as a
 //! [`ChoiceAnswer`] (the hash of the state it leads to, from [`LoopDetector::hash_of`] on a
@@ -108,6 +129,7 @@
 mod detector;
 mod growth;
 mod hash;
+mod run;
 mod shortcut;
 mod types;
 
@@ -120,6 +142,7 @@ pub use detector::LoopDetector;
 pub use growth::GrowthRun;
 pub(crate) use growth::Seen;
 pub use hash::{rules_relevant_hash, rules_relevant_tree};
+pub(crate) use run::CheckRun;
 pub use shortcut::{
     FastForwardError, MAX_NESTING_DEPTH, MustDiffer, PolicyViolation, RoundStatus, ShortcutCursor,
     ShortcutError, ShortcutItem, ShortcutOutcome, ShortcutProposal, ShortcutResponse,
@@ -127,7 +150,7 @@ pub use shortcut::{
     fast_forward_iterative, fast_forward_linear, fragmented_loop_chooser, propose_shortcut,
 };
 pub use types::{
-    AnswerRelation, ChoiceAnswer, ChoiceClass, DEFAULT_K_MAX, DEFINITION_ERROR, EngineFault,
-    LoopComponents, LoopConfig, LoopDraw, LoopError, LoopVerdict, STEP_BUDGET_EXCEEDED,
-    WORK_LIMIT_EXCEEDED,
+    AnswerRelation, ChoiceAnswer, ChoiceClass, DEFAULT_K_MAX, DEFAULT_RUN_CHECKS,
+    DEFAULT_RUN_CREATING_CHECKS, DEFINITION_ERROR, EngineFault, LoopComponents, LoopConfig,
+    LoopDraw, LoopError, LoopVerdict, STEP_BUDGET_EXCEEDED, WORK_LIMIT_EXCEEDED,
 };

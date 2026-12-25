@@ -25,20 +25,33 @@ pub const DEFINITION_ERROR: &str = "DEFINITION_ERROR";
 /// The default step budget `K_max` (SRS 12.1 item 5: 10^6).
 pub const DEFAULT_K_MAX: u64 = 1_000_000;
 
+/// The default number of checks of state-based actions in one run (SRS 12.1 item 5: 10^4). A
+/// run is a sequence of consecutive checks that each performed something (CR 704.3).
+pub const DEFAULT_RUN_CHECKS: u64 = 10_000;
+
+/// The default number of checks in one run that may create objects (SRS 12.1 item 5: 500).
+pub const DEFAULT_RUN_CREATING_CHECKS: u64 = 500;
+
 /// Extra rules-relevant components the HOST supplies (zones and their order, stack, pending
 /// triggers, evaluated characteristics, counters on objects, designations on objects, ...):
 /// name -> canonical bytes. A name is non-empty and contains no `/`.
 pub type LoopComponents = std::collections::BTreeMap<String, Vec<u8>>;
 
-/// The configuration of a [`LoopDetector`](super::LoopDetector): the step budget `K_max`.
+/// The configuration of a [`LoopDetector`](super::LoopDetector): the step budget `K_max`, and the
+/// budget of a run of consecutive checks of state-based actions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LoopConfig {
     /// The largest number of choice-free steps a window may record without a repeat.
     k_max: u64,
+    /// The most checks of state-based actions in one run.
+    run_checks: u64,
+    /// The most checks in one run that create objects.
+    run_creating_checks: u64,
 }
 
 impl LoopConfig {
-    /// A configuration with step budget `k_max`.
+    /// A configuration with step budget `k_max` and the default limits of a run:
+    /// [`DEFAULT_RUN_CHECKS`] and [`DEFAULT_RUN_CREATING_CHECKS`].
     ///
     /// # Errors
     /// [`LoopError::ZeroBudget`] if `k_max` is 0.
@@ -46,7 +59,29 @@ impl LoopConfig {
         if k_max == 0 {
             Err(LoopError::ZeroBudget)
         } else {
-            Ok(LoopConfig { k_max })
+            Ok(LoopConfig {
+                k_max,
+                ..LoopConfig::default()
+            })
+        }
+    }
+
+    /// This configuration with other limits of a run of consecutive checks of state-based actions
+    /// (SRS 12.1 item 5; CR 704.3): at most `checks` checks, of which at most `creating` create
+    /// objects. When a limit is used up and the run would go on, the match pauses with
+    /// [`STEP_BUDGET_EXCEEDED`] before the next check.
+    ///
+    /// # Errors
+    /// [`LoopError::ZeroBudget`] if `checks` or `creating` is 0.
+    pub fn with_run_limits(self, checks: u64, creating: u64) -> Result<LoopConfig, LoopError> {
+        if checks == 0 || creating == 0 {
+            Err(LoopError::ZeroBudget)
+        } else {
+            Ok(LoopConfig {
+                run_checks: checks,
+                run_creating_checks: creating,
+                ..self
+            })
         }
     }
 
@@ -55,13 +90,27 @@ impl LoopConfig {
     pub fn k_max(&self) -> u64 {
         self.k_max
     }
+
+    /// The most checks of state-based actions in one run.
+    #[must_use]
+    pub fn run_checks(&self) -> u64 {
+        self.run_checks
+    }
+
+    /// The most checks in one run that create objects.
+    #[must_use]
+    pub fn run_creating_checks(&self) -> u64 {
+        self.run_creating_checks
+    }
 }
 
 impl Default for LoopConfig {
-    /// `K_max` = [`DEFAULT_K_MAX`].
+    /// [`DEFAULT_K_MAX`], [`DEFAULT_RUN_CHECKS`] and [`DEFAULT_RUN_CREATING_CHECKS`].
     fn default() -> Self {
         LoopConfig {
             k_max: DEFAULT_K_MAX,
+            run_checks: DEFAULT_RUN_CHECKS,
+            run_creating_checks: DEFAULT_RUN_CREATING_CHECKS,
         }
     }
 }
@@ -69,7 +118,7 @@ impl Default for LoopConfig {
 /// An error of the loop module; the detector is unchanged when one is returned.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LoopError {
-    /// A step budget of 0 was requested.
+    /// A budget of 0 was requested: `K_max` or a limit of a run.
     ZeroBudget,
     /// A host component name is empty or contains `/`.
     InvalidComponentName(String),
@@ -85,7 +134,9 @@ pub enum LoopError {
 impl fmt::Display for LoopError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            LoopError::ZeroBudget => f.write_str("the loop step budget K_max must be at least 1"),
+            LoopError::ZeroBudget => {
+                f.write_str("the step budget K_max and the limits of a run must be at least 1")
+            }
             LoopError::InvalidComponentName(name) => write!(
                 f,
                 "invalid loop component name {name:?}: it must be non-empty and contain no '/'"
@@ -107,7 +158,7 @@ impl std::error::Error for LoopError {}
 pub struct EngineFault {
     /// The fault kind; [`STEP_BUDGET_EXCEEDED`] for the step budget.
     pub kind: String,
-    /// A deterministic description naming the budget `K_max` and the step count reached.
+    /// A deterministic description naming the budget and the count reached.
     pub details: String,
 }
 
@@ -119,6 +170,25 @@ impl EngineFault {
             kind: STEP_BUDGET_EXCEEDED.to_owned(),
             details: format!(
                 "k_max={k_max} steps={steps}: {steps} choice-free steps without a repeated rules-relevant hash"
+            ),
+        }
+    }
+
+    /// The fault of a run of consecutive checks of state-based actions (SRS 12.1 item 5,
+    /// CR 704.3) that used up `budget`, a name and a limit, after `count` checks; `what` says
+    /// what the checks belong to, if not to the heartbeat.
+    pub(crate) fn run_budget_exceeded(
+        budget: (&str, u64),
+        count: u64,
+        what: Option<&str>,
+    ) -> EngineFault {
+        let (name, limit) = budget;
+        let place = what.map(|w| format!(" while {w}")).unwrap_or_default();
+        EngineFault {
+            kind: STEP_BUDGET_EXCEEDED.to_owned(),
+            details: format!(
+                "{name}={limit} count={count}: consecutive checks of state-based actions{place} \
+                 did not settle"
             ),
         }
     }
