@@ -25,17 +25,29 @@ async function start(page) {
   await button(page, /^Play/).click();
   await button(page, /Start the match/).click();
 }
+/** What a stalled match was waiting for. */
+const scene = (page) => page.evaluate(() => {
+  const text = (n) => n?.textContent?.trim().replace(/\s+/g, " ").slice(0, 80) ?? null;
+  const main = document.querySelector(".lx-decision .lx-primary");
+  return {
+    ...document.body.dataset, title: text(document.querySelector(".lx-decision h2")), main: text(main), ready: main ? !main.disabled : null,
+    alert: text(document.querySelector(".lx-decision .alert")), focus: document.activeElement?.outerHTML.slice(0, 120), dialog: text(document.querySelector("dialog[open]")),
+    toasts: [...document.querySelectorAll("[role=alert], [role=status]")].map(text), visible: document.visibilityState, focused: document.hasFocus(),
+  };
+});
 /** Plays the suggested answer until something holds. */
 async function until(page, done) {
-  for (let i = 0; i < 400; i++) {
+  const seen = [];
+  for (const end = Date.now() + 120_000; Date.now() < end;) {
     const now = await state(page);
     if (done(now)) return now;
+    if (seen.at(-1) !== JSON.stringify(now)) seen.push(JSON.stringify(now));
     // Discarding has no suggested answer, so the first card goes.
     if (now.choice === "SELECT_OBJECTS_FROM_ZONE") await page.locator(".lx-decision .cards button").first().click();
     if (now.state === "human") await page.keyboard.press("Space");
     await page.waitForTimeout(250);
   }
-  throw new Error("The match did not get there: " + JSON.stringify(await state(page)));
+  throw new Error("The match did not get there. Last states:\n" + seen.slice(-12).join("\n") + "\nNow: " + JSON.stringify(await scene(page), null, 1));
 }
 
 test("REQ-NFR-003: a person plays turns with the keyboard, pauses and concedes", async ({ page }) => {

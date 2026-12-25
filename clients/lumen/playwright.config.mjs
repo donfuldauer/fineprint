@@ -23,7 +23,7 @@ export default defineConfig({
   expect: { timeout: 60_000 },
   workers: 1,
   forbidOnly: true,
-  use: { baseURL, viewport: { width: 1280, height: 720 } },
+  use: { baseURL, viewport: { width: 1280, height: 720 }, screenshot: "only-on-failure" },
   reporter: "list",
   outputDir: "test-results",
   webServer: {
