@@ -1,0 +1,10 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://battlefields/meridian/shaders/metal.gdshader" id="1"]
+[ext_resource type="Texture2D" path="res://battlefields/meridian/textures/environment.exr" id="2"]
+
+[resource]
+shader = ExtResource("1")
+shader_parameter/environment = ExtResource("2")
+shader_parameter/reflection = 3.2
+shader_parameter/power = PackedFloat32Array(1, 1, 1, 1, 1)

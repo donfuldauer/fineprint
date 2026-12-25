@@ -1,0 +1,9 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://battlefields/meridian/shaders/crystal_orbit.gdshader" id="1"]
+[ext_resource type="Cubemap" path="res://battlefields/meridian/textures/nebula.webp" id="2"]
+
+[resource]
+shader = ExtResource("1")
+shader_parameter/nebula = ExtResource("2")
+shader_parameter/hues = PackedColorArray(0.5607843, 0.9137255, 1, 1, 0.4352941, 0.7215686, 1, 1, 0.6588235, 0.4705882, 1, 1, 0.4980392, 0.8470588, 0.9411765, 1, 1, 0.4980392, 0.7843137, 1, 0.6039216, 0.5490196, 1, 1)

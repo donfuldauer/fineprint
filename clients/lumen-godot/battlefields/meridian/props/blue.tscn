@@ -1,0 +1,38 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://battlefields/meridian/props/growth.tscn" id="1"]
+[ext_resource type="PackedScene" path="res://battlefields/meridian/models/blue.glb" id="2"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_1"]
+size = Vector3(1.65, 2.2, 1.65)
+
+[node name="Blue" node_paths=PackedStringArray("stone") instance=ExtResource("1")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 10.95, -0.1, -5.75)
+stone = NodePath("Model/Blue")
+height = 2.2
+foot = Color(0.1843137, 0.4901961, 1, 1)
+tip = Color(0.5607843, 0.8627451, 1, 1)
+phase = 2.0
+
+[node name="Splinters" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.88, 0)
+
+[node name="Dust" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.88, 0)
+
+[node name="Flash" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.88, 0)
+
+[node name="Hit" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.1, 0)
+metadata/label = "Blue crystal"
+
+[node name="Shape" parent="Hit"]
+shape = SubResource("BoxShape3D_1")
+
+[node name="Model" parent="." instance=ExtResource("2")]
+
+[node name="BlueFoot" parent="Model" index="1"]
+cast_shadow = 0
+
+[editable path="Model"]
