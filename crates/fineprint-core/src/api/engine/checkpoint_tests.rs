@@ -2597,7 +2597,7 @@ fn play(row: &Row, (first, second): Secrets, inside: bool, by_spell: bool) -> (T
             }
             t.answer(match &q.payload {
                 ChoicePayload::SelectObjectsFromZone { candidates } => R::SubmitObjectSelection {
-                    objects: vec![candidates[secret]],
+                    objects: candidates[secret..][..q.min.max(1) as usize].to_vec(),
                 },
                 ChoicePayload::OrderCards { cards, .. } => {
                     let mut top = cards.clone();
@@ -2864,6 +2864,66 @@ fn req_api_004_fork_depends_only_on_knowledge_and_public_zones() {
                 *public,
                 "{at}: only a public pick tells every match apart"
             );
+        }
+    }
+}
+
+/// The cards of player 2 in hidden zones that player 1 identifies inside the resolution, by zone
+/// and definition.
+fn identified(t: &Table) -> Vec<String> {
+    let asked = t.session().chunk.as_ref().and_then(Chunk::pending);
+    let now = t.live().unfinished(asked.unwrap()).unwrap();
+    let zones = [ZoneId::Hand(P2), ZoneId::Library(P2)];
+    let ids = zones.into_iter().flat_map(|zone| now.zones.contents(zone));
+    let known = ids.filter(|&id| now.knowledge.can_identify(&now.zones, P1, id).unwrap());
+    let mut names: Vec<_> = known
+        .map(|id| {
+            let o = now.zones.object(id).unwrap();
+            let name = &t.live().printed_card(o.card).unwrap().card_def_id;
+            format!("{:?} {name}", o.zone)
+        })
+        .collect();
+    names.sort_unstable();
+    names
+}
+
+/// REQ-API-004, CR 401.2, 701.20e. A library is shuffled and player 1 then sees its top card.
+/// Nobody picks anything, so nothing else compares what they see: the fork shuffles again until
+/// the top card is one with the same definition.
+#[test]
+fn req_api_004_card_seen_after_a_shuffle_is_the_same_in_a_fork() {
+    let shuffle = json!({"op": "SHUFFLE", "player": foe()});
+    let effect = vec![shuffle, look(&top(1))];
+    let row = row("shuffle, look", Earlier::Nothing, effect, later(1)).kinds(2);
+    for by_spell in [false, true] {
+        let (mut t, _) = play(&row, (0, 0), true, by_spell);
+        let real = identified(&t);
+        assert_eq!(real.len(), 1);
+        for salt in 0..20 {
+            let fork = sampled_as(&mut t, salt, identified);
+            assert_eq!(fork.as_ref(), Some(&real), "{by_spell} {salt}");
+        }
+    }
+}
+
+/// REQ-API-004, CR 402.3, 701.20e. Player 2 puts three of 20 different hand cards on their library
+/// in secret, and player 1 then sees them. There are 1140 ways to pick three, and only one fits.
+#[test]
+fn req_api_004_pick_of_several_seen_cards_is_found() {
+    let mut put = one_to("TOP", &foes("HAND"));
+    put["choice"]["min"] = json!({"LITERAL": 3});
+    put["choice"]["max"] = json!({"LITERAL": 3});
+    let effect = vec![put, look(&top(3))];
+    let row = row("three on top, look", Earlier::Nothing, effect, later(1))
+        .kinds(40)
+        .hand(20);
+    for by_spell in [false, true] {
+        let (mut t, _) = play(&row, (0, 0), true, by_spell);
+        let real = identified(&t);
+        assert_eq!(real.len(), 3);
+        for salt in 0..10 {
+            let fork = sampled_as(&mut t, salt, identified);
+            assert_eq!(fork.as_ref(), Some(&real), "{by_spell} {salt}");
         }
     }
 }
