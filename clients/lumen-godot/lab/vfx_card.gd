@@ -13,6 +13,7 @@ func set_face(new_face: CardFace) -> void:
 func set_dissolve(amount: float, color := Color.WHITE) -> void:
 	tile.visible = amount < 1.0
 	tile.set_instance_shader_parameter(&"dissolve", amount)
-	tile.set_instance_shader_parameter(&"ember", VfxMath.rgb(color))
+	tile.set_instance_shader_parameter(&"ember", VfxMath.rgb(color.srgb_to_linear()))
 func set_flash(amount: float, color := Color.WHITE) -> void:
-	tile.set_instance_shader_parameter(&"flash", Vector4(color.r, color.g, color.b, amount))
+	var c := color.srgb_to_linear()
+	tile.set_instance_shader_parameter(&"flash", Vector4(c.r, c.g, c.b, amount))
