@@ -66,8 +66,8 @@
         "crates/fineprint-core/src/actions/tests.rs:937",
         "crates/fineprint-core/src/actions/types.rs:211",
         "crates/fineprint-core/src/actions/types.rs:314",
-        "crates/fineprint-core/src/api/host/combat.rs:1948",
-        "crates/fineprint-core/src/api/host/combat.rs:2421",
+        "crates/fineprint-core/src/api/host/combat.rs:1946",
+        "crates/fineprint-core/src/api/host/combat.rs:2419",
         "crates/fineprint-core/src/api/host/replacement.rs:559",
         "crates/fineprint-core/src/api/host/resolve.rs:1364",
         "crates/fineprint-core/src/api/host/rules_tests.rs:110",
@@ -2259,11 +2259,14 @@
         "crates/fineprint-core/src/api/effects_tests.rs:200",
         "crates/fineprint-core/src/api/host/inline_tokens.rs:173",
         "crates/fineprint-core/src/api/host/inline_tokens.rs:68",
+        "crates/fineprint-core/src/api/host/inline_tokens_tests.rs:1237",
+        "crates/fineprint-core/src/api/host/inline_tokens_tests.rs:928",
+        "crates/fineprint-core/src/api/host/inline_tokens_tests.rs:995",
         "crates/fineprint-core/src/api/host/keyword_grants.rs:110",
         "crates/fineprint-core/src/api/host/replacement.rs:1854",
         "crates/fineprint-core/src/api/host/token_entry_tests.rs:119",
         "crates/fineprint-core/src/api/host/token_entry_tests.rs:169",
-        "crates/fineprint-core/src/api/host/tokens.rs:296",
+        "crates/fineprint-core/src/api/host/tokens.rs:300",
         "crates/fineprint-core/src/effects/counters_tests.rs:99",
         "crates/fineprint-core/src/effects/tokens.rs:121",
         "crates/fineprint-core/src/effects/tokens.rs:35",
@@ -2392,11 +2395,12 @@
       "sha256": "64f02f9955f484966c377dc8cc265a97f465e8e040a93429cd5d9760ea7782ac",
       "locations": [
         "crates/fineprint-core/src/api/host/inline_tokens.rs:68",
+        "crates/fineprint-core/src/api/host/inline_tokens_tests.rs:948",
         "crates/fineprint-core/src/api/host/interaction_tests.rs:1043",
         "crates/fineprint-core/src/api/host/interaction_tests.rs:775",
         "crates/fineprint-core/src/api/host/player_subjects.rs:526",
         "crates/fineprint-core/src/api/host/tokens.rs:101",
-        "crates/fineprint-core/src/api/host/tokens.rs:781",
+        "crates/fineprint-core/src/api/host/tokens.rs:785",
         "crates/fineprint-core/src/effects/tokens.rs:10",
         "crates/fineprint-core/src/effects/tokens.rs:145",
         "crates/fineprint-core/src/effects/tokens.rs:727",
@@ -2405,6 +2409,7 @@
         "crates/fineprint-core/src/effects/tokens_tests.rs:110",
         "crates/fineprint-core/src/effects/tokens_tests.rs:152",
         "crates/fineprint-core/src/effects/tokens_tests.rs:9",
+        "crates/fineprint-core/tests/spec_api_inline_token_checks.rs:593",
         "crates/fineprint-core/tests/spec_effects_tokens.rs:109",
         "crates/fineprint-core/tests/spec_effects_tokens.rs:146",
         "crates/fineprint-core/tests/spec_effects_tokens.rs:232",
@@ -2542,8 +2547,8 @@
         "crates/fineprint-core/src/keywords/ext_e_tests.rs:268",
         "crates/fineprint-core/src/keywords/ext_e_tests.rs:752",
         "crates/fineprint-core/src/keywords/ext_e_tests.rs:957",
-        "crates/fineprint-core/src/keywords/mod.rs:172",
-        "crates/fineprint-core/src/keywords/mod.rs:758",
+        "crates/fineprint-core/src/keywords/mod.rs:176",
+        "crates/fineprint-core/src/keywords/mod.rs:762",
         "crates/fineprint-core/src/keywords/registry_tests.rs:303",
         "crates/fineprint-core/src/keywords/triggers.rs:828",
         "crates/fineprint-core/src/keywords/triggers.rs:847",
@@ -2674,9 +2679,9 @@
     "113.6b": {
       "sha256": "308b573591c952cde77b49b663efc20cdc203253a413fb10c9fdaaa0ad0ea935",
       "locations": [
-        "crates/fineprint-core/src/api/host/combat.rs:153",
-        "crates/fineprint-core/src/api/host/combat.rs:214",
-        "crates/fineprint-core/src/api/host/combat.rs:2953",
+        "crates/fineprint-core/src/api/host/combat.rs:151",
+        "crates/fineprint-core/src/api/host/combat.rs:212",
+        "crates/fineprint-core/src/api/host/combat.rs:2951",
         "crates/fineprint-core/src/api/host/interaction_tests.rs:1319",
         "crates/fineprint-core/src/api/host/layouts.rs:163",
         "crates/fineprint-core/src/api/host/payments.rs:387",
@@ -3122,6 +3127,8 @@
         "crates/fineprint-core/src/actions/tests.rs:1104",
         "crates/fineprint-core/src/actions/tests.rs:1244",
         "crates/fineprint-core/src/choice/response.rs:74",
+        "crates/fineprint-core/src/keywords/instance.rs:22",
+        "crates/fineprint-core/src/keywords/instance_tests.rs:82",
         "crates/fineprint-core/tests/spec_actions_matrix.rs:383",
         "crates/fineprint-core/tests/spec_actions_matrix.rs:386",
         "crates/fineprint-core/tests/spec_actions_matrix.rs:6",
@@ -4539,13 +4546,13 @@
     "120.3b": {
       "sha256": "330a88b7052642b8d0154e47de3a94276167d5dd116dd466dff13e041fc9f3e4",
       "locations": [
-        "crates/fineprint-core/src/api/host/combat.rs:1804",
-        "crates/fineprint-core/src/api/host/combat.rs:1858",
+        "crates/fineprint-core/src/api/host/combat.rs:1802",
+        "crates/fineprint-core/src/api/host/combat.rs:1856",
         "crates/fineprint-core/src/events/exec.rs:762",
         "crates/fineprint-core/src/events/mod.rs:62",
         "crates/fineprint-core/src/events/state.rs:311",
         "crates/fineprint-core/src/events/types.rs:707",
-        "crates/fineprint-core/src/keywords/mod.rs:282",
+        "crates/fineprint-core/src/keywords/mod.rs:286",
         "crates/fineprint-core/src/keywords/triggers.rs:1015",
         "crates/fineprint-core/src/keywords/triggers_tests.rs:454",
         "crates/fineprint-core/src/triggers/event.rs:434",
@@ -4568,13 +4575,13 @@
     "120.3d": {
       "sha256": "e48c0ba1aa4076f1e2be1b0b809bdbb448971b40b437d9368d6c5d003c906808",
       "locations": [
-        "crates/fineprint-core/src/api/host/combat.rs:1804",
-        "crates/fineprint-core/src/api/host/combat.rs:1858",
+        "crates/fineprint-core/src/api/host/combat.rs:1802",
+        "crates/fineprint-core/src/api/host/combat.rs:1856",
         "crates/fineprint-core/src/events/exec.rs:794",
         "crates/fineprint-core/src/events/mod.rs:62",
         "crates/fineprint-core/src/events/state.rs:311",
-        "crates/fineprint-core/src/keywords/mod.rs:280",
-        "crates/fineprint-core/src/keywords/mod.rs:282",
+        "crates/fineprint-core/src/keywords/mod.rs:284",
+        "crates/fineprint-core/src/keywords/mod.rs:286",
         "crates/fineprint-core/src/keywords/triggers.rs:1015",
         "crates/fineprint-core/src/keywords/triggers.rs:988",
         "crates/fineprint-core/src/keywords/triggers_tests.rs:443",
@@ -4606,9 +4613,9 @@
     "120.3f": {
       "sha256": "448142785eba9dd995c8c4969e86fcfac2b0a3a5a8747dee6a25ec5be8842db0",
       "locations": [
-        "crates/fineprint-core/src/api/host/combat.rs:1804",
-        "crates/fineprint-core/src/api/host/combat.rs:1948",
-        "crates/fineprint-core/src/api/host/combat.rs:2421",
+        "crates/fineprint-core/src/api/host/combat.rs:1802",
+        "crates/fineprint-core/src/api/host/combat.rs:1946",
+        "crates/fineprint-core/src/api/host/combat.rs:2419",
         "crates/fineprint-core/src/events/mod.rs:62",
         "crates/fineprint-core/src/keywords/evergreen.rs:366",
         "crates/fineprint-core/tests/spec_api_definition_error_numbers.rs:165",
@@ -4621,9 +4628,9 @@
     "120.3g": {
       "sha256": "00a42182267100c5fc0bff34d47983f9661dc7c777e6ac12e97e7d00e19c22d1",
       "locations": [
-        "crates/fineprint-core/src/api/host/combat.rs:1858",
+        "crates/fineprint-core/src/api/host/combat.rs:1856",
         "crates/fineprint-core/src/events/state.rs:311",
-        "crates/fineprint-core/src/keywords/mod.rs:285",
+        "crates/fineprint-core/src/keywords/mod.rs:289",
         "crates/fineprint-core/src/keywords/triggers.rs:1042",
         "crates/fineprint-core/src/keywords/triggers_tests.rs:472"
       ]
@@ -4631,7 +4638,7 @@
     "120.3h": {
       "sha256": "dc9d594d93ae389c4901c5085ca4db42c69b4d44707f2ec8f4923e60fd191da6",
       "locations": [
-        "crates/fineprint-core/src/api/host/combat.rs:1804",
+        "crates/fineprint-core/src/api/host/combat.rs:1802",
         "crates/fineprint-core/src/combat/damage.rs:91",
         "crates/fineprint-core/src/events/mod.rs:62",
         "crates/fineprint-core/tests/spec_api_siege_defeat.rs:51"
@@ -4659,9 +4666,9 @@
       "sha256": "aaa4e93c2de2d6a136a0b1f4929ca98f16f2e9ed90348f4661509446489e49c7",
       "locations": [
         "crates/fineprint-core/src/api/host.rs:589",
-        "crates/fineprint-core/src/api/host/combat.rs:1972",
-        "crates/fineprint-core/src/api/host/combat.rs:1985",
-        "crates/fineprint-core/src/api/host/combat.rs:2421",
+        "crates/fineprint-core/src/api/host/combat.rs:1970",
+        "crates/fineprint-core/src/api/host/combat.rs:1983",
+        "crates/fineprint-core/src/api/host/combat.rs:2419",
         "crates/fineprint-core/src/api/host/rules_tests.rs:69",
         "crates/fineprint-core/src/events/state.rs:300",
         "crates/fineprint-core/src/events/state.rs:312",
@@ -5741,7 +5748,7 @@
         "crates/fineprint-core/src/api/host/loop_state.rs:158",
         "crates/fineprint-core/src/api/host/payments.rs:784",
         "crates/fineprint-core/src/api/host/replacement.rs:1716",
-        "crates/fineprint-core/src/api/host/tokens.rs:535",
+        "crates/fineprint-core/src/api/host/tokens.rs:539",
         "crates/fineprint-core/src/api/host/transformed_tests.rs:173",
         "crates/fineprint-core/src/api/host/transformed_tests.rs:807",
         "crates/fineprint-core/src/api/host/transformed_tests.rs:888",
@@ -6198,7 +6205,8 @@
     "205.2a": {
       "sha256": "d8b1aeb6ec6f41f4ef085ae3e58f7c220ac26a278ab04d960f8979c763017578",
       "locations": [
-        "crates/fineprint-core/src/api/host/tokens.rs:285",
+        "crates/fineprint-core/src/api/host/inline_tokens_tests.rs:1020",
+        "crates/fineprint-core/src/api/host/tokens.rs:289",
         "crates/fineprint-core/src/objects/characteristics.rs:33",
         "crates/fineprint-core/src/objects/characteristics.rs:71",
         "crates/fineprint-core/src/objects/error.rs:12",
@@ -6254,6 +6262,7 @@
     "205.3d": {
       "sha256": "4ee23105ce3f8ad689a8499a86e0063d0d03f9b6a3b276fc5328194b0bb42435",
       "locations": [
+        "crates/fineprint-core/src/api/host/inline_tokens_tests.rs:1020",
         "crates/fineprint-core/src/api/host/transformed_tests.rs:326",
         "crates/fineprint-core/src/layers/pipeline.rs:885",
         "crates/fineprint-core/src/objects/error.rs:16",
@@ -6356,6 +6365,7 @@
     "205.4a": {
       "sha256": "4ee944e45525aa6c648e5b28c0755b102a29e30fdab83f789ec2d21cd646f536",
       "locations": [
+        "crates/fineprint-core/src/api/host/inline_tokens_tests.rs:1020",
         "crates/fineprint-core/src/layouts/tests.rs:402",
         "crates/fineprint-core/src/objects/characteristics.rs:31",
         "crates/fineprint-core/src/objects/characteristics.rs:71",
@@ -6614,7 +6624,7 @@
       "sha256": "c432b8106e4836fc5d2797943fb8bd6354596ca7a01add481e41986e8bad5a1a",
       "locations": [
         "crates/fineprint-core/src/api/host.rs:1412",
-        "crates/fineprint-core/src/api/host/combat.rs:2491",
+        "crates/fineprint-core/src/api/host/combat.rs:2489",
         "crates/fineprint-core/src/api/host/rules_tests.rs:457",
         "crates/fineprint-core/src/casting/activate.rs:121",
         "crates/fineprint-core/src/casting/activate.rs:14",
@@ -6683,7 +6693,7 @@
         "crates/fineprint-core/src/api/host/resolve.rs:397",
         "crates/fineprint-core/src/api/host/stack.rs:761",
         "crates/fineprint-core/src/api/host/stack_tests.rs:136",
-        "crates/fineprint-core/src/support/smoke.rs:312",
+        "crates/fineprint-core/src/support/smoke.rs:294",
         "crates/fineprint-core/src/support/tests.rs:591"
       ]
     },
@@ -6740,7 +6750,7 @@
         "crates/fineprint-core/src/api/host/stack.rs:841",
         "crates/fineprint-core/src/api/host/stack.rs:884",
         "crates/fineprint-core/src/api/host/stack_tests.rs:170",
-        "crates/fineprint-core/src/api/host/tokens.rs:732",
+        "crates/fineprint-core/src/api/host/tokens.rs:736",
         "crates/fineprint-core/tests/spec_api_exile_until_return.rs:202"
       ]
     },
@@ -6750,7 +6760,7 @@
         "crates/fineprint-core/src/api/host/stack.rs:841",
         "crates/fineprint-core/src/api/host/stack.rs:884",
         "crates/fineprint-core/src/api/host/stack_tests.rs:170",
-        "crates/fineprint-core/src/api/host/tokens.rs:732"
+        "crates/fineprint-core/src/api/host/tokens.rs:736"
       ]
     },
     "303.7": {
@@ -7306,7 +7316,7 @@
     "310.9g": {
       "sha256": "cab70c84b171704b156c291b42a339bcd0fe1b92af7832a4e708dd3c2ab08316",
       "locations": [
-        "crates/fineprint-core/src/api/host/combat.rs:623"
+        "crates/fineprint-core/src/api/host/combat.rs:621"
       ]
     },
     "310.10": {
@@ -9662,7 +9672,7 @@
     "506.3a": {
       "sha256": "a40e6ae832540a64533d1e85baac183645645da02f60aa4f0546071a6b198778",
       "locations": [
-        "crates/fineprint-core/src/api/host/combat.rs:871",
+        "crates/fineprint-core/src/api/host/combat.rs:869",
         "crates/fineprint-core/src/effects/tokens.rs:94"
       ]
     },
@@ -9675,23 +9685,23 @@
     "506.3c": {
       "sha256": "ef198aa06cac6a7944747675378f82f438da43ebcef3b9fe8049224413e6f0cc",
       "locations": [
-        "crates/fineprint-core/src/api/host/combat.rs:871"
+        "crates/fineprint-core/src/api/host/combat.rs:869"
       ]
     },
     "506.3f": {
       "sha256": "cb1182ee5a825d527b90fc52609e1b0cb57e90c9c7b4e6074ac1cbc14be1386a",
       "locations": [
-        "crates/fineprint-core/src/api/host/combat.rs:871"
+        "crates/fineprint-core/src/api/host/combat.rs:869"
       ]
     },
     "506.4": {
       "sha256": "eec67a0d300994fb25db41bc599f257883054b46ad3237e43a8bac3d3bc5c403",
       "locations": [
         "crates/fineprint-core/src/api/host.rs:1170",
-        "crates/fineprint-core/src/api/host/combat.rs:1461",
-        "crates/fineprint-core/src/api/host/combat.rs:2306",
-        "crates/fineprint-core/src/api/host/combat.rs:635",
-        "crates/fineprint-core/src/api/host/combat.rs:682",
+        "crates/fineprint-core/src/api/host/combat.rs:1459",
+        "crates/fineprint-core/src/api/host/combat.rs:2304",
+        "crates/fineprint-core/src/api/host/combat.rs:633",
+        "crates/fineprint-core/src/api/host/combat.rs:680",
         "crates/fineprint-core/src/api/host/instructions.rs:290",
         "crates/fineprint-core/src/api/host/instructions.rs:887",
         "crates/fineprint-core/src/api/host/loop_state.rs:1297",
@@ -9779,8 +9789,8 @@
     "506.4c": {
       "sha256": "06bfc7a229fcf2a8ea13bb95d40d68aa6639147b8f0a0d1015b83ad608ab72ea",
       "locations": [
-        "crates/fineprint-core/src/api/host/combat.rs:2306",
-        "crates/fineprint-core/src/api/host/combat.rs:635",
+        "crates/fineprint-core/src/api/host/combat.rs:2304",
+        "crates/fineprint-core/src/api/host/combat.rs:633",
         "crates/fineprint-core/src/combat/attack.rs:1228",
         "crates/fineprint-core/src/combat/attack.rs:1247",
         "crates/fineprint-core/src/combat/attack_tests.rs:1434",
@@ -9832,9 +9842,9 @@
     "506.4d": {
       "sha256": "91ce4414cd7b81a09d5a55fbca2755f8dccd83436e8652d22ecf38153759e3d3",
       "locations": [
-        "crates/fineprint-core/src/api/host/combat.rs:2253",
-        "crates/fineprint-core/src/api/host/combat.rs:698",
-        "crates/fineprint-core/src/api/host/combat.rs:701",
+        "crates/fineprint-core/src/api/host/combat.rs:2251",
+        "crates/fineprint-core/src/api/host/combat.rs:696",
+        "crates/fineprint-core/src/api/host/combat.rs:699",
         "crates/fineprint-core/src/permanent/container.rs:462",
         "crates/fineprint-core/src/permanent/container.rs:472"
       ]
@@ -9842,10 +9852,10 @@
     "506.4e": {
       "sha256": "7cf26acab68f918ed714fb9cd4e2b3ad4a1cc9abec989747358518d79be60979",
       "locations": [
-        "crates/fineprint-core/src/api/host/combat.rs:2253",
-        "crates/fineprint-core/src/api/host/combat.rs:2306",
-        "crates/fineprint-core/src/api/host/combat.rs:635",
-        "crates/fineprint-core/src/api/host/combat.rs:676",
+        "crates/fineprint-core/src/api/host/combat.rs:2251",
+        "crates/fineprint-core/src/api/host/combat.rs:2304",
+        "crates/fineprint-core/src/api/host/combat.rs:633",
+        "crates/fineprint-core/src/api/host/combat.rs:674",
         "crates/fineprint-core/tests/spec_api_attacked_type_change.rs:174",
         "crates/fineprint-core/tests/spec_api_attacked_type_change.rs:203",
         "crates/fineprint-core/tests/spec_api_attacked_type_change.rs:215",
@@ -10108,7 +10118,7 @@
     "508.1e": {
       "sha256": "f47d4f4a01d85a7cc29148939a25f347a34f1886bd0b76c15fe34f56bc7dcb9d",
       "locations": [
-        "crates/fineprint-core/src/api/host/combat.rs:1017",
+        "crates/fineprint-core/src/api/host/combat.rs:1015",
         "crates/fineprint-core/tests/spec_keywords_combat_family.rs:1100"
       ]
     },
@@ -10290,7 +10300,7 @@
     "508.4": {
       "sha256": "6016257ff48126241ea26fe2a1e37704b6a00fc8e6228fcf9e738b4e78174265",
       "locations": [
-        "crates/fineprint-core/src/api/host/combat.rs:868",
+        "crates/fineprint-core/src/api/host/combat.rs:866",
         "crates/fineprint-core/src/effects/tokens.rs:246",
         "crates/fineprint-core/src/effects/tokens.rs:263",
         "crates/fineprint-core/src/effects/tokens.rs:91",
@@ -10304,7 +10314,7 @@
     "508.4a": {
       "sha256": "92e5f7e7dac713151484f1f6d971dabbcfbaa9591c2957956297349afa8b60bd",
       "locations": [
-        "crates/fineprint-core/src/api/host/combat.rs:871",
+        "crates/fineprint-core/src/api/host/combat.rs:869",
         "crates/fineprint-core/src/api/host/keywords_payments.rs:553",
         "crates/fineprint-core/src/api/host/keywords_payments.rs:727",
         "crates/fineprint-core/src/effects/tokens.rs:94"
@@ -10313,13 +10323,13 @@
     "508.4c": {
       "sha256": "470b1ce959b3ff13c39f2c409cb83b948a8fa914d7748b7a84a416337c917ab2",
       "locations": [
-        "crates/fineprint-core/src/api/host/combat.rs:870"
+        "crates/fineprint-core/src/api/host/combat.rs:868"
       ]
     },
     "508.4d": {
       "sha256": "548898aadbee998bbd0e76d694a7f16174ea6f8f09ccec17dc6932b56c783036",
       "locations": [
-        "crates/fineprint-core/src/api/host/combat.rs:872",
+        "crates/fineprint-core/src/api/host/combat.rs:870",
         "crates/fineprint-core/src/api/host/keywords_payments.rs:65",
         "crates/fineprint-core/src/api/host/keywords_payments.rs:727",
         "crates/fineprint-core/tests/spec_keywords_live_attack.rs:290"
@@ -10342,7 +10352,7 @@
     "508.6": {
       "sha256": "96ae2763fe34f40b6842b6d8f024a652d3203b43ff7610700b4dc935c369f776",
       "locations": [
-        "crates/fineprint-core/src/api/host/combat.rs:1489"
+        "crates/fineprint-core/src/api/host/combat.rs:1487"
       ]
     },
     "508.8": {
@@ -11022,7 +11032,7 @@
     "510.2": {
       "sha256": "b742eba15d7fab5422afd7de68c66a8985e08dd5e7a36fbf136be5f0a755083a",
       "locations": [
-        "crates/fineprint-core/src/api/host/combat.rs:2369",
+        "crates/fineprint-core/src/api/host/combat.rs:2367",
         "crates/fineprint-core/src/api/host/definition_tests.rs:678",
         "crates/fineprint-core/src/api/host/work_limits_tests.rs:514",
         "crates/fineprint-core/src/api/play_tests.rs:165",
@@ -11050,8 +11060,8 @@
     "510.4": {
       "sha256": "412f12aeb18f20111a97968e10d7527c3334928c6e3ed532104b726c1d840c18",
       "locations": [
-        "crates/fineprint-core/src/api/host/combat.rs:1189",
-        "crates/fineprint-core/src/api/host/combat.rs:1195",
+        "crates/fineprint-core/src/api/host/combat.rs:1187",
+        "crates/fineprint-core/src/api/host/combat.rs:1193",
         "crates/fineprint-core/src/api/host/loop_state.rs:1297",
         "crates/fineprint-core/src/api/host/loop_state.rs:549",
         "crates/fineprint-core/src/combat/damage.rs:1271",
@@ -15498,9 +15508,9 @@
         "crates/fineprint-core/src/api/host/activated_keywords.rs:317",
         "crates/fineprint-core/src/api/host/activated_keywords.rs:340",
         "crates/fineprint-core/src/api/host/checkpoint_tests.rs:473",
-        "crates/fineprint-core/src/api/host/combat.rs:1332",
-        "crates/fineprint-core/src/api/host/combat.rs:1858",
-        "crates/fineprint-core/src/api/host/combat.rs:438",
+        "crates/fineprint-core/src/api/host/combat.rs:1330",
+        "crates/fineprint-core/src/api/host/combat.rs:1856",
+        "crates/fineprint-core/src/api/host/combat.rs:436",
         "crates/fineprint-core/src/api/host/environment.rs:222",
         "crates/fineprint-core/src/api/host/environment.rs:321",
         "crates/fineprint-core/src/api/host/fixed_refs.rs:184",
@@ -15530,9 +15540,9 @@
         "crates/fineprint-core/src/api/host/spell_keywords.rs:283",
         "crates/fineprint-core/src/api/host/spell_keywords.rs:354",
         "crates/fineprint-core/src/api/host/stack.rs:11",
-        "crates/fineprint-core/src/api/host/tokens.rs:415",
-        "crates/fineprint-core/src/api/host/tokens.rs:679",
-        "crates/fineprint-core/src/api/host/tokens.rs:713",
+        "crates/fineprint-core/src/api/host/tokens.rs:419",
+        "crates/fineprint-core/src/api/host/tokens.rs:683",
+        "crates/fineprint-core/src/api/host/tokens.rs:717",
         "crates/fineprint-core/src/api/host/trigger_keywords.rs:1012",
         "crates/fineprint-core/src/api/host/trigger_keywords.rs:920",
         "crates/fineprint-core/src/api/host/triggers.rs:33",
@@ -15792,7 +15802,7 @@
         "crates/fineprint-core/src/resolve/tests.rs:1728",
         "crates/fineprint-core/src/resolve/tests.rs:959",
         "crates/fineprint-core/src/resolve/types.rs:212",
-        "crates/fineprint-core/src/support/smoke.rs:563",
+        "crates/fineprint-core/src/support/smoke.rs:545",
         "crates/fineprint-core/src/support/tests.rs:56",
         "crates/fineprint-core/tests/spec_resolve_order.rs:373",
         "crates/fineprint-core/tests/spec_resolve_order.rs:376",
@@ -16006,7 +16016,7 @@
     "609.3": {
       "sha256": "adb5753155f52a073a9ec91de73494aaf241ff59cd8cecf13665c23f6c00a88d",
       "locations": [
-        "crates/fineprint-core/src/api/host/combat.rs:1806",
+        "crates/fineprint-core/src/api/host/combat.rs:1804",
         "crates/fineprint-core/src/api/host/definition_tests.rs:357",
         "crates/fineprint-core/src/api/host/definition_tests.rs:395",
         "crates/fineprint-core/src/api/host/definition_tests.rs:464",
@@ -19942,7 +19952,7 @@
     "615.1": {
       "sha256": "22f15dab0ee241ec1834475d3f1986f632818ad72868d882b2e3c84a0e267a7c",
       "locations": [
-        "crates/fineprint-core/src/api/host/combat.rs:463",
+        "crates/fineprint-core/src/api/host/combat.rs:461",
         "crates/fineprint-core/src/effects/counters_tests.rs:1198",
         "crates/fineprint-core/src/keywords/evergreen.rs:740",
         "crates/fineprint-core/src/keywords/evergreen.rs:883",
@@ -20025,8 +20035,8 @@
       "sha256": "06f6f81093bcb2648cdb3c6118239570fe8021445693ef8e1bb2baf1420e539c",
       "locations": [
         "crates/fineprint-core/src/api/host.rs:754",
-        "crates/fineprint-core/src/api/host/combat.rs:3039",
-        "crates/fineprint-core/src/api/host/combat.rs:545",
+        "crates/fineprint-core/src/api/host/combat.rs:3037",
+        "crates/fineprint-core/src/api/host/combat.rs:543",
         "crates/fineprint-core/src/api/host/definition_tests.rs:1427",
         "crates/fineprint-core/src/api/host/definition_tests.rs:991",
         "crates/fineprint-core/src/api/host/growing_loops_tests.rs:371",
@@ -20926,6 +20936,7 @@
     "701": {
       "sha256": "03210264e1af5aea4180d9c7e3ea92ef20b7b55246e373e0c90d4503d9de7f48",
       "locations": [
+        "crates/fineprint-core/src/api/host/inline_tokens_tests.rs:1190",
         "crates/fineprint-core/src/keywords/mod.rs:35",
         "crates/fineprint-core/tests/spec_keywords_action_family.rs:5",
         "crates/fineprint-core/tests/spec_keywords_action_family_support.rs:5",
@@ -23099,7 +23110,7 @@
       "sha256": "256799a7d3a7c82f9b79dad772cd7c31ebcdb05ed6ac3ff4caa9bc2cfe9c5f08",
       "locations": [
         "crates/fineprint-core/src/api/host/interaction_tests.rs:724",
-        "crates/fineprint-core/src/api/host/tokens.rs:486",
+        "crates/fineprint-core/src/api/host/tokens.rs:490",
         "crates/fineprint-core/src/effects/tokens.rs:137",
         "crates/fineprint-core/src/effects/tokens.rs:892",
         "crates/fineprint-core/src/effects/tokens.rs:907",
@@ -23559,7 +23570,7 @@
     "701.58a": {
       "sha256": "6c8501aa74bd03fb252ba2573933dcee19e76f442eb293189cf46723e2cf8db7",
       "locations": [
-        "crates/fineprint-core/src/api/host/tokens.rs:213",
+        "crates/fineprint-core/src/api/host/tokens.rs:217",
         "crates/fineprint-core/src/effects/state.rs:139",
         "crates/fineprint-core/src/effects/state.rs:828",
         "crates/fineprint-core/src/effects/state.rs:84",
@@ -24094,9 +24105,17 @@
     "702": {
       "sha256": "41c9775e36eb72e51882d44a5eb40296a25206db7ebbfdfaff6ba7dd4852936e",
       "locations": [
+        "crates/fineprint-core/src/api/host/inline_tokens_tests.rs:1064",
+        "crates/fineprint-core/src/api/host/inline_tokens_tests.rs:1091",
+        "crates/fineprint-core/src/api/host/inline_tokens_tests.rs:1190",
+        "crates/fineprint-core/src/api/host/inline_tokens_tests.rs:928",
+        "crates/fineprint-core/src/api/host/inline_tokens_tests.rs:948",
         "crates/fineprint-core/src/keywords/completeness_tests.rs:6",
         "crates/fineprint-core/src/keywords/deferred.rs:19",
         "crates/fineprint-core/src/keywords/deferred.rs:5",
+        "crates/fineprint-core/src/keywords/instance.rs:103",
+        "crates/fineprint-core/src/keywords/instance_tests.rs:26",
+        "crates/fineprint-core/src/keywords/instance_tests.rs:5",
         "crates/fineprint-core/tests/spec_keywords_completeness.rs:188",
         "crates/fineprint-core/tests/spec_keywords_completeness.rs:25",
         "crates/fineprint-core/tests/spec_keywords_completeness.rs:6",
@@ -24363,6 +24382,7 @@
         "crates/fineprint-core/src/keywords/evergreen.rs:990",
         "crates/fineprint-core/src/keywords/evergreen.rs:997",
         "crates/fineprint-core/src/keywords/evergreen_tests.rs:470",
+        "crates/fineprint-core/src/keywords/instance_tests.rs:82",
         "crates/fineprint-core/tests/spec_api_aura_abilities.rs:18",
         "crates/fineprint-core/tests/spec_api_aura_abilities.rs:54",
         "crates/fineprint-core/tests/spec_keywords_sba.rs:245",
@@ -24660,7 +24680,7 @@
     "702.11": {
       "sha256": "3c8ed45954d4edbfb3062c8d017eba31db3c99dc772d9872b73b35826ce6e0e1",
       "locations": [
-        "crates/fineprint-core/src/api/host/combat.rs:350",
+        "crates/fineprint-core/src/api/host/combat.rs:348",
         "crates/fineprint-core/src/casting/announce.rs:596",
         "crates/fineprint-core/src/casting/announce.rs:734",
         "crates/fineprint-core/src/casting/announce_tests.rs:860",
@@ -24977,7 +24997,7 @@
     "702.15b": {
       "sha256": "8b090f6a35ed798015a40256cf4d63b57562f188dc892368308c36eaa18719a2",
       "locations": [
-        "crates/fineprint-core/src/api/host/combat.rs:1819",
+        "crates/fineprint-core/src/api/host/combat.rs:1817",
         "crates/fineprint-core/src/api/host/trigger_keywords.rs:920",
         "crates/fineprint-core/src/keywords/evergreen.rs:360",
         "crates/fineprint-core/src/keywords/evergreen.rs:366",
@@ -25004,7 +25024,7 @@
     "702.15e": {
       "sha256": "7e3b29f328db36ec76d9e50eee4ba9c7d15267d40f6fb7c891dda34d6dade907",
       "locations": [
-        "crates/fineprint-core/src/api/host/combat.rs:1819",
+        "crates/fineprint-core/src/api/host/combat.rs:1817",
         "crates/fineprint-core/src/keywords/evergreen.rs:363",
         "crates/fineprint-core/tests/spec_api_lifelink_events.rs:6",
         "crates/fineprint-core/tests/spec_keywords_combat.rs:781",
@@ -25024,7 +25044,7 @@
     "702.16": {
       "sha256": "6b6aa9e7c9aaec2b13e62991e3a7356827d85615c5d0d0b4afb895a140d1ff84",
       "locations": [
-        "crates/fineprint-core/src/api/host/combat.rs:350",
+        "crates/fineprint-core/src/api/host/combat.rs:348",
         "crates/fineprint-core/src/casting/announce.rs:596",
         "crates/fineprint-core/src/casting/announce.rs:734",
         "crates/fineprint-core/src/casting/announce_tests.rs:860",
@@ -25074,7 +25094,7 @@
       "locations": [
         "crates/fineprint-core/src/api/host/instructions.rs:819",
         "crates/fineprint-core/src/api/host/stack.rs:884",
-        "crates/fineprint-core/src/api/host/tokens.rs:732",
+        "crates/fineprint-core/src/api/host/tokens.rs:736",
         "crates/fineprint-core/src/keywords/evergreen.rs:720",
         "crates/fineprint-core/src/keywords/evergreen.rs:738",
         "crates/fineprint-core/src/keywords/evergreen.rs:865",
@@ -25112,8 +25132,8 @@
     "702.16e": {
       "sha256": "122ed7555a52d40964cf8c1e659c90d8ce898d918f99319bcfa988fb51dcf5e5",
       "locations": [
-        "crates/fineprint-core/src/api/host/combat.rs:463",
-        "crates/fineprint-core/src/api/host/combat.rs:482",
+        "crates/fineprint-core/src/api/host/combat.rs:461",
+        "crates/fineprint-core/src/api/host/combat.rs:480",
         "crates/fineprint-core/src/keywords/evergreen.rs:722",
         "crates/fineprint-core/src/keywords/evergreen.rs:740",
         "crates/fineprint-core/src/keywords/evergreen.rs:883",
@@ -25269,7 +25289,7 @@
     "702.18": {
       "sha256": "6a9a7fb43dc8c4b2a44334b5a03fe3bd3d0c304eec877f5fcc4cc6e3045e4ae0",
       "locations": [
-        "crates/fineprint-core/src/api/host/combat.rs:350",
+        "crates/fineprint-core/src/api/host/combat.rs:348",
         "crates/fineprint-core/src/casting/announce.rs:596",
         "crates/fineprint-core/src/casting/announce.rs:734",
         "crates/fineprint-core/src/casting/announce_tests.rs:860",
@@ -25519,8 +25539,10 @@
     "702.21": {
       "sha256": "7894530984e3a3c3652fe741fffc3ae5f2b1645c3957b61d130bc9a07f2cc78a",
       "locations": [
+        "crates/fineprint-core/src/api/host/inline_tokens_tests.rs:504",
         "crates/fineprint-core/src/keywords/evergreen.rs:920",
         "crates/fineprint-core/src/keywords/evergreen.rs:923",
+        "crates/fineprint-core/src/layers/tests.rs:2971",
         "docs/SRS.md:1024"
       ]
     },
@@ -25590,8 +25612,8 @@
     "702.22c": {
       "sha256": "aa6ca80074ad72ed326091aeb27bdc819900b4d3db7f34ecccfeae6537ff51f7",
       "locations": [
-        "crates/fineprint-core/src/api/host/combat.rs:1017",
-        "crates/fineprint-core/src/api/host/combat.rs:969",
+        "crates/fineprint-core/src/api/host/combat.rs:1015",
+        "crates/fineprint-core/src/api/host/combat.rs:967",
         "crates/fineprint-core/src/combat/damage.rs:92",
         "crates/fineprint-core/tests/spec_keywords_combat_family.rs:1100"
       ]
@@ -25599,7 +25621,7 @@
     "702.22f": {
       "sha256": "6ca506eb9764a54d0d32d578d22d3383679305c2d58dbd695f782e87cd479535",
       "locations": [
-        "crates/fineprint-core/src/api/host/combat.rs:1017",
+        "crates/fineprint-core/src/api/host/combat.rs:1015",
         "crates/fineprint-core/src/combat/block.rs:270",
         "crates/fineprint-core/tests/spec_keywords_combat_family.rs:1100"
       ]
@@ -25614,7 +25636,7 @@
     "702.22i": {
       "sha256": "bbd84715698cd204a3fbafef01055096c2a212f5c67c0d3d7c59143017888c6f",
       "locations": [
-        "crates/fineprint-core/src/api/host/combat.rs:1612",
+        "crates/fineprint-core/src/api/host/combat.rs:1610",
         "crates/fineprint-core/src/combat/damage.rs:92",
         "crates/fineprint-core/tests/spec_keywords_combat_family.rs:1101"
       ]
@@ -25653,7 +25675,7 @@
     "702.22k": {
       "sha256": "202d1d0bc8b0600ab162f226f73239c4ef9da4a2eb33eed9a3153171eac18820",
       "locations": [
-        "crates/fineprint-core/src/api/host/combat.rs:969",
+        "crates/fineprint-core/src/api/host/combat.rs:967",
         "crates/fineprint-core/src/combat/damage.rs:17",
         "crates/fineprint-core/src/combat/damage.rs:1766",
         "crates/fineprint-core/src/combat/damage.rs:1772",
@@ -26661,7 +26683,7 @@
     "702.41a": {
       "sha256": "749a61bc4c1bafda9bc3e4fcdef3dc8436d7335994ae9695b3f7b8b9ebe0eff5",
       "locations": [
-        "crates/fineprint-core/src/api/host/combat.rs:153",
+        "crates/fineprint-core/src/api/host/combat.rs:151",
         "crates/fineprint-core/src/api/host/payments.rs:884",
         "crates/fineprint-core/src/api/host/trigger_keywords.rs:1118",
         "crates/fineprint-core/src/keywords/triggers.rs:101",
@@ -27450,8 +27472,8 @@
     "702.61a": {
       "sha256": "c47fa2e62c52b8f425a69df0f192b289063c74c9b15d142bd1b2adb6b334cc00",
       "locations": [
-        "crates/fineprint-core/src/api/host/combat.rs:153",
-        "crates/fineprint-core/src/api/host/combat.rs:214",
+        "crates/fineprint-core/src/api/host/combat.rs:151",
+        "crates/fineprint-core/src/api/host/combat.rs:212",
         "crates/fineprint-core/src/keywords/ext_a.rs:1501",
         "crates/fineprint-core/src/keywords/ext_a.rs:1518",
         "crates/fineprint-core/src/keywords/ext_a_tests.rs:1309",
@@ -27495,7 +27517,7 @@
     "702.62a": {
       "sha256": "ec3de4272530d0f5c2bb579d7393f3200410fbabc0eb95d1bb171395f01a3924",
       "locations": [
-        "crates/fineprint-core/src/api/host/combat.rs:2953",
+        "crates/fineprint-core/src/api/host/combat.rs:2951",
         "crates/fineprint-core/src/api/host/trigger_keywords.rs:1169",
         "crates/fineprint-core/src/api/host/trigger_keywords.rs:841",
         "crates/fineprint-core/src/api/host/triggers.rs:290",
@@ -27603,8 +27625,8 @@
     "702.64b": {
       "sha256": "c27882be56557745d57eee92b249dc83500ba2c75d85914486c125f032784e43",
       "locations": [
-        "crates/fineprint-core/src/api/host/combat.rs:3039",
-        "crates/fineprint-core/src/api/host/combat.rs:545",
+        "crates/fineprint-core/src/api/host/combat.rs:3037",
+        "crates/fineprint-core/src/api/host/combat.rs:543",
         "crates/fineprint-core/src/keywords/ext_b.rs:679",
         "crates/fineprint-core/src/keywords/ext_b.rs:685",
         "crates/fineprint-core/src/keywords/ext_b_tests.rs:726",
@@ -28040,7 +28062,7 @@
     "702.80": {
       "sha256": "f7b21c406094b8cb63a4257c76dc75f9a42a7ef059ca6881050668f48f9cbd98",
       "locations": [
-        "crates/fineprint-core/src/keywords/mod.rs:280",
+        "crates/fineprint-core/src/keywords/mod.rs:284",
         "crates/fineprint-core/src/keywords/triggers.rs:982",
         "crates/fineprint-core/src/keywords/triggers.rs:987",
         "crates/fineprint-core/tests/spec_keywords_trigger_family_support.rs:6"
@@ -28061,7 +28083,7 @@
     "702.80b": {
       "sha256": "09e40e5f164720a5c77d9f4970b4e641c137b4120991d65c0e33213a47740baa",
       "locations": [
-        "crates/fineprint-core/src/api/host/combat.rs:1858",
+        "crates/fineprint-core/src/api/host/combat.rs:1856",
         "crates/fineprint-core/src/events/exec.rs:748",
         "crates/fineprint-core/src/keywords/triggers.rs:984",
         "crates/fineprint-core/src/keywords/triggers.rs:988"
@@ -28377,7 +28399,7 @@
     "702.90": {
       "sha256": "bb25cd52421282c515a8e0ee195708f2a0a0ee157aab9af2adf016c801b56703",
       "locations": [
-        "crates/fineprint-core/src/keywords/mod.rs:282",
+        "crates/fineprint-core/src/keywords/mod.rs:286",
         "crates/fineprint-core/src/keywords/triggers.rs:1007",
         "crates/fineprint-core/src/keywords/triggers.rs:1014",
         "crates/fineprint-core/tests/spec_keywords_trigger_family_support.rs:6"
@@ -28411,7 +28433,7 @@
     "702.90d": {
       "sha256": "8f69ace59166aa068fe9d848ce3741a72bf0815f9a710cc671dba37ab2f60f06",
       "locations": [
-        "crates/fineprint-core/src/api/host/combat.rs:1858",
+        "crates/fineprint-core/src/api/host/combat.rs:1856",
         "crates/fineprint-core/src/events/exec.rs:748",
         "crates/fineprint-core/src/keywords/triggers.rs:1011",
         "crates/fineprint-core/src/keywords/triggers.rs:1016"
@@ -28973,7 +28995,7 @@
     "702.105a": {
       "sha256": "1da134221305db41e4cc494df7631f684fce795edd5e01bdcc8501dca73725b3",
       "locations": [
-        "crates/fineprint-core/src/api/host/combat.rs:1483",
+        "crates/fineprint-core/src/api/host/combat.rs:1481",
         "crates/fineprint-core/src/keywords/ext_c.rs:640",
         "crates/fineprint-core/src/keywords/ext_c.rs:656",
         "crates/fineprint-core/src/keywords/ext_c_tests.rs:480",
@@ -29500,7 +29522,7 @@
     "702.121a": {
       "sha256": "5a886290059a39d2f84f33dc7eafb79b3c19d5da0d4f7d9f29e8150661b92e6b",
       "locations": [
-        "crates/fineprint-core/src/api/host/combat.rs:1489",
+        "crates/fineprint-core/src/api/host/combat.rs:1487",
         "crates/fineprint-core/src/api/host/triggers.rs:64",
         "crates/fineprint-core/src/keywords/ext_c.rs:120",
         "crates/fineprint-core/src/keywords/ext_c.rs:905",
@@ -30767,7 +30789,7 @@
     "702.154a": {
       "sha256": "c52cfab41621d085b20e763983f4de5dcece968180dae63ca257e72b0d8cdf0d",
       "locations": [
-        "crates/fineprint-core/src/api/host/combat.rs:1405",
+        "crates/fineprint-core/src/api/host/combat.rs:1403",
         "crates/fineprint-core/src/api/host/triggers.rs:1144",
         "crates/fineprint-core/src/keywords/ext_d.rs:1627",
         "crates/fineprint-core/src/keywords/ext_d.rs:1653",
@@ -31055,8 +31077,8 @@
       "sha256": "84fe4b1e4dfec8991ba10efe66f0a21d6e5bb44b966464997398fc44be47b996",
       "locations": [
         "crates/fineprint-core/src/api/host/trigger_keywords.rs:920",
-        "crates/fineprint-core/src/keywords/mod.rs:285",
-        "crates/fineprint-core/src/keywords/mod.rs:320",
+        "crates/fineprint-core/src/keywords/mod.rs:289",
+        "crates/fineprint-core/src/keywords/mod.rs:324",
         "crates/fineprint-core/src/keywords/triggers.rs:1039",
         "crates/fineprint-core/src/keywords/triggers.rs:1043",
         "crates/fineprint-core/src/keywords/triggers.rs:1054",
@@ -31200,7 +31222,7 @@
       "sha256": "5313f133b6b3c9d18125e289b9946d156c863352f3646eecde4fcaf931519415",
       "locations": [
         "crates/fineprint-core/src/api/host/stack_tests.rs:387",
-        "crates/fineprint-core/src/api/host/tokens.rs:213",
+        "crates/fineprint-core/src/api/host/tokens.rs:217",
         "crates/fineprint-core/src/keywords/ext_d.rs:833",
         "crates/fineprint-core/src/keywords/ext_d.rs:851",
         "crates/fineprint-core/src/keywords/ext_d.rs:862",
@@ -34660,9 +34682,9 @@
         "crates/fineprint-core/src/api/host/token_entry_tests.rs:319",
         "crates/fineprint-core/src/api/host/token_entry_tests.rs:72",
         "crates/fineprint-core/src/api/host/token_entry_tests.rs:97",
-        "crates/fineprint-core/src/api/host/tokens.rs:432",
-        "crates/fineprint-core/src/api/host/tokens.rs:520",
-        "crates/fineprint-core/src/api/host/tokens.rs:556",
+        "crates/fineprint-core/src/api/host/tokens.rs:436",
+        "crates/fineprint-core/src/api/host/tokens.rs:524",
+        "crates/fineprint-core/src/api/host/tokens.rs:560",
         "crates/fineprint-core/src/casting/copies.rs:136",
         "crates/fineprint-core/src/casting/copies.rs:14",
         "crates/fineprint-core/src/casting/copies.rs:260",
@@ -34954,10 +34976,10 @@
         "crates/fineprint-core/src/api/host.rs:356",
         "crates/fineprint-core/src/api/host/token_entry_replacement_tests.rs:565",
         "crates/fineprint-core/src/api/host/token_entry_tests.rs:277",
-        "crates/fineprint-core/src/api/host/tokens.rs:452",
-        "crates/fineprint-core/src/api/host/tokens.rs:535",
-        "crates/fineprint-core/src/api/host/tokens.rs:641",
-        "crates/fineprint-core/src/api/host/tokens.rs:679",
+        "crates/fineprint-core/src/api/host/tokens.rs:456",
+        "crates/fineprint-core/src/api/host/tokens.rs:539",
+        "crates/fineprint-core/src/api/host/tokens.rs:645",
+        "crates/fineprint-core/src/api/host/tokens.rs:683",
         "crates/fineprint-core/src/api/host/transformed_tests.rs:807",
         "crates/fineprint-core/src/api/host/transformed_tests.rs:888",
         "crates/fineprint-core/src/effects/tokens.rs:57",
@@ -34975,15 +34997,19 @@
       "sha256": "369befb9e412d7b076a5b50b37780fd5540f6fcb2d259b31dee915ed69b6c30b",
       "locations": [
         "crates/fineprint-core/src/api/host/inline_tokens.rs:68",
-        "crates/fineprint-core/src/api/host/tokens.rs:307",
-        "crates/fineprint-core/src/api/host/tokens.rs:432",
+        "crates/fineprint-core/src/api/host/inline_tokens_tests.rs:1020",
+        "crates/fineprint-core/src/api/host/tokens.rs:311",
+        "crates/fineprint-core/src/api/host/tokens.rs:436",
         "crates/fineprint-core/src/effects/tokens.rs:127",
         "crates/fineprint-core/src/effects/tokens.rs:465",
         "crates/fineprint-core/src/effects/tokens.rs:791",
         "crates/fineprint-core/src/effects/tokens_tests.rs:582",
         "crates/fineprint-core/src/layers/copy.rs:491",
         "crates/fineprint-core/src/layers/copy.rs:84",
-        "crates/fineprint-core/src/layers/copy_tests.rs:642"
+        "crates/fineprint-core/src/layers/copy_tests.rs:642",
+        "crates/fineprint-core/tests/spec_api_inline_token_checks.rs:458",
+        "crates/fineprint-core/tests/spec_api_inline_token_checks.rs:465",
+        "crates/fineprint-core/tests/spec_api_inline_token_checks.rs:639"
       ]
     },
     "707.9a": {
@@ -35441,7 +35467,7 @@
         "crates/fineprint-core/src/api/host/stack_tests.rs:387",
         "crates/fineprint-core/src/api/host/stack_tests.rs:96",
         "crates/fineprint-core/src/api/host/token_entry_replacement_tests.rs:633",
-        "crates/fineprint-core/src/api/host/tokens.rs:530",
+        "crates/fineprint-core/src/api/host/tokens.rs:534",
         "crates/fineprint-core/src/events/state.rs:80",
         "crates/fineprint-core/src/resolve/mod.rs:42",
         "crates/fineprint-core/src/resolve/procedure.rs:423",
@@ -35458,7 +35484,7 @@
     "707.10g": {
       "sha256": "9a1fa761de9ce559e88da91b88ab7dabc4197bf7c87ffb9b589b95e660525409",
       "locations": [
-        "crates/fineprint-core/src/api/host/tokens.rs:535",
+        "crates/fineprint-core/src/api/host/tokens.rs:539",
         "crates/fineprint-core/src/api/host/transformed_tests.rs:629",
         "crates/fineprint-core/src/api/host/transformed_tests.rs:807",
         "crates/fineprint-core/src/events/state.rs:117",
@@ -35492,9 +35518,9 @@
         "crates/fineprint-core/src/api/host/resolve.rs:802",
         "crates/fineprint-core/src/api/host/stack_tests.rs:387",
         "crates/fineprint-core/src/api/host/token_entry_tests.rs:305",
-        "crates/fineprint-core/src/api/host/tokens.rs:441",
-        "crates/fineprint-core/src/api/host/tokens.rs:520",
-        "crates/fineprint-core/src/api/host/tokens.rs:713",
+        "crates/fineprint-core/src/api/host/tokens.rs:445",
+        "crates/fineprint-core/src/api/host/tokens.rs:524",
+        "crates/fineprint-core/src/api/host/tokens.rs:717",
         "crates/fineprint-core/src/effects/state.rs:139",
         "crates/fineprint-core/src/effects/state.rs:546",
         "crates/fineprint-core/src/layers/copy.rs:574",
@@ -35559,8 +35585,8 @@
       "sha256": "529cc595422aa8bbe785e24f737b5c03ef34db58be850137cfcb5134557c0546",
       "locations": [
         "crates/fineprint-core/src/api/host/payments.rs:757",
-        "crates/fineprint-core/src/api/host/tokens.rs:213",
-        "crates/fineprint-core/src/api/host/tokens.rs:441",
+        "crates/fineprint-core/src/api/host/tokens.rs:217",
+        "crates/fineprint-core/src/api/host/tokens.rs:445",
         "crates/fineprint-core/src/effects/state.rs:139",
         "crates/fineprint-core/src/effects/state.rs:546",
         "crates/fineprint-core/src/effects/state.rs:568",
@@ -38198,7 +38224,7 @@
     "725.1b": {
       "sha256": "0d882165c55e709b7f8021af7e9e62928ee7f146808ba728f85b60813e684ded",
       "locations": [
-        "crates/fineprint-core/src/support/smoke.rs:563",
+        "crates/fineprint-core/src/support/smoke.rs:545",
         "crates/fineprint-core/src/support/tests.rs:56",
         "crates/fineprint-core/src/turn/control.rs:1254",
         "crates/fineprint-core/src/turn/control.rs:1276",
@@ -40154,7 +40180,7 @@
     "800.4e": {
       "sha256": "6415aa6b5b090a8ef481e3831de87fbbd0ec309f3b5f05a47b5996aa9625ee35",
       "locations": [
-        "crates/fineprint-core/src/api/host/combat.rs:1709",
+        "crates/fineprint-core/src/api/host/combat.rs:1707",
         "crates/fineprint-core/tests/spec_api_multiplayer_departures.rs:269",
         "docs/SRS.md:585"
       ]
@@ -40374,7 +40400,7 @@
     "802.2": {
       "sha256": "bb8a104c4e2c742f6e55b6c606889234412dc7d044630ab7280fba622aeb0576",
       "locations": [
-        "crates/fineprint-core/src/api/host/combat.rs:740",
+        "crates/fineprint-core/src/api/host/combat.rs:738",
         "crates/fineprint-core/src/combat/attack.rs:151",
         "crates/fineprint-core/src/combat/attack.rs:18",
         "crates/fineprint-core/src/combat/attack_tests.rs:223",
@@ -40522,8 +40548,8 @@
     "805.10d": {
       "sha256": "c4dc79b3c6b6987f0b6bb3ae0fc4b363df4b8ec9d671ec634ae23ec75e0f5290",
       "locations": [
-        "crates/fineprint-core/src/api/host/combat.rs:2572",
-        "crates/fineprint-core/src/api/host/combat.rs:777",
+        "crates/fineprint-core/src/api/host/combat.rs:2570",
+        "crates/fineprint-core/src/api/host/combat.rs:775",
         "crates/fineprint-core/src/combat/block.rs:171"
       ]
     },
@@ -40536,7 +40562,7 @@
     "810.7": {
       "sha256": "28777d3d7c345851a62d59adca99e869733b8a57d2f75caa7fc582cf3d887fd8",
       "locations": [
-        "crates/fineprint-core/src/api/host/combat.rs:2572"
+        "crates/fineprint-core/src/api/host/combat.rs:2570"
       ]
     },
     "810.9": {

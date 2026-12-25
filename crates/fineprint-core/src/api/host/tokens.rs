@@ -147,11 +147,15 @@ fn token_abilities(i: usize, text: &str) -> Result<Vec<AbilityAST>, ChoiceError>
         .as_ref()
         .map_err(|e| ChoiceError::Procedure(e.clone()))?;
     let Some(mut abilities) = table.get(text).cloned() else {
-        // Inline keyword phrases outside the predefined vocabulary.
-        return Ok(vec![AbilityAST::Keyword(KeywordInstanceAST::new(
+        // Inline keyword phrases outside the predefined vocabulary. A phrase holds no parameters,
+        // so a keyword that needs one is no ability that the token could have (REQ-ING-008).
+        let k = KeywordInstanceAST::new(
             AbilityBase::new(format!("token{i}")),
             text.to_ascii_uppercase().replace(' ', "_"),
-        ))]);
+        );
+        crate::keywords::check_instance(&k)
+            .map_err(|why| DefinitionError::new(format!("invalid token: {why}")))?;
+        return Ok(vec![AbilityAST::Keyword(k)]);
     };
     // Inline specifications may list the same ability at another index.
     for ability in &mut abilities {

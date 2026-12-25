@@ -545,8 +545,9 @@ pub(super) fn cda_reads_board(abilities: &[AbilityAST]) -> bool {
 /// (all but `op`) grants, or why it is refused. Play and the check at registration
 /// ([`crate::api::check_inline_tokens`]) both use it, so neither accepts what the other refuses.
 ///
-/// Whether the name and the parameters are valid is the DSL's decision: the ability is serialized,
-/// as saving the match would do.
+/// Whether the name and the parameters are well-formed is the DSL's decision: the ability is
+/// serialized, as saving the match would do. Whether the keyword can work with these parameters is
+/// decided by [`crate::keywords::check_instance`] (REQ-DSL-014).
 pub(crate) fn granted_keyword(
     members: &BTreeMap<String, serde_json::Value>,
 ) -> Result<KeywordInstanceAST, String> {
@@ -563,10 +564,9 @@ pub(crate) fn granted_keyword(
         .map(|v| serde_json::from_value(v.clone()))
         .transpose()
         .map_err(|_| format!("the params of keyword {name:?} are not an object"))?;
-    match serde_json::to_value(&k) {
-        Ok(_) => Ok(k),
-        Err(e) => Err(e.to_string()),
-    }
+    serde_json::to_value(&k).map_err(|e| e.to_string())?;
+    crate::keywords::check_instance(&k)?;
+    Ok(k)
 }
 
 // CR 613.1c-f, 613.4: the registry also checks that each op belongs to its declared layer.
