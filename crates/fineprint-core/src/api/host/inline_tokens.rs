@@ -3,23 +3,26 @@
 // https://mozilla.org/MPL/2.0/.
 
 //! The check that every token instruction of a definition can be read and its token built, and that
-//! every modification of characteristics and every granted keyword can be carried out, as far as the
-//! definition alone tells, whatever kind of ability holds it (REQ-ING-007, REQ-ING-009,
-//! REQ-ING-010a).
+//! every modification of characteristics, every granted keyword and every destination of a moved card
+//! can be carried out, as far as the definition alone tells, whatever kind of ability holds it
+//! (REQ-ING-007, REQ-ING-009, REQ-ING-010a).
 //!
 //! The trial of the smoke test resolves only the spell, so it never creates the tokens and the
 //! effects of the other abilities. This check builds each of them with the functions that play uses
-//! and has no rules of its own about what a token, a modification or a keyword may say.
+//! and has no rules of its own about what a token, a modification, a keyword or a destination
+//! may say.
 //!
 //! [`check`] walks over the JSON of an ability. [`build`] reads what a token instruction says and
-//! [`refused`] what an effect or a modification says. A check of another instruction belongs into
-//! one of them.
+//! [`refused`] what an effect or a modification says. [`misplaced`] reads where an instruction or a
+//! replacement sends a card. A check of another instruction belongs into one of them.
 use super::tokens::{check_copy, token_card};
 use crate::choice::{DefinitionError, Interrupt};
-use crate::effects::{check_modifiers, copy_exceptions, inline_spec};
+use crate::effects::{check_modifiers, copy_exceptions, destination, inline_spec, never_returns};
 use crate::layers::statics::{check_resolved, check_static, defines_only_itself, granted_keyword};
 use fineprint_dsl::ability::{AbilityBase, KeywordInstanceAST, Layer, StaticEffect};
 use fineprint_dsl::card::{AbilityAST, CardDefinitionDSL, CardFaceDSL};
+use fineprint_dsl::effect::DurationAST;
+use fineprint_dsl::expr::Zone;
 use fineprint_dsl::vocab::RulesVocabulary;
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -131,6 +134,111 @@ fn refused_effects(map: &Map<String, Value>, installed: bool) -> Option<String> 
     None
 }
 
+/// Whether the selector `v` itself names the stack among its zones, without its predicates.
+fn lists_stack(v: &Value) -> bool {
+    let zones = v.get("zones").and_then(Value::as_array);
+    zones.is_some_and(|z| z.iter().any(|z| z == Zone::Stack.as_str()))
+}
+
+/// The target slots that `v` declares itself and whether each can hold an object on the stack.
+fn declared(v: &Value) -> BTreeMap<u64, bool> {
+    let mut slots = BTreeMap::new();
+    for t in v
+        .get("targets")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        if let Some(slot) = t.get("slot").and_then(Value::as_u64) {
+            *slots.entry(slot).or_default() |= t.get("selector").is_some_and(lists_stack);
+        }
+    }
+    slots
+}
+
+/// The target slots that an ability or a mode declares for the instructions in it.
+struct Scope {
+    /// The index of the scope around it.
+    outer: Option<usize>,
+    slots: BTreeMap<u64, bool>,
+}
+
+/// The scopes of an ability. Each part of it knows the index of its own, so no slot is copied for
+/// what is nested in it.
+#[derive(Default)]
+struct Scopes(Vec<Scope>);
+
+impl Scopes {
+    /// The scope of what `v` holds, where `v` is in the scope `outer`.
+    fn enter(&mut self, v: &Value, outer: Option<usize>) -> Option<usize> {
+        // An ability has its own targets, and so has the one that a granted keyword stands for.
+        let own = v.get("abilityId").is_some()
+            || v.get("op").and_then(Value::as_str) == Some("ADD_KEYWORD");
+        let outer = outer.filter(|_| !own);
+        let mut slots = declared(v);
+        // The effect of a modal ability can also name a slot of its chosen modes
+        // (`Script::select`). In a mode its own slots come first.
+        let mut chosen = BTreeMap::new();
+        let modes = v.get("modes").and_then(|set| set.get("modes"));
+        for mode in modes.and_then(Value::as_array).into_iter().flatten() {
+            for (slot, stack) in declared(mode) {
+                *chosen.entry(slot).or_default() |= stack;
+            }
+        }
+        for (slot, stack) in chosen {
+            slots.entry(slot).or_insert(stack);
+        }
+        if slots.is_empty() {
+            return outer;
+        }
+        self.0.push(Scope { outer, slots });
+        Some(self.0.len() - 1)
+    }
+
+    /// Whether the nearest declaration of `slot` around the scope `at` names the stack.
+    fn on_stack(&self, mut at: Option<usize>, slot: u64) -> bool {
+        while let Some(scope) = at.and_then(|i| self.0.get(i)) {
+            if let Some(stack) = scope.slots.get(&slot) {
+                return *stack;
+            }
+            at = scope.outer;
+        }
+        false
+    }
+}
+
+/// Why play would leave out `map` because of the zone that it moves a card to, now or when an exile
+/// ends (REQ-DSL-009, REQ-DSL-010, CR 112.1, 601.2a, 610.3). `on_stack` tells whether a target slot
+/// can hold an object on the stack.
+pub(super) fn misplaced(
+    map: &Map<String, Value>,
+    on_stack: impl Fn(u64) -> bool,
+) -> Option<String> {
+    let op = map.get("op").and_then(Value::as_str)?;
+    let to = match op {
+        "MOVE" | "SEARCH_LIBRARY" => map.get("toZone")?,
+        "MODIFY_EVENT" => map.get("set")?.get("to")?,
+        "EXILE_UNTIL" => {
+            let duration = serde_json::from_value::<DurationAST>(map.get("duration")?.clone());
+            if duration.is_ok_and(|d| never_returns(&d)) {
+                return None;
+            }
+            let objects = map.get("objects")?;
+            let aimed = objects.get("ref").is_some_and(|r| r == "TARGET")
+                && objects
+                    .get("slot")
+                    .and_then(Value::as_u64)
+                    .is_some_and(on_stack);
+            return (aimed || lists_stack(objects))
+                .then(|| format!("{op} from STACK: a spell can't return to this zone"));
+        }
+        _ => return None,
+    };
+    // Another name than that of a zone isn't judged here.
+    let why = destination(op, Zone::from_wire(to.as_str()?)?).err()?;
+    Some(format!("{why}: a card can't be moved to this zone"))
+}
+
 /// Why play would leave out the continuous effects or the modification `map`, if it can never carry
 /// them out, or if they would make a match impossible to save (REQ-ING-008).
 fn refused(map: &Map<String, Value>, installed: bool) -> Option<String> {
@@ -188,31 +296,35 @@ fn never_installed(f: &CardFaceDSL) -> bool {
     f.card_types.iter().any(|t| types.contains(&t.as_str()))
 }
 
-/// Reads every token instruction and every modification that `ability` of the face `f` states or a
-/// keyword in it stands for. The result is why play would leave out another part of it than a
-/// token, if it would.
+/// Reads every token instruction, every modification and every destination that `ability` of the
+/// face `f` states or a keyword in it stands for. The result is why play would leave out another
+/// part of it than a token, if it would.
 fn check(f: &CardFaceDSL, ability: &AbilityAST, seen: &mut Seen) -> Result<Option<String>, String> {
     let root = serde_json::to_value(ability).map_err(|e| e.to_string())?;
     // CR 604.3, 113.6a. A card that is never installed applies such an ability to itself.
     let installed = !(never_installed(f) && defines_only_itself(ability, &f.text));
     let mut fault = None;
-    let mut todo = vec![(root, 0, installed)];
-    while let Some((v, depth, installed)) = todo.pop() {
+    let mut scopes = Scopes::default();
+    let mut todo = vec![(root, 0, installed, None)];
+    while let Some((v, depth, installed, around)) = todo.pop() {
         if depth > MAX_DEPTH {
             return Err("abilities are nested too deeply".into());
         }
+        let scope = scopes.enter(&v, around);
         match v {
             Value::Object(map) => {
                 build(&map).map_err(reason)?;
-                fault = fault.or_else(|| refused(&map, installed));
+                fault = fault
+                    .or_else(|| refused(&map, installed))
+                    .or_else(|| misplaced(&map, |slot| scopes.on_stack(scope, slot)));
                 // The host carries out the static abilities of a keyword itself. The abilities in
                 // its parameters are those of the definition, and the walk reaches them there.
                 let expanded = expansion(&map, seen).into_iter();
-                todo.extend(expanded.map(|v| (v, depth + 1, false)));
-                todo.extend(map.into_iter().map(|(_, v)| (v, depth + 1, true)));
+                todo.extend(expanded.map(|v| (v, depth + 1, false, None)));
+                todo.extend(map.into_iter().map(|(_, v)| (v, depth + 1, true, scope)));
             }
             Value::Array(items) => {
-                todo.extend(items.into_iter().map(|v| (v, depth + 1, true)));
+                todo.extend(items.into_iter().map(|v| (v, depth + 1, true, scope)));
             }
             _ => {}
         }
@@ -221,10 +333,10 @@ fn check(f: &CardFaceDSL, ability: &AbilityAST, seen: &mut Seen) -> Result<Optio
 }
 
 /// REQ-ING-007, REQ-ING-008, REQ-ING-010a, CR 111.3, 613.1. Refuses a definition with a token
-/// instruction, a modification of characteristics or a granted keyword that play could not carry
-/// out, or with an effect that play leaves out because the match could not be saved with it, on any
-/// face and in any ability. The fault names the ability of the card. A fault of a token is reported
-/// before the others.
+/// instruction, a modification of characteristics, a granted keyword or a destination that play
+/// could not carry out, or with an effect that play leaves out because the match could not be saved
+/// with it, on any face and in any ability. The fault names the ability of the card. A fault of a
+/// token is reported before the others.
 pub(crate) fn check_inline_tokens(d: &CardDefinitionDSL) -> Result<(), String> {
     let mut seen = Seen::new();
     let mut first = None;
