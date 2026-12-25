@@ -1147,6 +1147,11 @@ mod tests {
 
     /// Grants the costed state trigger `t` to `id` by an effect.
     fn grant(w: &mut World, id: ObjectId) -> EffectId {
+        grant_ability(w, id, stateful("t", true))
+    }
+
+    /// Grants `ability` to `id` by an effect.
+    fn grant_ability(w: &mut World, id: ObjectId, ability: AbilityAST) -> EffectId {
         let timestamp = w.game.stamp_resolved_effect().unwrap();
         let effect = ContinuousEffect {
             source: None,
@@ -1156,7 +1161,7 @@ mod tests {
             is_cda: false,
             origin: EffectOrigin::Resolved,
             affected: Affected::Objects([id].into()),
-            modification: LayerModification::AddAbility(stateful("t", true)),
+            modification: LayerModification::AddAbility(ability),
         };
         w.game.register_effect(effect, None).unwrap()
     }
@@ -1193,25 +1198,33 @@ mod tests {
     /// it adds nothing.
     #[test]
     fn req_loop_001_req_event_002_only_used_up_state_triggers_are_in_the_position() {
-        let (mut w, land) = super::super::host_tests::world(2, 0);
-        assert_eq!(used_up(&w), None);
-        print(&mut w, land, stateful("t", false));
-        assert_eq!(place(&mut w), None);
-        let entry = w.play.stack.last().cloned().expect("on the stack");
-        let mut waits = w.clone();
-        waits.play.stack.clear();
-        waits.play.state_keys.clear();
-        // Without its instance the same entry would count.
-        assert!(used_up(&waits).is_some());
-        let crate::resolve::EntryKind::Triggered(t) = entry.kind else {
-            panic!("a trigger")
-        };
-        let snapshot = t.snapshot.as_deref().cloned().unwrap();
-        waits.play.waiting.push((t, snapshot));
-        assert_eq!(used_up(&waits), None);
-        w.pop_entry(entry.id);
-        assert_eq!(used_up(&w), None);
+        // A granted one is known by a key that names its grantor, not by its id.
+        for granted in [false, true] {
+            let (mut w, land) = super::super::host_tests::world(2, 0);
+            assert_eq!(used_up(&w), None);
+            if granted {
+                grant_ability(&mut w, land, stateful("t", false));
+            } else {
+                print(&mut w, land, stateful("t", false));
+            }
+            assert_eq!(place(&mut w), None);
+            let entry = w.play.stack.last().cloned().expect("on the stack");
+            let mut waits = w.clone();
+            waits.play.stack.clear();
+            waits.play.state_keys.clear();
+            // Without its instance the same entry would count.
+            assert!(used_up(&waits).is_some());
+            let crate::resolve::EntryKind::Triggered(t) = entry.kind else {
+                panic!("a trigger")
+            };
+            let snapshot = t.snapshot.as_deref().cloned().unwrap();
+            waits.play.waiting.push((t, snapshot));
+            assert_eq!(used_up(&waits), None);
+            w.pop_entry(entry.id);
+            assert_eq!(used_up(&w), None);
+        }
 
+        let (mut w, land) = super::super::host_tests::world(2, 0);
         print(&mut w, land, stateful("t", true));
         let before = w.loop_position();
         assert!(place(&mut w).is_some());
@@ -1260,6 +1273,8 @@ mod tests {
         enum By {
             Print,
             Effect,
+            /// The id of the granted ability has an `@` itself.
+            EffectAt,
             First,
             Second,
         }
@@ -1279,6 +1294,9 @@ mod tests {
                     By::Effect => {
                         grant(&mut w, all[on]);
                     }
+                    By::EffectAt => {
+                        grant_ability(&mut w, all[on], stateful("t@x", true));
+                    }
                     By::First => statics[0] += 1,
                     By::Second => statics[1] += 1,
                 }
@@ -1293,10 +1311,11 @@ mod tests {
             assert_eq!(raw.len(), by.len(), "{raw:?}");
             (used, raw)
         };
-        let cases: [(usize, &[By]); 8] = [
+        let cases: [(usize, &[By]); 9] = [
             (2, &[By::Print]),
             (1, &[By::Print]),
             (2, &[By::Effect]),
+            (2, &[By::EffectAt]),
             (2, &[By::Effect, By::Effect]),
             (2, &[By::First]),
             (2, &[By::Second]),
@@ -1343,6 +1362,17 @@ mod tests {
             print(&mut w, land, stateful(name, true));
             let used = place(&mut w).unwrap_or_else(|| panic!("{name}"));
             assert!(seen.insert(used), "{name}");
+        }
+        // While the object doesn't show the ability, an id that names no origin of the engine is
+        // still that of the definition, whole.
+        for name in ["t", "t@host.1", "t@effect.x", "t@"] {
+            let (mut w, land) = super::super::host_tests::world(2, 0);
+            print(&mut w, land, stateful(name, true));
+            let used = place(&mut w);
+            assert!(used.is_some(), "{name}");
+            w.permanents.set_face_down(land, true).unwrap();
+            assert!(w.triggered(land, name).is_none(), "{name}");
+            assert_eq!(used_up(&w), used, "{name}");
         }
     }
 
