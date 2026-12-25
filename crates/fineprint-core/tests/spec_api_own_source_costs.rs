@@ -1077,6 +1077,54 @@ fn req_dsl_007_a_replaced_early_symbol_is_paid() {
     }
 }
 
+/// REQ-CAST-001, CR 601.2h: the limit counts all symbols of the cost. With five, the source isn't
+/// a candidate after the first is paid either, although only four are left.
+#[test]
+fn req_cast_001_paid_symbols_count_for_the_limit() {
+    let costs = json!([tap(), sacrifice(), tap(), tap(), tap(), tap()]);
+    assert!(!offered_alone(&json!([composite(costs)]), false));
+}
+
+/// Pays a COMPOSITE of `costs`, next to one other artifact, while the first move of the source (a
+/// Food) is skipped. Returns the match at the question for an artifact, the source and the other.
+fn after_a_skipped_sacrifice(costs: Value) -> (Game, ObjectId, ObjectId) {
+    let (mut g, id) = Game::probe(&json!([composite(costs)]));
+    let other = g.spawn(OTHER);
+    let foods = json!({"zones":["BATTLEFIELD"],"pred":"HAS_SUBTYPE","value":{"name":"Food"}});
+    replaced(&mut g, "ZONE_CHANGE", &foods, &json!({"op":"SKIP"}));
+    g.begin(id);
+    (g, id, other)
+}
+
+/// REQ-CAST-001, REQ-EVENT-001, CR 601.2h, 118.11: a source that stays although it was sacrificed,
+/// with its {T} and {Q} paid early, is ready for {T} again and comes last in the next pick.
+#[test]
+fn req_cast_001_a_source_that_stays_after_an_early_untap_comes_last() {
+    let costs = json!([sacrifice_self(), tap(), untap(), sacrifice()]);
+    let (mut g, id, other) = after_a_skipped_sacrifice(costs);
+    let r = g.request();
+    assert_eq!(candidates(&r), [other, id]);
+    assert_eq!(r.default_on_timeout, pick(&[other]));
+    g.settle();
+    assert_eq!(g.life(), 21);
+    assert_eq!(g.board(PROBE), [id]);
+    assert!(g.board(OTHER).is_empty());
+}
+
+/// REQ-CAST-001, REQ-EVENT-001, CR 601.2h, 118.11: a source that stays although it was sacrificed
+/// after its {T} was paid as listed keeps its place by id.
+#[test]
+fn req_cast_001_a_source_that_stays_after_its_tap_keeps_its_place() {
+    let costs = json!([tap(), sacrifice_self(), sacrifice()]);
+    let (mut g, id, other) = after_a_skipped_sacrifice(costs);
+    let r = g.request();
+    assert_eq!(candidates(&r), [id, other]);
+    assert_eq!(r.default_on_timeout, pick(&[id]));
+    g.settle();
+    assert_eq!(g.life(), 21);
+    assert_eq!(g.board(OTHER), [other]);
+}
+
 /// REQ-DSL-007, REQ-EVENT-001, CR 118.11: the sacrifice after the early {T} is replaced too.
 #[test]
 fn req_dsl_007_the_move_after_an_early_tap_is_replaced() {

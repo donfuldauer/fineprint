@@ -1912,17 +1912,26 @@ fn own_symbols_paid_in_full_leave_the_source_last() {
         amount: 1,
     };
     assert_eq!(list(2, false, put), ids(&[SOURCE, 12]));
-    // An early {T} is paid like a listed one, also if a replacement keeps the source in play.
-    let mut fake = Fake::new();
-    let mut own = OwnSymbols::of(o(SOURCE), &symbols(1));
-    assert_eq!(
-        own.pay_early(&CostAction::Sacrifice, &ids(&[SOURCE])).len(),
-        1
-    );
-    fake.symbols = Some(own);
-    let action = CostAction::Sacrifice;
-    let list = cost_candidates(&fake, p(1), o(SOURCE), &action, &creature_sel());
-    assert_eq!(list, ids(&[SOURCE, 12]));
+    // Early payments count like listed ones, also if a replacement keeps the source in play:
+    // the last early one decides, or the last listed one if none was left to pay early.
+    for (n, listed, expected) in [
+        (1, 0, [SOURCE, 12]),
+        (2, 0, [12, SOURCE]),
+        (1, 1, [SOURCE, 12]),
+    ] {
+        let mut fake = Fake::new();
+        fake.tracks = true;
+        fake.symbols = Some(OwnSymbols::of(o(SOURCE), &symbols(n)));
+        for symbol in symbols(listed) {
+            fake = pay(&fake, &symbol).0;
+        }
+        let own = fake.symbols.as_mut().expect("tracked");
+        let early = own.pay_early(&CostAction::Sacrifice, &ids(&[SOURCE]));
+        assert_eq!(early.len(), n - listed);
+        let action = CostAction::Sacrifice;
+        let list = cost_candidates(&fake, p(1), o(SOURCE), &action, &creature_sel());
+        assert_eq!(list, ids(&expected), "{n} {listed}");
+    }
 }
 
 /// REQ-CAST-001, CR 118.3: what was picked together with the source must still fit once the
