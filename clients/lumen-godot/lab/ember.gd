@@ -85,7 +85,8 @@ func _sheet(what: String, copies: int, span: float) -> void:
 	for i in copies:
 		_cast[i].position = Vector3((i % row - (row - 1) / 2.0) * 1.75, 0, -1.6 if i < row else 1.6)
 		# Copies that shall be further in time start earlier. Take the picture at `span`.
-		_plan.append({"at": span - (i + 0.6) * span / copies, "do": _act.bind(_cast[i], what)})
+		# The web lab's picture is three frames further.
+		_plan.append({"at": span - (i + 0.6) * span / copies - 0.05, "do": _act.bind(_cast[i], what)})
 
 func _unhandled_input(event: InputEvent) -> void:
 	var click := event as InputEventMouseButton
