@@ -36,10 +36,7 @@ use fineprint_base::ids::{ObjectId, PlayerId};
 
 use crate::choice::{ChoiceContext, ChoiceError, Interrupt, PendingChoiceRequest};
 use crate::events::{GameEvent, Phase, Step};
-use crate::loops::{EngineFault, LoopVerdict};
-use crate::turn::heartbeat::{
-    HeartbeatHost, MAX_SETTLE_ITERATIONS, Observed, observe_loop, players_in_game,
-};
+use crate::turn::heartbeat::{Checks, HeartbeatHost, players_in_game, run_of_checks};
 use crate::turn::start::{GameStartHost, StartOptions, StartReport, run_game_start};
 use crate::turn::steps::{
     ExpiryPoint, Segment, TurnBasedRegistry, TurnHost, TurnReport, TurnState,
@@ -1281,8 +1278,8 @@ pub struct EndTurnReport {
 /// combat, then [`TurnScheduler::end_turn_now`]. The cleanup step then runs through
 /// `run_segment`, which stacks those triggers and repeats cleanup (CR 725.1f, CR 514.3a).
 ///
-/// If the state-based-action check ends the game or halts (CR 104.4b, or more than
-/// [`MAX_SETTLE_ITERATIONS`] passes, which pauses the match), nothing more is done.
+/// If the state-based-action check ends the game or halts (CR 104.4b, or a run of
+/// checks that uses up its budget, which pauses the match), nothing more is done.
 ///
 /// # Errors
 /// Any host interrupt.
@@ -1312,58 +1309,17 @@ pub fn end_the_turn<H: EndTurnHost + ?Sized>(
 /// abilities are put onto the stack." [`HeartbeatHost::sba_pass`] repeats while it performs
 /// something; [`HeartbeatHost::place_triggers`] is never called. Returns whether the game goes on.
 ///
-/// The loop detector sees every pass, as in the heartbeat: a position that repeats is a
+/// The checks are one run, as in the heartbeat ([`run_of_checks`]): a position that repeats is a
 /// mandatory loop (CR 104.4b), and so is one that differs only in growing numbers that nothing
-/// reads (docs/DECISIONS.md "#422"). A chain that never repeats halts after
-/// [`MAX_SETTLE_ITERATIONS`] passes: the match pauses for the host (SRS 12.1; docs/DECISIONS.md
-/// "#409 — What a match does when a work limit is exceeded").
+/// reads (docs/DECISIONS.md "#422"). Any other chain halts when the budget of the run is used up:
+/// the match pauses for the host (SRS 12.1; docs/DECISIONS.md "#436").
 fn check_sba_without_priority<H: EndTurnHost + ?Sized>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
     what: &str,
 ) -> Result<bool, Interrupt> {
-    let limit = settle_limit();
-    let mut passes = 0usize;
-    let mut run = crate::loops::GrowthRun::default();
-    loop {
-        if choices.loop_halted || observe_loop(host, choices, None, &mut run)? == Observed::Halted {
-            return Ok(false);
-        }
-        if passes >= limit {
-            let wide = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
-            let mut fault = EngineFault::step_budget_exceeded(wide(limit), wide(passes));
-            fault.details = format!(
-                "MAX_SETTLE_ITERATIONS={limit}: the state-based-action check of {what} did not \
-                 settle within {passes} passes"
-            );
-            host.loop_halt(LoopVerdict::StepBudgetExceeded(fault));
-            choices.loop_halted = true;
-            return Ok(false);
-        }
-        passes += 1;
-        let outcome = host.sba_pass(choices).map_err(Interrupt::from)?;
-        if !outcome.performed {
-            return Ok(players_in_game(host) > 0);
-        }
-    }
-}
-
-/// The passes one check may take: [`MAX_SETTLE_ITERATIONS`].
-#[cfg(not(test))]
-fn settle_limit() -> usize {
-    MAX_SETTLE_ITERATIONS
-}
-
-#[cfg(test)]
-thread_local! {
-    /// A smaller limit for tests, because a full chain takes minutes in a debug build.
-    pub(crate) static SETTLE_LIMIT: std::cell::Cell<usize> =
-        const { std::cell::Cell::new(MAX_SETTLE_ITERATIONS) };
-}
-
-#[cfg(test)]
-fn settle_limit() -> usize {
-    SETTLE_LIMIT.get()
+    let settled = run_of_checks(host, choices, Checks::Ending(what), &mut 0)?;
+    Ok(settled && players_in_game(host) > 0)
 }
 
 /// Ends the combat phase (REQ-TURN-003; CR 725.2: "follow these steps in order").

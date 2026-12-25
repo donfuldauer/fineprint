@@ -18266,7 +18266,7 @@ Local run with the new settings (4 cores, no cached `target/`): build 14.7 min, 
 7. *Costs.* A limit hit while casting or activating still reverses the action (CR 734.1); passing stays possible.
 8. *Report.* `EngineFaultEvent` with kind `WORK_LIMIT_EXCEEDED`, once per resolution or batch, to every player and spectator. `details` (instruction, count, limit, object, effect) reach only the trusted host.
 9. *Repeats.* Each occurrence is handled alone. A repeating position is still a mandatory loop (CR 104.4b).
-10. *Unchanged or hard.* The heartbeat `K_max` still pauses (SRS 12.1). The cleanup-step guard now does the same instead of failing (CR 514.3a), and so does the state-based-action check of "end the turn" and "end the combat phase": it shows every pass to the loop detector, so a position that repeats is a draw, and a chain that never repeats pauses after 10 000 passes. Nothing more of that process or of the resolution is carried out then. Invalid answers, replay divergence and broken invariants stay errors. At registration, a limit fault still fails the smoke test, and so it does in a scripted scenario.
+10. *Unchanged or hard.* The heartbeat `K_max` still pauses (SRS 12.1). The cleanup-step guard now does the same instead of failing (CR 514.3a), and so does the state-based-action check of "end the turn" and "end the combat phase": it shows every pass to the loop detector, so a position that repeats is a draw, and a chain that never repeats pauses after 10 000 passes (since #436: the budget of a run of checks). Nothing more of that process or of the resolution is carried out then. Invalid answers, replay divergence and broken invariants stay errors. At registration, a limit fault still fails the smoke test, and so it does in a scripted scenario.
 
 **Readings where the decision is silent:**
 
@@ -18289,7 +18289,7 @@ Local run with the new settings (4 cores, no cached `target/`): build 14.7 min, 
 **Consequences:** a typed error (`ChoiceError::WorkLimit`) is handled where the live host runs an instruction; component hosts still get it as an error. CR-094 records it with the new fault kind. This amends #29 (bus budget), #59 (`DRAW`), token counts, #63 (`REPEAT_WHILE`), #331 (budget pause for nested instructions), F95 (cleanup guard) and #394 (interim bound). #394 keeps X from 0 to 255; X times X tokens works up to X = 64. These cases stay as they are:
 
 - An overflow of a life total or a number of counters, and definition errors that are not limits, could still stall a match. #412 settles both: the number stays at the end of its range, and the smallest part that a definition can't carry out is left out.
-- A chain of state-based actions that never repeats runs to `K_max` on the normal path. That is #422.
+- A chain of state-based actions that never repeats runs to `K_max` on the normal path. That is #422. Its smaller budget is #436.
 - "If you do" sees that the action was not performed where the definition tests the action (`REFLEXIVE_TRIGGER.ifActionTaken`). Text of the form "You may X. If you do, Y" that is compiled to one `MAY` body tests the choice and not the events ("Bug sweep — 'You may X. If you do, Y' needs a possible X"), so Y is still carried out there.
 - `DESTROY` with thousands of creatures completes, but takes minutes (#423).
 
@@ -18485,7 +18485,7 @@ The unit test `req_api_002_malformed_granted_keyword_does_not_panic` of #426 ass
    - no permanent meets the condition of a state-based action that waits for a trigger of its own (see "Triggers that end a run").
 
    The check for a repeated hash stays. In doubt it is not a draw: the chain goes on until it ends or its budget is spent, and then the match pauses as in #409.
-2. *Budget.* A smaller budget for such runs is #436.
+2. *Budget.* A smaller budget for such runs is #436 (see "#436 — A budget for a run of state-based-action checks").
 3. *Event log.* Sealed, shared blocks of 64 batches and a short tail. An append copies at most the tail, also while a snapshot is held, and each snapshot keeps its own value. The canonical bytes are the same. `batches()` and `batches_since(index)` return a view instead of a slice.
 4. *SRS.* The wording for §12.1 item 2 is in `docs/HUMAN_QUEUE.md`.
 5. *Scope.* The heartbeat and the check while an effect ends the turn or the combat phase (#409) use the same detection.
@@ -18528,6 +18528,31 @@ Two more wrong draws of the same kind (something changes that no ability shows) 
 **Rationale:** CR 104.4b asks for "repeating a sequence of events with no way to stop", not for an identical position. No official ruling on growing numbers was found, so this is a judgement: if nothing reads the number, the next check does the same again. Under CR 704.3 triggers are put on the stack only after a check that performs nothing, so they can end the run only where a check spares the source of a waiting one, and there is no draw there. A wrong draw is worse than a missed one, hence a whitelist whose matches list every variant. Undoing a pass restores the snapshot, log included, so the log needs only cheap snapshots.
 
 **Alternatives:** a draw after N similar steps (a threshold may lie beyond N); a general proof; covering chains that use the stack; looking for the triggers of a Siege and their conditions instead of refusing every Siege with defense 0 (a trigger can come from many places, and one that is missed is a wrong draw); leaving the log out of the snapshot; one shared buffer with a length (an undo would mix two branches); a hash of the position with coarser numbers in the detector itself (it would change the loop hash of every match).
+
+## #436 — A budget for a run of state-based-action checks
+
+**Decision:** consecutive checks of state-based actions that each perform something (CR 704.3) are a run with a budget of its own. When it is used up, the match pauses.
+
+1. *Limits.* A run has at most 10 000 checks, of which at most 500 create objects. If the check that uses a limit up performed something, the match pauses before the next check. A check that performs nothing ends the run, also as the 10 000th.
+2. *Outcome.* `EngineFaultEvent` with kind `STEP_BUDGET_EXCEEDED`, as for `K_max`. It is no game result; the host decides. `details` names the limit and the number reached.
+3. *A new run begins* at the start of a settlement, after a check that performed nothing (so after every placement of triggers), after a question to a player, and when some players leave the game through a loop of theirs.
+4. *Order.* Before each check the loop detector comes first: a draw (CR 104.4b, #422), then `K_max`, then the budget of the run. When both limits of a run are used up at once, the check limit is named.
+5. *Scope.* The heartbeat and the check while an effect ends the turn or the combat phase (CR 725.1c, 725.2c) share one implementation. The limit of #409 for the latter is gone. The cleanup-step guard and `K_max` for everything else stay.
+6. *Configuration.* `LoopConfig` holds both limits next to `K_max`. A live match uses the defaults, as it does for `K_max`.
+7. *SRS.* The owner approved one sentence, at the end of §12.1 item 5.
+
+**Readings where the decision is silent:**
+
+- *A question* is seen by the next request id, which moves for replayed and resumed answers too. The check that asks still belongs to the old run; the count starts again with the next one.
+- *Automatic answers.* A context that answers for the players asks nobody, so its answers don't end a run. Otherwise a chain that asks in each check could go on for ever there.
+- *Creating checks* are counted over the whole run, not only in a row. What counts as an object is the reading of #409. A new object id after a zone change doesn't count.
+- *How the match knows.* The count of new objects of #409 is compared before and after the check, so a check inside a resolution doesn't count what the resolution created before. A token that a registered replacement effect creates in the event batch of the check itself isn't in that count, so the executed events are looked at too. If an instruction is left out, its new objects are taken back from the count, and the check created nothing.
+- *A host without a loop detector* keeps the error after `MAX_SETTLE_ITERATIONS` host calls in the heartbeat. While the turn or the combat phase ends, it has the default budget.
+- *Saves.* The counts are local to one settlement and are neither saved nor hashed. A restored match runs the settlement again and pauses at the same check.
+
+**Rationale:** the general budget of 1 000 000 steps is meant for long chains that use the stack. A run of checks that long makes a match look frozen. Finite chains must be able to finish (SRS 12.1): losing 9 000 life one at a time does. Checks that create objects get slower as the objects add up, hence the smaller number. Only checks are counted, never time, so every platform pauses at the same point.
+
+**Alternatives:** a smaller `K_max` (cuts off legal chains on the stack); a time limit (not deterministic); a draw (a limit is no loop); counting the triggers placed between two runs as well (a chain that uses the stack belongs to `K_max`); limits in the format (nobody needs them yet).
 
 ## #421 — Triggers, open actions, subgames and other live state in the match checkpoint
 
