@@ -69,7 +69,7 @@ func play(first: Dictionary, skip := 0) -> void:
 			_:
 				if state.paused: await _unpaused
 				# The engine works while the moment sinks in.
-				var both := Together.new()
+				var both := table.timeline.together()
 				both.add(table.timeline.wait.bind(moment_seconds if frame.events else quiet_seconds))
 				both.add(_think)
 				await both.done()

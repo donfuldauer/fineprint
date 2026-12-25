@@ -74,7 +74,7 @@ func invite(side: String, id: String) -> void:
 
 func _load(path: String) -> PackedScene:
 	if path not in _loading:
-		if ResourceLoader.load_threaded_request(path, "", true) != OK: return load(path)
+		if ResourceLoader.load_threaded_request(path) != OK: return load(path)
 		_loading.append(path)
 	while path in _loading and ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_IN_PROGRESS: await get_tree().process_frame
 	if path not in _loading: return load(path)

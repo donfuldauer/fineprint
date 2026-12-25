@@ -111,7 +111,7 @@ func _clash(before: TableView, hits: Array[Dictionary]) -> void:
 		fight.target = fight.blockers[0] if fight.blockers else TableView.attacking(c)
 		if ([fight.attacker, fight.target] + fight.blockers).any(func(id: String) -> bool: return id in by_target): fights.append(fight)
 	var told := {}
-	var all := Together.new()
+	var all := _timeline.together()
 	for i in fights.size():
 		var actor := _table.actor_of(fights[i].attacker)
 		if actor and _table.point(fights[i].target).is_finite():
@@ -179,7 +179,7 @@ func _resolve(top: Dictionary, view: TableView, hits: Array[Dictionary]) -> void
 		for e in hits: _wound(e)
 		return
 	var colors := _table.state.colors(top)
-	var all := Together.new()
+	var all := _timeline.together()
 	if hits.is_empty():
 		# Point out what a spell touched even when it deals no damage.
 		for id in _table.targets_of(top.objectId).slice(0, 4):
@@ -226,7 +226,7 @@ func _change_lives(before: TableView, after: TableView) -> void:
 
 ## Permanents that leave the battlefield, told by how they leave.
 func _depart(before: TableView, after: TableView) -> void:
-	var all := Together.new()
+	var all := _timeline.together()
 	var gone: Array[String] = []
 	var leaving := before.battlefield.filter(func(c: Dictionary) -> bool: return not after.on_table(c.objectId))
 	for i in leaving.size():
@@ -269,9 +269,9 @@ func _end(c: Dictionary, actor: CardActor, to: String, delay: float, before: Tab
 
 ## Big arrivals one after another, plain ones overlapping.
 func _arrive_all(arrivals: Array[Callable]) -> void:
-	var all := Together.new()
+	var all := _timeline.together()
 	for go in arrivals:
-		var one := Together.new()
+		var one := _timeline.together()
 		all.add(one.add.bind(go))
 		if arrivals.size() > 1:
 			one.add(_timeline.wait.bind(overlap))

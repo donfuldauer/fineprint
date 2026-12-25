@@ -12,7 +12,7 @@ class Watcher extends Logger:
 		problems.append("%s:%d %s %s %s" % [file, line, function, code, rationale])
 
 ## Seconds that a wait may take. The engine thinks in real time.
-const PATIENCE := 100.0
+const PATIENCE := 90.0
 
 var game: Main
 var failures := 0

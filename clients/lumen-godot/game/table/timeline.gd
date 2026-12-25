@@ -8,6 +8,7 @@ extends Node
 ## 0.6 .. 1.6.
 var speed := 1.0
 var _running: Array[Step] = []
+var _groups: Array[Together] = []
 
 class Step:
 	signal done
@@ -15,7 +16,23 @@ class Step:
 	var length := 0.0
 	var run: Callable
 
+## Forgets everyone who waits. Otherwise the waits would keep each other alive for ever.
+func _exit_tree() -> void:
+	for step in _running: _forget(step.done)
+	for group in _groups: _forget(group.one_ended)
+	_running.clear()
+	_groups.clear()
+
+func _forget(waited: Signal) -> void: for connection in waited.get_connections(): waited.disconnect(connection.callable)
+
+## Several coroutines at the same time.
+func together() -> Together:
+	var group := Together.new()
+	_groups.append(group)
+	return group
+
 func _process(delta: float) -> void:
+	_groups = _groups.filter(func(group: Together) -> bool: return group.is_open())
 	for step: Step in _running.duplicate():
 		step.age += delta * speed
 		var t := minf(1.0, step.age / step.length)

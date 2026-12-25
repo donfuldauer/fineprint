@@ -15,5 +15,9 @@ func _initialize() -> void:
 	await process_frame
 	var code: int = await test.call(&"run")
 	test.queue_free()
-	await process_frame
+	# The mixer lets go of sounds in its own time, which is not the time of a fast test.
+	root.get_node("Sound").free()
+	for i in 10:
+		OS.delay_msec(20)
+		await process_frame
 	quit(code)
