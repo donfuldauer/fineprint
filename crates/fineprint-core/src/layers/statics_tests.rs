@@ -192,3 +192,73 @@ fn req_layer_003_abilities_that_define_only_their_own_card() {
     assert!(!only(json!([first, on_self("4", types())])));
     assert!(!only(json!([first, defining(on_self("6", grant()))])));
 }
+
+/// REQ-LAYER-003. In a strict rebuild an effect that belongs to no layer is an error, also next to
+/// one that does. Otherwise it joins no group and the rest stays.
+#[test]
+fn req_layer_003_a_strict_group_refuses_an_effect_of_no_layer() {
+    let rule = json!({"type":"RULE","kind":"ZONE_RULE","zone":"GRAVEYARD",
+        "action":"LOSE_ABILITIES"});
+    let list = effects(json!([on_self("4", types()), rule]));
+    let parts = |strict| {
+        let how = Reading {
+            zone_effect: false,
+            text_pass: Some(false),
+            strict,
+        };
+        group_parts(&Definition, &list, how).map(|parts| parts.len())
+    };
+    assert_eq!(parts(false), Ok(1));
+    assert!(parts(true).expect_err("strict").contains("non-CHAR"));
+}
+
+/// Registration's answers, but the selector reads the words of this text, as play does.
+struct Worded(TextTokenStream);
+
+impl Known for Worded {
+    fn number(&self, value: Option<&PtValue>) -> Result<i64, String> {
+        Definition.number(value)
+    }
+    fn unbracketed(&self) -> Result<TextTokenStream, String> {
+        Definition.unbracketed()
+    }
+    fn selector(&self, sel: &ObjectSelectorAST) -> Result<ObjectSelectorAST, String> {
+        selector(sel, Zone::Battlefield, &self.0)
+    }
+}
+
+/// REQ-LAYER-001, CR 613.1c. A static ability that changes text is installed before any text is
+/// changed, so its selector can't depend on the text. A fixed word is fine, and so is a text word
+/// in another layer.
+#[test]
+fn req_layer_001_a_text_changing_static_ability_selects_without_text_words() {
+    use fineprint_dsl::text::{RewritableCategory, TextToken};
+    let known = Worded(
+        TextTokenStream::new(vec![TextToken::Word {
+            id: "w".into(),
+            category: RewritableCategory::ColorWord,
+            value: "red".into(),
+        }])
+        .expect("text"),
+    );
+    let words = json!({"op":"REPLACE_TEXT_WORD","category":"COLOR_WORD","from":"red","to":"blue"});
+    let refused = |layer: &str, m: &Value, color: Value, text_pass| {
+        let affected = json!({"pred":"HAS_COLOR","value":color});
+        let list = effects(json!([
+            {"type":"CHAR","layer":layer,"affected":affected,"modification":m}
+        ]));
+        let how = Reading {
+            zone_effect: false,
+            text_pass: Some(text_pass),
+            strict: false,
+        };
+        group_parts(&known, &list, how).err()
+    };
+    let why = refused("3", &words, json!({"textToken":"w"}), true).expect("refused");
+    assert!(why.contains("text-dependent"), "{why}");
+    assert_eq!(refused("3", &words, json!({"name":"red"}), true), None);
+    assert_eq!(
+        refused("6", &grant(), json!({"textToken":"w"}), false),
+        None
+    );
+}

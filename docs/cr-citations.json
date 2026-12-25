@@ -17021,6 +17021,7 @@
         "crates/fineprint-core/src/layers/statics.rs:1007",
         "crates/fineprint-core/src/layers/statics.rs:693",
         "crates/fineprint-core/src/layers/statics_tests.rs:143",
+        "crates/fineprint-core/src/layers/statics_tests.rs:230",
         "crates/fineprint-core/src/layers/tests.rs:453",
         "crates/fineprint-core/src/layers/tests.rs:560",
         "crates/fineprint-core/src/layers/text.rs:5",
