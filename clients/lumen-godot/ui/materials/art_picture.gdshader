@@ -15,7 +15,8 @@ instance uniform vec2 grade = vec2(1.0);
 /// 1: darkens the lower part for text. 2: darkens the rim, for a portrait in a ring.
 instance uniform float shade = 0.0;
 instance uniform vec2 lean = vec2(0.0);
-instance uniform vec4 hue : source_color = vec4(0.79, 0.82, 0.86, 1.0);
+// Without source_color: Godot would turn it into linear light, and the interface blends in sRGB.
+instance uniform vec4 hue = vec4(0.79, 0.82, 0.86, 1.0);
 /// 0..1 red flash of a portrait that was hurt.
 instance uniform float hurt = 0.0;
 

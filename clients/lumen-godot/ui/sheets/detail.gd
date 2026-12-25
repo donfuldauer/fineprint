@@ -6,6 +6,7 @@ extends UiSheet
 ## One card, large, with help for its keywords and what is true for it right now. In the gallery it
 ## also offers the five treatments and foil.
 
+signal browsed(face: CardFace)
 signal customized(face: CardFace, style: String, foil: bool)
 
 const STYLES: Dictionary[String, String] = {"standard": "Classic", "borderless": "Borderless", "comic": "Comic", "glass": "Stained glass", "retro": "Retro"}
@@ -40,6 +41,7 @@ func _ready() -> void:
 func step(by: int) -> void:
 	_at = posmod(_at + by, _faces.size())
 	_paint()
+	browsed.emit(_faces[_at])
 	UiKit.sfx("ui.click")
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -79,7 +81,9 @@ func _paint() -> void:
 	_glossary(face)
 	if _notes:
 		_divide("Right now")
-		for n in _notes: _add(UiKit.rich(n, &"RichBody", 15))
+		var list := VBoxContainer.new()
+		for n in _notes: list.add_child(UiKit.rich(n, &"RichBody", 15))
+		_add(list)
 	if _customize: _treatments(face)
 	_fit()
 

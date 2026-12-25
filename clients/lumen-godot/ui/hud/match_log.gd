@@ -27,7 +27,21 @@ func fill(rows: Array[Dictionary]) -> void:
 		line.add_child(UiKit.rich(r.text, &"RichLogSystem" if r.tone == "system" else &"RichLog", 14))
 		lines.add_child(line)
 	while lines.get_child_count() > KEEP: lines.get_child(0).free()
+	_fit()
 	if near: to_end()
+
+## Only as tall as its lines, up to `most`.
+var most := 400.0: set = _set_most
+func _set_most(v: float) -> void:
+	most = v
+	_fit()
+func _fit() -> void:
+	if not is_inside_tree(): return
+	_measure.call_deferred()
+
+func _measure() -> void:
+	var lines := (%Lines as Control).get_combined_minimum_size().y
+	size.y = minf(most, get_combined_minimum_size().y - (%Scroll as Control).get_combined_minimum_size().y + lines)
 
 func to_end() -> void:
 	if not is_inside_tree(): return

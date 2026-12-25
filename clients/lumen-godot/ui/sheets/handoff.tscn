@@ -55,8 +55,8 @@ size_flags_vertical = 3
 mouse_filter = 1
 
 [node name="Column" type="VBoxContainer" parent="Scroll/Center"]
-custom_minimum_size = Vector2(340, 0)
-theme_override_constants/separation = 8
+custom_minimum_size = Vector2(384, 0)
+theme_override_constants/separation = 4
 
 [node name="Seal" type="PanelContainer" parent="Scroll/Center/Column"]
 theme_type_variation = &"Seal"
@@ -70,9 +70,6 @@ pixels = 50
 modulate = Color(1, 0.94, 0.8, 1)
 size_flags_horizontal = 4
 
-[node name="Gap" type="Control" parent="Scroll/Center/Column"]
-custom_minimum_size = Vector2(0, 10)
-
 [node name="Text" type="Label" parent="Scroll/Center/Column"]
 theme_type_variation = &"PassTo"
 horizontal_alignment = 1
@@ -85,7 +82,7 @@ horizontal_alignment = 1
 autowrap_mode = 3
 
 [node name="Gap2" type="Control" parent="Scroll/Center/Column"]
-custom_minimum_size = Vector2(0, 14)
+custom_minimum_size = Vector2(0, 10)
 
 [node name="Ready" parent="Scroll/Center/Column" instance=ExtResource("4_primary_button")]
 unique_name_in_owner = true

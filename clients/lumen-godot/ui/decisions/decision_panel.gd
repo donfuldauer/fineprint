@@ -168,11 +168,14 @@ func _ready() -> void:
 ## The list of a docked choice scrolls before the panel covers too much of the table.
 func _fit() -> void:
 	if layout != "dock": return
+	if part("Title") is Label and UiKit.low(self):
+		(part("Title") as Label).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		part("Title").size_flags_horizontal = SIZE_EXPAND_FILL
 	var tall := get_viewport_rect().size.y
 	var most := tall - 176.0 if UiKit.low(self) else tall * 0.4 if UiKit.phone(self) else minf(tall * 0.52, 480.0)
 	var scroll := part("Scroll") as FitScroll
 	var rest := (scroll.get_parent() as Control).get_combined_minimum_size().y - scroll.get_combined_minimum_size().y
-	scroll.most = maxf(most - 34.0 - rest, 90.0)
+	scroll.most = maxf(most - 34.0 - rest, 48.0 if UiKit.low(self) else 90.0)
 
 ## Runs now and after every change.
 func watch(update: Callable) -> void:

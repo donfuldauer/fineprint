@@ -8,6 +8,7 @@ extends RefCounted
 ## Sizes in the scenes are pixels at the normal text size. `follow` sets the content scale of the
 ## window from its size, its density and the text size, so scenes, fonts and icons scale together.
 
+## The game sets these three. Clear them (`Callable()`) before quitting when they hold lambdas.
 ## func(face: CardFace, width: int) -> Texture2D. Awaited. `width` is in screen pixels.
 static var portrait: Callable
 ## func(symbol: String, size: int) -> Texture2D for a mana or cost symbol, in screen pixels.
@@ -32,11 +33,21 @@ static var _windows: Array[int] = []
 
 ## Keeps the scale of the window right from now on. Safe to call again.
 static func follow(node: Node) -> void:
+	_pad_buttons()
 	var window := node.get_window()
 	if window.get_instance_id() not in _windows:
 		_windows.append(window.get_instance_id())
 		window.size_changed.connect(rescale.bind(window))
 	rescale(window)
+
+## Godot binds the D-pad and the stick by itself, but no buttons to accept and cancel.
+static func _pad_buttons() -> void:
+	for pair: Array in [[&"ui_accept", JOY_BUTTON_A], [&"ui_cancel", JOY_BUTTON_B]]:
+		if InputMap.action_get_events(pair[0]).any(func(e: InputEvent) -> bool: return e is InputEventJoypadButton): continue
+		var press := InputEventJoypadButton.new()
+		press.button_index = pair[1]
+		press.device = -1
+		InputMap.action_add_event(pair[0], press)
 
 static func rescale(window: Window) -> void:
 	var factor := density() * rem(Vector2(window.size) / density()) / 16.0
@@ -61,8 +72,9 @@ static func rem(room: Vector2) -> float:
 static func room(node: CanvasItem) -> Vector2:
 	var window := node.get_window()
 	return node.get_viewport_rect().size * (window.content_scale_factor / density() if window else 1.0)
-static func phone(node: CanvasItem) -> bool: return room(node).x <= 600
-static func narrow(node: CanvasItem) -> bool: return room(node).x <= 760
+## Large text takes the room of a wide window, so it counts here too.
+static func phone(node: CanvasItem) -> bool: return minf(room(node).x, node.get_viewport_rect().size.x) <= 600
+static func narrow(node: CanvasItem) -> bool: return minf(room(node).x, node.get_viewport_rect().size.x) <= 760
 static func low(node: CanvasItem) -> bool: return room(node).y <= 480
 static func pixels(node: CanvasItem) -> float:
 	var window := node.get_window()
@@ -97,6 +109,7 @@ static func hue(colors: PackedStringArray) -> Color:
 
 ## An icon drawn sharp at `size` layout pixels.
 static func icon(name: String, size := 20) -> Texture2D:
+	if name == "": return null
 	var key := "%s:%d" % [name, size]
 	if key not in _icons:
 		var source := load("res://ui/icons/%s.svg" % name) as DPITexture
@@ -154,6 +167,19 @@ static func label(text: String, style: StringName = &"Label", wrap := false) -> 
 		out.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	return out
 
+## Sets the size and the height of the line as a part of the size, which a label can't do itself.
+static func tight(node: Label, size: int, line: float, font: Font = null) -> void:
+	var base := font if font else node.get_theme_font(&"font")
+	if base.has_meta(&"loose"): base = base.get_meta(&"loose")
+	var spare := roundi(base.get_height(size) - size * line)
+	var narrow := FontVariation.new()
+	narrow.base_font = base
+	narrow.spacing_top = -floori(spare * 0.5)
+	narrow.spacing_bottom = -ceili(spare * 0.5)
+	narrow.set_meta(&"loose", base)
+	node.add_theme_font_override(&"font", narrow)
+	node.add_theme_font_size_override(&"font_size", size)
+
 static func symbol_name(name: String) -> String:
 	if name in COLOR_NAMES: return COLOR_NAMES[name]
 	if name.is_valid_int(): return name + " generic"
@@ -207,4 +233,4 @@ static func buttons(node: Node) -> Array[BaseButton]:
 ## Puts the focus on the first control that can take it.
 static func focus_first(node: Node) -> void:
 	for c: Control in node.find_children("*", "Control", true, false):
-		if c.focus_mode == Control.FOCUS_ALL and c.is_visible_in_tree() and not (c is BaseButton and (c as BaseButton).disabled): return c.grab_focus()
+		if c.focus_mode == Control.FOCUS_ALL and c.is_visible_in_tree() and not (c is BaseButton and (c as BaseButton).disabled): return c.grab_focus(not by_keyboard)

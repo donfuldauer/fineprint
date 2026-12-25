@@ -36,7 +36,8 @@ func _sort() -> void:
 	if n <= 0:
 		n = maxi(1, floori((size.x + gap.x) / (least_width + gap.x)))
 		if not fill: n = mini(n, cells.size())
-	var width := (size.x - gap.x * (n - 1)) / n
+	# Whole pixels, so that a cell that asks for its rounded size settles at once.
+	var width := floorf((size.x - gap.x * (n - 1)) / n)
 	var y := 0.0
 	for start in range(0, cells.size(), n):
 		var row := cells.slice(start, start + n)

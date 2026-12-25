@@ -1,0 +1,153 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ui/menus/cosmetics.gd" id="1_cosmetics"]
+[ext_resource type="Theme" path="res://ui/theme.tres" id="2_theme"]
+[ext_resource type="Script" path="res://ui/parts/ui_button.gd" id="3_ui_button"]
+[ext_resource type="PackedScene" path="res://ui/parts/search_field.tscn" id="4_search_field"]
+[ext_resource type="PackedScene" path="res://ui/menus/ware_group.tscn" id="5_ware_group"]
+
+[sub_resource type="Gradient" id="gs"]
+colors = PackedColorArray(0.055, 0.043, 0.078, 0.58, 0.027, 0.02, 0.043, 0.92)
+
+[sub_resource type="GradientTexture2D" id="page"]
+gradient = SubResource("gs")
+width = 256
+height = 256
+fill = 1
+fill_from = Vector2(0.5, 0)
+fill_to = Vector2(0.5, 0.9)
+
+[sub_resource type="Gradient" id="gfoot"]
+offsets = PackedFloat32Array(0, 1)
+colors = PackedColorArray(0.0275, 0.0196, 0.0431, 0, 0.0275, 0.0196, 0.0431, 0.85)
+
+[sub_resource type="GradientTexture2D" id="foot"]
+gradient = SubResource("gfoot")
+width = 4
+height = 128
+fill_from = Vector2(0, 0)
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Gradient" id="ghead"]
+offsets = PackedFloat32Array(0, 0.84, 1)
+colors = PackedColorArray(0.0549, 0.0431, 0.0706, 0.96, 0.0549, 0.0431, 0.0706, 0.96, 0.0549, 0.0431, 0.0706, 0)
+
+[sub_resource type="GradientTexture2D" id="head"]
+gradient = SubResource("ghead")
+width = 4
+height = 128
+fill_from = Vector2(0, 0)
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Gradient" id="gunder"]
+offsets = PackedFloat32Array(0, 1)
+colors = PackedColorArray(0.8941, 0.7647, 0.5255, 1, 0.8941, 0.7647, 0.5255, 0)
+
+[sub_resource type="GradientTexture2D" id="under"]
+gradient = SubResource("gunder")
+width = 128
+height = 4
+fill_from = Vector2(0, 0)
+fill_to = Vector2(1, 0)
+
+[node name="Atelier" type="Control"]
+script = ExtResource("1_cosmetics")
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 0
+theme = ExtResource("2_theme")
+accessibility_name = "Atelier"
+
+[node name="Shade" type="TextureRect" parent="."]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+texture = SubResource("page")
+expand_mode = 1
+mouse_filter = 2
+
+[node name="Frame" type="VBoxContainer" parent="."]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/separation = 0
+
+[node name="Bar" type="MarginContainer" parent="Frame"]
+unique_name_in_owner = true
+theme_override_constants/margin_left = 38
+theme_override_constants/margin_top = 13
+theme_override_constants/margin_right = 38
+theme_override_constants/margin_bottom = 10
+
+[node name="Row" type="HBoxContainer" parent="Frame/Bar"]
+theme_override_constants/separation = 16
+
+[node name="Back" type="Button" parent="Frame/Bar/Row"]
+unique_name_in_owner = true
+script = ExtResource("3_ui_button")
+theme_type_variation = &"RoundButton"
+symbol = "back"
+symbol_size = 19
+least = Vector2(38.4, 38.4)
+icon_alignment = 1
+grow = 1.06
+accessibility_name = "Back to the main menu"
+tooltip_text = "Back to the main menu"
+size_flags_vertical = 4
+size_flags_horizontal = 4
+sfx = "ui.back"
+
+[node name="Heading" type="Label" parent="Frame/Bar/Row"]
+unique_name_in_owner = true
+theme_type_variation = &"H1"
+text = "Atelier"
+size_flags_horizontal = 3
+
+[node name="YourName" parent="Frame/Bar/Row" instance=ExtResource("4_search_field")]
+unique_name_in_owner = true
+symbol = "person"
+custom_minimum_size = Vector2(240, 38.4)
+
+[node name="Scroll" type="ScrollContainer" parent="Frame"]
+unique_name_in_owner = true
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+follow_focus = true
+
+[node name="Pad" type="MarginContainer" parent="Frame/Scroll"]
+unique_name_in_owner = true
+size_flags_horizontal = 3
+theme_override_constants/margin_left = 38
+theme_override_constants/margin_top = 8
+theme_override_constants/margin_right = 38
+theme_override_constants/margin_bottom = 24
+
+[node name="Body" type="VBoxContainer" parent="Frame/Scroll/Pad"]
+theme_override_constants/separation = 24
+
+[node name="Fields" parent="Frame/Scroll/Pad/Body" instance=ExtResource("5_ware_group")]
+unique_name_in_owner = true
+title = "Battlefield"
+least_width = 176.0
+
+[node name="Companions" parent="Frame/Scroll/Pad/Body" instance=ExtResource("5_ware_group")]
+unique_name_in_owner = true
+title = "Companion"
+most_width = 992.0
+
+[node name="Sleeves" parent="Frame/Scroll/Pad/Body" instance=ExtResource("5_ware_group")]
+unique_name_in_owner = true
+title = "Sleeve"
+most_width = 992.0
+
+[node name="Portraits" parent="Frame/Scroll/Pad/Body" instance=ExtResource("5_ware_group")]
+unique_name_in_owner = true
+title = "Portrait"
+most_width = 992.0

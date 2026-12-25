@@ -36,7 +36,7 @@ func _focus() -> void:
 	if not is_inside_tree(): return
 	if get_viewport().gui_get_focus_owner(): get_viewport().gui_release_focus()
 	var target := get_node_or_null(focus_target) as Control
-	if target: target.grab_focus()
+	if target: target.grab_focus(not UiKit.by_keyboard)
 	else: UiKit.focus_first(self)
 
 func _gui_input(event: InputEvent) -> void:
@@ -47,12 +47,12 @@ func _gui_input(event: InputEvent) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not (event is InputEventKey or event is InputEventJoypadButton or event is InputEventJoypadMotion): return
+	# Keys belong to the sheet while it is open, not to the table behind it.
+	get_viewport().set_input_as_handled()
 	if event.is_action_pressed(&"ui_cancel") and not sticky:
 		UiKit.sfx("ui.back")
 		dismiss()
 	elif not get_viewport().gui_get_focus_owner() and (event.is_action_pressed(&"ui_focus_next") or event.is_action_pressed(&"ui_down") or event.is_action_pressed(&"ui_accept")): _focus()
-	# Keys belong to the sheet while it is open, not to the table behind it.
-	if is_inside_tree(): get_viewport().set_input_as_handled()
 
 func dismiss() -> void:
 	if _done: return

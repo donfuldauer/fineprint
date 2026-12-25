@@ -22,7 +22,7 @@ var buttons: Array[UiButton] = []
 var _group := ButtonGroup.new()
 
 func _init() -> void: theme_type_variation = &"SegmentsBox"
-func _ready() -> void: if texts: build()
+func _ready() -> void: if texts and buttons.is_empty(): build()
 
 ## Fills it from code. `images` may hold textures, for example mana symbols.
 func setup(name_: String, texts_: PackedStringArray, values_: Array, now: Variant, symbols_ := PackedStringArray(), images: Array[Texture2D] = []) -> Segments:

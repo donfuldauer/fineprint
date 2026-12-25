@@ -22,7 +22,8 @@ instance uniform float glare = 0.0;
 instance uniform float chosen = 0.0;
 instance uniform float hover = 0.0;
 instance uniform float shadow = 0.55;
-instance uniform vec4 hue : source_color = vec4(0.894, 0.765, 0.525, 1.0);
+// Without source_color: Godot would turn it into linear light, and the interface blends in sRGB.
+instance uniform vec4 hue = vec4(0.894, 0.765, 0.525, 1.0);
 /// Crops the picture for thumbnails: position and size within the texture.
 instance uniform vec4 region = vec4(0.0, 0.0, 1.0, 1.0);
 

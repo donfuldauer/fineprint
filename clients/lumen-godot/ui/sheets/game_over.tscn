@@ -72,6 +72,7 @@ size_flags_vertical = 3
 mouse_filter = 1
 
 [node name="Column" type="VBoxContainer" parent="Scroll/Center"]
+unique_name_in_owner = true
 theme_override_constants/separation = 13
 
 [node name="Seal" type="PanelContainer" parent="Scroll/Center/Column"]

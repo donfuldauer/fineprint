@@ -8,6 +8,8 @@ extends PanelContainer
 signal typed(text: String)
 signal submitted
 
+## Icon in front. "" for none.
+@export var symbol := "search"
 var text: String:
 	get: return (%Edit as LineEdit).text
 	set(v): (%Edit as LineEdit).text = v
@@ -18,6 +20,9 @@ func setup(label: String, placeholder: String) -> SearchField:
 	return self
 
 func _ready() -> void:
+	var icon: UiIcon = $Row/Icon
+	icon.symbol = symbol
+	icon.visible = symbol != ""
 	var edit := %Edit as LineEdit
 	edit.text_changed.connect(typed.emit)
 	edit.text_submitted.connect(func(_t: String) -> void: submitted.emit())

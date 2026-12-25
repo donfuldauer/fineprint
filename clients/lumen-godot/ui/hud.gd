@@ -70,6 +70,9 @@ func _input(event: InputEvent) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if not is_visible_in_tree() or not event.is_pressed(): return
 	if event.is_action_pressed(&"ui_cancel") and _close_small(): return accept_event()
+	if event is InputEventJoypadButton and (event as InputEventJoypadButton).button_index == JOY_BUTTON_START:
+		open_menu()
+		return accept_event()
 	var key := event as InputEventKey
 	if key and not key.echo and key.keycode == KEY_L and not key.is_command_or_control_pressed() and not key.alt_pressed:
 		open_log(not (%Log as Control).visible)
@@ -143,7 +146,8 @@ func _fit() -> void:
 	(%Ticker as Control).custom_minimum_size.x = 0
 	var log_box := %Log as Control
 	log_box.position = Vector2(pad, pad + 48.0)
-	log_box.size = Vector2(minf(304.0, size.x - 32.0), minf(size.y * 0.56, 480.0))
+	log_box.size.x = minf(304.0, size.x - 32.0)
+	(log_box as MatchLog).most = minf(size.y * 0.56, 480.0)
 	var dock := %Dock as Control
 	var width := 208.0 if low else minf(201.6, size.x * 0.52) if phone else 232.0 if small else 288.0
 	if phone and not folded: width = size.x - pad * 2.0

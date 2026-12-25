@@ -36,7 +36,10 @@ func fill(r: UiTypes.GameOver) -> void:
 		left.emit())
 
 func _ready() -> void:
-	(%Title as Label).add_theme_font_size_override(&"font_size", roundi(clampf(get_viewport_rect().size.y * 0.1, 41.6, 80.0)))
+	(%Column as Control).custom_minimum_size.x = minf(544.0, get_viewport_rect().size.x - 32.0)
+	var letter := roundi(clampf(get_viewport_rect().size.y * 0.1, 41.6, 80.0))
+	UiKit.tight(%Title, letter, 1.25)
+	(%Title as Label).set_instance_shader_parameter(&"height", letter * 1.25)
 	(%Seal as Control).visible = not UiKit.low(self)
 	(%Rays as Control).set_instance_shader_parameter(&"moving", 0.0 if UiKit.still else 1.0)
 	if UiKit.still: return
