@@ -983,3 +983,6 @@ fn req_loop_001_req_core_004_a_face_down_reader_changes_no_verdict() {
         assert_eq!(end(w).0, expected, "face down: {face_down}");
     }
 }
+
+#[path = "run_budget_tests.rs"]
+mod run_budget;

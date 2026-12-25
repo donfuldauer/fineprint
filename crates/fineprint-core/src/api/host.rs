@@ -994,7 +994,10 @@ impl HeartbeatHost for World {
         if self.game_over.is_some() || self.play.loop_paused {
             None
         } else {
-            Some(Default::default())
+            let config = crate::loops::LoopConfig::default();
+            #[cfg(test)]
+            let config = work_limits::with_test_limits(config);
+            Some(config)
         }
     }
     fn loop_objects(&self) -> Vec<ObjectId> {
@@ -1072,7 +1075,11 @@ impl HeartbeatHost for World {
     /// One real state-based-action pass through [`perform_all_replaced`], then the game-end
     /// check. Nothing once the game is over.
     fn sba_pass(&mut self, choices: &mut ChoiceContext<'_>) -> Result<SbaOutcome, BusInterrupt> {
-        self.work_scope(|w| w.run_sba_pass(choices))
+        self.work_scope(|w| w.note_created(|w| w.run_sba_pass(choices)))
+    }
+
+    fn check_created_objects(&self) -> bool {
+        self.last_check_created()
     }
 
     fn place_triggers(
