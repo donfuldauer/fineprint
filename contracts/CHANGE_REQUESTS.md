@@ -2148,3 +2148,26 @@ no draw ran for 1,000,000 checks, and the match looked frozen
 Consumers affected: hosts that implement `HeartbeatHost` and create objects in a
 check should override the new method. Clients see a pause earlier than before.
 Saves and replays keep their format.
+
+## CR-106 — Live hosts refuse `ModeAST.cost` on triggered abilities (#447)
+Requested by: #447   Kind: additive   Status: open
+
+Change: a note on CR-051, which added the optional `cost` to every mode. A live
+host refuses it on a mode of a `TRIGGERED` ability: registration makes the
+definition UNSUPPORTED, and an override with it is rejected. If the format's
+policy lets such a card in, `CHOOSE_MODES` doesn't offer that mode and an
+`EngineFaultEvent` of kind `"DEFINITION_ERROR"` is reported (CR-104). If too few
+modes are left, the trigger is removed with `RemovedReason::DefinitionError`. The
+schema does not change, and the parser still reads the member there.
+
+Modes of spells and activated abilities are unchanged: a selected mode adds its
+cost, and `CHOOSE_MODES.mode_costs` lists it. The modes of a `CHOOSE_MODE`
+instruction have no `cost`, so they are not affected.
+
+Why: REQ-ING-008, REQ-DSL-006, REQ-EVENT-002. No step of putting a triggered
+ability on the stack determines or pays a cost (CR 603.3c, 603.3d), so the mode
+happened for free (docs/DECISIONS.md "#447 — A cost on a mode of a triggered
+ability is refused").
+
+Consumers affected: authors and parsers write an optional payment in a trigger
+with `MAY` or `UNLESS` in its effect. Saves and replays keep their format.
