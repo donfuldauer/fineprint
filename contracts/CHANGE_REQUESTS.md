@@ -2084,3 +2084,38 @@ Consumers affected: Rust code that builds a `ReplayLoadResult` literal or
 destructures it exhaustively must add the field. Binding clients that load a
 prefix can read the new member; those that ignore it keep working. Existing logs
 load.
+
+## CR-104 — Definition errors in a live match: fault kind and typed error (#412)
+Requested by: #412   Kind: additive   Status: open
+
+Change: `EngineFaultEvent.kind` (SRS §15.4, REQ-NET-004) gains the value
+`"DEFINITION_ERROR"` (`loops::DEFINITION_ERROR`). The match goes on after it, as
+after `"WORK_LIMIT_EXCEEDED"`. `details` stays null for every viewer. The schema
+does not change: `kind` is already free text. `"WORK_LIMIT_EXCEEDED"` is now also
+reported when a life total, a number of counters or marked damage stays at the
+end of the 64-bit range.
+
+In fineprint-core:
+- `ChoiceError::Definition(Box<DefinitionError>)` is new, with
+  `choice::DefinitionError` (instruction, ability, object, effect, message) and
+  `ChoiceError::explain` for the text the trusted host may see.
+- `WorkLimitKind::Number`, `NoResolveReason::NotCarriedOut`,
+  `RemovedReason::DefinitionError`, `StopReason::UnpayableCost`,
+  `PayStopReason::DefinitionError` and `ActivateStopReason::DefinitionError` are
+  new.
+- Provided trait methods: `InterpEnv::reports_definition_errors`,
+  `PayState::note_definition_error` and `CastState::cost_objects_missing`.
+- A share of a prevention above the damage of its source is
+  `ChoiceError::Invalid`, no longer `ChoiceError::Procedure`. A malformed
+  target slot, set of modes or X range is `ChoiceError::Definition`, and
+  `place_triggers` removes such a trigger instead of failing.
+- `ApiError` does not change.
+
+Why: REQ-API-002, REQ-CAST-002, REQ-NET-004. A definition that could not be
+carried out refused every answer, so the match could not continue
+(docs/DECISIONS.md "#412 — What a match does when a definition can't be carried
+out").
+
+Consumers affected: Rust code that matches these enums exhaustively. Clients that
+show engine faults can meet the new kind and must not treat it as a pause. Saves
+and replays keep their format.

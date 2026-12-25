@@ -45,6 +45,7 @@
 
 #![deny(missing_docs)]
 
+mod definition;
 mod error;
 mod generate;
 mod limit;
@@ -60,6 +61,8 @@ use core::fmt;
 use fineprint_base::encode::{CanonicalEncode, put_variant};
 use fineprint_base::ids::{ObjectId, PlayerId};
 
+pub use definition::DefinitionError;
+pub(crate) use definition::definition_errors;
 pub use error::ChoiceError;
 pub use generate::{
     Generated, ResolvedCandidates, ResolvedChoice, ResolvedDivision, generate_request,

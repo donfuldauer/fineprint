@@ -4,7 +4,7 @@
 
 //! Entry replacements of created tokens (#400), and entering tapped. Synthetic cards only (R5).
 use super::super::test_support::{P1, P2, defs};
-use super::host_tests::world;
+use super::host_tests::{faults, world};
 use super::*;
 use crate::choice::{ChoicePayload, ChoiceSession, PendingChoiceRequest, Status};
 use crate::effects::EffectHost;
@@ -769,7 +769,8 @@ fn req_core_006_choices_follow_the_final_controllers() {
     }
 }
 
-/// REQ-EVENT-001. An operation the entry plan does not support fails for a card and for a token.
+/// REQ-EVENT-001, REQ-CAST-002. CR 614.1c. An operation the entry plan does not support is left
+/// out, with a fault, for a card and for a token, which enter all the same.
 #[test]
 fn req_event_001_unsupported_entry_operation_fails_alike() {
     let (mut w, _) = world(3, 0);
@@ -789,10 +790,18 @@ fn req_event_001_unsupported_entry_operation_fails_alike() {
         cause: ZoneChangeCause::Other,
     };
     for event in [enter, create(&mut w, def(), P1)] {
-        let error = ChoiceSession::start(w.clone(), batch(vec![event]))
-            .err()
-            .unwrap();
-        assert!(error.to_string().contains("unsupported entry replacement"));
+        let before = w.permanents.ids().len();
+        let session = ChoiceSession::start(w.clone(), batch(vec![event])).unwrap();
+        let Status::Done { state, .. } = session.status() else {
+            panic!("no question")
+        };
+        assert_eq!(state.permanents.ids().len(), before + 1);
+        let [(kind, details)] = &faults(state)[..] else {
+            panic!("one fault")
+        };
+        assert_eq!(kind, crate::loops::DEFINITION_ERROR);
+        assert!(details.contains("unsupported entry replacement"));
+        assert!(details.contains("other"), "{details}");
     }
 }
 

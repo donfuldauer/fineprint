@@ -371,9 +371,14 @@ fn failure(msg: impl Into<String>) -> Interrupt {
     Interrupt::Error(ChoiceError::Procedure(msg.into()))
 }
 
+/// Part of a definition can't be carried out ([`crate::choice::definition_errors`]).
+fn broken(msg: impl Into<String>) -> Interrupt {
+    crate::choice::DefinitionError::new(msg).into()
+}
+
 /// A malformed expression (REQ-DSL-003).
 fn interp_err(e: InterpError) -> Interrupt {
-    failure(format!("interpreter: {e}"))
+    broken(format!("interpreter: {e}"))
 }
 
 /// The host as the interpreter's environment.

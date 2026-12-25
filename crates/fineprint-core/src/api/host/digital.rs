@@ -41,7 +41,7 @@ impl Digital {
     }
 }
 fn invalid() -> Interrupt {
-    failure("invalid digital instruction".into())
+    broken("invalid digital instruction")
 }
 
 fn pick(
@@ -80,7 +80,7 @@ fn pick(
         value: ChoiceValue::Text(s),
     } = answer
     else {
-        return Err(invalid());
+        return Err(failure("expected a digital choice".into()));
     };
     values.iter().position(|v| v == &s).ok_or_else(invalid)
 }
@@ -146,9 +146,7 @@ impl World {
             );
         }
         Arc::make_mut(&mut self.defs).insert(card, changed);
-        self.game = crate::layers::statics::rebuild(&Board::of(self).static_inputs(), false)
-            .map_err(|e| failure(e.to_string()))?;
-        Ok(())
+        self.rebuild_statics()
     }
     pub(super) fn digital_clear(
         &mut self,
@@ -489,7 +487,7 @@ impl World {
 
 #[cfg(test)]
 mod tests {
-    use super::super::host_tests::{with_choices, world};
+    use super::super::host_tests::{left_out, with_choices, world};
     use super::*;
     use crate::api::test_support::{P1, P2};
     use fineprint_dsl::expr::ValueExpressionAST;
@@ -547,7 +545,13 @@ mod tests {
     fn req_fmt_004_seek_keeps_order_and_gate() {
         let (mut w, source) = world(6, 0);
         with_choices(w.clone(), move |w, c| {
-            assert!(act(w, c, source, P1, json!({"kind":"SEEK"})).is_err())
+            assert!(left_out(w, |w| act(
+                w,
+                c,
+                source,
+                P1,
+                json!({"kind":"SEEK"})
+            )))
         });
         w.format = Arc::new(crate::format::digital_1::preset());
         with_choices(w, move |w, c| {
@@ -712,7 +716,7 @@ Ok::<(),Interrupt>(())
                 json!({"kind":"SEEK","unexpected":true}),
                 json!({"kind":"CONJURE","definition":"missing"}),
             ] {
-                assert!(act(w, c, id, P1, args).is_err());
+                assert!(left_out(w, |w| act(w, c, id, P1, args)));
             }
             for _ in 0..2 {
                 act(w, c, id, P1, json!({"kind":"DOUBLE_TEAM"})).unwrap();

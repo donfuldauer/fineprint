@@ -747,3 +747,49 @@ fn req_test_001_live_paired_setup() {
     s.format = "LIVE:unknown".into();
     assert!(build_err(&s).contains("unknown live"));
 }
+
+/// REQ-ING-008, REQ-ING-010, REQ-TEST-001. A live scenario fails if a definition can't be carried out,
+/// although a match would go on. The same script passes with a definition that can.
+#[test]
+fn req_ing_010_live_scenario_fails_for_a_definition_error() {
+    use fineprint_dsl::card::CardDefinitionDSL;
+    use serde_json::json;
+    let odd = json!({"ATTR":{"ref":"BOUND","var":"$Z","attr":"POWER"}});
+    for (amount, fine) in [(json!({"LITERAL":3}), true), (odd, false)] {
+        let mut def: serde_json::Value = serde_json::from_slice(GREEN_2_2_JSON).unwrap();
+        def["cardDefId"] = json!("test.gainer");
+        def["faces"][0]["abilities"] = json!([{"kind":"ACTIVATED","abilityId":"gain",
+            "cost":[{"cost":"PAY_LIFE","amount":{"LITERAL":1}}],
+            "effect":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":amount}]}]);
+        let card = serde_json::from_value::<CardDefinitionDSL>(def).unwrap();
+        let card = card.seal().unwrap();
+        let mut input: serde_json::Value = serde_json::from_str(&sample()).unwrap();
+        input["format"] = json!("LIVE");
+        input["cardDatabase"]["definitionHashes"]["test.gainer"] = json!(card.definition_hash);
+        input["battlefield"].as_array_mut().unwrap().push(json!(
+            {"id":"gainer","card":"test.gainer","owner":"p1"}));
+        let ask = |chooser: &str, answer: serde_json::Value| json!({"expect":{"chooser":chooser,"choiceType":"PRIORITY_ACTION"},"answer":answer});
+        let pass = json!({"type":"PASS_PRIORITY"});
+        let activate = json!({"type":"ACTIVATE","object":"gainer","ability_id":"gain"});
+        input["script"] = json!([
+            ask("p1", activate),
+            ask("p1", pass.clone()),
+            ask("p2", pass)
+        ]);
+        input["assertions"] = json!([{"kind":"life","player":"p1","equals":22}]);
+        let mut h = host();
+        h.add_card(card).unwrap();
+        let scenario = parse_scenario(input.to_string().as_bytes()).unwrap();
+        let report = run_scenario(&scenario, &mut h);
+        assert_eq!(report.passed, fine, "{}", report.to_text());
+        if !fine {
+            // The ability was activated; its resolution is what fails.
+            let failure = report.script_error.expect("a script failure");
+            assert_eq!(failure.step, 2);
+            assert!(
+                failure.message.contains("instruction=GAIN_LIFE"),
+                "{failure:?}"
+            );
+        }
+    }
+}

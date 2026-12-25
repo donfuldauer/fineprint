@@ -4,10 +4,10 @@
 
 //! Inline tokens with ability phrases that name no keyword, and granted keywords that no saved match
 //! can hold. Synthetic definitions only.
-use super::host_tests::{with_choices, world};
+use super::host_tests::{faults, with_choices, world};
 use super::inline_tokens::check_inline_tokens;
 use super::*;
-use crate::api::test_support::{P1, config, defs};
+use crate::api::test_support::{P1, P2, config, defs};
 use crate::api::{IRulesEngine, MatchSessionId, PlayerAction, RulesEngine};
 use crate::choice::{ChoicePayload, ChoiceResponse as R};
 use crate::format::{DeckEntry, DeckSubmission, PolicyAction, TimeoutPolicy};
@@ -18,6 +18,7 @@ use fineprint_dsl::card::{AbilityAST, FaceKind, LayoutBehavior, SupportStatus};
 use fineprint_dsl::effect::Instruction;
 use fineprint_dsl::mana::ManaCostDSL;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 /// Names that no keyword can have after a phrase was turned into an id.
 const MALFORMED: [&str; 4] = ["", "double-strike", "\u{221e}", "1st"];
@@ -286,8 +287,8 @@ fn req_ing_007_nested_keywords_are_bounded() {
     }
 }
 
-/// REQ-DSL-010, REQ-API-002: a token that reaches play without the check is an error. The names
-/// are refused for a new token and for a copy.
+/// REQ-DSL-010, REQ-API-002: a token that reaches play without the check is not created, and the
+/// trusted host learns why. The names are refused for a new token and for a copy.
 #[test]
 fn req_dsl_010_creating_a_malformed_token_is_an_error() {
     let create = |phrase: &str| -> Result<Vec<String>, String> {
@@ -295,10 +296,16 @@ fn req_dsl_010_creating_a_malformed_token_is_an_error() {
         let (w, id) = world(0, 0);
         with_choices(w, move |w, c| {
             let ctx = super::environment::context(P1, id);
-            match w.instruction(c, &ctx, &i) {
-                Ok(()) => Ok(w.defs.values().map(|d| d.card_def_id.clone()).collect()),
-                Err(Interrupt::Error(e)) => Err(e.to_string()),
-                Err(e) => panic!("{e:?}"),
+            let hash = w.state_hash();
+            w.instruction(c, &ctx, &i).expect("the match goes on");
+            match &faults(w)[..] {
+                [] => Ok(w.defs.values().map(|d| d.card_def_id.clone()).collect()),
+                [(kind, details)] => {
+                    assert_eq!(kind, crate::loops::DEFINITION_ERROR);
+                    assert_eq!(w.state_hash(), hash);
+                    Err(details.clone())
+                }
+                more => panic!("{more:?}"),
             }
         })
     };
@@ -323,12 +330,12 @@ fn req_dsl_010_creating_a_malformed_token_is_an_error() {
         .faces[0]
         .abilities
         .push(AbilityAST::Keyword(k));
-    let why = w.copy_token_card(id, &[]).expect_err("copy").to_string();
+    let why = w.copy_token_card(id, &[]).expect_err("copy").explain();
     assert!(why.contains("invalid token: "), "{why}");
     let Err(Interrupt::Error(why)) = w.public_copy_definition(id) else {
         panic!("copied")
     };
-    assert!(why.to_string().contains("invalid token: "), "{why}");
+    assert!(why.explain().contains("invalid token: "), "{why}");
 }
 
 /// A match in which both decks consist of `cards`.
@@ -410,19 +417,115 @@ fn save(e: &mut RulesEngine, id: MatchSessionId) -> Result<(), String> {
     Ok(())
 }
 
-/// REQ-API-002, REQ-DSL-010: a host that plays an unsupported card gets an error from the engine
-/// for each kind of ability that resolves.
+/// The details of the faults that the latest accepted call reported, as only the trusted host gets
+/// them.
+fn reasons(e: &RulesEngine, id: MatchSessionId) -> Vec<String> {
+    let all = e.trusted_events(id).iter().filter_map(|event| match event {
+        crate::view::OmniscientEvent::EngineFault { details, .. } => Some(details.clone()),
+        _ => None,
+    });
+    all.collect()
+}
+
+/// REQ-API-002, REQ-DSL-010, REQ-NET-004: a match with an unsupported card goes on, for each kind of
+/// ability that resolves. The token is not created. Each resolution reports it once: without details
+/// to every viewer, and with the reason to the trusted host.
 #[test]
-fn req_api_002_playing_an_unsupported_token_maker_is_an_error() {
-    for (kind, ability) in holders(&token("")).into_iter().take(3) {
+fn req_api_002_playing_an_unsupported_token_maker_goes_on() {
+    let viewers = [Viewer::Player(P1), Viewer::Player(P2), Viewer::Spectator];
+    let holders = holders(&token(""));
+    assert!(holders.len() >= 3);
+    for (kind, ability) in holders.into_iter().take(3) {
         let d = card("test.maker", kind, json!([ability]));
-        let (_, _, why) = play(&[d], 60, |_, _| {});
-        let why = why.expect("the token is created");
-        assert!(why.contains("invalid token: "), "{ability}: {why}");
+        let mut resolved = false;
+        let mut reported = 0;
+        let mut decisions = 0;
+        let (mut e, id) = create(&[d]);
+        while decisions < 60 {
+            match step(&mut e, id) {
+                None => break,
+                Some(result) => assert_eq!(result, Ok(()), "{ability}"),
+            }
+            decisions += 1;
+            let state = e.get_omniscient_state(id).expect("state");
+            let board = &state.zones;
+            let used = board.graveyards.values().any(|g| !g.is_empty());
+            resolved |= used || !board.battlefield.is_empty();
+            for o in &board.battlefield {
+                assert_eq!(
+                    o.card_def_id.as_deref(),
+                    Some("test.maker"),
+                    "{ability}: no token"
+                );
+            }
+            let seen = viewers.map(|v| {
+                let events = json!(e.get_domain_events(id, v).expect("events"));
+                let mut events = events.as_array().expect("list").clone();
+                events.retain(|e| e["type"] == "EngineFaultEvent");
+                events
+            });
+            assert!(seen.iter().all(|s| *s == seen[0]), "{seen:?}");
+            let [seen, ..] = seen;
+            if seen.is_empty() {
+                continue;
+            }
+            assert_eq!(seen.len(), 1, "{seen:?}");
+            assert_eq!(seen[0]["kind"], crate::loops::DEFINITION_ERROR);
+            assert_eq!(seen[0]["details"], Value::Null);
+            let reasons = reasons(&e, id);
+            assert_eq!(reasons.len(), 1, "{reasons:?}");
+            assert!(reasons[0].contains("invalid token: "), "{reasons:?}");
+            reported += 1;
+        }
+        assert!(decisions > 10 && resolved, "{ability}");
+        assert!(reported >= 1, "{ability}");
     }
 }
 
-/// The members of an ADD_KEYWORD that play refuses.
+/// Notes the kinds of the faults that the latest accepted call reported, at most one for each call.
+fn note_faults(e: &RulesEngine, id: MatchSessionId, seen: &mut BTreeSet<String>) {
+    let events = e.get_domain_events(id, Viewer::Spectator).expect("events");
+    let events = json!(events);
+    let events = events.as_array().expect("events").iter();
+    let faults: Vec<_> = events.filter(|e| e["type"] == "EngineFaultEvent").collect();
+    assert!(faults.len() <= 1, "{faults:?}");
+    seen.extend(faults.iter().map(|f| f["kind"].to_string()));
+}
+
+/// What a match reports in which only definitions can't be carried out.
+fn definition_errors() -> BTreeSet<String> {
+    [json!(crate::loops::DEFINITION_ERROR).to_string()].into()
+}
+
+/// REQ-API-002, REQ-API-005: a static or resolved ADD_KEYWORD whose name no keyword can have is no
+/// panic in play, in views, in a saved state or for a copy of the permanent.
+#[test]
+fn req_api_002_malformed_granted_keyword_does_not_panic() {
+    for name in MALFORMED {
+        let m = json!({"op":"ADD_KEYWORD","keyword":name});
+        let copy = json!({"op":"CREATE_COPY_TOKEN","of":{"zones":["BATTLEFIELD"]}});
+        let user =
+            json!([{"kind":"SPELL","abilityId":"use","effect":[copy, resolved("6", m.clone())]}]);
+        let cards = [
+            card("test.maker", "Artifact", json!([grants("held", m)])),
+            card("test.user", "Sorcery", user),
+        ];
+        let mut most = 0;
+        let (mut e, id, ended) = play(&cards, 30, |e, id| {
+            e.get_player_view(id, Viewer::Player(P1)).expect("view");
+            let state = e.get_omniscient_state(id).expect("state");
+            most = most.max(state.zones.battlefield.len());
+            let saved = e.serialize_state(id).expect("saved");
+            e.deserialize_state(&saved).expect("restored");
+        });
+        // The effect is left out; the copy is made all the same.
+        assert_eq!(ended, None);
+        assert_eq!(save(&mut e, id), Ok(()));
+        assert!(most > 1, "{name}: a copy was made");
+    }
+}
+
+/// The members of an ADD_KEYWORD that play leaves out.
 fn refused_grants() -> Vec<Value> {
     let mut out: Vec<Value> = [
         "double-strike",
@@ -615,8 +718,8 @@ fn req_ing_007_well_formed_granted_keywords_stay_accepted() {
     }
 }
 
-/// REQ-ING-008, REQ-API-002: a host that plays a refused card gets an error for a static and for a
-/// resolved grant. Nothing panics, and the match can still be saved.
+/// REQ-ING-008, REQ-API-002: a match with a refused card goes on without the static or resolved
+/// grant and reports a fault. Nothing panics, and the match can be saved.
 #[test]
 fn req_ing_008_match_with_a_refused_grant_can_be_saved() {
     for m in refused_grants() {
@@ -627,18 +730,41 @@ fn req_ing_008_match_with_a_refused_grant_can_be_saved() {
             ("Artifact", triggered("held", resolved("6", m.clone()))),
         ] {
             let d = card("test.maker", kind, json!([ability]));
-            let (mut e, id, why) = play(&[d], 40, |e, id| {
+            let mut seen = BTreeSet::new();
+            let (mut e, id, ended) = play(&[d], 40, |e, id| {
+                note_faults(e, id, &mut seen);
                 e.get_player_view(id, Viewer::Player(P1)).expect("view");
                 let saved = e.serialize_state(id).expect("saved");
                 e.deserialize_state(&saved).expect("restored");
             });
+            assert_eq!(ended, None, "{ability}");
             assert_eq!(save(&mut e, id), Ok(()), "{ability}");
-            let why = why.unwrap_or_else(|| panic!("{ability}"));
-            assert!(
-                why.contains("STATIC modification ADD_KEYWORD: "),
-                "{ability}: {why}"
-            );
+            assert_eq!(seen, definition_errors(), "{ability}");
         }
+        // The trusted host gets the reason.
+        let reason = |w: &World| {
+            let all = faults(w);
+            assert_eq!(all.len(), 1, "{m}: {all:?}");
+            assert!(
+                all[0].1.contains("STATIC modification ADD_KEYWORD: "),
+                "{all:?}"
+            );
+        };
+        let (mut w, object) = world(0, 0);
+        w.game
+            .stamp_object(object, crate::layers::StampReason::EntersZone)
+            .expect("stamp");
+        let effect = serde_json::from_value(resolved("6", m.clone())).expect("instruction");
+        with_choices(w.clone(), move |w, c| {
+            w.instruction(c, &environment::context(P1, object), &effect)
+                .expect("left out");
+            reason(w);
+        });
+        let source = w.zones.object(object).expect("object").card;
+        let held = card("test.maker", "Artifact", json!([grants("held", m.clone())]));
+        Arc::make_mut(&mut w.defs).insert(source, held);
+        w.rebuild_statics().expect("skipped");
+        reason(&w);
     }
 }
 
@@ -730,14 +856,14 @@ fn req_api_003_injected_nodes_that_cannot_be_read_back_are_rejected() {
 fn req_ing_008_spawned_refused_card_leaves_the_match_saveable() {
     use crate::zones::{Position, ZoneId};
     let m = json!({"op":"ADD_KEYWORD","keyword":"double-strike"});
-    for (ability, zone, spawns) in [
-        // Its static ability functions at once, so the command itself is rejected.
-        (grants("held", m.clone()), ZoneId::Battlefield, false),
-        (grants("held", m.clone()), ZoneId::Hand(P1), true),
+    for (ability, zone, at_once) in [
+        // Its static ability would function at once, so the command itself reports the fault.
+        (grants("held", m.clone()), ZoneId::Battlefield, true),
+        (grants("held", m.clone()), ZoneId::Hand(P1), false),
         (
             activated("held", resolved("6", m)),
             ZoneId::Battlefield,
-            true,
+            false,
         ),
     ] {
         let (mut e, id) = at_priority(&[card("test.plain", "Artifact", json!([]))]);
@@ -751,20 +877,25 @@ fn req_ing_008_spawned_refused_card_leaves_the_match_saveable() {
             controller: P1,
             face_down: false,
         };
-        let spawned = sandbox(&mut e, id, spawn);
-        assert_eq!(spawned.is_ok(), spawns, "{ability}: {spawned:?}");
+        assert_eq!(sandbox(&mut e, id, spawn), Ok(()), "{ability}");
         assert_eq!(save(&mut e, id), Ok(()), "{ability}");
-        if spawns {
-            let why = (0..60).find_map(|_| step(&mut e, id)?.err());
-            let why = why.unwrap_or_else(|| panic!("{ability}: never used"));
-            assert!(why.contains("ADD_KEYWORD: keyword"), "{why}");
-            assert_eq!(save(&mut e, id), Ok(()), "{ability}");
+        let mut seen = BTreeSet::new();
+        note_faults(&e, id, &mut seen);
+        assert_eq!(seen.is_empty(), !at_once, "{ability}");
+        for _ in 0..60 {
+            let Some(result) = step(&mut e, id) else {
+                break;
+            };
+            assert_eq!(result, Ok(()), "{ability}");
+            note_faults(&e, id, &mut seen);
         }
+        assert_eq!(seen, definition_errors(), "{ability}: used");
+        assert_eq!(save(&mut e, id), Ok(()), "{ability}");
     }
 }
 
 /// REQ-ING-008, REQ-ING-010a: an effect in layer 7a that defines no characteristic can't
-/// be saved either. Registration and play refuse it.
+/// be saved either. Registration refuses it, and play leaves it out.
 #[test]
 fn req_ing_008_layer_7a_effects_define_characteristics() {
     let set = json!({"op":"SET_BASE_PT","power":1,"toughness":1});
@@ -783,10 +914,13 @@ fn req_ing_008_layer_7a_effects_define_characteristics() {
         let d = card("test.maker", kind, json!([ability]));
         assert!(fault(&d).expect("fault").contains("layer 7a"), "{ability}");
         assert_eq!(registered(&d).0, SupportStatus::Unsupported, "{ability}");
+        let mut seen = BTreeSet::new();
         let (mut e, id, ended) = play(&[d], 40, |e, id| {
+            note_faults(e, id, &mut seen);
             e.serialize_state(id).expect("saved");
         });
-        assert!(ended.is_some(), "{ability}");
+        assert_eq!(ended, None, "{ability}");
         assert_eq!(save(&mut e, id), Ok(()), "{ability}");
+        assert_eq!(seen, definition_errors(), "{ability}");
     }
 }

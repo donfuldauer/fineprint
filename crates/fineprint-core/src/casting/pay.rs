@@ -148,6 +148,10 @@ pub trait PayState: crate::txn::Transactional {
     /// state, which a live match reports it from.
     fn note_work_limit(&mut self, _limit: &crate::choice::WorkLimit) {}
 
+    /// The definition of a cost can't be carried out, so the action was reversed (CR 734.1).
+    /// Called on the restored state, like [`PayState::note_work_limit`].
+    fn note_definition_error(&mut self, _error: &crate::choice::DefinitionError) {}
+
     /// `player`'s mana pool (CR 106.4).
     fn mana_pool(&self, player: PlayerId) -> &ManaPool;
 
@@ -365,6 +369,9 @@ pub enum PayStopReason {
     /// A payment exceeded a work limit of the engine (contract CR-094). The host gets it through
     /// [`PayState::note_work_limit`].
     WorkLimit,
+    /// The definition of a cost can't be carried out (contract CR-104). The host gets the error
+    /// through [`PayState::note_definition_error`].
+    DefinitionError,
 }
 
 /// A cast reversed by the payment procedure (CR 734.1, 734.2).
@@ -506,6 +513,13 @@ pub(crate) fn pay_locked<S: PayState>(
             working.unwind(cast_checkpoint).map_err(txn_error)?;
             let reversed = rolled_back(&mut working, cast_checkpoint, PayStopReason::WorkLimit)?;
             working.state_mut().note_work_limit(&limit);
+            PayOutcome::RolledBack(reversed)
+        }
+        Err(Interrupt::Error(ChoiceError::Definition(e))) => {
+            working.unwind(cast_checkpoint).map_err(txn_error)?;
+            let reason = PayStopReason::DefinitionError;
+            let reversed = rolled_back(&mut working, cast_checkpoint, reason)?;
+            working.state_mut().note_definition_error(&e);
             PayOutcome::RolledBack(reversed)
         }
         other => other?,

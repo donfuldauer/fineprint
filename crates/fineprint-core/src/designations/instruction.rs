@@ -12,10 +12,11 @@ use fineprint_dsl::expr::{ObjectSelectorAST, PlayerSelectorAST};
 
 use super::{
     CITYS_BLESSING, DAY_NIGHT, DayNight, DesignationChange, DesignationHost, DesignationSubject,
-    INITIATIVE, MONARCH, RING_BEARER, RING_TEMPT_COUNT, become_monarch, env, failure,
+    INITIATIVE, MONARCH, RING_BEARER, RING_TEMPT_COUNT, become_monarch, broken, env, failure,
     in_apnap_order, increase_speed, interp_err, ring_tempts, set_day_night_to, take_initiative,
     venture,
 };
+use crate::choice::definition_errors;
 use crate::choice::{ChoiceContext, Interrupt};
 use crate::interp::{
     EvalContext, Referent, eval_value, resolve_players, resolve_reference, select_objects,
@@ -54,6 +55,17 @@ use crate::state::DesignationValue;
 /// `"DAY"` or `"NIGHT"`; `"ringBearer"` and `"ringTemptCount"` (use `RING_TEMPTS`) and
 /// `"speed"` (use `INCREASE_SPEED`). Any interrupt of [`venture`] or [`ring_tempts`].
 pub fn execute_designation_instruction<H: DesignationHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    instruction: &Instruction,
+) -> Result<(), Interrupt> {
+    let result = dispatch(host, choices, ctx, instruction);
+    let typed = host.reports_definition_errors();
+    definition_errors(typed, Some(instruction.name()), result)
+}
+
+fn dispatch<H: DesignationHost>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
     ctx: &EvalContext,
@@ -101,7 +113,7 @@ fn set_designation<H: DesignationHost>(
             require_true(kind, value)?;
             let (players, _) = targets_of(host, ctx, to)?;
             if players.len() > 1 {
-                return Err(failure(format!(
+                return Err(broken(format!(
                     "{kind}: only one player can have it at a time"
                 )));
             }
@@ -121,7 +133,7 @@ fn set_designation<H: DesignationHost>(
                 DslValue::Name(n) if n == "DAY" => DayNight::Day,
                 DslValue::Name(n) if n == "NIGHT" => DayNight::Night,
                 _ => {
-                    return Err(failure("dayNight: the value must be \"DAY\" or \"NIGHT\""));
+                    return Err(broken("dayNight: the value must be \"DAY\" or \"NIGHT\""));
                 }
             };
             set_day_night_to(host, target).map(|_| ())
@@ -138,10 +150,10 @@ fn set_designation<H: DesignationHost>(
             }
             Ok(())
         }
-        RING_BEARER | RING_TEMPT_COUNT => Err(failure(format!(
+        RING_BEARER | RING_TEMPT_COUNT => Err(broken(format!(
             "{kind} is set by the Ring tempting a player: use RING_TEMPTS"
         ))),
-        SPEED => Err(failure("speed is changed by INCREASE_SPEED")),
+        SPEED => Err(broken("speed is changed by INCREASE_SPEED")),
         _ => {
             // SRS §3.1: the open registry.
             let mapped = match value {
@@ -176,7 +188,7 @@ fn require_true(kind: &str, value: &DslValue) -> Result<(), Interrupt> {
     if *value == DslValue::Flag(true) {
         Ok(())
     } else {
-        Err(failure(format!("{kind}: the value must be true")))
+        Err(broken(format!("{kind}: the value must be true")))
     }
 }
 

@@ -18,7 +18,7 @@ const ENCODED: &str = "encoded";
 /// The capture of the spell that an epic ability copies (CR 702.50a).
 const EPIC_SPELL: &str = "$epicSpell";
 /// The capture of the object that a paradigm ability copies (CR 702.192a).
-const PARADIGM_OBJECT: &str = "$paradigmObject";
+pub(super) const PARADIGM_OBJECT: &str = "$paradigmObject";
 /// Whether a spell with this name and controller resolved before (CR 702.192a).
 const PARADIGM_RESOLVED: &str = "paradigm.sameNameResolvedBefore";
 
@@ -408,7 +408,7 @@ impl World {
                 false
             });
         }
-        let def = def.seal().map_err(|e| failure(e.to_string()))?;
+        let def = def.seal().map_err(broken)?;
         Arc::make_mut(&mut self.defs).insert(card, def);
         if let Some(entry) = self.play.stack.iter_mut().find(|e| e.id == copy) {
             entry

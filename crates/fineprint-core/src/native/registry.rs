@@ -15,7 +15,7 @@ use super::builtin::builtins;
 use super::key::clip;
 use super::{NativeCall, NativeDeclaration, NativeError, NativeFn, NativeHost, NativeKey};
 use super::{NativeOutput, NativeRecord};
-use crate::choice::{ChoiceContext, ChoiceError, Interrupt};
+use crate::choice::{ChoiceContext, DefinitionError, Interrupt, definition_errors};
 
 /// A registered native effect: its key, its declaration and its function (REQ-DSL-015).
 #[derive(Clone)]
@@ -227,8 +227,9 @@ impl NativeRegistry {
     /// `source`. Nothing is recorded in the host: the caller stores [`NativeReport::record`].
     ///
     /// # Errors
-    /// A [`NativeError`] as [`Interrupt::Error`] with [`ChoiceError::Procedure`] carrying its
-    /// text (an unknown key reads `unknown native effect id@version`); the native's own
+    /// A [`NativeError`] as [`Interrupt::Error`] with
+    /// [`ChoiceError::Procedure`](crate::choice::ChoiceError::Procedure) carrying its text, or
+    /// [`ChoiceError::Definition`](crate::choice::ChoiceError::Definition) for a live match (an unknown key reads `unknown native effect id@version`); the native's own
     /// interrupts, [`Interrupt::Pending`] included, unchanged.
     pub fn invoke(
         &self,
@@ -238,16 +239,19 @@ impl NativeRegistry {
         source: Option<ObjectId>,
         choices: &mut ChoiceContext<'_>,
     ) -> Result<NativeReport, Interrupt> {
-        let spec = self
+        let typed = host.reports_definition_errors();
+        let checked = self
             .check_instruction(call)
-            .map_err(|e| Interrupt::Error(ChoiceError::Procedure(e.to_string())))?;
+            .map_err(|e| DefinitionError::new(e.to_string()).into());
+        let spec = definition_errors(typed, None, checked)?;
         let native_call = NativeCall {
             key: spec.key(),
             params: &call.params,
             controller,
             source,
         };
-        let output = (spec.func())(host, &native_call, choices)?;
+        let output = (spec.func())(host, &native_call, choices);
+        let output = definition_errors(typed, None, output)?;
         Ok(NativeReport {
             record: NativeRecord::from_ast(call),
             output,

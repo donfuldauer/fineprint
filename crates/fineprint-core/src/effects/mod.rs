@@ -92,10 +92,10 @@ pub(crate) use flow::MAX_REPEAT;
 pub(crate) use flow::ask_yes_no;
 pub use flow::{FlowHost, Remembered, VoteChoice, execute_flow_instruction};
 pub use state::{DoubleFaced, KeywordAction, StateHost, execute_state_instruction};
-pub(crate) use tokens::inline_spec;
 pub use tokens::{
     TokenFaceSpec, TokenHost, TokenSpec, execute_token_instruction, token_spec_from_vocabulary,
 };
+pub(crate) use tokens::{check_modifiers, copy_exceptions, inline_spec};
 pub use zones::execute_zone_instruction;
 
 use std::collections::BTreeSet;
@@ -109,9 +109,9 @@ use fineprint_dsl::expr::{
 };
 
 use crate::choice::{
-    ChoiceContext, ChoiceError, ChoiceReason, ChoiceResponse, ChoiceTarget, Generated, Interrupt,
-    ResolvedCandidates, ResolvedChoice, ResolvedDivision, WorkLimit, WorkLimitKind,
-    generate_request,
+    ChoiceContext, ChoiceError, ChoiceReason, ChoiceResponse, ChoiceTarget, DefinitionError,
+    Generated, Interrupt, ResolvedCandidates, ResolvedChoice, ResolvedDivision, WorkLimit,
+    WorkLimitKind, generate_request,
 };
 use crate::events::EventBatch;
 use crate::interp::{
@@ -285,9 +285,12 @@ pub(crate) const MAX_REPEATED_EVENTS: i64 = 4096;
 
 /// The pinned error for a part this unit does not support yet.
 fn unsupported(what: &str) -> Interrupt {
-    Interrupt::Error(ChoiceError::Procedure(format!(
-        "unsupported by effects: {what}"
-    )))
+    broken(format!("unsupported by effects: {what}"))
+}
+
+/// Part of a definition can't be carried out ([`definition_errors`]).
+fn broken(msg: impl Into<String>) -> Interrupt {
+    DefinitionError::new(msg).into()
 }
 
 /// The pinned error for an instruction of the other family or any other op.
@@ -312,7 +315,7 @@ fn above_limit(kind: WorkLimitKind, instruction: &'static str, n: i64) -> Interr
 
 /// A malformed expression (REQ-DSL-003).
 fn interp_err(e: InterpError) -> Interrupt {
-    failure(format!("interpreter: {e}"))
+    broken(format!("interpreter: {e}"))
 }
 
 /// A knowledge update failure.

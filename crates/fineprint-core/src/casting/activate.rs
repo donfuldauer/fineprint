@@ -146,6 +146,8 @@ pub enum ActivateStopReason {
     Cancelled,
     /// A payment exceeded a work limit (`PayStopReason::WorkLimit`).
     WorkLimit,
+    /// The definition of a cost can't be carried out (`PayStopReason::DefinitionError`).
+    DefinitionError,
 }
 
 /// A reversed activation (CR 734.1, 734.2).
@@ -574,6 +576,7 @@ pub fn activate<S: ActivateState>(
                 PayStopReason::UnpayableMana => ActivateStopReason::UnpayableMana,
                 PayStopReason::Cancelled => ActivateStopReason::Cancelled,
                 PayStopReason::WorkLimit => ActivateStopReason::WorkLimit,
+                PayStopReason::DefinitionError => ActivateStopReason::DefinitionError,
             };
             Ok(ActivateOutcome::RolledBack(ActivateRolledBack {
                 reason,
@@ -706,6 +709,10 @@ impl<S: Transactional> Transactional for LoyaltyMerge<S> {
 impl<S: PayState + CostHost> PayState for LoyaltyMerge<S> {
     fn note_work_limit(&mut self, limit: &crate::choice::WorkLimit) {
         self.inner.note_work_limit(limit);
+    }
+
+    fn note_definition_error(&mut self, error: &crate::choice::DefinitionError) {
+        self.inner.note_definition_error(error);
     }
 
     fn mana_pool(&self, player: PlayerId) -> &ManaPool {

@@ -10,7 +10,7 @@ use crate::effects::{
 };
 use crate::interp::{self, EvalContext, InterpEnv};
 use crate::knowledge::Knowledge;
-use crate::replacement::{BusReport, process_batch_leaving_out};
+use crate::replacement::{BusError, BusReport, process_batch_leaving_out};
 use fineprint_base::ids::EffectId;
 use fineprint_dsl::ability::{CostAST, StepId};
 use fineprint_dsl::effect::{DurationAST, Instruction, TapAction};
@@ -39,6 +39,9 @@ pub(super) struct Hooks {
     // it is never encoded or hashed.
     pub(super) resolving_x: Option<super::undefined_x::ResolvingX>,
     pub(super) flow: super::flow::Flow,
+    // The static abilities that can't be carried out and whose fault was published, by object
+    // and ability. Derived: never encoded or hashed, so a loaded match can report them again.
+    pub(super) skipped_statics: std::collections::BTreeSet<(ObjectId, String)>,
     // Lore counters of entered Sagas, waiting for the caller that holds the choices.
     pub(super) entry_lore: Vec<GameEvent>,
     // Permanents already chosen to be tapped for the waterbend cost being paid (CR 701.67a).
@@ -192,7 +195,7 @@ pub(super) fn supported(i: &Instruction) -> bool {
     )
 }
 
-use super::work_limits::split_limit;
+use super::work_limits::fault_in;
 
 impl World {
     pub(super) fn instruction(
@@ -221,8 +224,9 @@ impl World {
         }
     }
 
-    /// [`World::instruction`] inside its scope. An instruction that exceeds a work limit is left
-    /// out here, where it was called, so what surrounds or follows it goes on (REQ-DSL-010).
+    /// [`World::instruction`] inside its scope. An instruction that exceeds a work limit or whose
+    /// definition can't be carried out is left out here, where it was called, so what surrounds or
+    /// follows it goes on (REQ-DSL-010, REQ-API-002).
     fn carry_out(
         &mut self,
         choices: &mut ChoiceContext<'_>,
@@ -233,35 +237,46 @@ impl World {
         if choices.loop_halted || self.game_over.is_some() || !self.take_step(choices, i) {
             return Ok(());
         }
+        let guard = self.instruction_guard(choices, i);
+        let old = self.play.hooks.current.clone();
+        let result = fault_in(self.carry_out_whole(choices, ctx, i)).unwrap_or_else(|fault| {
+            self.leave_out(choices, guard, fault, Some(i.name()), ctx.source);
+            Ok(())
+        });
+        self.play.hooks.current = old;
+        result
+    }
+
+    /// The instruction `i` and what follows from it before the next one.
+    fn carry_out_whole(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        i: &Instruction,
+    ) -> Result<(), Interrupt> {
         let mut local = ctx.clone();
         local.bindings.insert(interp::CARRYING_OUT.into(), vec![]);
         self.install_links(&mut local);
         self.determine_x(choices, &mut local, i)?;
-        let guard = self.creation_guard(i);
         let old = self.play.hooks.current.replace(local.clone());
         let installed = |w: &World| {
             let effects = w.game.effects();
             (effects.len(), effects.iter().last().map(|(id, _)| id))
         };
         let before = installed(self);
-        let (result, limit) = split_limit(self.dispatch(choices, &local, i));
-        if let Some(limit) = limit {
-            self.leave_out(guard, limit, i.name(), local.source);
-        }
+        let result = self.dispatch(choices, &local, i);
         self.play.hooks.current = old;
         self.record_unfinished(&result);
+        result?;
         // CR 611.3a, 613.5. A later instruction of the same resolution reads static counts
         // that include the effects this one started or ended.
-        if result.is_ok() && installed(self) != before {
+        if installed(self) != before {
             self.refresh_statics(&[])?;
         }
         // CR 702.145c, 702.145d. Immediately, before the next instruction.
-        if result.is_ok() {
-            self.apply_daybound()?;
-            // CR 506.4. A later instruction can give the lost card type back.
-            self.leave_combat_by_type()?;
-        }
-        result
+        self.apply_daybound()?;
+        // CR 506.4. A later instruction can give the lost card type back.
+        self.leave_combat_by_type()
     }
     fn dispatch(
         &mut self,
@@ -272,7 +287,7 @@ impl World {
         use Instruction::*;
         if let SearchLibrary { player, .. } = i {
             let players = interp::resolve_players(self, ctx, player)
-                .map_err(|e| failure(e.to_string()))?
+                .map_err(broken)?
                 .items;
             for p in players {
                 self.during_search(p, choices)?;
@@ -333,7 +348,7 @@ impl World {
                 } = i
                 {
                     for object in interp::select_objects(self, ctx, objects)
-                        .map_err(|e| failure(e.to_string()))?
+                        .map_err(broken)?
                         .items
                     {
                         self.publish(Domain::CardRevealed { object });
@@ -341,10 +356,10 @@ impl World {
                 }
                 if let LookAt { objects, player } = i {
                     let viewers = interp::resolve_players(self, ctx, player)
-                        .map_err(|e| failure(e.to_string()))?
+                        .map_err(broken)?
                         .items;
                     for id in interp::select_objects(self, ctx, objects)
-                        .map_err(|e| failure(e.to_string()))?
+                        .map_err(broken)?
                         .items
                     {
                         if let Some(zone) = self
@@ -443,7 +458,7 @@ impl World {
             Goad { objects } => {
                 // CR 701.15: each goader is independent and repetition is redundant.
                 for id in interp::select_objects(self, ctx, objects)
-                    .map_err(|e| failure(e.to_string()))?
+                    .map_err(broken)?
                     .items
                 {
                     if self.permanents.get(id).is_some() {
@@ -466,7 +481,7 @@ impl World {
                                 .filter(|id| self.permanents.get(*id).is_some())
                                 .collect::<Vec<_>>()
                         })
-                        .map_err(|e| failure(e.to_string()))
+                        .map_err(broken)
                 };
                 if let [target] = select(to)?.as_slice() {
                     let events = select(objects)?
@@ -484,7 +499,7 @@ impl World {
             }
             TapOrUntap { objects, action } => {
                 let ids = interp::select_objects(self, ctx, objects)
-                    .map_err(|e| failure(e.to_string()))?
+                    .map_err(broken)?
                     .items;
                 let batch = ids
                     .into_iter()
@@ -847,7 +862,7 @@ impl World {
             .current
             .as_ref()
             .ok_or_else(|| ChoiceError::Procedure("missing instruction context".into()))?;
-        effects::expiry_hook(self, ctx, d).map_err(|e| ChoiceError::Procedure(format!("{e:?}")))
+        effects::expiry_hook(self, ctx, d).map_err(super::flow::unasked)
     }
     pub(super) fn fire_hooks(&mut self, event: TurnEvent) -> Result<(), Interrupt> {
         if let TurnEvent::TurnBegins { player, .. } = &event {
@@ -1052,7 +1067,9 @@ impl World {
                 process_batch_leaving_out(ctx, &mut registry, &batch, false, choices, None)
             })
             .map_err(|e| match e {
-                BusInterrupt::Error(e) if e.work_limit().is_none() => {
+                BusInterrupt::Error(e)
+                    if e.work_limit().is_none() && !matches!(e, BusError::Choice(_)) =>
+                {
                     failure(format!("replacement: {e}"))
                 }
                 e => e.into(),
@@ -1215,8 +1232,7 @@ impl EffectHost for World {
     fn shuffle_library(&mut self, p: PlayerId) -> Result<(), ChoiceError> {
         let mut cards = self.library(p);
         self.game.prng_mut().shuffle(&mut cards);
-        self.set_library(p, cards)
-            .map_err(|e| ChoiceError::Procedure(format!("{e:?}")))
+        self.set_library(p, cards).map_err(super::flow::unasked)
     }
     fn prohibited(&self, what: &Prohibited) -> bool {
         match *what {
@@ -1299,7 +1315,7 @@ impl EffectHost for World {
             &crate::layers::CostStages::default(),
             &[],
         )
-        .map_err(|e| failure(format!("payment: {e:?}")))?;
+        .map_err(|e| broken(format!("payment: {e:?}")))?;
         // CR 733.6. The optional payment is an alternative to the loop,
         // even when it is affordable. Restore the scope on suspension too.
         let outer = std::mem::replace(&mut choices.paying_unless, true);

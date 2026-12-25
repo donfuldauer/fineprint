@@ -293,6 +293,19 @@ fn not_resolved<S: ResolveState>(
     })
 }
 
+/// Takes the top object off the stack without resolving it, because its definition can't be
+/// carried out: a spell takes the route of one that doesn't resolve, an ability ceases to exist
+/// (CR 608.2n and 608.3e by analogy).
+pub(crate) fn abandon_top<S: ResolveState>(
+    state: &mut S,
+    ctx: &mut ChoiceContext<'_>,
+) -> Result<ResolveOutcome, Interrupt> {
+    let Some(entry) = state.stack_top().and_then(|id| state.stack_entry(id)) else {
+        return Ok(ResolveOutcome::EmptyStack);
+    };
+    not_resolved(state, ctx, &entry, NoResolveReason::NotCarriedOut)
+}
+
 /// An instant spell, a sorcery spell or an ability (CR 608.2).
 fn resolve_instant_or_ability<S: ResolveState>(
     state: &mut S,
@@ -391,10 +404,11 @@ fn resolve_permanent<S: ResolveState>(
                 // CR 608.3d, 702.140c: a mutating creature spell merges instead of entering.
                 PermanentSpellKind::Mutating => {
                     let ChoiceTarget::Object(into) = record.target else {
-                        return Err(procedure_error(format!(
-                            "mutating spell {} targets a player",
-                            id.get()
-                        )));
+                        return Err(crate::choice::DefinitionError::new(
+                            "a mutating spell targets a player",
+                        )
+                        .of_object(Some(id))
+                        .into());
                     };
                     state.merge_with(ctx, id, into)?;
                     return Ok(ResolveOutcome::Resolved {

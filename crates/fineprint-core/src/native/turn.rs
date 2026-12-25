@@ -8,7 +8,7 @@
 use fineprint_base::ids::PlayerId;
 
 use super::{NativeCall, NativeError, NativeHost, NativeOutput};
-use crate::choice::{ChoiceContext, ChoiceError, Interrupt};
+use crate::choice::{ChoiceContext, DefinitionError, Interrupt, definition_errors};
 use crate::turn::{PlayerControl, RestartHost, restart_game};
 
 /// The id of the restart-the-game native (frozen; version 1).
@@ -20,9 +20,9 @@ pub const CONTROL_PLAYER_ID: &str = "native.turn.control_player";
 /// The only member of the control-player params.
 const PLAYER_PARAM: &str = "player";
 
-/// A [`NativeError`] as a procedure interrupt.
+/// A [`NativeError`] as a definition error ([`definition_errors`]).
 fn interrupt(e: &NativeError) -> Interrupt {
-    Interrupt::Error(ChoiceError::Procedure(e.to_string()))
+    DefinitionError::new(e.to_string()).into()
 }
 
 /// A [`NativeError::BadParams`] interrupt for `call`.
@@ -42,9 +42,18 @@ fn bad_params(call: &NativeCall<'_>, message: impl Into<String>) -> Interrupt {
 /// empty; the `RestartReport` is dropped.
 ///
 /// # Errors
-/// [`NativeError::BadParams`] (as a [`ChoiceError::Procedure`]) for non-empty params, before any
+/// [`NativeError::BadParams`] (as a [`ChoiceError::Procedure`](crate::choice::ChoiceError::Procedure)) for non-empty params, before any
 /// host call; any error or [`Interrupt::Pending`] of the procedure, unchanged.
 pub fn run_restart_game<H: RestartHost + ?Sized>(
+    host: &mut H,
+    call: &NativeCall<'_>,
+    choices: &mut ChoiceContext<'_>,
+) -> Result<NativeOutput, Interrupt> {
+    definition_errors(false, None, restart(host, call, choices))
+}
+
+/// [`run_restart_game`], with definition errors told apart.
+fn restart<H: RestartHost + ?Sized>(
     host: &mut H,
     call: &NativeCall<'_>,
     choices: &mut ChoiceContext<'_>,
@@ -66,9 +75,18 @@ pub fn run_restart_game<H: RestartHost + ?Sized>(
 /// empty.
 ///
 /// # Errors
-/// [`NativeError::BadParams`] (as a [`ChoiceError::Procedure`]) for any other params shape or a
+/// [`NativeError::BadParams`] (as a [`ChoiceError::Procedure`](crate::choice::ChoiceError::Procedure)) for any other params shape or a
 /// player not in `players`; `control` is then unchanged.
 pub fn run_control_player(
+    control: &mut PlayerControl,
+    players: &[PlayerId],
+    call: &NativeCall<'_>,
+) -> Result<NativeOutput, Interrupt> {
+    definition_errors(false, None, control_player(control, players, call))
+}
+
+/// [`run_control_player`], with definition errors told apart.
+fn control_player(
     control: &mut PlayerControl,
     players: &[PlayerId],
     call: &NativeCall<'_>,
@@ -98,10 +116,10 @@ pub(super) fn restart_game_native(
     call: &NativeCall<'_>,
     choices: &mut ChoiceContext<'_>,
 ) -> Result<NativeOutput, Interrupt> {
-    let Some(restart) = host.restart_host() else {
+    let Some(seam) = host.restart_host() else {
         return Err(missing_seam(call, "restart host"));
     };
-    run_restart_game(restart, call, choices)
+    restart(seam, call, choices)
 }
 
 /// The registered control native: the host's players, then its
@@ -115,15 +133,16 @@ pub(super) fn control_player_native(
     let Some(control) = host.player_control_mut() else {
         return Err(missing_seam(call, "player control"));
     };
-    run_control_player(control, &players, call)
+    control_player(control, &players, call)
 }
 
 /// The error of a host without the seam a native needs.
 fn missing_seam(call: &NativeCall<'_>, seam: &str) -> Interrupt {
-    Interrupt::Error(ChoiceError::Procedure(format!(
+    DefinitionError::new(format!(
         "native effect {}: the host has no {seam}",
         call.key
-    )))
+    ))
+    .into()
 }
 
 pub(super) const TURN_EFFECTS: [&str; 6] = [

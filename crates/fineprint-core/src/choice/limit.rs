@@ -35,6 +35,9 @@ pub enum WorkLimitKind {
     BatchObjects,
     /// The triggered abilities waiting to be put on the stack.
     Triggers,
+    /// The range of a life total, a number of counters or marked damage. The number stays at the
+    /// end of the range.
+    Number,
 }
 
 /// A work limit that was exceeded: an engine capacity, never a rule of the game
@@ -135,6 +138,7 @@ impl fmt::Display for WorkLimit {
             WorkLimitKind::Triggers => {
                 write!(f, "trigger limit exceeded: more than {limit} waiting")
             }
+            WorkLimitKind::Number => write!(f, "a number is outside the range up to {limit}"),
         }
     }
 }

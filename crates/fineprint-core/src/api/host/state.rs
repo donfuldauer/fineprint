@@ -3,6 +3,7 @@
 // https://mozilla.org/MPL/2.0/.
 
 //! Live permanent and player state instructions (REQ-DSL-010, REQ-OBJ-002).
+use super::flow::unasked;
 use super::*;
 use crate::effects::{DoubleFaced, EffectHost, KeywordAction, StateHost};
 use crate::interp::{EvalContext, InterpEnv};
@@ -14,6 +15,8 @@ use fineprint_dsl::effect::DurationAST;
 use fineprint_dsl::mana::{ManaCostDSL, ManaSymbol};
 use std::collections::BTreeSet;
 
+/// A broken invariant. An [`Interrupt`] keeps its type with [`unasked`] instead, and what a
+/// definition says wrongly is [`broken`] (REQ-API-002).
 fn err(e: impl std::fmt::Debug) -> ChoiceError {
     ChoiceError::Procedure(format!("state change: {e:?}"))
 }
@@ -179,7 +182,7 @@ impl World {
 
     fn changed(&mut self, kind: EventKind, id: ObjectId) -> Result<(), ChoiceError> {
         self.detect_events(&[TriggerEvent::new(vec![kind]).with_object(Some(id), Some(id))])
-            .map_err(err)
+            .map_err(unasked)
     }
 
     pub(super) fn merge_spell(
@@ -273,7 +276,7 @@ impl StateHost for World {
             .stamp_object(id, crate::layers::StampReason::TransformedOrConverted)
             .map_err(err)?;
         *self.play.flips.entry(id).or_default() += 1;
-        self.refresh_statics(&[id]).map_err(err)?;
+        self.refresh_statics(&[id]).map_err(unasked)?;
         self.changed(
             if convert {
                 EventKind::Converted
@@ -348,12 +351,12 @@ impl StateHost for World {
     fn phase_out(&mut self, id: ObjectId, indirect: bool) -> Result<(), ChoiceError> {
         let before = self.clone();
         self.apply_phase_out(id, indirect, before.live_controller(id))?;
-        self.refresh_statics(&[id]).map_err(err)?;
+        self.refresh_statics(&[id]).map_err(unasked)?;
         self.observe(
             &before,
             &[TriggerEvent::new(vec![EventKind::PhasedOut]).with_object(Some(id), Some(id))],
         )
-        .map_err(err)
+        .map_err(unasked)
     }
     fn change_control(
         &mut self,
@@ -376,7 +379,7 @@ impl StateHost for World {
                     .with_player(p)
             })
             .collect::<Vec<_>>();
-        self.detect_events(&events).map_err(err)
+        self.detect_events(&events).map_err(unasked)
     }
     fn goaded_by(&self, id: ObjectId) -> BTreeSet<PlayerId> {
         crate::combat::AttackHost::goaded_by(self, id)
@@ -417,7 +420,7 @@ impl StateHost for World {
                         Some(owner),
                         crate::events::ZoneChangeCause::Other,
                     )
-                    .map_err(err)?;
+                    .map_err(unasked)?;
             }
         }
         self.edit_components(&crate::sandbox::SandboxCommand::MutatePermanent {
@@ -472,11 +475,11 @@ impl StateHost for World {
             self.zones
                 .move_object(&mut self.ids, onto, request)
                 .map_err(err)?;
-            self.expire_face_down().map_err(err)?;
+            self.expire_face_down().map_err(unasked)?;
         }
         self.pop_entry(spell);
         // CR 702.140e: the merged permanent has the abilities of every component.
-        self.refresh_statics(&[spell, onto]).map_err(err)?;
+        self.refresh_statics(&[spell, onto]).map_err(unasked)?;
         Ok(onto)
     }
     fn note_keyword_action(&mut self, action: KeywordAction) -> Result<(), ChoiceError> {
@@ -503,7 +506,7 @@ impl StateHost for World {
             }
             _ => return Ok(()),
         };
-        self.detect_events(&[event]).map_err(err)
+        self.detect_events(&[event]).map_err(unasked)
     }
     fn generic_mana_in(&self, cost: &[CostAST]) -> u32 {
         cost.iter()
@@ -542,7 +545,7 @@ impl StateHost for World {
                         tapped -= count;
                     }
                 }
-                *mana = ManaCostDSL::new(symbols).map_err(|e| failure(format!("mana: {e:?}")))?;
+                *mana = ManaCostDSL::new(symbols).map_err(|e| broken(format!("mana: {e:?}")))?;
             }
         }
         self.pay_unless_cost(
@@ -723,7 +726,7 @@ impl World {
             tokens = self.ally_tokens(p);
         }
         if let Some(id) = crate::designations::choose_object(c, ctx, p, tokens, "CR 701.71a")? {
-            let amount = crate::interp::eval_value(self, ctx, n).map_err(err)?;
+            let amount = crate::interp::eval_value(self, ctx, n).map_err(broken)?;
             if amount > 0 {
                 self.emit(
                     c,

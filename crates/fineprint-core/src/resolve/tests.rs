@@ -1505,7 +1505,7 @@ fn mutating_legal_merges() {
     assert_eq!(state.log, vec![Call::Merge(o(10), o(20))]);
 }
 
-/// REQ-CAST-002; CR 702.140c: a mutating spell targeting a player is a procedure error.
+/// REQ-CAST-002; CR 702.140c: a mutating spell targeting a player is a definition error.
 #[test]
 fn mutating_player_target_is_error() {
     let mut fake = Fake::new(vec![perm(
@@ -1516,7 +1516,7 @@ fn mutating_player_target_is_error() {
     let before = fake.state_hash();
     assert!(matches!(
         run_default(&mut fake),
-        Err(Interrupt::Error(ChoiceError::Procedure(_)))
+        Err(Interrupt::Error(ChoiceError::Definition(_)))
     ));
     assert_eq!(fake.state_hash(), before);
 }

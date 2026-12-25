@@ -22,9 +22,10 @@ use serde_json::Value;
 
 use super::counters::{emit_events, ensure_counter_rules};
 use super::{
-    EffectHost, MAX_REPEATED_EVENTS, ObjectChoice, choose_objects, env, failure, first_player,
+    EffectHost, MAX_REPEATED_EVENTS, ObjectChoice, broken, choose_objects, env, first_player,
     interp_err, objects_of, unsupported, value_of, wrong_family,
 };
+use crate::choice::definition_errors;
 use crate::choice::{ChoiceContext, ChoiceError, Interrupt};
 use crate::events::{CounterTarget, GameEvent, Outcome};
 use crate::interp::{EvalContext, ObjectView, Referent, select_objects};
@@ -199,6 +200,17 @@ pub fn execute_token_instruction<H: TokenHost>(
     ctx: &EvalContext,
     instruction: &Instruction,
 ) -> Result<(), Interrupt> {
+    let result = dispatch(host, choices, ctx, instruction);
+    let typed = host.reports_definition_errors();
+    definition_errors(typed, Some(instruction.name()), result)
+}
+
+fn dispatch<H: TokenHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    instruction: &Instruction,
+) -> Result<(), Interrupt> {
     match instruction {
         Instruction::CreateToken {
             token,
@@ -260,7 +272,7 @@ struct Extras {
 
 /// A malformed value of `key` in `what`.
 fn bad(what: &str, key: &str, expected: &str) -> Interrupt {
-    failure(format!("{what}: `{key}` must be {expected}"))
+    broken(format!("{what}: `{key}` must be {expected}"))
 }
 
 fn memory_key(what: &str, key: &str, v: &Value) -> Result<String, Interrupt> {
@@ -433,6 +445,18 @@ fn modifiers_of(map: Option<&BTreeMap<String, Value>>) -> Result<Extras, Interru
     Ok(extras)
 }
 
+/// Whether play could read these `CREATE_TOKEN.modifiers` (REQ-ING-010a).
+pub(crate) fn check_modifiers(map: &BTreeMap<String, Value>) -> Result<(), Interrupt> {
+    modifiers_of(Some(map)).map(|_| ())
+}
+
+/// The copy exceptions of a `CREATE_COPY_TOKEN.except`, as play reads them (REQ-ING-010a).
+pub(crate) fn copy_exceptions(
+    map: &BTreeMap<String, Value>,
+) -> Result<Vec<CopyException>, Interrupt> {
+    exceptions_of(Some(map)).map(|(exceptions, _)| exceptions)
+}
+
 /// A set of strings.
 fn set_of(items: Vec<String>) -> BTreeSet<String> {
     items.into_iter().collect()
@@ -556,7 +580,7 @@ fn has_type(view: &ObjectView, t: &str) -> bool {
 fn bound_player(ctx: &EvalContext, var: &str) -> Result<PlayerId, Interrupt> {
     match ctx.bindings.get(var).map(Vec::as_slice) {
         Some([Referent::Player(p)]) => Ok(*p),
-        _ => Err(failure(format!("`{var}` is not bound to one player"))),
+        _ => Err(broken(format!("`{var}` is not bound to one player"))),
     }
 }
 
@@ -683,7 +707,7 @@ fn create_token<H: TokenHost>(
         TokenSource::Inline(map) => inline_spec(map)?,
         TokenSource::Def(id) => host
             .token_definition(id)
-            .ok_or_else(|| failure(format!("unknown token definition `{id}`")))?,
+            .ok_or_else(|| broken(format!("unknown token definition `{id}`")))?,
     };
     let extras = modifiers_of(modifiers)?;
     let n = token_count(host, ctx, Some(count), "CREATE_TOKEN")?;
@@ -705,7 +729,7 @@ fn predefined<H: TokenHost>(host: &H, key: &str) -> Result<TokenSpec, Interrupt>
     host.vocabulary()
         .token(key)
         .map(token_spec_from_vocabulary)
-        .ok_or_else(|| failure(format!("unknown predefined token `{key}`")))
+        .ok_or_else(|| broken(format!("unknown predefined token `{key}`")))
 }
 
 /// CREATE_PREDEFINED_TOKEN (CR 111.10, CR 701.7a, REQ-SUB-001): `count` (default 1) tokens with

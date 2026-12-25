@@ -119,16 +119,39 @@ use crate::txn::Transactional;
 use crate::view::OmniscientEvent as Domain;
 use crate::zones::{MoveRequest, Position, ZoneId, ZoneKind, Zones};
 use play::Play;
+use work_limits::fault_in;
+pub(in crate::api) use work_limits::goes_on;
 
 /// The prefix of every message about an operation the engine host cannot perform yet.
 pub const UNSUPPORTED: &str = "unsupported by the engine host: ";
 
-/// A procedure error carrying [`UNSUPPORTED`] and `what`.
+/// A definition error carrying [`UNSUPPORTED`] and `what`: part of a definition can't be carried
+/// out (REQ-API-002).
 fn unsupported(what: &str) -> Interrupt {
+    crate::choice::DefinitionError::new(format!("{UNSUPPORTED}{what}")).into()
+}
+
+/// The caller asked for an operation that has no place in the state of the match: a broken
+/// invariant, not a matter of a definition.
+fn misplaced(what: &str) -> Interrupt {
     Interrupt::Error(ChoiceError::Procedure(format!("{UNSUPPORTED}{what}")))
 }
 
-/// A procedure error carrying `message`.
+/// The last answer is illegal: it is refused and the same question stays open (REQ-API-002).
+fn refused(choices: &ChoiceContext<'_>, why: &str) -> Interrupt {
+    Interrupt::Error(ChoiceError::Invalid {
+        request_id: choices.last_request_id(),
+        explanation: why.into(),
+    })
+}
+
+/// A definition error carrying `message`: raised where a definition is read and never for an
+/// answer or a broken invariant (REQ-API-002).
+fn broken(message: impl std::fmt::Display) -> Interrupt {
+    crate::choice::DefinitionError::new(format!("engine host: {message}")).into()
+}
+
+/// A procedure error carrying `message`: a broken invariant, never the fault of a definition.
 fn failure(message: String) -> Interrupt {
     Interrupt::Error(ChoiceError::Procedure(format!("engine host: {message}")))
 }
@@ -428,10 +451,19 @@ impl World {
         self.play.decision = None;
         let plan = choices.plan.clone();
         let result = self.work_scope(|w| {
+            let guard = w.guard(choices);
             let log = w.events.log().len();
             w.play.hooks.flow.begin_resolution(log);
             w.play.hooks.resolving_x = None;
-            let result = w.resolve_entry(choices);
+            let result = fault_in(w.resolve_entry(choices)).unwrap_or_else(|fault| {
+                // No smaller unit could be left out, so the whole resolution is. The object is
+                // not countered (CR 608.2n, 608.3e by analogy).
+                w.leave_out(choices, Some(guard), fault, None, None);
+                w.play.hooks.flow.end_resolution();
+                let outcome = crate::resolve::abandon_top(w, choices)?;
+                w.check_action()?;
+                Ok(outcome)
+            });
             w.play.hooks.flow.end_resolution();
             w.play.hooks.resolving_x = None;
             result
@@ -452,7 +484,7 @@ impl World {
             .play
             .stack
             .last()
-            .ok_or_else(|| unsupported("no stack object"))?;
+            .ok_or_else(|| misplaced("no stack object"))?;
         let controller = top.controller;
         if self.game.player_count() > 2 {
             choices.departures.controllers.insert(top.id, controller);
@@ -518,7 +550,7 @@ impl World {
                     NoResolveReason::AllTargetsIllegal => {
                         Some(TriggerRemovedReason::NoLegalTargets)
                     }
-                    NoResolveReason::OptionalDeclined => None,
+                    NoResolveReason::OptionalDeclined | NoResolveReason::NotCarriedOut => None,
                 };
                 if let (Some((source, ability_id)), Some(reason)) = (trigger, reason) {
                     self.publish(Domain::TriggerRemoved {
@@ -530,7 +562,7 @@ impl World {
                 }
             }
             crate::resolve::ResolveOutcome::EmptyStack => {
-                return Err(unsupported("no stack object"));
+                return Err(misplaced("no stack object"));
             }
         }
         self.check_action()?;
@@ -554,6 +586,7 @@ impl World {
         let provider = LayeredProvider::new(snap.game.effects(), &env).with_life_rule(&life_rule);
         // CR 120.4c. `apply_damage_results` puts these counters through the live replacements.
         self.events.defer_damage_counters();
+        self.events.saturate();
         let mut ctx = EventContext {
             game: &mut self.game,
             zones: &mut self.zones,
@@ -564,7 +597,9 @@ impl World {
             events: &mut self.events,
             provider: &provider,
         };
-        f(&mut ctx)
+        let result = f(&mut ctx);
+        self.report_saturation();
+        result
     }
 
     /// Executes `events` as one simultaneous batch (nothing when empty).
@@ -1202,6 +1237,7 @@ impl World {
         };
         // CR 614.1, 614.4. The live zone-change abilities, as they were before the pass.
         let mut live = LiveRedirects::new(&snap);
+        self.events.saturate();
         let out = {
             let mut ctx = EventContext {
                 game: &mut self.game,
@@ -1225,12 +1261,18 @@ impl World {
                 &mut live,
             )
         };
+        if let Ok(result) = &out {
+            for e in live.left_out_of(&result.executed) {
+                self.report_definition(&e);
+            }
+        }
         let LiveRedirects {
             followups, limits, ..
         } = live;
         for limit in &limits {
             self.report_limit(limit);
         }
+        self.report_saturation();
         self.replacements.command_choices.clear();
         // An applied effect used itself up; the others last for this pass only.
         for (id, healed) in destruction {
@@ -1589,7 +1631,7 @@ impl TurnHost for World {
         use crate::effects::EffectHost;
         // CR 715.3c. Unlike the entry counter, this applies with read ahead too.
         if !sagas.iter().all(|&id| self.is_saga(id)) {
-            return Err(unsupported("lore counters on non-Saga"));
+            return Err(misplaced("lore counters on non-Saga"));
         }
         let events: Vec<_> = sagas.iter().copied().map(sagas::lore).collect();
         if !events.is_empty() {
@@ -1630,7 +1672,7 @@ impl TurnHost for World {
     ) -> Result<(), Interrupt> {
         // CR 614.10b. Exactly once on the first boundary that actually occurs.
         if choices.plan.is_none() {
-            return Err(unsupported("turn-skip follow-up outside a scheduled turn"));
+            return Err(misplaced("turn-skip follow-up outside a scheduled turn"));
         }
         let (ctx, effect) = choices.edit_turn(|plan, _| {
             plan.take_follow_up(follow_up)
@@ -1819,6 +1861,8 @@ mod transformed_tests;
 
 #[cfg(test)]
 mod casting_leads_tests;
+#[cfg(test)]
+mod definition_tests;
 #[cfg(test)]
 mod inline_tokens_tests;
 #[cfg(test)]

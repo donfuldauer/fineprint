@@ -984,8 +984,16 @@ impl World {
             }
             ChoiceResponse::Activate { object, ability_id } => {
                 if self.production(*object, ability_id).is_some() {
-                    self.activate_mana_with_choices(choices, p, *object, ability_id, 0)?
-                        .map_err(|e| failure(format!("mana: {e:?}")))?;
+                    let first = choices.next_request_id();
+                    let paid =
+                        self.activate_mana_with_choices(choices, p, *object, ability_id, 0)?;
+                    if paid.is_err() {
+                        if choices.next_request_id() == first {
+                            return Err(refused(choices, "the mana ability can't be activated"));
+                        }
+                        // CR 734.1. No answer to a later question could make it legal.
+                        self.play.reversed = true;
+                    }
                 } else {
                     let req = CastRequest {
                         caster: p,
@@ -1015,7 +1023,10 @@ impl World {
                             self.note_host(stack_object, host);
                         }
                         ActivateOutcome::RolledBack(_) => self.play.reversed = true,
-                        other => return Err(failure(format!("activation: {other:?}"))),
+                        // Nothing was asked yet, so the refused answer is the action itself.
+                        ActivateOutcome::Refused { .. } | ActivateOutcome::NotStarted { .. } => {
+                            return Err(refused(choices, "the ability can't be activated"));
+                        }
                     }
                     self.play.activating = previous;
                     self.play.cycling = cycling;
@@ -1024,7 +1035,7 @@ impl World {
             ChoiceResponse::SpecialAction { kind, object } => {
                 self.special(p, *object, kind, choices)?
             }
-            _ => return Err(unsupported(action.wire_name())),
+            _ => return Err(misplaced(action.wire_name())),
         }
         self.check_action()
     }
@@ -1234,7 +1245,8 @@ impl World {
         ctx: &mut ChoiceContext<'_>,
     ) -> Result<(), Interrupt> {
         use crate::choice::*;
-        for _ in 0..256 {
+        const LIMIT: usize = 256;
+        for round in 1..=LIMIT {
             self.play.rules = self.live_rules()?;
             let actions: Vec<_> = self
                 .library(p)
@@ -1291,10 +1303,14 @@ impl World {
             if response == ChoiceResponse::PassPriority {
                 return Ok(());
             }
+            if round == LIMIT {
+                // Only passing is still possible.
+                return Err(refused(ctx, "search decision limit reached"));
+            }
             self.perform(p, &response, ctx)?;
             self.play.reversed = false;
         }
-        Err(failure("search decision limit reached".into()))
+        Ok(())
     }
 
     // CR 601.2f. Choose a permutation of the reductions before minimums apply.
@@ -1428,7 +1444,9 @@ impl World {
                 .filter(|&p| crate::casting::CastState::are_opponents(txn.state(), req.caster, p))
                 .collect();
             let Some(&player) = players.first() else {
-                return Err(failure("gift has no opponent".into()));
+                // CR 601.2b, 734.1. The announced cost can't be paid.
+                self.play.reversed = true;
+                return Ok(());
             };
             let request = PendingChoiceRequest {
                 request_id: ctx.next_request_id(),
@@ -1468,8 +1486,15 @@ impl World {
         let basis = live.cost_basis(req, stack_object, &proposal);
         let order = live.choose_reductions(ctx, req, stack_object, &proposal)?;
         let extra = live.additional_cost_bases(req, stack_object, &proposal);
-        let cost = casting::determine_total_cost(&basis, &extra, live.cost_stages(), &order)
-            .map_err(|e| failure(format!("cost: {e:?}")))?;
+        let cost = match casting::determine_total_cost(&basis, &extra, live.cost_stages(), &order) {
+            Ok(cost) => cost,
+            Err(casting::CostError::UnpayableAdditional) => {
+                // CR 601.2h, 734.1. The announced cost can't be paid.
+                self.play.reversed = true;
+                return Ok(());
+            }
+            Err(e) => return Err(broken(format!("cost: {e:?}"))),
+        };
         let history = live.base_history(req, stack_object, &proposal);
         let rules = live.additional_rules(req);
         let teamwork: Vec<_> = proposal
@@ -1497,6 +1522,11 @@ impl World {
             txn.state_mut().play.hooks.tapped_for_cost.insert(id);
         }
         for power in teamwork {
+            if !txn.state().can_pay_teamwork(req.caster, power) {
+                // CR 601.2h, 734.1. The announced cost can't be paid.
+                self.play.reversed = true;
+                return Ok(());
+            }
             txn.state_mut()
                 .pay_teamwork(ctx, req.caster, stack_object, power)?;
         }
@@ -2204,9 +2234,17 @@ impl World {
         cards: &[ObjectId],
         choices: &mut ChoiceContext<'_>,
     ) -> Result<(), Interrupt> {
+        let first = choices.next_request_id();
         for &object in cards {
             if !self.pregame(p).contains(&object) {
-                return Err(unsupported("ineligible pregame action"));
+                if choices.next_request_id() == first {
+                    return Err(refused(
+                        choices,
+                        &format!("{UNSUPPORTED}ineligible pregame action"),
+                    ));
+                }
+                // No answer to a later question could make this one legal, so it is left out.
+                continue;
             }
             if self
                 .face(object)

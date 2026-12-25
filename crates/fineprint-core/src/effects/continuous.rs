@@ -27,8 +27,9 @@ use fineprint_dsl::expr::{Cmp, ObjectSelectorAST, PredicateAST, ValueExpressionA
 use super::flow::FlowHost;
 use super::state::StateHost;
 use super::{
-    EffectHost, env, failure, first_player, interp_err, objects_of, players_of, wrong_family,
+    EffectHost, broken, env, first_player, interp_err, objects_of, players_of, wrong_family,
 };
+use crate::choice::definition_errors;
 use crate::choice::{ChoiceContext, ChoiceError, Interrupt};
 use crate::interp::{EvalContext, Ignored, Referent, eval_predicate_player, resolve_reference};
 use crate::layers::{
@@ -124,6 +125,18 @@ pub fn expiry_hook<H: EffectHost>(
     ctx: &EvalContext,
     duration: &DurationAST,
 ) -> Result<ExpiryHook, Interrupt> {
+    definition_errors(
+        host.reports_definition_errors(),
+        None,
+        hook_of(host, ctx, duration),
+    )
+}
+
+fn hook_of<H: EffectHost>(
+    host: &H,
+    ctx: &EvalContext,
+    duration: &DurationAST,
+) -> Result<ExpiryHook, Interrupt> {
     Ok(match duration {
         // CR 514.2: "until end of turn" effects end in the cleanup step.
         DurationAST::UntilEndOfTurn => ExpiryHook::EndOfTurnCleanup,
@@ -139,7 +152,7 @@ pub fn expiry_hook<H: EffectHost>(
         // CR 500.4: effects that last until a step expire as that step begins.
         DurationAST::Until { step, whose } => {
             let player =
-                first_player(host, ctx, whose)?.ok_or_else(|| failure("UNTIL names no player"))?;
+                first_player(host, ctx, whose)?.ok_or_else(|| broken("UNTIL names no player"))?;
             ExpiryHook::BeginningOfStep {
                 step: *step,
                 player,
@@ -151,14 +164,14 @@ pub fn expiry_hook<H: EffectHost>(
         }
         DurationAST::WhileSourceOnBattlefield => ExpiryHook::SourceLeavesBattlefield(
             ctx.source
-                .ok_or_else(|| failure("WHILE_SOURCE_ON_BATTLEFIELD needs a source"))?,
+                .ok_or_else(|| broken("WHILE_SOURCE_ON_BATTLEFIELD needs a source"))?,
         ),
         DurationAST::WhileControlledBy { player } => {
             let object = ctx
                 .source
-                .ok_or_else(|| failure("WHILE_CONTROLLED_BY needs a source"))?;
+                .ok_or_else(|| broken("WHILE_CONTROLLED_BY needs a source"))?;
             let player = first_player(host, ctx, player)?
-                .ok_or_else(|| failure("WHILE_CONTROLLED_BY names no player"))?;
+                .ok_or_else(|| broken("WHILE_CONTROLLED_BY names no player"))?;
             ExpiryHook::PlayerStopsControlling { player, object }
         }
         // CR 611.2a: no stated end lasts until the end of the game; PERPETUAL is an extension.
@@ -296,6 +309,17 @@ pub fn execute_continuous_instruction<H: FlowHost>(
     ctx: &EvalContext,
     instruction: &Instruction,
 ) -> Result<(), Interrupt> {
+    let result = dispatch(host, choices, ctx, instruction);
+    let typed = host.reports_definition_errors();
+    definition_errors(typed, Some(instruction.name()), result)
+}
+
+fn dispatch<H: FlowHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    instruction: &Instruction,
+) -> Result<(), Interrupt> {
     match instruction {
         Instruction::CreateContinuousEffect {
             effects,
@@ -399,7 +423,7 @@ fn create_continuous<H: ContinuousHost>(
                 };
                 let modification = if c.modification.op == Modification::REPLACE_TEXT_WORD {
                     compile_text_effect(c)
-                        .map_err(|e| failure(format!("registering a continuous effect: {e}")))?
+                        .map_err(|e| broken(format!("registering a continuous effect: {e}")))?
                 } else {
                     host.compile_modification(c.layer, &c.modification, ctx)
                         .map_err(host_err)?
@@ -527,7 +551,7 @@ fn create_delayed<H: ContinuousHost>(
     // CR 603.7d, CR 603.7e: the source of the creating spell or ability.
     let source = ctx
         .source
-        .ok_or_else(|| failure("CREATE_DELAYED_TRIGGER needs a source"))?;
+        .ok_or_else(|| broken("CREATE_DELAYED_TRIGGER needs a source"))?;
     let mut captured = BTreeMap::new();
     for (name, sel) in captures.into_iter().flatten() {
         let mut objects = objects_of(host, ctx, sel)?;
@@ -594,7 +618,7 @@ fn reflexive<H: FlowHost>(
     // CR 603.12 follows CR 603.7d-e for the source and controller.
     let source = ctx
         .source
-        .ok_or_else(|| failure("REFLEXIVE_TRIGGER needs a source"))?;
+        .ok_or_else(|| broken("REFLEXIVE_TRIGGER needs a source"))?;
     let mark = host.event_mark();
     // CR 608.2c: in the order written.
     for instruction in if_action_taken {
