@@ -379,6 +379,18 @@ definition that hits a limit.
 | Heartbeat without a repeated position | 1,000,000 steps | `STEP_BUDGET_EXCEEDED`; the match pauses |
 | Cleanup steps in one turn; checks of state-based actions while ending the turn or the combat phase | 10,000 | `STEP_BUDGET_EXCEEDED`; the match pauses |
 
+A repeated position is a draw, not a limit. So is a chain of state-based actions
+in which only life totals or meaningless counters grow and nothing reads them
+(`docs/DECISIONS.md`, "#422 — Endless chains of state-based actions").
+`api/host/loop_reads.rs` is the whitelist of what doesn't read such a number. A
+new variant of a DSL or engine enum needs a decision there; if unsure, count it as
+reading. New state of the match that can decide a check belongs in
+`api/host/loop_growth.rs`; its patterns list every field of `World` and `Play`.
+
+The event log (`events/log.rs`) shares sealed blocks of 64 batches between
+snapshots. `batches()` returns a view, not a slice. Use `batches_since(index)`
+instead of skipping, so that a step doesn't take longer as the log grows.
+
 Nor does it refuse an answer because a definition can't be carried out
 (`docs/DECISIONS.md`, "#412 — What a match does when a definition can't be
 carried out"). The smallest part is left out: one instruction, replacement

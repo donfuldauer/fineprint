@@ -122,6 +122,25 @@ pub trait HeartbeatHost {
     fn loop_objects(&self) -> Vec<fineprint_base::ids::ObjectId> {
         Vec::new()
     }
+    /// REQ-LOOP-001. The exact counts that [`HeartbeatHost::loop_components`] caps, by what is
+    /// counted: a position with fewer left than before is no repeat.
+    fn loop_reserves(&self) -> std::collections::BTreeMap<Vec<u8>, u64> {
+        Default::default()
+    }
+    /// REQ-LOOP-001; CR 104.4b, 704.3. Judges a run of consecutive checks of state-based actions
+    /// in which only numbers grow: called at each check whose position did not repeat, with the
+    /// memory of the run, the next request id and the step of the loop detector. The draw, if
+    /// this check starts from the position of an earlier one apart from numbers that nothing
+    /// reads. A host that can't show that answers `None`, which is always right: the chain then
+    /// goes on until it ends or the step budget is spent.
+    fn loop_growth(
+        &self,
+        _run: &mut crate::loops::GrowthRun,
+        _request: u64,
+        _step: u64,
+    ) -> Option<crate::loops::LoopDraw> {
+        None
+    }
     /// Apply a draw or pause. A budget fault is never a game result.
     fn loop_halt(&mut self, _verdict: crate::loops::LoopVerdict) {}
 
@@ -515,11 +534,14 @@ pub(super) enum Observed {
 }
 
 /// Shows the present position to the loop detector (REQ-LOOP-001; CR 104.4b), as if `intended`
-/// had priority, and applies its verdict.
+/// had priority, and applies its verdict. `run` is the memory of the present run of consecutive
+/// checks, in which a number may grow without end (docs/DECISIONS.md "#422 — Endless chains of
+/// state-based actions").
 pub(super) fn observe_loop<H: HeartbeatHost + ?Sized>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
     intended: Option<PlayerId>,
+    run: &mut crate::loops::GrowthRun,
 ) -> Result<Observed, Interrupt> {
     use crate::loops::{LoopDetector, LoopVerdict};
     let Some(config) = host.loop_config() else {
@@ -529,6 +551,7 @@ pub(super) fn observe_loop<H: HeartbeatHost + ?Sized>(
         .loops
         .get_or_insert_with(|| LoopDetector::new(config));
     detector.set_objects(host.loop_objects());
+    detector.set_reserves(host.loop_reserves());
     let components = host.loop_components();
     // The previous passer is not the next holder. Normalize on
     // a snapshot so nobody gains priority during settlement.
@@ -542,11 +565,20 @@ pub(super) fn observe_loop<H: HeartbeatHost + ?Sized>(
     } else {
         host.game()
     };
-    let verdict = detector
+    let mut verdict = detector
         .observe(game, &components)
         .map_err(|e| procedure_error(e.to_string()))?;
     if verdict == LoopVerdict::Continue {
-        return Ok(Observed::Continue);
+        let request = choices.next_request_id().get();
+        // The step that `observe` has just recorded.
+        let step = choices
+            .loops
+            .as_ref()
+            .map_or(0, |d| d.steps().saturating_sub(1));
+        match host.loop_growth(run, request, step) {
+            None => return Ok(Observed::Continue),
+            Some(draw) => verdict = LoopVerdict::MandatoryLoop(draw),
+        }
     }
     let remaining = players_in_game(host);
     host.loop_halt(verdict);
@@ -554,7 +586,10 @@ pub(super) fn observe_loop<H: HeartbeatHost + ?Sized>(
     // subset of seats. Restart settlement after their exit.
     let survivors = players_in_game(host);
     if survivors > 1 && survivors < remaining {
-        detector.reset();
+        if let Some(detector) = choices.loops.as_mut() {
+            detector.reset();
+        }
+        *run = Default::default();
         return Ok(Observed::Restart);
     }
     choices.loop_halted = true;
@@ -571,11 +606,12 @@ fn settle_for<H: HeartbeatHost + ?Sized>(
     loop {
         // Step 1, CR 704.3: "If any state-based actions are performed as a result of a check,
         // the check is repeated" (T1); otherwise go to step 2 (T2).
+        let mut run = crate::loops::GrowthRun::default();
         loop {
             if choices.loop_halted {
                 return Ok(report);
             }
-            match observe_loop(host, choices, intended)? {
+            match observe_loop(host, choices, intended, &mut run)? {
                 Observed::Continue => {}
                 Observed::Restart => continue,
                 Observed::Halted => return Ok(report),

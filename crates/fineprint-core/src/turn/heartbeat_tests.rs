@@ -1418,6 +1418,94 @@ impl HeartbeatHost for Bare {
     }
 }
 
+/// A host with a loop detector. Its first check performs something, its first placement removes a
+/// trigger, and nothing else happens.
+struct Growing {
+    game: GameState,
+    checks: usize,
+    placements: usize,
+    /// For each check, whether the memory of the run was empty.
+    fresh: RefCell<Vec<bool>>,
+}
+
+impl HeartbeatHost for Growing {
+    fn loop_config(&self) -> Option<crate::loops::LoopConfig> {
+        crate::loops::LoopConfig::new(100).ok()
+    }
+    fn loop_components(&self) -> crate::loops::LoopComponents {
+        // No position repeats.
+        let n = u8::try_from(self.fresh.borrow().len()).unwrap();
+        [("test.checks".into(), vec![n])].into_iter().collect()
+    }
+    fn loop_growth(
+        &self,
+        run: &mut crate::loops::GrowthRun,
+        request: u64,
+        _: u64,
+    ) -> Option<crate::loops::LoopDraw> {
+        self.fresh.borrow_mut().push(run.request.is_none());
+        run.restart(request, 0);
+        None
+    }
+    fn game(&self) -> &GameState {
+        &self.game
+    }
+    fn game_mut(&mut self) -> &mut GameState {
+        &mut self.game
+    }
+    fn sba_pass(&mut self, _: &mut ChoiceContext<'_>) -> Result<SbaOutcome, BusInterrupt> {
+        self.checks += 1;
+        Ok(outcome(self.checks == 1, Vec::new(), Vec::new()))
+    }
+    fn place_triggers(
+        &mut self,
+        apnap: &[PlayerId],
+        _: &mut ChoiceContext<'_>,
+    ) -> Result<TriggerPlacement, Interrupt> {
+        self.placements += 1;
+        let mut placement = TriggerPlacement::default();
+        if self.placements == 1 {
+            placement.removed.push(RemovedTrigger {
+                trigger: trig(apnap[0], "test.removed"),
+                reason: RemovedReason::NoLegalTargets,
+            });
+        }
+        Ok(placement)
+    }
+    fn stack_is_empty(&self) -> bool {
+        true
+    }
+    fn resolve_top(&mut self, _: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
+        Ok(())
+    }
+    fn priority_actions(&self, _: PlayerId) -> Vec<ChoiceResponse> {
+        Vec::new()
+    }
+    fn take_action(
+        &mut self,
+        _: PlayerId,
+        _: &ChoiceResponse,
+        _: &mut ChoiceContext<'_>,
+    ) -> Result<(), Interrupt> {
+        Ok(())
+    }
+}
+
+/// REQ-LOOP-001; CR 104.4b, 603.3b, 704.3: a run of consecutive checks keeps its memory, and the
+/// placement of triggers begins a new one.
+#[test]
+fn req_loop_001_trigger_placement_begins_a_new_run_of_checks() {
+    let mut host = Growing {
+        game: Fake::new(2).game,
+        checks: 0,
+        placements: 0,
+        fresh: RefCell::default(),
+    };
+    settle_before_priority(&mut host, &mut ChoiceContext::auto_default()).unwrap();
+    assert_eq!((host.checks, host.placements), (3, 2));
+    assert_eq!(*host.fresh.borrow(), [true, false, true]);
+}
+
 #[test]
 fn req_turn_001_default_has_left_game_reads_lost_the_game() {
     // CR 800.4j: a player who lost the game (the LOST_THE_GAME designation) has left; an unknown
