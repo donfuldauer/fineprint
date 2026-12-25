@@ -593,7 +593,12 @@ impl Run {
     /// The logged batches added by this call.
     pub fn new_log(&self) -> Vec<ExecutedBatch> {
         let before = self.before.world.log_len();
-        self.after.world.events.log().batches()[before..].to_vec()
+        self.after
+            .world
+            .events
+            .log()
+            .batches_since(before as u64)
+            .to_vec()
     }
 }
 
