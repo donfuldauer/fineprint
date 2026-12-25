@@ -144,7 +144,7 @@ static func menu() -> UiTypes.MenuState:
 		d.deck = {"main": (s.cards as Array).map(func(c: Array) -> Dictionary: return {"cardDefId": "lumen." + c[0], "count": 4}), "sideboard": []}
 		m.decks.append(d)
 	m.decks_for = func(_format: String) -> Dictionary: return {"decks": m.decks, "defaults": PackedInt32Array([0, 1, 2, 3, 0, 1, 2, 3])}
-	for row: Array in [["core-duel", "Duel", "Two players, 20 life, 60 cards.", 2, 2], ["core-free-for-all", "Free for all", "Everyone against everyone.", 3, 8]]:
+	for row: Array in [["core-duel", "Duel", "Two players, 20 life, 60 cards.", 2, 2], ["core-free-for-all", "Free for all", "Everyone against everyone.", 3, 30]]:
 		var f := UiTypes.FormatInfo.new()
 		f.id = row[0]
 		f.name = row[1]
