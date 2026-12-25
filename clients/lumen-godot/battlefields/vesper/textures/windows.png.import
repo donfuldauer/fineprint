@@ -4,15 +4,16 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://ftrs57bww80t"
 path.bptc="res://.godot/imported/windows.png-f976e615c2b174b1934e39ff13d30543.bptc.ctex"
+path.astc="res://.godot/imported/windows.png-f976e615c2b174b1934e39ff13d30543.astc.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 
 [deps]
 
 source_file="res://battlefields/vesper/textures/windows.png"
-dest_files=["res://.godot/imported/windows.png-f976e615c2b174b1934e39ff13d30543.bptc.ctex"]
+dest_files=["res://.godot/imported/windows.png-f976e615c2b174b1934e39ff13d30543.bptc.ctex", "res://.godot/imported/windows.png-f976e615c2b174b1934e39ff13d30543.astc.ctex"]
 
 [params]
 

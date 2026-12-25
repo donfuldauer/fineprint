@@ -4,15 +4,16 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://bm4w6xboij6cg"
 path.bptc="res://.godot/imported/table_masks.webp-763ef6188f355a743fb7ec242baf9170.bptc.ctex"
+path.astc="res://.godot/imported/table_masks.webp-763ef6188f355a743fb7ec242baf9170.astc.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 
 [deps]
 
 source_file="res://battlefields/vesper/textures/table_masks.webp"
-dest_files=["res://.godot/imported/table_masks.webp-763ef6188f355a743fb7ec242baf9170.bptc.ctex"]
+dest_files=["res://.godot/imported/table_masks.webp-763ef6188f355a743fb7ec242baf9170.bptc.ctex", "res://.godot/imported/table_masks.webp-763ef6188f355a743fb7ec242baf9170.astc.ctex"]
 
 [params]
 

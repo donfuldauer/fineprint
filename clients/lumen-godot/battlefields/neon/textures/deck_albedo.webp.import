@@ -4,15 +4,16 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://cgofpyd1i0vs8"
 path.bptc="res://.godot/imported/deck_albedo.webp-d6e29ca2f4ee0ab04b9ee706556d17a8.bptc.ctex"
+path.astc="res://.godot/imported/deck_albedo.webp-d6e29ca2f4ee0ab04b9ee706556d17a8.astc.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 
 [deps]
 
 source_file="res://battlefields/neon/textures/deck_albedo.webp"
-dest_files=["res://.godot/imported/deck_albedo.webp-d6e29ca2f4ee0ab04b9ee706556d17a8.bptc.ctex"]
+dest_files=["res://.godot/imported/deck_albedo.webp-d6e29ca2f4ee0ab04b9ee706556d17a8.bptc.ctex", "res://.godot/imported/deck_albedo.webp-d6e29ca2f4ee0ab04b9ee706556d17a8.astc.ctex"]
 
 [params]
 
