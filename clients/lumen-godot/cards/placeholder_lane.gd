@@ -16,16 +16,17 @@ var _served := 0
 func paint(face: CardFace) -> CardArt:
 	var ticket := _turn
 	_turn += 1
-	while _served != ticket: await RenderingServer.frame_post_draw
+	while _served != ticket: await PrintedTexture.drawn()
 	var painting := PlaceholderPainting.new(face)
 	_picture_canvas.strokes = painting.picture
 	_depth_canvas.strokes = painting.depth
 	_picture.render_target_update_mode = SubViewport.UPDATE_ONCE
 	_depth.render_target_update_mode = SubViewport.UPDATE_ONCE
-	await RenderingServer.frame_post_draw
+	await PrintedTexture.drawn()
 	var art := CardArt.new()
 	art.picture = PrintedTexture.copy(_picture.get_texture(), true)
 	art.depth = PrintedTexture.copy(_depth.get_texture())
+	if DisplayServer.get_name() != "headless": art.uncut = _picture.get_texture().get_image()
 	_picture_canvas.strokes = []
 	_depth_canvas.strokes = []
 	_served += 1

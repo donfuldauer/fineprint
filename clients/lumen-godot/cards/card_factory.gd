@@ -22,7 +22,7 @@ const INK_WIDTH := {"low": 640, "medium": 768, "high": 896, "ultra": 1024}
 const TILE_WIDTH := {"low": 256, "medium": 384, "high": 512, "ultra": 512}
 const DEPTH_STEPS := {"low": 1, "medium": 6, "high": 10, "ultra": 16}
 
-## Some print or illustration was finished and nothing else is under way.
+## A print was finished and no other work is waiting.
 signal settled
 
 @export var card_scene: PackedScene
@@ -33,6 +33,9 @@ signal settled
 @export var portrait_lane: PortraitLane
 @export var painter: PlaceholderLane
 @export var generic_cells: Texture2D
+
+## The one factory. It is an autoload, so it is there before every card.
+static var main: CardFactory
 
 ## Cuts every halo into its own dash pattern, for players who cannot rely on hue.
 var halo_patterns := false:
@@ -45,6 +48,8 @@ var time := 0.0
 var clock := 0.0
 var reduced_motion := false
 var depth_steps := 10
+## Counts up when quality changed and everything has to be printed at a new size.
+var edition := 0
 
 class Job:
 	signal done
@@ -59,13 +64,20 @@ var _inks := PrintCache.new(14)
 var _tiles := PrintCache.new(40)
 var _portraits := PrintCache.new(260)
 var _missing := {}
+var _slug := RegEx.create_from_string("^[a-z0-9][a-z0-9_-]{0,63}$")
 var _jobs: Array[Dictionary] = [{}, {}]
 var _loading := {}
 var _busy := 0
 var _stage: Stage
 
-static func of(node: Node) -> CardFactory:
-	return node.get_tree().get_first_node_in_group(&"card_factory") as CardFactory
+func _enter_tree() -> void:
+	main = self
+
+func _exit_tree() -> void:
+	for card in _pool: card.free()
+	_pool.clear()
+	for cache: PrintCache in [_arts, _inks, _tiles, _portraits]: cache.clear()
+	PrintedTexture.close()
 
 func _process(delta: float) -> void:
 	time += delta
@@ -86,6 +98,9 @@ func _follow_quality() -> void:
 	depth_steps = DEPTH_STEPS.get(_stage.tier, 10)
 	for lane in ink_lanes: lane.size = Vector2i(INK_WIDTH.get(_stage.tier, 896), roundi(INK_WIDTH.get(_stage.tier, 896) * 1.4))
 	for lane in tile_lanes: lane.size = Vector2i.ONE * int(TILE_WIDTH.get(_stage.tier, 512))
+	_inks.clear()
+	_tiles.clear()
+	edition += 1
 
 ## A card without a face. Add it to the scene, and give it back with recycle(), or free it.
 func create() -> CardNode:
@@ -105,7 +120,7 @@ func preload_art(slugs: PackedStringArray) -> void:
 
 ## await. True while there is something to print or to load.
 func settle() -> void:
-	while _busy > 0 or not _jobs[0].is_empty() or not _jobs[1].is_empty(): await get_tree().process_frame
+	while _busy > 0 or CardArt.in_work > 0 or not _jobs[0].is_empty() or not _jobs[1].is_empty(): await get_tree().process_frame
 
 ## Mana gem for the interface, `size` pixels high. See CardGlyphs.
 static func glyph(symbol: String, size: float) -> Texture2D:
@@ -116,13 +131,13 @@ static func glyph(symbol: String, size: float) -> Texture2D:
 ## Slugs come from card data, which is untrusted: only plain file names are opened.
 func _legal(slug: String) -> bool:
 	if slug in _missing: return false
-	if RegEx.create_from_string("^[a-z0-9][a-z0-9_-]{0,63}$").search(slug) != null and ResourceLoader.exists(ART + slug + ".webp") and ResourceLoader.exists(ART + slug + ".d.webp"): return true
+	if _slug.search(slug) != null and ResourceLoader.exists(ART + slug + ".webp") and ResourceLoader.exists(ART + slug + ".d.webp"): return true
 	_missing[slug] = true
 	return false
 
 func _request(slug: String) -> void:
 	if not _legal(slug) or slug in _loading or _arts.find(slug) != null: return
-	for file: String in [slug + ".webp", slug + ".d.webp"]: ResourceLoader.load_threaded_request(ART + file)
+	_request_files(slug)
 
 func _load(slug: String) -> CardArt:
 	if not _legal(slug): return null
@@ -244,6 +259,7 @@ func portrait(face: CardFace, width: int) -> Texture2D:
 	if known != null: return known
 	key = key.duplicate(true)
 	var shown := await art(face)
+	if face.style == "glass": await shown.cut_glass()
 	var printed := await ink(face)
 	known = _portraits.find(key)
 	if known != null: return known

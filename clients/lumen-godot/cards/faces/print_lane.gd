@@ -16,7 +16,7 @@ func print_face(face: CardFace, status: CardStatus) -> Texture2D:
 	for other: PrintSheet in get_children(): other.visible = other == sheet
 	sheet.show_face(face, status)
 	render_target_update_mode = SubViewport.UPDATE_ONCE
-	await RenderingServer.frame_post_draw
+	await PrintedTexture.drawn()
 	var printed := PrintedTexture.copy(get_texture())
 	busy = false
 	return printed

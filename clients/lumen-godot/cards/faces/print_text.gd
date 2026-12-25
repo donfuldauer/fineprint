@@ -57,8 +57,8 @@ static func shadow(on: CanvasItem, font: Font, at: Vector2, text: String, size: 
 const OUTLINE := 2.0
 const SHADOW: Array[float] = [0.3, 0.22, 0.15, 0.1, 0.05]
 
-## Moves and scales the pen. Returns the font size to draw with. Manrope cannot be a distance field,
-## because strokes of its letters overlap, so it is drawn at the size it has on the sheet.
+## Moves and scales the pen. Returns the font size to draw with. Variable fonts cannot be distance fields,
+## because strokes of their letters overlap, so they are drawn at the size they have on the sheet.
 static func _place(on: CanvasItem, font: Font, at: Vector2, size: float, slant: Transform2D) -> int:
 	var drawn := SIZE
 	var file := (font as FontVariation).base_font as FontFile

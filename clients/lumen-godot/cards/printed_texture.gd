@@ -14,8 +14,17 @@ static var _sampler := RID()
 
 var _texture := RID()
 
+## Fires when viewports have been drawn. A headless run draws nothing, so there it is the next frame.
+static func drawn() -> Signal:
+	return (Engine.get_main_loop() as SceneTree).process_frame if DisplayServer.get_name() == "headless" else RenderingServer.frame_post_draw
+
 ## Copies a picture. `color` is set for pictures that are read as sRGB colors: they are averaged as light.
 static func copy(source: Texture2D, color := false) -> Texture2D:
+	if DisplayServer.get_name() == "headless" and source is ViewportTexture:
+		# Nothing was drawn. Tests still get a texture of the right size.
+		var blank := PlaceholderTexture2D.new()
+		blank.size = source.get_size()
+		return blank
 	if RenderingServer.get_rendering_device() == null:
 		# Without a rendering device, as in a headless run or with the Compatibility renderer.
 		var image := source.get_image()
@@ -26,6 +35,13 @@ static func copy(source: Texture2D, color := false) -> Texture2D:
 	var made := PrintedTexture.new()
 	RenderingServer.call_on_render_thread(made._fill.bind(source, source.get_rid(), source.get_size(), color))
 	return made
+
+## Gives back what all copies share.
+static func close() -> void:
+	var device := RenderingServer.get_rendering_device()
+	if device == null or not _pipeline.is_valid(): return
+	for rid: RID in [_pipeline, _shader, _sampler]: device.free_rid(rid)
+	_pipeline = RID()
 
 func _fill(_keep: Texture2D, source: RID, size: Vector2i, color: bool) -> void:
 	var device := RenderingServer.get_rendering_device()

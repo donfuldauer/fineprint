@@ -27,7 +27,7 @@ func shot_setup(options: Dictionary) -> void:
 	id = options.get("id", id)
 	style = options.get("style", style)
 	_foil = "foil" in options
-	_cards = CardFactory.of(self)
+	_cards = CardFactory.main
 	_cards.halo_patterns = "patterns" in options
 	_screen = get_viewport().get_visible_rect().size
 	if not has_method("_show_" + id): push_error("Unknown id " + id)
@@ -101,6 +101,19 @@ func _show_spells() -> void: _show_set(["last_bell", "overvolt", "sunken_sanctum
 func _show_lands() -> void: _show_set(CardSamples.LANDS.keys())
 func _show_missing() -> void: _show_set(["lab_blank", "lab_storm", "lab_idol", "lab_pact", "lab_epic"])
 func _show_tokens() -> void: _show_set(["sprout", "bat", "drone", "facet_golem", "sprout"])
+
+## Luminaries carry loyalty instead of power and toughness.
+func _show_loyalty() -> void:
+	for i in 5:
+		var face := _sample("ixaru", STYLES[i])
+		face.has_stats = false
+		face.loyalty = 5 + i * 2
+		face.types = ["LUMINARY"]
+		face.type_line = "Legendary Luminary — Ixaru"
+		face.text = "+1: Create a 1/1 green Canopy Sprout creature token.\n−3: Creatures you control get +2/+2 until end of turn."
+		_hang(face, _row(i) - Vector2(0, _screen.y * 0.12), _screen.x * 0.183)
+		var tile := _hang(face, _row(i) + Vector2(0, _screen.y * 0.35), _screen.x * 0.13)
+		tile.set_mode("tile", true)
 
 func _show_foil() -> void:
 	for i in 5:

@@ -77,7 +77,7 @@ blend_mode = 4
 shader = ExtResource("68_0cunj")
 shader_parameter/noise_map = ExtResource("69_3yxiq")
 
-[node name="Cards" type="Node" unique_id=1629991188 node_paths=PackedStringArray("ink_lanes", "tile_lanes", "portrait_lane", "painter") groups=["card_factory"]]
+[node name="Cards" type="Node" unique_id=1629991188 node_paths=PackedStringArray("ink_lanes", "tile_lanes", "portrait_lane", "painter")]
 script = ExtResource("1_cqc6w")
 card_scene = ExtResource("2_c3gio")
 ink_lanes = [NodePath("InkLane1"), NodePath("InkLane2")]

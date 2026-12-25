@@ -13,7 +13,7 @@ func _ready() -> void:
 	if get_tree().current_scene == self: shot_setup({})
 
 func shot_setup(options: Dictionary) -> void:
-	var cards := CardFactory.of(self)
+	var cards := CardFactory.main
 	var id: String = options.get("id", "all")
 	(table.get_node(^"Floor") as MeshInstance3D).material_override.albedo_color = Color("#343a48")
 	var list := CardFactory.SLEEVES.filter(func(s: Dictionary) -> bool: return id != "one" or s.id == options.get("sleeve", "ember"))

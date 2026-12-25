@@ -25,15 +25,16 @@ const HALO_KIND := {"none": 0, "playable": 1, "target": 2, "selected": 3, "attac
 ## Tilt toward the pointer, in radians.
 @export var tilt := Vector2(0.24, 0.27)
 
-@onready var _inner: Node3D = $Inner
-@onready var _front: MeshInstance3D = $Inner/Front
-@onready var _back: MeshInstance3D = $Inner/Back
-@onready var _aura: MeshInstance3D = $Inner/Aura
-@onready var _badge: Node3D = $Inner/Badge
-@onready var _badge_number: Label3D = $Inner/Badge/Number
-@onready var _body: StaticBody3D = $Hit
-@onready var _card_shape: CollisionShape3D = $Hit/CardShape
-@onready var _tile_shape: CollisionShape3D = $Hit/TileShape
+# Set as soon as the scene is made, so that a card can be dressed before it enters the tree.
+var _inner: Node3D
+var _front: MeshInstance3D
+var _back: MeshInstance3D
+var _aura: MeshInstance3D
+var _badge: Node3D
+var _badge_number: Label3D
+var _body: StaticBody3D
+var _card_shape: CollisionShape3D
+var _tile_shape: CollisionShape3D
 
 static var _serial := 0
 
@@ -53,26 +54,35 @@ var _tap := 0.0
 var _marks: Array[Vector4] = [Vector4.ZERO, Vector4.ZERO, Vector4.ZERO]
 var _age := 0.0
 var _phase := 0.0
+## Follows CardFactory.edition.
+var _edition := -1
 var _ticket := 0
 var _printing := 0
 ## What the printed tile shows. The game may change a status in place.
 var _tile_key := []
-var _set_up := false
 
 func _init() -> void:
 	_phase = fmod(_serial * 0.6180339, 1)
 	_serial += 1
 
-func _ready() -> void:
-	_cards = CardFactory.of(self)
-	if _set_up: return
-	_set_up = true
+func _notification(what: int) -> void:
+	if what != NOTIFICATION_SCENE_INSTANTIATED: return
+	_inner = $Inner
+	_front = $Inner/Front
+	_back = $Inner/Back
+	_aura = $Inner/Aura
+	_badge = $Inner/Badge
+	_badge_number = $Inner/Badge/Number
+	_body = $Hit
+	_card_shape = $Hit/CardShape
+	_tile_shape = $Hit/TileShape
+	if Engine.is_editor_hint(): return
+	_cards = CardFactory.main
 	_aura.material_override = _aura.material_override.duplicate()
 	_body.set_meta(&"card", self)
 	_paint(&"seed", _phase)
-	set_sleeve(_sleeve if _sleeve else "gilded")
+	set_sleeve("gilded")
 	_show_mode(true)
-	_dress()
 
 ## Forgets the last use. The pool calls it.
 func reset() -> void:
@@ -120,7 +130,7 @@ static func face_parameters(of_face: CardFace, art: CardArt) -> Array[Array]:
 
 func set_face(new_face: CardFace) -> void:
 	face = new_face.duplicate() if new_face != null else null
-	if _set_up: _dress()
+	_dress()
 
 func _dress() -> void:
 	_ticket += 1
@@ -129,16 +139,19 @@ func _dress() -> void:
 	if style != _style:
 		_style = style
 		_front.material_override = _own(fronts[style])
-		_paint(&"depth_steps", _cards.depth_steps)
 	var mesh := token_mesh if face.token else card_mesh
 	_front.mesh = mesh
 	_back.mesh = mesh
 	var art := _cards.art_now(face)
 	for pair in face_parameters(face, art): _paint(pair[0], pair[1])
 	_print()
-	if art != null: return
+	if art != null and (style != "glass" or not art.generic_cells): return
 	var ticket := _ticket
 	art = await _cards.art(face)
+	if ticket != _ticket: return
+	for pair in face_parameters(face, art): _paint(pair[0], pair[1])
+	if style != "glass" or not art.generic_cells: return
+	await art.cut_glass()
 	if ticket == _ticket: for pair in face_parameters(face, art): _paint(pair[0], pair[1])
 
 ## Asks for the printed layers that the current shape needs.
@@ -163,9 +176,9 @@ func _print_tile(ticket: int) -> void:
 
 func set_sleeve(sleeve: String) -> void:
 	if sleeve not in sleeves: sleeve = "gilded"
-	if sleeve == _sleeve and _back != null and _back.material_override != null: return
+	if sleeve == _sleeve: return
 	_sleeve = sleeve
-	if _back != null: _back.material_override = _own(sleeves[sleeve])
+	_back.material_override = _own(sleeves[sleeve])
 
 ## A copy of a material for this card, with everything the card has set so far.
 func _own(material: ShaderMaterial) -> ShaderMaterial:
@@ -183,7 +196,6 @@ func set_mode(mode: String, instant := false) -> void:
 	var changed := mode != _mode
 	_mode = mode
 	if instant: _morph = 1.0 if mode == "tile" else 0.0
-	if not _set_up: return
 	_show_mode(instant)
 	if changed and face != null: _print()
 
@@ -194,7 +206,7 @@ func _show_mode(instant: bool) -> void:
 
 func set_status(new_status: CardStatus) -> void:
 	status = new_status
-	if _set_up and face != null and _mode == "tile" and CardFactory.tile_key(face, status) != _tile_key: _print()
+	if face != null and _mode == "tile" and CardFactory.tile_key(face, status) != _tile_key: _print()
 
 func set_pointer(at: Vector2) -> void:
 	_pointer = at.clampf(-1, 1)
@@ -211,7 +223,7 @@ func set_dissolve(amount: float, color := Color.WHITE) -> void:
 
 func set_flash(amount: float, color := Color.WHITE) -> void:
 	var c := _light(color)
-	_paint(&"flash", Vector4(c.x, c.y, c.z, clampf(amount, 0, 1) * (0.35 if _cards != null and _cards.reduced_motion else 1.0)))
+	_paint(&"flash", Vector4(c.x, c.y, c.z, clampf(amount, 0, 1) * (0.35 if _cards.reduced_motion else 1.0)))
 
 static func _light(color: Color) -> Vector3:
 	var c := color.srgb_to_linear()
@@ -234,6 +246,10 @@ func _shape() -> float:
 func _process(delta: float) -> void:
 	var fresh := _age < 0.05
 	_age += delta
+	if _edition != _cards.edition:
+		_edition = _cards.edition
+		_paint(&"depth_steps", _cards.depth_steps)
+		_print()
 	var t := _cards.time
 	var still := _cards.reduced_motion
 	var goal := 1.0 if _mode == "tile" else 0.0

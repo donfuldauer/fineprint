@@ -6,7 +6,12 @@
 // card space. Colors are linear.
 
 // Seconds of the card clock. CardFactory advances it, so pictures of a moment are repeatable.
+#ifdef FLAT
+// Pictures stand still.
+const float card_time = 3.0;
+#else
 global uniform float card_time;
+#endif
 // R soft and G ridged noise, B distance to a network of cracks, A white noise.
 uniform sampler2D noise_map : filter_linear_mipmap, repeat_enable;
 uniform float morph : hint_range(0.0, 1.0) = 0.0;
