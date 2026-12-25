@@ -22,7 +22,17 @@ var buttons: Array[UiButton] = []
 var _group := ButtonGroup.new()
 
 func _init() -> void: theme_type_variation = &"SegmentsBox"
-func _ready() -> void: if texts and buttons.is_empty(): build()
+func _ready() -> void:
+	if texts and buttons.is_empty(): build()
+	(get_parent() as Control).resized.connect(_fit)
+	_fit()
+
+## A row that may wrap is as wide as its parts, or as its parent.
+func _fit() -> void:
+	if not wrap or buttons.is_empty() or not is_inside_tree(): return
+	var wide := buttons.reduce(func(sum: float, b: UiButton) -> float: return sum + b.get_combined_minimum_size().x + 3.0, 0.0) as float
+	var box := get_theme_stylebox(&"panel")
+	custom_minimum_size.x = clampf((get_parent() as Control).size.x, 0.0, ceilf(wide) + box.get_minimum_size().x)
 
 ## Fills it from code. `images` may hold textures, for example mana symbols.
 func setup(name_: String, texts_: PackedStringArray, values_: Array, now: Variant, symbols_ := PackedStringArray(), images: Array[Texture2D] = []) -> Segments:
@@ -64,6 +74,7 @@ func build(images: Array[Texture2D] = []) -> void:
 		b.gui_input.connect(_keys.bind(i))
 		buttons.append(b)
 		row.add_child(b)
+	if is_inside_tree(): _fit()
 
 func _choose(i: int) -> void:
 	value = _value_of(i)

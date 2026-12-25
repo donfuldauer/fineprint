@@ -183,8 +183,10 @@ func fit() -> void:
 	for row in %Seats.get_children(): (row as SeatRow).fit(narrow)
 	var shelf := %Shelf as AutoGrid
 	var scroll := %ShelfScroll as ScrollContainer
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO if narrow else ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER if narrow else ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.clip_contents = narrow
+	# Room for the glow of the chosen deck, which the scrolling shelf would cut off.
+	for side: String in ["left", "top", "right", "bottom"]: (%ShelfPad as Control).add_theme_constant_override("margin_" + side, 6 if narrow else 0)
 	shelf.least_width = minf(240.0, size.x * 0.44)
 	shelf.columns = maxi(1, _decks.size()) if narrow else 0
 	shelf.custom_minimum_size.x = _decks.size() * (size.x * 0.62 + 16.8) if narrow else 0.0

@@ -149,7 +149,11 @@ unique_name_in_owner = true
 vertical_scroll_mode = 0
 follow_focus = true
 
-[node name="Shelf" type="Container" parent="Frame/Scroll/Pad/Body/Decks/ShelfScroll"]
+[node name="ShelfPad" type="MarginContainer" parent="Frame/Scroll/Pad/Body/Decks/ShelfScroll"]
+unique_name_in_owner = true
+size_flags_horizontal = 3
+
+[node name="Shelf" type="Container" parent="Frame/Scroll/Pad/Body/Decks/ShelfScroll/ShelfPad"]
 unique_name_in_owner = true
 script = ExtResource("5_auto_grid")
 gap = Vector2(16.8, 16.8)
@@ -186,7 +190,10 @@ unique_name_in_owner = true
 theme_override_constants/separation = 13
 custom_minimum_size = Vector2(0, 38.4)
 
-[node name="FormatName" type="Label" parent="Frame/Scroll/Pad/Body/Lower/Right/FormatRow"]
+[node name="Line" type="HBoxContainer" parent="Frame/Scroll/Pad/Body/Lower/Right/FormatRow"]
+theme_override_constants/separation = 13
+
+[node name="FormatName" type="Label" parent="Frame/Scroll/Pad/Body/Lower/Right/FormatRow/Line"]
 unique_name_in_owner = true
 theme_type_variation = &"Hint"
 text = "Format"
@@ -194,7 +201,7 @@ custom_minimum_size = Vector2(70, 0)
 size_flags_vertical = 4
 theme_override_font_sizes/font_size = 14
 
-[node name="Formats" type="PanelContainer" parent="Frame/Scroll/Pad/Body/Lower/Right/FormatRow"]
+[node name="Formats" type="PanelContainer" parent="Frame/Scroll/Pad/Body/Lower/Right/FormatRow/Line"]
 unique_name_in_owner = true
 script = ExtResource("7_segments")
 theme_type_variation = &"SegmentsBox"

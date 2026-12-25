@@ -23,7 +23,7 @@ theme_override_constants/separation = 14
 [node name="Left" type="TextureRect" parent="."]
 size_flags_horizontal = 3
 size_flags_vertical = 4
-custom_minimum_size = Vector2(12, 1)
+custom_minimum_size = Vector2(12, 1.3)
 expand_mode = 1
 texture = SubResource("l")
 
@@ -42,6 +42,6 @@ modulate = Color(0.894, 0.765, 0.525, 1)
 [node name="Right" type="TextureRect" parent="."]
 size_flags_horizontal = 3
 size_flags_vertical = 4
-custom_minimum_size = Vector2(12, 1)
+custom_minimum_size = Vector2(12, 1.3)
 expand_mode = 1
 texture = SubResource("r")

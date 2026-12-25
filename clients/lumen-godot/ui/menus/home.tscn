@@ -204,7 +204,7 @@ expand_mode = 1
 mouse_filter = 2
 size_flags_horizontal = 3
 size_flags_vertical = 4
-custom_minimum_size = Vector2(0, 1)
+custom_minimum_size = Vector2(0, 1.3)
 
 [node name="Text" type="Label" parent="Scroll/Pad/Column/Brand/Motto"]
 theme_type_variation = &"Motto"
@@ -216,7 +216,7 @@ expand_mode = 1
 mouse_filter = 2
 size_flags_horizontal = 3
 size_flags_vertical = 4
-custom_minimum_size = Vector2(0, 1)
+custom_minimum_size = Vector2(0, 1.3)
 
 [node name="Over" type="Control" parent="Scroll/Pad/Column"]
 mouse_filter = 2

@@ -164,7 +164,7 @@ theme_override_constants/separation = 3
 [node name="Icon" type="TextureRect" parent="Me/Wheel/Hello/Column"]
 script = ExtResource("7_ui_icon")
 symbol = "wave"
-pixels = 23
+pixels = 27
 modulate = Color(1, 0.94, 0.8, 1)
 size_flags_horizontal = 4
 
@@ -192,7 +192,7 @@ theme_override_constants/separation = 3
 [node name="Icon" type="TextureRect" parent="Me/Wheel/Wellplayed/Column"]
 script = ExtResource("7_ui_icon")
 symbol = "cheer"
-pixels = 23
+pixels = 27
 modulate = Color(1, 0.94, 0.8, 1)
 size_flags_horizontal = 4
 
@@ -220,7 +220,7 @@ theme_override_constants/separation = 3
 [node name="Icon" type="TextureRect" parent="Me/Wheel/Whoa/Column"]
 script = ExtResource("7_ui_icon")
 symbol = "gasp"
-pixels = 23
+pixels = 27
 modulate = Color(1, 0.94, 0.8, 1)
 size_flags_horizontal = 4
 
@@ -248,7 +248,7 @@ theme_override_constants/separation = 3
 [node name="Icon" type="TextureRect" parent="Me/Wheel/Isthatall/Column"]
 script = ExtResource("7_ui_icon")
 symbol = "taunt"
-pixels = 23
+pixels = 27
 modulate = Color(1, 0.94, 0.8, 1)
 size_flags_horizontal = 4
 

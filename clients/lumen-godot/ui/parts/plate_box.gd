@@ -49,14 +49,16 @@ func _draw(item: RID, rect: Rect2) -> void:
 		for s in steps:
 			var d := layer.inset - s.x * half
 			if layer.width > 0.0 and d > layer.inset + layer.width - 0.5: continue
-			if layer.outside:
+			if layer.outside and not layer.offset:
 				if d > 0.0: continue
 				if at.is_empty(): at.append(Vector2(0, 0.5 if layer.inset >= 0.0 else 1.0))
 			at.append(Vector2(d, s.y))
-		_paint(item, box, layer, at, layer.width <= 0.0 and not layer.outside)
+		if layer.outside and layer.offset: at.push_front(at[0])
+		_paint(item, box, layer, at, layer.width <= 0.0 and not layer.outside, rect)
 
-## `at` lists insets, from the innermost, with the opacity there.
-func _paint(item: RID, box: Rect2, layer: PlateLayer, at: Array[Vector2], filled: bool) -> void:
+## `at` lists insets, from the innermost, with the opacity there. A shadow that is moved starts at the edge
+## of the shape, `hole`, and no ring of it reaches inside.
+func _paint(item: RID, box: Rect2, layer: PlateLayer, at: Array[Vector2], filled: bool, hole: Rect2) -> void:
 	var points := PackedVector2Array()
 	var colors := PackedColorArray()
 	var uvs := PackedVector2Array()
@@ -64,11 +66,18 @@ func _paint(item: RID, box: Rect2, layer: PlateLayer, at: Array[Vector2], filled
 	var frame := box.grow(-layer.inset)
 	if frame.size.x <= 0.0 or frame.size.y <= 0.0: return
 	var count := 0
+	var cut_out := layer.outside and layer.offset != Vector2.ZERO
+	var edge := outline(hole, 0.0) if cut_out else PackedVector2Array()
+	var mid := hole.get_center()
 	for ring in at.size():
 		var line := outline(box, at[ring].x)
 		count = line.size()
 		var tint := Color(layer.color, layer.color.a * at[ring].y)
-		for p in line:
+		for i in line.size():
+			var p := line[i]
+			if cut_out:
+				var q := edge[i]
+				p = q if ring == 0 else Vector2(maxf(p.x, q.x) if q.x > mid.x else minf(p.x, q.x), maxf(p.y, q.y) if q.y > mid.y else minf(p.y, q.y))
 			points.append(p)
 			colors.append(tint)
 			uvs.append(((p - frame.position) / frame.size).clampf(0.0, 1.0))

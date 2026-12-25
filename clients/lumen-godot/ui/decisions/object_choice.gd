@@ -44,7 +44,7 @@ func _fit() -> void:
 	var n := mini(maxi(_box.get_child_count(), 1), 8)
 	var width := maxf(minf(minf(200.0, (room.x - 80.0) / n - 13.0), room.y * 0.42), 118.0)
 	if UiKit.phone(self):
-		width = (room.x - 64.0) / 3.0
+		width = (room.x - 76.0) / 3.0
 		gap = Vector2(9, 14)
 	elif UiKit.low(self):
 		width = maxf(minf((room.x - 80.0) / n - 10.0, room.y * 0.38), 90.0)
