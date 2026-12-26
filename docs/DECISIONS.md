@@ -18606,3 +18606,11 @@ Two more wrong draws of the same kind (something changes that no ability shows) 
 **Rationale:** the request was a showpiece. Effects, a camera and procedural pictures inside the plain client would have cost its simplicity, its checks and its reach.
 
 **Alternatives:** restyling `clients/web` (loses the plain reference); a native engine such as Bevy or Godot (a second UI for browsers, or a much larger download); Electron (ships a browser for each platform).
+
+## Lumen in Godot — A second native version beside the web version
+
+**Decision:** Lumen exists twice, as a web client (`clients/lumen`, with its Tauri desktop app) and as a native one (`clients/lumen-godot`, Godot 4.7 with the engine in a Rust extension). Both look and play the same, and `clients/lumen-godot/README.md` compares the two approaches. The native version is built from scenes, materials, animation clips and sound buses, not from a port of the web code at run time. It has a lock file and a workspace of its own. Text resources are not converted to binary at export, because the conversion lost values in the exported app.
+
+**Rationale:** the user chose Godot with a Rust extension and asked for something a game developer would really build, next to the web version, so that people who build on the engine can compare. Hidden information is filtered in Rust before a frame reaches a script, as in the web host.
+
+**Alternatives:** Bevy (no editor for artists); Unity or Unreal (licenses, and much larger projects); replacing the Tauri app (loses the comparison); storing the assets outside git (the repository would not build by itself).
