@@ -18745,7 +18745,7 @@ The sandbox still accepts an injected trigger with such a mode. It is placed lik
 | Predefined tokens, their abilities, and inline tokens with each phrase of the table and each keyword name | 511 | 0 |
 
 - The 3 parsed ones are a spell ability with `native.choice.store@1`, put on a land. The registry doesn't have that native effect. On a creature or a sorcery the trial refused it before.
-- The 33 are 11 costs that the adapter can't pay: life (twice), mana (three times), untapping, discarding, sacrificing another permanent (twice), and the two combinations above. The three costs that it can pay stay accepted. The comparison ran before #385 was merged. Since then the adapter also runs "sacrifice this, {T}", so registration accepts it without a further change: 10 of the 11 costs, 30 of the 42 definitions and 33 of the 4,036 are still refused.
+- The 33 are 11 costs that the adapter can't pay: life (twice), mana (three times), untapping, discarding, sacrificing another permanent (twice), and two combinations: `TAP_SOURCE` twice, and "sacrifice this, {T}". The three costs that it can pay stay accepted. The comparison ran before #385 was merged. Since then the adapter also runs "sacrifice this, {T}", so registration accepts it without a further change: 10 of the 11 costs, 30 of the 42 definitions and 33 of the 4,036 are still refused.
 
 A second, independent comparison covered about 17,000 definitions. 172 are newly refused, and none of them is committed, demo or Lumen. They include:
 
