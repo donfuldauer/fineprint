@@ -12031,7 +12031,7 @@ cost, an X range, a symbol slot or a harmonize candidate); `min = max = 1` (one 
 enumerated options are its building blocks (cost labels as `Text`, X values as `Number`,
 harmonize candidates as `Object`) below `ENUMERATION_LIMIT` answers, otherwise a `Payload`
 validator; default = normal cost, no additional cost, X = low end, option 0 per symbol slot, no
-harmonize. An empty X range or an empty symbol slot is a host error (`ChoiceError::Procedure`),
+harmonize (superseded for casts that need an alternative cost by "#450", point 7). An empty X range or an empty symbol slot is a host error (`ChoiceError::Procedure`),
 as is a target slot with max below min. `CHOOSE_TARGETS` is asked whenever there is at least one
 slot; each slot's max is clamped to its legal count; request min/max are the sums;
 `may_keep_illegal: false`; default = the first `min` legal candidates per slot; chosen lists are
@@ -18848,6 +18848,74 @@ No committed definition, grammar production or keyword macro sets the member. `S
 **Measured** on a software renderer without a shader cache, first start until the menu: 110 s at once, 161 s one piece at a time, 116 s with as many pieces as processors. The longest picture went from 60 s to 13 s. That last one prints the faces of the cards.
 
 **Alternatives:** an animation from another thread (Godot has none for the interface); a percentage from the clock (a guess that would be wrong on other computers); preparing all four places at the first start (much longer for places that may never be played).
+
+## #450 — Keywords are written out before the engine expands them
+
+**Decision:** the engine expands a keyword only through `keywords::ALL_KEYWORDS`. It writes the short forms of the parameters out first (`normalized` in `keywords/instance.rs`) and then asks the macro. Registration, the trial and play share it.
+
+1. *Short forms.* Every form that `check_instance` accepts and a macro doesn't take:
+   - `{"what":"CREATURE"}` of ENCHANT, if there is no `object`;
+   - a cost as a mana string: WARD, EQUIP, MORPH, DISGUISE, SUSPEND, PLOT and FORETELL;
+   - one cost object of PLOT and FORETELL, whose macros take a list. The macro of DISGUISE takes both. EQUIP and WARD with one object stay refused, as before;
+   - a cost list of MORPH and SUSPEND, whose macros take one cost. One element is that cost. Several become one `COMPOSITE`, whose parts are all paid. An empty list stays as it is and is refused.
+2. *Several costs of MORPH and SUSPEND.* The macro puts the cost into its `specialAction`, which nothing in play reads. The special action takes the cost from the ability as written (`action_routes` in `api/host/specials.rs`), reads all the forms itself and pays every item of the list. So `COMPOSITE` loses nothing. `action_routes` doesn't normalize: it wants the list, and it can't pay a `COMPOSITE`.
+3. *The written form stays* in the definition, its hash, the state, saves and everything sent to clients. Only what is expanded or read is written out. The instance is borrowed if there is nothing to write out.
+4. *Several instances.* `expand_all` writes all of them out before it compares them, so two forms of the same enchant or ward are the same.
+5. *Guard.* `ALL_KEYWORDS` is an `EngineKeywords`, which has no way to expand an instance as written. A second registry could still do it, so `clippy.toml` disallows `KeywordRegistry::expand`, `KeywordRegistry::expand_all` and `KeywordArgs::new`. The paths go through a module that exists only in the unit test build of `fineprint-core`. That build contains all product code of the crate, and other crates and the integration tests, which test the public registry on purpose, aren't affected. The macros themselves (`keywords/`) are exempt. IMPENDING, ESCAPE and GIFT read parameters that have no short form through `KeywordArgs::new`, each with an `allow`. `req_dsl_014_raw_expansion_is_a_lint_error` expects the lint, so clippy fails if an entry stops working.
+6. *Registries that stay:* `play.rs` builds two only to look macros up by name (`get`), which reads no parameters.
+7. *The default answer for the costs* (#500). A cast mode that lists alternative costs can only be cast for one of them, and an answer that names none is reversed, as before (CR 601.2b, 118.9b). The question is still asked, in the same place and with the same content. Only its default answer names an alternative cost now. This supersedes "default = normal cost" of "#52 FP-050 — Choice request shapes" for these casts; a cast without a listed alternative keeps it.
+   - *Which one:* the first that can be paid with the lowest X and without optional additional costs. With harmonize, no creature if that is enough, otherwise the first creature that makes it payable (CR 702.180a). If nothing is found, the first alternative without a creature. If there is only one alternative and no creature to choose, nothing is computed.
+   - *How:* `World::default_cost` uses the calculation that decides whether the cast is offered, but on the state with the spell on the stack, in which the total cost is determined (CR 601.2a, 601.2f). So a cost change that counts the cards of the graveyard doesn't count the flashback spell itself. It changes nothing and draws nothing at random. The offer still looks at the state before, as on `main`; so a cast that such a change makes payable only with the spell itself is offered, and reversed.
+   - *Bounded work:* at most 64 costs are tried (`MAX_DEFAULT_PROBES`), an attempt with one sacrifice for emerge counted as one. A payable cost beyond them is not found, and the default stays the first alternative. Definitions are untrusted, and every answer of a cast runs the search again. With 300 creatures none of which is enough, 256 attempts took 1 second in the test build, and 21 with five hybrid symbols in the cost, so the limit is 64.
+   - *Hidden information:* the default can depend on the hand of the caster, for example through a discard. The request goes only to the chooser, who is the caster or controls the caster, and whether the cast is offered depends on the same facts. Views read only priority menus from a request, no event or log holds the default, and a fork for another viewer asks the question again in the sampled world. `req_core_004_default_of_the_costs_does_not_leak` checks this with two hands that give different defaults.
+   - *Seam:* the host hands the choice to the procedure through the crate's own `CostHints` (`casting/announce.rs`), next to the label for entwine. `CastState` and `announce` don't change, and a host that uses them gets the same requests as before.
+   - *Not changed:* the default of the question for hybrid symbols stays the first option of each symbol. If only another option can be paid, the default answers still reverse the cast.
+   - *Clients:* the cost forms of `clients/lumen`, `clients/lumen-godot` and `clients/web` start from the default answer. "Regular cost" can still be selected, because the request doesn't say that an alternative is needed.
+
+8. *Nesting bound.* Cloning a parameter recurses over its nesting. `normalized` leaves an instance as it is if any parameter nests deeper than `fineprint_dsl::canonical::MAX_DEPTH` (127), and the macro, which takes no short form, refuses it. Every parameter counts, because the others are cloned too. Text and bytes are bounded before they get there: registration and overrides compute or verify the definition hash, sandbox requests, also those in saves and replays, are read as JSON with the recursion limit of `serde_json`, and the MessagePack around them has depth limits of its own. The public `support::smoke::plan` takes a definition without a hash check, so a caller can pass a value of its own. Measured unoptimised: on 2 MiB and 1 MiB threads, `cost` nested 1,000 and 5,000 deep is refused normally as a value, as an override (definition and ability) and as JSON text; without the bound, the clone overflows from about 3,600 levels on 2 MiB. Tests: `req_ing_008_deep_parameters_are_refused_on_a_small_stack`, `req_ing_008_deep_parameters_do_not_overflow_the_smoke_plan` (aborts without the bound) and `req_ing_008_too_deep_parameters_are_not_written_out`.
+
+**The ward of a face-down permanent.** The engine writes the ward of disguise and cloak with the cost `"{2}"` (CR 702.168a, 701.58a). The macro of WARD refused it, so this ward never triggered. The normalization covers WARD, and the engine still writes the same bytes: `GOLDEN_FACE_DOWN` and the layout tests pin them, and they are part of state hashes. Printed and granted WARD with a mana string were refused until now and work too. The other keywords that the engine writes were checked: the abilities of the predefined tokens (the Roles use the short form of enchant), and keyword counters and phrases, which have no parameters.
+
+**What changes status.** Measured with a throwaway comparison against `main` with #446: 4,944 definitions, which are 412 parameter sets of the eight keywords, each printed alone, with an X elsewhere, with a condition, in a keyword parameter, and granted by an instruction, a static ability and a granted static ability. 200 change from UNSUPPORTED to AUTO_PARSED, none the other way:
+
+| Keyword | Newly accepted | Why it was refused |
+| --- | --- | --- |
+| MORPH, SUSPEND | printed, with a mana string or a cost list | the trial expanded the string or list, and the macro takes one cost |
+| DISGUISE | printed, with a mana string | the macro takes no string |
+| PLOT, FORETELL | printed, with one cost object | the trial wrote only the string out |
+| WARD | printed and granted, with a mana string | the macro takes no string |
+
+- *An X.* An {X} in such a cost counts exactly like that of the long form, for the X of the card (CR 107.3i) and for the limit of a chosen X (CR 107.3f). So FORETELL with `"{X}"` or one object with {X} supplies the X of another ability, as its list form does. An EQUIP string with {X} was written out before and gives the same answer.
+- *Malformed costs* stay refused. Some faults now name the malformed mana instead of the type of the parameter.
+
+**Play that changes** for cards that were accepted before:
+
+- EQUIP with a mana string is offered, printed and granted.
+- An Aura with the short form of enchant, a Role too, leaves when its permanent stops being a creature (CR 303.4c, 704.5m).
+- Disguised and cloaked permanents have a working ward (CR 702.21a).
+- PLOT and FORETELL with a mana string: the cast from exile goes through the alternative cost of the expansion, like the long form. So it asks one more question than before, `CHOOSE_COSTS_AND_X`, and the answer must name the alternative. The default answer does (point 7).
+- Every cast in a mode with an alternative cost, also with a long form: a player who takes the default answer or runs out of time casts the spell. Before, the cast was reversed.
+- The loop detector (CR 104.4b) took a ward that it couldn't expand for one that reads any number. It no longer does, so a loop beside a cloaked permanent is a draw instead of a pause. This is the same for every face-down card, so it reveals nothing.
+
+**Existing replays and saves:** the hash of a definition doesn't change. A recorded match that contains one of these can offer other actions, ask other questions or reach another state now. Then loading it reports a difference or refuses the save as corrupt; it never goes on with another meaning.
+
+- *PLOT and FORETELL with a mana string:* the cast from exile is asked one more question than on `main`. So older recordings of such matches no longer load.
+- Matches with short-form equip or enchant, Roles or face-down permanents with ward can differ too.
+- *The default answer:* a recorded explicit answer loads as before, also one that names no alternative and reverses the cast. A question for an alternative cost that was answered by a timeout is recorded only as a timeout. It now completes the cast, so such a log is reported as diverged.
+- No committed golden value changes.
+
+**Rationale:** REQ-DSL-014, REQ-ING-008, REQ-ING-010a. #433 decided that registration and play use one function. Play expanded the instance as written, the macro refused it, and the error was dropped.
+
+**Not changed, each with another cause:**
+
+- Grants of MORPH, DISGUISE, SUSPEND, PLOT and FORETELL do nothing in any form, because the special actions read the printed face (#433).
+- FORETELL with anything but one mana cost is accepted but never offered (`special_cost` takes one mana cost).
+- MORPH and SUSPEND with a `COMPOSITE` cost are accepted, but the special action is never offered.
+- A keyword counter named after a quality (`HEXPROOF_FROM_RED`) has no macro.
+
+**Alternatives for the default answer:** not asking if there is only one alternative (changes the request sequence of CR-011, and every recorded cast with one); always naming the first alternative (reverses the cast if only the second can be paid, or only with a creature); a provided method on `CastState` (public, for something only the live host needs); a flag in the request that an alternative is needed (a change of the choice protocol).
+
+**Alternatives:** writing definitions out when they are registered (changes their hashes or lets state and definition disagree); letting the macros take the short forms (changes the public registry, and each macro would repeat it); the engine writing the long form of ward (changes recorded states and golden bytes, and a printed or granted ward would stay refused); an error for MORPH and SUSPEND with several costs (their grants are accepted, and the special action pays them); a text scan for raw expansions (misses aliases); making the raw methods private (they are public API, used by the integration tests and by ingest); normalizing at each call site (the next one would forget it).
 
 ## #421 — Triggers, open actions, subgames and other live state in the match checkpoint
 

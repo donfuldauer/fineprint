@@ -1958,6 +1958,8 @@ mod back_face_entry_tests;
 #[cfg(test)]
 mod casting_leads_tests;
 #[cfg(test)]
+mod cost_default_tests;
+#[cfg(test)]
 mod definition_tests;
 #[cfg(test)]
 mod growing_loops_tests;
@@ -1967,6 +1969,8 @@ mod injected_rules_tests;
 mod inline_tokens_tests;
 #[cfg(test)]
 mod limited_uses_tests;
+#[cfg(test)]
+mod short_forms_tests;
 #[cfg(test)]
 mod undefined_x_tests;
 #[cfg(test)]
