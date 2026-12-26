@@ -37,7 +37,7 @@ var _loading: Array[String] = []
 
 func _exit_tree() -> void:
 	# Every threaded load has to be collected before the engine quits.
-	for path in _loading: ResourceLoader.load_threaded_get(path)
+	for path in _loading: BackgroundLoader.take(path)
 	_loading.clear()
 
 ## await.
@@ -79,12 +79,12 @@ func invite(side: String, id: String) -> void:
 ## await. Loads a scene beside the game.
 func fetch(path: String) -> PackedScene:
 	if path not in _loading:
-		if ResourceLoader.load_threaded_request(path) != OK: return load(path)
+		if BackgroundLoader.request(path) != OK: return load(path)
 		_loading.append(path)
-	while path in _loading and ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_IN_PROGRESS: await get_tree().process_frame
+	while path in _loading and BackgroundLoader.is_busy(path): await get_tree().process_frame
 	if path not in _loading: return load(path)
 	_loading.erase(path)
-	return ResourceLoader.load_threaded_get(path)
+	return BackgroundLoader.take(path)
 
 ## await. Returns when everything that was asked for has come.
 func settle() -> void: while _loading: await get_tree().process_frame
