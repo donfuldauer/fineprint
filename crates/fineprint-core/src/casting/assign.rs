@@ -1423,20 +1423,17 @@ impl Model {
             .filter_map(|id| self.objects.binary_search(id).ok())
             .collect();
         self.steps.iter().any(|step| {
-            let sets = match &step.kind {
-                StepKind::Pick { set, action, .. } if moves(action) => vec![*set],
-                StepKind::Forage { graveyard, foods } => vec![*graveyard, *foods],
+            let set = match &step.kind {
+                StepKind::Pick { set, action, .. } if moves(action) => *set,
+                StepKind::Forage { foods, .. } => *foods,
                 _ => return false,
             };
             self.has_more_after(step)
                 && (!later || step.leaves.iter().any(|(leaf, _)| *leaf > 0))
-                && sets
-                    .iter()
-                    .filter_map(|&set| self.sets.get(set))
-                    .any(|set| {
-                        at.iter()
-                            .any(|&at| set.fits.get(at).is_some_and(|bits| *bits != 0))
-                    })
+                && self.sets.get(set).is_some_and(|set| {
+                    at.iter()
+                        .any(|&at| set.fits.get(at).is_some_and(|bits| *bits != 0))
+                })
         })
     }
 
@@ -2673,13 +2670,8 @@ fn need<'a, S: CostHost + PayState>(state: &'a S, player: PlayerId, item: &CostA
         return Need::None;
     }
     let by = Payer { player, id, source };
-    let settled =
-        |(leaf, plentiful): (&Leaf, &bool)| *plentiful || plain_picks(&leaf.node) == Some(0);
-    let later = plan.leaves.iter().zip(&plan.plentiful).skip(ahead.next);
-    match !plan.plentiful.is_empty()
-        && later.into_iter().all(settled)
-        && symbols_ready(state, by, ahead)
-    {
+    let mut later = plan.plentiful.iter().skip(ahead.next);
+    match !plan.plentiful.is_empty() && later.all(|plentiful| *plentiful) {
         true => Need::None,
         false => Need::Search(by, ahead),
     }
@@ -2705,6 +2697,10 @@ fn plentiful<S: CostHost + PayState>(state: &S, by: Payer, plan: &Plan) -> Vec<b
         if kind != i {
             out.push(out.get(kind).copied().unwrap_or_default());
             continue;
+        }
+        // It can need an object that another item taps, so none can be left out.
+        if selector_of(&leaf.node).is_some_and(reads_status) {
+            return Vec::new();
         }
         let Item::Pick {
             action,

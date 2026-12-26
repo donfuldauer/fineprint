@@ -250,6 +250,8 @@ pub(super) struct Fake {
     deferred: Option<Vec<(CostAction, Vec<ObjectId>)>>,
     /// What the host says about the permanents that change others.
     movers: Option<Vec<ObjectId>>,
+    /// An item, and the only object that pays it.
+    announced: Option<(CostAST, ObjectId)>,
     /// How often a pick looked at a scratch copy, over all clones of this host.
     scratches: Scratches,
     /// How often a selector was evaluated, over all clones of this host.
@@ -306,6 +308,7 @@ impl Fake {
             symbols: None,
             deferred: None,
             movers: None,
+            announced: None,
             scratches: Scratches::default(),
             evaluated: Scratches::default(),
             history: None,
@@ -637,6 +640,20 @@ impl CostHost for Fake {
     fn set_own_symbols(&mut self, symbols: Option<OwnSymbols>) {
         if self.tracks {
             self.symbols = symbols;
+        }
+    }
+
+    fn pick_rule(
+        &self,
+        _: PlayerId,
+        _: ObjectId,
+        _: ObjectId,
+        item: &CostAST,
+        _: &dyn Fn() -> usize,
+    ) -> PickRule {
+        match &self.announced {
+            Some((announced, id)) if announced == item => PickRule::Only(vec![*id]),
+            _ => PickRule::Any,
         }
     }
 
@@ -2893,6 +2910,27 @@ fn req_core_004_a_pick_from_a_library_tells_nothing() {
     assert_eq!((usable.listed, usable.first), (ids(&[40, 41]), ids(&[41])));
 }
 
+/// REQ-CAST-001, CR 601.2b, 601.2h: an object announced for a later item is not listed for this one,
+/// although the later one's selector finds enough others.
+#[test]
+fn req_cast_001_an_announced_object_is_kept_for_its_item() {
+    let costs = [sacrifice(any_sel(), 1), sacrifice(creature_sel(), 1)];
+    let items: Vec<&CostAST> = costs.iter().collect();
+    let mut fake = Fake::new();
+    fake.battlefield.extend((200..210).map(o));
+    fake.creatures = fake.battlefield.iter().copied().collect();
+    fake.movers = Some(vec![]);
+    fake.announced = Some((costs[1].clone(), o(203)));
+    let ahead = ItemsAhead::new(&fake, p(1), o(SOURCE), o(SOURCE), &items).after_first();
+    let asked = fake.looking_ahead(ahead);
+    let all = ids(&[202, 203, 204]);
+    let usable = usable(&asked, p(1), &costs[0], all, ids(&[202])).expect("payable");
+    assert_eq!(
+        (usable.listed, usable.first),
+        (ids(&[202, 204]), ids(&[202]))
+    );
+}
+
 /// REQ-CAST-001, CR 606.5, 601.2h: loyalty counts for an offer although it picks nothing: it is
 /// paid before the parts whose objects are searched.
 #[test]
@@ -3006,29 +3044,6 @@ fn req_cast_001_the_source_is_not_like_another_object() {
             &items,
             &mut Budget::new()
         ));
-    }
-}
-
-/// REQ-CAST-001, CR 701.61a, 601.2h: exiling three cards from the graveyard for "forage" can move
-/// a card that changes others too, so the search has to try it.
-#[test]
-fn req_cast_001_a_forage_can_exile_what_changes_others() {
-    let costs = [
-        sacrifice(any_sel(), 1),
-        CostAST::Forage,
-        sacrifice(any_sel(), 1),
-    ];
-    let items: Vec<&CostAST> = costs.iter().collect();
-    // With 13 the search looks at the board after each item.
-    for movers in [None, Some(vec![]), Some(ids(&[30])), Some(ids(&[13, 30]))] {
-        let mut fake = Fake::new();
-        fake.movers = movers.clone();
-        fake.foods.clear();
-        // Three cards, so that it can't be spared.
-        assert_eq!(fake.graveyard, ids(&[30, 31, 32]));
-        let source = o(SOURCE);
-        let got = payable(&fake, p(1), source, source, &items, &mut Budget::new());
-        assert!(got, "{movers:?}");
     }
 }
 

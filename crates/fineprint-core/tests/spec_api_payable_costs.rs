@@ -887,6 +887,24 @@ fn req_cast_001_more_announcements_than_are_looked_at() {
     assert!(g.start_of_spell().is_some());
 }
 
+/// REQ-CAST-001, REQ-API-002, CR 601.2h: "return a creature, tap an untapped creature, return a
+/// tapped creature": the second item has creatures enough, but the third needs the one it taps.
+#[test]
+fn req_cast_001_an_item_with_enough_objects_taps_one_for_another() {
+    let tapped = permanents(json!([creature(), {"pred":"TAPPED"}]));
+    for cost in shapes(json!([
+        return_to_hand(creatures()),
+        tap_objects(creatures()),
+        return_to_hand(tapped)
+    ])) {
+        let (mut g, id, ids) = board(&cost, &[SMALL, LARGE, SMALL, SMALL]);
+        let r = g.begin(id);
+        assert_eq!(candidates(&r), ids, "{cost}");
+        g.settle();
+        assert_eq!((g.life(), g.board(SMALL).len()), (21, 2), "{cost}");
+    }
+}
+
 /// REQ-CAST-001, REQ-API-002, CR 601.2h: "discard a card, discard an artifact card, reveal an
 /// artifact card": of two artifact cards neither can be spared, though each item alone finds
 /// enough.
