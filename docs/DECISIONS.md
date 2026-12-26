@@ -18507,7 +18507,7 @@ The unit test `req_api_002_malformed_granted_keyword_does_not_panic` of #426 ass
 - *What a hidden card's definition says doesn't count either.* `charge` has a meaning by the station layout or keyword only where players can see it: not on a face-down object or component, nor in a hand or library. No code gives those counters a meaning there. The effect of a static ability printed on a face-down permanent stays registered but doesn't apply, so it is no reader.
 - *Face-down cards whose printed abilities still function.* A `MOVE` instruction can put a card face down into a graveyard, where its replacement abilities function, or onto the battlefield without the characteristics of CR 708.2a. The rules know neither (CR 404.2, 708.2a). While there is such a card, no growing chain is a draw, whatever the card is.
 - *Several players.* With a limited range of influence, a growing chain ends for the players of `exit_loop_group`, as a repeating one does.
-- *A printed replacement ability with a number of uses* (`shield`). The host never counts its uses: `rules_for_entrant` hands it out each time without reading `shield`, which only registered effects and sandbox injections honour. While such an ability functions, a chain in which a number grows is therefore never a draw, because it may be one that uses the ability up. The check for a repeated hash is unchanged: a position that repeats is a draw, whatever else is on the battlefield. So "gain 0 life instead" with a limited number of uses is still drawn, although it should run out. That case belongs to the separate defect that the uses are never counted (#451).
+- *A printed replacement ability with a number of uses* (`shield`): superseded by "#451 — A printed replacement with a limited number of uses is refused". Such an ability does nothing in play now, so it neither counts as a reader nor stops a draw.
 
 **Triggers that end a run:** the first version drew a Siege with defense 0 that "gains 1 life instead" of going to the graveyard, although its own "whenever you gain life, if you have 30 or more life" would have ended the chain at 30. CR 704.5v spares a Siege while an ability of its own that triggered hasn't left the stack. The draw is now narrower, in the cautious direction: while a permanent is a Siege with defense 0, or a Saga with its final number of lore counters, no growing chain is a draw. Which triggers exist isn't looked at, because printed, granted and delayed ones may each have a condition. Such a chain ends by itself or pauses.
 
@@ -18786,3 +18786,55 @@ A second, independent comparison covered about 17,000 definitions. 172 are newly
 **Alternatives:** refusing every `players` other than the controller (the printed path can already evaluate them); fixing groups at injection too (a player who joins the group later would be missed, against CR 611.2c); accepting a reference that names nobody (the rule would silently do nothing); a second evaluation in the sandbox (the two could drift apart).
 
 **Not covered:** an injection has a controller and perhaps a source, and nothing else. It has no targets, no X, no chosen values, no bound variables and no "that player". The links of the source aren't installed either, so `LINKED` and `CHOSEN` name nobody even if the source has such a link, while `REMEMBERED` finds a player that the source remembers as a choice. Such a reference in `players` is refused. In another parameter it is accepted and names nothing, as in a printed effect whose reference is empty. `PLAYER` and `CHAR` parts are unchanged: their players and objects are fixed at injection, and a `PLAYER` part that names nobody is accepted. Some procedures never ask who a rule applies to, whether it is printed or injected: `EVASION`, `DAMAGE_ASSIGNMENT`, `SBA_RULE`, the `PROHIBITION` of transforming, and the prohibitions among the `TARGETING_RULE`s (#491). No procedure reads the entries of `UNTAP_RULE` at all (#490).
+
+## #451 — A printed replacement with a limited number of uses is refused
+
+**Decision** (owner, 2026-12-25): a printed `REPLACEMENT` ability with a `shield` member is refused at registration and left out in play. Its uses are not counted. This applies to a number of uses and to `COUNTER_BACKED`, with or without `counterKind`.
+
+1. *Registration.* The walk of #426, #442 and #447 (`limited_uses` in `api/host/inline_tokens.rs`) makes the definition UNSUPPORTED, and an override is refused. It covers every face, every granted ability and the parameters of keywords. The fault is `<ability of the card>: REPLACEMENT ability <id>: a printed replacement can't have a limited number of uses`.
+2. *Play*, for a card that `Warn` lets in. `rules_for_entrant` leaves the ability out, and so do `own_entry_rules`, for created tokens and the entry abilities of a copy, and `protection_effects`, for a prevention that a keyword hands on. The ability does nothing, as in #412 and #446, and no fault is sent.
+3. *`COUNTER_BACKED`* didn't work either: the replacement applied to every draw, with a counter and without one, and no counter was removed.
+4. *What stays.* The DSL keeps the member, because sandbox injections use it: the event bus counts their uses or removes the counter. Shields that resolving effects make and the rules of shield, stun and finality counters are unchanged.
+5. *Loop detection (#422).* The exception for these abilities is gone from `api/host/loop_reads.rs`. Such an ability reads nothing, whatever its condition and instructions say. Registered shields are still counted exactly.
+
+**Readings where the decision is silent**
+
+- *One predicate.* `has_limited_uses` in `api/host/replacement.rs` serves registration, play and the detector, so they can't disagree.
+- *What counts as an ability.* As for #447, only an object that the DSL reads as a `REPLACEMENT` ability. A parameter with the same words that the DSL can't read as one is no fault.
+- *Injected replacements aren't filtered.* The list `injected_replacements` never holds one with `shield`, because the sandbox sends those to the event bus. They still count as readers.
+- *Order.* In the walk the check comes after the continuous effects and the costed modes, so no earlier text changes.
+- *Entry replacements* are refused as well, because the decision says "whatever its value". For "this enters with two charge counters" with `uses: 1`, the missing count made no difference before, since a permanent enters only once. Without the member the ability means the same and stays accepted.
+
+**Readers of printed replacements.** There are three, and all of them leave such an ability out:
+
+- `rules_for_entrant` and `own_entry_rules` in `api/host/replacement.rs`;
+- `protection_effects` in `api/host/combat.rs`, for "prevent damage". It reads what a keyword stands for. No macro writes `shield` itself, but `SOLVED` hands on the ability in its parameter with the member. A probe showed that `SOLVED` around "prevent all damage" with `uses: 1` prevented every hit.
+
+They were found by searching the crate outside its tests for each use of `AbilityAST::Replacement`, `ReplacementAbilityAST`, `replace_with` and `Expansion::replacements`, and then the keyword macros for those that take an ability as a parameter. `BACKUP`, `MAX_SPEED` and `INFINITY` grant theirs with a layer 6 effect, which play doesn't read for replacements, and `FORECAST` takes only an activated one. `keyword_rules` and the entry keywords ask only for keywords that hand on no ability.
+
+**Changed expectations of #422.** Two tests described the removed exception:
+
+- `req_loop_001_a_printed_shield_is_no_draw_while_a_number_grows` in `growing_loops_tests.rs`, now `req_loop_001_a_printed_shield_makes_no_chain_and_stops_no_draw`. An unrelated permanent with such an ability no longer turns the draw of a "gain 1 life instead" chain into a pause.
+- The row `r_shield` of `req_loop_001_replacements_that_read` in `loop_reads_tests.rs` no longer reads.
+
+The reason is the same for both: the unrelated ability doesn't function, so nothing can use it up, and the position really repeats apart from the growing number.
+
+**Measured** (throwaway comparison of the registration of 35,896 definitions with `main` at `01dee047`): nothing is newly refused or newly accepted, and no fault text changed. Only 24 of the 38 added controls changed: those with a printed `shield`, which are refused now.
+
+| Source | Definitions | Newly refused |
+| --- | --- | --- |
+| Committed definition files, those of the Lumen client included | 210 | 0 |
+| Lumen pack with recruits and borrowed cards, and demo pack | 216 + 123 | 0 |
+| What the parser makes from the texts in the sources, fully and partly read | 1,595 + 180 | 0 |
+| 1,867 parameter sets for all 192 keyword macros: printed on a creature and on a sorcery, granted by a static ability and by a spell | 7,468 | 0 |
+| Definitions that the test suites of `main` register (not all of the core integration suites) | 26,104 | 0 |
+
+No committed definition, grammar production or keyword macro sets the member. `SOLVED` only hands on what it is given.
+
+**Rationale:** REQ-ING-007, REQ-ING-008, REQ-DSL-009, REQ-LOOP-001. The rules know no use limit for a static ability. Its effect is active as long as the permanent has the ability (CR 604.2). Regeneration from a static ability applies "each time" (CR 701.19b), while the one from a resolving spell or ability applies "the next time" (CR 701.19a). CR 614.3, 615.7 and 615.8 speak of effects that spells and abilities make, and CR 614.5 limits a replacement per event, not per game. So a printed `uses: n` has no defined meaning when the ability is lost and regained, copied or declined. SRS 14.4.4 lists the member without explaining it, and REQ-ING-008 asks for an unsupported definition to be reported and not run silently. The parser never writes `shield`, so no parsed card is affected.
+
+"The first time each turn" is no number of uses. It needs a condition on the history of the turn, where the DSL has a fitting query. Text backed by counters can be written as the condition "has a counter" and an `INSTEAD` that also removes one. That works only for events that the host reads, which damage isn't yet (#406).
+
+**Existing overrides, replays and saves:** an override with this shape that was accepted before is refused now. As for #447, a log recorded with such a card doesn't load, unless its format accepts UNSUPPORTED cards. Then the ability does nothing, so the match no longer replays the same way (inferred). Restoring a save replays the match too, so a save of such a match can fail in the same way (inferred). The format of saves, hashes and checkpoints is unchanged.
+
+**Alternatives:** counting the uses for each object and ability (new match state, a change of the save format and the checkpoints, and answers of our own for copies and declined uses, for a shape that no parsed card has); registering a real shield when the permanent enters (the effect would no longer follow the ability, CR 611.3a); supporting only `COUNTER_BACKED` now (its likely use is preventing damage, which the live host doesn't read from printed abilities; #406 can lift the refusal); rejecting the member in the DSL (breaks sandbox injections and needs an SRS edit); only a fault at registration (under `Warn` the endless chain and the exception of #422 would remain).
