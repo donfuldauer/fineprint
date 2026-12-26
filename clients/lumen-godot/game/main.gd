@@ -127,29 +127,39 @@ func _warm_up() -> void:
 	var adaptive: bool = stage.adaptive
 	var levels: Array[String] = [stage.tier]
 	if first:
-		loading.tell("Lighting the candles. The first time takes longer")
 		if adaptive and stage.lower() != "": levels.push_front(stage.lower())
 	# The clock of "auto" must not run now, because these pictures are slow for another reason.
 	for level in levels:
+		if first: _tell_first(levels.find(level), levels.size(), 0.0)
 		stage.set_quality(level)
 		# From both places of the camera, because only what is in the picture gets ready.
 		_fly(table_view.table(_aspect(), true))
 		var warm_up := WarmUp.new()
 		add_child(warm_up)
 		await warm_up.run(vfx, collection.pack, world.catalog.sleeves, table_view.target, loading)
-		if first: await _see_everything()
+		if first: await _see_everything(levels.find(level), levels.size())
 	if adaptive: stage.set_quality("auto")
 	if first: WarmUp.remember()
 
+## The first start can take a minute, so it shows how far it is.
+func _tell_first(level: int, levels: int, part: float) -> void:
+	loading.tell("Lighting the candles for the first time: %d %%" % roundi(100.0 * (level + part) / levels))
+
 ## await. Every place and companion for a moment.
-func _see_everything() -> void:
+func _see_everything(level: int, levels: int) -> void:
+	var steps := SaveFile.BATTLEFIELDS.size() + world.catalog.companions.size()
+	var step := 0
 	for place: String in SaveFile.BATTLEFIELDS:
 		if place == "auto": continue
+		step += 1
+		_tell_first(level, levels, float(step) / steps)
 		await world.enter(place)
 		for view: CameraView in [menu_view.menu(_aspect()), table_view.table(_aspect(), true)]:
 			_fly(view)
 			await WarmUp.pictures(2)
 	for pet: UiChoice in world.catalog.companions:
+		step += 1
+		_tell_first(level, levels, float(step) / steps)
 		await world.invite("mine", pet.id)
 		await WarmUp.pictures(2)
 	await world.enter(MenuWriter.home(collection, save))

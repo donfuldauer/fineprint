@@ -18714,7 +18714,7 @@ The sandbox still accepts an injected trigger with such a mode. It is placed lik
 
 ## Lumen in Godot — A second native version beside the web version
 
-**Decision:** Lumen exists twice, as a web client (`clients/lumen`, with its Tauri desktop app) and as a native one (`clients/lumen-godot`, Godot 4.7 with the engine in a Rust extension). Both look and play the same, and `clients/lumen-godot/README.md` compares the two approaches. The native version is built from scenes, materials, animation clips and sound buses, not from a port of the web code at run time. It has a lock file and a workspace of its own. Text resources are not converted to binary at export, because the conversion lost values in the exported app.
+**Decision:** Lumen exists twice, as a web client (`clients/lumen`, with its Tauri desktop app) and as a native one (`clients/lumen-godot`, Godot 4.7 with the engine in a Rust extension). Both look and play the same, and `clients/lumen-godot/README.md` compares the two approaches. The native version is built from scenes, materials, animation clips and sound buses, not from a port of the web code at run time. It has a lock file and a workspace of its own. Text resources are not converted to binary at export, because the conversion lost values in the exported app. Exported apps carry baked shaders, which shortens the first start; on Apple processors they need macOS 13, because Metal refuses what Godot bakes for older systems.
 
 **Rationale:** the user chose Godot with a Rust extension and asked for something a game developer would really build, next to the web version, so that people who build on the engine can compare. Hidden information is filtered in Rust before a frame reaches a script, as in the web host.
 

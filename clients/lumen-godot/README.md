@@ -51,6 +51,9 @@ Install the export templates once, in the editor under *Editor > Manage Export T
 Run it on a system with a screen: Godot only bakes the shaders into the app when it has a graphics
 card to ask, and without them the first start takes longer. In CI the apps are built without.
 
+The app needs macOS 13 on Apple processors: for older systems Godot bakes shaders that Metal refuses,
+and the table is missing from the match.
+
 Build on the system you target, because the extension is compiled there. The version of all three is
 `config/version` in `project.godot`.
 

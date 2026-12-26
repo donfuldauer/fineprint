@@ -53,7 +53,7 @@ func build() -> void:
 		_filter.type = v
 		_sift())
 	var pips: Array[Texture2D] = [null]
-	for p in PIPS: pips.append(DPITexture.create_from_string("<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12'><path d='M6 1 11 6 6 11 1 6z' fill='%s' stroke='#1a1206' stroke-opacity='0.55' stroke-width='1'/></svg>" % p))
+	for p in PIPS: pips.append(DPITexture.create_from_string("<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12'><path d='M6 0.7 11.3 6 6 11.3 0.7 6z' fill='%s' stroke='#1a1206' stroke-opacity='0.55' stroke-width='1'/></svg>" % p))
 	(%Rarities as Segments).setup("Rarity", ["Any"] + RARITIES.map(func(r: String) -> String: return r.capitalize()), [""] + RARITIES, _filter.rarity, [], pips).chosen.connect(func(v: Variant) -> void:
 		_filter.rarity = v
 		_sift())

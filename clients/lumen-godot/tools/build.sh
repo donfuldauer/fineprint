@@ -53,7 +53,8 @@ if [ "$preset" = macOS ]; then
 else
   (cd rust && cargo build --locked --release)
 fi
-rm -rf "$(dirname "$out")"
+# Godot reuses baked shaders from here, also after a setting changed that they depend on.
+rm -rf .godot/exported "$(dirname "$out")"
 mkdir -p "$(dirname "$out")"
 # Godot only bakes the shaders into the app when it has a screen. Without them the app works too, but
 # its first start takes longer.

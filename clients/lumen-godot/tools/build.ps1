@@ -46,6 +46,8 @@ Step "Export for Windows"
 Run cargo @("build", "--locked", "--release", "--manifest-path", "rust/Cargo.toml")
 $out = "build/windows/Lumen.exe"
 if (Test-Path build/windows) { Remove-Item -Recurse -Force build/windows }
+# Godot reuses baked shaders from here, also after a setting changed that they depend on.
+if (Test-Path .godot/exported) { Remove-Item -Recurse -Force .godot/exported }
 New-Item -ItemType Directory -Force build/windows | Out-Null
 # Godot only bakes the shaders into the app when it has a screen. Without them the app works too, but
 # its first start takes longer.
