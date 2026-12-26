@@ -372,6 +372,9 @@ play refuses are faults at registration"). Extend the shared functions in
 It also refuses a cost on a mode of a triggered ability, which nothing could
 charge; modes of spells and activated abilities can have one (`docs/DECISIONS.md`,
 "#447 — A cost on a mode of a triggered ability is refused").
+It also refuses a printed replacement ability with a limited number of uses
+(`shield`), which nothing counts (`docs/DECISIONS.md`, "#451 — A printed
+replacement with a limited number of uses is refused").
 
 The two-seat sessions in `tests/spec_api_live_matrix.rs` exercise the following
 operations through the public API.

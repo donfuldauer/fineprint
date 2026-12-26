@@ -357,11 +357,10 @@ fn req_loop_001_toughness_that_depends_on_life_ends_the_chain() {
     assert_eq!(w.zones.len(ZoneId::Graveyard(P1)), 0);
 }
 
-/// REQ-LOOP-001; CR 104.4b: the uses of a printed replacement ability aren't counted yet, so a
-/// chain in which a number grows is never a draw while one functions. It says nothing about a
-/// position that repeats: an unrelated one doesn't stop that draw.
+/// REQ-LOOP-001; CR 104.4b: a printed replacement ability with a number of uses does nothing in
+/// play (docs/DECISIONS.md "#451"). So it makes no chain, and an unrelated one stops no draw.
 #[test]
-fn req_loop_001_a_printed_shield_is_no_draw_while_a_number_grows() {
+fn req_loop_001_a_printed_shield_makes_no_chain_and_stops_no_draw() {
     for instead in [gain(1), put("charge", me())] {
         for shield in [json!({"uses":1}), json!({"uses":40})] {
             let abilities = json!([stay(instead.clone(), json!({"shield":shield}))]);
@@ -369,7 +368,9 @@ fn req_loop_001_a_printed_shield_is_no_draw_while_a_number_grows() {
         }
         assert_eq!(chain(json!([stay(instead.clone(), json!({}))])), End::Draw);
     }
-    for (instead, expected) in [(gain(0), End::Draw), (gain(1), End::Pause)] {
+    // The other permanent's ability doesn't function, so nothing can use it up: the position really
+    // repeats, apart from the number that grows.
+    for (instead, expected) in [(gain(0), End::Draw), (gain(1), End::Draw)] {
         let (mut w, _) = hurt(json!([stay(instead.clone(), json!({}))]));
         permanent(&mut w, json!([stay(gain(1), json!({"shield":{"uses":1}}))]));
         assert_eq!(end(w).0, expected, "{instead}");
