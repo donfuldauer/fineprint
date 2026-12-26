@@ -1,0 +1,296 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ui/menus/play.gd" id="1_play"]
+[ext_resource type="Theme" path="res://ui/theme.tres" id="2_theme"]
+[ext_resource type="Script" path="res://ui/parts/ui_button.gd" id="3_ui_button"]
+[ext_resource type="PackedScene" path="res://ui/parts/divider.tscn" id="4_divider"]
+[ext_resource type="Script" path="res://ui/parts/auto_grid.gd" id="5_auto_grid"]
+[ext_resource type="PackedScene" path="res://ui/parts/toggle_row.tscn" id="6_toggle_row"]
+[ext_resource type="Script" path="res://ui/parts/segments.gd" id="7_segments"]
+[ext_resource type="PackedScene" path="res://ui/parts/search_field.tscn" id="8_search_field"]
+[ext_resource type="PackedScene" path="res://ui/parts/primary_button.tscn" id="9_primary_button"]
+
+[sub_resource type="Gradient" id="gs"]
+colors = PackedColorArray(0.055, 0.043, 0.078, 0.58, 0.027, 0.02, 0.043, 0.92)
+
+[sub_resource type="GradientTexture2D" id="page"]
+gradient = SubResource("gs")
+width = 256
+height = 256
+fill = 1
+fill_from = Vector2(0.5, 0)
+fill_to = Vector2(0.5, 0.9)
+
+[sub_resource type="Gradient" id="gfoot"]
+offsets = PackedFloat32Array(0, 1)
+colors = PackedColorArray(0.0275, 0.0196, 0.0431, 0, 0.0275, 0.0196, 0.0431, 0.85)
+
+[sub_resource type="GradientTexture2D" id="foot"]
+gradient = SubResource("gfoot")
+width = 4
+height = 128
+fill_from = Vector2(0, 0)
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Gradient" id="ghead"]
+offsets = PackedFloat32Array(0, 0.84, 1)
+colors = PackedColorArray(0.0549, 0.0431, 0.0706, 0.96, 0.0549, 0.0431, 0.0706, 0.96, 0.0549, 0.0431, 0.0706, 0)
+
+[sub_resource type="GradientTexture2D" id="head"]
+gradient = SubResource("ghead")
+width = 4
+height = 128
+fill_from = Vector2(0, 0)
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Gradient" id="gunder"]
+offsets = PackedFloat32Array(0, 1)
+colors = PackedColorArray(0.8941, 0.7647, 0.5255, 1, 0.8941, 0.7647, 0.5255, 0)
+
+[sub_resource type="GradientTexture2D" id="under"]
+gradient = SubResource("gunder")
+width = 128
+height = 4
+fill_from = Vector2(0, 0)
+fill_to = Vector2(1, 0)
+
+[node name="Play" type="Control"]
+script = ExtResource("1_play")
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 0
+theme = ExtResource("2_theme")
+accessibility_name = "Play"
+
+[node name="Shade" type="TextureRect" parent="."]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+texture = SubResource("page")
+expand_mode = 1
+mouse_filter = 2
+
+[node name="Frame" type="VBoxContainer" parent="."]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/separation = 0
+
+[node name="Bar" type="MarginContainer" parent="Frame"]
+unique_name_in_owner = true
+theme_override_constants/margin_left = 38
+theme_override_constants/margin_top = 13
+theme_override_constants/margin_right = 38
+theme_override_constants/margin_bottom = 10
+
+[node name="Row" type="HBoxContainer" parent="Frame/Bar"]
+theme_override_constants/separation = 16
+
+[node name="Back" type="Button" parent="Frame/Bar/Row"]
+unique_name_in_owner = true
+script = ExtResource("3_ui_button")
+theme_type_variation = &"RoundButton"
+symbol = "back"
+symbol_size = 19
+least = Vector2(38.4, 38.4)
+icon_alignment = 1
+grow = 1.06
+accessibility_name = "Back to the main menu"
+tooltip_text = "Back to the main menu"
+size_flags_vertical = 4
+size_flags_horizontal = 4
+sfx = "ui.back"
+
+[node name="Heading" type="Label" parent="Frame/Bar/Row"]
+unique_name_in_owner = true
+theme_type_variation = &"H1"
+text = "Play"
+size_flags_horizontal = 3
+
+[node name="Scroll" type="ScrollContainer" parent="Frame"]
+unique_name_in_owner = true
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+follow_focus = true
+
+[node name="Pad" type="MarginContainer" parent="Frame/Scroll"]
+unique_name_in_owner = true
+size_flags_horizontal = 3
+theme_override_constants/margin_left = 38
+theme_override_constants/margin_top = 0
+theme_override_constants/margin_right = 38
+theme_override_constants/margin_bottom = 6
+
+[node name="Body" type="VBoxContainer" parent="Frame/Scroll/Pad"]
+theme_override_constants/separation = 11
+
+[node name="NoFormat" type="Label" parent="Frame/Scroll/Pad/Body"]
+unique_name_in_owner = true
+theme_type_variation = &"Hint"
+text = "This collection has no playable format."
+visible = false
+
+[node name="Decks" type="VBoxContainer" parent="Frame/Scroll/Pad/Body"]
+unique_name_in_owner = true
+theme_override_constants/separation = 13
+
+[node name="Title" parent="Frame/Scroll/Pad/Body/Decks" instance=ExtResource("4_divider")]
+text = "Your deck"
+
+[node name="ShelfScroll" type="ScrollContainer" parent="Frame/Scroll/Pad/Body/Decks"]
+unique_name_in_owner = true
+vertical_scroll_mode = 0
+follow_focus = true
+
+[node name="ShelfPad" type="MarginContainer" parent="Frame/Scroll/Pad/Body/Decks/ShelfScroll"]
+unique_name_in_owner = true
+size_flags_horizontal = 3
+
+[node name="Shelf" type="Container" parent="Frame/Scroll/Pad/Body/Decks/ShelfScroll/ShelfPad"]
+unique_name_in_owner = true
+script = ExtResource("5_auto_grid")
+gap = Vector2(16.8, 16.8)
+size_flags_horizontal = 3
+accessibility_name = "Your deck"
+
+[node name="Lower" type="BoxContainer" parent="Frame/Scroll/Pad/Body"]
+unique_name_in_owner = true
+
+[node name="Left" type="VBoxContainer" parent="Frame/Scroll/Pad/Body/Lower"]
+theme_override_constants/separation = 9
+size_flags_horizontal = 3
+
+[node name="Others" parent="Frame/Scroll/Pad/Body/Lower/Left" instance=ExtResource("4_divider")]
+unique_name_in_owner = true
+
+[node name="Seats" type="VBoxContainer" parent="Frame/Scroll/Pad/Body/Lower/Left"]
+unique_name_in_owner = true
+theme_override_constants/separation = 9
+
+[node name="Watch" parent="Frame/Scroll/Pad/Body/Lower/Left" instance=ExtResource("6_toggle_row")]
+unique_name_in_owner = true
+
+[node name="Right" type="VBoxContainer" parent="Frame/Scroll/Pad/Body/Lower"]
+theme_override_constants/separation = 9
+size_flags_horizontal = 3
+size_flags_stretch_ratio = 1.15
+
+[node name="TableTitle" parent="Frame/Scroll/Pad/Body/Lower/Right" instance=ExtResource("4_divider")]
+text = "Table"
+
+[node name="FormatRow" type="BoxContainer" parent="Frame/Scroll/Pad/Body/Lower/Right"]
+unique_name_in_owner = true
+theme_override_constants/separation = 13
+custom_minimum_size = Vector2(0, 38.4)
+
+[node name="Line" type="BoxContainer" parent="Frame/Scroll/Pad/Body/Lower/Right/FormatRow"]
+unique_name_in_owner = true
+size_flags_horizontal = 3
+theme_override_constants/separation = 13
+
+[node name="FormatName" type="Label" parent="Frame/Scroll/Pad/Body/Lower/Right/FormatRow/Line"]
+unique_name_in_owner = true
+theme_type_variation = &"Hint"
+text = "Format"
+custom_minimum_size = Vector2(70, 0)
+size_flags_vertical = 4
+theme_override_font_sizes/font_size = 14
+
+[node name="Formats" type="PanelContainer" parent="Frame/Scroll/Pad/Body/Lower/Right/FormatRow/Line"]
+unique_name_in_owner = true
+script = ExtResource("7_segments")
+theme_type_variation = &"SegmentsBox"
+size_flags_vertical = 4
+size_flags_horizontal = 3
+wrap = true
+
+[node name="Blurb" type="Label" parent="Frame/Scroll/Pad/Body/Lower/Right/FormatRow"]
+unique_name_in_owner = true
+theme_type_variation = &"Hint"
+size_flags_horizontal = 3
+size_flags_vertical = 4
+autowrap_mode = 3
+
+[node name="PlayersRow" type="BoxContainer" parent="Frame/Scroll/Pad/Body/Lower/Right"]
+unique_name_in_owner = true
+theme_override_constants/separation = 13
+custom_minimum_size = Vector2(0, 38.4)
+
+[node name="Label" type="Label" parent="Frame/Scroll/Pad/Body/Lower/Right/PlayersRow"]
+theme_type_variation = &"Hint"
+text = "Players"
+custom_minimum_size = Vector2(70, 0)
+size_flags_vertical = 4
+theme_override_font_sizes/font_size = 14
+
+[node name="Players" type="PanelContainer" parent="Frame/Scroll/Pad/Body/Lower/Right/PlayersRow"]
+unique_name_in_owner = true
+script = ExtResource("7_segments")
+theme_type_variation = &"SegmentsBox"
+size_flags_vertical = 4
+size_flags_horizontal = 0
+
+[node name="Places" type="Container" parent="Frame/Scroll/Pad/Body/Lower/Right"]
+unique_name_in_owner = true
+script = ExtResource("5_auto_grid")
+columns = 5
+gap = Vector2(8.8, 8.8)
+accessibility_name = "Battlefield"
+
+[node name="SeedRow" type="BoxContainer" parent="Frame/Scroll/Pad/Body/Lower/Right"]
+theme_override_constants/separation = 13
+custom_minimum_size = Vector2(0, 38.4)
+
+[node name="Label" type="Label" parent="Frame/Scroll/Pad/Body/Lower/Right/SeedRow"]
+theme_type_variation = &"Hint"
+text = "Seed"
+custom_minimum_size = Vector2(70, 0)
+size_flags_vertical = 4
+theme_override_font_sizes/font_size = 14
+
+[node name="Seed" parent="Frame/Scroll/Pad/Body/Lower/Right/SeedRow" instance=ExtResource("8_search_field")]
+unique_name_in_owner = true
+symbol = ""
+custom_minimum_size = Vector2(224, 38.4)
+
+[node name="Dice" type="Button" parent="Frame/Scroll/Pad/Body/Lower/Right/SeedRow"]
+unique_name_in_owner = true
+script = ExtResource("3_ui_button")
+theme_type_variation = &"RoundButton"
+symbol = "dice"
+symbol_size = 15
+least = Vector2(35, 35)
+icon_alignment = 1
+grow = 1.06
+accessibility_name = "New seed"
+tooltip_text = "New seed"
+size_flags_vertical = 4
+size_flags_horizontal = 0
+
+[node name="FootBox" type="PanelContainer" parent="Frame"]
+
+[node name="FootShade" type="TextureRect" parent="Frame/FootBox"]
+texture = SubResource("foot")
+expand_mode = 1
+mouse_filter = 2
+
+[node name="Foot" type="MarginContainer" parent="Frame/FootBox"]
+unique_name_in_owner = true
+theme_override_constants/margin_left = 16
+theme_override_constants/margin_top = 11
+theme_override_constants/margin_right = 16
+theme_override_constants/margin_bottom = 14
+
+[node name="Start" parent="Frame/FootBox/Foot" instance=ExtResource("9_primary_button")]
+unique_name_in_owner = true
+title = "Start the match"
+custom_minimum_size = Vector2(384, 54.4)
+least = Vector2(384, 54.4)
+size_flags_horizontal = 4

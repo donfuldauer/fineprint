@@ -1,0 +1,109 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://battlefields/neon/neon.gd" id="1_lwsc0"]
+[ext_resource type="Resource" path="res://battlefields/neon/mood.tres" id="2_vbb2p"]
+[ext_resource type="Script" path="res://battlefields/neon/power.gd" id="3_pm0vx"]
+[ext_resource type="Material" path="res://battlefields/neon/materials/paint.tres" id="4_1gver"]
+[ext_resource type="Material" path="res://battlefields/neon/materials/signs.tres" id="5_el86d"]
+[ext_resource type="Material" path="res://battlefields/neon/materials/halos.tres" id="6_2vtlr"]
+[ext_resource type="Material" path="res://battlefields/neon/materials/cone.tres" id="7_7kxob"]
+[ext_resource type="PackedScene" path="res://battlefields/neon/city.tscn" id="8_3ckrv"]
+[ext_resource type="PackedScene" path="res://battlefields/neon/deck.tscn" id="9_wmie8"]
+[ext_resource type="PackedScene" path="res://battlefields/neon/props/signs.tscn" id="10_7e4af"]
+[ext_resource type="PackedScene" path="res://battlefields/neon/props/robot.tscn" id="11_iag1g"]
+[ext_resource type="PackedScene" path="res://battlefields/neon/props/drone.tscn" id="12_x6kf7"]
+[ext_resource type="PackedScene" path="res://battlefields/neon/props/vent.tscn" id="13_boba7"]
+[ext_resource type="PackedScene" path="res://battlefields/neon/props/fan.tscn" id="14_tnbsw"]
+[ext_resource type="PackedScene" path="res://battlefields/neon/props/tank.tscn" id="15_wf7t3"]
+[ext_resource type="PackedScene" path="res://battlefields/neon/props/lanterns.tscn" id="16_r2ccu"]
+[ext_resource type="PackedScene" path="res://battlefields/neon/storm.tscn" id="17_ouo8r"]
+[ext_resource type="PackedScene" path="res://battlefields/neon/koi.tscn" id="18_llnkb"]
+[ext_resource type="Shader" path="res://battlefields/neon/particles/emit.gdshader" id="19_07v47"]
+[ext_resource type="QuadMesh" path="res://battlefields/neon/particles/spark.tres" id="20_uhckt"]
+[ext_resource type="Script" path="res://battlefields/shared/burst.gd" id="21_becqw"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_r21hl"]
+shader = ExtResource("19_07v47")
+shader_parameter/velocity = Vector3(0.4, 3.4, 0)
+shader_parameter/spread = 2.2
+shader_parameter/life = 0.9
+shader_parameter/size = 0.045
+shader_parameter/even_growth = true
+shader_parameter/gravity = 10.0
+shader_parameter/ground = 0.02
+shader_parameter/color_a = Color(1, 0.64705884, 0.22745098, 1)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_q5365"]
+shader = ExtResource("19_07v47")
+shader_parameter/velocity = Vector3(-0.4, 3.4, 0)
+shader_parameter/spread = 2.2
+shader_parameter/life = 0.9
+shader_parameter/size = 0.045
+shader_parameter/even_growth = true
+shader_parameter/gravity = 10.0
+shader_parameter/ground = 0.02
+shader_parameter/color_a = Color(1, 0.64705884, 0.22745098, 1)
+
+[node name="Neon" type="Node3D" unique_id=1437959519]
+script = ExtResource("1_lwsc0")
+mood = ExtResource("2_vbb2p")
+
+[node name="Power" type="Node" parent="." unique_id=526143698]
+script = ExtResource("3_pm0vx")
+materials = Array[ShaderMaterial]([ExtResource("4_1gver"), ExtResource("5_el86d"), ExtResource("6_2vtlr"), ExtResource("7_7kxob")])
+
+[node name="City" parent="." unique_id=1301646057 instance=ExtResource("8_3ckrv")]
+
+[node name="Deck" parent="." unique_id=1951162277 node_paths=PackedStringArray("power", "city") instance=ExtResource("9_wmie8")]
+power = NodePath("../Power")
+city = NodePath("../City")
+
+[node name="Signs" parent="." unique_id=970626167 instance=ExtResource("10_7e4af")]
+
+[node name="Robot" parent="." unique_id=1019470732 instance=ExtResource("11_iag1g")]
+
+[node name="Drone" parent="." unique_id=1465956446 instance=ExtResource("12_x6kf7")]
+
+[node name="Vent" parent="." unique_id=193647121 instance=ExtResource("13_boba7")]
+
+[node name="Fan" parent="." unique_id=1148079556 instance=ExtResource("14_tnbsw")]
+
+[node name="Tank" parent="." unique_id=349924864 instance=ExtResource("15_wf7t3")]
+
+[node name="Lanterns" parent="." unique_id=1167579063 instance=ExtResource("16_r2ccu")]
+
+[node name="Storm" parent="." unique_id=1800981683 node_paths=PackedStringArray("power", "city") instance=ExtResource("17_ouo8r")]
+power = NodePath("../Power")
+city = NodePath("../City")
+
+[node name="Koi" parent="." unique_id=1723999489 instance=ExtResource("18_llnkb")]
+
+[node name="SparksLeft" type="GPUParticles3D" parent="." unique_id=1764212472]
+cast_shadow = 0
+emitting = false
+amount = 10
+lifetime = 1.045
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-8, -8, -8, 16, 16, 16)
+process_material = SubResource("ShaderMaterial_r21hl")
+draw_pass_1 = ExtResource("20_uhckt")
+script = ExtResource("21_becqw")
+
+[node name="SparksRight" type="GPUParticles3D" parent="." unique_id=739062328]
+cast_shadow = 0
+emitting = false
+amount = 10
+lifetime = 1.045
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-8, -8, -8, 16, 16, 16)
+process_material = SubResource("ShaderMaterial_q5365")
+draw_pass_1 = ExtResource("20_uhckt")
+script = ExtResource("21_becqw")
+
+[connection signal="agreed" from="Signs" to="." method="_on_signs_agree"]

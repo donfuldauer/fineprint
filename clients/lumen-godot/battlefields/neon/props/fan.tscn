@@ -1,0 +1,88 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://battlefields/neon/props/fan.gd" id="1_x7mf3"]
+[ext_resource type="PackedScene" path="res://battlefields/neon/models/blades.glb" id="2_g1rif"]
+[ext_resource type="Shader" path="res://battlefields/neon/particles/emit.gdshader" id="3_tyi4n"]
+[ext_resource type="QuadMesh" path="res://battlefields/neon/particles/glow.tres" id="4_jfee0"]
+[ext_resource type="Script" path="res://battlefields/shared/burst.gd" id="5_5ivap"]
+[ext_resource type="QuadMesh" path="res://battlefields/neon/particles/puff.tres" id="6_k2mql"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_kncc2"]
+size = Vector3(1.35, 0.95, 1.65)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_7tlyf"]
+shader = ExtResource("3_tyi4n")
+shader_parameter/velocity = Vector3(0, 4.5, 0)
+shader_parameter/variation = Vector3(0.6, 1.5, 0.8)
+shader_parameter/spread = 0.8
+shader_parameter/scatter = Vector3(0.3, 0, 0.3)
+shader_parameter/life = 2.4
+shader_parameter/size = 0.1
+shader_parameter/grow = 0.5
+shader_parameter/even_growth = false
+shader_parameter/gravity = 2.4
+shader_parameter/drag = 1.2
+shader_parameter/ground = -0.96
+shader_parameter/color_a = Color(0.13333334, 0.84705883, 1, 1)
+shader_parameter/color_b = Color(1, 0.18431373, 0.57254905, 1)
+shader_parameter/color_c = Color(1, 0.64705884, 0.22745098, 1)
+shader_parameter/color_count = 3
+shader_parameter/brightness = 1.4
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_t0q1i"]
+shader = ExtResource("3_tyi4n")
+shader_parameter/velocity = Vector3(0, 3.6, 0)
+shader_parameter/spread = 0.9
+shader_parameter/life = 1.0
+shader_parameter/size = 0.5
+shader_parameter/grow = 3.0
+shader_parameter/even_growth = false
+shader_parameter/drag = 1.6
+shader_parameter/color_a = Color(0.77082676, 0.8662241, 1, 1)
+shader_parameter/brightness = 0.36
+
+[node name="Fan" type="Node3D" unique_id=1148079556]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9.7, -0.6, 0.72)
+script = ExtResource("1_x7mf3")
+
+[node name="Blades" parent="." unique_id=549385090 instance=ExtResource("2_g1rif")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.665, 0)
+
+[node name="Hit" type="StaticBody3D" parent="." unique_id=1527352150]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.45, 0)
+collision_layer = 4
+collision_mask = 0
+metadata/label = "Air mover"
+
+[node name="Shape" type="CollisionShape3D" parent="Hit" unique_id=627459721]
+shape = SubResource("BoxShape3D_kncc2")
+
+[node name="Handbills" type="GPUParticles3D" parent="." unique_id=212352328]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.8, 0)
+cast_shadow = 0
+emitting = false
+amount = 16
+lifetime = 2.77
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-8, -8, -8, 16, 16, 16)
+process_material = SubResource("ShaderMaterial_7tlyf")
+draw_pass_1 = ExtResource("4_jfee0")
+script = ExtResource("5_5ivap")
+
+[node name="Dust" type="GPUParticles3D" parent="." unique_id=1306447434]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.8, 0)
+cast_shadow = 0
+emitting = false
+amount = 12
+lifetime = 1.16
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-8, -8, -8, 16, 16, 16)
+process_material = SubResource("ShaderMaterial_t0q1i")
+draw_pass_1 = ExtResource("6_k2mql")
+script = ExtResource("5_5ivap")

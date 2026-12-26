@@ -1,0 +1,194 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://battlefields/vesper/props/gargoyle.gd" id="1_8rdw3"]
+[ext_resource type="PackedScene" path="res://battlefields/vesper/models/gargoyle.glb" id="2_2k1ut"]
+[ext_resource type="Script" path="res://battlefields/shared/handle.gd" id="3_y8exc"]
+[ext_resource type="QuadMesh" path="res://battlefields/shared/particles/halo.tres" id="4_3m7ac"]
+[ext_resource type="Script" path="res://battlefields/shared/halo.gd" id="5_pdcrc"]
+[ext_resource type="Shader" path="res://battlefields/shared/particles/burst.gdshader" id="6_blmki"]
+[ext_resource type="QuadMesh" path="res://battlefields/shared/particles/smoke.tres" id="7_0k48e"]
+[ext_resource type="Script" path="res://battlefields/shared/burst.gd" id="8_s17cy"]
+[ext_resource type="QuadMesh" path="res://battlefields/shared/particles/chip.tres" id="9_deuc1"]
+[ext_resource type="QuadMesh" path="res://battlefields/shared/particles/glow.tres" id="10_g58l4"]
+
+[sub_resource type="ConvexPolygonShape3D" id="ConvexPolygonShape3D_upek8"]
+points = PackedVector3Array(0, 0.95, 0, 0, -0.95, 0, 0.375, 0.8227241, 0, 0.30338138, 0.8227241, 0.22041947, 0.115881376, 0.8227241, 0.3566462, -0.115881376, 0.8227241, 0.3566462, -0.30338138, 0.8227241, 0.22041947, -0.375, 0.8227241, 4.5924257e-17, -0.30338138, 0.8227241, -0.22041947, -0.115881376, 0.8227241, -0.3566462, 0.115881376, 0.8227241, -0.3566462, 0.30338138, 0.8227241, -0.22041947, 0.649519, 0.475, 0, 0.525472, 0.475, 0.3817777, 0.20071243, 0.475, 0.6177293, -0.20071243, 0.475, 0.6177293, -0.525472, 0.475, 0.3817777, -0.649519, 0.475, 7.9543144e-17, -0.525472, 0.475, -0.3817777, -0.20071243, 0.475, -0.6177293, 0.20071243, 0.475, -0.6177293, 0.525472, 0.475, -0.3817777, 0.75, 5.817072e-17, 0, 0.60676277, 5.817072e-17, 0.44083893, 0.23176275, 5.817072e-17, 0.7132924, -0.23176275, 5.817072e-17, 0.7132924, -0.60676277, 5.817072e-17, 0.44083893, -0.75, 5.817072e-17, 9.1848514e-17, -0.60676277, 5.817072e-17, -0.44083893, -0.23176275, 5.817072e-17, -0.7132924, 0.23176275, 5.817072e-17, -0.7132924, 0.60676277, 5.817072e-17, -0.44083893, 0.649519, -0.475, 0, 0.525472, -0.475, 0.3817777, 0.20071243, -0.475, 0.6177293, -0.20071243, -0.475, 0.6177293, -0.525472, -0.475, 0.3817777, -0.649519, -0.475, 7.9543144e-17, -0.525472, -0.475, -0.3817777, -0.20071243, -0.475, -0.6177293, 0.20071243, -0.475, -0.6177293, 0.525472, -0.475, -0.3817777, 0.375, -0.8227241, 0, 0.30338138, -0.8227241, 0.22041947, 0.115881376, -0.8227241, 0.3566462, -0.115881376, -0.8227241, 0.3566462, -0.30338138, -0.8227241, 0.22041947, -0.375, -0.8227241, 4.5924257e-17, -0.30338138, -0.8227241, -0.22041947, -0.115881376, -0.8227241, -0.3566462, 0.115881376, -0.8227241, -0.3566462, 0.30338138, -0.8227241, -0.22041947)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_u6uuo"]
+shader = ExtResource("6_blmki")
+shader_parameter/direction = Vector3(0, 0, 0)
+shader_parameter/spread = 1.0
+shader_parameter/speed = Vector2(0.3, 0.9)
+shader_parameter/from = 0.25
+shader_parameter/size = Vector2(0.1, 0.24)
+shader_parameter/life = Vector2(0.7, 1.5)
+shader_parameter/grow = 1.4
+shader_parameter/gravity = 0.0
+shader_parameter/drag = 0.8
+shader_parameter/breeze = 0.4
+shader_parameter/roll = 0.12
+shader_parameter/color_a = Color(0.5271128, 0.50638646, 0.5657284, 0.6)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_rlp7g"]
+shader = ExtResource("6_blmki")
+shader_parameter/direction = Vector3(0, 0, 0)
+shader_parameter/spread = 1.0
+shader_parameter/speed = Vector2(0.5, 1.8)
+shader_parameter/from = 0.2
+shader_parameter/size = Vector2(0.02, 0.05)
+shader_parameter/life = Vector2(0.8, 1.7)
+shader_parameter/gravity = 8.0
+shader_parameter/drag = 1.8
+shader_parameter/bounce = 0.35
+shader_parameter/floor_height = -0.2
+shader_parameter/tumbles = true
+shader_parameter/breeze = 0.8
+shader_parameter/color_a = Color(0.48452926, 0.47312066, 0.5370987, 1)
+shader_parameter/color_b = Color(0.5657284, 0.5563933, 0.60971165, 1)
+shader_parameter/color_count = 2
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_2oyqh"]
+shader = ExtResource("6_blmki")
+shader_parameter/direction = Vector3(0.55, 0.12, 0.85)
+shader_parameter/spread = 0.3
+shader_parameter/speed = Vector2(1.5, 3.6)
+shader_parameter/from = 0.05
+shader_parameter/size = Vector2(0.03, 0.09)
+shader_parameter/life = Vector2(0.5, 1.1)
+shader_parameter/gravity = -0.8
+shader_parameter/drag = 1.8
+shader_parameter/color_a = Color(1, 0.612501, 0.28636143, 1)
+shader_parameter/color_b = Color(1, 0.44506076, 0.20073213, 1)
+shader_parameter/color_count = 2
+shader_parameter/brightness = 3.0
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_pxe63"]
+shader = ExtResource("6_blmki")
+shader_parameter/direction = Vector3(0.55, 0.12, 0.85)
+shader_parameter/spread = 0.35
+shader_parameter/speed = Vector2(0.8, 2)
+shader_parameter/from = 0.05
+shader_parameter/size = Vector2(0.08, 0.16)
+shader_parameter/life = Vector2(0.9, 1.6)
+shader_parameter/grow = 2.4
+shader_parameter/gravity = -0.5
+shader_parameter/drag = 0.8
+shader_parameter/breeze = 0.4
+shader_parameter/roll = 0.12
+shader_parameter/color_a = Color(0.43662706, 0.4100209, 0.4492039, 0.6)
+
+[node name="Gargoyle" type="Node3D" unique_id=923280441]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -10.95, -0.2, -5.9)
+script = ExtResource("1_8rdw3")
+
+[node name="Model" parent="." unique_id=897617590 instance=ExtResource("2_2k1ut")]
+transform = Transform3D(0.830156, 0, 0.59265584, -0.094420865, 1.0069718, 0.13225897, -0.58508605, -0.16250455, 0.81955266, 0, 0, 0)
+
+[node name="Gargoyle" parent="Model" index="0" unique_id=584055075]
+script = ExtResource("3_y8exc")
+
+[node name="Beast" parent="Model/Gargoyle" index="0" unique_id=754291502]
+layers = 2
+
+[node name="Skull" parent="Model/Gargoyle/Head" parent_id_path=PackedInt32Array(897617590, 1964706924) index="0" unique_id=1695896841]
+layers = 2
+
+[node name="Chops" parent="Model/Gargoyle/Head/Jaw" parent_id_path=PackedInt32Array(897617590, 1615004312) index="0" unique_id=167843084]
+layers = 2
+
+[node name="EyeL" parent="Model/Gargoyle/Head" parent_id_path=PackedInt32Array(897617590, 1964706924) index="2" unique_id=297221582]
+layers = 2
+
+[node name="EyeR" parent="Model/Gargoyle/Head" parent_id_path=PackedInt32Array(897617590, 1964706924) index="3" unique_id=1588482082]
+layers = 2
+
+[node name="Hit" type="StaticBody3D" parent="Model/Gargoyle" index="2" unique_id=2140911827]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.85, 0.1)
+collision_layer = 4
+collision_mask = 0
+metadata/label = "Gargoyle"
+
+[node name="Shape" type="CollisionShape3D" parent="Model/Gargoyle/Hit" unique_id=20438775]
+shape = SubResource("ConvexPolygonShape3D_upek8")
+
+[node name="Halo" type="MeshInstance3D" parent="." unique_id=28168164]
+transform = Transform3D(0.8, 0, 0, 0, 0.8, 0, 0, 0, 0.8, 0.5500002, 1.2, 0.5999999)
+visible = false
+cast_shadow = 0
+instance_shader_parameters/tint = Vector4(1.1, 0.24, 0.05, 1)
+mesh = ExtResource("4_3m7ac")
+script = ExtResource("5_pdcrc")
+color = Color(1.1, 0.24, 0.05, 1)
+size = 0.8
+level = 0.0
+
+[node name="Light" type="OmniLight3D" parent="." unique_id=632355370]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.8499994, 1.3000001, 0.9000001)
+visible = false
+light_color = Color(1, 0.5370987, 0.2716998, 1)
+light_energy = 0.0
+light_cull_mask = 2
+omni_range = 2.8
+omni_attenuation = 1.55
+
+[node name="Dust" type="GPUParticles3D" parent="." unique_id=107932041]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.25, 1.3000001, 0.3000002)
+cast_shadow = 0
+emitting = false
+amount = 12
+lifetime = 1.5
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-30, -10, -30, 60, 30, 60)
+process_material = SubResource("ShaderMaterial_u6uuo")
+draw_pass_1 = ExtResource("7_0k48e")
+script = ExtResource("8_s17cy")
+
+[node name="Chips" type="GPUParticles3D" parent="." unique_id=411826824]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.25, 1.3000001, 0.3000002)
+cast_shadow = 0
+emitting = false
+amount = 16
+lifetime = 1.7
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-30, -10, -30, 60, 30, 60)
+process_material = SubResource("ShaderMaterial_rlp7g")
+draw_pass_1 = ExtResource("9_deuc1")
+script = ExtResource("8_s17cy")
+
+[node name="Breath" type="GPUParticles3D" parent="." unique_id=1084930361]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.5500002, 1.2, 0.5999999)
+cast_shadow = 0
+emitting = false
+amount = 26
+lifetime = 1.1
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-30, -10, -30, 60, 30, 60)
+process_material = SubResource("ShaderMaterial_2oyqh")
+draw_pass_1 = ExtResource("10_g58l4")
+script = ExtResource("8_s17cy")
+
+[node name="Fumes" type="GPUParticles3D" parent="." unique_id=1913373101]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.5500002, 1.2, 0.5999999)
+cast_shadow = 0
+emitting = false
+amount = 9
+lifetime = 1.6
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-30, -10, -30, 60, 30, 60)
+process_material = SubResource("ShaderMaterial_pxe63")
+draw_pass_1 = ExtResource("7_0k48e")
+script = ExtResource("8_s17cy")
+
+[editable path="Model"]

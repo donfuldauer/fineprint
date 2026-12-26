@@ -1,0 +1,12 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://lab/meridian.gd" id="1"]
+[ext_resource type="PackedScene" path="res://stage/stage.tscn" id="2"]
+[ext_resource type="PackedScene" path="res://battlefields/meridian/meridian.tscn" id="3"]
+
+[node name="MeridianLab" type="Node3D"]
+script = ExtResource("1")
+
+[node name="Stage" parent="." instance=ExtResource("2")]
+
+[node name="Field" parent="." instance=ExtResource("3")]

@@ -1,0 +1,8 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://battlefields/shared/shaders/falls.gdshader" id="1_8gooe"]
+
+[resource]
+render_priority = 2
+shader = ExtResource("1_8gooe")
+shader_parameter/tint = Color(0.86504203, 0.83228356, 0.7483791, 1)

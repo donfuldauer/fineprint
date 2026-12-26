@@ -1,0 +1,91 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ui/sheets/ask.gd" id="1_ask"]
+[ext_resource type="Theme" path="res://ui/theme.tres" id="2_theme"]
+[ext_resource type="Script" path="res://ui/parts/glass_panel.gd" id="3_glass_panel"]
+[ext_resource type="ShaderMaterial" path="res://ui/materials/glass.tres" id="4_glass"]
+[ext_resource type="Script" path="res://ui/parts/ui_button.gd" id="5_ui_button"]
+
+[sub_resource type="Gradient" id="sg"]
+colors = PackedColorArray(0.039, 0.031, 0.055, 0.8, 0.016, 0.012, 0.027, 0.95)
+
+[sub_resource type="GradientTexture2D" id="shade"]
+gradient = SubResource("sg")
+fill = 1
+fill_from = Vector2(0.5, 0.42)
+fill_to = Vector2(1.2, 0.42)
+
+[node name="Ask" type="Control"]
+script = ExtResource("1_ask")
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme = ExtResource("2_theme")
+
+[node name="Shade" type="TextureRect" parent="."]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+texture = SubResource("shade")
+expand_mode = 1
+mouse_filter = 2
+
+[node name="Scroll" type="ScrollContainer" parent="."]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+offset_left = 16
+offset_top = 16
+offset_right = -16
+offset_bottom = -16
+mouse_filter = 1
+horizontal_scroll_mode = 0
+follow_focus = true
+
+[node name="Center" type="CenterContainer" parent="Scroll"]
+size_flags_horizontal = 3
+size_flags_vertical = 3
+mouse_filter = 1
+
+[node name="Box" type="PanelContainer" parent="Scroll/Center"]
+script = ExtResource("3_glass_panel")
+theme_type_variation = &"GlassWide"
+material = ExtResource("4_glass")
+
+[node name="Column" type="VBoxContainer" parent="Scroll/Center/Box"]
+custom_minimum_size = Vector2(362, 0)
+theme_override_constants/separation = 14
+
+[node name="Title" type="Label" parent="Scroll/Center/Box/Column"]
+unique_name_in_owner = true
+theme_type_variation = &"SheetName"
+horizontal_alignment = 1
+autowrap_mode = 3
+
+[node name="Text" type="Label" parent="Scroll/Center/Box/Column"]
+unique_name_in_owner = true
+theme_type_variation = &"Prose"
+horizontal_alignment = 1
+autowrap_mode = 3
+
+[node name="Row" type="HBoxContainer" parent="Scroll/Center/Box/Column"]
+alignment = 1
+theme_override_constants/separation = 10
+
+[node name="No" type="Button" parent="Scroll/Center/Box/Column/Row"]
+unique_name_in_owner = true
+script = ExtResource("5_ui_button")
+text = "Go back"
+sfx = "ui.back"
+least = Vector2(0, 36)
+
+[node name="Yes" type="Button" parent="Scroll/Center/Box/Column/Row"]
+unique_name_in_owner = true
+script = ExtResource("5_ui_button")
+least = Vector2(0, 36)

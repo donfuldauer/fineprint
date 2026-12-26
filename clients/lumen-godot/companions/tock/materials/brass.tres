@@ -1,0 +1,13 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://companions/tock/materials/brass.gdshader" id="1_ocwhb"]
+[ext_resource type="Texture2D" path="res://companions/shared/pets1/studio.exr" id="2_yn3jk"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_ocwhb")
+shader_parameter/studio = ExtResource("2_yn3jk")
+shader_parameter/reflection = 0.62
+shader_parameter/rim_light = Vector3(0.2, 0.12, 0.06)
+shader_parameter/coat_roughness = 0.08
+shader_parameter/specular_intensity = null

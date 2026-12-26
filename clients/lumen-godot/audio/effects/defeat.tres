@@ -1,0 +1,10 @@
+[gd_resource type="Resource" script_class="SoundEffect" format=3]
+
+[ext_resource type="Script" path="res://audio/sound_effect.gd" id="1_sciml"]
+
+[resource]
+script = ExtResource("1_sciml")
+rank = 5
+body = 6.5
+duck = 0.1
+duck_hold = 5.4

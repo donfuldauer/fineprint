@@ -1,0 +1,18 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://companions/shared/pets2/shaders/motes.gdshader" id="1"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1")
+shader_parameter/around = 12
+shader_parameter/outward = Vector2(1.0, 1.0)
+shader_parameter/kind = 2
+shader_parameter/size = Vector2(0.42, 0.62)
+shader_parameter/life = Vector2(0.7, 1.2)
+shader_parameter/color = Vector3(0.045, 0.02, 0.11)
+shader_parameter/offset = Vector3(0.0, 0.15, 0.0)
+shader_parameter/ring = Vector2(0.2, 0.2)
+shader_parameter/velocity = Vector3(0.0, 0.45, 0.0)
+shader_parameter/velocity_box = Vector3(0.0, 0.4, 0.0)
+shader_parameter/drag = 2.6

@@ -1,0 +1,13 @@
+[gd_resource type="FontVariation" format=3]
+
+[ext_resource type="FontFile" path="res://ui/fonts/spectral_400_italic.woff2" id="1_hnco1"]
+[ext_resource type="FontFile" path="res://ui/fonts/spectral_400_italic_ext.woff2" id="2_b5tcn"]
+
+[sub_resource type="FontVariation" id="FontVariation_4b5hw"]
+variation_embolden = 0.55
+base_font = ExtResource("2_b5tcn")
+
+[resource]
+variation_embolden = 0.55
+fallbacks = Array[Font]([SubResource("FontVariation_4b5hw")])
+base_font = ExtResource("1_hnco1")

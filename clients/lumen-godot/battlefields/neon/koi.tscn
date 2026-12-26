@@ -1,0 +1,52 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://battlefields/neon/koi.gd" id="1_mocii"]
+[ext_resource type="PackedScene" path="res://battlefields/neon/models/fish.glb" id="2_q3rsu"]
+[ext_resource type="Shader" path="res://battlefields/neon/particles/emit.gdshader" id="3_yq8y1"]
+[ext_resource type="QuadMesh" path="res://battlefields/neon/particles/glow.tres" id="4_4fmn1"]
+
+[sub_resource type="Curve3D" id="Curve3D_rcdrk"]
+bake_interval = 0.1
+_data = {
+"points": PackedVector3Array(0.7000001, -1.0333333, 1.1666666, -0.7000001, 1.0333333, -1.1666666, 13.5, -3.5, 4, 0.35914528, -0.7013188, 1.377317, -0.34147835, 0.6668198, -1.3095645, 11.4, -0.4, 0.5, 0.5723625, -0.13628058, 1.1942412, -0.5206459, 0.12396678, -1.086334, 11.3, 0.7, -4, 1.1604682, 0.064506836, 0.44614482, -1.2439711, -0.0691485, -0.47824767, 8.4, 0.5, -6.5, 1.4314957, 0.0057130386, 0.052047994, -1.3653278, -0.005448966, -0.049642187, 4, 0.3, -6.6, 1.3333334, 0, 0, -1.3333334, 0, 0, 0, 0.45, -6.8, 1.3648785, -0.02091588, -0.04963781, -1.4319453, 0.021943636, 0.052076887, -4, 0.3, -6.6, 1.2445397, -0.0482305, -0.47914493, -1.1594622, 0.044933435, 0.44639027, -8.4, 0.6, -6.5, 0.5202569, 0.14482524, -1.0877259, -0.5709198, -0.15892841, 1.1936493, -11.3, 0.6, -4, 0.38889304, 0.68937325, -1.288145, -0.43065062, -0.763395, 1.4264599, -11.4, -0.4, 0.5, 0.8666668, 1.1999999, -1.1666666, -0.8666668, -1.1999999, 1.1666666, -14, -4, 4),
+"tilts": PackedFloat32Array(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+}
+point_count = 11
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_3kpi2"]
+shader = ExtResource("3_yq8y1")
+shader_parameter/velocity = Vector3(0, 0.2, 0)
+shader_parameter/spread = 0.5
+shader_parameter/life = 1.4
+shader_parameter/size = 0.12
+shader_parameter/even_growth = false
+shader_parameter/gravity = -0.3
+shader_parameter/color_a = Color(0.13333334, 0.84705883, 1, 1)
+shader_parameter/brightness = 2.4
+
+[node name="Koi" type="Path3D" unique_id=1723999489]
+curve = SubResource("Curve3D_rcdrk")
+script = ExtResource("1_mocii")
+
+[node name="Follow" type="PathFollow3D" parent="." unique_id=305283852]
+rotation_mode = 2
+loop = false
+
+[node name="Model" parent="Follow" unique_id=1483879165 instance=ExtResource("2_q3rsu")]
+transform = Transform3D(-5.0268095e-08, 0, 1.15, 0, 1.15, 0, -1.15, 0, -5.0268095e-08, 0, 0, 0)
+
+[node name="Fish" parent="Follow/Model" index="0" unique_id=197574021]
+visible = false
+
+[node name="Trail" type="GPUParticles3D" parent="Follow" unique_id=1569557094]
+cast_shadow = 0
+emitting = false
+amount = 60
+lifetime = 1.62
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-8, -8, -8, 16, 16, 16)
+process_material = SubResource("ShaderMaterial_3kpi2")
+draw_pass_1 = ExtResource("4_4fmn1")
+
+[editable path="Follow/Model"]

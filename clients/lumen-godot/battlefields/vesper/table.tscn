@@ -1,0 +1,20 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://battlefields/vesper/table.gd" id="1_mom64"]
+[ext_resource type="ArrayMesh" path="res://battlefields/vesper/models/table.mesh" id="2_woj2k"]
+
+[node name="Table" type="Node3D" unique_id=536774843]
+script = ExtResource("1_mom64")
+
+[node name="Stone" type="MeshInstance3D" parent="." unique_id=1940853652]
+layers = 2
+mesh = ExtResource("2_woj2k")
+
+[node name="Spark" type="OmniLight3D" parent="." unique_id=1156437200]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.8, 0)
+visible = false
+light_color = Color(1, 0.735357, 0.46135613, 1)
+light_energy = 0.0
+light_cull_mask = 2
+omni_range = 7.2
+omni_attenuation = 2.0

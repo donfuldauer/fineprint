@@ -18712,6 +18712,14 @@ The sandbox still accepts an injected trigger with such a mode. It is placed lik
 
 **Consequences:** #448 and #449 extend `candidates` instead of copying it. While an own symbol is unpaid, a moving pick of a preview that needs the source and each question for a moving pick cost one more scratch copy of the match. Known and unchanged: a question replays the activation from its start, so the payment of a cost with hundreds of separate picks takes time that grows with the square of their number or faster, with or without {T}.
 
+## Lumen in Godot — A second native version beside the web version
+
+**Decision:** Lumen exists twice, as a web client (`clients/lumen`, with its Tauri desktop app) and as a native one (`clients/lumen-godot`, Godot 4.7 with the engine in a Rust extension). Both look and play the same, and `clients/lumen-godot/README.md` compares the two approaches. The native version is built from scenes, materials, animation clips and sound buses, not from a port of the web code at run time. It has a lock file and a workspace of its own. Text resources are not converted to binary at export, because the conversion lost values in the exported app. Exported apps carry baked shaders, which shortens the first start; on Apple processors they need macOS 13, because Metal refuses what Godot bakes for older systems.
+
+**Rationale:** the user chose Godot with a Rust extension and asked for something a game developer would really build, next to the web version, so that people who build on the engine can compare. Hidden information is filtered in Rust before a frame reaches a script, as in the web host.
+
+**Alternatives:** Bevy (no editor for artists); Unity or Unreal (licenses, and much larger projects); replacing the Tauri app (loses the comparison); storing the assets outside git (the repository would not build by itself).
+
 ## #446 — An ability with an instruction that the host can't run is a fault at registration
 
 **Decision:** a definition is UNSUPPORTED, and an override is refused, if any of its abilities has an instruction or is a mana ability that the live host can never run. This is a matter of engine support, so no CR rule applies.

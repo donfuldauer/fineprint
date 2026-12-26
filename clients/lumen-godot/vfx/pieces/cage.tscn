@@ -1,0 +1,12 @@
+[gd_scene format=3 uid="uid://flug45y3er0p"]
+
+[ext_resource type="Material" path="res://vfx/pieces/cage.tres" id="material"]
+[ext_resource type="ArrayMesh" path="res://vfx/pieces/drum.res" id="mesh"]
+[ext_resource type="Script" path="res://vfx/pieces/piece.gd" id="script"]
+
+[node name="Cage" type="MeshInstance3D"]
+material_override = ExtResource("material")
+cast_shadow = 0
+custom_aabb = AABB(-4, -4, -4, 8, 8, 8)
+mesh = ExtResource("mesh")
+script = ExtResource("script")

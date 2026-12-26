@@ -1,0 +1,8 @@
+[gd_resource type="Resource" script_class="VfxArrowLook" format=3 uid="uid://poy3gskl7ygp"]
+
+[ext_resource type="Script" path="res://vfx/arrows/arrow_look.gd" id="script"]
+
+[resource]
+script = ExtResource("script")
+color_a = Color(1.5, 1.041, 0.3812, 1)
+color_b = Color(1.2, 0.3878, 0.03279, 1)

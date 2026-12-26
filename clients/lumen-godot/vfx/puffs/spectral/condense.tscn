@@ -1,0 +1,35 @@
+[gd_scene format=3 uid="uid://cgtm7rbnfkcgr"]
+
+[ext_resource type="Script" path="res://vfx/particles/spray.gd" id="layer"]
+[ext_resource type="QuadMesh" path="res://vfx/particles/light_quad.tres" id="light"]
+[ext_resource type="Script" path="res://vfx/particles/puff.gd" id="puff"]
+[ext_resource type="Shader" path="res://vfx/particles/spray.gdshader" id="spray"]
+
+[sub_resource type="ShaderMaterial" id="Wisps"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 29
+shader_parameter/sprite_b = 10
+shader_parameter/color_a = Color(1.043, 0.2389, 0.4348, 1)
+shader_parameter/color_b = Color(0.5766, 0.2144, 1.05, 1)
+shader_parameter/alpha = 0.55
+shader_parameter/size = Vector2(0.2, 0.36)
+shader_parameter/life = Vector2(0.3, 0.6)
+shader_parameter/radius = 0.8
+shader_parameter/inner = 1.0
+shader_parameter/rise = Vector2(0.2, 0.9)
+
+[node name="Condense" type="Node3D"]
+script = ExtResource("puff")
+
+[node name="Wisps" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 54
+lifetime = 0.6
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Wisps")
+draw_pass_1 = ExtResource("light")
+script = ExtResource("layer")

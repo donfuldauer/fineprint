@@ -1,0 +1,116 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://battlefields/neon/props/tank.gd" id="1_qfhab"]
+[ext_resource type="PackedScene" path="res://battlefields/neon/models/tank.glb" id="2_c8v0s"]
+[ext_resource type="Shader" path="res://battlefields/neon/particles/emit.gdshader" id="3_uamtc"]
+[ext_resource type="QuadMesh" path="res://battlefields/neon/particles/spark.tres" id="4_x5dc3"]
+[ext_resource type="Script" path="res://battlefields/shared/burst.gd" id="5_b2gtp"]
+[ext_resource type="Script" path="res://battlefields/neon/lamp.gd" id="6_et5i0"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_40865"]
+size = Vector3(1.5, 1.9, 1.5)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_efhel"]
+shader = ExtResource("3_uamtc")
+shader_parameter/velocity = Vector3(0.6, 3.4, 0.5)
+shader_parameter/spread = 1.6
+shader_parameter/life = 1.2
+shader_parameter/size = 0.055
+shader_parameter/even_growth = true
+shader_parameter/gravity = 10.0
+shader_parameter/ground = 0.02
+shader_parameter/color_a = Color(0.6651851, 0.8433892, 1, 1)
+shader_parameter/brightness = 1.25
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_wa4d7"]
+shader = ExtResource("3_uamtc")
+shader_parameter/velocity = Vector3(1.95, 0.8, 2.25)
+shader_parameter/spread = 0.25
+shader_parameter/life = 0.9
+shader_parameter/size = 0.035
+shader_parameter/even_growth = true
+shader_parameter/gravity = 9.0
+shader_parameter/ground = -0.58
+shader_parameter/stagger = 1.5
+shader_parameter/weakens = true
+shader_parameter/color_a = Color(0.6651851, 0.8433892, 1, 1)
+shader_parameter/brightness = 1.25
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_ltofo"]
+shader = ExtResource("3_uamtc")
+shader_parameter/velocity = Vector3(0.05, 0, 0.05)
+shader_parameter/spread = 0.02
+shader_parameter/life = 0.9
+shader_parameter/size = 0.035
+shader_parameter/even_growth = true
+shader_parameter/gravity = 9.0
+shader_parameter/ground = -0.58
+shader_parameter/color_a = Color(0.6651851, 0.8433892, 1, 1)
+shader_parameter/brightness = 1.25
+
+[node name="Tank" type="Node3D" unique_id=349924864]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9.7, -0.6, -2.05)
+script = ExtResource("1_qfhab")
+
+[node name="Body" type="Node3D" parent="." unique_id=574857292]
+
+[node name="Model" parent="Body" unique_id=1163119250 instance=ExtResource("2_c8v0s")]
+
+[node name="Hit" type="StaticBody3D" parent="." unique_id=2039120125]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
+collision_layer = 4
+collision_mask = 0
+metadata/label = "Rain tank"
+
+[node name="Shape" type="CollisionShape3D" parent="Hit" unique_id=1624369484]
+shape = SubResource("BoxShape3D_40865")
+
+[node name="Splash" type="GPUParticles3D" parent="." unique_id=1331464854]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.45, 0)
+cast_shadow = 0
+emitting = false
+amount = 46
+lifetime = 1.3900000000000001
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-8, -8, -8, 16, 16, 16)
+process_material = SubResource("ShaderMaterial_efhel")
+draw_pass_1 = ExtResource("4_x5dc3")
+script = ExtResource("5_b2gtp")
+
+[node name="Leak" type="GPUParticles3D" parent="." unique_id=1251842010]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.42, 0.72, 0.5)
+cast_shadow = 0
+emitting = false
+amount = 225
+lifetime = 2.545
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-8, -8, -8, 16, 16, 16)
+process_material = SubResource("ShaderMaterial_wa4d7")
+draw_pass_1 = ExtResource("4_x5dc3")
+script = ExtResource("5_b2gtp")
+
+[node name="Drip" type="GPUParticles3D" parent="." unique_id=1664566028]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.42, 0.72, 0.5)
+cast_shadow = 0
+amount = 2
+lifetime = 1.045
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-8, -8, -8, 16, 16, 16)
+process_material = SubResource("ShaderMaterial_ltofo")
+draw_pass_1 = ExtResource("4_x5dc3")
+
+[node name="Lamp" type="Marker3D" parent="." unique_id=1675119040]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.55, 0.9, 0.7)
+gizmo_extents = 0.3
+script = ExtResource("6_et5i0")
+color = Color(0.20784314, 0.78431374, 1, 1)
+gain = 0.3
+radius = 0.2
+channel = 8

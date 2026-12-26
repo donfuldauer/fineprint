@@ -1,0 +1,33 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://battlefields/ziggurat/shaders/table.gdshader" id="1_8qf2t"]
+[ext_resource type="Texture2D" path="res://battlefields/ziggurat/textures/canopy.png" id="2_dadyo"]
+[ext_resource type="Texture2D" path="res://battlefields/ziggurat/textures/environment.exr" id="3_17hec"]
+[ext_resource type="Texture2D" path="res://battlefields/ziggurat/textures/grain.png" id="4_qpcxs"]
+[ext_resource type="Texture2D" path="res://battlefields/ziggurat/textures/table_albedo.webp" id="5_aofaq"]
+[ext_resource type="Texture2D" path="res://battlefields/ziggurat/textures/table_masks.webp" id="6_hw8mj"]
+[ext_resource type="Texture2D" path="res://battlefields/ziggurat/textures/table_relief.webp" id="7_j3ooi"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_8qf2t")
+shader_parameter/environment = ExtResource("3_17hec")
+shader_parameter/reflection = 0.62
+shader_parameter/wake = null
+shader_parameter/pulse = null
+shader_parameter/pulse_at = null
+shader_parameter/pulse_color = null
+shader_parameter/grain = ExtResource("4_qpcxs")
+shader_parameter/grain_scale = 0.42
+shader_parameter/relief = 1.0
+shader_parameter/roughness = null
+shader_parameter/moss = Color(0.32272613, 0.38857287, 0.16007765, 1)
+shader_parameter/wet = null
+shader_parameter/highlight = 0.55
+shader_parameter/canopy = ExtResource("2_dadyo")
+shader_parameter/canopy_amount = 0.85
+shader_parameter/canopy_kind = null
+shader_parameter/table_albedo = ExtResource("5_aofaq")
+shader_parameter/table_relief = ExtResource("7_j3ooi")
+shader_parameter/table_masks = ExtResource("6_hw8mj")
+shader_parameter/table_size = null

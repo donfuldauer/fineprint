@@ -1,0 +1,290 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://battlefields/vesper/models/court.mesh" id="1_ek2n0"]
+[ext_resource type="ArrayMesh" path="res://battlefields/vesper/models/ground.mesh" id="2_3j8yx"]
+[ext_resource type="ArrayMesh" path="res://battlefields/vesper/models/cloister.mesh" id="3_yrihx"]
+[ext_resource type="ArrayMesh" path="res://battlefields/vesper/models/wing_left.mesh" id="4_l2gde"]
+[ext_resource type="ArrayMesh" path="res://battlefields/vesper/models/wing_right.mesh" id="5_4mvbh"]
+[ext_resource type="ArrayMesh" path="res://battlefields/vesper/models/trees.mesh" id="6_uevyw"]
+[ext_resource type="ArrayMesh" path="res://battlefields/vesper/models/cathedral.mesh" id="7_816up"]
+[ext_resource type="ArrayMesh" path="res://battlefields/vesper/models/panes.mesh" id="8_4ma5h"]
+[ext_resource type="ArrayMesh" path="res://battlefields/vesper/models/rose_window.mesh" id="9_7ihim"]
+[ext_resource type="MultiMesh" path="res://battlefields/vesper/models/hedge.multimesh" id="10_61opu"]
+[ext_resource type="MultiMesh" path="res://battlefields/vesper/models/yew.multimesh" id="11_4egej"]
+[ext_resource type="MultiMesh" path="res://battlefields/vesper/models/grass.multimesh" id="12_sdnrb"]
+[ext_resource type="MultiMesh" path="res://battlefields/vesper/models/fern.multimesh" id="13_pbhpy"]
+[ext_resource type="MultiMesh" path="res://battlefields/vesper/models/rose.multimesh" id="14_j3nbk"]
+[ext_resource type="ArrayMesh" path="res://battlefields/vesper/models/ivy.mesh" id="15_nuso1"]
+[ext_resource type="ArrayMesh" path="res://battlefields/vesper/models/shafts.mesh" id="16_cw1ob"]
+[ext_resource type="Material" path="res://battlefields/vesper/materials/sky.tres" id="17_ykk8u"]
+[ext_resource type="Shader" path="res://battlefields/shared/particles/drift.gdshader" id="18_ogcrv"]
+[ext_resource type="QuadMesh" path="res://battlefields/shared/particles/smoke.tres" id="19_vukbi"]
+[ext_resource type="Script" path="res://battlefields/shared/drift.gd" id="20_e2e5l"]
+[ext_resource type="QuadMesh" path="res://battlefields/shared/particles/petal.tres" id="21_cyfhs"]
+[ext_resource type="QuadMesh" path="res://battlefields/shared/particles/glow.tres" id="22_sxboo"]
+[ext_resource type="QuadMesh" path="res://battlefields/shared/particles/bat.tres" id="23_xdvyq"]
+
+[sub_resource type="SphereMesh" id="SphereMesh_2e3hy"]
+material = ExtResource("17_ykk8u")
+radius = 260.0
+height = 520.0
+radial_segments = 32
+rings = 16
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_7rmqa"]
+shader = ExtResource("18_ogcrv")
+shader_parameter/box = Vector3(34, 1.8, 6)
+shader_parameter/velocity = Vector3(0.22, 0, 0)
+shader_parameter/size = Vector2(1.6, 3.2)
+shader_parameter/tumble = 0.05
+shader_parameter/variant = 3
+shader_parameter/color_a = Color(0.6180314, 0.5563933, 0.7083697, 0.13)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_h5o1v"]
+shader = ExtResource("18_ogcrv")
+shader_parameter/box = Vector3(70, 5, 18)
+shader_parameter/velocity = Vector3(0.3, 0, 0)
+shader_parameter/size = Vector2(4, 8.5)
+shader_parameter/tumble = 0.05
+shader_parameter/variant = 4
+shader_parameter/color_a = Color(0.6342527, 0.50638646, 0.64995646, 0.12)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_ga41m"]
+shader = ExtResource("18_ogcrv")
+shader_parameter/box = Vector3(4, 1.4, 15)
+shader_parameter/velocity = Vector3(0.05, 0, 0.18)
+shader_parameter/size = Vector2(0.9, 1.7)
+shader_parameter/tumble = 0.05
+shader_parameter/variant = 14
+shader_parameter/color_a = Color(0.58383155, 0.54685426, 0.694361, 0.075)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_p0bo8"]
+shader = ExtResource("18_ogcrv")
+shader_parameter/box = Vector3(4, 1.4, 15)
+shader_parameter/velocity = Vector3(0.05, 0, 0.15)
+shader_parameter/size = Vector2(0.9, 1.7)
+shader_parameter/tumble = 0.05
+shader_parameter/variant = 15
+shader_parameter/color_a = Color(0.58383155, 0.54685426, 0.694361, 0.075)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_wovyq"]
+shader = ExtResource("18_ogcrv")
+shader_parameter/box = Vector3(28, 12, 18)
+shader_parameter/velocity = Vector3(-0.16, -0.36, 0.12)
+shader_parameter/size = Vector2(0.055, 0.1)
+shader_parameter/wander = 0.7
+shader_parameter/tumble = 1.3
+shader_parameter/tumbles = true
+shader_parameter/variant = 6
+shader_parameter/color_a = Color(0.735357, 0.16007765, 0.26006746, 1)
+shader_parameter/color_b = Color(0.5563933, 0.5271128, 0.5657284, 1)
+shader_parameter/color_c = Color(0.6342527, 0.24780053, 0.3133042, 1)
+shader_parameter/color_count = 3
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_na7pv"]
+shader = ExtResource("18_ogcrv")
+shader_parameter/box = Vector3(25, 4.6, 16)
+shader_parameter/velocity = Vector3(0.05, 0.1, 0.02)
+shader_parameter/size = Vector2(0.014, 0.034)
+shader_parameter/wander = 0.6
+shader_parameter/twinkle = 0.9
+shader_parameter/variant = 5
+shader_parameter/color_a = Color(1, 0.6535115, 0.3740232, 0.7)
+shader_parameter/color_b = Color(0.555667, 0.57347655, 0.7839156, 0.7)
+shader_parameter/color_count = 2
+shader_parameter/brightness = 2.6
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_ovyy7"]
+shader = ExtResource("18_ogcrv")
+shader_parameter/box = Vector3(46, 13, 10)
+shader_parameter/velocity = Vector3(-1.1, 0.08, 0)
+shader_parameter/size = Vector2(0.5, 1)
+shader_parameter/wander = 2.2
+shader_parameter/tumble = 0.0
+shader_parameter/variant = 8
+shader_parameter/color_a = Color(0.15170372, 0.12315822, 0.18974829, 1)
+
+[node name="Scenery" type="Node3D" unique_id=1635925991]
+
+[node name="Court" type="MeshInstance3D" parent="." unique_id=1982244372]
+layers = 2
+mesh = ExtResource("1_ek2n0")
+
+[node name="Ground" type="MeshInstance3D" parent="." unique_id=446902071]
+layers = 2
+cast_shadow = 0
+mesh = ExtResource("2_3j8yx")
+
+[node name="Cloister" type="MeshInstance3D" parent="." unique_id=1646930482]
+layers = 2
+mesh = ExtResource("3_yrihx")
+
+[node name="WingLeft" type="MeshInstance3D" parent="." unique_id=931438426]
+layers = 2
+cast_shadow = 0
+mesh = ExtResource("4_l2gde")
+
+[node name="WingRight" type="MeshInstance3D" parent="." unique_id=254080671]
+layers = 2
+mesh = ExtResource("5_4mvbh")
+
+[node name="Trees" type="MeshInstance3D" parent="." unique_id=652701245]
+layers = 2
+cast_shadow = 0
+mesh = ExtResource("6_uevyw")
+
+[node name="Cathedral" type="MeshInstance3D" parent="." unique_id=59266992]
+layers = 2
+cast_shadow = 0
+mesh = ExtResource("7_816up")
+
+[node name="Panes" type="MeshInstance3D" parent="." unique_id=2135236077]
+layers = 2
+cast_shadow = 0
+instance_shader_parameters/color_gain = 1.7307
+mesh = ExtResource("8_4ma5h")
+
+[node name="RoseWindow" type="MeshInstance3D" parent="." unique_id=1364840394]
+layers = 2
+cast_shadow = 0
+mesh = ExtResource("9_7ihim")
+
+[node name="Foliage" type="Node3D" parent="." unique_id=49061037]
+
+[node name="Hedge" type="MultiMeshInstance3D" parent="Foliage" unique_id=1844044702]
+layers = 2
+multimesh = ExtResource("10_61opu")
+
+[node name="Yew" type="MultiMeshInstance3D" parent="Foliage" unique_id=1996251087]
+layers = 2
+cast_shadow = 0
+multimesh = ExtResource("11_4egej")
+
+[node name="Grass" type="MultiMeshInstance3D" parent="Foliage" unique_id=836724578]
+layers = 2
+cast_shadow = 0
+multimesh = ExtResource("12_sdnrb")
+
+[node name="Fern" type="MultiMeshInstance3D" parent="Foliage" unique_id=634578303]
+layers = 2
+cast_shadow = 0
+multimesh = ExtResource("13_pbhpy")
+
+[node name="Rose" type="MultiMeshInstance3D" parent="Foliage" unique_id=1938475044]
+layers = 2
+cast_shadow = 0
+multimesh = ExtResource("14_j3nbk")
+
+[node name="Ivy" type="MeshInstance3D" parent="Foliage" unique_id=2071204942]
+layers = 2
+cast_shadow = 0
+mesh = ExtResource("15_nuso1")
+
+[node name="Shafts" type="MeshInstance3D" parent="." unique_id=2105737857]
+layers = 2
+cast_shadow = 0
+mesh = ExtResource("16_cw1ob")
+
+[node name="Sky" type="MeshInstance3D" parent="." unique_id=1076007616]
+cast_shadow = 0
+mesh = SubResource("SphereMesh_2e3hy")
+
+[node name="Air" type="Node3D" parent="." unique_id=1481546850]
+
+[node name="GroundMist" type="GPUParticles3D" parent="Air" unique_id=1872792926]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.9, -10.5)
+cast_shadow = 0
+amount = 18
+lifetime = 60.0
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-20.400002, -1.08, -3.6000001, 40.800003, 2.16, 7.2000003)
+process_material = SubResource("ShaderMaterial_7rmqa")
+draw_pass_1 = ExtResource("19_vukbi")
+script = ExtResource("20_e2e5l")
+count = 18
+
+[node name="FarMist" type="GPUParticles3D" parent="Air" unique_id=392408519]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.6, -26)
+cast_shadow = 0
+amount = 22
+lifetime = 60.0
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-42, -3, -10.8, 84, 6, 21.6)
+process_material = SubResource("ShaderMaterial_h5o1v")
+draw_pass_1 = ExtResource("19_vukbi")
+script = ExtResource("20_e2e5l")
+count = 22
+
+[node name="MistLeft" type="GPUParticles3D" parent="Air" unique_id=1068508899]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -12.2, -0.7, -1)
+cast_shadow = 0
+amount = 10
+lifetime = 60.0
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-2.4, -0.84000003, -9, 4.8, 1.6800001, 18)
+process_material = SubResource("ShaderMaterial_ga41m")
+draw_pass_1 = ExtResource("19_vukbi")
+script = ExtResource("20_e2e5l")
+count = 10
+
+[node name="MistRight" type="GPUParticles3D" parent="Air" unique_id=874271142]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 12.2, -0.7, -1)
+cast_shadow = 0
+amount = 10
+lifetime = 60.0
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-2.4, -0.84000003, -9, 4.8, 1.6800001, 18)
+process_material = SubResource("ShaderMaterial_p0bo8")
+draw_pass_1 = ExtResource("19_vukbi")
+script = ExtResource("20_e2e5l")
+count = 10
+
+[node name="Petals" type="GPUParticles3D" parent="Air" unique_id=524567339]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 4.6, -2)
+cast_shadow = 0
+amount = 40
+lifetime = 60.0
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-16.800001, -7.2000003, -10.8, 33.600002, 14.400001, 21.6)
+process_material = SubResource("ShaderMaterial_wovyq")
+draw_pass_1 = ExtResource("21_cyfhs")
+script = ExtResource("20_e2e5l")
+count = 40
+
+[node name="Motes" type="GPUParticles3D" parent="Air" unique_id=646984201]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.7, -1.5)
+cast_shadow = 0
+amount = 46
+lifetime = 60.0
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-15.000001, -2.76, -9.6, 30.000002, 5.52, 19.2)
+process_material = SubResource("ShaderMaterial_na7pv")
+draw_pass_1 = ExtResource("22_sxboo")
+script = ExtResource("20_e2e5l")
+count = 46
+
+[node name="Bats" type="GPUParticles3D" parent="Air" unique_id=250208879]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3, 15.5, -34)
+cast_shadow = 0
+amount = 16
+lifetime = 60.0
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-27.6, -7.8, -6, 55.2, 15.6, 12)
+process_material = SubResource("ShaderMaterial_ovyy7")
+draw_pass_1 = ExtResource("23_xdvyq")
+script = ExtResource("20_e2e5l")
+count = 16

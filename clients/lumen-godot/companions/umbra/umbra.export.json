@@ -1,0 +1,252 @@
+{
+ "id": "umbra",
+ "kind": "companions",
+ "models": {
+  "models/umbra": {
+   "nodes": [
+    {
+     "name": "root"
+    },
+    {
+     "name": "body"
+    },
+    {
+     "name": "head"
+    },
+    {
+     "name": "hood0"
+    },
+    {
+     "name": "hood1"
+    },
+    {
+     "name": "hood2"
+    },
+    {
+     "name": "antL0"
+    },
+    {
+     "name": "antL1"
+    },
+    {
+     "name": "antL2"
+    },
+    {
+     "name": "antR0"
+    },
+    {
+     "name": "antR1"
+    },
+    {
+     "name": "antR2"
+    },
+    {
+     "name": "Eyes",
+     "materials": [
+      "eyes"
+     ],
+     "vertices": 650,
+     "triangles": 1296,
+     "channels": {
+      "pair0": "TEXCOORD_0",
+      "pair1": "TEXCOORD_1",
+      "pair2": "TEXCOORD_2",
+      "pair3": "TEXCOORD_3",
+      "pair4": "TEXCOORD_4",
+      "pair5": "TEXCOORD_5"
+     },
+     "castShadow": false,
+     "receiveShadow": false
+    },
+    {
+     "name": "pawL"
+    },
+    {
+     "name": "wingL0"
+    },
+    {
+     "name": "wingL1"
+    },
+    {
+     "name": "wingL2"
+    },
+    {
+     "name": "hindL0"
+    },
+    {
+     "name": "hindL1"
+    },
+    {
+     "name": "pawR"
+    },
+    {
+     "name": "wingR0"
+    },
+    {
+     "name": "wingR1"
+    },
+    {
+     "name": "wingR2"
+    },
+    {
+     "name": "hindR0"
+    },
+    {
+     "name": "hindR1"
+    },
+    {
+     "name": "tail0"
+    },
+    {
+     "name": "tail1"
+    },
+    {
+     "name": "tail2"
+    },
+    {
+     "name": "tail3"
+    },
+    {
+     "name": "tail4"
+    },
+    {
+     "name": "Body",
+     "materials": [
+      "body"
+     ],
+     "vertices": 9816,
+     "triangles": 19104,
+     "channels": {
+      "pair0": "TEXCOORD_0",
+      "pair1": "TEXCOORD_1",
+      "pair2": "TEXCOORD_2",
+      "pair3": "TEXCOORD_3",
+      "pair4": "TEXCOORD_4",
+      "pair5": "TEXCOORD_5"
+     },
+     "castShadow": true,
+     "receiveShadow": true
+    },
+    {
+     "name": "Shadow",
+     "materials": [
+      "shadow"
+     ],
+     "vertices": 1264,
+     "triangles": 2272,
+     "channels": {
+      "pair0": "TEXCOORD_0",
+      "pair1": "TEXCOORD_1",
+      "pair2": "TEXCOORD_2",
+      "pair3": "TEXCOORD_3",
+      "pair4": "TEXCOORD_4",
+      "pair5": "TEXCOORD_5"
+     },
+     "castShadow": false,
+     "receiveShadow": false,
+     "renderOrder": 3
+    }
+   ],
+   "triangles": 22672
+  }
+ },
+ "textures": [
+  {
+   "file": "../shared/pets2/textures/studio",
+   "width": 128,
+   "height": 384,
+   "srgb": false,
+   "levels": 6
+  }
+ ],
+ "shaderMaterials": {
+  "ground": {
+   "uGlow": {
+    "linear": [
+     0.08632402678522014,
+     0.04932801530584008,
+     0.205533397107667
+    ],
+    "srgb": "#533f7d"
+   },
+   "uDark": 0.4429530201342282,
+   "uCore": 0.321
+  },
+  "eyes": {
+   "uTime": 0.016666666666666666,
+   "uRim": {
+    "linear": [
+     0.1,
+     0.07,
+     0.4
+    ],
+    "srgb": "#594baa"
+   },
+   "uTint": 0.8711685571415475,
+   "uPower": 0,
+   "uMouth": [
+    0.35,
+    0
+   ],
+   "uLook": [
+    0.04254105363598379,
+    -0.0003759367805724658
+   ],
+   "uLids": {
+    "x": 0,
+    "y": 0,
+    "z": 0,
+    "w": 0
+   },
+   "uPupil": 0,
+   "uSink": 0
+  },
+  "body": {
+   "uTime": 0.016666666666666666,
+   "uRim": {
+    "linear": [
+     0.1,
+     0.07,
+     0.4
+    ],
+    "srgb": "#594baa"
+   },
+   "uTint": 0.8711685571415475,
+   "uPower": 0,
+   "uMouth": [
+    0.35,
+    0
+   ]
+  },
+  "shadow": {
+   "uTime": 0.016666666666666666,
+   "uPower": 0,
+   "uRamp": [
+    [
+     0.16,
+     0.05,
+     0.42
+    ],
+    [
+     0.05,
+     0.016,
+     0.16
+    ],
+    [
+     0.02,
+     0.008,
+     0.075
+    ],
+    [
+     0.012,
+     0.005,
+     0.045
+    ]
+   ],
+   "uSolid": 0.94,
+   "uSpeed": -0.55,
+   "uWild": 0.8,
+   "uRise": -0.62
+  }
+ }
+}

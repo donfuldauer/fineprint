@@ -1,0 +1,12 @@
+[configuration]
+entry_symbol = "gdext_rust_init"
+compatibility_minimum = 4.7
+reloadable = true
+
+[libraries]
+linux.debug.x86_64 = "res://rust/target/debug/liblumen_godot.so"
+linux.release.x86_64 = "res://rust/target/release/liblumen_godot.so"
+windows.debug.x86_64 = "res://rust/target/debug/lumen_godot.dll"
+windows.release.x86_64 = "res://rust/target/release/lumen_godot.dll"
+macos.debug = "res://rust/target/debug/liblumen_godot.dylib"
+macos.release = "res://rust/target/release/liblumen_godot.dylib"

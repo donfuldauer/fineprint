@@ -1,0 +1,328 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ui/menus/settings.gd" id="1_settings"]
+[ext_resource type="Theme" path="res://ui/theme.tres" id="2_theme"]
+[ext_resource type="Script" path="res://ui/parts/ui_button.gd" id="3_ui_button"]
+[ext_resource type="Script" path="res://ui/parts/auto_grid.gd" id="4_auto_grid"]
+[ext_resource type="Script" path="res://ui/parts/glass_panel.gd" id="5_glass_panel"]
+[ext_resource type="ShaderMaterial" path="res://ui/materials/glass.tres" id="6_glass"]
+[ext_resource type="PackedScene" path="res://ui/menus/slide_row.tscn" id="7_slide_row"]
+[ext_resource type="Script" path="res://ui/parts/segments.gd" id="8_segments"]
+[ext_resource type="PackedScene" path="res://ui/parts/toggle_row.tscn" id="9_toggle_row"]
+[ext_resource type="PackedScene" path="res://ui/menus/file_row.tscn" id="10_file_row"]
+
+[sub_resource type="Gradient" id="gs"]
+colors = PackedColorArray(0.055, 0.043, 0.078, 0.58, 0.027, 0.02, 0.043, 0.92)
+
+[sub_resource type="GradientTexture2D" id="page"]
+gradient = SubResource("gs")
+width = 256
+height = 256
+fill = 1
+fill_from = Vector2(0.5, 0)
+fill_to = Vector2(0.5, 0.9)
+
+[sub_resource type="Gradient" id="gfoot"]
+offsets = PackedFloat32Array(0, 1)
+colors = PackedColorArray(0.0275, 0.0196, 0.0431, 0, 0.0275, 0.0196, 0.0431, 0.85)
+
+[sub_resource type="GradientTexture2D" id="foot"]
+gradient = SubResource("gfoot")
+width = 4
+height = 128
+fill_from = Vector2(0, 0)
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Gradient" id="ghead"]
+offsets = PackedFloat32Array(0, 0.84, 1)
+colors = PackedColorArray(0.0549, 0.0431, 0.0706, 0.96, 0.0549, 0.0431, 0.0706, 0.96, 0.0549, 0.0431, 0.0706, 0)
+
+[sub_resource type="GradientTexture2D" id="head"]
+gradient = SubResource("ghead")
+width = 4
+height = 128
+fill_from = Vector2(0, 0)
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Gradient" id="gunder"]
+offsets = PackedFloat32Array(0, 1)
+colors = PackedColorArray(0.8941, 0.7647, 0.5255, 1, 0.8941, 0.7647, 0.5255, 0)
+
+[sub_resource type="GradientTexture2D" id="under"]
+gradient = SubResource("gunder")
+width = 128
+height = 4
+fill_from = Vector2(0, 0)
+fill_to = Vector2(1, 0)
+
+[node name="Settings" type="Control"]
+script = ExtResource("1_settings")
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 0
+most_width = 1088.0
+theme = ExtResource("2_theme")
+accessibility_name = "Settings"
+
+[node name="Shade" type="TextureRect" parent="."]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+texture = SubResource("page")
+expand_mode = 1
+mouse_filter = 2
+
+[node name="Frame" type="VBoxContainer" parent="."]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/separation = 0
+
+[node name="Bar" type="MarginContainer" parent="Frame"]
+unique_name_in_owner = true
+theme_override_constants/margin_left = 38
+theme_override_constants/margin_top = 13
+theme_override_constants/margin_right = 38
+theme_override_constants/margin_bottom = 10
+
+[node name="Row" type="HBoxContainer" parent="Frame/Bar"]
+theme_override_constants/separation = 16
+
+[node name="Back" type="Button" parent="Frame/Bar/Row"]
+unique_name_in_owner = true
+script = ExtResource("3_ui_button")
+theme_type_variation = &"RoundButton"
+symbol = "back"
+symbol_size = 19
+least = Vector2(38.4, 38.4)
+icon_alignment = 1
+grow = 1.06
+accessibility_name = "Back to the main menu"
+tooltip_text = "Back to the main menu"
+size_flags_vertical = 4
+size_flags_horizontal = 4
+sfx = "ui.back"
+
+[node name="Heading" type="Label" parent="Frame/Bar/Row"]
+unique_name_in_owner = true
+theme_type_variation = &"H1"
+text = "Settings"
+size_flags_horizontal = 3
+
+[node name="Scroll" type="ScrollContainer" parent="Frame"]
+unique_name_in_owner = true
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+follow_focus = true
+
+[node name="Pad" type="MarginContainer" parent="Frame/Scroll"]
+unique_name_in_owner = true
+size_flags_horizontal = 3
+theme_override_constants/margin_left = 38
+theme_override_constants/margin_top = 8
+theme_override_constants/margin_right = 38
+theme_override_constants/margin_bottom = 24
+
+[node name="Columns" type="Container" parent="Frame/Scroll/Pad"]
+unique_name_in_owner = true
+script = ExtResource("4_auto_grid")
+columns = 2
+gap = Vector2(19.2, 19.2)
+
+[node name="Sound" type="PanelContainer" parent="Frame/Scroll/Pad/Columns"]
+script = ExtResource("5_glass_panel")
+theme_type_variation = &"GlassWide"
+material = ExtResource("6_glass")
+size_flags_vertical = 3
+
+[node name="Column" type="VBoxContainer" parent="Frame/Scroll/Pad/Columns/Sound"]
+theme_override_constants/separation = 9
+
+[node name="HeadSound" type="VBoxContainer" parent="Frame/Scroll/Pad/Columns/Sound/Column"]
+theme_override_constants/separation = 4
+
+[node name="Title" type="Label" parent="Frame/Scroll/Pad/Columns/Sound/Column/HeadSound"]
+theme_type_variation = &"H2"
+text = "Sound"
+
+[node name="Line" type="TextureRect" parent="Frame/Scroll/Pad/Columns/Sound/Column/HeadSound"]
+texture = SubResource("under")
+expand_mode = 1
+mouse_filter = 2
+custom_minimum_size = Vector2(0, 1)
+
+[node name="Master" parent="Frame/Scroll/Pad/Columns/Sound/Column" instance=ExtResource("7_slide_row")]
+unique_name_in_owner = true
+label = "Everything"
+
+[node name="Music" parent="Frame/Scroll/Pad/Columns/Sound/Column" instance=ExtResource("7_slide_row")]
+unique_name_in_owner = true
+label = "Music"
+
+[node name="Effects" parent="Frame/Scroll/Pad/Columns/Sound/Column" instance=ExtResource("7_slide_row")]
+unique_name_in_owner = true
+label = "Effects"
+
+[node name="Ambience" parent="Frame/Scroll/Pad/Columns/Sound/Column" instance=ExtResource("7_slide_row")]
+unique_name_in_owner = true
+label = "Ambience"
+
+[node name="Picture" type="PanelContainer" parent="Frame/Scroll/Pad/Columns"]
+script = ExtResource("5_glass_panel")
+theme_type_variation = &"GlassWide"
+material = ExtResource("6_glass")
+size_flags_vertical = 3
+
+[node name="Column" type="VBoxContainer" parent="Frame/Scroll/Pad/Columns/Picture"]
+theme_override_constants/separation = 9
+
+[node name="HeadPicture" type="VBoxContainer" parent="Frame/Scroll/Pad/Columns/Picture/Column"]
+theme_override_constants/separation = 4
+
+[node name="Title" type="Label" parent="Frame/Scroll/Pad/Columns/Picture/Column/HeadPicture"]
+theme_type_variation = &"H2"
+text = "Picture"
+
+[node name="Line" type="TextureRect" parent="Frame/Scroll/Pad/Columns/Picture/Column/HeadPicture"]
+texture = SubResource("under")
+expand_mode = 1
+mouse_filter = 2
+custom_minimum_size = Vector2(0, 1)
+
+[node name="QualityRow" type="BoxContainer" parent="Frame/Scroll/Pad/Columns/Picture/Column"]
+unique_name_in_owner = true
+theme_override_constants/separation = 13
+custom_minimum_size = Vector2(0, 38.4)
+
+[node name="Label" type="Label" parent="Frame/Scroll/Pad/Columns/Picture/Column/QualityRow"]
+theme_type_variation = &"Hint"
+text = "Quality"
+custom_minimum_size = Vector2(70, 0)
+size_flags_vertical = 4
+theme_override_font_sizes/font_size = 14
+
+[node name="Quality" type="PanelContainer" parent="Frame/Scroll/Pad/Columns/Picture/Column/QualityRow"]
+unique_name_in_owner = true
+script = ExtResource("8_segments")
+theme_type_variation = &"SegmentsBox"
+size_flags_vertical = 4
+size_flags_horizontal = 0
+
+[node name="TextSize" parent="Frame/Scroll/Pad/Columns/Picture/Column" instance=ExtResource("7_slide_row")]
+unique_name_in_owner = true
+label = "Text size"
+
+[node name="Motion" parent="Frame/Scroll/Pad/Columns/Picture/Column" instance=ExtResource("9_toggle_row")]
+unique_name_in_owner = true
+
+[node name="Patterns" parent="Frame/Scroll/Pad/Columns/Picture/Column" instance=ExtResource("9_toggle_row")]
+unique_name_in_owner = true
+
+[node name="Fullscreen" parent="Frame/Scroll/Pad/Columns/Picture/Column" instance=ExtResource("9_toggle_row")]
+unique_name_in_owner = true
+
+[node name="Play" type="PanelContainer" parent="Frame/Scroll/Pad/Columns"]
+script = ExtResource("5_glass_panel")
+theme_type_variation = &"GlassWide"
+material = ExtResource("6_glass")
+size_flags_vertical = 3
+
+[node name="Column" type="VBoxContainer" parent="Frame/Scroll/Pad/Columns/Play"]
+theme_override_constants/separation = 9
+
+[node name="HeadPlay" type="VBoxContainer" parent="Frame/Scroll/Pad/Columns/Play/Column"]
+theme_override_constants/separation = 4
+
+[node name="Title" type="Label" parent="Frame/Scroll/Pad/Columns/Play/Column/HeadPlay"]
+theme_type_variation = &"H2"
+text = "Play"
+
+[node name="Line" type="TextureRect" parent="Frame/Scroll/Pad/Columns/Play/Column/HeadPlay"]
+texture = SubResource("under")
+expand_mode = 1
+mouse_filter = 2
+custom_minimum_size = Vector2(0, 1)
+
+[node name="Speed" parent="Frame/Scroll/Pad/Columns/Play/Column" instance=ExtResource("7_slide_row")]
+unique_name_in_owner = true
+label = "Speed"
+
+[node name="AutoPass" parent="Frame/Scroll/Pad/Columns/Play/Column" instance=ExtResource("9_toggle_row")]
+unique_name_in_owner = true
+
+[node name="AutoTap" parent="Frame/Scroll/Pad/Columns/Play/Column" instance=ExtResource("9_toggle_row")]
+unique_name_in_owner = true
+
+[node name="Collection" type="PanelContainer" parent="Frame/Scroll/Pad/Columns"]
+script = ExtResource("5_glass_panel")
+theme_type_variation = &"GlassWide"
+material = ExtResource("6_glass")
+size_flags_vertical = 3
+
+[node name="Column" type="VBoxContainer" parent="Frame/Scroll/Pad/Columns/Collection"]
+theme_override_constants/separation = 9
+
+[node name="HeadCollection" type="VBoxContainer" parent="Frame/Scroll/Pad/Columns/Collection/Column"]
+theme_override_constants/separation = 4
+
+[node name="Title" type="Label" parent="Frame/Scroll/Pad/Columns/Collection/Column/HeadCollection"]
+theme_type_variation = &"H2"
+text = "Collection"
+
+[node name="Line" type="TextureRect" parent="Frame/Scroll/Pad/Columns/Collection/Column/HeadCollection"]
+texture = SubResource("under")
+expand_mode = 1
+mouse_filter = 2
+custom_minimum_size = Vector2(0, 1)
+
+[node name="InUse" type="Label" parent="Frame/Scroll/Pad/Columns/Collection/Column"]
+unique_name_in_owner = true
+theme_type_variation = &"Hint"
+
+[node name="Note" type="Label" parent="Frame/Scroll/Pad/Columns/Collection/Column"]
+theme_type_variation = &"Hint"
+text = "Import a card database that you built yourself. It stays on this device and is not signed, so use only files you trust."
+autowrap_mode = 3
+
+[node name="Database" parent="Frame/Scroll/Pad/Columns/Collection/Column" instance=ExtResource("10_file_row")]
+unique_name_in_owner = true
+title = "Card database"
+hint = "A .fpdb file"
+filters = PackedStringArray("*.fpdb;Card database")
+
+[node name="DeckList" parent="Frame/Scroll/Pad/Columns/Collection/Column" instance=ExtResource("10_file_row")]
+unique_name_in_owner = true
+title = "Deck list"
+hint = "A .json file"
+filters = PackedStringArray("*.json;Deck list")
+
+[node name="Row" type="HFlowContainer" parent="Frame/Scroll/Pad/Columns/Collection/Column"]
+alignment = 1
+theme_override_constants/h_separation = 11
+theme_override_constants/v_separation = 8
+
+[node name="Import" type="Button" parent="Frame/Scroll/Pad/Columns/Collection/Column/Row"]
+unique_name_in_owner = true
+script = ExtResource("3_ui_button")
+text = "Import"
+least = Vector2(0, 36)
+
+[node name="Restore" type="Button" parent="Frame/Scroll/Pad/Columns/Collection/Column/Row"]
+unique_name_in_owner = true
+script = ExtResource("3_ui_button")
+text = "Use the showcase set"
+least = Vector2(0, 36)
+
+[node name="Problem" type="Label" parent="Frame/Scroll/Pad/Columns/Collection/Column"]
+unique_name_in_owner = true
+theme_type_variation = &"Alert"
+autowrap_mode = 3
+visible = false
+accessibility_live = 2

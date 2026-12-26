@@ -1,0 +1,10 @@
+[gd_resource type="Resource" script_class="VfxNumberTone" format=3 uid="uid://dtxin0l4581sd"]
+
+[ext_resource type="Script" path="res://vfx/numbers/number_tone.gd" id="script"]
+
+[resource]
+script = ExtResource("script")
+middle = Color(0.749, 0.9686, 0.6588, 1)
+bottom = Color(0.2, 0.7098, 0.4157, 1)
+rim = Color(0.01569, 0.1412, 0.102, 1)
+glow = Color(0.3647, 1, 0.6275, 1)

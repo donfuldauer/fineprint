@@ -1,0 +1,178 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://cards/faces/print_sheet.gd" id="1_w51ng"]
+[ext_resource type="Texture2D" path="res://cards/frames/comic_unit.png" id="2_vnu2l"]
+[ext_resource type="Texture2D" path="res://cards/frames/comic_spell.png" id="3_p4gna"]
+[ext_resource type="Texture2D" path="res://cards/frames/comic_land.png" id="4_oalkk"]
+[ext_resource type="Texture2D" path="res://cards/frames/comic_unit_tint.png" id="5_1p547"]
+[ext_resource type="Texture2D" path="res://cards/frames/comic_spell_tint.png" id="6_5vq30"]
+[ext_resource type="Texture2D" path="res://cards/frames/comic_land_tint.png" id="7_j13jd"]
+[ext_resource type="Resource" path="res://cards/faces/preview_face.tres" id="8_8ft4p"]
+[ext_resource type="Shader" path="res://cards/shaders/frame.gdshader" id="9_k53ua"]
+[ext_resource type="Script" path="res://cards/faces/hue_marks.gd" id="10_yu6cs"]
+[ext_resource type="Script" path="res://cards/faces/cost_row.gd" id="11_ydshf"]
+[ext_resource type="Script" path="res://cards/faces/fit_label.gd" id="12_dym5u"]
+[ext_resource type="FontVariation" path="res://ui/fonts/print/ui_extrabold.tres" id="13_3gyle"]
+[ext_resource type="Script" path="res://cards/faces/rules_label.gd" id="14_soml5"]
+[ext_resource type="FontVariation" path="res://ui/fonts/print/ui_semibold.tres" id="15_h57wf"]
+[ext_resource type="FontVariation" path="res://ui/fonts/print/ui_semibold_italic.tres" id="16_jffyi"]
+[ext_resource type="FontVariation" path="res://ui/fonts/print/ui_extrabold_italic.tres" id="17_iyu20"]
+[ext_resource type="Script" path="res://cards/faces/stats_label.gd" id="18_rdp57"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_sos2u"]
+resource_local_to_scene = true
+shader = ExtResource("9_k53ua")
+shader_parameter/count = null
+shader_parameter/band_r = null
+shader_parameter/band_g = null
+shader_parameter/tint_b = null
+shader_parameter/tint_a = null
+
+[node name="Comic" type="Control" unique_id=1931142728 node_paths=PackedStringArray("only_land", "never_land")]
+layout_mode = 3
+anchors_preset = 0
+offset_right = 640.0
+offset_bottom = 896.0
+mouse_filter = 2
+script = ExtResource("1_w51ng")
+frames = Dictionary[String, Texture2D]({
+"land": ExtResource("4_oalkk"),
+"spell": ExtResource("3_p4gna"),
+"unit": ExtResource("2_vnu2l")
+})
+tints = Dictionary[String, Texture2D]({
+"land": ExtResource("7_j13jd"),
+"spell": ExtResource("6_5vq30"),
+"unit": ExtResource("5_1p547")
+})
+band_r = "mana"
+band_g = "rarity"
+first_b = "mana"
+last_a = "mana"
+only_land = [NodePath("LandTypeLine"), NodePath("LandGlyph")]
+never_land = [NodePath("TypeLine"), NodePath("Rules"), NodePath("EmptyMarks")]
+preview = ExtResource("8_8ft4p")
+
+[node name="Frame" type="TextureRect" parent="." unique_id=572116431]
+material = SubResource("ShaderMaterial_sos2u")
+layout_mode = 0
+anchor_right = 1.0
+anchor_bottom = 1.0
+expand_mode = 1
+
+[node name="EmptyMarks" type="Control" parent="." unique_id=943795960]
+modulate = Color(1, 1, 1, 0.16)
+anchors_preset = 0
+offset_left = 290.0
+offset_top = 692.0
+offset_right = 350.0
+offset_bottom = 752.0
+script = ExtResource("10_yu6cs")
+look = 2
+radius = 62.0
+only_first = false
+only_without_text = true
+
+[node name="Cost" type="Control" parent="." unique_id=957500183]
+anchors_preset = 0
+offset_left = 32.0
+offset_top = 58.0
+offset_right = 32.0
+offset_bottom = 58.0
+script = ExtResource("11_ydshf")
+radius = 23.0
+
+[node name="Title" type="Control" parent="." unique_id=1299737983 node_paths=PackedStringArray("cost")]
+anchors_preset = 0
+offset_left = 44.0
+offset_top = 32.0
+offset_right = 598.0
+offset_bottom = 76.0
+script = ExtResource("12_dym5u")
+font = ExtResource("13_3gyle")
+font_size = 42.0
+smallest = 17.0
+color = Color(1, 0.99215686, 0.95686275, 1)
+uppercase = true
+slant = Vector2(-0.14, -0.012)
+pen = 9.0
+pen_color = Color(0.07058824, 0.050980393, 0.078431375, 1)
+cost = NodePath("../Cost")
+cost_gap = 6.0
+
+[node name="TypeLine" type="Control" parent="." unique_id=219690134]
+anchors_preset = 0
+offset_left = 42.0
+offset_top = 560.0
+offset_right = 434.0
+offset_bottom = 604.0
+script = ExtResource("12_dym5u")
+field = "type_line"
+font = ExtResource("13_3gyle")
+font_size = 24.0
+smallest = 12.0
+color = Color(0.07058824, 0.050980393, 0.078431375, 1)
+uppercase = true
+slant = Vector2(-0.12, -0.02)
+
+[node name="LandTypeLine" type="Control" parent="." unique_id=346545790]
+anchors_preset = 0
+offset_left = 42.0
+offset_top = 790.0
+offset_right = 482.0
+offset_bottom = 834.0
+script = ExtResource("12_dym5u")
+field = "type_line"
+font = ExtResource("13_3gyle")
+font_size = 24.0
+smallest = 12.0
+color = Color(0.07058824, 0.050980393, 0.078431375, 1)
+uppercase = true
+slant = Vector2(-0.12, -0.02)
+
+[node name="Rules" type="Control" parent="." unique_id=20564319]
+anchors_preset = 0
+offset_left = 60.0
+offset_top = 640.0
+offset_right = 580.0
+offset_bottom = 856.0
+script = ExtResource("14_soml5")
+font = ExtResource("15_h57wf")
+font_strong = ExtResource("13_3gyle")
+font_italic = ExtResource("16_jffyi")
+font_strong_italic = ExtResource("17_iyu20")
+largest = 33.0
+smallest = 15.0
+leading = 1.26
+color = Color(0.09019608, 0.06666667, 0.101960786, 1)
+strong_from = "mana"
+strong_with = Color(0.101960786, 0.05882353, 0.10980392, 1)
+strong_amount = 0.5
+strong_amount_pale = 0.72
+notch_width = 378.0
+notch_from = 112.0
+rule = 1
+rule_color = Color(0.07058824, 0.050980393, 0.078431375, 1)
+
+[node name="LandGlyph" type="Control" parent="." unique_id=1450930541]
+anchors_preset = 0
+offset_left = 60.0
+offset_top = 128.0
+offset_right = 120.0
+offset_bottom = 188.0
+script = ExtResource("10_yu6cs")
+radius = 34.0
+
+[node name="Stats" type="Control" parent="." unique_id=1026926247]
+anchors_preset = 0
+offset_left = 449.0
+offset_top = 788.0
+offset_right = 599.0
+offset_bottom = 856.0
+script = ExtResource("18_rdp57")
+font = ExtResource("13_3gyle")
+font_size = 68.0
+even = Color(1, 0.99215686, 0.95686275, 1)
+up = Color(0.72156864, 1, 0.6901961, 1)
+down = Color(1, 0.6039216, 0.5254902, 1)
+outline = Color(0.07058824, 0.050980393, 0.078431375, 1)

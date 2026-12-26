@@ -1,0 +1,140 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://battlefields/meridian/props/growth.gd" id="1"]
+[ext_resource type="Shader" path="res://battlefields/meridian/particles/spray.gdshader" id="2"]
+[ext_resource type="QuadMesh" path="res://battlefields/meridian/particles/spark.tres" id="3"]
+[ext_resource type="Script" path="res://battlefields/shared/burst.gd" id="4"]
+[ext_resource type="QuadMesh" path="res://battlefields/meridian/particles/puff.tres" id="5"]
+[ext_resource type="QuadMesh" path="res://battlefields/meridian/particles/glow.tres" id="6"]
+
+[sub_resource type="ShaderMaterial" id="ChipsMotion"]
+shader = ExtResource("2")
+shader_parameter/life = 0.9
+shader_parameter/velocity = Vector3(0, 1.6, 0.6)
+shader_parameter/spread = 2.0
+shader_parameter/size = 0.045
+shader_parameter/gravity = 6.0
+shader_parameter/floor_height = 0.02
+shader_parameter/brightness = 3.4
+
+[sub_resource type="ShaderMaterial" id="SplintersMotion"]
+shader = ExtResource("2")
+shader_parameter/life = 1.1
+shader_parameter/velocity = Vector3(0, 2, 0)
+shader_parameter/spread = 5.0
+shader_parameter/size = 0.055
+shader_parameter/gravity = 5.0
+shader_parameter/floor_height = 0.02
+shader_parameter/brightness = 5.0
+
+[sub_resource type="ShaderMaterial" id="DustMotion"]
+shader = ExtResource("2")
+shader_parameter/life = 1.8
+shader_parameter/velocity = Vector3(0, 0.6, 0)
+shader_parameter/spread = 0.8
+shader_parameter/size = 0.9
+shader_parameter/grow = 2.4
+shader_parameter/brightness = 0.5
+
+[sub_resource type="ShaderMaterial" id="FlashMotion"]
+shader = ExtResource("2")
+shader_parameter/life = 0.32
+shader_parameter/size = 2.6
+shader_parameter/grow = 1.5
+shader_parameter/brightness = 2.2
+
+[sub_resource type="ShaderMaterial" id="RegrowthMotion"]
+shader = ExtResource("2")
+shader_parameter/life = 1.4
+shader_parameter/velocity = Vector3(0, 1.4, 0)
+shader_parameter/spread = 1.1
+shader_parameter/size = 0.09
+shader_parameter/gravity = -0.5
+shader_parameter/drag = 1.0
+shader_parameter/brightness = 2.6
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_6"]
+size = Vector3(1.575, 2.1, 1.575)
+
+[node name="Growth" type="Node3D"]
+script = ExtResource("1")
+
+[node name="Chips" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 18
+lifetime = 1.035
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -30, -40, 80, 60, 80)
+process_material = SubResource("ChipsMotion")
+draw_pass_1 = ExtResource("3")
+script = ExtResource("4")
+
+[node name="Splinters" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 70
+lifetime = 1.265
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -30, -40, 80, 60, 80)
+process_material = SubResource("SplintersMotion")
+draw_pass_1 = ExtResource("3")
+script = ExtResource("4")
+
+[node name="Dust" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 6
+lifetime = 2.07
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -30, -40, 80, 60, 80)
+process_material = SubResource("DustMotion")
+draw_pass_1 = ExtResource("5")
+script = ExtResource("4")
+
+[node name="Flash" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 1
+lifetime = 0.368
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -30, -40, 80, 60, 80)
+process_material = SubResource("FlashMotion")
+draw_pass_1 = ExtResource("6")
+script = ExtResource("4")
+
+[node name="Regrowth" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 22
+lifetime = 1.61
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -30, -40, 80, 60, 80)
+process_material = SubResource("RegrowthMotion")
+draw_pass_1 = ExtResource("6")
+script = ExtResource("4")
+
+[node name="Hit" type="StaticBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.05, 0)
+collision_layer = 4
+collision_mask = 0
+metadata/label = "Crystal"
+
+[node name="Shape" type="CollisionShape3D" parent="Hit"]
+shape = SubResource("BoxShape3D_6")
+

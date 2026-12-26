@@ -1,0 +1,203 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ui/menus/gallery.gd" id="1_gallery"]
+[ext_resource type="Theme" path="res://ui/theme.tres" id="2_theme"]
+[ext_resource type="Script" path="res://ui/parts/ui_button.gd" id="3_ui_button"]
+[ext_resource type="PackedScene" path="res://ui/parts/search_field.tscn" id="4_search_field"]
+[ext_resource type="Script" path="res://ui/parts/segments.gd" id="5_segments"]
+[ext_resource type="Script" path="res://ui/parts/auto_grid.gd" id="6_auto_grid"]
+
+[sub_resource type="Gradient" id="gs"]
+colors = PackedColorArray(0.055, 0.043, 0.078, 0.58, 0.027, 0.02, 0.043, 0.92)
+
+[sub_resource type="GradientTexture2D" id="page"]
+gradient = SubResource("gs")
+width = 256
+height = 256
+fill = 1
+fill_from = Vector2(0.5, 0)
+fill_to = Vector2(0.5, 0.9)
+
+[sub_resource type="Gradient" id="gfoot"]
+offsets = PackedFloat32Array(0, 1)
+colors = PackedColorArray(0.0275, 0.0196, 0.0431, 0, 0.0275, 0.0196, 0.0431, 0.85)
+
+[sub_resource type="GradientTexture2D" id="foot"]
+gradient = SubResource("gfoot")
+width = 4
+height = 128
+fill_from = Vector2(0, 0)
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Gradient" id="ghead"]
+offsets = PackedFloat32Array(0, 0.84, 1)
+colors = PackedColorArray(0.0549, 0.0431, 0.0706, 0.96, 0.0549, 0.0431, 0.0706, 0.96, 0.0549, 0.0431, 0.0706, 0)
+
+[sub_resource type="GradientTexture2D" id="head"]
+gradient = SubResource("ghead")
+width = 4
+height = 128
+fill_from = Vector2(0, 0)
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Gradient" id="gunder"]
+offsets = PackedFloat32Array(0, 1)
+colors = PackedColorArray(0.8941, 0.7647, 0.5255, 1, 0.8941, 0.7647, 0.5255, 0)
+
+[sub_resource type="GradientTexture2D" id="under"]
+gradient = SubResource("gunder")
+width = 128
+height = 4
+fill_from = Vector2(0, 0)
+fill_to = Vector2(1, 0)
+
+[node name="Gallery" type="Control"]
+script = ExtResource("1_gallery")
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 0
+theme = ExtResource("2_theme")
+accessibility_name = "Gallery"
+
+[node name="Shade" type="TextureRect" parent="."]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+texture = SubResource("page")
+expand_mode = 1
+mouse_filter = 2
+
+[node name="Frame" type="VBoxContainer" parent="."]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/separation = 0
+
+[node name="Bar" type="MarginContainer" parent="Frame"]
+unique_name_in_owner = true
+theme_override_constants/margin_left = 38
+theme_override_constants/margin_top = 13
+theme_override_constants/margin_right = 38
+theme_override_constants/margin_bottom = 10
+
+[node name="Row" type="HBoxContainer" parent="Frame/Bar"]
+theme_override_constants/separation = 16
+
+[node name="Back" type="Button" parent="Frame/Bar/Row"]
+unique_name_in_owner = true
+script = ExtResource("3_ui_button")
+theme_type_variation = &"RoundButton"
+symbol = "back"
+symbol_size = 19
+least = Vector2(38.4, 38.4)
+icon_alignment = 1
+grow = 1.06
+accessibility_name = "Back to the main menu"
+tooltip_text = "Back to the main menu"
+size_flags_vertical = 4
+size_flags_horizontal = 4
+sfx = "ui.back"
+
+[node name="Heading" type="Label" parent="Frame/Bar/Row"]
+unique_name_in_owner = true
+theme_type_variation = &"H1"
+text = "Gallery"
+size_flags_horizontal = 3
+
+[node name="Total" type="Label" parent="Frame/Bar/Row"]
+unique_name_in_owner = true
+theme_type_variation = &"Hint"
+accessibility_live = 1
+
+[node name="FilterBox" type="PanelContainer" parent="Frame"]
+unique_name_in_owner = true
+
+[node name="FilterShade" type="TextureRect" parent="Frame/FilterBox"]
+texture = SubResource("head")
+expand_mode = 1
+mouse_filter = 2
+
+[node name="FilterPad" type="MarginContainer" parent="Frame/FilterBox"]
+theme_override_constants/margin_left = 38
+theme_override_constants/margin_top = 6
+theme_override_constants/margin_right = 38
+theme_override_constants/margin_bottom = 14
+
+[node name="FilterSlot" type="VBoxContainer" parent="Frame/FilterBox/FilterPad"]
+unique_name_in_owner = true
+theme_override_constants/separation = 0
+
+[node name="Filters" type="HFlowContainer" parent="Frame/FilterBox/FilterPad/FilterSlot"]
+unique_name_in_owner = true
+theme_override_constants/h_separation = 14
+theme_override_constants/v_separation = 10
+
+[node name="Search" parent="Frame/FilterBox/FilterPad/FilterSlot/Filters" instance=ExtResource("4_search_field")]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(288, 38.4)
+
+[node name="Colors" type="HBoxContainer" parent="Frame/FilterBox/FilterPad/FilterSlot/Filters"]
+unique_name_in_owner = true
+theme_override_constants/separation = 2
+accessibility_name = "Colors"
+
+[node name="Types" type="PanelContainer" parent="Frame/FilterBox/FilterPad/FilterSlot/Filters"]
+unique_name_in_owner = true
+script = ExtResource("5_segments")
+theme_type_variation = &"SegmentsBox"
+size_flags_vertical = 4
+
+[node name="Rarities" type="PanelContainer" parent="Frame/FilterBox/FilterPad/FilterSlot/Filters"]
+unique_name_in_owner = true
+script = ExtResource("5_segments")
+theme_type_variation = &"SegmentsBox"
+size_flags_vertical = 4
+
+[node name="Reset" type="Button" parent="Frame/FilterBox/FilterPad/FilterSlot/Filters"]
+unique_name_in_owner = true
+script = ExtResource("3_ui_button")
+text = "Clear filters"
+least = Vector2(0, 36)
+visible = false
+size_flags_vertical = 4
+
+[node name="Scroll" type="ScrollContainer" parent="Frame"]
+unique_name_in_owner = true
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+follow_focus = true
+
+[node name="Pad" type="MarginContainer" parent="Frame/Scroll"]
+unique_name_in_owner = true
+size_flags_horizontal = 3
+theme_override_constants/margin_left = 38
+theme_override_constants/margin_top = 8
+theme_override_constants/margin_right = 38
+theme_override_constants/margin_bottom = 24
+
+[node name="Body" type="VBoxContainer" parent="Frame/Scroll/Pad"]
+unique_name_in_owner = true
+theme_override_constants/separation = 10
+
+[node name="None" type="Label" parent="Frame/Scroll/Pad/Body"]
+unique_name_in_owner = true
+theme_type_variation = &"Empty"
+text = "No card matches these filters."
+visible = false
+horizontal_alignment = 1
+custom_minimum_size = Vector2(0, 124)
+vertical_alignment = 1
+
+[node name="Wall" type="Container" parent="Frame/Scroll/Pad/Body"]
+unique_name_in_owner = true
+script = ExtResource("6_auto_grid")
+gap = Vector2(17.6, 20)
+fill = true
+least_width = 169.6

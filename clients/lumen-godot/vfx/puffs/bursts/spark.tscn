@@ -1,0 +1,67 @@
+[gd_scene format=3 uid="uid://dnrwxmcs2aofx"]
+
+[ext_resource type="Script" path="res://vfx/particles/spray.gd" id="layer"]
+[ext_resource type="QuadMesh" path="res://vfx/particles/light_quad.tres" id="light"]
+[ext_resource type="Script" path="res://vfx/particles/puff.gd" id="puff"]
+[ext_resource type="Shader" path="res://vfx/particles/spray.gdshader" id="spray"]
+
+[sub_resource type="ShaderMaterial" id="Sparks"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 3
+shader_parameter/mode = 1
+shader_parameter/color_a = Color(1.825, 1.608, 1.161, 1)
+shader_parameter/color_b = Color(1.464, 0.6229, 0.1823, 1)
+shader_parameter/size = Vector2(0.04375, 0.075)
+shader_parameter/stretch = 0.045
+shader_parameter/life = Vector2(0.18, 0.5)
+shader_parameter/cone = 1.4
+shader_parameter/speed = Vector2(4, 11)
+shader_parameter/drag = 3.0
+shader_parameter/gravity = 12.0
+shader_parameter/floor_mode = 1
+
+[sub_resource type="ShaderMaterial" id="Embers"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 2
+shader_parameter/color_a = Color(1.612, 1.222, 0.6269, 1)
+shader_parameter/color_b = Color(1.194, 0.3073, 0.08442, 1)
+shader_parameter/size = Vector2(0.03125, 0.0625)
+shader_parameter/life = Vector2(0.4, 0.9)
+shader_parameter/cone = 1.6
+shader_parameter/speed = Vector2(1, 4)
+shader_parameter/drag = 2.4
+shader_parameter/gravity = 5.0
+shader_parameter/floor_mode = 1
+
+[node name="Spark" type="Node3D"]
+script = ExtResource("puff")
+
+[node name="Sparks" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 26
+lifetime = 0.5
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Sparks")
+draw_pass_1 = ExtResource("light")
+script = ExtResource("layer")
+
+[node name="Embers" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 10
+lifetime = 0.9
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Embers")
+draw_pass_1 = ExtResource("light")
+script = ExtResource("layer")

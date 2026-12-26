@@ -1,0 +1,11 @@
+[gd_resource type="ShaderMaterial" format=3 uid="uid://da5dwhog73h5d"]
+
+[ext_resource type="Texture2D" path="res://vfx/textures/glyphs.png" id="glyphs"]
+[ext_resource type="Texture2D" path="res://vfx/textures/noise.png" id="noise"]
+[ext_resource type="Shader" path="res://vfx/ribbons/ribbon.gdshader" id="shader"]
+
+[resource]
+render_priority = 36
+shader = ExtResource("shader")
+shader_parameter/noise_map = ExtResource("noise")
+shader_parameter/glyphs = ExtResource("glyphs")

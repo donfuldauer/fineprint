@@ -1,0 +1,93 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ui/parts/toggle_row.gd" id="1_toggle_row"]
+[ext_resource type="Script" path="res://ui/parts/switch.gd" id="2_switch"]
+[ext_resource type="DPITexture" path="res://ui/shapes/knob_off.svg" id="3_knob_off"]
+[ext_resource type="DPITexture" path="res://ui/shapes/knob_on.svg" id="4_knob_on"]
+
+[ext_resource type="Script" path="res://ui/parts/plate_layer.gd" id="pl"]
+[ext_resource type="Script" path="res://ui/parts/plate_box.gd" id="pb"]
+
+[sub_resource type="Resource" id="a"]
+script = ExtResource("pl")
+color = Color(0.024, 0.02, 0.035, 0.7)
+
+[sub_resource type="Resource" id="b"]
+script = ExtResource("pl")
+inset = -1.0
+width = 1.0
+color = Color(0.894, 0.765, 0.525, 0.26)
+
+[sub_resource type="Gradient" id="g"]
+colors = PackedColorArray(0.494, 0.306, 0.106, 1, 0.753, 0.51, 0.192, 1)
+
+[sub_resource type="GradientTexture2D" id="gt"]
+gradient = SubResource("g")
+width = 64
+height = 4
+
+[sub_resource type="Resource" id="c"]
+script = ExtResource("pl")
+blur = 12.0
+outside = true
+color = Color(1, 0.745, 0.373, 0.35)
+
+[sub_resource type="Resource" id="d"]
+script = ExtResource("pl")
+texture = SubResource("gt")
+
+[sub_resource type="Resource" id="e"]
+script = ExtResource("pl")
+inset = -1.0
+width = 1.0
+color = Color(0.894, 0.765, 0.525, 1)
+
+[sub_resource type="StyleBox" id="off"]
+script = ExtResource("pb")
+radii = Vector4(99, 99, 99, 99)
+layers = Array[ExtResource("pl")]([SubResource("a"), SubResource("b")])
+
+[sub_resource type="StyleBox" id="on"]
+script = ExtResource("pb")
+radii = Vector4(99, 99, 99, 99)
+layers = Array[ExtResource("pl")]([SubResource("c"), SubResource("d"), SubResource("e")])
+
+[node name="ToggleRow" type="Button"]
+script = ExtResource("1_toggle_row")
+theme_type_variation = &"Flat"
+toggle_mode = true
+sfx = "ui.toggle"
+least = Vector2(0, 44.8)
+
+[node name="Row" type="HBoxContainer" parent="."]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/separation = 16
+
+[node name="Words" type="VBoxContainer" parent="Row"]
+size_flags_horizontal = 3
+size_flags_vertical = 4
+theme_override_constants/separation = 0
+
+[node name="Title" type="Label" parent="Row/Words"]
+unique_name_in_owner = true
+theme_type_variation = &"Strong"
+autowrap_mode = 3
+
+[node name="Hint" type="Label" parent="Row/Words"]
+unique_name_in_owner = true
+theme_type_variation = &"Small"
+autowrap_mode = 3
+
+[node name="Switch" type="Control" parent="Row"]
+unique_name_in_owner = true
+script = ExtResource("2_switch")
+size_flags_vertical = 4
+custom_minimum_size = Vector2(46.4, 24)
+track_off = SubResource("off")
+track_on = SubResource("on")
+knob_off = ExtResource("3_knob_off")
+knob_on = ExtResource("4_knob_on")

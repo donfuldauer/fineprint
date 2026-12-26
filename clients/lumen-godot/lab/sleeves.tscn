@@ -1,0 +1,9 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://lab/sleeves.gd" id="1_kxvfs"]
+[ext_resource type="PackedScene" path="res://lab/cards_table.tscn" id="2_vhomd"]
+
+[node name="Sleeves" type="Node3D" unique_id=1126159324]
+script = ExtResource("1_kxvfs")
+
+[node name="Table" parent="." unique_id=1223907268 instance=ExtResource("2_vhomd")]

@@ -1,0 +1,17 @@
+[gd_resource type="FontVariation" format=3]
+
+[ext_resource type="FontFile" path="res://ui/fonts/cinzel.woff2" id="1_g4ew4"]
+[ext_resource type="FontFile" path="res://ui/fonts/cinzel_ext.woff2" id="2_2ips3"]
+
+[sub_resource type="FontVariation" id="FontVariation_lhvfk"]
+base_font = ExtResource("2_2ips3")
+variation_opentype = {
+2003265652: 600
+}
+
+[resource]
+fallbacks = Array[Font]([SubResource("FontVariation_lhvfk")])
+base_font = ExtResource("1_g4ew4")
+variation_opentype = {
+2003265652: 600
+}

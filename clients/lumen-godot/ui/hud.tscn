@@ -1,0 +1,382 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ui/hud.gd" id="1_hud"]
+[ext_resource type="Theme" path="res://ui/theme.tres" id="2_theme"]
+[ext_resource type="Script" path="res://ui/hud/stack_column.gd" id="3_stack_column"]
+[ext_resource type="Script" path="res://ui/hud/dots.gd" id="4_dots"]
+[ext_resource type="Script" path="res://ui/hud/phase_bar.gd" id="5_phase_bar"]
+[ext_resource type="Script" path="res://ui/parts/ui_button.gd" id="6_ui_button"]
+[ext_resource type="Script" path="res://ui/parts/ui_icon.gd" id="7_ui_icon"]
+[ext_resource type="PackedScene" path="res://ui/hud/log.tscn" id="8_log"]
+[ext_resource type="PackedScene" path="res://ui/hud/banner.tscn" id="9_banner"]
+[ext_resource type="PackedScene" path="res://ui/hud/inspector.tscn" id="10_inspector"]
+
+[node name="Hud" type="Control"]
+script = ExtResource("1_hud")
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme = ExtResource("2_theme")
+mouse_filter = 2
+
+[node name="Foes" type="HFlowContainer" parent="."]
+unique_name_in_owner = true
+alignment = 1
+mouse_filter = 2
+accessibility_name = "Opponents"
+
+[node name="Stack" type="VBoxContainer" parent="."]
+unique_name_in_owner = true
+theme_override_constants/separation = 3
+mouse_filter = 2
+visible = false
+accessibility_name = "Stack"
+
+[node name="StackTitle" type="Label" parent="Stack"]
+unique_name_in_owner = true
+theme_type_variation = &"StackTitle"
+horizontal_alignment = 2
+text = "Stack"
+
+[node name="Items" type="Control" parent="Stack"]
+unique_name_in_owner = true
+script = ExtResource("3_stack_column")
+mouse_filter = 2
+
+[node name="Ticker" type="PanelContainer" parent="."]
+unique_name_in_owner = true
+theme_type_variation = &"TickerBox"
+visible = false
+mouse_filter = 2
+
+[node name="TickerText" type="RichTextLabel" parent="Ticker"]
+unique_name_in_owner = true
+theme_type_variation = &"RichTicker"
+fit_content = true
+scroll_active = false
+mouse_filter = 2
+
+[node name="Dock" type="VBoxContainer" parent="."]
+unique_name_in_owner = true
+theme_override_constants/separation = 10
+mouse_filter = 2
+layout_mode = 1
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_vertical = 0
+grow_horizontal = 0
+
+[node name="Slot" type="VBoxContainer" parent="Dock"]
+unique_name_in_owner = true
+mouse_filter = 2
+
+[node name="Waiting" type="PanelContainer" parent="Dock"]
+unique_name_in_owner = true
+theme_type_variation = &"WaitingBox"
+visible = false
+mouse_filter = 2
+custom_minimum_size = Vector2(0, 54.4)
+
+[node name="Row" type="HBoxContainer" parent="Dock/Waiting"]
+alignment = 1
+theme_override_constants/separation = 13
+
+[node name="Dots" type="Control" parent="Dock/Waiting/Row"]
+unique_name_in_owner = true
+script = ExtResource("4_dots")
+custom_minimum_size = Vector2(34, 12)
+
+[node name="Status" type="Label" parent="Dock/Waiting/Row"]
+unique_name_in_owner = true
+theme_type_variation = &"Waiting"
+autowrap_mode = 0
+
+[node name="Phases" type="VBoxContainer" parent="Dock"]
+theme_override_constants/separation = 5
+mouse_filter = 2
+
+[node name="LinePad" type="MarginContainer" parent="Dock/Phases"]
+theme_override_constants/margin_left = 5
+theme_override_constants/margin_top = 6
+theme_override_constants/margin_right = 5
+theme_override_constants/margin_bottom = 0
+mouse_filter = 2
+
+[node name="Line" type="HBoxContainer" parent="Dock/Phases/LinePad"]
+mouse_filter = 2
+
+[node name="Turn" type="Label" parent="Dock/Phases/LinePad/Line"]
+unique_name_in_owner = true
+theme_type_variation = &"Turn"
+size_flags_horizontal = 3
+size_flags_vertical = 8
+
+[node name="Now" type="Label" parent="Dock/Phases/LinePad/Line"]
+unique_name_in_owner = true
+theme_type_variation = &"Now"
+
+[node name="Pad" type="MarginContainer" parent="Dock/Phases"]
+theme_override_constants/margin_left = 3
+theme_override_constants/margin_top = 0
+theme_override_constants/margin_right = 3
+theme_override_constants/margin_bottom = 0
+mouse_filter = 2
+
+[node name="Track" type="Control" parent="Dock/Phases/Pad"]
+unique_name_in_owner = true
+script = ExtResource("5_phase_bar")
+theme_type_variation = &"PhaseBar"
+custom_minimum_size = Vector2(0, 34.4)
+tooltip_text = " "
+
+[node name="Me" type="Control" parent="."]
+unique_name_in_owner = true
+mouse_filter = 2
+
+[node name="Emote" type="Button" parent="Me"]
+unique_name_in_owner = true
+script = ExtResource("6_ui_button")
+theme_type_variation = &"RoundButton"
+symbol = "emote"
+symbol_size = 19
+least = Vector2(38.4, 38.4)
+icon_alignment = 1
+grow = 1.06
+accessibility_name = "Emotes"
+tooltip_text = "Emotes"
+size_flags_vertical = 4
+size_flags_horizontal = 4
+toggle_mode = true
+
+[node name="Wheel" type="Control" parent="Me"]
+unique_name_in_owner = true
+visible = false
+mouse_filter = 2
+z_index = 1
+accessibility_name = "Emotes"
+
+[node name="Hello" type="Button" parent="Me/Wheel"]
+script = ExtResource("6_ui_button")
+theme_type_variation = &"Wedge"
+grow = 1.1
+least = Vector2(80, 80)
+accessibility_name = "Hello"
+
+[node name="Column" type="VBoxContainer" parent="Me/Wheel/Hello"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+alignment = 1
+theme_override_constants/separation = 3
+
+[node name="Icon" type="TextureRect" parent="Me/Wheel/Hello/Column"]
+script = ExtResource("7_ui_icon")
+symbol = "wave"
+pixels = 27
+modulate = Color(1, 0.94, 0.8, 1)
+size_flags_horizontal = 4
+
+[node name="Text" type="Label" parent="Me/Wheel/Hello/Column"]
+theme_type_variation = &"WedgeText"
+text = "Hello"
+horizontal_alignment = 1
+
+[node name="Wellplayed" type="Button" parent="Me/Wheel"]
+script = ExtResource("6_ui_button")
+theme_type_variation = &"Wedge"
+grow = 1.1
+least = Vector2(80, 80)
+accessibility_name = "Well played"
+
+[node name="Column" type="VBoxContainer" parent="Me/Wheel/Wellplayed"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+alignment = 1
+theme_override_constants/separation = 3
+
+[node name="Icon" type="TextureRect" parent="Me/Wheel/Wellplayed/Column"]
+script = ExtResource("7_ui_icon")
+symbol = "cheer"
+pixels = 27
+modulate = Color(1, 0.94, 0.8, 1)
+size_flags_horizontal = 4
+
+[node name="Text" type="Label" parent="Me/Wheel/Wellplayed/Column"]
+theme_type_variation = &"WedgeText"
+text = "Well played"
+horizontal_alignment = 1
+
+[node name="Whoa" type="Button" parent="Me/Wheel"]
+script = ExtResource("6_ui_button")
+theme_type_variation = &"Wedge"
+grow = 1.1
+least = Vector2(80, 80)
+accessibility_name = "Whoa"
+
+[node name="Column" type="VBoxContainer" parent="Me/Wheel/Whoa"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+alignment = 1
+theme_override_constants/separation = 3
+
+[node name="Icon" type="TextureRect" parent="Me/Wheel/Whoa/Column"]
+script = ExtResource("7_ui_icon")
+symbol = "gasp"
+pixels = 27
+modulate = Color(1, 0.94, 0.8, 1)
+size_flags_horizontal = 4
+
+[node name="Text" type="Label" parent="Me/Wheel/Whoa/Column"]
+theme_type_variation = &"WedgeText"
+text = "Whoa"
+horizontal_alignment = 1
+
+[node name="Isthatall" type="Button" parent="Me/Wheel"]
+script = ExtResource("6_ui_button")
+theme_type_variation = &"Wedge"
+grow = 1.1
+least = Vector2(80, 80)
+accessibility_name = "Is that all?"
+
+[node name="Column" type="VBoxContainer" parent="Me/Wheel/Isthatall"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+alignment = 1
+theme_override_constants/separation = 3
+
+[node name="Icon" type="TextureRect" parent="Me/Wheel/Isthatall/Column"]
+script = ExtResource("7_ui_icon")
+symbol = "taunt"
+pixels = 27
+modulate = Color(1, 0.94, 0.8, 1)
+size_flags_horizontal = 4
+
+[node name="Text" type="Label" parent="Me/Wheel/Isthatall/Column"]
+theme_type_variation = &"WedgeText"
+text = "Is that all?"
+horizontal_alignment = 1
+
+[node name="Tools" type="HBoxContainer" parent="."]
+unique_name_in_owner = true
+theme_override_constants/separation = 7
+accessibility_name = "Match"
+
+[node name="Menu" type="Button" parent="Tools"]
+unique_name_in_owner = true
+script = ExtResource("6_ui_button")
+theme_type_variation = &"RoundButton"
+symbol = "menu"
+symbol_size = 19
+least = Vector2(38.4, 38.4)
+icon_alignment = 1
+grow = 1.06
+accessibility_name = "Match menu"
+tooltip_text = "Match menu"
+size_flags_vertical = 4
+size_flags_horizontal = 4
+
+[node name="LogButton" type="Button" parent="Tools"]
+unique_name_in_owner = true
+script = ExtResource("6_ui_button")
+theme_type_variation = &"RoundButton"
+symbol = "log"
+symbol_size = 19
+least = Vector2(38.4, 38.4)
+icon_alignment = 1
+grow = 1.06
+accessibility_name = "Match log (L)"
+tooltip_text = "Match log (L)"
+size_flags_vertical = 4
+size_flags_horizontal = 4
+toggle_mode = true
+
+[node name="Unread" type="Panel" parent="Tools/LogButton"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -9.6
+offset_top = 1.6
+offset_right = -1.6
+offset_bottom = 9.6
+rotation = 0.7854
+pivot_offset = Vector2(4, 4)
+mouse_filter = 2
+theme_type_variation = &"UnreadGem"
+
+[node name="Pause" type="Button" parent="Tools"]
+unique_name_in_owner = true
+script = ExtResource("6_ui_button")
+theme_type_variation = &"RoundButton"
+symbol = "pause"
+symbol_size = 19
+least = Vector2(38.4, 38.4)
+icon_alignment = 1
+grow = 1.06
+accessibility_name = "Pause"
+tooltip_text = "Pause"
+size_flags_vertical = 4
+size_flags_horizontal = 4
+visible = false
+
+[node name="Auto" type="Button" parent="Tools"]
+unique_name_in_owner = true
+script = ExtResource("6_ui_button")
+theme_type_variation = &"RoundButton"
+symbol = "skip"
+symbol_size = 19
+least = Vector2(38.4, 38.4)
+icon_alignment = 1
+grow = 1.06
+accessibility_name = "Pass automatically when nothing can be done"
+tooltip_text = "Pass automatically when nothing can be done"
+size_flags_vertical = 4
+size_flags_horizontal = 4
+toggle_mode = true
+
+[node name="Log" parent="." instance=ExtResource("8_log")]
+unique_name_in_owner = true
+visible = false
+
+[node name="Banner" parent="." instance=ExtResource("9_banner")]
+unique_name_in_owner = true
+
+[node name="Toasts" type="VBoxContainer" parent="."]
+unique_name_in_owner = true
+theme_override_constants/separation = 8
+mouse_filter = 2
+layout_mode = 1
+anchor_left = 0.5
+anchor_right = 0.5
+anchor_top = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 0
+alignment = 2
+accessibility_live = 1
+
+[node name="Inspect" parent="." instance=ExtResource("10_inspector")]
+unique_name_in_owner = true
+visible = false
+
+[node name="Announcer" type="Label" parent="."]
+unique_name_in_owner = true
+self_modulate = Color(1, 1, 1, 0)
+mouse_filter = 2
+accessibility_live = 1
