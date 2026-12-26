@@ -2201,13 +2201,13 @@ the match (REQ-API-004), in these parts.
   ability on the stack, bottom first, the stack object and the chosen modes (list of
   indices), if each viewer decided them in the match or if they were chosen in the
   fork. Nothing else of these three parts is written.
-So the checkpoint of a determinized fork has a state digest of its own. The key of the
-fork, and with it its save, has the complete one, with the mode that another player
-chose for a trigger on the stack. That is on purpose. Two forks that differ only there
-go on differently, and with equal keys the save of one would open the other. That the
-viewer may know such a mode is inferred: it is announced as the ability goes on the
-stack (CR 603.3c, 700.2b). The exception covers this mode only, not the source of the
-trigger or what it is bound to.
+The key of a determinized fork, and with it its save, has the same state digest as the
+checkpoint, so it leaves out the same of the stack. It has the answers and the
+commands as before. The digest that the engine compares internally is the full one.
+So two determinized forks that differ only in what isn't told of the stack have the
+same key, also if they go on differently. The save of the earlier one then opens the
+later one, or is refused as corrupt if the recorded state doesn't fit, as before this
+change (#494).
 An answer of the match is told if every viewer of the fork decided it, for
 themselves or for a player whom they controlled then (CR 724.5). There are several
 viewers in a fork of a fork. The map names the player asked, not the one who

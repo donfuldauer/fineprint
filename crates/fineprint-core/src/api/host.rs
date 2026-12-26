@@ -744,8 +744,10 @@ impl World {
 }
 
 impl World {
-    /// The state hash in the match checkpoint. That of a determinized fork leaves out what its
-    /// viewers aren't told of the abilities on the stack (REQ-API-004, CR-098).
+    /// The state hash in the match checkpoint and in the key of a determinized fork, and so in its
+    /// save. For a determinized fork it leaves out what its viewers aren't told of the abilities on
+    /// the stack (REQ-API-004, CR-098). What stays inside the engine compares the full
+    /// [`Transactional::state_hash`].
     pub(super) fn checkpoint_hash(&self) -> Digest {
         self.hash_state(self.play.viewers.is_some())
     }

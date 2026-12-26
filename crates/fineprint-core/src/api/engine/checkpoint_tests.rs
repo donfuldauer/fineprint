@@ -14,6 +14,7 @@ use crate::choice::{AllowedValues, ChoicePayload, ChoiceTarget, ChoiceValue};
 use crate::format::TimeoutPolicy;
 use crate::permanent::AttachTarget;
 use crate::sandbox::{PermanentMutation, PlayerMutation, SandboxCommand, SandboxRequest};
+use crate::txn::Transactional;
 use crate::zones::ZoneId;
 use fineprint_base::ids::ObjectId;
 use fineprint_dsl::mana::ManaCostDSL;
@@ -3148,9 +3149,9 @@ fn trigger_with_mode(
     t
 }
 
-/// REQ-API-004, CR 603.3c, 724.5. The checkpoint of a fork tells the mode of a trigger on the
-/// stack only if every viewer chose it, or if it was chosen in the fork itself. The key of the fork
-/// has it, because the forks go on differently.
+/// REQ-API-004, CR 603.3c, 724.5. The checkpoint and the key of a fork tell the mode of a trigger
+/// on the stack only if every viewer chose it, and the checkpoint also if it was chosen in the fork
+/// itself. While the trigger still asks for its target, the mode is an answer, which the key has.
 #[test]
 fn req_api_004_fork_tells_the_mode_of_a_trigger_like_an_answer() {
     for (controls, viewers, told) in [
@@ -3169,6 +3170,7 @@ fn req_api_004_fork_tells_the_mode_of_a_trigger_like_an_answer() {
             let at = format!("controlled by {controls:?}, seen by {viewers:?}, placed {placed}");
             let (mut real, mut forks) = (BTreeSet::new(), BTreeSet::new());
             let (mut saves, mut lives) = (BTreeSet::new(), BTreeSet::new());
+            let mut keys = BTreeSet::new();
             for second in [false, true] {
                 let mut t = trigger_with_mode(controls, second, placed, false);
                 real.insert(t.session().match_checkpoint());
@@ -3176,6 +3178,7 @@ fn req_api_004_fork_tells_the_mode_of_a_trigger_like_an_answer() {
                     assert!(try_fork(&mut t, viewer, 3), "{at}");
                 }
                 saves.insert(t.save(t.id));
+                keys.insert(t.session().root.as_ref().unwrap().key.clone());
                 t.pass_until(|_, q| is_priority(q));
                 into_restored(&mut t);
                 gain_life(&mut t, false);
@@ -3186,7 +3189,8 @@ fn req_api_004_fork_tells_the_mode_of_a_trigger_like_an_answer() {
             }
             assert_eq!(real.len(), 2, "{at}");
             assert_eq!(forks.len() == 2, told, "{at}");
-            assert_eq!(saves.len(), 2, "{at}: key");
+            assert_eq!(keys.len() == 2, told || !placed, "{at}: key");
+            assert_eq!(saves.len(), keys.len(), "{at}: save");
             assert_eq!(lives.len(), 2, "{at}: goes on differently");
         }
     }
@@ -3202,8 +3206,91 @@ fn req_api_004_fork_tells_the_mode_of_a_trigger_like_an_answer() {
     assert_eq!(second_fork.len(), 1);
 }
 
+/// REQ-API-004. The checkpoint and the key of a fork take the same digest of the state. What the
+/// one leaves out of the abilities on the stack, the other leaves out as well. The hash that the
+/// engine compares internally has all of it.
+#[test]
+fn req_api_004_checkpoint_and_key_of_a_fork_have_the_same_digest() {
+    // Who decides for player 2, whether it is a fork, and whether the hash tells the mode.
+    for (controls, forked, told) in [
+        (None, false, true),
+        (Some(P1), false, true),
+        (None, true, false),
+        (Some(P1), true, true),
+        (Some(P3), true, false),
+    ] {
+        let both = [false, true].map(|second| {
+            let mut t = trigger_with_mode(controls, second, true, false);
+            if forked {
+                assert!(try_fork(&mut t, P1, 3));
+            }
+            t
+        });
+        let differ = |of: &dyn Fn(&World) -> String| {
+            let [a, b] = both.each_ref().map(|t| of(t.live()));
+            a != b
+        };
+        let at = format!("{controls:?} {forked}");
+        let key = |w: &World| fork::root_key(w, both[0].session(), &[], None).unwrap();
+        assert!(differ(&|w| w.state_hash().to_hex()), "{at}: full hash");
+        assert_eq!(differ(&|w| w.checkpoint_hash().to_hex()), told, "{at}");
+        assert_eq!(differ(&key), told, "{at}: key");
+    }
+}
+
+/// REQ-API-004, REQ-API-005. Two forks that differ only in what their viewer isn't told have the
+/// same key, also if they go on differently. The engine has only the later one for the saves of
+/// both (#494): the save of the earlier one opens the later one, or is refused once the recorded
+/// game has gone another way. Nothing else happens to either of them.
+#[test]
+fn req_api_004_forks_with_the_same_key_share_their_saves() {
+    let mut t = trigger_with_mode(None, false, true, false);
+    let other = trigger_with_mode(None, true, true, false);
+    let first = t.id;
+    let second = t.e.deserialize_state(&other.save(other.id)).unwrap();
+    let key = |t: &Table| t.session().root.as_ref().unwrap().key.clone();
+    let end = |t: &mut Table| {
+        t.pass_until(|t, q| is_priority(q) && t.stack().is_empty());
+        [P1, P2, P3].map(|p| t.life(p))
+    };
+
+    into_fork(&mut t, 3);
+    let (fork, earlier) = (t.id, key(&t));
+    let before = t.save(fork);
+    into_restored(&mut t);
+    let own = end(&mut t);
+    t.id = fork;
+    assert_eq!(end(&mut t), own);
+    let after = t.save(fork);
+    into_restored(&mut t);
+
+    t.id = second;
+    into_fork(&mut t, 3);
+    assert_eq!(key(&t), earlier);
+    let later = t.id;
+    let theirs = end(&mut t);
+    assert_ne!(theirs, own);
+    t.id = t.e.deserialize_state(&before).unwrap();
+    assert_eq!(end(&mut t), theirs);
+    let refused = t.e.deserialize_state(&after);
+    assert!(matches!(refused, Err(ApiError::CorruptState(_))));
+
+    // Both forks are as they were.
+    for (id, lives) in [(fork, own), (later, theirs)] {
+        t.id = id;
+        assert_eq!([P1, P2, P3].map(|p| t.life(p)), lives);
+    }
+    t.id = later;
+    into_restored(&mut t);
+    // A new fork of the first match makes its saves usable again.
+    t.id = first;
+    into_fork(&mut t, 3);
+    t.id = t.e.deserialize_state(&after).unwrap();
+    assert_eq!([P1, P2, P3].map(|p| t.life(p)), own);
+}
+
 /// REQ-API-004, CR 603.3, 602.2a. Of the abilities on the stack and the waiting triggers of the
-/// match, the checkpoint of a fork tells nothing else than those modes. That holds for the viewer's
+/// match, the checkpoint and the key of a fork tell nothing else than those modes. That holds for the viewer's
 /// own ones too: here the text comes from a sandbox command or from a choice of player 2, or two
 /// abilities stand in either order.
 #[test]
@@ -3243,6 +3330,74 @@ fn req_api_004_abilities_of_the_match_stay_out_of_the_checkpoint_of_a_fork() {
         t.pass_until(|_, q| is_priority(q) && q.chooser == P1);
         t
     };
+    let copied = |lower: bool| {
+        let copy = json!({"kind": "ACTIVATED", "abilityId": "copy",
+            "cost": [{"cost": "PAY_MANA", "mana": "{0}"}],
+            "targets": [{"slot": 0, "min": 1, "max": 1, "selector": {"zones": ["STACK"]}}],
+            "effect": [{"op": "COPY_SPELL_OR_ABILITY",
+                "objects": {"ref": "TARGET", "slot": 0}}]});
+        let unit = json!([activated("one", gain(1)), activated("five", gain(5)), copy]);
+        let (main, others) = cards(unit);
+        let mut t = Table::new(&main, &others, 2);
+        t.spawn(UNIT, P1);
+        t.act(P1, UNIT, Some("one"));
+        t.act(P1, UNIT, Some("five"));
+        let target = t.stack()[usize::from(lower)];
+        t.act(P1, UNIT, Some("copy"));
+        let targets = R::SelectTargets {
+            targets: vec![vec![ChoiceTarget::Object(target)]],
+        };
+        t.pass_until(|_, q| asks(q, &targets));
+        t.answer(targets);
+        let own = t.stack();
+        t.pass_until(|t, q| {
+            is_priority(q) && t.stack().len() == 3 && t.stack().last() != own.last()
+        });
+        t
+    };
+    // Player 2 makes a delayed trigger that gains 1 or 5, or one that captures one or the other
+    // card of their hand.
+    let delayed = |second: bool, bound: bool| {
+        let later = |n: i64| at_end(json!([gain(n)]));
+        let mut captures = at_end(json!([gain(1)]));
+        captures["captures"] = json!({"$it": {"zones": ["HAND"], "op": "AND", "conditions": [
+            {"pred": "HAS_CARD_TYPE", "value": {"name": "Artifact"}},
+            {"pred": "OWNED_BY", "player": you()}]}});
+        let effect = if bound {
+            captures
+        } else {
+            either(later(1), later(5))
+        };
+        let unit = permanent(json!([activated("act", effect)]));
+        let hidden = card(OTHER, "Artifact", json!([]));
+        let mut t = Table::new(&[spell(SPELL, json!([]))], &[unit, hidden], 2);
+        t.spawn(UNIT, P2);
+        if bound {
+            // The same two cards, in either order.
+            for name in if second {
+                [OTHER, SPELL]
+            } else {
+                [SPELL, OTHER]
+            } {
+                let command = SandboxCommand::SpawnCard {
+                    card_def_id: name.into(),
+                    zone: ZoneId::Hand(P2),
+                    position: Position::Bottom,
+                    owner: P2,
+                    controller: P2,
+                    face_down: false,
+                };
+                t.sandbox(command, false);
+            }
+        }
+        use_in_turn_of_p2(&mut t);
+        t.play_until(
+            |t, q| is_priority(q) && t.stack().is_empty(),
+            choose(second.into()),
+        );
+        t.pass_until(|t, q| is_priority(q) && !t.stack().is_empty());
+        t
+    };
     let waiting = |large: bool| {
         let later = |n| at_end(json!([gain(n)]));
         let unit = permanent(json!([end_trigger("t", json!([gain(2)]))]));
@@ -3254,7 +3409,16 @@ fn req_api_004_abilities_of_the_match_stay_out_of_the_checkpoint_of_a_fork() {
         t.pass_until(|_, q| q.choice_type == ChoiceType::OrderSimultaneousTriggers);
         t
     };
-    let cases: [(&str, bool, &dyn Fn(bool) -> Table); 6] = [
+    // Whether the key differs all the same: it has the commands of the match.
+    type Case<'a> = (&'a str, bool, &'a dyn Fn(bool) -> Table);
+    let cases: [Case; 9] = [
+        ("one of two activated abilities copied", false, &copied),
+        ("delayed trigger, text by a mode", false, &|b| {
+            delayed(b, false)
+        }),
+        ("delayed trigger, bound to hidden cards", false, &|b| {
+            delayed(b, true)
+        }),
         ("trigger of player 2", false, &|b| injected(b, P2, false)),
         ("trigger of the viewer", false, &|b| injected(b, P1, false)),
         ("triggers in the fork", true, &|b| injected(b, P2, true)),
@@ -3264,19 +3428,34 @@ fn req_api_004_abilities_of_the_match_stay_out_of_the_checkpoint_of_a_fork() {
         ("two activated abilities", false, &activated_twice),
         ("waiting trigger", false, &waiting),
     ];
+    // The key has the commands of the match and the answers of the open action, as they are.
+    let in_the_key = [
+        "trigger of player 2",
+        "trigger of the viewer",
+        "waiting trigger",
+    ];
     for (name, forked, build) in cases {
         let (mut real, mut forks) = (BTreeSet::new(), BTreeSet::new());
+        let (mut plain, mut keys) = (BTreeSet::new(), BTreeSet::new());
         for second in [false, true] {
             let mut t = build(second);
             if !forked {
                 real.insert(t.session().match_checkpoint());
+                let fork = t.fork(None);
+                plain.insert(t.save(fork));
                 into_fork(&mut t, 3);
+                keys.insert(t.session().root.as_ref().unwrap().key.clone());
             }
             into_restored(&mut t);
             forks.insert(t.session().match_checkpoint());
         }
-        assert_eq!(real.len(), if forked { 0 } else { 2 }, "{name}");
         assert_eq!(forks.len(), 1, "{name}");
+        if !forked {
+            assert_eq!(real.len(), 2, "{name}");
+            assert_eq!(plain.len(), 2, "{name}: plain fork");
+            let expected = if in_the_key.contains(&name) { 2 } else { 1 };
+            assert_eq!(keys.len(), expected, "{name}: key");
+        }
     }
 }
 

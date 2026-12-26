@@ -8,7 +8,6 @@ use crate::fork::{
     ForkComponents, ForkContext, ForkRequest, UnknownCardPrior, fork_assignments, identifies_card,
     physical_cards,
 };
-use crate::txn::Transactional;
 use fineprint_base::ids::{CardId, ObjectId};
 use std::collections::BTreeSet;
 
@@ -1115,7 +1114,11 @@ fn sample_returned(world: &mut World, hidden: &BTreeSet<CardId>, linked: &Assign
 
 /// A local save key, separate from the network state hash. Include private
 /// sampled assignments and the continuation, even if the board has not moved.
-fn root_key(
+///
+/// The key tells no more of the abilities on the stack than the checkpoint does (REQ-API-004,
+/// CR-098). So two samples can share a key and go on differently. The engine then keeps the later
+/// one for the saves of both.
+pub(super) fn root_key(
     world: &World,
     parent: &Session,
     prefix: &[ChoiceResponse],
@@ -1150,7 +1153,7 @@ fn root_key(
         proposal.digest().encode_canonical(&mut bytes);
     }
     excluded.cloned().encode_canonical(&mut bytes);
-    world.state_hash().encode_canonical(&mut bytes);
+    world.checkpoint_hash().encode_canonical(&mut bytes);
     world.lki.encode_canonical(&mut bytes);
     world.memories.encode_canonical(&mut bytes);
     world.starting_player.encode_canonical(&mut bytes);

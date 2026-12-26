@@ -243,6 +243,11 @@ pub trait IRulesEngine {
     /// `serializeState`: the session as bytes (format in `api::wire`). The same session always
     /// gives the same bytes.
     ///
+    /// The save of a determinized fork refers to the sample in this engine by a key, which has no
+    /// more of the abilities on the stack than the checkpoint (CR-098, REQ-API-004). Two such forks
+    /// can share a key and still go on differently. The engine then opens the later one from the
+    /// saves of both, or refuses a save whose recorded state doesn't fit.
+    ///
     /// # Errors
     /// [`ApiError::UnknownSession`], [`ApiError::Internal`].
     fn serialize_state(&self, session: MatchSessionId) -> Result<Vec<u8>, ApiError>;

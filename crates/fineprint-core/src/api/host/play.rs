@@ -402,7 +402,8 @@ impl Play {
         self.control.encode(out);
     }
 
-    /// As [`Play::encode`], for the checkpoint of a determinized fork (REQ-API-004, CR-098).
+    /// As [`Play::encode`], for the checkpoint and the key of a determinized fork (REQ-API-004,
+    /// CR-098).
     pub(super) fn encode_told(&self, permanents: &crate::permanent::Permanents, out: &mut Vec<u8>) {
         self.encode_common(permanents, out);
         self.encode_told_modes(out);

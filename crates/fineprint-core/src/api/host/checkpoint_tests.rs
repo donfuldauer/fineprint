@@ -1003,3 +1003,36 @@ fn req_api_004_fork_tells_its_own_answers_behind_an_edit() {
     assert_eq!(hidden, popped);
     assert!(!all.contains(&hidden));
 }
+
+/// REQ-API-004. The part of a determinized fork says to which trigger on the stack a
+/// told mode belongs, and tells no mode of an ability that has left it. The state hash and the hash
+/// of a match have none of this.
+#[test]
+fn req_api_004_told_mode_names_its_trigger() {
+    let (mut w, _) = world(1, 0);
+    let ids = [ObjectId::new(901), ObjectId::new(902)];
+    for id in ids {
+        w.play.demo_push(StackEntry {
+            id,
+            controller: P1,
+            owner: P1,
+            source: None,
+            kind: EntryKind::Activated,
+            has_intervening_if: false,
+            instructions: vec![],
+            targets: vec![],
+        });
+    }
+    let full = w.state_hash();
+    assert_eq!(w.checkpoint_hash(), full);
+    w.play.viewers = Some(BTreeSet::from([P1]));
+    let mut seen = BTreeSet::from([w.checkpoint_hash()]);
+    let gone = ObjectId::new(903);
+    w.play.trigger_modes.insert(gone, (P1, vec![0]));
+    assert!(!seen.insert(w.checkpoint_hash()));
+    for (id, mode) in [(ids[0], 0), (ids[0], 1), (ids[1], 0), (ids[1], 1)] {
+        w.play.trigger_modes = BTreeMap::from([(id, (P1, vec![mode]))]);
+        assert!(seen.insert(w.checkpoint_hash()), "{id:?} {mode}");
+        assert_eq!(w.state_hash(), full);
+    }
+}
