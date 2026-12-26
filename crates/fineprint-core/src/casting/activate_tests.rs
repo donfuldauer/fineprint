@@ -2945,16 +2945,21 @@ fn req_core_006_an_undecided_cost_is_no_proof() {
         });
         sacrifice(selector, 1)
     };
-    // On scratch boards, and in the model: twelve items with their own sets of objects.
+    // On scratch boards, and in the model: twelve items with their own sets of objects. With an
+    // object that changes others the model looks first.
     let all = vec![sacrifice(any_sel(), 1); 4];
     let own: Vec<CostAST> = (0..12).map(|i| has(&format!("k{i}"))).collect();
-    for (mut costs, known) in [(all, false), (own, true)] {
+    for (mut costs, movers) in [
+        (all, None),
+        (own.clone(), Some(vec![])),
+        (own, Some(ids(&[13]))),
+    ] {
         costs.push(sacrifice(creature_sel(), 2));
         for (creatures, both) in [(&[13][..], false), (&[13, 14], true)] {
             let mut fake = Fake::new();
             fake.battlefield = (11..25).map(o).collect();
             fake.creatures = set(creatures);
-            fake.movers = known.then(Vec::new);
+            fake.movers = movers.clone();
             for (i, k) in (11..25).flat_map(|i| (0..12).map(move |k| (i, k))) {
                 if i != 11 + k {
                     fake.counters.insert((o(i), format!("k{k}")), 1);
@@ -2966,10 +2971,10 @@ fn req_core_006_an_undecided_cost_is_no_proof() {
                 payable(&fake, p(1), source, source, &items, &mut budget)
             };
             if both {
-                assert!(answer(&costs, true) && answer(&costs, false), "{known}");
+                assert!(answer(&costs, true) && answer(&costs, false), "{movers:?}");
             } else {
-                assert!(answer(&costs, true), "undecided: {known}");
-                assert!(!answer(&costs, false), "undecided: {known}");
+                assert!(answer(&costs, true), "undecided: {movers:?}");
+                assert!(!answer(&costs, false), "undecided: {movers:?}");
             }
             let short = &costs[costs.len() - 1..];
             assert_eq!((answer(short, true), answer(short, false)), (both, both));

@@ -897,6 +897,36 @@ fn req_cast_001_the_default_cost_is_shown_to_be_payable() {
     }
 }
 
+/// REQ-CAST-001, REQ-CORE-006, CR 601.2b, 601.2h: the same for a cost that no search of 4096 states
+/// decides: twelve creatures that each lack one of twelve counters, and one that has them all.
+#[test]
+fn req_cast_001_a_cost_beyond_the_bound_is_no_default() {
+    let has = |kind: &str| json!({"pred":"HAS_COUNTER","kind":kind,"cmp":"GE","value":lit(1)});
+    let kinds: Vec<String> = (0..12).map(|i| format!("k{i}")).collect();
+    let mut doubtful: Vec<Value> = kinds
+        .iter()
+        .map(|kind| sacrifice(permanents(json!([creature(), has(kind)]))))
+        .collect();
+    doubtful.push(sacrifice(permanents(json!([
+        creature(),
+        has("k0"),
+        has("k1")
+    ]))));
+    let costs = [json!(doubtful), json!([mana_part("{1}")])];
+    let abilities = alternatives("FLASHBACK", &costs);
+    let mut g = spell_board("{9}", &abilities, ZoneId::Graveyard(P1), &[SMALL; 12]);
+    g.spawn(FONT);
+    for (i, object) in g.board(SMALL).into_iter().enumerate() {
+        for (_, kind) in kinds.iter().enumerate().filter(|(k, _)| *k != i) {
+            let kind = kind.clone();
+            g.mutate(object, PermanentMutation::SetCounter { kind, amount: 1 });
+        }
+    }
+    assert_eq!(default_alternative(&mut g), Some(1));
+    g.settle();
+    assert_eq!((g.life(), g.board(SMALL).len()), (21, 12));
+}
+
 /// REQ-CAST-001, REQ-API-002, CR 601.2b, 702.48a: the default names no additional cost, so an
 /// alternative that only an offering makes payable isn't the default if another can be paid.
 #[test]
@@ -973,15 +1003,17 @@ fn req_cast_001_emerge_makes_no_mana_that_its_sacrifice_takes_off() {
 
 /// REQ-CAST-001, REQ-API-002, CR 601.2b, 601.2f: there are 25 times 24 ways to announce two
 /// permanents, and only those with the last two pay. An offer that doesn't look at all of them is
-/// made anyway.
+/// made anyway, also if none pays.
 #[test]
 fn req_cast_001_more_announcements_than_are_looked_at() {
     let emerge = keyword("EMERGE", json!({"cost":mana_part("{9}")}));
     let mut offering = keyword("OFFERING", json!({"quality":creature()}));
     offering["abilityId"] = json!("o");
-    let names = [vec![FREE; 23], vec![BIG; 2]].concat();
-    let g = spell_board("{20}", &[emerge, offering], ZoneId::Hand(P1), &names);
-    assert!(g.start_of_spell().is_some());
+    let abilities = [emerge, offering];
+    for names in [[vec![FREE; 23], vec![BIG; 2]].concat(), vec![FREE; 25]] {
+        let g = spell_board("{20}", &abilities, ZoneId::Hand(P1), &names);
+        assert!(g.start_of_spell().is_some(), "{names:?}");
+    }
 }
 
 /// REQ-CAST-001, REQ-API-002, CR 601.2b, 601.2f: no two of ten creatures without a mana value take
