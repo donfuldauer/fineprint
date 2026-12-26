@@ -5,6 +5,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const target = "wasm32-unknown-unknown";
 const options = { stdio: "inherit" };
@@ -37,4 +38,6 @@ writeFileSync(
   glue,
   readFileSync(glue, "utf8").replaceAll("fineprint_bg.wasm", "fineprint.wasm"),
 );
-execFileSync("tsc", ["-p", "tsconfig.json"], options);
+// Through node, because npm's `tsc` is a .cmd file on Windows, which execFile cannot start.
+const tsc = fileURLToPath(new URL("node_modules/typescript/bin/tsc", import.meta.url));
+execFileSync(process.execPath, [tsc, "-p", "tsconfig.json"], options);
