@@ -51,7 +51,8 @@ if (Test-Path .godot/exported) { Remove-Item -Recurse -Force .godot/exported }
 New-Item -ItemType Directory -Force build/windows | Out-Null
 # Godot only bakes the shaders into the app when it has a screen. Without them the app works too, but
 # its first start takes longer.
-$screen = if ($env:CI) { @("--headless") } else { @("--audio-driver", "Dummy") }
+# The type matters: PowerShell would make a plain string of a list with one item.
+[string[]] $screen = if ($env:CI) { "--headless" } else { "--audio-driver", "Dummy" }
 # With a screen Godot also writes project.godot anew, without its comments.
 $kept = [IO.File]::ReadAllBytes("$PWD/project.godot")
 try { Run $godot ($screen + @("--path", ".", "--export-release", "Windows", $out)) }
