@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use fineprint_base::hash::{Digest, sha256};
 use fineprint_base::ids::{EffectId, ObjectId, PlayerId, Timestamp};
 use fineprint_base::prng::Pcg64Dxsm;
+use fineprint_dsl::ability::Layer;
 use fineprint_dsl::ability::{
     ActivationLimit, ActivationTiming, CostAST, RuleKind, RuleModification,
 };
@@ -191,11 +192,22 @@ impl std::fmt::Debug for Scratches {
     }
 }
 
+/// What is still to be paid. It isn't part of the state either.
+#[derive(Clone, Default)]
+struct Ahead(Option<ItemsAhead>);
+
+impl std::fmt::Debug for Ahead {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Ahead")
+    }
+}
+
 /// The synthetic host. Player 1 controls the battlefield objects 11 (the source, a creature),
 /// 12 (a creature), 13 (an artifact) and 14 (a Food); hand 20-22; graveyard 30-32 (mana values
 /// 1, 2, 3); library 40-41.
 #[derive(Clone, Debug)]
-struct Fake {
+pub(super) struct Fake {
+    ahead: Ahead,
     rules: RuleSet,
     priority: Option<PlayerId>,
     facts: ActivationFacts,
@@ -253,6 +265,7 @@ impl Fake {
             mana_values.insert(o(id), mv);
         }
         Fake {
+            ahead: Ahead::default(),
             rules: RuleSet::default(),
             priority: Some(p(1)),
             facts: facts(),
@@ -323,13 +336,72 @@ impl Fake {
             None => false,
             Some(ObjectSelectorAST::Ref(ReferenceAST::SelfRef)) => x == source,
             Some(ObjectSelectorAST::Ref(_)) => false,
-            Some(ObjectSelectorAST::Filter(f)) => match f.predicate.as_deref() {
-                Some(PredicateAST::IsCreature) => self.creatures.contains(&x),
-                Some(PredicateAST::Tapped) => self.tapped.contains(&x),
-                Some(PredicateAST::Untapped) => !self.tapped.contains(&x),
-                _ => true,
-            },
+            Some(ObjectSelectorAST::Filter(f)) => {
+                f.predicate.as_deref().is_none_or(|p| self.holds(p, x))
+            }
         }
+    }
+
+    fn holds(&self, predicate: &PredicateAST, x: ObjectId) -> bool {
+        match predicate {
+            PredicateAST::And(all) => all.iter().all(|p| self.holds(p, x)),
+            PredicateAST::Not(p) => !self.holds(p, x),
+            PredicateAST::IsCreature => self.creatures.contains(&x),
+            PredicateAST::Tapped => self.tapped.contains(&x),
+            PredicateAST::Untapped => !self.tapped.contains(&x),
+            PredicateAST::HasCounter { kind, .. } => self.counter(x.get(), kind) > 0,
+            _ => true,
+        }
+    }
+
+    /// The same board for a search that may assume nothing about it (`None`), or that only these
+    /// permanents change others.
+    pub(super) fn with_movers(&self, movers: Option<Vec<ObjectId>>) -> Fake {
+        let mut fake = self.clone();
+        fake.movers = movers;
+        fake
+    }
+
+    /// The host tracks the own symbols of `items`, or doesn't.
+    pub(super) fn tracking(mut self, items: Option<&[CostAST]>) -> Fake {
+        self.tracks = items.is_some();
+        self.symbols = items.map(|items| OwnSymbols::of(o(SOURCE), items));
+        self
+    }
+
+    /// What is still to be paid, which the host then keeps.
+    pub(super) fn looking_ahead(mut self, ahead: ItemsAhead) -> Fake {
+        self.ahead = Ahead(Some(ahead));
+        self
+    }
+
+    /// Some permanents tapped, some counters of two kinds, some resources and mana. `below` draws
+    /// a number less than its argument.
+    pub(super) fn shuffled(below: &mut dyn FnMut(u64) -> u64) -> Fake {
+        let mut fake = Fake::new();
+        for id in [11, 12, 13, 14] {
+            if below(4) == 0 {
+                fake.tapped.insert(o(id));
+            }
+            if below(3) == 0 {
+                fake.creatures.insert(o(id));
+            }
+            for kind in ["a", "b"] {
+                let n = i64::try_from(below(4)).expect("small") - 1;
+                fake.counters.insert((o(id), kind.to_owned()), n.max(0));
+            }
+        }
+        if below(4) == 0 {
+            fake.foods.insert(o(11));
+        }
+        let life = [0, 3, 6, 20];
+        fake.life = life[usize::try_from(below(4)).expect("small")];
+        fake.can_lose_life = below(5) > 0;
+        for i in 0..below(3) {
+            let unit = ManaUnit::new(ManaType::Colorless, o(60 + i));
+            fake.pool.add(unit);
+        }
+        fake
     }
 
     fn zone_list(&self, zone: Zone) -> Vec<ObjectId> {
@@ -465,6 +537,17 @@ impl PayState for Fake {
         cost_node_is_late(item)
     }
 
+    fn items_ahead(&self) -> Option<&ItemsAhead> {
+        self.ahead.0.as_ref()
+    }
+
+    /// Only if the test began to look ahead.
+    fn set_items_ahead(&mut self, ahead: Option<ItemsAhead>) {
+        if self.ahead.0.is_some() {
+            self.ahead = Ahead(ahead);
+        }
+    }
+
     fn pay_cost_item(
         &mut self,
         player: PlayerId,
@@ -553,6 +636,20 @@ impl CostHost for Fake {
 
     fn movers(&self, _: PlayerId, _: ObjectId, _: Layer) -> Option<Vec<ObjectId>> {
         self.movers.clone()
+    }
+
+    fn is_tapped(&self, object: ObjectId) -> bool {
+        self.tapped.contains(&object)
+    }
+
+    fn counters_on(&self, object: ObjectId, kind: &str) -> i64 {
+        self.counter(object.get(), kind)
+    }
+
+    fn with_status_changed(&self, _: PlayerId) -> Option<Fake> {
+        let mut fake = self.clone();
+        fake.tapped = self.battlefield.difference(&self.tapped).copied().collect();
+        Some(fake)
     }
 
     fn defers_actions(&self) -> bool {
@@ -2698,5 +2795,70 @@ fn activate_with_a_fault_of_its_cost_is_reversed() {
         assert_eq!((s.recorded, s.stack.len()), (0, 0));
         assert!(s.tapped.is_empty());
         assert_eq!(s.state_hash(), before);
+    }
+}
+
+/// REQ-CAST-001, REQ-DSL-007, CR 601.2h, 118.3: the parts of a COMPOSITE get the first objects that
+/// pay all of them, whatever the host says about its board: that nothing changes others, that one
+/// permanent might, or that it doesn't know.
+#[test]
+fn composite_picks_leave_later_parts_their_objects() {
+    let exile = |count: Option<i64>, total: Option<i64>| CostAST::ExileFromZone {
+        zone: Zone::Graveyard,
+        selector: any_sel(),
+        count: count.map(lit),
+        min_total_mv: total.map(lit),
+    };
+    let tap_two = || CostAST::TapObjects {
+        selector: creature_sel(),
+        count: lit(2),
+    };
+    let bend = |text| CostAST::Waterbend { mana: mana(text) };
+    let evidence = CostAST::CollectEvidence { n: lit(3) };
+    let graveyard = "Exile { zone: Graveyard }";
+    for (costs, log) in [
+        (
+            vec![sacrifice(any_sel(), 3), sacrifice(creature_sel(), 1)],
+            vec!["Sacrifice 11,13,14".to_owned(), "Sacrifice 12".to_owned()],
+        ),
+        // The exile takes the third card, because the first two leave one.
+        (
+            vec![exile(None, Some(3)), exile(Some(2), None)],
+            vec![format!("{graveyard} 32"), format!("{graveyard} 30,31")],
+        ),
+        (vec![CostAST::Forage, sacrifice(any_sel(), 4)], {
+            let all = "Sacrifice 11,12,13,14".to_owned();
+            vec![format!("{graveyard} 30,31,32"), all]
+        }),
+        (
+            vec![bend("{1}"), tap_two()],
+            vec!["Tap 13".to_owned(), "Tap 11,12".to_owned()],
+        ),
+        // A tapped creature can still be sacrificed.
+        (
+            vec![tap_two(), sacrifice(creature_sel(), 2)],
+            vec!["Tap 11,12".to_owned(), "Sacrifice 11,12".to_owned()],
+        ),
+    ] {
+        for movers in [None, Some(vec![]), Some(ids(&[13])), Some(ids(&[30, 12]))] {
+            let mut fake = Fake::new();
+            fake.movers = movers.clone();
+            let (s, r) = pay(&fake, &composite(costs.clone()));
+            assert!(r.is_ok(), "{movers:?} {costs:?}");
+            assert_eq!(s.log, log, "{movers:?} {costs:?}");
+        }
+    }
+    for costs in [
+        vec![sacrifice(any_sel(), 4), sacrifice(creature_sel(), 1)],
+        vec![evidence, exile(Some(3), None)],
+        vec![bend("{2}"), tap_two()],
+        vec![CostAST::Forage, CostAST::Forage, CostAST::Forage],
+        vec![sacrifice(creature_sel(), 2), tap_two()],
+    ] {
+        for movers in [None, Some(vec![]), Some(ids(&[13]))] {
+            let mut fake = Fake::new();
+            fake.movers = movers;
+            assert_unpayable(&fake, &composite(costs.clone()));
+        }
     }
 }
