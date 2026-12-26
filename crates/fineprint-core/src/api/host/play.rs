@@ -1443,10 +1443,14 @@ impl World {
         let prepared = self.prepared_cast_source(req.object, req.caster);
         let mut txn = Transactions::new(self.clone());
         let cp = txn.checkpoint();
+        let hints = casting::CostHints {
+            entwine: self.entwine_cost(req),
+            default: Some(&|modes, spec| self.default_cost(req, modes, spec)),
+        };
         let AnnounceOutcome::Announced {
             stack_object,
             proposal,
-        } = casting::announce_with_entwine(txn.state_mut(), ctx, req, self.entwine_cost(req))?
+        } = casting::announce_with(txn.state_mut(), ctx, req, &hints)?
         else {
             // CR 601.2, 734.1. The cast is illegal: it is reversed, not refused.
             txn.state_mut().check_action()?;

@@ -73,8 +73,9 @@ function subset<T>(
   summary?: (items: T[]) => string,
   bind?: (control: HTMLButtonElement, value: T) => void,
   resetLabel?: string,
+  selected: number[] = [],
 ) {
-  const keys: number[] = [];
+  const keys = [...selected];
   const list = el("div", "selection");
   const count = el("small");
   count.setAttribute("aria-live", "polite");
@@ -354,7 +355,11 @@ export function decision(
     }
     case "CHOOSE_COSTS_AND_X": {
       const p = q.payload;
+      // Start from the engine's own answer: some casts need one of the alternative costs.
+      const own = q.defaultOnTimeout;
+      const start = typeof own === "object" && "configureCosts" in own ? own.configureCosts : null;
       const cost = select(["Regular cost", ...p.alternativeCosts]);
+      cost.selectedIndex = (start?.alternative ?? -1) + 1;
       if (p.alternativeCosts.length) form.append(field("Cost", cost));
       const additional = subset(
         form,
@@ -362,15 +367,22 @@ export function decision(
         (i) => p.additionalCosts[i],
         0,
         p.additionalCosts.length,
+        undefined,
+        undefined,
+        undefined,
+        start?.additional,
       );
       const x = p.xRange && numeric(...p.xRange);
+      if (x && start && start.x !== null) x.input.value = String(start.x);
       if (x) form.append(field("X · " + p.xRange!.join("–"), x.input));
       const symbols = p.symbolSlots.map((choices, i) => {
         const s = select(choices);
+        s.selectedIndex = start?.symbol_options[i] ?? 0;
         form.append(field("Symbol " + (i + 1), s));
         return s;
       });
       const h = select(["None", ...p.harmonizeCandidates.map(object)]);
+      h.selectedIndex = p.harmonizeCandidates.findIndex((id) => String(id) === String(start?.harmonize)) + 1;
       if (p.harmonizeCandidates.length) form.append(field("Harmonize", h));
       confirm("Confirm cost", () => ({
         configureCosts: {

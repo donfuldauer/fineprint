@@ -415,12 +415,6 @@ fn req_api_002_pregame_plot_then_cast() {
                 };
                 started = true;
             }
-            // CR 702.170d: the cast from exile names the alternative cost that plot gives.
-            ChoicePayload::ChooseCostsAndX { .. } => {
-                if let ChoiceResponse::ConfigureCosts { alternative, .. } = &mut response {
-                    *alternative = Some(0);
-                }
-            }
             ChoicePayload::PriorityAction { actions, .. } if req.chooser == P1 => {
                 assert!(started);
                 let play = actions.iter().find(

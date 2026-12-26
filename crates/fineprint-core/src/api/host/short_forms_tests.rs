@@ -164,15 +164,6 @@ impl Bench {
                 methods: vec![],
                 mana_abilities: vec![],
             },
-            ChoicePayload::ChooseCostsAndX {
-                alternative_costs, ..
-            } => {
-                let mut answer = q.default_on_timeout.clone();
-                if let R::ConfigureCosts { alternative, .. } = &mut answer {
-                    *alternative = (!alternative_costs.is_empty()).then_some(0);
-                }
-                answer
-            }
             _ if q.validate(&R::Yes).is_ok() => R::Yes,
             _ => q.default_on_timeout.clone(),
         }
@@ -574,6 +565,46 @@ fn req_dsl_014_printed_short_costs_play_like_long_ones() {
             assert_eq!(found.0, seen, "{kw} {others} {short}");
             same(&found.1, &expected.1, &format!("{kw} {others} {short}"));
         }
+    }
+}
+
+/// REQ-CAST-001, REQ-DSL-014; CR 601.2b, 118.9b, 702.143a, 702.170d: a player who answers nothing
+/// casts a plotted, foretold or flashback card all the same, in every form of the cost.
+#[test]
+fn req_cast_001_timeouts_complete_a_cast_for_an_alternative_cost() {
+    let forms = [json!("{2}"), json!([mana("{2}")])];
+    for (kw, cost) in ["PLOT", "FORETELL", "FLASHBACK"]
+        .into_iter()
+        .flat_map(|kw| forms.iter().map(move |cost| (kw, cost)))
+    {
+        // The macro of flashback takes a list only.
+        if kw == "FLASHBACK" && cost.is_string() {
+            continue;
+        }
+        let mut b = bench("Creature", "Elf", kw, &json!({ "cost": cost }), false);
+        let id = b.hand(SUBJECT);
+        let zone = if kw == "FLASHBACK" {
+            b.bury(id);
+            "graveyards"
+        } else {
+            b.pool(P1, 5);
+            assert!(b.take(id, kw, &[]), "{kw} {cost}");
+            b.until(3, P1);
+            "exile"
+        };
+        b.pool(P1, 2);
+        let card = b.get(zone, SUBJECT);
+        let cast = b.offer(card, &format!("CAST {kw}"));
+        b.answer(cast.unwrap_or_else(|| panic!("{kw} {cost}")));
+        let mut asked = 0;
+        while !b.open() {
+            let q = b.question();
+            asked += usize::from(matches!(q.payload, ChoicePayload::ChooseCostsAndX { .. }));
+            b.e.submit_timeout(b.id, q.chooser).expect("accepted");
+        }
+        assert_eq!(asked, 1, "{kw} {cost}");
+        assert_eq!(b.stack(), 1, "{kw} {cost}");
+        assert_eq!(b.mana_left(0), if kw == "PLOT" { 2 } else { 0 });
     }
 }
 

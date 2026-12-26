@@ -218,15 +218,17 @@ function costs(q: Of<"CHOOSE_COSTS_AND_X">, ctx: Context) {
   const { alternativeCosts, additionalCosts, xRange, symbolSlots, harmonizeCandidates } = q.payload;
   const p = new Panel(q, ctx, "dock", xRange && !alternativeCosts.length && !additionalCosts.length ? "Choose X" : "Set the cost");
   origin(p);
-  let alternative: number | null = null, harmonize: Integer | null = null;
-  let x: bigint | null = xRange ? BigInt(xRange[0]) : null;
+  // The panel starts from the engine's own answer: some casts need one of the other costs.
+  const own = q.defaultOnTimeout, start = typeof own === "object" && "configureCosts" in own ? own.configureCosts : null;
+  let alternative = start?.alternative ?? null, harmonize = start?.harmonize ?? null;
+  let x: bigint | null = xRange ? BigInt(start?.x ?? xRange[0]) : null;
   const added = new Selection(additionalCosts.map((_, i) => i), 0, additionalCosts.length);
-  const symbols = symbolSlots.map(() => 0);
+  added.chosen.push(...(start?.additional ?? []));
+  const symbols = symbolSlots.map((_, i) => start?.symbol_options[i] ?? 0);
   // One choice out of several, drawn as rows that work like a radio group.
-  const single = (label: string, items: { text: string; key?: string }[], pick: (i: number) => void) => {
+  const single = (label: string, items: { text: string; key?: string }[], at: number, pick: (i: number) => void) => {
     p.body.append(el("h3", "", label));
     const box = p.list(label);
-    let at = 0;
     const rows = items.map((item, i) => {
       const r = p.row({ key: item.key, label: item.text, node: rich(costText(item.text), ctx.manaGlyph, 16), press: () => { at = i; pick(i); p.changed(); } });
       box.append(r);
@@ -235,7 +237,7 @@ function costs(q: Of<"CHOOSE_COSTS_AND_X">, ctx: Context) {
     p.watch(() => rows.forEach((r, i) => p.mark(r, i === at ? 1 : 0, false)));
   };
   if (alternativeCosts.length)
-    single("Pay with", ["Regular cost", ...alternativeCosts].map((text) => ({ text })), (i) => { alternative = i ? i - 1 : null; });
+    single("Pay with", ["Regular cost", ...alternativeCosts].map((text) => ({ text })), alternative === null ? 0 : alternative + 1, (i) => { alternative = i ? i - 1 : null; });
   if (additionalCosts.length) {
     p.body.append(el("h3", "", "Add"));
     const box = p.list("Additional costs");
@@ -248,12 +250,12 @@ function costs(q: Of<"CHOOSE_COSTS_AND_X">, ctx: Context) {
   }
   if (xRange) {
     const [low, high] = xRange;
-    const s = stepper("Value of X", low, high, low, (v) => { x = v; p.changed(); });
+    const s = stepper("Value of X", low, high, x ?? low, (v) => { x = v; p.changed(); });
     const row = el("div", "xrow", el("b", "big", "X"), s.element);
     p.body.append(row);
     if (BigInt(high) - BigInt(low) <= 60n && BigInt(high) > BigInt(low)) {
       const slider = attrs(el("input"), { type: "range", min: String(low), max: String(high), step: 1, "aria-label": "Value of X" });
-      slider.value = String(low);
+      slider.value = String(x);
       slider.oninput = () => s.set(BigInt(slider.value));
       p.body.append(slider);
       p.watch(() => {
@@ -266,13 +268,13 @@ function costs(q: Of<"CHOOSE_COSTS_AND_X">, ctx: Context) {
     const line = segmented("Symbol " + (i + 1), choices.map((c, value) => {
       const m = /^\{?([^{}\s]{1,3})\}?$/.exec(c);
       return { value, text: m ? "" : costText(c), node: m ? rich("{" + m[1] + "}", ctx.manaGlyph, 20) : undefined };
-    }), 0, (v) => { symbols[i] = v; p.changed(); });
+    }), symbols[i], (v) => { symbols[i] = v; p.changed(); });
     choices.forEach((c, k) => line.children[k].setAttribute("aria-label", costText(c)));
     p.body.append(el("div", "field", el("span", "", symbolSlots.length > 1 ? "Symbol " + (i + 1) : "Pay with"), line));
   });
   if (harmonizeCandidates.length) {
     const keys = harmonizeCandidates.map(objectKey), names = p.names(keys);
-    single("Help from", [{ text: "None" }, ...keys.map((key) => ({ text: names.get(key)!, key }))], (i) => { harmonize = i ? harmonizeCandidates[i - 1] : null; });
+    single("Help from", [{ text: "None" }, ...keys.map((key) => ({ text: names.get(key)!, key }))], harmonize === null ? 0 : keys.indexOf(objectKey(harmonize)) + 1, (i) => { harmonize = i ? harmonizeCandidates[i - 1] : null; });
     p.readHalos = () => keys.map((k, i): [string, Halo] => [k, harmonize === harmonizeCandidates[i] ? "selected" : "target"]);
   }
   p.main(() => ({ text: xRange ? (x === null ? "Enter a value" : "X is " + x) : "Confirm cost", ready: !xRange || x !== null }),
