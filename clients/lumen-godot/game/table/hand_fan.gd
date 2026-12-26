@@ -11,6 +11,8 @@ extends Node
 @export var approach := 1.1
 ## Size of the raised card compared with the others.
 @export var raised_size := 1.5
+## Share of the width of the window that the raised card stays in.
+@export var clear := 0.51
 @export_group("Card size")
 @export var wide_size := 1.18
 ## Fingers need more room.
@@ -39,8 +41,13 @@ func poses(camera: Camera3D, count: int, focus: int) -> Array[CardPose]:
 		if focus >= 0 and i != focus: x += signf(i - focus) * step * 0.34 * maxf(0.0, 1.6 - absi(i - focus) * 0.5)
 		if i == focus:
 			# Moving toward the camera must not push the raised card off to the side.
-			var near := distance - approach
-			var place := Vector3(x * near / distance, -half_height + size * raised_size * 0.74, -near + i * 0.05)
+			var near := distance - approach - i * 0.05
+			var side := x * near / distance
+			# The panels in both corners would cover its text.
+			var most := half_height * near / distance * aspect * clear - size * raised_size * 0.5
+			if not tall and most > 0.0: side = clampf(side, -most, most)
+			# The window shows less there. The whole card stays in it, down to its last line.
+			var place := Vector3(side, -half_height * near / distance + size * raised_size * 0.725, -near)
 			out.append(CardPose.new(frame * place, facing, size * raised_size))
 			continue
 		var y := -half_height + (0.6 if tall else 0.44) * size - spread * spread * 0.16 * minf(1.0, count / 5.0)

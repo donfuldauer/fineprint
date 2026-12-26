@@ -24,6 +24,7 @@ signal started
 @export var hud: Hud
 @export var menus: Menus
 @export var loading: LoadingScreen
+@export var backstage: Backstage
 
 var options := LaunchOptions.read()
 var save := SaveFile.restore()
@@ -49,8 +50,10 @@ func _enter_tree() -> void:
 
 func _ready() -> void:
 	get_tree().auto_accept_quit = false
-	_size_window()
 	if options.has("warm"): WarmUp.always = true
+	backstage.stage = stage
+	backstage.world = world
+	backstage.vfx = vfx
 	if options.number("quit", -1.0) >= 0.0: get_tree().create_timer(options.number("quit"), true, false, true).timeout.connect(quit)
 	Engine.time_scale = clampf(options.number("steps", 1.0), 1.0, 20.0)
 	# The clock only runs as fast as physics can follow, and Godot allows it a few steps a picture.
@@ -62,12 +65,14 @@ func _ready() -> void:
 	hud.close_hud()
 	menus.start_requested.connect(_on_start_requested)
 	menus.resume_requested.connect(resume)
+	menus.exit_requested.connect(_ask_to_quit.bind(menus))
 	menus.loadout_changed.connect(_change_loadout)
 	menus.settings_changed.connect(_change_settings)
 	menus.previewed.connect(_preview)
 	menus.import_requested.connect(import)
 	menus.restore_requested.connect(restore)
 	hud.menu_requested.connect(pause_to_menu)
+	hud.exit_requested.connect(_ask_to_quit.bind(hud))
 	hud.auto_pass_requested.connect(_set_auto_pass)
 	hud.emote_requested.connect(_emote)
 	hud.rematch_requested.connect(rematch)
@@ -80,15 +85,6 @@ func _ready() -> void:
 
 func _notification(what: int) -> void: if what == NOTIFICATION_WM_CLOSE_REQUEST: quit()
 
-## The size in the project counts pixels, of which a dense screen has more. Any other size was asked for.
-func _size_window() -> void:
-	var window := get_window()
-	var usual := Vector2i(ProjectSettings.get_setting("display/window/size/viewport_width"), ProjectSettings.get_setting("display/window/size/viewport_height"))
-	if UiKit.density() <= 1.0 or window.mode != Window.MODE_WINDOWED or window.size != usual: return
-	var screen := DisplayServer.screen_get_usable_rect(window.current_screen)
-	window.size = Vector2i((Vector2(usual) * UiKit.density()).min(Vector2(screen.size) * 0.9))
-	window.position = screen.position + (screen.size - window.size) / 2
-
 ## Closes the program. First everything stops that others still use: the match, and the sounds, which
 ## the mixer lets go of a moment later.
 func quit() -> void:
@@ -99,6 +95,11 @@ func quit() -> void:
 	Sound.close()
 	var tree := get_tree()
 	tree.create_timer(0.1, true, false, true).timeout.connect(tree.quit)
+
+## Only a match in progress would be lost.
+func _ask_to_quit(host: Control) -> void:
+	if match_flow == null or match_flow.state.over: return quit()
+	AskSheet.ask(host, "Exit the game?", "The match in progress ends and is not saved.", "Exit", quit, true)
 
 func _exit_tree() -> void:
 	UiKit.portrait = Callable()
@@ -118,40 +119,34 @@ func _boot() -> void:
 	_fly(menu_view.menu(_aspect()))
 	var place := MenuWriter.home(collection, save)
 	var first := WarmUp.is_first()
-	if first:
-		# The place from the menu and from the table, the cards, the effects.
-		_new_unveil(loading, "Raising the battlefield for the first time").ends = [0.5, 0.65, 0.9, 1.0]
+	# The first start with a graphics card takes longer. The menu needs little, and the rest gets ready
+	# behind it.
+	var unveil := _new_unveil(loading, "Raising the battlefield for the first time") if first else null
 	await world.enter(place)
 	if first: await world.invite("mine", save.loadout.companion)
 	else: world.invite("mine", save.loadout.companion)
-	if not first: loading.tell("Lighting the candles")
-	await _warm_up(world.unveil)
 	if first:
-		_drop_unveil(world.unveil)
-		WarmUp.remember(place)
-	_fly(menu_view.menu(_aspect()))
+		await unveil.reveal()
+		_drop_unveil(unveil)
+	loading.tell("Lighting the candles")
+	await WarmUp.interface(loading, first)
+	backstage.pack = collection.pack
+	if not WarmUp.is_new(Backstage.CARDS):
+		# From both places of the camera, because only what is in the picture gets ready.
+		_fly(table_view.table(_aspect(), true))
+		var warm_up := WarmUp.new()
+		add_child(warm_up)
+		await warm_up.run(vfx, collection.pack, world.catalog.sleeves, table_view.target)
+		backstage.skip(Backstage.CARDS)
+		_fly(menu_view.menu(_aspect()))
+	if first: WarmUp.remember("menu")
 	if options.has("watch"): await start(_watched())
 	else: menus.show_screen("home", _menu_state())
 	loading.leave()
 	_booting = false
+	backstage.view = table_view.table(_aspect(), true)
+	backstage.begin([place])
 	started.emit()
-
-## await. Builds the pipelines of the graphics card before anything can wait for them. `unveil` is there
-## on the first start with a card, which takes longer. Other places get ready before their first match.
-func _warm_up(unveil: Unveil) -> void:
-	var table := table_view.table(_aspect(), true)
-	var rehearsal := Rehearsal.of(stage, table) if unveil != null else null
-	if rehearsal != null: add_child(rehearsal)
-	if unveil != null: await unveil.reveal()
-	# From both places of the camera, because only what is in the picture gets ready.
-	_fly(table)
-	if unveil != null:
-		unveil.take(world)
-		await unveil.reveal()
-	var warm_up := WarmUp.new()
-	add_child(warm_up)
-	await warm_up.run(vfx, collection.pack, world.catalog.sleeves, table_view.target, loading, unveil)
-	if rehearsal != null: rehearsal.queue_free()
 
 func _new_unveil(screen: LoadingScreen, step: String) -> Unveil:
 	var out := Unveil.new()
@@ -240,10 +235,8 @@ func _apply_settings() -> void:
 	stage.reduced_motion = s.reduced_motion
 	Cards.halo_patterns = s.pattern_halos
 	UiKit.apply_settings(self, s)
-	var mode := Window.MODE_FULLSCREEN if s.fullscreen else Window.MODE_WINDOWED
-	var window := get_window()
-	# A maximized window stays maximized.
-	if s.fullscreen != (window.mode in [Window.MODE_FULLSCREEN, Window.MODE_EXCLUSIVE_FULLSCREEN]): window.mode = mode
+	Display.apply(get_window(), s)
+	stage.picture_height = 0 if s.display == "window" else s.picture_height
 	if match_flow == null: return
 	match_flow.table.timeline.speed = s.speed
 	match_flow.auto_pass = s.auto_pass
@@ -323,37 +316,36 @@ func start(setup: UiTypes.MatchSetup) -> void:
 	menus.hide_menus()
 	world.seat(false)
 	_fly(table_view.table(_aspect(), state.people() > 0), 2.2)
-	var fresh: Unveil = null
-	if WarmUp.is_new(place):
+	var rival := SEATS.rival_companion(setup, decks, save.loadout.companion)
+	var missing := backstage.missing([place, save.loadout.companion, rival])
+	if missing:
 		if not _booting: await _cover_up()
 		if turn != _starts: return
-		# Nobody sees the flight, and only what is in the picture gets ready.
-		_fly(table_view.table(_aspect(), state.people() > 0))
-		fresh = _new_unveil(loading if _booting else _cover, "Raising the battlefield")
-		# It may stand there already, from the menu.
-		fresh.take(world)
+		backstage.view = table_view.table(_aspect(), state.people() > 0)
+		var tell := (loading if _booting else _cover).tell_part.bind("Raising the battlefield")
+		if not backstage.advanced.is_connected(tell): backstage.advanced.connect(tell)
+		await backstage.hurry(missing)
+		if backstage.advanced.is_connected(tell): backstage.advanced.disconnect(tell)
+		if turn != _starts: return
 	# All at the same time.
 	world.enter(place)
 	world.invite("mine", save.loadout.companion)
-	world.invite("theirs", SEATS.rival_companion(setup, decks, save.loadout.companion))
+	world.invite("theirs", rival)
 	await Cards.preload_art(_arts(decks))
 	await world.settle()
 	# The first picture of a new place can take long, so the table waits for it.
 	var rehearsal := Rehearsal.of(stage, table_view.table(_aspect(), state.people() > 0))
 	if rehearsal != null: add_child(rehearsal)
-	if fresh != null:
-		await fresh.reveal()
-		_drop_unveil(fresh)
 	await WarmUp.pictures(2)
 	if rehearsal != null: rehearsal.queue_free()
 	if turn != _starts: return
-	WarmUp.remember(place)
 	_uncover()
 	_open_table(state, host, first)
 	Sound.scene(place)
 	Sound.sfx("card.shuffle")
 
 func _open_table(state: MatchState, host: LumenHost, first: Dictionary) -> void:
+	backstage.paused = true
 	var flow: MatchFlow = MATCH.instantiate()
 	match_flow = flow
 	add_child(flow)
@@ -391,6 +383,7 @@ func _end_match() -> void:
 	input.match_flow = null
 	match_flow.close()
 	match_flow = null
+	backstage.paused = false
 	hud.game_over(null)
 	hud.handoff("")
 	hud.close_hud()

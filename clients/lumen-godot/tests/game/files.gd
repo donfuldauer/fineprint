@@ -21,11 +21,12 @@ func _settings() -> void:
 	game.menus.go("home")
 	game.menus.save_loadout({"companion": "", "sleeve": "tidal", "deck": 2})
 	var volumes := {"master": 0.3, "music": 0.0, "effects": 1.0, "ambience": 0.25}
-	game.menus.save_settings({"volumes": volumes, "speed": 1.4, "text_scale": 1.1, "auto_tap": false, "reduced_motion": true})
+	game.menus.save_settings({"volumes": volumes, "speed": 1.4, "text_scale": 1.1, "auto_tap": false, "reduced_motion": true, "display": "window", "window_height": 900, "picture_height": 1080})
 	await close_game()
 	await restart()
 	check(game.save.loadout.name == "Tester" and game.save.loadout.companion == "" and game.save.loadout.sleeve == "tidal" and game.save.loadout.deck == 2, "the loadout survives a restart")
 	check(game.save.settings.volumes == volumes and is_equal_approx(game.save.settings.speed, 1.4) and not game.save.settings.auto_tap and game.stage.reduced_motion, "the settings survive a restart")
+	check(game.save.settings.display == "window" and game.save.settings.window_height == 900 and game.save.settings.picture_height == 1080, "so do the display and its sizes")
 	check("Tester" in words(game.menus) or _reads("Tester"), "the menu greets the player")
 	game.menus.save_settings({"text_scale": 1.0, "reduced_motion": false})
 

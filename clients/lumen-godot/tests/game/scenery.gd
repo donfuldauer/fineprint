@@ -36,9 +36,14 @@ func _things() -> Dictionary[String, PackedVector2Array]:
 func _answers(thing: String) -> bool:
 	for attempt in 6:
 		var spots := Array(_things().get(thing, PackedVector2Array()))
-		# From the middle outward, because things sway.
-		var middle: Vector2 = spots.reduce(func(sum: Vector2, p: Vector2) -> Vector2: return sum + p, Vector2.ZERO) / maxi(1, spots.size())
-		spots.sort_custom(func(a: Vector2, b: Vector2) -> bool: return a.distance_squared_to(middle) < b.distance_squared_to(middle))
+		# First where the thing is all around, because things sway.
+		var inside := func(at: Vector2) -> int:
+			var count := 0
+			for x in range(-2, 3): for y in range(-2, 3): if at + Vector2(x, y) * 12.0 in spots: count += 1
+			return count
+		var depth: Dictionary[Vector2, int] = {}
+		for spot: Vector2 in spots: depth[spot] = inside.call(spot)
+		spots.sort_custom(func(a: Vector2, b: Vector2) -> bool: return depth[a] > depth[b])
 		for spot: Vector2 in spots:
 			if table().hit(spot): continue
 			point_at(spot)

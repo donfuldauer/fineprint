@@ -15,6 +15,7 @@ signal previewed(what: Dictionary)
 ## User-supplied unsigned database and deck list. Answer with `import_finished`.
 signal import_requested(database: String, decks: String)
 signal restore_requested
+signal exit_requested
 
 const PAGES: Dictionary[String, PackedScene] = {"home": preload("res://ui/menus/home.tscn"), "play": preload("res://ui/menus/play.tscn"), "gallery": preload("res://ui/menus/gallery.tscn"),
 	"cosmetics": preload("res://ui/menus/cosmetics.tscn"), "settings": preload("res://ui/menus/settings.tscn"), "help": preload("res://ui/menus/help.tscn")}

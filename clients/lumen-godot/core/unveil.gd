@@ -16,11 +16,19 @@ const SLOW := 60
 ## Where each call of `reveal` ends, when there are several.
 var ends: Array[float] = [1.0]
 var _from := 0.0
+## Returns whether someone waits for it. Nobody does while the player is in the menu: then it goes
+## slowly, so that everything else keeps moving.
+var hurried := func() -> bool: return true
+## Its own, so that nothing is left waiting when it is gone.
+signal _drew
 
 ## What waits, and the layers it had. No layer means that no camera sees it. Scripts use `visible` for
 ## their own purposes, so that stays as it is.
 var _waiting: Array[GeometryInstance3D] = []
 var _layers: Array[int] = []
+
+func _ready() -> void: PrintedTexture.drawn().connect(_draw_next)
+func _draw_next() -> void: _drew.emit()
 
 ## Hides what is visible below `root`. Only useful before its first picture.
 func take(root: Node) -> void:
@@ -39,11 +47,14 @@ func reveal() -> void:
 	var step := least
 	# More can be taken meanwhile.
 	while done < _waiting.size():
+		var gentle: bool = not hurried.call()
+		if gentle: step = 1
 		for i in range(done, mini(done + step, _waiting.size())): _give_back(i)
 		done = mini(done + step, _waiting.size())
 		advanced.emit(lerpf(_from, end, float(done) / _waiting.size()))
 		var before := Time.get_ticks_msec()
-		await PrintedTexture.drawn()
+		await _drew
+		if gentle: for i in 3: await _drew
 		step = least if Time.get_ticks_msec() - before > SLOW else mini(step * 2, 32)
 	_from = end
 	_forget()

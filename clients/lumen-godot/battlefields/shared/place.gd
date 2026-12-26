@@ -23,7 +23,7 @@ static func of(node: Node) -> Place:
 	return node as Place
 
 func _ready() -> void:
-	if mood:
+	if mood and not backstage:
 		RenderingServer.global_shader_parameter_set(&"place_key", mood.key_position.normalized())
 		RenderingServer.global_shader_parameter_set(&"place_fill_sky", _vector(mood.fill_sky) * mood.fill_intensity / PI)
 		RenderingServer.global_shader_parameter_set(&"place_fill_ground", _vector(mood.fill_ground) * mood.fill_intensity / PI)
@@ -70,6 +70,7 @@ func _weather(delta: float) -> void:
 	var breeze := 0.75 + 0.35 * sin(time * 0.37) + 0.2 * sin(time * 0.91 + 2.0)
 	_drift += delta * (1.0 + gust * 2.4) * calm
 	_shown = _shown.lerp(sun, 1.0 - exp(-delta * 1.6))
+	if backstage: return
 	RenderingServer.global_shader_parameter_set(&"place_time", time)
 	RenderingServer.global_shader_parameter_set(&"place_drift", _drift)
 	RenderingServer.global_shader_parameter_set(&"place_wind", (breeze + gust * 1.6) * calm)

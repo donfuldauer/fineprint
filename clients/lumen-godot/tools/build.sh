@@ -58,16 +58,26 @@ rm -rf .godot/exported "$(dirname "$out")"
 mkdir -p "$(dirname "$out")"
 # Godot only bakes the shaders into the app when it has a screen. Without them the app works too, but
 # its first start takes longer.
-if [ -n "${CI:-}" ] || { [ "$preset" = Linux ] && [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; }; then
+bare() {
   echo "Without a screen: the shaders stay unbaked."
   "$godot" --headless --path . --export-release "$preset" "$out"
+}
+if [ "$preset" = Linux ] && [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+  bare
 else
   # With a screen Godot also writes project.godot anew, without its comments.
   kept="$(mktemp)"
   cp project.godot "$kept"
   trap 'cat "$kept" > project.godot; rm -f "$kept"' EXIT
-  "$godot" --audio-driver Dummy --path . --export-release "$preset" "$out"
+  shown=("$godot" --audio-driver Dummy --path . --export-release "$preset" "$out")
+  if [ -n "${CI:-}" ]; then
+    # Its graphics are virtual, and nobody would close a window that hangs. macOS has no `timeout`.
+    if ! perl -e 'alarm shift; exec @ARGV' 1500 "${shown[@]}" || [ ! -s "$out" ]; then bare; fi
+  else
+    "${shown[@]}"
+  fi
 fi
 # Godot may end with success although the export failed.
 [ -s "$out" ] || { echo "Godot wrote no app." >&2; exit 1; }
-printf '\nBuilt %s\n' "$out"
+baked="$(find .godot/exported -path '*/shader_baker/*' -name '*.cache' 2> /dev/null | wc -l)"
+printf '\nBuilt %s with %d files of baked shaders\n' "$out" "$baked"

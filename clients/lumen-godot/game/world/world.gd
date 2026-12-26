@@ -45,7 +45,7 @@ func enter(id: String) -> void:
 	if not ResourceLoader.exists("res://battlefields/%s/%s.tscn" % [id, id]): id = FALLBACK
 	if _wanted == id: return
 	_wanted = id
-	var scene := await _load("res://battlefields/%s/%s.tscn" % [id, id])
+	var scene := await fetch("res://battlefields/%s/%s.tscn" % [id, id])
 	# The visitor may have moved on while this one was loading.
 	if _wanted != id or scene == null: return
 	if battlefield: battlefield.queue_free()
@@ -62,7 +62,7 @@ func invite(side: String, id: String) -> void:
 	if _invited[side] == id: return
 	_invited[side] = id
 	var path := "res://companions/%s/%s.tscn" % [id, id]
-	var scene: PackedScene = await _load(path) if id and ResourceLoader.exists(path) else null
+	var scene: PackedScene = await fetch(path) if id and ResourceLoader.exists(path) else null
 	if _invited[side] != id: return
 	if side in _companions:
 		_companions[side].queue_free()
@@ -76,7 +76,8 @@ func invite(side: String, id: String) -> void:
 	seat(_lounging)
 	next.emote("hello")
 
-func _load(path: String) -> PackedScene:
+## await. Loads a scene beside the game.
+func fetch(path: String) -> PackedScene:
 	if path not in _loading:
 		if ResourceLoader.load_threaded_request(path) != OK: return load(path)
 		_loading.append(path)

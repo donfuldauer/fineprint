@@ -33,7 +33,12 @@ const float PAD = 32.0;
 // In a fragment COLOR already holds the texture, so the tint of the node comes from here.
 varying vec4 tint;
 
-void vertex() { tint = COLOR; VERTEX = lean_point(VERTEX - size * 0.5, lean) + size * 0.5; }
+void vertex() {
+	tint = COLOR;
+	// The mesh is a unit square that Godot scales afterwards, and leaning needs pixels.
+	vec2 whole = size + PAD * 2.0;
+	VERTEX = lean_point((VERTEX - 0.5) * whole, lean) / whole + 0.5;
+}
 
 float rounded(vec2 p, vec2 half_size, float r) {
 	vec2 q = abs(p) - half_size + r;

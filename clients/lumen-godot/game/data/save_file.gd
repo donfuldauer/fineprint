@@ -11,6 +11,7 @@ const COMPANIONS: PackedStringArray = ["ember", "tock", "pip", "umbra", ""]
 const SLEEVES: PackedStringArray = ["ember", "umbral", "prism", "gilded", "tidal", "static"]
 const STYLES: PackedStringArray = ["standard", "borderless", "comic", "glass", "retro"]
 const TIERS: PackedStringArray = ["low", "medium", "high", "ultra", "auto"]
+const DISPLAYS: PackedStringArray = ["borderless", "exclusive", "window"]
 const MOST_SIZE := 1024 * 1024
 
 ## Tests write elsewhere.
@@ -53,7 +54,9 @@ func _read_settings(s: Dictionary) -> void:
 	settings.auto_tap = _flag(s.get("auto_tap"), true)
 	settings.speed = _number(s.get("speed"), 0.6, 1.6, 1)
 	settings.pattern_halos = _flag(s.get("pattern_halos"), false)
-	settings.fullscreen = _flag(s.get("fullscreen"), false)
+	settings.display = _pick(DISPLAYS, s.get("display"), "borderless")
+	settings.picture_height = int(_number(s.get("picture_height"), -1, 8640, 0))
+	settings.window_height = int(_number(s.get("window_height"), 0, 8640, 0))
 
 static func _pick(list: PackedStringArray, value: Variant, otherwise: String) -> String: return value if value is String and value in list else otherwise
 static func _number(value: Variant, least: float, most: float, otherwise: float) -> float:

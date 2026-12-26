@@ -19,6 +19,7 @@ signal stack_hovered(key: String)
 signal emote_requested(kind: String)
 ## The next player has the device and may see the cards.
 signal reveal_requested
+signal exit_requested
 signal rematch_requested
 signal leave_requested
 
@@ -123,6 +124,7 @@ func open_menu() -> void:
 	sheet.fill(state)
 	sheet.log_requested.connect(open_log.bind(true))
 	sheet.menu_requested.connect(menu_requested.emit)
+	sheet.exit_requested.connect(exit_requested.emit)
 	sheet.auto_pass_changed.connect(auto_pass_requested.emit)
 	sheet.concede_requested.connect(func() -> void: AskSheet.ask(self, "Concede this match?", "Your opponents win and the match ends now.", "Concede", concede_requested.emit, true))
 	sheet.open(self)
