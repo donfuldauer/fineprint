@@ -7,6 +7,7 @@ extends Node
 ## match is in MatchFlow, what lies on the table in Table.
 
 const MATCH: PackedScene = preload("res://game/match/match.tscn")
+const LOADING: PackedScene = preload("res://game/loading/loading.tscn")
 const SEATS: MatchSeats = preload("res://game/match/seats.tres")
 
 ## Everything has loaded and the menu or the first match is open.
@@ -35,7 +36,11 @@ var _showcase: Collection
 var _screen := ""
 ## Counts starts, so that a slow one notices that it is out of date.
 var _starts := 0
+## Over the game while a place gets ready for its first match.
+var _cover: LoadingScreen
 var _quitting := false
+## Until the menu or a watched match is there.
+var _booting := true
 
 func _enter_tree() -> void:
 	# Before the stage gets ready.
@@ -45,6 +50,7 @@ func _enter_tree() -> void:
 func _ready() -> void:
 	get_tree().auto_accept_quit = false
 	_size_window()
+	if options.has("warm"): WarmUp.always = true
 	if options.number("quit", -1.0) >= 0.0: get_tree().create_timer(options.number("quit"), true, false, true).timeout.connect(quit)
 	Engine.time_scale = clampf(options.number("steps", 1.0), 1.0, 20.0)
 	# The clock only runs as fast as physics can follow, and Godot allows it a few steps a picture.
@@ -110,31 +116,68 @@ func _boot() -> void:
 	collection = _showcase
 	loading.tell("Raising the battlefield")
 	_fly(menu_view.menu(_aspect()))
-	await world.enter(MenuWriter.home(collection, save))
-	world.invite("mine", save.loadout.companion)
-	loading.tell("Lighting the candles")
-	await _warm_up()
+	var place := MenuWriter.home(collection, save)
+	var first := WarmUp.is_first()
+	if first:
+		# The place from the menu and from the table, the cards, the effects.
+		_new_unveil(loading, "Raising the battlefield for the first time").ends = [0.5, 0.65, 0.9, 1.0]
+	await world.enter(place)
+	if first: await world.invite("mine", save.loadout.companion)
+	else: world.invite("mine", save.loadout.companion)
+	if not first: loading.tell("Lighting the candles")
+	await _warm_up(world.unveil)
+	if first:
+		_drop_unveil(world.unveil)
+		WarmUp.remember(place)
 	_fly(menu_view.menu(_aspect()))
 	if options.has("watch"): await start(_watched())
 	else: menus.show_screen("home", _menu_state())
 	loading.leave()
+	_booting = false
 	started.emit()
 
-## await. Builds the pipelines of the graphics card before anything can wait for them: the first start
-## with a card takes longer. Other places and companions get ready when a match with them begins.
-func _warm_up() -> void:
-	var first := WarmUp.is_first() or options.has("warm")
-	if first: loading.tell("Lighting the candles. The first time takes longer")
+## await. Builds the pipelines of the graphics card before anything can wait for them. `unveil` is there
+## on the first start with a card, which takes longer. Other places get ready before their first match.
+func _warm_up(unveil: Unveil) -> void:
 	var table := table_view.table(_aspect(), true)
-	var rehearsal := Rehearsal.of(stage, table) if first else null
+	var rehearsal := Rehearsal.of(stage, table) if unveil != null else null
 	if rehearsal != null: add_child(rehearsal)
+	if unveil != null: await unveil.reveal()
 	# From both places of the camera, because only what is in the picture gets ready.
 	_fly(table)
+	if unveil != null:
+		unveil.take(world)
+		await unveil.reveal()
 	var warm_up := WarmUp.new()
 	add_child(warm_up)
-	await warm_up.run(vfx, collection.pack, world.catalog.sleeves, table_view.target, loading)
+	await warm_up.run(vfx, collection.pack, world.catalog.sleeves, table_view.target, loading, unveil)
 	if rehearsal != null: rehearsal.queue_free()
-	if first: WarmUp.remember()
+
+func _new_unveil(screen: LoadingScreen, step: String) -> Unveil:
+	var out := Unveil.new()
+	add_child(out)
+	world.unveil = out
+	if screen != null:
+		screen.tell(step)
+		out.advanced.connect(screen.tell_part.bind(step))
+	return out
+
+func _drop_unveil(unveil: Unveil) -> void:
+	if world.unveil == unveil: world.unveil = null
+	unveil.queue_free()
+
+## await. Hides the game while a place gets ready for its first match.
+func _cover_up() -> void:
+	if _cover == null:
+		_cover = LOADING.instantiate()
+		hud.get_parent().add_child(_cover)
+		_cover.tell("Raising the battlefield")
+		_cover.arrive()
+	await get_tree().create_timer(LoadingScreen.ARRIVAL, true, false, true).timeout
+
+func _uncover() -> void:
+	if _cover != null: _cover.leave()
+	_cover = null
 
 ## A match between computer players from the command line.
 func _watched() -> UiTypes.MatchSetup:
@@ -221,12 +264,22 @@ func _menu_state() -> UiTypes.MenuState: return MenuWriter.write(collection, sav
 
 func _preview(what: Dictionary) -> void:
 	if match_flow and not match_flow.state.over: return
-	if what.get("battlefield"): world.enter(what.battlefield)
+	if what.get("battlefield"): _preview_place(what.battlefield)
 	if "companion" in what: world.invite("mine", what.companion)
 	if what.screen != _screen:
 		_screen = what.screen
 		exhibit.show_card(MenuWriter.cover(collection, save) if _screen == "home" else null)
 	if what.get("card") or what.get("sleeve"): exhibit.show_card(what.get("card"), what.get("sleeve", ""))
+
+## A place that is new to the graphics card builds up piece by piece, and the menu goes on.
+func _preview_place(id: String) -> void:
+	if world.unveil != null or not WarmUp.is_new(id):
+		world.enter(id)
+		return
+	var unveil := _new_unveil(null, "")
+	await world.enter(id)
+	await unveil.reveal()
+	_drop_unveil(unveil)
 
 # ------------------------------------------------------------------------ match
 
@@ -254,6 +307,7 @@ func start(setup: UiTypes.MatchSetup) -> void:
 		"preferences": {"autoPass": save.settings.auto_pass, "autoTap": save.settings.auto_tap}}))
 	if turn != _starts: return
 	if not reply.ok():
+		_uncover()
 		if not menus.visible: menus.show_screen("play", _menu_state())
 		return menus.error(reply.error)
 	var first: Dictionary = reply.value
@@ -269,6 +323,15 @@ func start(setup: UiTypes.MatchSetup) -> void:
 	menus.hide_menus()
 	world.seat(false)
 	_fly(table_view.table(_aspect(), state.people() > 0), 2.2)
+	var fresh: Unveil = null
+	if WarmUp.is_new(place):
+		if not _booting: await _cover_up()
+		if turn != _starts: return
+		# Nobody sees the flight, and only what is in the picture gets ready.
+		_fly(table_view.table(_aspect(), state.people() > 0))
+		fresh = _new_unveil(loading if _booting else _cover, "Raising the battlefield")
+		# It may stand there already, from the menu.
+		fresh.take(world)
 	# All at the same time.
 	world.enter(place)
 	world.invite("mine", save.loadout.companion)
@@ -278,9 +341,14 @@ func start(setup: UiTypes.MatchSetup) -> void:
 	# The first picture of a new place can take long, so the table waits for it.
 	var rehearsal := Rehearsal.of(stage, table_view.table(_aspect(), state.people() > 0))
 	if rehearsal != null: add_child(rehearsal)
+	if fresh != null:
+		await fresh.reveal()
+		_drop_unveil(fresh)
 	await WarmUp.pictures(2)
 	if rehearsal != null: rehearsal.queue_free()
 	if turn != _starts: return
+	WarmUp.remember(place)
+	_uncover()
 	_open_table(state, host, first)
 	Sound.scene(place)
 	Sound.sfx("card.shuffle")
@@ -331,6 +399,7 @@ func _end_match() -> void:
 func leave() -> void:
 	_starts += 1
 	_end_match()
+	_uncover()
 	world.invite("theirs", "")
 	world.seat(true)
 	_fly(menu_view.menu(_aspect()), 1.8)

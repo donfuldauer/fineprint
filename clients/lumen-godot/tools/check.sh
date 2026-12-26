@@ -58,7 +58,7 @@ check_places() {
   run lab/ember_tock_test.tscn "$godot" --headless --path . --fixed-fps 60 res://lab/ember_tock_test.tscn
 }
 check_game() {
-  game files keyboard mouse handoff scenery "autopilot 8 3,0 7" secrets repeat
+  game files keyboard mouse handoff scenery newplace "autopilot 8 3,0 7" secrets repeat
   run "closing the window" tests/game/quit.sh
 }
 check_matches() {
