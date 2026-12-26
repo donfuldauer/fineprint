@@ -1,0 +1,62 @@
+# This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+# If a copy of the MPL was not distributed with this file, You can obtain one at
+# https://mozilla.org/MPL/2.0/.
+class_name Unveil
+extends Node
+## Shows new things a few at a time. The renderer builds the pipelines of everything that comes into
+## the picture before it draws the next one, which can take many seconds for a whole battlefield. Piece
+## by piece the picture keeps moving, and `advanced` tells how far it is.
+
+## Share of everything, from 0 to 1.
+signal advanced(part: float)
+
+## A picture that takes longer, in milliseconds, was slow because of what was new in it.
+const SLOW := 60
+
+## Where each call of `reveal` ends, when there are several.
+var ends: Array[float] = [1.0]
+var _from := 0.0
+
+## What waits, and the layers it had. No layer means that no camera sees it. Scripts use `visible` for
+## their own purposes, so that stays as it is.
+var _waiting: Array[GeometryInstance3D] = []
+var _layers: Array[int] = []
+
+## Hides what is visible below `root`. Only useful before its first picture.
+func take(root: Node) -> void:
+	for node: GeometryInstance3D in root.find_children("*", "GeometryInstance3D", true, false):
+		if node.layers == 0 or not node.is_visible_in_tree(): continue
+		_waiting.append(node)
+		_layers.append(node.layers)
+		node.layers = 0
+
+## await. Brings everything back.
+func reveal() -> void:
+	var end: float = ends.pop_front() if not ends.is_empty() else 1.0
+	var done := 0
+	# The renderer builds pipelines on all processors at once. Fewer things would leave some idle.
+	var least := clampi(OS.get_processor_count(), 4, 12)
+	var step := least
+	# More can be taken meanwhile.
+	while done < _waiting.size():
+		for i in range(done, mini(done + step, _waiting.size())): _give_back(i)
+		done = mini(done + step, _waiting.size())
+		advanced.emit(lerpf(_from, end, float(done) / _waiting.size()))
+		var before := Time.get_ticks_msec()
+		await PrintedTexture.drawn()
+		step = least if Time.get_ticks_msec() - before > SLOW else mini(step * 2, 32)
+	_from = end
+	_forget()
+
+## Whoever goes early leaves nothing hidden.
+func _exit_tree() -> void:
+	for i in _waiting.size(): _give_back(i)
+	_forget()
+
+func _give_back(i: int) -> void:
+	# Pieces of a place that was left in the meantime are gone.
+	if is_instance_valid(_waiting[i]) and _waiting[i].layers == 0: _waiting[i].layers = _layers[i]
+
+func _forget() -> void:
+	_waiting.clear()
+	_layers.clear()

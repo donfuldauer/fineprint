@@ -74,12 +74,13 @@ func _new_number() -> VfxNumber:
 	var one := number_scene.instantiate() as VfxNumber
 	add_child(one)
 	return one
-func warm_up(at: Vector3) -> void:
+func warm_up(at: Vector3, unveil: Unveil = null) -> void:
 	kit.refresh()
 	number(at, "0", "neutral")
 	var shown := arrows.keys().map(func(style: String) -> Node3D: return arrow(style))
 	for one: Node3D in shown: one.set_ends(at, at + Vector3.ONE)
-	await kit.warm_up(at)
+	if unveil != null: unveil.take(self)
+	await kit.warm_up(at, unveil)
 	for one: Node3D in shown: one.queue_free()
 	# Nothing of it may show when the loading screen fades.
 	for one in _numbers: one.time = 1000.0

@@ -159,13 +159,16 @@ func stream(act: VfxAct, scene: PackedScene, at: Vector3, options := {}) -> VfxP
 	return one
 
 ## await. See Vfx.warm_up.
-func warm_up(at: Vector3) -> void:
+func warm_up(at: Vector3, unveil: Unveil = null) -> void:
 	var shown := {}
 	for kind in pieces:
 		var piece := _take(kind)
 		piece.position = at
 		piece.fade = 0.01
 		shown[kind] = piece
+	if unveil != null:
+		unveil.take(self)
+		await unveil.reveal()
 	var sample := puff(SAMPLE, at)
 	# The first picture may be under way already.
 	for i in 3: await get_tree().process_frame

@@ -26,6 +26,8 @@ class Scenery:
 	func poke() -> void: _poke.call()
 
 var battlefield: Battlefield
+## Hides what arrives until it is revealed. Null when that isn't needed.
+var unveil: Unveil
 var _wanted := ""
 ## "mine" or "theirs" to a companion, and to the id that was asked for last.
 var _companions := {}
@@ -49,6 +51,7 @@ func enter(id: String) -> void:
 	if battlefield: battlefield.queue_free()
 	battlefield = scene.instantiate()
 	add_child(battlefield)
+	if unveil != null: unveil.take(battlefield)
 	var stage := Stage.of(self)
 	stage.apply_mood(battlefield.mood)
 	stage.flash(0.25)
@@ -68,6 +71,7 @@ func invite(side: String, id: String) -> void:
 	var next: Companion = scene.instantiate()
 	next.set_meta(&"label", UiCatalog.find(catalog.companions, id).name)
 	add_child(next)
+	if unveil != null: unveil.take(next)
 	_companions[side] = next
 	seat(_lounging)
 	next.emote("hello")
