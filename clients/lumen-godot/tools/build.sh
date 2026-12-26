@@ -79,5 +79,7 @@ else
 fi
 # Godot may end with success although the export failed.
 [ -s "$out" ] || { echo "Godot wrote no app." >&2; exit 1; }
+# Without baked shaders the folder doesn't exist.
+mkdir -p .godot/exported
 baked="$(find .godot/exported -path '*/shader_baker/*' -name '*.cache' 2> /dev/null | wc -l)"
 printf '\nBuilt %s with %d files of baked shaders\n' "$out" "$baked"
