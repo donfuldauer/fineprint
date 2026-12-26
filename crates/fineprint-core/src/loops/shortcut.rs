@@ -14,6 +14,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use fineprint_base::encode::{CanonicalEncode, put_variant};
 use fineprint_base::ids::PlayerId;
 
 use crate::choice::{ChoicePayload, ChoiceResponse};
@@ -616,6 +617,40 @@ pub struct ShortcutRound {
     current_end: u64,
 }
 
+impl CanonicalEncode for ShortcutItem {
+    /// A step 0 (player, choice), a repetition 1 (count, body) or a conditional action 2.
+    fn encode_canonical(&self, out: &mut Vec<u8>) {
+        match self {
+            ShortcutItem::Step(step) => {
+                put_variant(out, 0);
+                step.player.encode_canonical(out);
+                step.choice.encode_canonical(out);
+            }
+            ShortcutItem::Repeat { count, body } => {
+                put_variant(out, 1);
+                count.encode_canonical(out);
+                body.encode_canonical(out);
+            }
+            ShortcutItem::Conditional { description } => {
+                put_variant(out, 2);
+                description.encode_canonical(out);
+            }
+        }
+    }
+}
+
+impl CanonicalEncode for ShortcutRound {
+    /// The proposer, the proposed items, the turn order, the current end and the number of
+    /// responses so far (REQ-NFR-006). The rest follows from these.
+    fn encode_canonical(&self, out: &mut Vec<u8>) {
+        self.proposal.proposer.encode_canonical(out);
+        self.proposal.items.encode_canonical(out);
+        self.turn_order.encode_canonical(out);
+        self.current_end.encode_canonical(out);
+        (self.responded as u64).encode_canonical(out);
+    }
+}
+
 impl ShortcutRound {
     /// Opens the round. `turn_order` lists every player in turn order starting from the
     /// active player.
@@ -944,6 +979,7 @@ mod tests {
     //! CR 733.1b, 733.1c, 733.2a, 733.2b, 733.2c, 733.3).
 
     use super::*;
+    use fineprint_base::encode::encode_to_vec;
 
     fn p(n: u64) -> PlayerId {
         PlayerId::new(n)
@@ -1218,6 +1254,50 @@ mod tests {
                 limit: usize::MAX
             })
         );
+    }
+
+    /// The encoding in the match checkpoint (CR-098): the kind of the item, then every field of it.
+    #[test]
+    fn req_nfr_006_shortcut_items_are_encoded_in_full() {
+        let parts = |put: &dyn Fn(&mut Vec<u8>)| {
+            let mut out = Vec::new();
+            put(&mut out);
+            out
+        };
+        let body = vec![step(1, "a"), step(2, "b")];
+        assert_eq!(
+            encode_to_vec(&rep(3, body.clone())),
+            parts(&|out| {
+                put_variant(out, 1);
+                3_u64.encode_canonical(out);
+                body.encode_canonical(out);
+            })
+        );
+        assert_eq!(
+            encode_to_vec(&cond()),
+            parts(&|out| {
+                put_variant(out, 2);
+                "if.drawn.then.act".to_owned().encode_canonical(out);
+            })
+        );
+        let mut seen = std::collections::BTreeSet::new();
+        for item in [
+            step(1, "a"),
+            step(2, "a"),
+            step(1, "b"),
+            rep(1, vec![step(1, "a")]),
+            rep(2, vec![step(1, "a")]),
+            rep(1, vec![step(1, "b")]),
+            rep(1, vec![step(1, "a"), step(1, "a")]),
+            rep(1, vec![rep(2, vec![step(1, "a")])]),
+            cond(),
+            ShortcutItem::Conditional {
+                description: "if.lost".to_owned(),
+            },
+        ] {
+            assert!(seen.insert(encode_to_vec(&item)), "{item:?}");
+            assert_eq!(encode_to_vec(&item), encode_to_vec(&item.clone()));
+        }
     }
 
     // ---- Round (REQ-LOOP-001 item 4, CR 733.2b, CR 733.2c) ----

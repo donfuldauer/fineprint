@@ -1686,22 +1686,39 @@ impl World {
             self.cap_trigger_divisions(trigger, ability);
         }
         let inherent = std::mem::take(&mut self.play.inherent);
-        let placement = place_triggers(
+        let from = choices.next_request_id().get();
+        let placed = place_triggers(
             self,
             choices,
             apnap,
             pending
                 .iter()
                 .map(|(p, _)| p.clone())
-                .chain(inherent)
+                .chain(inherent.iter().cloned())
                 .collect(),
-        )?;
+        );
+        let placement = match placed {
+            Ok(placement) => placement,
+            Err(e) => {
+                if matches!(e, Interrupt::Pending(_)) {
+                    // REQ-NFR-006. None of them is on the stack yet.
+                    self.play.waiting = pending;
+                    self.play.inherent = inherent;
+                }
+                return Err(e);
+            }
+        };
+        // REQ-API-004. In a determinized fork the choices can still be those of the match.
+        let tell = self.play.viewers.as_ref().is_none_or(|viewers| {
+            let mut decided = choices.decided_since(from).iter().flatten();
+            decided.all(|d| viewers.iter().all(|&v| v == d.decider))
+        });
         // CR 603.8, 113.2c. The board is still the one on which the state triggers triggered.
         let state_key = |w: &World, t: &PendingTrigger| {
             let source = t.source.filter(|_| t.origin == TriggerOrigin::State)?;
             Some(w.limit_key(source, &t.ability_id))
         };
-        for s in &placement.stacked {
+        for (n, s) in placement.stacked.iter().enumerate() {
             let t = &s.trigger;
             self.report_costed_modes(t);
             let a = t
@@ -1748,7 +1765,7 @@ impl World {
                     fault = Some(DefinitionError::new("division needs one per recipient"));
                     break;
                 }
-                division.extend(crate::effects::choose_division(
+                let chosen = crate::effects::choose_division(
                     self,
                     choices,
                     &ctx,
@@ -1756,7 +1773,19 @@ impl World {
                     t.controller,
                     total,
                     targets,
-                )?);
+                );
+                if matches!(chosen, Err(Interrupt::Pending(_))) {
+                    // REQ-NFR-006. This one and the later ones aren't on the stack yet.
+                    for s in &placement.stacked[n..] {
+                        let t = s.trigger.clone();
+                        let sourced = pending.iter().find(|(p, _)| *p == t);
+                        match t.snapshot.as_deref().or(sourced.map(|(_, a)| a)) {
+                            Some(a) => self.play.waiting.push((t.clone(), a.clone())),
+                            None => self.play.inherent.push(t),
+                        }
+                    }
+                }
+                division.extend(chosen?);
             }
             if let Some(e) = fault {
                 // Only this trigger is left out. A state trigger stays used, or it would trigger
@@ -1787,6 +1816,12 @@ impl World {
                 instructions: vec![],
                 targets: vec![],
             });
+            if tell && !s.modes.is_empty() {
+                let decider = self.play.control.controller_of(t.controller);
+                self.play
+                    .trigger_modes
+                    .insert(id, (decider, s.modes.clone()));
+            }
             self.bind(id, script, &s.targets)?;
             if let (Some(source), Some(ability)) = (t.source, a) {
                 self.begin_trigger_reveal(source, ability, id)?;
