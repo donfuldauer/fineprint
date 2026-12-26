@@ -2063,6 +2063,7 @@ impl World {
             AbilityAST::Keyword(k) if k.keyword.eq_ignore_ascii_case(action_kind) => Some(k),
             _ => None,
         })?;
+        let a = crate::keywords::normalized(a);
         let v = a.params.as_ref()?.get("cost")?;
         if let Some(s) = v.as_str() {
             return ManaCostDSL::parse(s).ok();

@@ -268,7 +268,7 @@ fn entry_keyword_abilities(abilities: &[AbilityAST]) -> Vec<AbilityAST> {
                     | "REMADE"
                     | "DAYBOUND_AND_NIGHTBOUND"
             )
-            && let Ok(e) = crate::keywords::KeywordRegistry::with_all().expand(k)
+            && let Ok(e) = combat::ALL_KEYWORDS.expand(k)
         {
             expanded.extend(e.abilities);
         }

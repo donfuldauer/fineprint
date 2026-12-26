@@ -801,6 +801,31 @@ mod tests {
         }
     }
 
+    /// REQ-DSL-014. CR 701.58a, 702.5a, 702.21a, 702.168a. Every keyword that the engine itself
+    /// writes for a predefined token or a face-down permanent has a macro that takes it.
+    #[test]
+    fn req_dsl_014_keywords_that_the_engine_writes_work() {
+        use crate::effects::StateHost;
+        let mut found = std::collections::BTreeSet::new();
+        for a in load_abilities().unwrap().into_values().flatten() {
+            if let AbilityAST::Keyword(k) = a {
+                let expansion = crate::keywords::ALL_KEYWORDS.expand(&k);
+                assert!(expansion.is_ok(), "{k:?}: {expansion:?}");
+                found.insert(k.keyword);
+            }
+        }
+        // The Roles are Auras.
+        assert!(found.contains("ENCHANT"), "{found:?}");
+        for (profile, wards) in [("CLOAK", 1), ("DISGUISE", 1), ("MORPH", 0), ("MANIFEST", 0)] {
+            let (mut w, id) = world(0, 0);
+            w.permanents.set_face_down(id, true).unwrap();
+            w.set_face_down_profile(id, profile).unwrap();
+            w.targeted(crate::api::test_support::P2, ObjectId::new(900), id)
+                .unwrap();
+            assert_eq!(w.play.waiting.len(), wards, "{profile}");
+        }
+    }
+
     #[test]
     // REQ-DSL-010. A valid token has the definition, and so the id, that decoding the same JSON
     // gives.

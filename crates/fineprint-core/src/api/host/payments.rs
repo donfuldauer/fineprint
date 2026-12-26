@@ -365,7 +365,7 @@ impl World {
                     {
                         continue;
                     }
-                    if let Ok(mut e) = keywords::KeywordRegistry::with_all().expand(k) {
+                    if let Ok(mut e) = keywords::ALL_KEYWORDS.expand(k) {
                         // CR 601.2b. Conditions on the generated ability (such
                         // as surge or spectacle) gate the cost itself.
                         e.abilities.retain(|a| {

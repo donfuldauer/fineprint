@@ -4,7 +4,7 @@
 
 //! Minimal two-seat smoke host. Generated casts start with paid costs.
 use crate::api::SpellTrial;
-use crate::keywords::KeywordRegistry;
+use crate::keywords::ALL_KEYWORDS;
 use crate::layouts::{
     CastChoice, FaceUp, Layout, LayoutQuery, MeldLayout, MutateLayout, PreparationLayout,
     RoomDoors, RoomLayout, RoomQuery, StationLayout, base_characteristics,
@@ -200,7 +200,6 @@ fn plan_face(d: &CardDefinitionDSL, index: u32) -> Result<Plan, String> {
         characteristics(d, zone)
     };
     let initial = placement(d);
-    let mut registry = None;
     let mut seen = std::collections::BTreeSet::new();
     for a in d
         .faces
@@ -225,12 +224,7 @@ fn plan_face(d: &CardDefinitionDSL, index: u32) -> Result<Plan, String> {
                     return Err("opening action takes no parameters".into());
                 }
             } else {
-                // The host accepts either a cost list or compact printed mana for these
-                // special actions. Validate the latter through the same cost-list macro.
-                registry
-                    .get_or_insert_with(KeywordRegistry::with_all)
-                    .expand(&crate::keywords::normalized(k))
-                    .map_err(|e| e.to_string())?;
+                ALL_KEYWORDS.expand(k).map_err(|e| e.to_string())?;
             }
         }
         for zone in a.base().functions_in.iter().flatten() {

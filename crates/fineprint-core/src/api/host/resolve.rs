@@ -725,6 +725,8 @@ impl World {
                 if let AbilityAST::Keyword(k) = a
                     && k.keyword == "GIFT"
                 {
+                    // Gift has no short form.
+                    #[allow(clippy::disallowed_methods)]
                     let args = crate::keywords::KeywordArgs::new(k);
                     let kind = args
                         .raw("kind")

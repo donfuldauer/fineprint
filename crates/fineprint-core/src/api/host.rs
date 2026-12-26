@@ -1891,4 +1891,6 @@ mod growing_loops_tests;
 #[cfg(test)]
 mod inline_tokens_tests;
 #[cfg(test)]
+mod short_forms_tests;
+#[cfg(test)]
 mod undefined_x_tests;
