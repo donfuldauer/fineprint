@@ -17276,6 +17276,8 @@ module follows the [published Oathbreaker rules](https://oathbreakermtg.org/rule
 
 ## Bug sweep — a cost pick never uses up the source's own {T}
 
+**Amended by** "#385 — The source can pay its own sacrifice before its {T}": the exclusion now holds only for picks that tap or untap.
+
 **Decision.** While the source's TAP_SOURCE or UNTAP_SOURCE item, also inside COMPOSITE, is unpaid, the live host does not list the source for picks that tap, untap or move permanents. Items keep their listed order. The item counts as paid even if a replacement effect kept the permanent from becoming tapped or untapped (CR 118.11).
 
 **Rationale.** CR 601.2h allows any order, so a payable activation must not be lost to the lowest-id pick.
@@ -18683,6 +18685,80 @@ The sandbox still accepts an injected trigger with such a mode. It is placed lik
 **Rationale:** REQ-API-005 pins every definition instantiated in the match. The final state doesn't have them all, and playback can't tell which of those it lacks a log should have pinned.
 
 **Alternatives:** keeping the pins only where the parent game resumes, as a rewind does (it misses the token that the main game makes in the action that starts the subgame, specializations and restarts); accepting unpinned dropped definitions without a list (silent, against R11 and the issue); refusing them (older logs would stop loading); replaying the log at export to collect the pins (slow); a format version for the new header (the layout doesn't change).
+
+## #385 — The source can pay its own sacrifice before its {T}
+
+**Decision:** "Sacrifice a creature, {T}" is payable when the source is the only creature. This supersedes the exclusion of the source from moving picks in "Bug sweep — a cost pick never uses up the source's own {T}"; for picks that tap, the exclusion stays. One function, `candidates` in `casting/activate.rs`, decides this for offers, previews, payment, mana abilities, COMPOSITE and Foods. While an own {T} or {Q} of the source is unpaid:
+
+- *Picks that tap a permanent* (`TAP_OBJECTS`, crew and saddle, waterbend) leave the source out.
+- *Picks that move permanents* (sacrifice, return to hand, exile, a Food) list the source last, and only if all its unpaid symbols can be paid now, in listed order, and it fits the pick once they are. So "sacrifice an untapped creature, {T}" does not list it, "sacrifice a tapped creature, {T}" does. An exile counts whatever zone it names, because its filter can list the battlefield too.
+- *If the source is picked to move*, all its unpaid symbols are paid immediately before. Their listed items are skipped later, each once, and `costs_paid` keeps the listed order. Afterwards everything picked is checked again, because a replacement may have moved or changed it. If something no longer fits, the cost is unpayable and everything is reversed.
+- *Paid* is tracked (`OwnSymbols`), not read from the status, because a replacement can keep a permanent from becoming tapped (CR 118.11). `World` tracks a whole activation cost. For a host that tracks nothing, one `pay_cost_node` call tracks its own node.
+
+**Readings where the issue is silent:**
+
+- *Last only while a symbol is unpaid.* After a paid {T}, as in "{T}, sacrifice a creature", the default is still the lowest id, which may be the source. Putting it last there too would make costs unpayable that are offered today: "{T}, sacrifice a creature, sacrifice an artifact" with a creature as the source (lowest id) and one artifact creature. #448 applies "the source only when nothing else suffices" there as well, once its search for an assignment makes that safe.
+- *A source that has to be tapped before it can pay {Q}* stays a candidate for a pick that taps. "Tap an untapped artifact, {Q}" inside a COMPOSITE is offered and paid that way today, and no cost offered before may stop being offered. So a pick that taps leaves the source out only while its next symbol can be paid now. The same cost at top level is still not offered, because the check of the source's status before the offer is kept.
+- *That check now looks at the first listed symbol only*, up to the limit below. It refused every cost with both {T} and {Q}, which can be paid one after the other.
+- *Mana abilities:* the fixed lists gain only "sacrifice this, {T}". Others belong to #449.
+- *At most four symbols are paid early* (`MAX_EARLY_SYMBOLS`). Card definitions are untrusted, and finding out whether the source can move pays all its unpaid symbols on a scratch copy, for every moving pick: 20 sacrifices with 200 symbols took 48 seconds to pay. Four leaves room for {T} and {Q} twice. The number is that of the whole cost, not of what is still unpaid, so offers, previews, questions and payment agree. With more symbols everything is as before this change: no scratch copy, no early payment, each symbol is paid when its item comes, the source is left out of a moving pick while its next symbol can be paid and is an ordinary candidate otherwise, and a cost with both {T} and {Q} at top level is not offered.
+- *The source is not tried when other objects are enough.* It is last, so a preview or an automatic pick that finds enough other objects (their number, their total mana value, one Food) takes the same ones without the scratch copy. Only the question for the payer always lists it.
+- *After "{T}, {Q}"*, when all symbols are paid and the source is ready for the first one again, it comes last in picks that tap, untap or move permanents from the battlefield. Before this change previews left it out there, so a later part of the cost still found it: "{T}, {Q}, sacrifice an artifact, remove a counter from this" inside a COMPOSITE with one other artifact. By id the preview would take the source, and an offer made before would be lost.
+- *Costs paid while something resolves* (`UNLESS`) track the symbols inside one COMPOSITE. A {T} and a sacrifice as separate items of such a cost behave as before.
+
+**Rationale:** CR 601.2h lets a player pay costs in any order, so the source can be tapped first and then sacrificed. CR 118.3 forbids tapping a tapped permanent, hence the exclusion from picks that tap.
+
+**Alternatives:** paying {T} first always (changes the order of `costs_paid` and of events for every cost); listing the source by id (the default would sacrifice it although another object suffices); inferring payment from the tapped status (wrong when a replacement applies); refusing costs above the limit (would lose offers made before); searching for the best assignment of all picks (#448).
+
+**Consequences:** #448 and #449 extend `candidates` instead of copying it. While an own symbol is unpaid, a moving pick of a preview that needs the source and each question for a moving pick cost one more scratch copy of the match. Known and unchanged: a question replays the activation from its start, so the payment of a cost with hundreds of separate picks takes time that grows with the square of their number or faster, with or without {T}.
+
+## #446 — An ability with an instruction that the host can't run is a fault at registration
+
+**Decision:** a definition is UNSUPPORTED, and an override is refused, if any of its abilities has an instruction or is a mana ability that the live host can never run. This is a matter of engine support, so no CR rule applies.
+
+1. *One judge.* `unsupported_in` in `api/host/instructions.rs` finds the first unsupported instruction and, for a native effect, the registry's error. Play asks it through `supported`, `first_unsupported` and `unsupported_in_script`, and so does the walk of #442. Registration has no list of its own. The match has an arm for every operation, so a new one doesn't compile before someone decides about it. Today only a `NATIVE_EFFECT` can be unsupported: an unknown `id@version`, or a claim of layers or rule kinds that its registration doesn't declare.
+2. *What is judged.* The effect and the modes of a `SPELL`, `ACTIVATED` or `TRIGGERED` ability and every `INSTEAD` body of a `REPLACEMENT` ability, with nested bodies, branches that may never be taken, and delayed and reflexive triggers. The walk reaches granted abilities, abilities in the parameters of a keyword, those that a keyword stands for and those of an inline token as abilities of their own. Only an object that the DSL reads as an ability counts, as in #447. All faces and all card types are included, so a spell ability on a land too.
+3. *Mana abilities.* An activated ability with `isManaAbility: true` is judged by the adapter that runs it, `World::fixed_production`, and not by the registry. The adapter accepts `native.mana.reveal_top` and the older ids `test.add_mana`, `core.add_mana` and `add_mana`, which the registry doesn't have. Its set is unchanged. It returns a reason that costs nothing to make (`NoMana`), and only registration turns it into words. A triggered mana ability runs like any other trigger, so the registry judges it.
+4. *`INSTEAD` bodies* belong here. Which events and operations play reads at all stays with #406.
+5. *Fault.* The id of the card's ability, then the kind and the id of the ability that has the problem, then the operation, and `id@version` for a native effect: `a0: TRIGGERED ability a0: NATIVE_EFFECT: unknown native effect native.nope@1`. A mana ability names the cost item, the target, the mode, the loyalty ability or the output. An ability that a keyword stands for has the keyword in its id, such as `WARD.k0`. A spell gets this text instead of "unsupported spell or missing legal targets".
+6. *Order.* Planning, tokens, the other faults of the walk, then this one, then the trial. So no earlier text changes.
+7. *Play is unchanged*, also for a card that `Warn` lets in. What was silent stays silent: such a trigger doesn't trigger, such an activated ability or spell isn't offered, and such a replacement doesn't apply. An unknown native effect in a mode of a trigger is left out with `DEFINITION_ERROR` and the rest of the mode happens. The supported part of a dropped ability isn't run.
+
+**Readings**
+
+- *Costs of a mana ability.* If each item could be paid but not their combination (`TAP_SOURCE` twice), no item is named. Play has never offered such an ability.
+- *The zone of a mana ability* (`functionsIn`) isn't part of the adapter's judgement. It is left to #449.
+- *Tokens.* The abilities of an inline token come from the engine's table or are keywords without parameters, and all of them work today. The walk judges them anyway, so an addition to the table can't escape it. `CREATE_PREDEFINED_TOKEN` isn't followed, because its abilities are the engine's own; a test covers all of them. `CREATE_COPY_TOKEN.except` has no key that adds an ability.
+- *Exemptions.* No keyword needs one: the host runs no unregistered instruction of a keyword by a procedure of its own.
+- *Keyword actions.* Of the action macros only `ACTIVATE` stands for an unregistered native effect (`native.action.activate`). An ability that uses it is refused; a spell with it already was.
+- *An unknown version that worked.* The procedure for `INSTEAD` on `DESTROYED` compares only the id of `native.damage.remove_all`. So on `main` it also ran three forms that are refused now: version 2, version 1 with `"layers":["7c"]`, and version 1 with `"ruleKinds":["PROHIBITION"]`. An unregistered `id@version` and a claim that the registration doesn't declare have no defined meaning (REQ-DSL-015). The same call is already refused in a spell. No committed, demo, Lumen or keyword definition uses these forms.
+
+**Measured** (throwaway comparison of the registration of 4,036 definitions with the code before this change). 36 change from AUTO_PARSED to UNSUPPORTED, none the other way, and 6 that were UNSUPPORTED already get the new text.
+
+| Source | Definitions | Newly refused |
+| --- | --- | --- |
+| Committed definition files, those of the Lumen client included | 210 | 0 |
+| Demo pack and Lumen pack, with recruits and borrowed cards | 123 + 216 | 0 |
+| What the parser makes from the texts of its tests | 370 | 3 |
+| 641 parameter sets for all 192 keyword macros: printed on a creature and on a sorcery, granted by a static ability and by a spell | 2,564 | 0 |
+| Parsed mana abilities: 14 costs on 3 card types | 42 | 33 |
+| Predefined tokens, their abilities, and inline tokens with each phrase of the table and each keyword name | 511 | 0 |
+
+- The 3 parsed ones are a spell ability with `native.choice.store@1`, put on a land. The registry doesn't have that native effect. On a creature or a sorcery the trial refused it before.
+- The 33 are 11 costs that the adapter can't pay: life (twice), mana (three times), untapping, discarding, sacrificing another permanent (twice), and two combinations: `TAP_SOURCE` twice, and "sacrifice this, {T}". The three costs that it can pay stay accepted. The comparison ran before #385 was merged. Since then the adapter also runs "sacrifice this, {T}", so registration accepts it without a further change: 10 of the 11 costs, 30 of the 42 definitions and 33 of the 4,036 are still refused.
+
+A second, independent comparison covered about 17,000 definitions. 172 are newly refused, and none of them is committed, demo or Lumen. They include:
+
+- 136 parsed mana abilities whose cost the adapter couldn't pay at that time (before #385, as above);
+- 32 instances of `BACKUP`, `FORECAST` and `SOLVED` that hold a mana ability with a mana cost;
+- 3 with `native.choice.store@1` on a land;
+- the action `ACTIVATE`.
+
+**Rationale:** REQ-ING-007, REQ-ING-008, REQ-DSL-015. "The engine SHALL NOT silently run a card with a definition that is missing or incomplete." Play dropped such an ability whole, and the card still counted as usable.
+
+**Existing replays and saves:** loading a log registers the definitions again, so a log with a card that is refused now doesn't load, unless its format accepts UNSUPPORTED cards. Saves are unaffected: restoring uses the definitions in the save, and play is unchanged.
+
+**Alternatives:** waiting for a trial of every ability (#428; a trial misses the branches that it doesn't take); PARTIAL instead of UNSUPPORTED (a deck could still use the card, and the ability would still be dropped); running the supported part of the ability in play (it changes what the card does without telling anyone); a list of operations for registration (rejected in #442, because it could disagree with play).
 
 ## #421 — Triggers, open actions, subgames and other live state in the match checkpoint
 

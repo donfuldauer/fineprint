@@ -277,7 +277,7 @@ impl World {
             last_players,
             departed,
             sneak,
-            source_symbol,
+            own_symbols,
             cost_actions,
             activating,
             paying_on_resolution,
@@ -378,7 +378,7 @@ impl World {
         put(
             "costs",
             &(
-                (source_symbol, cost_actions, activating, nested_cost),
+                (own_symbols, cost_actions, activating, nested_cost),
                 (paying_on_resolution, announced_sacrifices, delayed_costs),
             ),
         );

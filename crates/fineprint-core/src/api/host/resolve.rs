@@ -197,15 +197,7 @@ impl Script {
                 .any(|m| super::undefined_x::uses_x(&m.targets))
     }
     fn supported(&self) -> bool {
-        self.effect
-            .iter()
-            .chain(
-                self.modes
-                    .iter()
-                    .flat_map(|s| s.modes.iter())
-                    .flat_map(|m| m.effect.iter()),
-            )
-            .all(super::instructions::supported)
+        super::instructions::unsupported_in_script(&self.effect, self.modes.as_ref()).is_none()
     }
 }
 
@@ -679,7 +671,7 @@ impl World {
     /// Whether each item of the cost of `a` can be paid by itself.
     fn activation_items(&self, req: &CastRequest, a: &ActivatedAbilityAST) -> bool {
         let mut scratch = self.clone();
-        scratch.play.source_symbol = self.source_symbol(req);
+        scratch.play.own_symbols = self.request_symbols(req);
         a.cost.iter().all(|c| {
             // Mana costs, waterbend included, wait for the mana abilities (CR 601.2g):
             // `affordable_with` checks them.
