@@ -649,7 +649,7 @@ impl World {
         for a in &f.characteristics.abilities {
             if let AbilityAST::Keyword(k) = a
                 && k.keyword.eq_ignore_ascii_case("WARD")
-                && let Ok(expanded) = crate::keywords::KeywordRegistry::evergreen().expand(k)
+                && let Ok(expanded) = crate::keywords::ALL_KEYWORDS.expand(k)
             {
                 for trigger in expanded.triggered() {
                     let waiting = WaitingTrigger {
@@ -1284,6 +1284,8 @@ impl World {
             if !crate::keywords::was_cast_with(history, &k.keyword.to_ascii_lowercase()) {
                 continue;
             }
+            // Neither keyword has a short form.
+            #[allow(clippy::disallowed_methods)]
             let args = crate::keywords::KeywordArgs::new(k);
             if matches!(k.keyword.as_str(), "IMPENDING" | "ESCAPE") {
                 let counters = if k.keyword == "IMPENDING" {
@@ -1385,7 +1387,7 @@ impl World {
             if !matches!(k.keyword.as_str(), "DASH" | "BLITZ" | "WARP") {
                 continue;
             }
-            let expansion = match crate::keywords::KeywordRegistry::with_costs().expand(k) {
+            let expansion = match crate::keywords::ALL_KEYWORDS.expand(k) {
                 Ok(expansion) => expansion,
                 Err(e) => {
                     self.report_keyword(id, k, &e.to_string());
@@ -1427,7 +1429,7 @@ impl World {
         }) else {
             return Ok(());
         };
-        let expansion = match crate::keywords::KeywordRegistry::with_costs().expand(keyword) {
+        let expansion = match crate::keywords::ALL_KEYWORDS.expand(keyword) {
             Ok(expansion) => expansion,
             Err(e) => {
                 let keyword = keyword.clone();
@@ -1844,7 +1846,7 @@ mod registration_tests {
         let AbilityAST::Keyword(k) = keyword_counter_ability("SOULBOND") else {
             unreachable!()
         };
-        crate::keywords::KeywordRegistry::with_all()
+        crate::keywords::ALL_KEYWORDS
             .expand(&k)
             .unwrap()
             .triggered()[0]
@@ -1930,6 +1932,10 @@ mod registration_tests {
     }
 
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "compares with the macros themselves"
+    )]
     fn req_dsl_014_shared_builtins_preserve_independent_expansions() {
         use crate::api::host::combat::ALL_KEYWORDS;
         use crate::keywords::KeywordRegistry;

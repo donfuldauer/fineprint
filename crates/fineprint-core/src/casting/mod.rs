@@ -122,11 +122,11 @@ mod copies_tests;
 
 pub use crate::mana::PaymentMethodOffer;
 pub(crate) use activate::{cost_candidates, pay_composite_with_choices, still_payable};
-pub(crate) use announce::announce_with_entwine;
 pub use announce::{
     AnnounceOutcome, CastKind, CastRequest, CastState, CastStep, CostChoice, CostSpec, ModeSpec,
     Proposal, RolledBack, StopReason, TargetSlotSpec, announce,
 };
+pub(crate) use announce::{CostHints, announce_with};
 pub use copies::{
     ChangeMode, ChangeOutcome, ChangeRequest, CopyForEachOutcome, CopyForEachRequest, CopyOutcome,
     CopyRefusal, CopyRequest, CopyState, NewTargets, StackObjectKind, StackObjectView,
