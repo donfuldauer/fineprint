@@ -273,6 +273,8 @@ impl Engine {
     /// Replay all checkpoints or a prefix, reporting mismatches without silently
     /// substituting a different definition for an unregistered card. After a prefix,
     /// `unconfirmedDefinitions` lists the pinned tokens and copies it has not created yet.
+    /// `unpinnedDefinitions` lists the definitions the match made and dropped that an older log
+    /// does not pin.
     pub fn load(&mut self, bytes: &[u8], limit: Option<usize>) -> Result<Value, String> {
         let log = ReplayLog::decode(bytes).map_err(err)?;
         let cards: Vec<_> = log
@@ -288,7 +290,8 @@ impl Engine {
         Ok(
             json!({"session":loaded.session.map(|s|s.0),"stateHash":loaded.state_hash,
             "appliedActions":loaded.applied_actions,"drift":loaded.drift.entries.iter().map(ToString::to_string).collect::<Vec<_>>(),
-            "unconfirmedDefinitions":loaded.unconfirmed_definitions}),
+            "unconfirmedDefinitions":loaded.unconfirmed_definitions,
+            "unpinnedDefinitions":loaded.unpinned_definitions}),
         )
     }
 

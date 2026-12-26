@@ -667,7 +667,7 @@ impl World {
                 use crate::replacement::{AmountOp, Modification};
                 Action::Modify(match set.first_key_value().map(|(k, v)| (k.as_str(), v)) {
                     Some(("to", FilterValue::Zone(z))) => Modification::SetDestination(
-                        crate::effects::zone_kind(*z).ok_or_else(|| reject(z))?,
+                        crate::effects::destination("MODIFY_EVENT", *z).map_err(reject)?,
                     ),
                     Some(("multiply", FilterValue::Int(n))) if *n >= 0 => {
                         Modification::Amount(AmountOp::Mul(*n))
@@ -839,5 +839,46 @@ mod tests {
         );
         shield["replaceWith"] = json!([{"op":"SKIP"}]);
         w.inject_replacement(&ctx, &shield).unwrap();
+    }
+
+    // REQ-API-003, REQ-DSL-009. CR 112.1. A frozen replacement can't send an object to the stack either,
+    // and its matcher may name it.
+    #[test]
+    fn req_dsl_009_sandbox_rejects_what_is_no_destination() {
+        let (mut w, id) = world(3, 0);
+        let ctx = super::super::environment::context(P1, id);
+        let to = |zone: &str| {
+            json!({
+                "kind":"REPLACEMENT","abilityId":"away",
+                "match":{"event":"LEAVES_BATTLEFIELD","filters":{"to":"STACK"},
+                    "affected":{"ref":"SELF"}},
+                "replaceWith":[{"op":"MODIFY_EVENT","set":{"to":zone}}]
+            })
+        };
+        let before = w.replacements.ids().len();
+        for zone in ["STACK", "ANTE", "OUTSIDE_GAME"] {
+            let why = w.inject_replacement(&ctx, &to(zone)).unwrap_err();
+            let part = format!("MODIFY_EVENT to {zone}");
+            assert!(why.to_string().contains(&part), "{why}");
+            assert_eq!(w.replacements.ids().len(), before);
+        }
+        w.inject_replacement(&ctx, &to("EXILE")).unwrap();
+        assert_eq!(w.replacements.ids().len(), before + 1);
+        // One that is read at each event is left out there, with a fault.
+        let mut live = to("STACK");
+        live["match"] = json!({"event":"ZONE_CHANGE","filters":{"to":"GRAVEYARD"},
+            "affected":{"ref":"SELF"}});
+        w.inject_replacement(&ctx, &live).unwrap();
+        let card = w.zones.object(id).unwrap().card;
+        let destroy = serde_json::from_value(json!({"op":"DESTROY","objects":{"ref":"SELF"}}));
+        w.instruction(
+            &mut crate::choice::ChoiceContext::auto_default(),
+            &ctx,
+            &destroy.unwrap(),
+        )
+        .unwrap();
+        let moved = w.zones.object_of_card(card).unwrap();
+        assert_eq!(w.zones.object(moved).unwrap().zone, ZoneId::Graveyard(P1));
+        assert_eq!(super::super::host_tests::faults(&w).len(), 1);
     }
 }

@@ -291,6 +291,11 @@ export interface ReplayResult {
    * created yet, so nothing confirms their hashes. Empty after a full replay and on drift.
    */
   unconfirmedDefinitions?: string[];
+  /**
+   * Ids, ascending, of definitions that the replayed match made but no longer has, such as tokens
+   * of a finished subgame, and that the log does not pin. Only older logs have them. Empty on drift.
+   */
+  unpinnedDefinitions?: string[];
 }
 export interface ObjectBreakdown extends Data {
   object: CardView;

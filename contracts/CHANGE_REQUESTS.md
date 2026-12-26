@@ -2148,3 +2148,58 @@ no draw ran for 1,000,000 checks, and the match looked frozen
 Consumers affected: hosts that implement `HeartbeatHost` and create objects in a
 check should override the new method. Clients see a pause earlier than before.
 Saves and replays keep their format.
+
+## CR-106 — Live hosts refuse `ModeAST.cost` on triggered abilities (#447)
+Requested by: #447   Kind: additive   Status: open
+
+Change: a note on CR-051, which added the optional `cost` to every mode. A live
+host refuses it on a mode of a `TRIGGERED` ability: registration makes the
+definition UNSUPPORTED, and an override with it is rejected. If the format's
+policy lets such a card in, `CHOOSE_MODES` doesn't offer that mode and an
+`EngineFaultEvent` of kind `"DEFINITION_ERROR"` is reported (CR-104). If too few
+modes are left, the trigger is removed with `RemovedReason::DefinitionError`. The
+schema does not change, and the parser still reads the member there.
+
+Modes of spells and activated abilities are unchanged: a selected mode adds its
+cost, and `CHOOSE_MODES.mode_costs` lists it. The modes of a `CHOOSE_MODE`
+instruction have no `cost`, so they are not affected.
+
+Why: REQ-ING-008, REQ-DSL-006, REQ-EVENT-002. No step of putting a triggered
+ability on the stack determines or pays a cost (CR 603.3c, 603.3d), so the mode
+happened for free (docs/DECISIONS.md "#447 — A cost on a mode of a triggered
+ability is refused").
+
+Consumers affected: authors and parsers write an optional payment in a trigger
+with `MAY` or `UNLESS` in its effect. Saves and replays keep their format.
+
+## CR-112 — Replay header pins dropped definitions, and `unpinnedDefinitions` (#437)
+Requested by: #437   Kind: additive   Status: open
+
+Change: `ReplayLoadResult` (SRS §13.2, REQ-API-005) gains
+`unpinned_definitions: Vec<String>`. In the binding result of `loadReplayLog` it
+is `unpinnedDefinitions`, an array of strings (TypeScript: optional member of
+`ReplayResult`; C#: init property `UnpinnedDefinitions` of `ReplayResult`, empty
+by default; its constructor does not change).
+
+`definitionHashes` of an exported header now holds every definition instantiated
+in the match, also those that the match no longer has: of a finished subgame, of a
+card before it was specialized, and of a game before it was restarted. An id keeps
+the first hash it was pinned with. So every prefix of an exported log loads.
+
+`loadReplayLog` still refuses a log without a matching pin for a definition of the
+replayed state, a rewound timeline, a deck list or the Intrigue name catalog. A
+definition that the replayed match made and dropped, and that the log does not
+pin, does not refuse the load: its id is listed, ascending, in the new member. A
+pin with another hash is refused as before. The member is empty on any drift and
+for logs of the new exporter.
+
+The replay format and its version, the state hashes and the drift entries do not
+change.
+
+Why: REQ-API-005. The pins of a finished subgame were lost, so a prefix that ended
+inside the subgame was refused.
+
+Consumers affected: Rust code that builds a `ReplayLoadResult` literal or
+destructures it exhaustively must add the field. Binding clients may ignore the
+new member. Existing logs load as before; a prefix that was refused for a missing
+pin stays refused, until the match is recorded again.

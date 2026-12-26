@@ -790,3 +790,36 @@ fn req_core_001_unrelated_abilities_change_nothing() {
     let w = checked(w, &[]);
     assert_eq!(zone_of(&w, c), ZoneId::Graveyard(P1));
 }
+
+/// REQ-DSL-009, REQ-CAST-002, REQ-SBA-001. CR 112.1, 614.6, 704.5g. A state-based move isn't sent to the
+/// stack, neither by a changed destination nor by an instruction instead of the move. The fault of
+/// the first names the zone.
+#[test]
+fn req_dsl_009_state_based_moves_never_go_to_the_stack() {
+    use crate::api::host::host_tests::faults;
+    for zone in ["STACK", "ANTE", "OUTSIDE_GAME"] {
+        let mut w = board();
+        let id = permanent(&mut w, P1, "Creature", &[rule("away", me(), set_to(zone))]);
+        let c = card(&w, id);
+        hurt(&mut w, id);
+        let w = checked(w, &[]);
+        assert_eq!(zone_of(&w, c), ZoneId::Graveyard(P1), "{zone}");
+        let all = faults(&w);
+        let part = format!("MODIFY_EVENT to {zone}");
+        assert!(all.len() == 1 && all[0].1.contains(&part), "{all:?}");
+        // The same body as an instruction: the move is replaced and the instruction is left out.
+        let away = json!({"op":"MOVE","objects":me(),"toZone":zone});
+        let mut w = board();
+        let id = permanent(
+            &mut w,
+            P1,
+            "Creature",
+            &[rule("away", me(), instead(&[away]))],
+        );
+        let c = card(&w, id);
+        instruct(&mut w, id, destroy());
+        assert_eq!(zone_of(&w, c), ZoneId::Battlefield, "{zone}");
+        let all = faults(&w);
+        assert!(all.len() == 1 && all[0].1.contains("MOVE to "), "{all:?}");
+    }
+}

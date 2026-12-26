@@ -121,7 +121,7 @@ mod announce_tests;
 mod copies_tests;
 
 pub use crate::mana::PaymentMethodOffer;
-pub(crate) use activate::pay_composite_with_choices;
+pub(crate) use activate::{cost_candidates, pay_composite_with_choices, still_payable};
 pub(crate) use announce::announce_with_entwine;
 pub use announce::{
     AnnounceOutcome, CastKind, CastRequest, CastState, CastStep, CostChoice, CostSpec, ModeSpec,
@@ -143,6 +143,6 @@ pub(crate) use pay::{optional_payment, pay_locked, waterbend_mana};
 
 pub use activate::{
     ActivateOutcome, ActivateRolledBack, ActivateState, ActivateStopReason, ActivationFacts,
-    ActivationRefusal, CostAction, CostHost, CostResource, activate, check_activation,
+    ActivationRefusal, CostAction, CostHost, CostResource, OwnSymbols, activate, check_activation,
     cost_node_is_late, pay_cost_node,
 };
