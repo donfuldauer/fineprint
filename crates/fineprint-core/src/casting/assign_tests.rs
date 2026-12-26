@@ -402,8 +402,7 @@ fn req_cast_001_the_search_agrees_with_scratch_boards() {
         let leaves = flatten(items.iter().copied(), SOURCE, tracks);
         let own = Symbols::before(&fake, SOURCE, tracks, &leaves);
         // Nothing changes others here, except as the cost itself says.
-        let known =
-            |ids: Vec<ObjectId>| movers(&fake.with_movers(Some(ids)), PAYER, SOURCE, &leaves);
+        let known = |ids: Vec<ObjectId>| movers(&fake.with_movers(Some(ids)), PAYER, &leaves);
         let solver = |movers| Solver::new(&fake, by, &leaves, &own, None, movers);
         let (model, boards) = (solver(known(vec![])), solver(None));
         let solve = |solver: &Solver<'_, Fake>, forced| {

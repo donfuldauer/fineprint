@@ -518,7 +518,7 @@ pub trait CostHost {
     /// selector reads (CR 613). `None` (the default, always safe) if paying can change more than
     /// that, apart from the status and the counters of an object itself: the search for an
     /// assignment then looks at scratch boards.
-    fn movers(&self, _player: PlayerId, _source: ObjectId, _top: Layer) -> Option<Vec<ObjectId>> {
+    fn movers(&self, _player: PlayerId, _top: Layer) -> Option<Vec<ObjectId>> {
         None
     }
 

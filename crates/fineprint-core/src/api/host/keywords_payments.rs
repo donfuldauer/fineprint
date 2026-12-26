@@ -184,16 +184,15 @@ impl World {
                     .apply(req.caster, req.object, &CostAction::Tap, &tapped)
                     .is_ok();
         }
-        match self.pick_rule(req.caster, req.object, req.object, item, &|| 0) {
-            PickRule::Met(met) => return met,
-            // CR 702.49a. One attacker, whichever: the search looks at which.
-            PickRule::Only(ids) if matches!(item, CostAST::ReturnToHand { .. }) => {
-                return ids.first().is_some_and(|&id| {
-                    self.apply(req.caster, req.object, &CostAction::ReturnToHand, &[id])
-                        .is_ok()
-                });
-            }
-            _ => {}
+        // CR 702.49a. One attacker, whichever: the search looks at which.
+        if matches!(item, CostAST::ReturnToHand { .. })
+            && let PickRule::Only(ids) =
+                self.pick_rule(req.caster, req.object, req.object, item, &|| 0)
+        {
+            return ids.first().is_some_and(|&id| {
+                self.apply(req.caster, req.object, &CostAction::ReturnToHand, &[id])
+                    .is_ok()
+            });
         }
         // CR 602.2b. Preview the payment as real payment does, with the ability being activated.
         let activating = match &req.kind {

@@ -6,10 +6,10 @@
 use super::play::{has_type, keyword};
 use super::*;
 use crate::actions::{ActionHost, FaceDownOrigin};
-use crate::casting::{self, CostBasis, LockedCost, ManaPart, PayOutcome, PayState};
+use crate::casting::{self, CostBasis, CostHost, LockedCost, ManaPart, PayOutcome, PayState};
 use crate::choice::*;
 use crate::effects::StateHost;
-use crate::mana::{SpendPurpose, preview_auto_tap_with};
+use crate::mana::{ManaSource, SpendPurpose, preview_auto_tap_with};
 use crate::state::DesignationValue;
 use crate::txn::Transactions;
 use fineprint_dsl::ability::{AbilityAST, CostAST};
@@ -203,40 +203,53 @@ impl World {
         m: &casting::ManaComponent,
     ) -> bool {
         let purpose = SpendPurpose::new(["special"]);
-        let plans = |board: &World, limit| {
-            preview_auto_tap_with(
-                board.mana_pool(p),
-                &board.mana_sources(p),
-                |s| board.mana_ability_uses_up_source(p, s.source, &s.ability_id),
-                m,
-                &purpose,
-                limit,
-            )
-        };
-        let mut scratch = self.clone();
-        if cost.life_payment() > 0 && scratch.pay_life(p, cost.life_payment()).is_err() {
+        let mut board = self.clone();
+        if cost.life_payment() > 0 && board.pay_life(p, cost.life_payment()).is_err() {
             return false;
         }
+        let sources = board.mana_sources(p);
+        let moves = |s: &ManaSource| self.mana_ability_uses_up_source(p, s.source, &s.ability_id);
+        let pool = board.mana_pool(p).clone();
+        let plans = |mana: &casting::ManaComponent, limit| {
+            preview_auto_tap_with(&pool, &sources, moves, mana, &purpose, limit)
+        };
         let items = casting::payment_order(self, p, cost.other());
         if items.is_empty() {
-            return !plans(&scratch, 1).is_empty();
+            return !plans(m, 1).is_empty();
         }
-        // The first picks, and the mana from what they leave.
-        let before = scratch.clone();
-        scratch.play.items_ahead = Some(casting::ItemsAhead::nothing());
-        if items
-            .iter()
-            .all(|node| scratch.pay_cost_item(p, id, node).is_ok())
-            && !plans(&scratch, 1).is_empty()
-        {
-            return true;
-        }
-        // CR 116.2, 601.2g. The payment makes the mana first, and what made it can still be picked.
+        board.play.items_ahead = Some(casting::ItemsAhead::nothing());
+        // CR 116.2, 601.2g, 701.67a. As in the payment, the mana comes first, also that for
+        // waterbend, and what made it can still be picked. If it is there, no more is made.
+        let waterbend = casting::waterbend_mana(cost.other());
+        let mut whole = *m;
+        whole.add(&waterbend);
+        let ready = crate::mana::plan_payment(&pool, &whole, &purpose).is_some();
+        let making = || match (ready, sources.iter().any(moves)) {
+            (true, _) => casting::Mana::None,
+            (false, true) => casting::Mana::Moves,
+            (false, false) => casting::Mana::Taps,
+        };
         let mut budget = casting::Budget::new();
-        plans(&before, crate::mana::MAX_SOLUTIONS)
-            .into_iter()
-            .any(|plan| {
-                let mut board = before.clone();
+        if casting::outlook(&board, p, id, id, &items, making, &mut budget)
+            == casting::Outlook::Hopeless
+        {
+            return false;
+        }
+        let limit = crate::mana::MAX_SOLUTIONS;
+        let tappers = u64::try_from(board.waterbend_tappers(p).len()).unwrap_or(u64::MAX);
+        let most = if ready {
+            0
+        } else {
+            waterbend.generic.min(tappers)
+        };
+        let mut cut = false;
+        for taps in 0..=most {
+            let mut mana = whole;
+            mana.generic = mana.generic.saturating_sub(taps);
+            let found = plans(&mana, if ready { 1 } else { limit });
+            cut |= found.len() >= limit;
+            for plan in found {
+                let mut board = board.clone();
                 let made = plan.activations.iter().all(|a| {
                     board
                         .activate_mana_ability(p, a.source, &a.ability_id)
@@ -245,11 +258,16 @@ impl World {
                 let pool = board.mana_pool(p);
                 let Some(payment) = crate::mana::plan_payment(pool, m, &purpose).filter(|_| made)
                 else {
-                    return false;
+                    continue;
                 };
                 crate::mana::spend(board.mana_pool_mut(p), &payment);
-                casting::payable(&board, p, id, id, &items, &mut budget)
-            })
+                if casting::payable(&board, p, id, id, &items, &mut budget) {
+                    return true;
+                }
+            }
+        }
+        // There may be more ways to make the mana than are looked at: the payment decides.
+        cut
     }
 
     pub(super) fn pay_special(

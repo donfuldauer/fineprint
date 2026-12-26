@@ -80,6 +80,9 @@ pub(super) struct Sacrifice {
     reduction: Option<fineprint_dsl::mana::ManaCostDSL>,
 }
 
+/// The most ways to announce the sacrifices of a spell that an offer looks at.
+const MAX_ANNOUNCEMENTS: u32 = 4096;
+
 impl Sacrifice {
     pub(super) fn object(&self) -> ObjectId {
         self.object
@@ -944,30 +947,59 @@ impl World {
         proposal: &Proposal,
         spec: &CostSpec,
     ) -> bool {
-        // Use one real, eligible sacrifice for each probe. Preview never
-        // commits the choice or combines reductions from different candidates.
         let emerge = matches!(&req.kind,CastKind::Spell{cast_mode,..} if cast_mode=="EMERGE");
         let offering = spec
             .additional_costs
             .iter()
             .enumerate()
             .filter_map(|(i, key)| (key == "OFFERING").then_some(Some(i as u32)));
+        let mut left = MAX_ANNOUNCEMENTS;
         for index in emerge.then_some(None).into_iter().chain(offering) {
             let mut probe = proposal.clone();
             probe.costs.additional.extend(index);
-            for (selector, by_value) in self.sacrifices_for(req, &probe.costs) {
-                for id in self.eligible(
-                    req.caster,
-                    req.object,
-                    &CostAction::Sacrifice,
-                    Some(&selector),
-                ) {
-                    let pick = self.sacrifice_pick(id, selector.clone(), by_value);
-                    let mut adjusted = stages.clone();
-                    Self::apply_sacrifice_reduction(&mut adjusted, req.caster, &pick);
-                    if self.affordable_proposal(req, &adjusted, &mut probe) {
-                        return true;
-                    }
+            let wanted = self.sacrifices_for(req, &probe.costs);
+            if wanted.is_empty() {
+                continue;
+            }
+            let candidates: Vec<Vec<ObjectId>> = wanted
+                .iter()
+                .map(|(selector, _)| {
+                    let action = CostAction::Sacrifice;
+                    self.eligible(req.caster, req.object, &action, Some(selector))
+                })
+                .collect();
+            // CR 601.2b, 601.2f. Each announced permanent takes off its own mana, and it is the
+            // one that its item sacrifices: another item needs another permanent.
+            let mut open: Vec<Vec<ObjectId>> = vec![Vec::new()];
+            while let Some(ids) = open.pop() {
+                let Some(rest) = left.checked_sub(1) else {
+                    // Too many ways to look at: the announcement or the payment decides.
+                    return true;
+                };
+                left = rest;
+                if let Some(next) = candidates.get(ids.len()) {
+                    let free = next.iter().rev().filter(|id| !ids.contains(id));
+                    open.extend(free.map(|&id| [&ids[..], &[id]].concat()));
+                    continue;
+                }
+                let picks: Vec<Sacrifice> = wanted
+                    .iter()
+                    .zip(ids)
+                    .map(|((selector, by_value), id)| {
+                        self.sacrifice_pick(id, selector.clone(), *by_value)
+                    })
+                    .collect();
+                let mut adjusted = stages.clone();
+                for pick in &picks {
+                    Self::apply_sacrifice_reduction(&mut adjusted, req.caster, pick);
+                }
+                let mut announced = self.clone();
+                announced
+                    .play
+                    .announced_sacrifices
+                    .insert(req.object, picks);
+                if announced.affordable_proposal(req, &adjusted, &mut probe) {
+                    return true;
                 }
             }
         }
@@ -1097,7 +1129,7 @@ impl World {
     /// no mana ability can be activated, or the source has no ability that taps and leaves it.
     fn with_source_tapped_for_mana(&self, req: &CastRequest, total: &LockedCost) -> Option<World> {
         let (player, id) = (req.caster, req.object);
-        if !self.request_symbols(req)?.untaps() || self.permanents.get(id)?.status().tapped {
+        if !self.request_symbols(req)?.untaps() {
             return None;
         }
         let ManaPart::Payable(mana) = total.mana() else {
@@ -1207,6 +1239,8 @@ impl World {
                 .generic
                 .min(tappers.saturating_add(u64::from(untaps)))
         };
+        // Whether there may be more ways to make the mana than are looked at.
+        let cut = std::cell::Cell::new(false);
         let mut pending = vec![(0, *cost, Vec::<(Method, ObjectId)>::new())];
         for _ in 0..4096 {
             let Some((start, remaining, selected)) = pending.pop() else {
@@ -1223,14 +1257,16 @@ impl World {
                     let mut portion = waterbend;
                     portion.generic -= taps;
                     portion.add(&remaining);
-                    crate::mana::preview_auto_tap_with(
+                    let found = crate::mana::preview_auto_tap_with(
                         pool,
                         &available,
                         |s| sacrificed.contains(&(s.source, s.ability_id.clone())),
                         &portion,
                         &purpose,
                         limit,
-                    )
+                    );
+                    cut.set(cut.get() || found.len() >= limit);
+                    found
                 })
                 .peekable();
             if !other && plans.peek().is_some() {
@@ -1279,7 +1315,8 @@ impl World {
                 }
             }
         }
-        false
+        // CR 601.2g. The others may leave what the items need: the payment decides.
+        cut.get()
     }
     pub(super) fn facts(
         &self,
@@ -1993,12 +2030,7 @@ impl World {
     /// toughness, if only their leaving changes characteristics that are decided up to layer `top`
     /// (CR 613). `None` if paying a cost could change some in another way: a static ability can
     /// have a condition, count objects, look at the status, or function in another zone.
-    fn permanents_that_change_others(
-        &self,
-        p: PlayerId,
-        source: ObjectId,
-        top: Layer,
-    ) -> Option<Vec<ObjectId>> {
+    fn permanents_that_change_others(&self, p: PlayerId, top: Layer) -> Option<Vec<ObjectId>> {
         use crate::layers::EffectOrigin;
         use crate::state::ObjectWorld;
         use fineprint_dsl::ability::{AbilityAST, Affected, PtValue, StaticEffect};
@@ -2031,13 +2063,11 @@ impl World {
             affected && m.params.is_empty() && fixed(&m.power) && fixed(&m.toughness)
         };
         let board = Board::of(self);
-        let zones = self.zones.players().into_iter().map(ZoneId::Graveyard);
-        let public = [ZoneId::Battlefield, ZoneId::Command, ZoneId::Hand(p)];
-        let mut ids: Vec<ObjectId> = zones
-            .chain(public)
-            .flat_map(|zone| self.zones.contents(zone))
-            .collect();
-        ids.push(source);
+        // A cost looks at the characteristics of objects in these zones.
+        let graveyards = self.zones.players().into_iter().map(ZoneId::Graveyard);
+        let ids = graveyards
+            .chain([ZoneId::Battlefield, ZoneId::Hand(p)])
+            .flat_map(|zone| self.zones.contents(zone));
         let mut movers = Vec::new();
         for id in ids {
             let on_battlefield = self
@@ -2150,8 +2180,8 @@ impl CostHost for World {
     ) -> PickRule {
         self.cost_rule(p, payer, source, item, earlier)
     }
-    fn movers(&self, p: PlayerId, source: ObjectId, top: Layer) -> Option<Vec<ObjectId>> {
-        self.permanents_that_change_others(p, source, top)
+    fn movers(&self, p: PlayerId, top: Layer) -> Option<Vec<ObjectId>> {
+        self.permanents_that_change_others(p, top)
     }
     fn payments_are_replaced(&self) -> bool {
         self.cost_effects_may_be_replaced()
@@ -3188,12 +3218,12 @@ mod own_symbol_tests {
             let card = w.zones.object(id).unwrap().card;
             let face = &mut Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0];
             face.abilities = vec![serde_json::from_value(ability.clone()).unwrap()];
-            let got = w.permanents_that_change_others(p, id, Layer::L7d);
+            let got = w.permanents_that_change_others(p, Layer::L7d);
             let mover = got.as_ref().map(|ids| ids.contains(&id));
             assert_eq!(mover, want, "{ability}");
             // Which types an object has is decided before.
             if want == Some(true) {
-                let early = w.permanents_that_change_others(p, id, Layer::L4);
+                let early = w.permanents_that_change_others(p, Layer::L4);
                 assert_eq!(early.map(|ids| ids.contains(&id)), Some(false), "{ability}");
             }
         }
@@ -3245,7 +3275,7 @@ mod own_symbol_tests {
                 },
             };
             w.game.register_effect(effect, link).unwrap();
-            let movers = w.permanents_that_change_others(p, id, top);
+            let movers = w.permanents_that_change_others(p, top);
             assert_eq!(movers.is_some(), known, "{printed} {granted:?} {top:?}");
         }
     }

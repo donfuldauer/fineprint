@@ -128,20 +128,22 @@ struct Plan {
     leaves: Vec<Leaf>,
     /// For each leaf the first one that picks in the same way.
     kinds: Vec<usize>,
-    /// For each leaf how many objects it and all later ones pick together. `None` if one of them
-    /// is not a plain number of picks, so that the search is needed to tell.
-    needs: Vec<Option<u64>>,
+    /// How many objects all leaves use up together. `None` if one of them is not a plain number of
+    /// picks, so that the search is needed to tell.
+    needs: Option<u64>,
     /// Whether the host tracks the own symbols over the whole cost.
     tracked: bool,
     /// See [`movers`].
     movers: Option<Vec<ObjectId>>,
+    /// See [`plentiful`]. Empty: none is.
+    plentiful: Vec<bool>,
 }
 
 /// One item that is no COMPOSITE and no LOYALTY.
 #[derive(Clone, Debug)]
 struct Leaf {
     node: CostAST,
-    /// The COMPOSITE with symbols of its own it is in, unless the host tracks them all.
+    /// The item with symbols of its own it is in, unless the host tracks them all.
     scope: Option<usize>,
 }
 
@@ -180,9 +182,7 @@ fn flatten<'a>(
     }
     let mut out = Vec::new();
     for (i, item) in items.enumerate() {
-        let own = !tracked
-            && matches!(item, CostAST::Composite { .. })
-            && OwnSymbols::of(source, std::slice::from_ref(item)).is_due();
+        let own = !tracked && OwnSymbols::of(source, std::slice::from_ref(item)).is_due();
         add(item, own.then_some(i), &mut out);
     }
     out
@@ -245,17 +245,23 @@ impl ItemsAhead {
                     firsts.push(i);
                 }
             }
-            let mut total = Some(0u64);
-            for leaf in leaves.iter().rev() {
-                total = total
-                    .zip(plain_picks(&leaf.node))
-                    .map(|(a, b)| a.saturating_add(b));
-                plan.needs.push(total);
-            }
-            plan.needs.reverse();
-            plan.movers = movers(state, player, source, &leaves);
+            plan.needs = leaves.iter().try_fold(0u64, |total, leaf| {
+                let picks = plain_picks(&leaf.node)?;
+                Some(match leaf.node {
+                    // What is only revealed is still there afterwards.
+                    CostAST::Reveal { .. } => total,
+                    _ => total.saturating_add(picks),
+                })
+            });
+            plan.movers = movers(state, player, &leaves);
         }
         plan.leaves = leaves;
+        let by = Payer {
+            player,
+            id: payer,
+            source,
+        };
+        plan.plentiful = plentiful(state, by, &plan);
         ItemsAhead {
             plan: Arc::new(plan),
             next: 0,
@@ -497,12 +503,7 @@ fn zones_of(node: &CostAST) -> (Vec<Zone>, &'static [Zone]) {
 
 /// The permanents that change more by leaving than what the search models: that objects are gone or
 /// tapped, and which counters they have. `None`: paying `leaves` can do so in another way too.
-fn movers<S: CostHost>(
-    state: &S,
-    player: PlayerId,
-    source: ObjectId,
-    leaves: &[Leaf],
-) -> Option<Vec<ObjectId>> {
+fn movers<S: CostHost>(state: &S, player: PlayerId, leaves: &[Leaf]) -> Option<Vec<ObjectId>> {
     let mut top = Layer::L2;
     let mut fed: BTreeSet<Zone> = BTreeSet::new();
     // The kinds of counters put so far, and whether counters changed at all.
@@ -548,7 +549,7 @@ fn movers<S: CostHost>(
         }
         fed.extend(to);
     }
-    state.movers(player, source, top)
+    state.movers(player, top)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1404,7 +1405,7 @@ impl Model {
             start,
             purpose: board.purpose(player, id),
             loose,
-            tapped_first: loose,
+            tapped_first: false,
             barred: Vec::new(),
             last: leaves.len().saturating_sub(1),
         })
@@ -1422,17 +1423,20 @@ impl Model {
             .filter_map(|id| self.objects.binary_search(id).ok())
             .collect();
         self.steps.iter().any(|step| {
-            let set = match &step.kind {
-                StepKind::Pick { set, action, .. } if moves(action) => *set,
-                StepKind::Forage { foods, .. } => *foods,
+            let sets = match &step.kind {
+                StepKind::Pick { set, action, .. } if moves(action) => vec![*set],
+                StepKind::Forage { graveyard, foods } => vec![*graveyard, *foods],
                 _ => return false,
             };
             self.has_more_after(step)
                 && (!later || step.leaves.iter().any(|(leaf, _)| *leaf > 0))
-                && self.sets.get(set).is_some_and(|set| {
-                    at.iter()
-                        .any(|&at| set.fits.get(at).is_some_and(|bits| *bits != 0))
-                })
+                && sets
+                    .iter()
+                    .filter_map(|&set| self.sets.get(set))
+                    .any(|set| {
+                        at.iter()
+                            .any(|&at| set.fits.get(at).is_some_and(|bits| *bits != 0))
+                    })
         })
     }
 
@@ -1722,6 +1726,11 @@ impl Model {
         if let Some(source) = self.source {
             other.push(u64::from(paid.gone.get(source) == Some(&true)));
             other.push(u64::from(self.is_tapped(paid, source)));
+            // Its {T} or {Q} changes only its own status, so it is never like the others.
+            let class = self.classes.get(step).and_then(|c| c.get(source));
+            other.push(class.map_or(0, |class| u64::from(*class)));
+            let (_, counters) = self.state_of(paid, source);
+            other.extend(counters.iter().map(|n| n.cast_unsigned()));
         }
         other.extend(&paid.taps);
         for (set, n) in &paid.random {
@@ -1919,12 +1928,11 @@ impl Symbols {
         }
     }
 
-    /// Those of the COMPOSITE `scope`, or none.
+    /// Those of the item `scope`, or none.
     fn of_scope(&self, source: ObjectId, leaves: &[Leaf], scope: Option<usize>) -> OwnSymbols {
         let costs: Vec<CostAST> = leaves
             .iter()
             .filter(|leaf| scope.is_some() && leaf.scope == scope)
-            .filter(|leaf| matches!(leaf.node, CostAST::TapSource | CostAST::UntapSource))
             .map(|leaf| leaf.node.clone())
             .collect();
         OwnSymbols::of(source, &costs)
@@ -2546,7 +2554,7 @@ pub(crate) fn payable<S: CostHost + PayState>(
         board = Some(paid);
     }
     let state = board.as_ref().unwrap_or(state);
-    let movers = movers(state, player, source, &leaves);
+    let movers = movers(state, player, &leaves);
     Solver::new(state, by, &leaves, &own, None, movers).can_pay(budget)
 }
 
@@ -2626,7 +2634,7 @@ pub(crate) fn outlook<S: CostHost + PayState>(
             .iter()
             .any(|zone| *zone != Zone::Battlefield)
     };
-    let certain = movers(state, player, source, &leaves).is_some_and(|movers| {
+    let certain = movers(state, player, &leaves).is_some_and(|movers| {
         !model.is_some_and(|model| model.can_move(&movers, false))
             && (mana != Mana::Moves || movers.is_empty() && !leaves.iter().any(reads_moved))
     });
@@ -2653,13 +2661,8 @@ enum Need<'a> {
     Search(Payer, &'a ItemsAhead),
 }
 
-/// Whether the search is needed to pick for `item`, whose turn it is, out of `all`.
-fn need<'a, S: CostHost + PayState>(
-    state: &'a S,
-    player: PlayerId,
-    item: &CostAST,
-    all: Option<&[ObjectId]>,
-) -> Need<'a> {
+/// Whether the search is needed to pick for `item`, whose turn it is.
+fn need<'a, S: CostHost + PayState>(state: &'a S, player: PlayerId, item: &CostAST) -> Need<'a> {
     let Some(ahead) = state.items_ahead() else {
         return Need::None;
     };
@@ -2672,82 +2675,76 @@ fn need<'a, S: CostHost + PayState>(
         return Need::None;
     }
     let by = Payer { player, id, source };
-    match all {
-        Some(all) if enough_for_all(state, by, ahead, at, all) => Need::None,
-        _ => Need::Search(by, ahead),
+    let settled =
+        |(leaf, plentiful): (&Leaf, &bool)| *plentiful || plain_picks(&leaf.node) == Some(0);
+    let later = plan.leaves.iter().zip(&plan.plentiful).skip(ahead.next);
+    match !plan.plentiful.is_empty()
+        && later.into_iter().all(settled)
+        && symbols_ready(state, by, ahead)
+    {
+        true => Need::None,
+        false => Need::Search(by, ahead),
     }
 }
 
-/// Whether every remaining item has at least as many candidates as all of them need together, so
-/// that no pick can take away what a later one needs. `all` are those of the item at `at`.
-fn enough_for_all<S: CostHost + PayState>(
-    state: &S,
-    by: Payer,
-    ahead: &ItemsAhead,
-    at: usize,
-    all: &[ObjectId],
-) -> bool {
-    let plan = &*ahead.plan;
-    let Some(total) = plan.needs.get(at).copied().flatten() else {
-        return false;
+/// For each item of a cost, whether it has, besides the source, as many candidates as all items use
+/// up together, besides what is only revealed. Whatever is picked for the others, it can be
+/// paid, so no search has to look at it. None of them if something else than picks can change what
+/// an item finds. Looks at each selector once, for the whole payment.
+fn plentiful<S: CostHost + PayState>(state: &S, by: Payer, plan: &Plan) -> Vec<bool> {
+    let (Some(total), Some(movers)) = (plan.needs, &plan.movers) else {
+        return Vec::new();
     };
-    let enough = |n: usize| u64::try_from(n).is_ok_and(|n| n >= total);
-    let own = state.own_symbols().filter(|own| own.is_of(by.source));
-    let symbols = plan.leaves.get(at..).unwrap_or_default().iter();
-    let symbols = symbols
-        .filter(|leaf| matches!(leaf.node, CostAST::TapSource | CostAST::UntapSource))
-        .count();
-    // The source pays its symbols whatever is picked: before it moves, or it is not listed.
-    let ready = symbols == 0
-        || plan.tracked
-            && own.is_some_and(|own| !own.over_limit() && own.payable_now(state, by.player));
-    let Some(movers) = &plan.movers else {
-        return false;
-    };
-    let steady = |ids: &[ObjectId]| !ids.iter().any(|id| movers.contains(id));
-    if !steady(all) || !ready || !enough(all.len()) {
-        return false;
-    }
-    let kind = plan.kinds.get(at);
-    let later = plan.leaves.iter().enumerate().skip(at.saturating_add(1));
-    let mut seen: BTreeSet<usize> = BTreeSet::new();
-    let mut picks = Vec::new();
-    for (i, leaf) in
-        std::iter::once((at, plan.leaves.get(at))).chain(later.map(|(i, leaf)| (i, Some(leaf))))
-    {
-        let (Some(leaf), Some(&k)) = (leaf, plan.kinds.get(i)) else {
-            return false;
-        };
-        if plain_picks(&leaf.node) == Some(0) || !seen.insert(k) {
+    let reveals = |leaf: &&Leaf| matches!(leaf.node, CostAST::Reveal { .. });
+    let revealed = plan.leaves.iter().filter(reveals).count();
+    let revealed = u64::try_from(revealed).unwrap_or(u64::MAX);
+    let mut out: Vec<bool> = Vec::new();
+    for (i, (leaf, &kind)) in plan.leaves.iter().zip(&plan.kinds).enumerate() {
+        if plain_picks(&leaf.node) == Some(0) {
+            out.push(false);
+            continue;
+        }
+        if kind != i {
+            out.push(out.get(kind).copied().unwrap_or_default());
             continue;
         }
         if selector_of(&leaf.node).is_none_or(reads_status) {
-            return false;
-        }
-        picks.push((k, leaf));
-    }
-    picks.into_iter().all(|(k, leaf)| {
-        if Some(&k) == kind {
-            return true;
+            return Vec::new();
         }
         let Item::Pick {
             action,
             selector,
-            rule: PickRule::Any,
+            rule,
             ..
         } = evaluate(state, by, std::slice::from_ref(leaf), 0)
         else {
-            return false;
+            out.push(false);
+            continue;
         };
         let mut ids = state.eligible(by.player, by.source, &action, selector);
-        if !steady(&ids) {
-            return false;
+        if ids.iter().any(|id| movers.contains(id)) {
+            return Vec::new();
         }
         ids.retain(|id| *id != by.source);
         ids.sort_unstable();
         ids.dedup();
-        enough(ids.len())
-    })
+        // An item that uses objects up leaves those that others reveal.
+        let least = total.saturating_add(if reveals(&leaf) { 1 } else { revealed });
+        out.push(rule == PickRule::Any && u64::try_from(ids.len()).is_ok_and(|n| n >= least));
+    }
+    out
+}
+
+/// Whether the source can pay its unpaid symbols whatever is picked: before it moves, or it is not
+/// listed.
+fn symbols_ready<S: CostHost>(state: &S, by: Payer, ahead: &ItemsAhead) -> bool {
+    let symbol = |leaf: &Leaf| matches!(leaf.node, CostAST::TapSource | CostAST::UntapSource);
+    !ahead.rest().iter().any(symbol)
+        || ahead.plan.tracked
+            && state
+                .own_symbols()
+                .filter(|own| own.is_of(by.source))
+                .is_some_and(|own| !own.over_limit() && own.payable_now(state, by.player))
 }
 
 /// The picks for `item`, whose turn it is, out of `all`: what the payer can choose, and the default
@@ -2760,7 +2757,7 @@ pub(crate) fn usable<S: CostHost + PayState>(
     all: Vec<ObjectId>,
     first: Vec<ObjectId>,
 ) -> Option<Usable> {
-    if let Need::Search(by, ahead) = need(state, player, item, Some(&all)) {
+    if let Need::Search(by, ahead) = need(state, player, item) {
         match usable_in(state, by, ahead, &all) {
             Assigned::Usable(usable) => return Some(usable),
             Assigned::Unpayable => return None,
@@ -2787,7 +2784,7 @@ fn usable_in<S: CostHost + PayState>(
     let solver = Solver::new(
         state,
         by,
-        leaves,
+        &leaves,
         &own,
         Some(all),
         ahead.plan.movers.clone(),
@@ -2866,17 +2863,22 @@ impl Model {
     }
 }
 
-/// The leaves from the one whose turn it is on, and the symbols that count for it.
-fn under_way<'a, S: CostHost>(
-    state: &S,
-    by: Payer,
-    ahead: &'a ItemsAhead,
-) -> (&'a [Leaf], Symbols) {
-    let leaves = ahead
-        .plan
+/// The leaves from the one whose turn it is on, without the later ones that are [`plentiful`], and
+/// the symbols that count for it.
+fn under_way<S: CostHost>(state: &S, by: Payer, ahead: &ItemsAhead) -> (Vec<Leaf>, Symbols) {
+    let plan = &*ahead.plan;
+    let at = ahead.next.saturating_sub(1);
+    // A source that isn't ready for its {Q} needs an item that taps it.
+    let ready = symbols_ready(state, by, ahead);
+    let plentiful = |i: usize| ready && plan.plentiful.get(i).copied().unwrap_or_default();
+    let leaves: Vec<Leaf> = plan
         .leaves
-        .get(ahead.next.saturating_sub(1)..)
-        .unwrap_or_default();
+        .iter()
+        .enumerate()
+        .skip(at)
+        .filter(|&(i, _)| i == at || !plentiful(i))
+        .map(|(_, leaf)| leaf.clone())
+        .collect();
     let own = Symbols {
         start: state
             .own_symbols()
@@ -2912,12 +2914,12 @@ pub(crate) fn planned<S: CostHost + PayState>(
     if !picks {
         return Ok(None);
     }
-    let Need::Search(by, ahead) = need(state, player, item, None) else {
+    let Need::Search(by, ahead) = need(state, player, item) else {
         return Ok(None);
     };
     let (leaves, own) = under_way(state, by, ahead);
     let movers = ahead.plan.movers.clone();
-    let solver = Solver::new(state, by, leaves, &own, None, movers);
+    let solver = Solver::new(state, by, &leaves, &own, None, movers);
     match solver.solve(None, false, &mut Budget::new()) {
         Assignment::Found(picks) => Ok(picks.into_iter().next()),
         Assignment::LimitReached => Ok(None),
@@ -2947,7 +2949,7 @@ pub(crate) fn pay_composite_assigned<S: CostHost + PayState>(
         tracked: true,
         scope: None,
     };
-    let movers = movers(state, player, source, &leaves);
+    let movers = movers(state, player, &leaves);
     let solver = Solver::new(state, by, &leaves, &symbols, None, movers);
     let Assignment::Found(picks) = solver.solve(None, true, &mut Budget::new()) else {
         return Err(PayError::Unpayable);

@@ -252,6 +252,8 @@ pub(super) struct Fake {
     movers: Option<Vec<ObjectId>>,
     /// How often a pick looked at a scratch copy, over all clones of this host.
     scratches: Scratches,
+    /// How often a selector was evaluated, over all clones of this host.
+    evaluated: Scratches,
     history: Option<SpellHistory>,
     recorded: u32,
     log: Vec<String>,
@@ -305,6 +307,7 @@ impl Fake {
             deferred: None,
             movers: None,
             scratches: Scratches::default(),
+            evaluated: Scratches::default(),
             history: None,
             recorded: 0,
             log: Vec::new(),
@@ -637,7 +640,7 @@ impl CostHost for Fake {
         }
     }
 
-    fn movers(&self, _: PlayerId, _: ObjectId, _: Layer) -> Option<Vec<ObjectId>> {
+    fn movers(&self, _: PlayerId, _: Layer) -> Option<Vec<ObjectId>> {
         self.movers.clone()
     }
 
@@ -683,6 +686,7 @@ impl CostHost for Fake {
         action: &CostAction,
         selector: Option<&ObjectSelectorAST>,
     ) -> Vec<ObjectId> {
+        self.evaluated.0.fetch_add(1, Ordering::Relaxed);
         let pick = |list: Vec<ObjectId>| -> Vec<ObjectId> {
             list.into_iter()
                 .filter(|x| self.matches(source, selector, *x))
@@ -2960,6 +2964,120 @@ fn req_cast_001_an_offer_is_paid_on_a_scratch_board() {
                 &mut Budget::new(),
             );
             assert_eq!(got, payable_now, "{movers:?} {refused:?}");
+        }
+    }
+}
+
+/// REQ-CAST-001, CR 601.2h, 118.3: "remove an a counter, {T}, remove two a counters from a tapped
+/// permanent" with two a counters on the source and on another permanent. Taking the first counter
+/// from the source and taking it from the other one leave the same counters on the board, but only
+/// the source is tapped, so only the second pays.
+#[test]
+fn req_cast_001_the_source_is_not_like_another_object() {
+    let remove = |from, amount| CostAST::RemoveCounters {
+        from,
+        kind: "a".to_owned(),
+        amount: lit(amount),
+    };
+    let tapped = status_sel(PredicateAST::Tapped);
+    let costs = [remove(any_sel(), 1), CostAST::TapSource, remove(tapped, 2)];
+    let items: Vec<&CostAST> = costs.iter().collect();
+    for movers in [Some(vec![]), None] {
+        let mut fake = Fake::new();
+        fake.movers = movers;
+        for id in [SOURCE, 13] {
+            fake.counters.insert((o(id), "a".to_owned()), 2);
+        }
+        let source = o(SOURCE);
+        assert!(payable(
+            &fake,
+            p(1),
+            source,
+            source,
+            &items,
+            &mut Budget::new()
+        ));
+        fake.counters.insert((o(13), "a".to_owned()), 0);
+        assert!(!payable(
+            &fake,
+            p(1),
+            source,
+            source,
+            &items,
+            &mut Budget::new()
+        ));
+    }
+}
+
+/// REQ-CAST-001, CR 701.61a, 601.2h: exiling three cards from the graveyard for "forage" can move
+/// a card that changes others too, so the search has to try it.
+#[test]
+fn req_cast_001_a_forage_can_exile_what_changes_others() {
+    let costs = [CostAST::Forage, sacrifice(any_sel(), 1)];
+    let items: Vec<&CostAST> = costs.iter().collect();
+    for movers in [None, Some(vec![]), Some(ids(&[30]))] {
+        let mut fake = Fake::new();
+        fake.movers = movers.clone();
+        fake.foods.clear();
+        let source = o(SOURCE);
+        let got = payable(&fake, p(1), source, source, &items, &mut Budget::new());
+        assert!(got, "{movers:?}");
+    }
+}
+
+/// REQ-CAST-001, CR 601.2h: the work for the questions of one payment grows with the
+/// number of its items, not with its square: each selector is evaluated once for the payment, and
+/// a question looks again only at the items that can run short.
+#[test]
+fn req_cast_001_a_question_does_not_evaluate_every_later_item() {
+    let selector = |i: usize| {
+        let tests = vec![PredicateAST::Not(Box::new(PredicateAST::IsCreature)); i];
+        status_sel(PredicateAST::And(tests))
+    };
+    let evaluations = |n: usize, scarce: bool, reveal: bool| {
+        let mut costs: Vec<CostAST> = (1..=n)
+            .map(|i| match reveal {
+                true => CostAST::Reveal {
+                    selector: selector(i),
+                },
+                false => sacrifice(selector(i), 1),
+            })
+            .collect();
+        if scarce {
+            costs.push(sacrifice(status_sel(PredicateAST::IsCreature), 1));
+        }
+        let items: Vec<&CostAST> = costs.iter().collect();
+        let mut fake = Fake::new();
+        fake.movers = Some(vec![]);
+        fake.battlefield.extend((200..400).map(o));
+        fake.creatures = set(&[12]);
+        let ahead = ItemsAhead::new(&fake, p(1), o(SOURCE), o(SOURCE), &items);
+        fake = fake.looking_ahead(ahead);
+        for (i, item) in costs.iter().enumerate() {
+            assign::take_turn(&mut fake, item);
+            let all = match (reveal, i < n) {
+                (_, false) => ids(&[12]),
+                (true, true) => ids(&[20, 21, 22]),
+                (false, true) => (200..400).map(o).skip(i).collect(),
+            };
+            let got = usable(&fake, p(1), item, all.clone(), vec![all[0]]);
+            let want = Usable {
+                first: vec![all[0]],
+                listed: all.clone(),
+            };
+            assert_eq!(got, Some(want), "{n} {i}");
+            if !reveal {
+                fake.battlefield.remove(&all[0]);
+            }
+        }
+        fake.evaluated.0.load(Ordering::Relaxed)
+    };
+    for scarce in [false, true] {
+        for reveal in [false, true] {
+            for n in [10, 40, 80] {
+                let count = evaluations(n, scarce, reveal);
+                assert!(count <= 4 * n + 4, "{n} {scarce} {reveal}: {count}");
+            }
         }
     }
 }
