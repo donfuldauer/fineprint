@@ -745,8 +745,9 @@ impl World {
     /// 118.9b), so the default names the first that can be paid, with the first harmonize creature
     /// it needs, if any (CR 702.180a). If none is found, it names the first one.
     ///
-    /// `self` is the state before the spell is put on the stack, as in [`Self::affordable_with`],
-    /// which decides whether the cast is offered. It doesn't change, and nothing is random.
+    /// `self` is the state with the spell on the stack, in which its total cost is determined
+    /// (CR 601.2a, 601.2f): the spell no longer counts in the zone that it left. The state doesn't
+    /// change, and nothing is random.
     pub(super) fn default_cost(
         &self,
         req: &CastRequest,
@@ -1165,6 +1166,7 @@ impl World {
                         )
                     })
                 {
+                    // For the default answer the spell is there already, and `object` stays.
                     request.object = scratch.put_on_stack(req);
                 }
                 if let Some(id) = proposal.costs.harmonize

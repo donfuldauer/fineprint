@@ -1313,7 +1313,7 @@ fn req_cast_001_default_of_the_costs_follows_the_hint_of_the_host() {
     assert_eq!(plain.default_on_timeout, costs(None, vec![], Some(1)));
 
     let asked =
-        |toy: &Toy, answers: &[ChoiceResponse], default: &super::announce::DefaultCost<'static>| {
+        |toy: &Toy, answers: &[ChoiceResponse], default: super::announce::DefaultCost<Toy>| {
             let run = |s: &mut Toy, ctx: &mut ChoiceContext<'_>| {
                 let hints = CostHints {
                     entwine: Some("all".into()),
@@ -1327,12 +1327,15 @@ fn req_cast_001_default_of_the_costs_follows_the_hint_of_the_host() {
                 Status::Done { output, .. } => panic!("unexpected done {output:?}"),
             }
         };
-    let second = |modes: &[u32], spec: &CostSpec| {
+    let second = |s: &Toy, req: &CastRequest, modes: &[u32], spec: &CostSpec| {
+        // CR 601.2a: the spell is on the stack already.
+        assert!(!s.stack.is_empty());
+        assert_eq!(req, &spell());
         assert!(modes.is_empty());
         assert_eq!(spec.symbol_slots.len(), 1);
         Some((1, Some(o(10))))
     };
-    let hinted = asked(&toy, &[], &second);
+    let hinted = asked(&toy, &[], second);
     let default = ChoiceResponse::ConfigureCosts {
         alternative: Some(1),
         additional: vec![],
@@ -1346,16 +1349,16 @@ fn req_cast_001_default_of_the_costs_follows_the_hint_of_the_host() {
         ..hinted
     };
     assert_eq!(same, plain);
-    assert_eq!(asked(&toy, &[], &|_, _| None), plain);
+    assert_eq!(asked(&toy, &[], |_, _, _, _| None), plain);
 
     // The normal cost can still be chosen. Its symbols are asked next.
     let normal = costs(None, vec![], Some(1));
-    let symbols = asked(&toy, std::slice::from_ref(&normal), &second);
+    let symbols = asked(&toy, std::slice::from_ref(&normal), second);
     assert_eq!(symbols, pending(&toy, &spell(), &[normal]));
 
     let mut toy = modal(1, 1, false);
     toy.costs.alternative_costs = strs(&["alt0", "alt1"]);
-    let entwine = asked(&toy, &[], &second);
+    let entwine = asked(&toy, &[], second);
     assert_eq!(entwine.default_on_timeout, costs(None, vec![], None));
 }
 

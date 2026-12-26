@@ -94,9 +94,11 @@ fn request(id: ObjectId, mode: &str) -> CastRequest {
 
 type Named = Option<(u32, Option<ObjectId>)>;
 
-/// The default answer that the host gives before the cast.
+/// The default answer that the host gives once the spell is on the stack.
 fn default(w: &World, id: ObjectId, mode: &str) -> Named {
     let req = request(id, mode);
+    let mut w = w.clone();
+    w.put_on_stack(&req);
     w.default_cost(&req, &[], &w.cost_spec(&req, &[]))
 }
 
@@ -270,6 +272,61 @@ fn req_cast_001_default_does_not_count_the_spell_itself() {
     assert_eq!(cast(&w, id, "ESCAPE", None).0[0], Some((0, None)));
 }
 
+/// REQ-CAST-001; CR 601.2a, 601.2f: the total cost is determined with the spell on the stack, so a
+/// change that counts the cards of the zone it left doesn't count it.
+#[test]
+fn req_cast_001_default_is_payable_with_the_spell_on_the_stack() {
+    let cards = |zone: &str| json!({"COUNT":{"zones":[zone]}});
+    let fewer = |zone: &str| {
+        json!({"kind":"STATIC","effects":[
+            {"type":"RULE","kind":"COST_REDUCTION","genericAmount":cards(zone)}]})
+    };
+    let gain = json!({"kind":"SPELL","effect":[
+        {"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":1}}]});
+    // The other permanent of the test world takes 2 off for emerge.
+    for (kw, zone, name, first, second) in [
+        ("FLASHBACK", ZoneKind::Graveyard, "GRAVEYARD", "{3}", "{2}"),
+        ("EMERGE", ZoneKind::Hand, "HAND", "{5}", "{4}"),
+    ] {
+        let cost = |c: &str| {
+            let one = mana(c);
+            costs(kw, if kw == "EMERGE" { one } else { json!([one]) })
+        };
+        let abilities = vec![gain.clone(), fewer(name), cost(first), cost(second)];
+        let (mut w, id) = setup("{9}", abilities, zone, 2);
+        assert_eq!(default(&w, id, kw), Some((1, None)), "{kw}");
+        assert_eq!(cast(&w, id, kw, None), (vec![Some((1, None))], true));
+        // Another card in the zone still counts.
+        put(&mut w, zone, 1);
+        assert_eq!(cast(&w, id, kw, None).0[0], Some((0, None)), "{kw}");
+    }
+}
+
+/// REQ-CAST-001; CR 601.2a, 702.51a, 702.66a: convoke and delve of the spell on the stack count, and
+/// delve can't exile the spell itself.
+#[test]
+fn req_cast_001_default_counts_convoke_and_delve() {
+    for (method, zone) in [
+        ("CONVOKE", ZoneKind::Battlefield),
+        ("DELVE", ZoneKind::Graveyard),
+    ] {
+        let abilities = vec![
+            costs("FLASHBACK", json!([mana("{3}")])),
+            costs("FLASHBACK", json!([mana("{2}")])),
+            json!({"kind":"KEYWORD","abilityId":"m","keyword":method}),
+        ];
+        let (mut w, id) = setup("{9}", abilities, ZoneKind::Graveyard, 2);
+        // The creature of the test world is no help.
+        for id in w.permanents.ids() {
+            w.permanents.set_tapped(id, true).expect("taps");
+        }
+        assert_eq!(default(&w, id, "FLASHBACK"), Some((1, None)), "{method}");
+        put(&mut w, zone, 1);
+        w.play.rules = w.live_rules().expect("rules");
+        assert_eq!(default(&w, id, "FLASHBACK"), Some((0, None)), "{method}");
+    }
+}
+
 /// REQ-CAST-001; CR 702.180a, 601.2b: harmonize without a creature if that can be paid, else with
 /// the first creature that makes it payable, and the first alternative cost comes first.
 #[test]
@@ -378,4 +435,51 @@ fn req_cast_001_default_is_found_with_bounded_work() {
     };
     assert_eq!(emerge(10), Some((1, None)));
     assert_eq!(emerge(300), Some((0, None)));
+
+    // An attempt without a sacrifice counts too. The other permanent of the test world comes
+    // first and is not enough, so {4} needs the second one: 1 + 60 attempts and 3 more, or one
+    // creature too many.
+    let second = |n: usize| {
+        let all = ["{12}", "{4}"].map(|cost| costs("EMERGE", mana(cost)));
+        let (mut w, id) = setup("{9}", all.into(), ZoneKind::Hand, 1);
+        for _ in 0..n {
+            put(&mut w, ZoneKind::Battlefield, 1);
+        }
+        w.play.rules = w.live_rules().expect("rules");
+        default(&w, id, "EMERGE")
+    };
+    assert_eq!(second(MAX_DEFAULT_PROBES - 5), Some((1, None)));
+    assert_eq!(second(MAX_DEFAULT_PROBES - 4), Some((0, None)));
+}
+
+/// REQ-CAST-001; CR 601.2b, 601.2f, 702.48a, 702.119a: whether a cast is offered doesn't depend on
+/// how many permanents are tried before the one whose sacrifice makes it payable.
+#[test]
+fn req_cast_001_cast_is_offered_for_any_sacrifice() {
+    let offering = json!({"kind":"KEYWORD","abilityId":"k","keyword":"OFFERING",
+        "params":{"quality":{"pred":"IS_CREATURE"}}});
+    for (mode, cost, ability) in [
+        ("EMERGE", "{20}", costs("EMERGE", mana("{9}"))),
+        ("NORMAL", "{9}", offering),
+    ] {
+        let (mut w, id) = setup(cost, vec![ability], ZoneKind::Hand, 1);
+        for _ in 0..MAX_DEFAULT_PROBES + 6 {
+            put(&mut w, ZoneKind::Battlefield, 1);
+        }
+        w.play.rules = w.live_rules().expect("rules");
+        let offered = |w: &World| {
+            let actions = w.priority_actions(P1);
+            actions.into_iter().any(|a| {
+                matches!(a, ChoiceResponse::InitiateCast { object, cast_mode, .. }
+                    if object == id && cast_mode == mode)
+            })
+        };
+        assert!(!offered(&w), "{mode}");
+        let big = put(&mut w, ZoneKind::Battlefield, 1);
+        let card = w.zones.object(big).expect("object").card;
+        let defs = Arc::make_mut(&mut w.defs);
+        defs.get_mut(&card).expect("card").faces[0].mana_cost = ManaCostDSL::parse("{8}").ok();
+        w.play.rules = w.live_rules().expect("rules");
+        assert!(offered(&w), "{mode}");
+    }
 }

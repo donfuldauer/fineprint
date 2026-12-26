@@ -6,16 +6,19 @@
 //! (REQ-DSL-014, REQ-ING-008, REQ-ING-010a, REQ-SBA-001; CR 702.5, 702.6, 702.21, 702.37, 702.62,
 //! 702.143, 702.168, 702.170). Synthetic definitions only.
 use crate::api::test_support::{P1, P2, config, defs};
-use crate::api::{IRulesEngine, MatchSessionId, PlayerAction, RulesEngine};
+use crate::api::{ForkOptions, IRulesEngine, MatchSessionId, PlayerAction, RulesEngine};
 use crate::choice::{ChoicePayload, ChoiceResponse as R, ChoiceTarget, PendingChoiceRequest};
+use crate::fork::UnknownCardPrior;
 use crate::format::{DeckEntry, DeckSubmission, TimeoutPolicy};
 use crate::mana::{ManaType, ManaUnit};
 use crate::sandbox::{PlayerMutation, SandboxCommand, SandboxRequest};
+use crate::view::Viewer;
 use crate::zones::{Position, ZoneId};
 use fineprint_base::ids::{ObjectId, PlayerId};
 use fineprint_dsl::card::{CardDefinitionDSL, SupportStatus};
 use fineprint_dsl::mana::ManaCostDSL;
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 
 const SUBJECT: &str = "test.subject";
 const BEAR: &str = "test.bear";
@@ -606,6 +609,85 @@ fn req_cast_001_timeouts_complete_a_cast_for_an_alternative_cost() {
         assert_eq!(b.stack(), 1, "{kw} {cost}");
         assert_eq!(b.mana_left(0), if kw == "PLOT" { 2 } else { 0 });
     }
+}
+
+/// REQ-CAST-001, REQ-CORE-004, REQ-API-004 (R12); CR 601.2b: the default answer can depend on the
+/// hand of the caster, and nobody else learns it: neither views, nor events, nor forks differ.
+#[test]
+fn req_core_004_default_of_the_costs_does_not_leak() {
+    let discard = json!({"cost":"DISCARD","count":{"LITERAL":1},
+        "selector":{"zones":["HAND"],"pred":"IS_CREATURE"}});
+    let flashback = |id: &str, cost: Value| json!({"kind":"KEYWORD","abilityId":id,"keyword":"FLASHBACK","params":{"cost":cost}});
+    let abilities = json!([
+        flashback("k0", json!([mana("{1}"), discard])),
+        flashback("k1", json!([mana("{2}")])),
+    ]);
+    let asked = |hand: &str, library: &str| {
+        let mut cards = others(None);
+        cards.push(card(SUBJECT, "Creature", "Elf", "{9}", abilities.clone()));
+        let mut b = Bench::new(cards);
+        let id = b.hand(SUBJECT);
+        b.bury(id);
+        b.hand(hand);
+        b.arrange(SandboxCommand::SpawnCard {
+            card_def_id: library.into(),
+            zone: ZoneId::Library(P1),
+            position: Position::Top,
+            owner: P1,
+            controller: P1,
+            face_down: false,
+        });
+        b.pool(P1, 2);
+        let object = b.get("graveyards", SUBJECT);
+        let cast = b.offer(object, "CAST FLASHBACK").expect("offered");
+        b.answer(cast);
+        b
+    };
+    let mut benches = [asked(BEAR, WAKE), asked(WAKE, BEAR)];
+    for (b, expected) in benches.iter().zip([0, 1]) {
+        let R::ConfigureCosts { alternative, .. } = b.question().default_on_timeout else {
+            panic!("{:?}", b.question());
+        };
+        assert_eq!(alternative, Some(expected));
+    }
+    // What a viewer sees in the match `id`. The state hash covers the hidden cards of a match.
+    let seen = |e: &RulesEngine, id: MatchSessionId, viewer: Viewer| {
+        json!([
+            plain(json!(e.get_player_view(id, viewer).expect("view"))),
+            e.get_domain_events(id, viewer).expect("events"),
+        ])
+    };
+    for viewer in [Viewer::Player(P2), Viewer::Spectator] {
+        let [a, b] = benches.each_ref().map(|b| seen(&b.e, b.id, viewer));
+        assert_eq!(a, b, "{viewer:?}");
+    }
+    let own = benches
+        .each_ref()
+        .map(|b| seen(&b.e, b.id, Viewer::Player(P1)));
+    assert_ne!(own[0], own[1]);
+
+    let prior = [(SUBJECT, 1), (BEAR, 6), (WAKE, 6), (FILLER, 20)];
+    let list: BTreeMap<_, _> = prior.map(|(k, n)| (k.to_owned(), n)).into();
+    let mut defaults = BTreeSet::new();
+    for salt in 0..12 {
+        let [a, b] = benches.each_mut().map(|b| {
+            let options = ForkOptions {
+                determinize_for: Some(P2),
+                fork_salt: Some(salt),
+                unknown_card_prior: UnknownCardPrior {
+                    lists: BTreeMap::from([(P1, list.clone())]),
+                },
+            };
+            let child = b.e.fork_match(b.id, options).expect("fork");
+            let views = [Viewer::Player(P1), Viewer::Player(P2), Viewer::Spectator]
+                .map(|viewer| seen(&b.e, child, viewer));
+            (views, b.e.get_pending_choice(child).expect("fork"))
+        });
+        assert_eq!(a, b, "{salt}");
+        defaults.insert(json!(a.1.expect("question").default_on_timeout).to_string());
+    }
+    // The question of a fork follows the sampled hand.
+    assert_eq!(defaults.len(), 2, "{defaults:?}");
 }
 
 /// REQ-DSL-014, REQ-ING-008; CR 702.6a, 702.6e: a granted equip ability is offered and resolves in

@@ -378,29 +378,33 @@ pub fn announce<S: CastState>(
     ctx: &mut ChoiceContext<'_>,
     request: &CastRequest,
 ) -> Result<AnnounceOutcome, Interrupt> {
-    announce_with(state, ctx, request, &CostHints::default())
+    let hints = CostHints {
+        entwine: None,
+        default: None,
+    };
+    announce_with(state, ctx, request, &hints)
 }
 
 /// What the live host adds to [`announce`].
-#[derive(Default)]
-pub(crate) struct CostHints<'a> {
+pub(crate) struct CostHints<S> {
     /// The label of a cost that lets the player choose every mode.
     pub(crate) entwine: Option<String>,
     /// The default answer to the question for the costs. Without it, and where it returns `None`,
     /// the default is the normal cost.
-    pub(crate) default: Option<&'a DefaultCost<'a>>,
+    pub(crate) default: Option<DefaultCost<S>>,
 }
 
-/// The alternative cost, and the creature tapped for harmonize, that the default answer names once
-/// the modes are chosen.
-pub(crate) type DefaultCost<'a> = dyn Fn(&[u32], &CostSpec) -> Option<(u32, Option<ObjectId>)> + 'a;
+/// The alternative cost, and the creature tapped for harmonize, that the default answer names. Gets
+/// the state with the spell on the stack, the request, the chosen modes and the costs.
+pub(crate) type DefaultCost<S> =
+    fn(&S, &CastRequest, &[u32], &CostSpec) -> Option<(u32, Option<ObjectId>)>;
 
 /// [`announce`] with the hints of the live host.
 pub(crate) fn announce_with<S: CastState>(
     state: &mut S,
     ctx: &mut ChoiceContext<'_>,
     request: &CastRequest,
-    hints: &CostHints<'_>,
+    hints: &CostHints<S>,
 ) -> Result<AnnounceOutcome, Interrupt> {
     // CR 601.3, 601.3a: the begin check, before step 0 changes anything.
     for entry in action_prohibitions(state.rule_set(), request) {
@@ -461,7 +465,7 @@ fn run<S: CastState>(
     txn: &mut Transactions<S>,
     ctx: &mut ChoiceContext<'_>,
     req: &CastRequest,
-    hints: &CostHints<'_>,
+    hints: &CostHints<S>,
 ) -> Result<Result<(ObjectId, Proposal), Stop>, Interrupt> {
     // CR 601.2a, 602.2a: step 1, the object goes on the stack; no check happens here.
     let stack_object = txn.state_mut().put_on_stack(req);
@@ -1057,7 +1061,7 @@ fn choose_costs<S: CastState>(
     stack_object: ObjectId,
     modes: &[u32],
     spec: &CostSpec,
-    hints: &CostHints<'_>,
+    hints: &CostHints<S>,
 ) -> Result<CostChoice, Interrupt> {
     if spec.alternative_costs.is_empty() && spec.additional_costs.is_empty() {
         return if spec.offers_choice() {
@@ -1070,7 +1074,9 @@ fn choose_costs<S: CastState>(
         symbol_slots: Vec::new(),
         ..spec.clone()
     };
-    let default = hints.default.and_then(|choose| choose(modes, spec));
+    let default = hints
+        .default
+        .and_then(|choose| choose(state, req, modes, spec));
     let mut costs = ask_costs(ctx, req, stack_object, &first, default)?;
     let slots = state.symbol_slots(req, modes, &costs);
     if !slots.is_empty() {

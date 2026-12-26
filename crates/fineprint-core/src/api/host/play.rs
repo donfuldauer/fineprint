@@ -1445,7 +1445,7 @@ impl World {
         let cp = txn.checkpoint();
         let hints = casting::CostHints {
             entwine: self.entwine_cost(req),
-            default: Some(&|modes, spec| self.default_cost(req, modes, spec)),
+            default: Some(World::default_cost),
         };
         let AnnounceOutcome::Announced {
             stack_object,
