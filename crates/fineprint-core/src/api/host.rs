@@ -1939,6 +1939,8 @@ mod definition_tests;
 #[cfg(test)]
 mod growing_loops_tests;
 #[cfg(test)]
+mod injected_rules_tests;
+#[cfg(test)]
 mod inline_tokens_tests;
 #[cfg(test)]
 mod undefined_x_tests;

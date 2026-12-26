@@ -3,6 +3,7 @@
 // https://mozilla.org/MPL/2.0/.
 
 //! Live nested instruction execution and duration tracking (REQ-DSL-010, REQ-EVENT-002).
+use super::fixed_refs::RulePlayersError;
 use super::*;
 use crate::effects::{
     self, ContinuousHost, ExpiryHook, FlowHost, Remembered, TurnEvent, VoteChoice,
@@ -20,7 +21,7 @@ use fineprint_dsl::ability::{
     CharacteristicEffect, Layer, Modification, PtValue, RuleModification, TriggeredAbilityAST,
 };
 use fineprint_dsl::effect::{DurationAST, Instruction, MemoryStore};
-use fineprint_dsl::expr::{PlayerSelectorAST, ReferenceAST};
+use fineprint_dsl::expr::PlayerSelectorAST;
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Flow {
@@ -590,69 +591,7 @@ impl ContinuousHost for World {
         mut effect: RuleEffect,
     ) -> Result<(), ChoiceError> {
         let ctx = self.flow_context()?;
-        self.fix_references(ctx, &mut effect.modification);
-        for (key, value) in effect.modification.params.clone() {
-            let Ok(ObjectSelectorAST::Ref(reference)) = serde_json::from_value(value) else {
-                continue;
-            };
-            // CR 611.2. What the resolving effect refers to is known only now.
-            let bound = match &reference {
-                ReferenceAST::Target { slot } => match ctx.targets.get(*slot as usize) {
-                    Some(Some(Referent::Object(id))) => id.get().into(),
-                    _ => continue,
-                },
-                ReferenceAST::Bound { .. }
-                | ReferenceAST::Remembered { .. }
-                | ReferenceAST::Linked { .. }
-                | ReferenceAST::Chosen { .. }
-                | ReferenceAST::Enchanted
-                | ReferenceAST::Equipped
-                | ReferenceAST::AttachedTo => {
-                    let Ok(found) = interp::resolve_reference(self, ctx, &reference) else {
-                        continue;
-                    };
-                    let players: Vec<u64> = found
-                        .items
-                        .iter()
-                        .filter_map(|r| match r {
-                            Referent::Player(p) => Some(p.get()),
-                            Referent::Object(_) => None,
-                        })
-                        .collect();
-                    if !players.is_empty() {
-                        effect
-                            .modification
-                            .params
-                            .insert(format!("boundPlayers:{key}"), players.into());
-                    }
-                    let ids: Vec<u64> = found
-                        .items
-                        .iter()
-                        .filter_map(|r| match r {
-                            Referent::Object(id) => Some(id.get()),
-                            Referent::Player(_) => None,
-                        })
-                        .collect();
-                    // CR 608.2h. A source attached to nothing names nothing, now or later.
-                    let unattached = found.items.is_empty()
-                        && matches!(
-                            reference,
-                            ReferenceAST::Enchanted
-                                | ReferenceAST::Equipped
-                                | ReferenceAST::AttachedTo
-                        );
-                    if ids.is_empty() && !unattached {
-                        continue;
-                    }
-                    ids.into()
-                }
-                _ => continue,
-            };
-            effect
-                .modification
-                .params
-                .insert(format!("bound:{key}"), bound);
-        }
+        self.bind_rule_references(ctx, &mut effect.modification);
         self.play
             .hooks
             .flow
@@ -694,27 +633,12 @@ impl ContinuousHost for World {
         ctx: &EvalContext,
         rule: &RuleModification,
     ) -> Result<PlayerAffected, ChoiceError> {
-        let Some(raw) = rule.params.get("players") else {
-            return Ok(self.unnamed_rule_players(rule.kind, ctx.controller));
-        };
-        // R12: a malformed selector names nobody.
-        let Ok(selector) = serde_json::from_value::<PlayerSelectorAST>(raw.clone()) else {
-            return Ok(PlayerAffected::Fixed(Default::default()));
-        };
-        Ok(match selector {
-            // CR 611.2c. A group stays open.
-            PlayerSelectorAST::Players(_) | PlayerSelectorAST::Ref(ReferenceAST::EachOpponent) => {
-                PlayerAffected::Selector(selector)
-            }
-            // CR 608.2h. Who any other reference names is known only now.
-            PlayerSelectorAST::Ref(_) => PlayerAffected::Fixed(
-                interp::resolve_players(self, ctx, &selector)
-                    .map_err(undone)?
-                    .items
-                    .into_iter()
-                    .collect(),
-            ),
-        })
+        match self.rule_players(ctx, rule) {
+            Ok(players) => Ok(players),
+            // R12: a malformed selector names nobody.
+            Err(RulePlayersError::Malformed) => Ok(PlayerAffected::Fixed(Default::default())),
+            Err(RulePlayersError::Unevaluated(e)) => Err(undone(e)),
+        }
     }
     fn new_timestamp(&mut self) -> Timestamp {
         self.game.stamp_resolved_effect().unwrap_or_else(|e| {
