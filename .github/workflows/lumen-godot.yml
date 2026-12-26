@@ -84,7 +84,12 @@ jobs:
             curl -sSfL --retry 3 -o "$RUNNER_TEMP/godot.zip" "$GODOT_RELEASE/Godot_v4.7.2-stable_$file"
             check() { if [ "$RUNNER_OS" = macOS ]; then shasum -a 512 -c -; else sha512sum -c -; fi; }
             echo "$sum  $RUNNER_TEMP/godot.zip" | check
-            unzip -q "$RUNNER_TEMP/godot.zip" -d ~/godot
+            # The Windows runners have no unzip.
+            if [ "$RUNNER_OS" = Windows ]; then
+              7z x -y -bso0 "-o$(cygpath -m ~/godot)" "$RUNNER_TEMP/godot.zip"
+            else
+              unzip -q "$RUNNER_TEMP/godot.zip" -d ~/godot
+            fi
           fi
           path=~/godot/$app
           if [ "$RUNNER_OS" = Windows ]; then path=$(cygpath -m "$path"); fi
@@ -130,7 +135,12 @@ jobs:
             curl -sSfL --retry 3 -o "$RUNNER_TEMP/templates.zip" "$GODOT_RELEASE/Godot_v4.7.2-stable_export_templates.tpz"
             check() { if [ "$RUNNER_OS" = macOS ]; then shasum -a 512 -c -; else sha512sum -c -; fi; }
             echo "$GODOT_TEMPLATES  $RUNNER_TEMP/templates.zip" | check
-            unzip -qj "$RUNNER_TEMP/templates.zip" templates/version.txt templates/${{ matrix.template }} -d ~/godot-templates
+            files=(templates/version.txt templates/${{ matrix.template }})
+            if [ "$RUNNER_OS" = Windows ]; then
+              7z e -y -bso0 "-o$(cygpath -m ~/godot-templates)" "$RUNNER_TEMP/templates.zip" "${files[@]}"
+            else
+              unzip -qj "$RUNNER_TEMP/templates.zip" "${files[@]}" -d ~/godot-templates
+            fi
             rm "$RUNNER_TEMP/templates.zip"
           fi
           case "$RUNNER_OS" in
