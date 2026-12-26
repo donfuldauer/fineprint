@@ -276,6 +276,14 @@ fn entry_keyword_abilities(abilities: &[AbilityAST]) -> Vec<AbilityAST> {
     expanded
 }
 
+/// Whether the printed ability `a` has a limited number of uses. Nothing counts them and the rules
+/// know no such limit for a static ability (CR 604.2, 701.19b), so play leaves the ability out, the
+/// loop detector doesn't look at it and registration refuses it (REQ-ING-008; docs/DECISIONS.md
+/// "#451"). An injected effect with such a limit is on the event bus and never comes here.
+pub(super) fn has_limited_uses(a: &ReplacementAbilityAST) -> bool {
+    a.shield.is_some()
+}
+
 /// The replacements among `abilities` of `source` that modify how that permanent itself enters
 /// (CR 614.1c, 614.12), those its keywords stand for included.
 fn own_entry_rules(source: ObjectId, controller: PlayerId, abilities: &[AbilityAST]) -> Vec<Rule> {
@@ -283,11 +291,15 @@ fn own_entry_rules(source: ObjectId, controller: PlayerId, abilities: &[AbilityA
         .iter()
         .chain(&entry_keyword_abilities(abilities))
         .filter_map(|a| match a {
-            AbilityAST::Replacement(a) if a.matcher.event == EventKind::Enters => Some(Rule {
-                source,
-                controller,
-                ability: a.clone(),
-            }),
+            AbilityAST::Replacement(a)
+                if a.matcher.event == EventKind::Enters && !has_limited_uses(a) =>
+            {
+                Some(Rule {
+                    source,
+                    controller,
+                    ability: a.clone(),
+                })
+            }
             _ => None,
         })
         .filter(Rule::self_only)
@@ -700,7 +712,7 @@ impl World {
                 let AbilityAST::Replacement(a) = a else {
                     continue;
                 };
-                if a.matcher.event != event {
+                if a.matcher.event != event || has_limited_uses(a) {
                     continue;
                 }
                 let active = (event == EventKind::Enters
