@@ -49,7 +49,7 @@ const MAX_STATES: u32 = 4096;
 
 /// The most scratch boards one search pays on. Each is a copy of the whole match, some hundred
 /// times a state.
-const MAX_BOARDS: u32 = 128;
+const MAX_BOARDS: u32 = 512;
 
 /// What a search may still do. Shared by all searches for one cost.
 #[derive(Clone, Debug)]
@@ -1045,8 +1045,10 @@ struct Model {
     purpose: SpendPurpose,
     /// Whether objects can be tapped and mana spent in other ways before the payment.
     loose: bool,
-    /// The objects that no step may move.
+    /// The objects that only the last leaf may move.
     barred: Vec<usize>,
+    /// The last leaf.
+    last: usize,
 }
 
 type Key = (usize, Vec<(u32, bool, Vec<i64>, u32)>, Vec<u64>);
@@ -1390,10 +1392,16 @@ impl Model {
             purpose: board.purpose(player, id),
             loose,
             barred: Vec::new(),
+            last: leaves.len().saturating_sub(1),
         })
     }
 
-    /// Whether a step can move one of `objects`. `later`: a step for another leaf than the first.
+    /// Whether something is paid after a leaf of `step`, so that what this one moves can matter.
+    fn has_more_after(&self, step: &Step) -> bool {
+        step.leaves.iter().any(|(leaf, _)| *leaf < self.last)
+    }
+
+    /// Whether a leaf before the last can move one of `objects`. `later`: one after the first.
     fn can_move(&self, objects: &[ObjectId], later: bool) -> bool {
         let at: Vec<usize> = objects
             .iter()
@@ -1405,7 +1413,8 @@ impl Model {
                 StepKind::Forage { foods, .. } => *foods,
                 _ => return false,
             };
-            (!later || step.leaves.iter().any(|(leaf, _)| *leaf > 0))
+            self.has_more_after(step)
+                && (!later || step.leaves.iter().any(|(leaf, _)| *leaf > 0))
                 && self.sets.get(set).is_some_and(|set| {
                     at.iter()
                         .any(|&at| set.fits.get(at).is_some_and(|bits| *bits != 0))
@@ -1413,7 +1422,7 @@ impl Model {
         })
     }
 
-    /// Keeps all steps from moving `objects`.
+    /// Keeps the leaves before the last from moving `objects`.
     fn bar(&mut self, objects: &[ObjectId]) {
         self.barred = objects
             .iter()
@@ -1509,7 +1518,10 @@ impl Model {
                 objects.push(source);
             }
         }
-        if !self.barred.is_empty() && moves(action) {
+        if !self.barred.is_empty()
+            && moves(action)
+            && self.steps.get(step).is_some_and(|s| self.has_more_after(s))
+        {
             objects.retain(|at| !self.barred.contains(at));
         }
         // Objects are alike if the later items can't tell them apart and they add the same.
@@ -2302,18 +2314,19 @@ struct Branch<S> {
 
 impl OnBoards<'_> {
     /// Whether some assignment pays everything if only the leaving of `movers` changes more than
-    /// the model knows. The model answers for all assignments that keep them, so that only the
-    /// others need scratch boards.
+    /// the model knows. The model answers for all assignments that keep them up to the last leaf,
+    /// so that only the others need scratch boards. `model` is that of `state`.
     fn exists<S: CostHost + PayState>(
         &self,
         state: &S,
+        model: Option<Model>,
         movers: &[ObjectId],
         budget: &mut Budget,
     ) -> Result<bool, LimitReached> {
         let (board, mut own) = self.start(state);
         self.arrive(0, &mut own);
         let mut open = vec![];
-        match self.ahead(&board, &own, 0, movers, budget)? {
+        match self.ahead(&board, model, &own, 0, movers, budget)? {
             Ahead::Payable => return Ok(true),
             Ahead::Unpayable => return Ok(false),
             Ahead::Try { options, later } => open.push(Branch {
@@ -2345,7 +2358,9 @@ impl OnBoards<'_> {
                 return Ok(true);
             }
             self.arrive(at, &mut own);
-            match self.ahead(&board, &own, at, movers, budget)? {
+            let leaves = self.leaves.get(at..).unwrap_or_default();
+            let model = Model::new(&board, self.by, leaves, &self.rest(&own, at), None, false);
+            match self.ahead(&board, model, &own, at, movers, budget)? {
                 Ahead::Payable => return Ok(true),
                 Ahead::Unpayable => {}
                 Ahead::Try { options, later } => open.push(Branch {
@@ -2360,22 +2375,28 @@ impl OnBoards<'_> {
         Ok(false)
     }
 
-    /// Looks at the leaves from `at` on, whose turn it is on `board`.
+    /// The symbols for the leaves from `at` on, of which `own` count for the first.
+    fn rest(&self, own: &OwnSymbols, at: usize) -> Symbols {
+        Symbols {
+            start: Some(own.clone()),
+            tracked: self.own.tracked,
+            scope: self.leaves.get(at).and_then(|leaf| leaf.scope),
+        }
+    }
+
+    /// Looks at the leaves from `at` on, whose turn it is on `board`, with their `model`.
     fn ahead<S: CostHost + PayState>(
         &self,
         board: &S,
+        model: Option<Model>,
         own: &OwnSymbols,
         at: usize,
         movers: &[ObjectId],
         budget: &mut Budget,
     ) -> Result<Ahead, LimitReached> {
         let leaves = self.leaves.get(at..).unwrap_or_default();
-        let symbols = Symbols {
-            start: Some(own.clone()),
-            tracked: self.own.tracked,
-            scope: leaves.first().and_then(|leaf| leaf.scope),
-        };
-        let Some(mut model) = Model::new(board, self.by, leaves, &symbols, None, false) else {
+        let symbols = self.rest(own, at);
+        let Some(mut model) = model else {
             return Ok(Ahead::Unpayable);
         };
         let rest = OnBoards {
@@ -2407,7 +2428,7 @@ struct Solver<'a, S> {
     state: &'a S,
     on_boards: OnBoards<'a>,
     movers: Option<Vec<ObjectId>>,
-    /// Whether the model knows everything that paying changes: no item can move a mover. If not,
+    /// Whether the model knows everything that matters: only the last item can move a mover. If not,
     /// only scratch boards tell which assignment is the first, or that there is none.
     steady: bool,
     model: Option<Model>,
@@ -2472,7 +2493,7 @@ impl<'a, S: CostHost + PayState> Solver<'a, S> {
     }
 
     /// Whether there is any assignment, the first or not. True if the search gives up.
-    fn is_payable(&self, budget: &mut Budget) -> bool {
+    fn is_payable(self, budget: &mut Budget) -> bool {
         let OnBoards { by, leaves, .. } = self.on_boards;
         // An announced sacrifice belongs to one item of the whole cost.
         let ruled = || {
@@ -2486,7 +2507,7 @@ impl<'a, S: CostHost + PayState> Solver<'a, S> {
         match &self.movers {
             Some(movers) if !self.steady && !ruled() => self
                 .on_boards
-                .exists(self.state, movers, budget)
+                .exists(self.state, self.model, movers, budget)
                 .unwrap_or(true),
             _ => self.solve(None, true, budget) != Assignment::Impossible,
         }
@@ -2926,3 +2947,7 @@ pub(crate) fn pay_composite_assigned<S: CostHost + PayState>(
     }
     Ok(done)
 }
+
+#[cfg(test)]
+#[path = "assign_tests.rs"]
+mod tests;
