@@ -7,7 +7,7 @@
 use super::super::test_support::{P1, P2};
 use super::host_tests::world;
 use super::*;
-use crate::choice::{ChoiceSession, ChoiceType, PendingChoiceRequest, Status};
+use crate::choice::{ChoiceSession, ChoiceType, Status};
 use crate::effects::ContinuousHost;
 use crate::interp::{ChosenValue, EvalContext, Referent};
 use crate::layers::{EffectOrigin, PlayerAffected, PlayerPassEffect, RuleEffect};
@@ -822,223 +822,92 @@ fn req_nfr_006_open_action_is_written_apart_from_the_state() {
     }
 }
 
-/// REQ-API-004, REQ-CORE-004. The part of a determinized fork for player 1 with these answers.
+/// REQ-API-004, REQ-CORE-004. The part of a determinized fork for `viewers` with these answers of
+/// player 2 or another `chooser`, `given` in the match or in the fork itself.
 fn sampled_part(
     w: &World,
     viewers: &[PlayerId],
+    chooser: PlayerId,
     given: bool,
-    answers: &[(&PendingChoiceRequest, ChoiceResponse)],
+    answers: &[ChoiceResponse],
 ) -> Vec<u8> {
     use super::play::{OpenAction, SampledOpen};
     let mut w = w.clone();
-    let asked = |(q, a): &(&PendingChoiceRequest, _)| crate::choice::Asked::of(q, a, given);
     w.play.sampled_open = Some(SampledOpen {
         viewers: viewers.iter().copied().collect(),
-        asked: answers.iter().map(asked).collect(),
+        asked: vec![crate::choice::Asked { chooser, given }; answers.len()],
     });
     w.play.open = OpenAction {
-        answers: answers.iter().map(|(_, a)| a.clone()).collect(),
+        answers: answers.to_vec(),
         ..Default::default()
     };
     let mut out = Vec::new();
-    w.play.encode_open(&w, &mut out);
+    w.play.encode_open(&mut out);
     out
 }
 
-/// REQ-API-004, REQ-CORE-004, CR 116.2h, 400.2, 734.1. For each kind of question whether a fork
-/// for player 1 tells what player 2 answered. A secret answer says only who gave it.
+/// REQ-API-004, REQ-CORE-004, CR 724.4. Of whatever player 2 answered in the match, a fork for
+/// player 1 says only that they gave an answer. Their answers in the fork, and those of the viewer
+/// or of a player whom the viewer controls, are told.
 #[test]
-fn req_api_004_fork_says_only_who_gave_a_secret_answer() {
-    use crate::choice::{
-        ChoiceOptions, ChoicePayload, ChoiceReason, ValidatorContract, ValidatorRule,
-    };
+fn req_api_004_fork_says_only_who_gave_an_answer_of_another_player() {
     use ChoiceResponse as R;
-    let (mut w, seen) = world(1, 0);
-    let mut in_hand = || {
-        let to = MoveRequest::new(ZoneKind::Hand);
-        let card = CardId::new(500 + w.zones.all_object_ids().len() as u64);
-        w.zones
-            .create_object(&mut w.ids, card, P2, to)
-            .expect("card")
-    };
-    let (a, b) = (in_hand(), in_hand());
-    assert!(
-        w.zones
-            .object(seen)
-            .expect("object")
-            .zone
-            .kind()
-            .is_public()
-    );
-    // Made by the action, so the recorded world doesn't have it.
-    let new = ObjectId::new(9_999);
-    let ask = |hidden: bool, payload: ChoicePayload| PendingChoiceRequest {
-        request_id: crate::choice::RequestId::new(0),
-        chooser: P2,
-        choice_type: payload.choice_type(),
-        reason: ChoiceReason {
-            cr: "CR 608.2d".into(),
-            source: None,
-        },
-        min: 0,
-        max: 9,
-        hidden,
-        reveal_to: vec![],
-        default_on_timeout: R::PassPriority,
-        options: ChoiceOptions::Validator(ValidatorContract {
-            min: 0,
-            max: 9,
-            rule: ValidatorRule::Payload,
-        }),
-        payload,
-    };
-    let from = |candidates: &[ObjectId]| ChoicePayload::SelectObjectsFromZone {
-        candidates: candidates.to_vec(),
-    };
+    let (w, _) = world(1, 0);
+    let mut control = w.clone();
+    control.play.control.add_control_effect(P2, P1);
+    control.play.control.begin_turn(P2);
+    let [a, b] = [ObjectId::new(501), ObjectId::new(502)];
     let pick = |objects: &[ObjectId]| R::SubmitObjectSelection {
         objects: objects.to_vec(),
     };
-    let modes = |hidden| {
-        ask(
-            hidden,
-            ChoicePayload::ChooseModes {
-                labels: vec![],
-                repeats_allowed: false,
-                mode_costs: vec![],
-            },
-        )
-    };
-    let mode = |n| R::SelectModes { modes: vec![n] };
-    let priority = |cr: &str| {
-        let mut q = ask(
-            true,
-            ChoicePayload::PriorityAction {
-                can_pass: true,
-                can_propose_shortcut: false,
-                actions: vec![],
-            },
-        );
-        q.reason.cr = cr.into();
-        q
-    };
-    let cast = |object, mode: &str| R::InitiateCast {
-        object,
-        face_index: 0,
-        cast_mode: mode.into(),
-    };
-    let special = |object, kind: &str| R::SpecialAction {
-        object,
-        kind: kind.into(),
-    };
-    let pay = |n| R::PayCosts {
-        auto_pay: false,
-        methods: vec![(0, vec![n])],
-        mana_abilities: vec![],
-    };
-    let order = |top: &[ObjectId]| R::SubmitOrdering {
+    let order = |top: [ObjectId; 2]| R::SubmitOrdering {
         top: top.to_vec(),
         bottom: vec![],
         graveyard: vec![],
     };
-    let cards = |cards: &[ObjectId]| ChoicePayload::OrderCards {
-        cards: cards.to_vec(),
-        destinations: vec![],
+    let cast = |mode: &str| R::InitiateCast {
+        object: a,
+        face_index: 0,
+        cast_mode: mode.into(),
     };
-    let costs = |objects: &[ObjectId]| ChoicePayload::PayManaAndCosts {
-        locked_total: String::new(),
-        methods: vec![("DISCARD".into(), objects.to_vec())],
-        mana_abilities: vec![],
-        auto_pay: false,
-        optional: false,
-        cancellable: false,
+    let special = |object| R::SpecialAction {
+        object,
+        kind: "SUSPEND".into(),
     };
-    let pregame = |eligible: &[ObjectId]| ChoicePayload::PregameAction {
-        eligible: eligible.to_vec(),
-    };
-    let begin = |objects: &[ObjectId]| R::SubmitPregame {
-        objects: objects.to_vec(),
-    };
-    let normal = priority("CR 117.3");
-    let window = priority("CR 734.1");
     let table = [
-        // Which cards, and how many.
-        (ask(false, from(&[a, b])), pick(&[a]), pick(&[b]), true),
-        (ask(false, from(&[a, b])), pick(&[a]), pick(&[a, b]), true),
+        (pick(&[a]), pick(&[b])),
+        (pick(&[a]), pick(&[a, b])),
+        (order([a, b]), order([b, a])),
+        (R::Yes, R::No),
         (
-            ask(false, from(&[seen, b])),
-            pick(&[seen]),
-            pick(&[b]),
-            true,
+            R::SelectModes { modes: vec![0] },
+            R::SelectModes { modes: vec![1] },
         ),
-        (
-            ask(false, from(&[seen, new])),
-            pick(&[seen]),
-            pick(&[new]),
-            true,
-        ),
-        (ask(false, from(&[seen])), pick(&[seen]), pick(&[]), false),
-        (ask(true, from(&[seen])), pick(&[seen]), pick(&[]), true),
-        (
-            ask(false, cards(&[a, b])),
-            order(&[a, b]),
-            order(&[b, a]),
-            true,
-        ),
-        (ask(false, costs(&[a, b])), pay(a), pay(b), true),
-        (ask(false, costs(&[seen])), pay(seen), pay(new), false),
-        (ask(false, pregame(&[a, b])), begin(&[a]), begin(&[b]), true),
-        (modes(true), mode(0), mode(1), true),
-        (modes(false), mode(0), mode(1), false),
-        // With priority the menu is hidden, but not what they do.
-        (normal.clone(), R::PassPriority, cast(a, "NORMAL"), false),
-        (normal.clone(), cast(a, "NORMAL"), cast(b, "NORMAL"), false),
-        (normal.clone(), cast(a, "MORPH"), cast(b, "MORPH"), true),
-        (
-            normal.clone(),
-            cast(a, "DISGUISE"),
-            cast(b, "DISGUISE"),
-            true,
-        ),
-        (
-            normal.clone(),
-            special(a, "FORETELL"),
-            special(b, "FORETELL"),
-            true,
-        ),
-        (normal, special(a, "SUSPEND"), special(b, "SUSPEND"), false),
-        (window.clone(), R::PassPriority, cast(a, "MORPH"), true),
-        (window, R::PassPriority, cast(a, "SEARCH"), false),
+        (R::PassPriority, cast("NORMAL")),
+        (cast("NORMAL"), cast("MORPH")),
+        (special(a), special(b)),
     ];
-    for (n, (q, first, other, secret)) in table.iter().enumerate() {
-        let part = |q: &PendingChoiceRequest, viewers: &[PlayerId], given| {
-            [first, other].map(|a| sampled_part(&w, viewers, given, &[(q, a.clone())]))
+    let p3 = PlayerId::new(3);
+    for (first, other) in &table {
+        let at = format!("{first:?} {other:?}");
+        let equal = |w: &World, viewers: &[PlayerId], given| {
+            let part = |a: &R| sampled_part(w, viewers, P2, given, std::slice::from_ref(a));
+            part(first) == part(other)
         };
-        let equal = |[a, b]: [Vec<u8>; 2]| a == b;
-        assert_eq!(equal(part(q, &[P1], true)), *secret, "{n}");
-        // Not of an answer that was given in the fork itself, or by the viewer.
-        assert!(!equal(part(q, &[P1], false)), "{n}");
-        assert!(!equal(part(q, &[P2], true)), "{n}");
-        // One viewer who isn't told is enough.
-        assert_eq!(equal(part(q, &[P1, P2], true)), *secret, "{n}");
-        let mut shown = q.clone();
-        shown.reveal_to = vec![P1];
-        assert!(!equal(part(&shown, &[P1], true)), "{n}");
-        // CR 724.4. Who controls player 2 sees what they do.
-        let mut control = w.clone();
-        control.play.control.add_control_effect(P2, P1);
-        control.play.control.begin_turn(P2);
-        let [x, y] = [first, other].map(|a| sampled_part(&control, &[P1], true, &[(q, a.clone())]));
-        assert_ne!(x, y, "{n}");
+        assert!(equal(&w, &[P1], true), "{at}");
+        assert!(!equal(&w, &[P1], false), "{at}: given in the fork");
+        assert!(!equal(&w, &[P2], true), "{at}: the viewer's own");
+        assert!(equal(&w, &[P1, P2], true), "{at}: one of two viewers");
+        assert!(equal(&w, &[P2, p3], true), "{at}: one of two viewers");
+        assert!(!equal(&control, &[P1], true), "{at}: controlled");
         // Who gave it, and that it was given.
-        if *secret {
-            let mut by_another = q.clone();
-            by_another.chooser = PlayerId::new(3);
-            let parts = [q, &by_another].map(|q| part(q, &[P1], true));
-            assert_ne!(parts[0], parts[1], "{n}");
-        }
-        let one = (q, first.clone());
-        let twice = sampled_part(&w, &[P1], true, &[one.clone(), one]);
-        assert_ne!(twice, part(q, &[P1], true)[0], "{n}");
+        let one = std::slice::from_ref(first);
+        let part = sampled_part(&w, &[P1], P2, true, one);
+        assert_ne!(part, sampled_part(&w, &[P1], p3, true, one), "{at}");
+        // Not to be taken for the complete part of a match.
+        assert!(part.starts_with(b"open-action-sample"), "{at}");
+        let twice = [first.clone(), first.clone()];
+        assert_ne!(part, sampled_part(&w, &[P1], P2, true, &twice), "{at}");
     }
 }
 
@@ -1067,7 +936,7 @@ fn req_api_004_fork_tells_its_own_answers_behind_an_edit() {
                 }],
             };
             let mut out = Vec::new();
-            w.play.encode_open(&w, &mut out);
+            w.play.encode_open(&mut out);
             out
         };
     let first = part(&[Yes, Yes], 1, true, false, &[]);

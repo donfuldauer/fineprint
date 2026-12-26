@@ -87,7 +87,7 @@ impl Intervention {
 }
 
 /// REQ-API-004. In a determinized fork: which answers were given in the match, and the players for
-/// whom the fork was sampled. What these aren't told of the answers stays out of the checkpoint.
+/// whom the fork was sampled. What others than these answered there stays out of the checkpoint.
 #[derive(Clone, Debug)]
 pub(in crate::api) struct Given {
     pub(super) viewers: BTreeSet<PlayerId>,
@@ -134,27 +134,22 @@ impl OpenAction {
 #[derive(Clone, Debug)]
 pub(super) struct SampledOpen {
     pub(super) viewers: BTreeSet<PlayerId>,
-    /// The question of each answer in [`OpenAction::answers`].
+    /// Who gave each answer in [`OpenAction::answers`].
     pub(super) asked: Vec<crate::choice::Asked>,
 }
 
 impl SampledOpen {
-    /// As [`OpenAction::encode`], but an answer given in the match that a viewer isn't told only
-    /// says that it was given, and by whom.
-    fn encode(&self, open: &OpenAction, world: &World, out: &mut Vec<u8>) {
-        // An object keeps its zone for as long as it exists (CR 400.7). One that the unfinished
-        // action made isn't in the recorded world and counts as hidden.
-        let public = |id| {
-            let object = world.zones.object(id);
-            object.is_some_and(|o| o.zone.kind().is_public())
-        };
-        let control = &world.play.control;
+    /// As [`OpenAction::encode`], but an answer that another player than a viewer gave in the
+    /// match only says that it was given, and by whom. That holds for an open question too: its
+    /// answer can be in no view and no event before the action ends. The answers of a player whom
+    /// a viewer controls count as the viewer's own (CR 724.4).
+    fn encode(&self, open: &OpenAction, control: &crate::turn::PlayerControl, out: &mut Vec<u8>) {
         let viewers = self.viewers.iter();
         let subjects: Vec<_> = viewers.map(|&v| control.viewing_players(v)).collect();
         out.extend_from_slice(b"open-action-sample");
         (open.answers.len() as u64).encode_canonical(out);
         for (answer, asked) in open.answers.iter().zip(&self.asked) {
-            let masked = asked.given && subjects.iter().any(|s| asked.secret(s, public));
+            let masked = asked.given && subjects.iter().any(|s| !s.contains(&asked.chooser));
             masked.encode_canonical(out);
             if masked {
                 asked.chooser.encode_canonical(out);
@@ -340,10 +335,12 @@ impl Play {
 }
 
 impl Play {
-    /// The part `open-action` of the match checkpoint. `world` is the world of this state.
-    pub(in crate::api) fn encode_open(&self, world: &World, out: &mut Vec<u8>) {
+    /// The part `open-action` of the match checkpoint.
+    pub(in crate::api) fn encode_open(&self, out: &mut Vec<u8>) {
         match &self.sampled_open {
-            Some(sampled) if !self.open.is_empty() => sampled.encode(&self.open, world, out),
+            Some(sampled) if !self.open.is_empty() => {
+                sampled.encode(&self.open, &self.control, out)
+            }
             _ => self.open.encode(out),
         }
     }

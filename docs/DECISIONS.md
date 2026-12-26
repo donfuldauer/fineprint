@@ -18774,19 +18774,19 @@ A second, independent comparison covered about 17,000 definitions. 172 are newly
 
 All parts were reproduced with pairs of matches that had equal checkpoints and went on differently. No part is left out.
 
-**Determinized forks (REQ-API-004).** Forks sample as before this change, apart from the two things named below. The checkpoint of a determinized fork leaves out what its viewer isn't told of other players' answers.
+**Determinized forks (REQ-API-004).** Forks sample as before this change, apart from the two things named below. The checkpoint of a determinized fork leaves out what other players answered in the match during the unfinished action.
 
 *Deviation from the settled decision.* The issue settles that `open-action` has every answer (point 1), and that search forks set the digest of the parent (point 2). For determinized forks only, this is not so:
 
-- `open-action` says of a *secret answer* only that one was given, and by whom. Not even the number of cards is told.
+- `open-action` says of an answer that another player gave in the match only that it was given, and by whom, whether the question was open or hidden. Not even the number of cards is told.
 - `subgame-parent` is a fixed marker, the same for every sample.
 
-So two determinized forks can have equal checkpoints and go on differently, if they differ only in such an answer or in the game around a child game. The match itself, plain forks and restored matches have the complete parts.
+So two determinized forks can have the same checkpoint and still go on differently, after an open choice as well as after a hidden one, or if they differ in the game around a child game. The checkpoint of a determinized fork is therefore no key for an unfinished action. By reading, nothing in the repository uses it as one: only the replay journal and `replay_checkpoint` read it, and the save and `root_key` have the answers. The documentation of `replay_checkpoint` warns of it. The match itself, plain forks and restored matches have the complete parts.
 
-- *Secret answer:* one that was given in the match by another player than the viewer (or a player whom the viewer controls, CR 724.4), that the request didn't reveal to the viewer, and for which the choice was hidden or offered at least one object outside the public zones (CR 400.2). An object that the unfinished action made isn't in the recorded world and counts as not public.
-- *The menu at priority* is hidden, but what a player does with it isn't. So those answers are told, except passing in a window of CR 734.1, casting face down, and which card is foretold (CR 116.2h).
-- *Told in full:* the viewer's own answers, public answers, and every answer that is given in the fork itself, by whoever.
-- *It lasts:* the fork remembers how many answers came from the match, and for whom it was sampled. This survives a save, a sandbox edit with or without a new run, an edit that itself asks something, and the end of a child game. A fork of a fork leaves out what any of the viewers isn't told. Of the answers that wait behind an edit, those from the match are only counted.
+- *Another player's answer:* one that somebody other than the viewer, or than a player whom the viewer controls (CR 724.4), gave in the match. What kind of question it was, what it offered and whom it was revealed to make no difference.
+- *Told in full:* the viewer's own answers, those of players whom the viewer controls, and every answer that is given in the fork itself, by whoever.
+- *Why open answers too:* the viewer learns the value only when the action goes on. Before the fork, no view and no event shows it (an event says only that a choice was made), so on `main` the checkpoint doesn't differ there either.
+- *It lasts:* the fork remembers how many answers came from the match, and for whom it was sampled. This survives a save, a sandbox edit with or without a new run, an edit that itself asks something, and the end of a child game. A fork of a fork leaves out every answer that one of its viewers didn't give. Of the answers that wait behind an edit, those from the match are only counted.
 - *Written under a tag of its own*, `open-action-sample`, so that it can't be taken for the complete part.
 
 Two things in a sample are not as on `main`, because they are in the checkpoint now and would show the real match there:
@@ -18798,9 +18798,11 @@ Two things in a sample are not as on `main`, because they are in the checkpoint 
 
 *The older leaks of `main` remain:* its forks still show some of what their viewer must not know. That is in #454 (physical ids of hidden cards), the pairs of cards of a child game (see Alternatives) and #476 (secret moves and picks, and what other players know). Forks can also contradict what the viewer knows: #456 (a card that a request revealed to them) and #469 (a hand that they saw). #494 is the place to fix them.
 
-*Compared with `main`* (1d5577a7), per pair of matches that the viewer can't tell apart by their view, per salt and per output (save, checkpoint, refusal, error): 206796 comparisons over three sets of effects (secret picks and what follows them; hidden and public choices; child games and sandbox edits). No output differs that is equal on `main`, and the same forks are accepted and refused.
+*Compared with `main`* (01dee047), per pair of matches that the viewer can't tell apart by their view, per salt and per output (save, checkpoint, refusal, error, and forks and edits made in the fork): 221232 comparisons over seven sets of effects (secret picks and what follows them; hidden and public choices; child games and sandbox edits; choices as a permanent enters). No output differs that is equal on `main`, and the same forks are accepted and refused. A separate set of open answers (mode, "may", vote, creature type, a pick among permanents) has as many different checkpoints as on `main`.
 
-**Rationale:** REQ-NFR-006, REQ-CORE-006, REQ-API-005. The recorded world is the one before the open action, so only its answers tell two futures apart. A parent doesn't change while its child runs, so one digest is enough. The digest of the injections covers every kind of injected effect. The `hidden` flag means that the choice itself is secret, its size included, and it is read by views, events and clients. A search isn't secret in that sense, so the flag stays and the fork judges the zone.
+*Open:* if another player controls the viewer and answers for them, the answer counts as the viewer's own, so the checkpoint of the fork tells it. No view or event of the viewer shows it before the action goes on, and on `main` the checkpoint doesn't differ there.
+
+**Rationale:** REQ-NFR-006, REQ-CORE-006, REQ-API-005. The recorded world is the one before the open action, so only its answers tell two futures apart. A parent doesn't change while its child runs, so one digest is enough. The digest of the injections covers every kind of injected effect. The `hidden` flag means that the choice itself is secret, its size included, and it is read by views, events and clients. A search isn't secret in that sense, so the flag stays, and a fork doesn't rely on it.
 
 **Findings that needed no change:**
 
@@ -18816,7 +18818,8 @@ Two things in a sample are not as on `main`, because they are in the checkpoint 
 - A fork for a player to whom a request revealed a pick (`revealTo`) samples the definition of the picked card again. Older than this change. Filed as #456.
 - Forks that contradict a hand that the viewer saw. Older than this change. Filed as #469.
 - What a fork keeps of secret moves and picks, and of what other players know. Older than this change. Filed as #476.
-- A second sandbox edit that settles, made at the same question inside a resolution, leaves the match without a question. Seen on `main` as well; not filed yet.
+- A second sandbox edit that settles, made at the same question inside a resolution, leaves the match without a question. Seen on `main` as well. Filed as #503.
+- A choice that a permanent asks for as it enters, declared `hidden: true`, is asked openly. Older than this change. Filed as #504.
 - A determinized fork at a question in the middle of a restart of the game changes the viewer's own hand or is refused. Older than this change. Filed as #438.
 
 **Alternatives:** relying on the recorded actions for earlier answers, hashing the working state of a resolution, encoding the whole parent, encoding both registries of injected effects, one pull request per part, a new checkpoint version (all rejected in the issue). For determinized forks:
@@ -18824,6 +18827,7 @@ Two things in a sample are not as on `main`, because they are in the checkpoint 
 - *The complete part `open-action` with the sampler of `main`:* it keeps the real picks of other players, so the checkpoint of a fork would tell them. `main` doesn't.
 - *Sampling the secret picks too*, so that they fit what the viewer saw. This was built and given up. Three verifications in a row each found another way in for hidden facts. In the last one, whether a fork was refused could depend on a hidden card, and against `main` 9424 of 196392 comparisons were worse in a way that REQ-API-004 doesn't allow, or not cleared by it (696 of them are attributed to an error in the probe). Many forks that `main` accepts were refused as well. The cause is the design: the sampler copies the real match and overwrites what it knows to be hidden, so whatever is missed steers the sample.
 - *Refusing a fork after a secret answer:* the checkpoint would tell nothing, but in 43032 comparisons of matches with a secret pick no fork was given, where `main` gives both in 37740.
-- *Leaving `open-action` out of determinized forks altogether:* forks that differ in public answers, or in answers given in the fork itself, would have equal checkpoints for no reason.
+- *Leaving `open-action` out of determinized forks altogether:* forks that differ in the viewer's own answers, or in answers given in the fork itself, would have equal checkpoints for no reason.
+- *Telling the open answers of other players*, and leaving out only those that the question kept secret (a hidden choice, or one among objects outside the public zones). This was built first. But no view and no event shows the value before the fork, so the checkpoint told a mode, a "may", a vote or a creature type too early, where `main` doesn't. The `hidden` flag is no safe sign either: it is lost for entry choices (#504).
 - *Sampling the pairs of child and parent cards.* A child game numbers the library cards from top to bottom, so in a fork inside it the real pairs tell the hidden order of the library around it, in the save and the checkpoint. `main` has this leak too. Pairing the cards in the order of the sampled library removes it. But where a public card had gone to a graveyard before the child game, it made the checkpoint of the fork differ in 16 comparisons in which `main` had equal ones, because the sampled library then follows the graveyard. This change must not add such a difference. Left to #494.
-- *Setting `hidden` on requests like a search:* the flag means that the choice itself is secret, its size included, and views, events and clients read it.
+- *Setting `hidden` on requests like a search:* the flag means that the choice itself is secret, its size included, and views, events and clients read it. The fork doesn't need it any more.

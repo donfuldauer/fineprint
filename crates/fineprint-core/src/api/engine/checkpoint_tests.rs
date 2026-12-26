@@ -10,7 +10,7 @@
 use super::fork::before_action;
 use super::*;
 use crate::api::test_support::{P1, P2, config, deck_of, defs, engine};
-use crate::choice::{ChoicePayload, ChoiceTarget};
+use crate::choice::{AllowedValues, ChoicePayload, ChoiceTarget, ChoiceValue};
 use crate::format::TimeoutPolicy;
 use crate::sandbox::{PlayerMutation, SandboxCommand, SandboxRequest};
 use crate::zones::ZoneId;
@@ -981,7 +981,7 @@ fn req_api_004_live_parts_of_a_determinized_fork_come_from_the_sample() {
         let fork = t.fork(Some(P1));
         let s = t.e.session(fork).unwrap();
         let mut open = Vec::new();
-        s.live.play.encode_open(&s.live, &mut open);
+        s.live.play.encode_open(&mut open);
         (open, s.parents[0].checkpoint)
     });
     assert_eq!(inside[0], inside[1]);
@@ -2060,7 +2060,7 @@ fn play(row: &Row, (first, second): Secrets, inside: bool, by_spell: bool) -> (T
 /// The part `open-action` of the match checkpoint.
 fn open_part(t: &Table) -> Vec<u8> {
     let mut out = Vec::new();
-    t.live().play.encode_open(t.live(), &mut out);
+    t.live().play.encode_open(&mut out);
     out
 }
 
@@ -2172,10 +2172,10 @@ fn gain_life(t: &mut Table, settle: bool) {
     t.sandbox(life, settle);
 }
 
-/// REQ-API-004, REQ-CORE-004, CR 400.2, 402.3. The fork says that player 2 picked, not what, and
-/// for a hidden choice not how many. What they pick in the fork, and what they pick among cards
-/// that everyone sees, is told. This stays so in a restored fork, and after sandbox edits with or
-/// without a new run. The match itself tells every pick.
+/// REQ-API-004, REQ-CORE-004, CR 400.2, 402.3. The fork says that player 2 picked, not what or how
+/// many, also when they picked among cards that everyone sees. What they pick in the fork is told.
+/// This stays so in a restored fork, and after sandbox edits with or without a new run. The match
+/// itself tells every pick.
 #[test]
 fn req_api_004_secret_picks_stay_out_of_the_checkpoint_of_a_fork() {
     let edits: [&dyn Fn(&mut Table); 5] = [
@@ -2190,11 +2190,11 @@ fn req_api_004_secret_picks_stay_out_of_the_checkpoint_of_a_fork() {
         },
     ];
     let yard = json!({"zones": ["BATTLEFIELD"], "pred": "OWNED_BY", "player": foe()});
-    for (objects, hidden, secret) in [
-        (foes("HAND"), false, true),
-        (foes("HAND"), true, true),
-        (yard.clone(), true, true),
-        (yard, false, false),
+    for (objects, hidden) in [
+        (foes("HAND"), false),
+        (foes("HAND"), true),
+        (yard.clone(), true),
+        (yard, false),
     ] {
         for (n, edit) in edits.iter().enumerate() {
             let at = format!("{objects} {hidden} edit {n}");
@@ -2231,8 +2231,7 @@ fn req_api_004_secret_picks_stay_out_of_the_checkpoint_of_a_fork() {
                 }
             }
             assert_eq!(real.len(), picks.len(), "{at}");
-            let expected = if secret { 1 } else { picks.len() };
-            assert_eq!(before.len(), expected, "{at}");
+            assert_eq!(before.len(), 1, "{at}");
             assert!(
                 after[&0].is_disjoint(&after[&1]),
                 "{at}: the fork's own pick"
@@ -2409,6 +2408,216 @@ fn req_api_004_fork_of_a_fork_keeps_both_viewers_from_secret_picks() {
         (&[P2, P1], false),
     ] {
         assert_eq!(run(0, viewers) != run(1, viewers), told, "{viewers:?}");
+    }
+}
+
+/// A permanent whose controller chooses a creature type as it enters.
+fn enters_with_a_type(hidden: bool) -> CardDefinitionDSL {
+    permanent(json!([{"kind": "REPLACEMENT", "abilityId": "as",
+        "match": {"event": "ENTERS", "affected": {"ref": "SELF"}},
+        "replaceWith": [{"op": "CHOOSE", "store": "k",
+            "choice": {"chooser": you(), "kind": "CREATURE_TYPE", "hidden": hidden}}]}]))
+}
+
+/// `voters` vote on a mode or on yes or no.
+fn vote(voters: &Value, kind: &str, hidden: bool) -> Value {
+    let mut choice = json!({"chooser": you(), "kind": kind, "hidden": hidden});
+    if kind == "MODE" {
+        choice["candidates"] = json!({"ENUM": ["n", "s"]});
+    }
+    json!({"op": "VOTE", "voters": voters, "store": "v", "choice": choice})
+}
+
+/// Answers the next `count` questions that aren't about priority. A unit is picked, and any other
+/// question gets its first or its second answer. Returns whether the last question was hidden.
+/// Player 1 is asked next whether they gain life.
+fn give(t: &mut Table, count: usize, second: bool) -> bool {
+    let mut hidden = false;
+    for _ in 0..count {
+        t.pass_until(|_, q| !is_priority(q));
+        let q = t.question();
+        hidden = q.hidden;
+        let answer = match &q.payload {
+            ChoicePayload::SelectObjectsFromZone { candidates } => {
+                let w = t.live();
+                let unit = |id: &&ObjectId| {
+                    w.defs[&w.zones.object(**id).unwrap().card].card_def_id == UNIT
+                };
+                let object = *candidates.iter().find(unit).unwrap();
+                R::SubmitObjectSelection {
+                    objects: vec![object],
+                }
+            }
+            ChoicePayload::ChooseOptionOrValue {
+                allowed: AllowedValues::Texts(all),
+                ..
+            } => R::SubmitChoiceValue {
+                value: ChoiceValue::Text(all[usize::from(second)].clone()),
+            },
+            ChoicePayload::ChooseModes { .. } => R::SelectModes {
+                modes: vec![second.into()],
+            },
+            _ => yes_or_no(second),
+        };
+        t.answer(answer);
+    }
+    t.pass_until(|_, q| !is_priority(q));
+    assert!(t.question().chooser == P1 && asks(&t.question(), &R::Yes));
+    hidden
+}
+
+/// Puts `t` into its fork for `viewer`, if there is one with this salt.
+fn try_fork(t: &mut Table, viewer: PlayerId, salt: u64) -> bool {
+    let options = ForkOptions {
+        determinize_for: Some(viewer),
+        fork_salt: Some(salt),
+        ..Default::default()
+    };
+    let fork = t.e.fork_match(t.id, options);
+    fork.map(|id| t.id = id).is_ok()
+}
+
+/// REQ-API-004, REQ-NFR-006, CR 608.2d, 614.12a. A mode, a "may", a vote and a creature type
+/// chosen as a permanent enters, asked openly or hidden. Before the action ends no view and no
+/// event has the answer. So the fork for the other player says only that it was given and by whom.
+/// The fork for the one who gave it tells it, and any fork tells the answers given in itself. The
+/// match tells them all.
+#[test]
+fn req_api_004_answers_of_another_player_stay_out_of_the_checkpoint_of_a_fork() {
+    type Op = fn(&Value) -> Value;
+    let mode: Op = |who| {
+        json!({"op": "CHOOSE_MODE", "chooser": who, "min": 1, "max": 1,
+            "modes": [{"id": "a", "effect": [gain(1)]}, {"id": "b", "effect": [gain(5)]}]})
+    };
+    let may_gain: Op = |who| json!({"op": "MAY", "player": who, "body": [gain(3)]});
+    let enter: Op = |who| {
+        json!({"op": "MOVE", "toZone": "BATTLEFIELD",
+            "objects": {"zones": ["HAND"], "pred": "OWNED_BY", "player": who},
+            "choice": {"kind": "OBJECTS", "chooser": who,
+                "min": {"LITERAL": 1}, "max": {"LITERAL": 1}}})
+    };
+    // The questions before player 1 is asked, and whether the last of them is hidden. Only a vote
+    // can be. The question for the type is asked openly even if its definition says otherwise
+    // (#504), so nothing is asserted there.
+    let cases: [(&str, Op, usize, Option<bool>); 8] = [
+        ("mode", mode, 1, Some(false)),
+        ("may", may_gain, 1, Some(false)),
+        ("vote", |who| vote(who, "YES_NO", false), 1, Some(false)),
+        (
+            "hidden vote",
+            |who| vote(who, "YES_NO", true),
+            1,
+            Some(true),
+        ),
+        (
+            "vote on a mode",
+            |who| vote(who, "MODE", false),
+            1,
+            Some(false),
+        ),
+        (
+            "hidden vote on a mode",
+            |who| vote(who, "MODE", true),
+            1,
+            Some(true),
+        ),
+        ("type", enter, 2, Some(false)),
+        ("hidden type", enter, 2, None),
+    ];
+    for (name, op, count, hidden) in cases {
+        for chooser in [P1, P2] {
+            let who = if chooser == P1 { you() } else { foe() };
+            let build = |second: bool| {
+                let op = op(&who);
+                let effect = json!([op, may(gain(1)), op, may(gain(1))]);
+                let unit = enters_with_a_type(hidden.is_none());
+                let main = [spell(SPELL, effect), unit];
+                let mut t = Table::with(&main, &[], 2, |c| c.format.starting_hand_size = 8);
+                t.act(P1, SPELL, None);
+                let asked = give(&mut t, count, second);
+                assert!(hidden.is_none_or(|hidden| asked == hidden), "{name}");
+                t
+            };
+            let real = [false, true].map(|second| open_part(&build(second)));
+            assert_ne!(real[0], real[1], "{name} {chooser:?}");
+            for viewer in [P1, P2] {
+                let at = format!("{name} of {chooser:?} for {viewer:?}");
+                let forks = |salt, second| try_fork(&mut build(second), viewer, salt);
+                let salt = (0..40).find(|&salt| forks(salt, false) && forks(salt, true));
+                let salt = salt.unwrap_or_else(|| panic!("{at}: no fork"));
+                let run = |second, own| {
+                    let mut t = build(second);
+                    assert!(try_fork(&mut t, viewer, salt));
+                    into_restored(&mut t);
+                    let before = open_part(&t);
+                    t.answer(R::Yes);
+                    give(&mut t, count, own);
+                    into_restored(&mut t);
+                    (before, open_part(&t))
+                };
+                let [a, b, c] = [run(false, false), run(true, false), run(true, true)];
+                let told = viewer == chooser;
+                assert_eq!(a.0 != b.0, told, "{at}");
+                assert_eq!(b.0, c.0, "{at}");
+                assert_ne!(b.1, c.1, "{at}: given in the fork");
+                if !told && count == 1 {
+                    // With a pick before the type, the forks have other cards.
+                    assert_eq!(a.1, b.1, "{at}");
+                }
+            }
+        }
+    }
+}
+
+/// REQ-API-004, REQ-NFR-006. Players 2 and 3 vote, openly or in secret. A fork tells its viewer
+/// their own vote only, and a fork of a fork tells no vote that one of the viewers didn't cast.
+#[test]
+fn req_api_004_fork_of_a_fork_tells_only_what_every_viewer_answered() {
+    for hidden in [false, true] {
+        let build = |votes: [bool; 2]| {
+            let effect = json!([vote(&foe(), "YES_NO", hidden), may(gain(1))]);
+            let mut t = Table::new(&[spell(SPELL, effect)], &[], 3);
+            t.act(P1, SPELL, None);
+            for (player, yes) in [P2, P3].into_iter().zip(votes) {
+                t.pass_until(|_, q| !is_priority(q));
+                assert_eq!(
+                    (t.question().chooser, t.question().hidden),
+                    (player, hidden)
+                );
+                t.answer(yes_or_no(yes));
+            }
+            t.pass_until(|_, q| q.chooser == P1 && asks(q, &R::Yes));
+            t
+        };
+        let all = [[false, false], [false, true], [true, false], [true, true]];
+        // Which of the two votes the forks tell.
+        let cases: [(&[PlayerId], [bool; 2]); 9] = [
+            (&[], [true, true]),
+            (&[P1], [false, false]),
+            (&[P2], [true, false]),
+            (&[P3], [false, true]),
+            (&[P2, P2], [true, false]),
+            (&[P2, P3], [false, false]),
+            (&[P3, P2], [false, false]),
+            (&[P1, P2], [false, false]),
+            (&[P2, P1], [false, false]),
+        ];
+        for (viewers, told) in cases {
+            let parts = all.map(|votes| {
+                let mut t = build(votes);
+                for &viewer in viewers {
+                    assert!(try_fork(&mut t, viewer, 3), "{viewers:?}");
+                }
+                into_restored(&mut t);
+                (votes, open_part(&t))
+            });
+            for (a, x) in &parts {
+                for (b, y) in &parts {
+                    let differ = (0..2).any(|n| told[n] && a[n] != b[n]);
+                    assert_eq!(x != y, differ, "{hidden} {viewers:?} {a:?} {b:?}");
+                }
+            }
+        }
     }
 }
 

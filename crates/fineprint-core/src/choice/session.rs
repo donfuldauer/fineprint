@@ -13,10 +13,7 @@ use fineprint_base::ids::{ObjectId, PlayerId};
 
 use fineprint_base::hash::Digest;
 
-use super::ChoiceType;
-use super::{
-    ChoiceError, ChoiceOptions, ChoicePayload, ChoiceResponse, PendingChoiceRequest, RequestId,
-};
+use super::{ChoiceError, ChoiceOptions, ChoiceResponse, PendingChoiceRequest, RequestId};
 use crate::txn::Transactional;
 
 /// Why a procedure stopped before producing its output (REQ-NET-003).
@@ -93,7 +90,7 @@ pub struct ChoiceContext<'a> {
     consumed: Vec<ChoiceResponse>,
     /// In a determinized fork, how many of the new answers were given in the match (REQ-API-004).
     given: Option<usize>,
-    /// In a determinized fork, the question of each consumed answer.
+    /// In a determinized fork, who gave each consumed answer.
     asked: Vec<Asked>,
     /// The digest of the request this run suspended on, once it has.
     suspended: Option<Digest>,
@@ -253,11 +250,12 @@ impl ChoiceContext<'_> {
     fn consume(&mut self, request: &PendingChoiceRequest, answer: &ChoiceResponse, given: bool) {
         self.consumed.push(answer.clone());
         if self.given.is_some() {
-            self.asked.push(Asked::of(request, answer, given));
+            let chooser = request.chooser;
+            self.asked.push(Asked { chooser, given });
         }
     }
 
-    /// The questions of [`Self::answers_since`] in a determinized fork.
+    /// Who gave the [`Self::answers_since`], in a determinized fork.
     pub(crate) fn asked_since(&self, from: u64) -> &[Asked] {
         usize::try_from(from)
             .ok()
@@ -484,65 +482,12 @@ impl ChoiceContext<'_> {
     }
 }
 
-/// Who could see an answer (REQ-API-004, CR-098): the parts of its question that tell this.
-#[derive(Clone, Debug)]
+/// Who gave an answer, and where (REQ-API-004, CR-098).
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct Asked {
     pub(crate) chooser: PlayerId,
     /// Whether it was given in the match, and not in the determinized fork itself.
     pub(crate) given: bool,
-    hidden: bool,
-    reveal_to: Vec<PlayerId>,
-    /// The objects that it let the chooser pick.
-    offered: Vec<ObjectId>,
-}
-
-impl Asked {
-    pub(crate) fn of(r: &PendingChoiceRequest, answer: &ChoiceResponse, given: bool) -> Asked {
-        let offered = match &r.payload {
-            ChoicePayload::SelectObjectsFromZone { candidates } => candidates.clone(),
-            ChoicePayload::OrderCards { cards, .. } => cards.clone(),
-            ChoicePayload::PregameAction { eligible } => eligible.clone(),
-            ChoicePayload::PayManaAndCosts { methods, .. } => {
-                methods.iter().flat_map(|(_, o)| o.clone()).collect()
-            }
-            _ => Vec::new(),
-        };
-        Asked {
-            chooser: r.chooser,
-            given,
-            hidden: r.hidden && !openly_done(r, answer),
-            reveal_to: r.reveal_to.clone(),
-            offered,
-        }
-    }
-
-    /// Whether someone who sees what `subjects` see isn't told the answer: another player gave
-    /// it, it wasn't revealed to them, and the choice was hidden or among objects of which one
-    /// isn't `public`.
-    pub(crate) fn secret(
-        &self,
-        subjects: &std::collections::BTreeSet<PlayerId>,
-        public: impl Fn(ObjectId) -> bool,
-    ) -> bool {
-        !subjects.contains(&self.chooser)
-            && self.reveal_to.iter().all(|p| !subjects.contains(p))
-            && (self.hidden || self.offered.iter().any(|&o| !public(o)))
-    }
-}
-
-/// Whether `answer` is something that everyone sees a player do with priority. The request is
-/// hidden only because it lists what else they could do. Not seen are: which card is foretold
-/// (CR 116.2h) or cast face down, and that a window of CR 734.1 was passed.
-fn openly_done(r: &PendingChoiceRequest, answer: &ChoiceResponse) -> bool {
-    r.choice_type == ChoiceType::PriorityAction
-        && match answer {
-            ChoiceResponse::PassPriority => r.reason.cr != "CR 734.1",
-            ChoiceResponse::InitiateCast { cast_mode, .. } => {
-                !matches!(cast_mode.as_str(), "MORPH" | "DISGUISE")
-            }
-            ChoiceResponse::SpecialAction { kind, .. } => kind != "FORETELL",
-            _ => true,
-        }
 }
 
 /// The request well-formedness checked by [`ChoiceContext::ask`] before it publishes or replays

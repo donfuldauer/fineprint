@@ -2180,22 +2180,23 @@ Tags: the origin is 0 for an event, 1 state, 2 delayed, 3 reflexive, 4 sourceles
 (the ability id tells those apart). An item of a proposal is 0 for a step (player,
 choice), 1 for a repetition (count, items), 2 for a conditional action (text).
 
-Determinized forks: their match checkpoint leaves out what the viewer isn't told
-(REQ-API-004), in two parts.
+Determinized forks: their match checkpoint leaves out what other players answered
+in the match during the unfinished action (REQ-API-004), in two parts.
 - `open-action-sample` in place of `open-action`, written under the same condition.
-  Count of the answers, then per answer a bool: true for one that was given in the
-  match and is secret from a viewer, followed by the player who gave it only; false
-  for any other, followed by the answer. Then the departures as in `open-action`,
-  and the count of the edits, then per edit the command and whether it settles as
-  in `open-action`, how many of the interrupted answers were given in the match,
-  and the other interrupted answers.
+  Count of the answers, then per answer a bool: true for one that another player
+  gave in the match, open or hidden, followed by that player only; false for any
+  other, followed by the answer. Then the departures as in `open-action`, and the
+  count of the edits, then per edit the command and whether it settles as in
+  `open-action`, how many of the interrupted answers were given in the match, and
+  the other interrupted answers.
 - `subgame-parent` has a fixed value, the SHA-256 of the literal bytes
   `fineprint-sampled-parent`.
-Secret means: another player gave it, it was not revealed to the viewer, and the
-choice was hidden or offered an object outside the public zones. What a player does
-with priority is public, apart from passing in a window of CR 734.1, a face-down
-cast and which card is foretold. In `returned-children` and in the excluded action
-of `shortcut`, a determinized fork has only what its viewer may know. See
+Another player is one who is neither a viewer of the fork nor controlled by that
+viewer. With several viewers (a fork of a fork) one of them is enough. Every answer
+given in the fork itself is written in full. So two determinized forks can have the
+same checkpoint and still go on differently, after an open or a hidden choice: it is
+no key for an unfinished action. In `returned-children` and in the excluded action of
+`shortcut`, a determinized fork has only what its viewer may know. See
 docs/DECISIONS.md "#421".
 
 Why: REQ-NFR-006, REQ-CORE-006 and REQ-API-005. Two matches that differed only in

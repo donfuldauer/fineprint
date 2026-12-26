@@ -94,6 +94,10 @@ pub trait IRulesEngine {
     /// Trusted V1 match checkpoint for replay verification (REQ-API-005).
     /// Never send this digest to a player. Engines without V1 support return None.
     ///
+    /// It is no key for an unfinished action of a determinized fork. Such a checkpoint says of an
+    /// answer that another player than the viewer gave in the match only who gave it (CR-098,
+    /// REQ-API-004), so two forks can have equal checkpoints and still go on differently.
+    ///
     /// # Errors
     /// An implementation with checkpoint support rejects unknown sessions.
     fn replay_checkpoint(&self, _session: MatchSessionId) -> Result<Option<String>, ApiError> {
@@ -1318,7 +1322,7 @@ fn checkpoint_bytes(w: &World, parent: Option<&Parent>, open: bool) -> Vec<u8> {
         def.definition_hash.encode_canonical(&mut bytes);
     }
     if open {
-        w.play.encode_open(w, &mut bytes);
+        w.play.encode_open(&mut bytes);
     }
     if let Some(parent) = parent {
         bytes.extend_from_slice(b"subgame-parent");
