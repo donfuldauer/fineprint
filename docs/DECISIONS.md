@@ -18698,7 +18698,7 @@ The sandbox still accepts an injected trigger with such a mode. It is placed lik
 
 All parts were reproduced with pairs of matches that had equal checkpoints and went on differently. No part is left out.
 
-**Determinized forks (REQ-API-004).** Forks sample exactly as before this change. The checkpoint of a determinized fork leaves out what its viewer isn't told of other players' answers.
+**Determinized forks (REQ-API-004).** Forks sample as before this change, apart from the two things named below. The checkpoint of a determinized fork leaves out what its viewer isn't told of other players' answers.
 
 *Deviation from the settled decision.* The issue settles that `open-action` has every answer (point 1), and that search forks set the digest of the parent (point 2). For determinized forks only, this is not so:
 
@@ -18713,17 +18713,16 @@ So two determinized forks can have equal checkpoints and go on differently, if t
 - *It lasts:* the fork remembers how many answers came from the match, and for whom it was sampled. This survives a save, a sandbox edit with or without a new run, an edit that itself asks something, and the end of a child game. A fork of a fork leaves out what any of the viewers isn't told. Of the answers that wait behind an edit, those from the match are only counted.
 - *Written under a tag of its own*, `open-action-sample`, so that it can't be taken for the complete part.
 
-Three things in a sample are not as on `main`. The first two are now in the checkpoint and would show the real match there:
+Two things in a sample are not as on `main`, because they are in the checkpoint now and would show the real match there:
 
 - *Cards lost in a child game* (`returned-children`): in place of unknown library cards the sample has as many unknown cards of the same owner, from the top of the sampled library.
 - *Excluded action of a shortened shortcut:* it is set only if the action is on the player's menu, which can depend on a hidden hand. A viewer who doesn't see that menu gets the exclusion only if the action is passing. The key showed it before, too.
-- *Pairs of child and parent cards:* a child game numbers the library cards from top to bottom, so the real pairs showed the order of the library through the key. The sample pairs them in the order of the sampled library, except for the cards that the viewer identified in the child. This leak is older than the change. It is closed here because the black-box and unit tests of the live parts found it.
 
 *Two black-box tests are not met* and are not part of this change: `req_api_004_hidden_answer_in_the_same_resolution` and `req_api_004_hidden_answer_in_the_parent_of_a_subgame`. They are correct by REQ-API-004: a fork must not depend on which card another player found in secret. They fail on `main` as well. They are acceptance tests of #494, which rebuilds the sampler from what the player may know.
 
-*The older leaks of `main` remain:* its forks still show some of what their viewer must not know. That is in #454 (physical ids of hidden cards) and #476 (secret moves and picks, and what other players know). Forks can also contradict what the viewer knows: #456 (a card that a request revealed to them) and #469 (a hand that they saw). #494 is the place to fix them.
+*The older leaks of `main` remain:* its forks still show some of what their viewer must not know. That is in #454 (physical ids of hidden cards), the pairs of cards of a child game (see Alternatives) and #476 (secret moves and picks, and what other players know). Forks can also contradict what the viewer knows: #456 (a card that a request revealed to them) and #469 (a hand that they saw). #494 is the place to fix them.
 
-*Compared with `main`* (1d5577a7), per pair of matches that the viewer can't tell apart by their view, per salt and per output (save, checkpoint, refusal, error): @@MEASURED@@
+*Compared with `main`* (1d5577a7), per pair of matches that the viewer can't tell apart by their view, per salt and per output (save, checkpoint, refusal, error): 206796 comparisons over three sets of effects (secret picks and what follows them; hidden and public choices; child games and sandbox edits). No output differs that is equal on `main`, and the same forks are accepted and refused.
 
 **Rationale:** REQ-NFR-006, REQ-CORE-006, REQ-API-005. The recorded world is the one before the open action, so only its answers tell two futures apart. A parent doesn't change while its child runs, so one digest is enough. The digest of the injections covers every kind of injected effect. The `hidden` flag means that the choice itself is secret, its size included, and it is read by views, events and clients. A search isn't secret in that sense, so the flag stays and the fork judges the zone.
 
@@ -18750,4 +18749,5 @@ Three things in a sample are not as on `main`. The first two are now in the chec
 - *Sampling the secret picks too*, so that they fit what the viewer saw. This was built and given up. Three verifications in a row each found another way in for hidden facts. In the last one, whether a fork was refused could depend on a hidden card, and against `main` 9424 of 196392 comparisons were worse in a way that REQ-API-004 doesn't allow, or not cleared by it (696 of them are attributed to an error in the probe). Many forks that `main` accepts were refused as well. The cause is the design: the sampler copies the real match and overwrites what it knows to be hidden, so whatever is missed steers the sample.
 - *Refusing a fork after a secret answer:* the checkpoint would tell nothing, but in 43032 comparisons of matches with a secret pick no fork was given, where `main` gives both in 37740.
 - *Leaving `open-action` out of determinized forks altogether:* forks that differ in public answers, or in answers given in the fork itself, would have equal checkpoints for no reason.
+- *Sampling the pairs of child and parent cards.* A child game numbers the library cards from top to bottom, so in a fork inside it the real pairs tell the hidden order of the library around it, in the save and the checkpoint. `main` has this leak too. Pairing the cards in the order of the sampled library removes it. But where a public card had gone to a graveyard before the child game, it made the checkpoint of the fork differ in 16 comparisons in which `main` had equal ones, because the sampled library then follows the graveyard. This change must not add such a difference. Left to #494.
 - *Setting `hidden` on requests like a search:* the flag means that the choice itself is secret, its size included, and views, events and clients read it.

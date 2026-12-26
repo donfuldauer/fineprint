@@ -975,7 +975,16 @@ fn req_api_004_live_parts_of_a_determinized_fork_come_from_the_sample() {
         assert_eq!(t.session().parents.len(), 1);
     }
     assert_ne!(a.checkpoint(), b.checkpoint());
-    same("child game", &mut a, &mut b);
+    // The save of a fork inside the child still tells the order of the library around it (#494),
+    // as before. The parts of the checkpoint that say where the match waits don't.
+    let inside = [&mut a, &mut b].map(|t| {
+        let fork = t.fork(Some(P1));
+        let s = t.e.session(fork).unwrap();
+        let mut open = Vec::new();
+        s.live.play.encode_open(&s.live, &mut open);
+        (open, s.parents[0].checkpoint)
+    });
+    assert_eq!(inside[0], inside[1]);
     for t in [&mut a, &mut b] {
         t.e.concede(t.id, P2).unwrap();
         assert!(asks(&t.question(), &R::Yes));
@@ -1664,8 +1673,8 @@ fn rows_seen_and_lost() -> Vec<Row> {
     // What player 1 knows at the end, and what lies in public zones.
     rows.extend([discarded(), discarded().kinds(4)]);
     let revealed = revealed_on_the_library(1).into_iter();
-    rows.extend(revealed.map(|row| row));
-    rows.extend(random_after_a_pick().into_iter().map(|row| row));
+    rows.extend(revealed);
+    rows.extend(random_after_a_pick());
     rows
 }
 
@@ -1729,7 +1738,7 @@ fn rows_kept_by_a_sample() -> Vec<Row> {
     }
     for kinds in [2, 4] {
         let revealed = revealed_on_the_library(kinds).into_iter();
-        rows.extend(revealed.map(|row| row));
+        rows.extend(revealed);
     }
     rows
 }

@@ -117,7 +117,6 @@ impl RulesEngine {
         // A child also shows cards that its unfinished resolution brought out.
         let pending = parent.chunk.as_ref().and_then(Chunk::pending);
         let mut linked: Assignments = Shown::of(&parent.live, pending, viewer).definitions();
-        let mut observed = Vec::with_capacity(suspended.len());
         for child in suspended
             .iter()
             .skip(1)
@@ -125,30 +124,23 @@ impl RulesEngine {
             .rev()
         {
             linked = observed_links(child, viewer, &linked)?;
-            observed.push(linked.clone());
         }
         let excluded = known_exclusion(parent, viewer);
         let mut parents = Vec::with_capacity(suspended.len());
         let mut keys = Vec::new();
-        let mut inner: Option<World> = None;
         for (index, (Parent { chunk, .. }, live)) in
             parent.parents.iter().zip(&suspended).enumerate()
         {
-            let before = inner.as_ref().unwrap_or(live);
-            let (base, answers) = self.sample_world(before, Some(chunk), viewer, &opts, &linked)?;
+            let (base, answers) = self.sample_world(live, Some(chunk), viewer, &opts, &linked)?;
             let (_, resumed) = suspended_parent(&base, &answers)?;
             verify_hands(live, &resumed, viewer)?;
-            let mut child = suspended.get(index + 1).unwrap_or(&parent.live).clone();
-            let known = observed.pop().unwrap_or_default();
-            sample_parents(&mut child, live, &resumed, &known)?;
-            linked = inherited_links(&child, &resumed)?;
-            inner = Some(child);
+            let child = suspended.get(index + 1).unwrap_or(&parent.live);
+            linked = inherited_links(child, &resumed)?;
             root_key(&base, parent, &answers, excluded)?.encode_canonical(&mut keys);
             parents.push((base, answers));
         }
-        let live = inner.as_ref().unwrap_or(&parent.live);
         let (world, prefix) =
-            self.sample_world(live, parent.chunk.as_ref(), viewer, &opts, &linked)?;
+            self.sample_world(&parent.live, parent.chunk.as_ref(), viewer, &opts, &linked)?;
         let mut key = root_key(&world, parent, &prefix, excluded)?;
         if !keys.is_empty() {
             key.encode_canonical(&mut keys);
@@ -601,37 +593,6 @@ fn inherited_links(child: &World, parent: &World) -> Result<Assignments, ApiErro
             Ok((card, def.clone()))
         })
         .collect()
-}
-
-/// CR 730.1a. A child game numbers the library cards of the game around it from top to bottom, so
-/// its real pairs tell the hidden order (REQ-API-004). Except for the `known` cards, whose
-/// identity the viewer saw in the child, pairs the cards in the order of the sampled library.
-/// `real` and `sampled` are the game around it as the child began.
-fn sample_parents(
-    child: &mut World,
-    real: &World,
-    sampled: &World,
-    known: &Assignments,
-) -> Result<(), ApiError> {
-    let library = |world: &World, player| -> Vec<CardId> {
-        let ids = world.zones.contents(crate::zones::ZoneId::Library(player));
-        let records = ids.into_iter().filter_map(|id| world.zones.object(id));
-        records.map(|o| o.card).collect()
-    };
-    let residences = residences(child);
-    let pairs = &mut child.play.parent_cards;
-    pairs.retain(|card, _| residences.contains_key(card));
-    for player in real.zones.players() {
-        let own: BTreeSet<CardId> = library(real, player).into_iter().collect();
-        let sources = library(sampled, player);
-        let mut sources = sources.into_iter().filter(|c| !known.contains_key(c));
-        for source in pairs.values_mut() {
-            if own.contains(source) && !known.contains_key(source) {
-                *source = sources.next().ok_or(ApiError::NoPendingChoice)?;
-            }
-        }
-    }
-    Ok(())
 }
 
 fn fork_error(error: crate::fork::ForkError) -> ApiError {

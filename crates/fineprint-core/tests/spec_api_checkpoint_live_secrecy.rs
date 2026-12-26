@@ -146,22 +146,6 @@ fn opponent_searches() -> Value {
     json!({"op": "SEARCH_LIBRARY", "player": {"ref": "EACH_OPPONENT"},
         "selector": {"zones": ["LIBRARY"]}, "count": lit(1), "toZone": "HAND"})
 }
-/// Player 2 has found the `index`th card, unseen by player 1.
-fn search(t: &mut Table, index: usize) {
-    cast_until(t, |t| {
-        matches!(
-            t.request().payload,
-            ChoicePayload::SelectObjectsFromZone { .. }
-        )
-    });
-    let q = t.request();
-    let ChoicePayload::SelectObjectsFromZone { candidates } = &q.payload else {
-        unreachable!()
-    };
-    assert_eq!(q.chooser, P2);
-    let objects = vec![candidates[index]];
-    t.answer(R::SubmitObjectSelection { objects });
-}
 
 /// Player 2 votes in secret.
 fn secret_vote() -> Value {
