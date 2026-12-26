@@ -11,7 +11,12 @@ func _ready() -> void:
 
 func _fit() -> void:
 	var low := UiKit.low(self)
-	(%Title as Label).add_theme_font_size_override(&"font_size", roundi(clampf(size.y * 0.046, 22.0, 37.6)))
+	UiKit.tight(%Title, roundi(clampf(size.y * 0.046, 22.0, 37.6)), 1.15)
+	# A low screen has no room to waste above the cards.
+	(%Center as BoxContainer).alignment = BoxContainer.ALIGNMENT_BEGIN if low else BoxContainer.ALIGNMENT_CENTER
+	(%Center as Control).add_theme_constant_override(&"separation", 3 if low else 8)
+	(%Head as Control).add_theme_constant_override(&"separation", 1 if low else 5)
+	(%Body as Control).add_theme_constant_override(&"separation", 4 if low else 10)
 	(%Page as Control).add_theme_constant_override(&"margin_top", 58 if UiKit.phone(self) else 8 if low else 22)
 	(%Page as Control).add_theme_constant_override(&"margin_bottom", 8 if low else 18)
 	(%Primary as UiButton).least = Vector2(minf(320.0, size.x * 0.86), 46.0 if low else 54.4)

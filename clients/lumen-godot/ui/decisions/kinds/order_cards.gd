@@ -57,7 +57,7 @@ func _fit() -> void:
 	width = floorf(maxf(width, 102.4))
 	for id: Variant in _nodes: (_nodes[id] as PlaceCard).set_width(width)
 	for box in _boxes:
-		box.custom_minimum_size = Vector2(minf(minf(n * (width + 13.0) - 13.0 if box.get_child_count() == n else 386.0, room.x - 70.0), room.x - 70.0), width * 0.45)
+		box.custom_minimum_size = Vector2(minf(maxf(n * (width + 13.0) - 13.0 if box.get_child_count() == n else 0.0, 386.0), room.x - 70.0), width * 0.45)
 		(box.get_parent().get_node(^"%Empty") as Control).custom_minimum_size = Vector2(minf(386.0, room.x * 0.9 - 30.0), 60)
 
 func lane(d: String) -> Array: return _sort.lanes[_to.find(d)].duplicate() if d in _to else []

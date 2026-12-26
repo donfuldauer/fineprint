@@ -7,12 +7,17 @@ extends BoxContainer
 
 var _face: CardFace
 
+var _at := Vector2.ZERO
+
+# The text beside the card knows its height only after it was laid out once.
+func _ready() -> void: minimum_size_changed.connect(func() -> void: if visible: _place.call_deferred(_at))
+
 func open(face: CardFace, at: Vector2, notes: PackedStringArray) -> void:
 	if _face != face:
 		_face = face
 		UiKit.clear(%Card)
 		var room := get_viewport_rect().size
-		%Card.add_child(CardPicture.new(face, floorf(minf(minf(280.0, room.y * 0.4427), room.x * 0.6))))
+		%Card.add_child(CardPicture.new(face, floorf(minf(240.0, room.y * 0.66) if UiKit.low(self) else minf(minf(280.0, room.y * 0.4427), room.x * 0.6))))
 		UiKit.clear(%Side)
 		for id in UiWords.keywords_of(face).slice(0, 4):
 			var line := UiKit.rich("", &"RichKeyword", 13)
@@ -30,6 +35,7 @@ func open(face: CardFace, at: Vector2, notes: PackedStringArray) -> void:
 	show()
 	vertical = UiKit.phone(self)
 	reset_size()
+	_at = at
 	_place(at)
 	_place.call_deferred(at)
 

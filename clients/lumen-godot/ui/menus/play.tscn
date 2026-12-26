@@ -190,7 +190,8 @@ unique_name_in_owner = true
 theme_override_constants/separation = 13
 custom_minimum_size = Vector2(0, 38.4)
 
-[node name="Line" type="HBoxContainer" parent="Frame/Scroll/Pad/Body/Lower/Right/FormatRow"]
+[node name="Line" type="BoxContainer" parent="Frame/Scroll/Pad/Body/Lower/Right/FormatRow"]
+unique_name_in_owner = true
 size_flags_horizontal = 3
 theme_override_constants/separation = 13
 

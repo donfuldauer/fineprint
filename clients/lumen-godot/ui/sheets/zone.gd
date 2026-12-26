@@ -21,6 +21,10 @@ static func show_zone(host: Control, title: String, faces: Array[CardFace]) -> Z
 		b.add_child(picture)
 		picture.follow_pointer(b, 8.0)
 		grid.add_child(b)
-	if faces.is_empty(): grid.add_child(UiKit.label("No cards here yet.", &"Hint"))
+	if faces.is_empty():
+		var none := UiKit.label("No cards here yet.", &"Empty")
+		none.custom_minimum_size.y = 124
+		none.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		grid.add_child(none)
 	sheet.open(host)
 	return sheet

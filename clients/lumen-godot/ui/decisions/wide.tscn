@@ -57,6 +57,7 @@ follow_focus = true
 clip_contents = true
 
 [node name="Center" type="VBoxContainer" parent="Page/Column/Sheet"]
+unique_name_in_owner = true
 size_flags_horizontal = 3
 size_flags_vertical = 3
 alignment = 1
@@ -79,7 +80,6 @@ theme_override_constants/separation = 10
 [node name="Warn" type="HBoxContainer" parent="Page/Column/Sheet/Center"]
 unique_name_in_owner = true
 visible = false
-accessibility_live = 1
 
 [node name="Icon" type="TextureRect" parent="Page/Column/Sheet/Center/Warn"]
 script = ExtResource("2_ui_icon")
@@ -132,3 +132,10 @@ offset_top = 16
 offset_right = -16
 offset_bottom = 52
 grow_horizontal = 0
+
+[node name="Live" type="Label" parent="."]
+unique_name_in_owner = true
+self_modulate = Color(1, 1, 1, 0)
+mouse_filter = 2
+top_level = true
+accessibility_live = 1

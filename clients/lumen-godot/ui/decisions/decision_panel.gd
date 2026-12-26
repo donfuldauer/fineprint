@@ -169,16 +169,24 @@ func _ready() -> void:
 ## The list of a docked choice scrolls before the panel covers too much of the table.
 func _fit() -> void:
 	if layout != "dock": return
-	if part("Title") is Label and UiKit.low(self):
+	if part("Title") is Label and (UiKit.low(self) or UiKit.phone(self)):
 		(part("Title") as Label).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		part("Title").size_flags_horizontal = SIZE_EXPAND_FILL
+	for line: Control in part("Head").get_children(): if line is Label: UiKit.tight(line, 15, 1.2)
+	if part("Title") is Label: UiKit.tight(part("Title"), 17, 1.15)
+	# Less brass and more list on a low screen.
+	var pad := Vector2(12.8, 9.6) if UiKit.low(self) else Vector2(18.4, 16.4)
+	var glass := part("Sheet").get_theme_stylebox(&"panel").duplicate() as StyleBox
+	for side: Side in [SIDE_LEFT, SIDE_RIGHT]: glass.set_content_margin(side, pad.x)
+	for side: Side in [SIDE_TOP, SIDE_BOTTOM]: glass.set_content_margin(side, pad.y)
+	part("Sheet").add_theme_stylebox_override(&"panel", glass)
 	var tall := get_viewport_rect().size.y
 	var most := tall - 176.0 if UiKit.low(self) else tall * 0.4 if UiKit.phone(self) else minf(tall * 0.52, 480.0)
 	var scroll := part("Scroll") as FitScroll
 	var rest := (scroll.get_parent() as Control).get_combined_minimum_size().y - scroll.get_combined_minimum_size().y
 	# A few pixels too many are no reason for a scroll bar.
-	var needs := (body.get_combined_minimum_size().y) - (most - 34.0 - rest)
-	scroll.most = maxf(most - 34.0 - rest + (needs if needs < 14.0 and not UiKit.low(self) else 0.0), 48.0 if UiKit.low(self) else 90.0)
+	var needs := (body.get_combined_minimum_size().y) - (most - pad.y * 2.0 - rest)
+	scroll.most = maxf(most - pad.y * 2.0 - rest + (needs if needs < 14.0 and not UiKit.low(self) else 0.0), 48.0 if UiKit.low(self) else 90.0)
 
 ## Runs now and after every change.
 func watch(update: Callable) -> void:
@@ -199,6 +207,9 @@ func refresh(quiet := false) -> void:
 func title(text: String) -> void:
 	(part("Title") as Label).text = text
 	accessibility_name = text
+
+## Tells a screen reader what a click did. Nothing is shown.
+func say(text: String) -> void: (part("Live") as Label).text = text
 
 func fail(text: String) -> void:
 	var alert := part("Alert") as Label
@@ -332,7 +343,10 @@ func check(answer: Callable, text: String) -> void:
 		var ticket := _check
 		_ask(ctx.legal, answer.call(), _warn.bind(ticket)))
 
-func _warn(ok: bool, ticket: int) -> void: if ticket == _check: part("Warn").visible = not ok
+func _warn(ok: bool, ticket: int) -> void:
+	if ticket != _check or part("Warn").visible != ok: return
+	part("Warn").visible = not ok
+	say("" if ok else (part("WarnText") as Label).text)
 
 ## Static, and `done` is a method: a panel that is gone meanwhile does no harm, but a lambda of it would.
 static func _ask(legal: Callable, answer: Variant, done: Callable) -> void:

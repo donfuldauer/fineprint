@@ -79,6 +79,11 @@ func _menus() -> void:
 			menus.go(id)
 			await settle()
 			inspect("%s %s x%.1f" % [id, room, scale], menus)
+			if id != "play": continue
+			# The format for the most players has a long row of numbers.
+			(menus.find_child("Formats", true, false) as Segments).buttons[1].pressed.emit()
+			await settle()
+			inspect("many players %s x%.1f" % [room, scale], menus)
 		menus.queue_free()
 	await settle(4)
 	root.size = ROOMS[0]

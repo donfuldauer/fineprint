@@ -94,6 +94,10 @@ func _format(format: UiTypes.FormatInfo) -> void:
 	for n in range(format.min_players, format.max_players + 1):
 		counts.append(str(n))
 		numbers.append(n)
+	# Many numbers fill lines of their own instead of widening the page.
+	var many := counts.size() > 6
+	(%Players as Segments).wrap = many
+	(%Players as Control).size_flags_horizontal = SIZE_EXPAND_FILL if many else SIZE_SHRINK_BEGIN
 	(%Players as Segments).setup("Players", counts, numbers, _plan.seats.size()).chosen.connect(func(n: Variant) -> void:
 		while _plan.seats.size() > n: _plan.seats.pop_back()
 		while _plan.seats.size() < n: _plan.seats.append(_seat(_plan.seats.size()))
@@ -180,6 +184,7 @@ func fit() -> void:
 	(%Seed as Control).custom_minimum_size.x = minf(224.0, size.x - 180.0)
 	# A long list needs the whole width.
 	(%FormatRow as BoxContainer).vertical = narrow or state.formats.size() > 6
+	(%Line as BoxContainer).vertical = narrow
 	(%Places as AutoGrid).columns = 3 if narrow else 5
 	for row in %Seats.get_children(): (row as SeatRow).fit(narrow)
 	var shelf := %Shelf as AutoGrid

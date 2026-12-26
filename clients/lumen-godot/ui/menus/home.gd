@@ -48,7 +48,10 @@ func fit() -> void:
 	var column := %Column as Control
 	column.custom_minimum_size.x = size.x - x * 2.0 if narrow else minf(480.0, size.x * 0.6) if low else minf(432.0, size.x - x * 2.0)
 	column.add_theme_constant_override(&"separation", 8 if low else int(clampf(size.y * 0.034, 12.8, 38.4)))
-	(%Brand as Control).size_flags_horizontal = SIZE_SHRINK_CENTER if narrow else SIZE_SHRINK_BEGIN
+	(%Brand as Control).size_flags_horizontal = SIZE_EXPAND | (SIZE_SHRINK_CENTER if narrow and not low else SIZE_SHRINK_BEGIN)
+	# On a low screen the profile moves up beside the name of the game.
+	var home: Node = %Head if low else %Column
+	if %Who.get_parent() != home: %Who.reparent(home, false)
 	(%Under as Control).visible = not narrow
 	(%Motto as Control).visible = not low
 	(%Crest as Control).visible = not low

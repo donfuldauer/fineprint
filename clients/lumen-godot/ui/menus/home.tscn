@@ -137,26 +137,29 @@ unique_name_in_owner = true
 theme_override_constants/separation = 24
 size_flags_horizontal = 0
 
-[node name="Brand" type="VBoxContainer" parent="Scroll/Pad/Column"]
+[node name="Head" type="HBoxContainer" parent="Scroll/Pad/Column"]
+unique_name_in_owner = true
+
+[node name="Brand" type="VBoxContainer" parent="Scroll/Pad/Column/Head"]
 unique_name_in_owner = true
 theme_override_constants/separation = 11
 
-[node name="Letters" type="HBoxContainer" parent="Scroll/Pad/Column/Brand"]
+[node name="Letters" type="HBoxContainer" parent="Scroll/Pad/Column/Head/Brand"]
 unique_name_in_owner = true
 theme_override_constants/separation = 8
 
-[node name="L0" type="Label" parent="Scroll/Pad/Column/Brand/Letters"]
+[node name="L0" type="Label" parent="Scroll/Pad/Column/Head/Brand/Letters"]
 theme_type_variation = &"Wordmark"
 text = "L"
 material = ExtResource("3_wordmark")
 vertical_alignment = 1
 accessibility_name = ""
 
-[node name="CrestAt" type="Control" parent="Scroll/Pad/Column/Brand/Letters/L0"]
+[node name="CrestAt" type="Control" parent="Scroll/Pad/Column/Head/Brand/Letters/L0"]
 mouse_filter = 2
 show_behind_parent = true
 
-[node name="Crest" type="ColorRect" parent="Scroll/Pad/Column/Brand/Letters/L0/CrestAt"]
+[node name="Crest" type="ColorRect" parent="Scroll/Pad/Column/Head/Brand/Letters/L0/CrestAt"]
 unique_name_in_owner = true
 mouse_filter = 2
 modulate = Color(1, 1, 1, 0.3)
@@ -166,57 +169,57 @@ offset_right = 454
 offset_bottom = 329
 material = ExtResource("4_crest")
 
-[node name="U1" type="Label" parent="Scroll/Pad/Column/Brand/Letters"]
+[node name="U1" type="Label" parent="Scroll/Pad/Column/Head/Brand/Letters"]
 theme_type_variation = &"Wordmark"
 text = "U"
 material = ExtResource("3_wordmark")
 vertical_alignment = 1
 accessibility_name = ""
 
-[node name="M2" type="Label" parent="Scroll/Pad/Column/Brand/Letters"]
+[node name="M2" type="Label" parent="Scroll/Pad/Column/Head/Brand/Letters"]
 theme_type_variation = &"Wordmark"
 text = "M"
 material = ExtResource("3_wordmark")
 vertical_alignment = 1
 accessibility_name = ""
 
-[node name="E3" type="Label" parent="Scroll/Pad/Column/Brand/Letters"]
+[node name="E3" type="Label" parent="Scroll/Pad/Column/Head/Brand/Letters"]
 theme_type_variation = &"Wordmark"
 text = "E"
 material = ExtResource("3_wordmark")
 vertical_alignment = 1
 accessibility_name = ""
 
-[node name="N4" type="Label" parent="Scroll/Pad/Column/Brand/Letters"]
+[node name="N4" type="Label" parent="Scroll/Pad/Column/Head/Brand/Letters"]
 theme_type_variation = &"Wordmark"
 text = "N"
 material = ExtResource("3_wordmark")
 vertical_alignment = 1
 accessibility_name = ""
 
-[node name="Motto" type="HBoxContainer" parent="Scroll/Pad/Column/Brand"]
+[node name="Motto" type="HBoxContainer" parent="Scroll/Pad/Column/Head/Brand"]
 unique_name_in_owner = true
 theme_override_constants/separation = 11
 
-[node name="Left" type="TextureRect" parent="Scroll/Pad/Column/Brand/Motto"]
+[node name="Left" type="TextureRect" parent="Scroll/Pad/Column/Head/Brand/Motto"]
 texture = SubResource("rule1")
 expand_mode = 1
 mouse_filter = 2
 size_flags_horizontal = 3
 size_flags_vertical = 4
-custom_minimum_size = Vector2(0, 1.3)
+custom_minimum_size = Vector2(0, 1)
 
-[node name="Text" type="Label" parent="Scroll/Pad/Column/Brand/Motto"]
+[node name="Text" type="Label" parent="Scroll/Pad/Column/Head/Brand/Motto"]
 theme_type_variation = &"Motto"
 text = "A Fine Print table"
 
-[node name="Right" type="TextureRect" parent="Scroll/Pad/Column/Brand/Motto"]
+[node name="Right" type="TextureRect" parent="Scroll/Pad/Column/Head/Brand/Motto"]
 texture = SubResource("rule2")
 expand_mode = 1
 mouse_filter = 2
 size_flags_horizontal = 3
 size_flags_vertical = 4
-custom_minimum_size = Vector2(0, 1.3)
+custom_minimum_size = Vector2(0, 1)
 
 [node name="Over" type="Control" parent="Scroll/Pad/Column"]
 mouse_filter = 2

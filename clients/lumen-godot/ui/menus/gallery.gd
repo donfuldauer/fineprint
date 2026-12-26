@@ -46,11 +46,12 @@ func build() -> void:
 			_sift())
 		%Colors.add_child(b)
 	var types := TYPES.filter(func(t: String) -> bool: return state.cards.any(func(f: CardFace) -> bool: return t in f.types))
-	(%Types as Segments).wrap = UiKit.narrow(self)
+	for pills: Segments in [%Types, %Rarities]:
+		pills.wrap = UiKit.narrow(self)
+		if pills.wrap: pills.size_flags_horizontal = SIZE_EXPAND_FILL
 	(%Types as Segments).setup("Card type", ["All"] + types.map(func(t: String) -> String: return t.capitalize()), [""] + types, _filter.type).chosen.connect(func(v: Variant) -> void:
 		_filter.type = v
 		_sift())
-	(%Rarities as Segments).wrap = UiKit.narrow(self)
 	var pips: Array[Texture2D] = [null]
 	for p in PIPS: pips.append(DPITexture.create_from_string("<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12'><path d='M6 0.4 11.6 6 6 11.6 0.4 6z' fill='%s'/></svg>" % p))
 	(%Rarities as Segments).setup("Rarity", ["Any"] + RARITIES.map(func(r: String) -> String: return r.capitalize()), [""] + RARITIES, _filter.rarity, [], pips).chosen.connect(func(v: Variant) -> void:
@@ -119,4 +120,9 @@ func fit() -> void:
 	if %Filters.get_parent() != home:
 		%Filters.reparent(home, false)
 		home.move_child(%Filters, 0)
-	(%Search as Control).custom_minimum_size.x = size.x - 54.0 if narrow else 288.0
+		(%FilterBox as Control).visible = home == %FilterSlot
+	# On a phone each filter has a line of its own.
+	var pad := %Pad as Control
+	var line := size.x - pad.get_theme_constant(&"margin_left") - pad.get_theme_constant(&"margin_right") if narrow else 0.0
+	(%Search as Control).custom_minimum_size.x = line if narrow else 288.0
+	for part: Control in [%Colors, %Types, %Rarities]: part.custom_minimum_size.x = line

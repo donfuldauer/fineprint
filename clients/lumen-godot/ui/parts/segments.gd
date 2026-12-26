@@ -61,12 +61,14 @@ func build(images: Array[Texture2D] = []) -> void:
 		b.text = texts[i]
 		b.sfx = "ui.toggle"
 		b.symbol_size = 17
-		if i < symbols.size(): b.symbol = symbols[i]
-		if i < images.size() and images[i]:
-			b.icon = images[i]
-			b.expand_icon = true
-			b.add_theme_constant_override(&"icon_max_width", 20)
-			for state: String in ["normal", "hover", "pressed", "hover_pressed", "focus"]: b.add_theme_color_override("icon_%s_color" % state, Color.WHITE)
+		if i < symbols.size() and symbols[i]: _beside(b, UiIcon.new(symbols[i], 17), true)
+		elif i < images.size() and images[i]:
+			var image := TextureRect.new()
+			image.texture = images[i]
+			image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			image.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			image.custom_minimum_size = images[i].get_size().min(Vector2(20, 20))
+			_beside(b, image, false)
 		b.size_flags_horizontal = SIZE_EXPAND_FILL
 		b.least = Vector2(0, 30)
 		b.accessibility_name = label + ": " + texts[i]
@@ -75,6 +77,21 @@ func build(images: Array[Texture2D] = []) -> void:
 		buttons.append(b)
 		row.add_child(b)
 	if is_inside_tree(): _fit()
+
+## An icon that stays beside its word in a wide button, where Godot would put it at the edge.
+func _beside(b: UiButton, picture: Control, tinted: bool) -> void:
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override(&"separation", 6)
+	row.add_child(picture)
+	var word := UiKit.label(b.text, &"SegmentText")
+	word.visible = b.text != ""
+	row.add_child(word)
+	b.text = ""
+	b.add_child(row)
+	b.draw.connect(func() -> void:
+		word.modulate = b.get_theme_color(&"font_hover_pressed_color" if b.button_pressed else &"font_hover_color" if b.is_hovered() else &"font_color")
+		if tinted: picture.modulate = word.modulate)
 
 func _choose(i: int) -> void:
 	value = _value_of(i)

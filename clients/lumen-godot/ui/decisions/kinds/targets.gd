@@ -48,7 +48,9 @@ func _list(n: int) -> void:
 	watch(func() -> void: for i in rows.size(): rows[i].mark(s.sel.order(i), _several))
 
 func _toggle(n: int, i: int) -> void:
-	if _slots[n].sel.toggle(i) == "full": return fail("That is already the most targets you can choose.")
+	var did := _slots[n].sel.toggle(i)
+	if did == "full": return fail("That is already the most targets you can choose.")
+	say(("Targeting " if did == "added" else "No longer targeting ") + _names[_slots[n].keys[i]])
 	UiKit.sfx("target", {"gain": 0.7})
 	refresh()
 

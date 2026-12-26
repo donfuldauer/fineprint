@@ -5,25 +5,23 @@ class_name StackEntry
 extends UiButton
 ## One spell or ability on the stack.
 
+const ART := Vector2(59, 56)
+
 var item: UiTypes.StackItem
 var _next: Variant = null
 var _move_tween: Tween
 
-func fill(next_item: UiTypes.StackItem, next: bool, small: bool) -> void:
+func fill(next_item: UiTypes.StackItem, next: bool) -> void:
 	var first := item == null
 	item = next_item
 	(%By as Label).text = ("Next · " if next else "") + item.controller
 	(%Title as Label).text = item.title
 	(%To as Label).text = "→ " + ", ".join(item.targets)
-	(%To as Label).visible = not item.targets.is_empty() and not small
 	accessibility_name = "%s, %s of %s%s" % [item.title, item.kind, item.controller, ", targets " + ", ".join(item.targets) if item.targets else ""]
 	if first:
 		(%Kind as UiIcon).symbol = item.kind
 		var art := %Art as Control
-		if small: art.custom_minimum_size = Vector2(41, 41)
-		least = Vector2(0, 46 if small else 65.6)
-		if small: (%Title as Label).add_theme_font_size_override(&"font_size", 13)
-		if item.face: art.add_child(CardPicture.new(item.face).crop(art.custom_minimum_size, 1.24, 0.25))
+		if item.face: art.add_child(CardPicture.new(item.face).crop(ART, 1.24, 0.25))
 		else: art.add_child(UiIcon.new(item.kind, 24, UiKit.color(&"gold")))
 		var rim := Panel.new()
 		rim.theme_type_variation = &"RimThumb"
@@ -33,6 +31,20 @@ func fill(next_item: UiTypes.StackItem, next: bool, small: bool) -> void:
 		_next = next
 		theme_type_variation = StringName(("StackMine" if item.mine else "StackTheirs") + ("Next" if next else ""))
 		_tint()
+	fit()
+
+## The window decides the size, and can change while the entry waits.
+func fit() -> void:
+	var phone := UiKit.phone(self)
+	var small := phone or UiKit.low(self)
+	var art := Vector2(38.4, 38.4) if phone else Vector2(43.2, 41.6) if small else ART
+	(%Art as Control).custom_minimum_size = art
+	for child in %Art.get_children(): if child is CardPicture: (child as CardPicture).crop(art, 1.24, 0.25)
+	least = Vector2(0, 46.4 if phone else 48.0 if small else 65.6)
+	($Row as BoxContainer).add_theme_constant_override(&"separation", 8 if small else 11)
+	if phone: (%Title as Label).add_theme_font_size_override(&"font_size", 13)
+	else: (%Title as Label).remove_theme_font_size_override(&"font_size")
+	(%To as Label).visible = not item.targets.is_empty() and not small
 
 ## Warms the left part with the color of the card.
 func _tint() -> void:

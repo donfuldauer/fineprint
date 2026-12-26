@@ -156,7 +156,7 @@ text = "Your first turn"
 texture = SubResource("under")
 expand_mode = 1
 mouse_filter = 2
-custom_minimum_size = Vector2(0, 1.3)
+custom_minimum_size = Vector2(0, 1)
 
 [node name="Steps" type="VBoxContainer" parent="Frame/Scroll/Pad/Body/Columns/FirstTurn/Column"]
 theme_override_constants/separation = 13
@@ -206,7 +206,7 @@ text = "The stack"
 texture = SubResource("under")
 expand_mode = 1
 mouse_filter = 2
-custom_minimum_size = Vector2(0, 1.3)
+custom_minimum_size = Vector2(0, 1)
 
 [node name="Text" type="Label" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column"]
 theme_type_variation = &"Prose"
@@ -224,7 +224,7 @@ text = "Controls"
 texture = SubResource("under")
 expand_mode = 1
 mouse_filter = 2
-custom_minimum_size = Vector2(0, 1.3)
+custom_minimum_size = Vector2(0, 1)
 
 [node name="Keys" type="VBoxContainer" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column"]
 theme_override_constants/separation = 8
@@ -403,7 +403,7 @@ text = "Keywords"
 texture = SubResource("under")
 expand_mode = 1
 mouse_filter = 2
-custom_minimum_size = Vector2(0, 1.3)
+custom_minimum_size = Vector2(0, 1)
 
 [node name="Words" type="Container" parent="Frame/Scroll/Pad/Body/Keywords/Column"]
 unique_name_in_owner = true

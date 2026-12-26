@@ -23,4 +23,4 @@ unique_name_in_owner = true
 theme_type_variation = &"Caption"
 horizontal_alignment = 1
 autowrap_mode = 3
-theme_override_font_sizes/font_size = 11
+theme_override_font_sizes/font_size = 12

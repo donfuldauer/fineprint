@@ -19,7 +19,16 @@ func setup(label: String, placeholder: String) -> SearchField:
 	(%Edit as LineEdit).placeholder_text = placeholder
 	return self
 
+## Room for a finger, and text that a phone doesn't zoom to.
+func _fit() -> void:
+	var finger := UiKit.finger(self)
+	custom_minimum_size.y = maxf(38.4, finger)
+	if finger > 0: (%Edit as LineEdit).add_theme_font_size_override(&"font_size", roundi(finger * 16.0 / UiKit.FINGER))
+
+func _notification(what: int) -> void: if what == NOTIFICATION_THEME_CHANGED and is_node_ready(): _fit()
+
 func _ready() -> void:
+	_fit()
 	var icon: UiIcon = $Row/Icon
 	icon.symbol = symbol
 	icon.visible = symbol != ""

@@ -58,6 +58,10 @@ func _fit() -> void:
 	(%Split as BoxContainer).add_theme_constant_override(&"separation", int(clampf(room.x * 0.04, 19.0, 57.6)))
 	var width := minf(room.x * 0.68, room.y * 0.42) if narrow else minf(minf(400.0, room.y * 0.56), room.x * 0.4)
 	_picture.card_width = floorf(width)
+	# Below the close button on a phone, and at the top beside a long text.
+	(%Stage as BoxContainer).alignment = BoxContainer.ALIGNMENT_END
+	(%Stage as Control).custom_minimum_size.y = roundf(width * 1.4) + 32.0 if narrow else 0.0
+	(%Stage as Control).size_flags_vertical = SIZE_SHRINK_BEGIN if UiKit.low(self) else SIZE_SHRINK_CENTER
 	(%Info as Control).custom_minimum_size.x = room.x - 48.0 if narrow else minf(456.0, room.x - width - 32.0 - 110.0 - clampf(room.x * 0.04, 19.0, 57.6))
 
 func _paint() -> void:
@@ -139,7 +143,9 @@ func _treatments(face: CardFace) -> void:
 		var picture := CardPicture.new(look)
 		picture.shadow = 0.0
 		b.get_node(^"%Slot").add_child(picture)
-		b.toggled.connect(func(on: bool) -> void: picture.chosen = on)
+		b.toggled.connect(func(on: bool) -> void:
+			picture.chosen = on
+			(b.get_node(^"%Label") as Label).add_theme_color_override(&"font_color", UiKit.color(&"gold_hi" if on else &"dim")))
 		b.button_pressed = style == face.style
 		b.pressed.connect(func() -> void: _apply(style, _foil))
 		row.add_child(b)

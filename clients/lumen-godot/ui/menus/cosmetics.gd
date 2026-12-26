@@ -32,7 +32,7 @@ func build() -> void:
 	var sleeves: Array[Ware] = []
 	ids = []
 	for s in menus.catalog.sleeves:
-		sleeves.append(_ware(s.name, s.note).shaped(1.4, 128.0).with_texture(s.picture))
+		sleeves.append(_ware(s.name, s.note).shaped(1.4, 128.0).with_texture(s.picture).shining())
 		ids.append(s.id)
 	_group(%Sleeves, sleeves, ids, "sleeve", func(v: Variant) -> void: menus.preview({"sleeve": v}))
 	_portraits()

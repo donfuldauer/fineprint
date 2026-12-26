@@ -156,7 +156,7 @@ text = "Sound"
 texture = SubResource("under")
 expand_mode = 1
 mouse_filter = 2
-custom_minimum_size = Vector2(0, 1.3)
+custom_minimum_size = Vector2(0, 1)
 
 [node name="Master" parent="Frame/Scroll/Pad/Columns/Sound/Column" instance=ExtResource("7_slide_row")]
 unique_name_in_owner = true
@@ -194,7 +194,7 @@ text = "Picture"
 texture = SubResource("under")
 expand_mode = 1
 mouse_filter = 2
-custom_minimum_size = Vector2(0, 1.3)
+custom_minimum_size = Vector2(0, 1)
 
 [node name="QualityRow" type="BoxContainer" parent="Frame/Scroll/Pad/Columns/Picture/Column"]
 unique_name_in_owner = true
@@ -248,7 +248,7 @@ text = "Play"
 texture = SubResource("under")
 expand_mode = 1
 mouse_filter = 2
-custom_minimum_size = Vector2(0, 1.3)
+custom_minimum_size = Vector2(0, 1)
 
 [node name="Speed" parent="Frame/Scroll/Pad/Columns/Play/Column" instance=ExtResource("7_slide_row")]
 unique_name_in_owner = true
@@ -280,7 +280,7 @@ text = "Collection"
 texture = SubResource("under")
 expand_mode = 1
 mouse_filter = 2
-custom_minimum_size = Vector2(0, 1.3)
+custom_minimum_size = Vector2(0, 1)
 
 [node name="InUse" type="Label" parent="Frame/Scroll/Pad/Columns/Collection/Column"]
 unique_name_in_owner = true

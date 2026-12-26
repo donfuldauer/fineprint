@@ -10,7 +10,10 @@ signal close_pressed
 const KEEP := 400
 var _last := -1
 
-func _ready() -> void: (%Close as UiButton).pressed.connect(close_pressed.emit)
+func _ready() -> void:
+	(%Close as UiButton).pressed.connect(close_pressed.emit)
+	# Lines know their height only after they were laid out once.
+	(%Lines as Control).minimum_size_changed.connect(_fit)
 
 func fill(rows: Array[Dictionary]) -> void:
 	var lines := %Lines as VBoxContainer
