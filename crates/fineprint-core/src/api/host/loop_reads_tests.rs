@@ -578,7 +578,9 @@ fn req_loop_001_replacements_that_read() {
     }
     let choose = by(r#"{"op":"CHOOSE","choice":{"chooser":<you>,"kind":"COLOR"},"store":"k"}"#);
     let shield = of(&format!(r#"{drawn},{skip},"shield":{{"uses":1}}"#));
-    fixed(f, true, &format!("r_choose {choose}\nr_shield {shield}"));
+    fixed(f, true, &format!("r_choose {choose}"));
+    // It does nothing in play (docs/DECISIONS.md "#451").
+    fixed(f, false, &format!("r_shield {shield}"));
     // The kind of counters being put isn't how many there are.
     let quiet = filter(r#""kind":"charge","flag":true,"any":"ANY","to":"EXILE""#);
     fixed(f, false, &format!("r_filter_other {quiet}"));

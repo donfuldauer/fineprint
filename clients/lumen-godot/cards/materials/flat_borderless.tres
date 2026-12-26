@@ -1,0 +1,27 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://cards/shaders/flat_borderless.gdshader" id="1_e42ye"]
+[ext_resource type="Texture2D" path="res://cards/textures/noise.png" id="2_dt1wu"]
+
+[resource]
+shader = ExtResource("1_e42ye")
+shader_parameter/noise_map = ExtResource("2_dt1wu")
+shader_parameter/morph = null
+shader_parameter/token = null
+shader_parameter/seed = null
+shader_parameter/hues = null
+shader_parameter/tints = null
+shader_parameter/half_size = null
+shader_parameter/dissolve = null
+shader_parameter/burn_color = null
+shader_parameter/depth_steps = null
+shader_parameter/foil = null
+shader_parameter/tap = null
+shader_parameter/land = null
+shader_parameter/printed = null
+shader_parameter/state_a = null
+shader_parameter/state_b = null
+shader_parameter/state_c = null
+shader_parameter/flash = null
+shader_parameter/halo_tint = null
+shader_parameter/pointer = null

@@ -1,0 +1,260 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://battlefields/ziggurat/props/lilies.gd" id="1_htnjp"]
+[ext_resource type="PackedScene" path="res://battlefields/ziggurat/models/lilies.glb" id="2_te8nn"]
+[ext_resource type="Shader" path="res://battlefields/shared/particles/burst.gdshader" id="3_iewhp"]
+[ext_resource type="QuadMesh" path="res://battlefields/shared/particles/drop.tres" id="4_px5js"]
+[ext_resource type="Script" path="res://battlefields/shared/burst.gd" id="5_hxt4k"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_udx55"]
+shader = ExtResource("3_iewhp")
+shader_parameter/direction = null
+shader_parameter/spread = null
+shader_parameter/speed = Vector2(0.1, 0.5)
+shader_parameter/from = null
+shader_parameter/size = Vector2(0.015, 0.03)
+shader_parameter/life = Vector2(0.3, 0.6)
+shader_parameter/grow = null
+shader_parameter/gravity = 6.0
+shader_parameter/drag = 0.8
+shader_parameter/bounce = null
+shader_parameter/floor_height = null
+shader_parameter/fade_in = null
+shader_parameter/tumbles = null
+shader_parameter/breeze = null
+shader_parameter/roll = null
+shader_parameter/streaks = null
+shader_parameter/color_a = Color(0.9494745, 1, 0.9494745, 1)
+shader_parameter/color_b = null
+shader_parameter/color_c = null
+shader_parameter/color_d = null
+shader_parameter/color_count = null
+shader_parameter/brightness = 0.9
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_4bhvo"]
+shader = ExtResource("3_iewhp")
+shader_parameter/direction = Vector3(0, 1, 0)
+shader_parameter/spread = 0.45
+shader_parameter/speed = Vector2(1.2, 3.2)
+shader_parameter/from = null
+shader_parameter/size = Vector2(0.02, 0.055)
+shader_parameter/life = Vector2(0.5, 1)
+shader_parameter/grow = null
+shader_parameter/gravity = 7.5
+shader_parameter/drag = 0.8
+shader_parameter/bounce = null
+shader_parameter/floor_height = null
+shader_parameter/fade_in = null
+shader_parameter/tumbles = null
+shader_parameter/breeze = null
+shader_parameter/roll = null
+shader_parameter/streaks = null
+shader_parameter/color_a = Color(0.9228231, 1, 0.9494745, 1)
+shader_parameter/color_b = null
+shader_parameter/color_c = null
+shader_parameter/color_d = null
+shader_parameter/color_count = null
+shader_parameter/brightness = 0.9
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_uiemd"]
+shader = ExtResource("3_iewhp")
+shader_parameter/direction = Vector3(0, 1, 0)
+shader_parameter/spread = 0.45
+shader_parameter/speed = Vector2(1.2, 3.2)
+shader_parameter/from = null
+shader_parameter/size = Vector2(0.02, 0.055)
+shader_parameter/life = Vector2(0.5, 1)
+shader_parameter/grow = null
+shader_parameter/gravity = 7.5
+shader_parameter/drag = 0.8
+shader_parameter/bounce = null
+shader_parameter/floor_height = null
+shader_parameter/fade_in = null
+shader_parameter/tumbles = null
+shader_parameter/breeze = null
+shader_parameter/roll = null
+shader_parameter/streaks = null
+shader_parameter/color_a = Color(0.9228231, 1, 0.9494745, 1)
+shader_parameter/color_b = null
+shader_parameter/color_c = null
+shader_parameter/color_d = null
+shader_parameter/color_count = null
+shader_parameter/brightness = 0.9
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_b2jo4"]
+shader = ExtResource("3_iewhp")
+shader_parameter/direction = Vector3(0, 1, 0)
+shader_parameter/spread = 0.45
+shader_parameter/speed = Vector2(1.2, 3.2)
+shader_parameter/from = null
+shader_parameter/size = Vector2(0.02, 0.055)
+shader_parameter/life = Vector2(0.5, 1)
+shader_parameter/grow = null
+shader_parameter/gravity = 7.5
+shader_parameter/drag = 0.8
+shader_parameter/bounce = null
+shader_parameter/floor_height = null
+shader_parameter/fade_in = null
+shader_parameter/tumbles = null
+shader_parameter/breeze = null
+shader_parameter/roll = null
+shader_parameter/streaks = null
+shader_parameter/color_a = Color(0.9228231, 1, 0.9494745, 1)
+shader_parameter/color_b = null
+shader_parameter/color_c = null
+shader_parameter/color_d = null
+shader_parameter/color_count = null
+shader_parameter/brightness = 0.9
+
+[sub_resource type="ConvexPolygonShape3D" id="ConvexPolygonShape3D_kwr5b"]
+points = PackedVector3Array(0, 0.35, 0, 0, -0.35, 0, 0.35, 0.30310887, 0, 0.28315595, 0.30310887, 0.3820604, 0.10815595, 0.30310887, 0.6181867, -0.10815595, 0.30310887, 0.6181867, -0.28315595, 0.30310887, 0.3820604, -0.35, 0.30310887, 7.9602045e-17, -0.28315595, 0.30310887, -0.3820604, -0.10815595, 0.30310887, -0.6181867, 0.10815595, 0.30310887, -0.6181867, 0.28315595, 0.30310887, -0.3820604, 0.60621774, 0.175, 0, 0.4904405, 0.175, 0.661748, 0.1873316, 0.175, 1.0707308, -0.1873316, 0.175, 1.0707308, -0.4904405, 0.175, 0.661748, -0.60621774, 0.175, 1.3787478e-16, -0.4904405, 0.175, -0.661748, -0.1873316, 0.175, -1.0707308, 0.1873316, 0.175, -1.0707308, 0.4904405, 0.175, -0.661748, 0.7, 2.143132e-17, 0, 0.5663119, 2.143132e-17, 0.7641208, 0.2163119, 2.143132e-17, 1.2363734, -0.2163119, 2.143132e-17, 1.2363734, -0.5663119, 2.143132e-17, 0.7641208, -0.7, 2.143132e-17, 1.5920409e-16, -0.5663119, 2.143132e-17, -0.7641208, -0.2163119, 2.143132e-17, -1.2363734, 0.2163119, 2.143132e-17, -1.2363734, 0.5663119, 2.143132e-17, -0.7641208, 0.60621774, -0.175, 0, 0.4904405, -0.175, 0.661748, 0.1873316, -0.175, 1.0707308, -0.1873316, -0.175, 1.0707308, -0.4904405, -0.175, 0.661748, -0.60621774, -0.175, 1.3787478e-16, -0.4904405, -0.175, -0.661748, -0.1873316, -0.175, -1.0707308, 0.1873316, -0.175, -1.0707308, 0.4904405, -0.175, -0.661748, 0.35, -0.30310887, 0, 0.28315595, -0.30310887, 0.3820604, 0.10815595, -0.30310887, 0.6181867, -0.10815595, -0.30310887, 0.6181867, -0.28315595, -0.30310887, 0.3820604, -0.35, -0.30310887, 7.9602045e-17, -0.28315595, -0.30310887, -0.3820604, -0.10815595, -0.30310887, -0.6181867, 0.10815595, -0.30310887, -0.6181867, 0.28315595, -0.30310887, -0.3820604)
+
+[sub_resource type="Animation" id="Animation_om86y"]
+length = 0.95
+tracks/0/type = "value"
+tracks/0/imported = false
+tracks/0/enabled = true
+tracks/0/path = NodePath("Model/Carp:position")
+tracks/0/interp = 2
+tracks/0/loop_wrap = true
+tracks/0/keys = {
+"times": PackedFloat32Array(0, 0.079166666, 0.15833333, 0.2375, 0.31666666, 0.39583334, 0.475, 0.5541667, 0.6333333, 0.7125, 0.7916667, 0.87083334, 0.95),
+"transitions": PackedFloat32Array(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1),
+"update": 0,
+"values": [Vector3(10.2, -0.52, 0.55), Vector3(10.179167, -0.19647619, 0.35833335), Vector3(10.158333, 0.105, 0.16666669), Vector3(10.1375, 0.36388347, -0.024999976), Vector3(10.116667, 0.56253177, -0.21666664), Vector3(10.095833, 0.68740726, -0.4083333), Vector3(10.075, 0.73, -0.59999996), Vector3(10.054167, 0.68740726, -0.79166657), Vector3(10.033333, 0.56253177, -0.9833333), Vector3(10.0125, 0.36388347, -1.175), Vector3(9.991667, 0.105, -1.3666666), Vector3(9.970833, -0.19647619, -1.5583334), Vector3(9.95, -0.52, -1.75)]
+}
+tracks/1/type = "value"
+tracks/1/imported = false
+tracks/1/enabled = true
+tracks/1/path = NodePath("Model/Carp:rotation")
+tracks/1/interp = 2
+tracks/1/loop_wrap = true
+tracks/1/keys = {
+"times": PackedFloat32Array(0, 0.079166666, 0.15833333, 0.2375, 0.31666666, 0.39583334, 0.475, 0.5541667, 0.6333333, 0.7125, 0.7916667, 0.87083334, 0.95),
+"transitions": PackedFloat32Array(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1),
+"update": 0,
+"values": [Vector3(0, 1.6790669, 1.05), Vector3(0.2069151, 1.6790669, 1.0142221), Vector3(-0.23225363, 1.6790669, 0.9093267), Vector3(0.053779997, 1.6790669, 0.7424621), Vector3(0.1718878, 1.6790669, 0.525), Vector3(-0.24671695, 1.6790669, 0.27176), Vector3(0.10504176, 1.6790669, 6.4293956e-17), Vector3(0.12881191, 1.6790669, -0.27176), Vector3(-0.2496278, 1.6790669, -0.525), Vector3(0.15138496, 1.6790669, -0.7424621), Vector3(0.07970444, 1.6790669, -0.9093267), Vector3(-0.24084991, 1.6790669, -1.0142221), Vector3(0.19063962, 1.6790669, -1.05)]
+}
+tracks/2/type = "value"
+tracks/2/imported = false
+tracks/2/enabled = true
+tracks/2/path = NodePath("Model/Carp:visible")
+tracks/2/interp = 0
+tracks/2/loop_wrap = true
+tracks/2/keys = {
+"times": PackedFloat32Array(0, 0.95),
+"transitions": PackedFloat32Array(1, 1),
+"update": 1,
+"values": [true, false]
+}
+tracks/3/type = "value"
+tracks/3/imported = false
+tracks/3/enabled = true
+tracks/3/path = NodePath("Model/Carp/Drops:emitting")
+tracks/3/interp = 0
+tracks/3/loop_wrap = true
+tracks/3/keys = {
+"times": PackedFloat32Array(0, 0.95),
+"transitions": PackedFloat32Array(1, 1),
+"update": 1,
+"values": [true, false]
+}
+tracks/4/type = "method"
+tracks/4/imported = false
+tracks/4/enabled = true
+tracks/4/path = NodePath(".")
+tracks/4/interp = 1
+tracks/4/loop_wrap = true
+tracks/4/keys = {
+"times": PackedFloat32Array(0, 0.95),
+"transitions": PackedFloat32Array(1, 1),
+"values": [{
+"args": [],
+"method": &"_dive_out"
+}, {
+"args": [],
+"method": &"_dive_in"
+}]
+}
+
+[sub_resource type="AnimationLibrary" id="AnimationLibrary_fiajc"]
+_data = {
+&"leap": SubResource("Animation_om86y")
+}
+
+[node name="Lilies" type="Node3D" unique_id=344829522]
+script = ExtResource("1_htnjp")
+
+[node name="Model" parent="." unique_id=1636495372 instance=ExtResource("2_te8nn")]
+
+[node name="Carp" parent="Model" index="1" unique_id=1370298088]
+visible = false
+
+[node name="Drops" type="GPUParticles3D" parent="Model/Carp" index="2" unique_id=259134284]
+cast_shadow = 0
+emitting = false
+amount = 10
+lifetime = 0.6
+fixed_fps = 0
+interpolate = false
+process_material = SubResource("ShaderMaterial_udx55")
+draw_pass_1 = ExtResource("4_px5js")
+
+[node name="SplashSmall" type="GPUParticles3D" parent="." unique_id=1109436318]
+cast_shadow = 0
+emitting = false
+amount = 14
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-15, -8, -15, 50, 25, 40)
+process_material = SubResource("ShaderMaterial_4bhvo")
+draw_pass_1 = ExtResource("4_px5js")
+script = ExtResource("5_hxt4k")
+
+[node name="SplashOut" type="GPUParticles3D" parent="." unique_id=134588358]
+cast_shadow = 0
+emitting = false
+amount = 18
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-15, -8, -15, 50, 25, 40)
+process_material = SubResource("ShaderMaterial_uiemd")
+draw_pass_1 = ExtResource("4_px5js")
+script = ExtResource("5_hxt4k")
+
+[node name="SplashBig" type="GPUParticles3D" parent="." unique_id=2126673173]
+cast_shadow = 0
+emitting = false
+amount = 22
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-15, -8, -15, 50, 25, 40)
+process_material = SubResource("ShaderMaterial_b2jo4")
+draw_pass_1 = ExtResource("4_px5js")
+script = ExtResource("5_hxt4k")
+
+[node name="Hit" type="StaticBody3D" parent="." unique_id=1326460144]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 10.05, -0.42, -0.6)
+collision_layer = 4
+collision_mask = 0
+metadata/label = "Lily channel"
+
+[node name="Shape" type="CollisionShape3D" parent="Hit" unique_id=1636665219]
+shape = SubResource("ConvexPolygonShape3D_kwr5b")
+
+[node name="Drip" type="Timer" parent="." unique_id=1892335504]
+wait_time = 3.7
+autostart = true
+
+[node name="Motion" type="AnimationPlayer" parent="." unique_id=1784544809]
+libraries/ = SubResource("AnimationLibrary_fiajc")
+
+[connection signal="timeout" from="Drip" to="." method="_on_drip"]
+
+[editable path="Model"]

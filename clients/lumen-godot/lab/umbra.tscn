@@ -1,0 +1,22 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://lab/pip_bench.gd" id="1"]
+[ext_resource type="PackedScene" path="res://stage/stage.tscn" id="2"]
+[ext_resource type="PackedScene" path="res://companions/umbra/umbra.tscn" id="3"]
+
+[sub_resource type="StandardMaterial3D" id="floor"]
+albedo_color = Color(0.22745098, 0.25490198, 0.32156864, 1)
+roughness = 0.85
+
+[sub_resource type="PlaneMesh" id="plane"]
+size = Vector2(60, 60)
+
+[node name="UmbraLab" type="Node3D"]
+script = ExtResource("1")
+animal = ExtResource("3")
+
+[node name="Stage" parent="." instance=ExtResource("2")]
+
+[node name="Floor" type="MeshInstance3D" parent="."]
+mesh = SubResource("plane")
+material_override = SubResource("floor")

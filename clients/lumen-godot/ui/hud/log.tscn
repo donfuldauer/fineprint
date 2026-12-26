@@ -1,0 +1,52 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ui/hud/match_log.gd" id="1_match_log"]
+[ext_resource type="ShaderMaterial" path="res://ui/materials/glass.tres" id="2_glass"]
+[ext_resource type="Script" path="res://ui/parts/ui_button.gd" id="3_ui_button"]
+
+[node name="Log" type="PanelContainer"]
+script = ExtResource("1_match_log")
+theme_type_variation = &"GlassLog"
+material = ExtResource("2_glass")
+
+[node name="Column" type="VBoxContainer" parent="."]
+theme_override_constants/separation = 8
+
+[node name="Head" type="HBoxContainer" parent="Column"]
+
+[node name="Title" type="Label" parent="Column/Head"]
+theme_type_variation = &"Heading"
+size_flags_horizontal = 3
+text = "Match log"
+
+[node name="Close" type="Button" parent="Column/Head"]
+unique_name_in_owner = true
+script = ExtResource("3_ui_button")
+theme_type_variation = &"RoundButton"
+symbol = "close"
+symbol_size = 16
+least = Vector2(36, 36)
+icon_alignment = 1
+grow = 1.06
+accessibility_name = "Close the log"
+tooltip_text = "Close the log"
+size_flags_vertical = 4
+size_flags_horizontal = 4
+
+[node name="Scroll" type="ScrollContainer" parent="Column"]
+unique_name_in_owner = true
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+focus_mode = 2
+accessibility_name = "Match log"
+
+[node name="Pad" type="MarginContainer" parent="Column/Scroll"]
+size_flags_horizontal = 3
+theme_override_constants/margin_left = 0
+theme_override_constants/margin_top = 0
+theme_override_constants/margin_right = 9
+theme_override_constants/margin_bottom = 0
+
+[node name="Lines" type="VBoxContainer" parent="Column/Scroll/Pad"]
+unique_name_in_owner = true
+theme_override_constants/separation = 5

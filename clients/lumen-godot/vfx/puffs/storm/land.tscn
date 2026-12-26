@@ -1,0 +1,39 @@
+[gd_scene format=3 uid="uid://do4tnix7stuxp"]
+
+[ext_resource type="Script" path="res://vfx/particles/spray.gd" id="layer"]
+[ext_resource type="QuadMesh" path="res://vfx/particles/light_quad.tres" id="light"]
+[ext_resource type="Script" path="res://vfx/particles/puff.gd" id="puff"]
+[ext_resource type="Shader" path="res://vfx/particles/spray.gdshader" id="spray"]
+
+[sub_resource type="ShaderMaterial" id="Sparks"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 3
+shader_parameter/mode = 1
+shader_parameter/color_a = Color(1.53, 1.684, 1.744, 1)
+shader_parameter/color_b = Color(1.353, 0.2592, 0.8246, 1)
+shader_parameter/size = Vector2(0.025, 0.05)
+shader_parameter/stretch = 0.045
+shader_parameter/life = Vector2(0.25, 0.6)
+shader_parameter/outward = Vector2(4, 10)
+shader_parameter/rise = Vector2(0.5, 4)
+shader_parameter/drag = 3.0
+shader_parameter/gravity = 8.0
+shader_parameter/floor_mode = 1
+
+[node name="Land" type="Node3D"]
+script = ExtResource("puff")
+
+[node name="Sparks" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 50
+lifetime = 0.6
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Sparks")
+draw_pass_1 = ExtResource("light")
+script = ExtResource("layer")

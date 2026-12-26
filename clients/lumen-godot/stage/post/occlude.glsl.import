@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://bfsa7ee2i06g7"
+path="res://.godot/imported/occlude.glsl-ea166a43a72c71fd40d285c33eb2b0b7.res"
+
+[deps]
+
+source_file="res://stage/post/occlude.glsl"
+dest_files=["res://.godot/imported/occlude.glsl-ea166a43a72c71fd40d285c33eb2b0b7.res"]
+
+[params]
+

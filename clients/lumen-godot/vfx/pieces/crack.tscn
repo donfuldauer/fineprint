@@ -1,0 +1,13 @@
+[gd_scene format=3 uid="uid://8jw5j81l0mux"]
+
+[ext_resource type="Material" path="res://vfx/pieces/crack.tres" id="material"]
+[ext_resource type="Script" path="res://vfx/pieces/piece.gd" id="script"]
+
+[sub_resource type="PlaneMesh" id="mesh"]
+
+[node name="Crack" type="MeshInstance3D"]
+material_override = ExtResource("material")
+cast_shadow = 0
+custom_aabb = AABB(-4, -4, -4, 8, 8, 8)
+mesh = SubResource("mesh")
+script = ExtResource("script")

@@ -1,0 +1,12 @@
+[gd_scene format=3 uid="uid://ds6enyx3frc0y"]
+
+[ext_resource type="Material" path="res://vfx/pieces/bell.tres" id="material"]
+[ext_resource type="ArrayMesh" path="res://vfx/pieces/bell.res" id="mesh"]
+[ext_resource type="Script" path="res://vfx/pieces/piece.gd" id="script"]
+
+[node name="Bell" type="MeshInstance3D"]
+material_override = ExtResource("material")
+cast_shadow = 0
+custom_aabb = AABB(-4, -4, -4, 8, 8, 8)
+mesh = ExtResource("mesh")
+script = ExtResource("script")

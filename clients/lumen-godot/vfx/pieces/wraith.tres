@@ -1,0 +1,11 @@
+[gd_resource type="ShaderMaterial" format=3 uid="uid://dx6cln0m52yfd"]
+
+[ext_resource type="Texture2D" path="res://vfx/textures/noise.png" id="noise"]
+[ext_resource type="Shader" path="res://vfx/pieces/wraith.gdshader" id="shader"]
+[ext_resource type="Texture2D" path="res://vfx/textures/wraith.png" id="wraith"]
+
+[resource]
+render_priority = 25
+shader = ExtResource("shader")
+shader_parameter/noise_map = ExtResource("noise")
+shader_parameter/map = ExtResource("wraith")

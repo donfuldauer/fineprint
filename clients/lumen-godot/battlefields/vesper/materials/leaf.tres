@@ -1,0 +1,19 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://battlefields/shared/shaders/foliage.gdshader" id="1_bjwig"]
+[ext_resource type="Texture2D" path="res://battlefields/vesper/textures/windows.png" id="2_4piph"]
+[ext_resource type="Texture2D" path="res://battlefields/vesper/textures/environment.exr" id="3_dp2kv"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_bjwig")
+shader_parameter/environment = ExtResource("3_dp2kv")
+shader_parameter/reflection = 0.9
+shader_parameter/sway = 0.07
+shader_parameter/sway_rate = 0.7
+shader_parameter/roughness = 0.42
+shader_parameter/through = Color(0.85430586, 0.9063318, 0.9546871, 1)
+shader_parameter/canopy = ExtResource("2_4piph")
+shader_parameter/canopy_amount = 0.9
+shader_parameter/canopy_kind = 1
+shader_parameter/lamp_shade = 0.0

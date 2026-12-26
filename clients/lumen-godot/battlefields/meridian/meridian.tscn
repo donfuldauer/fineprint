@@ -1,0 +1,110 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://battlefields/meridian/meridian.gd" id="1"]
+[ext_resource type="Material" path="res://battlefields/meridian/materials/sky.tres" id="2"]
+[ext_resource type="Material" path="res://battlefields/meridian/materials/stars.tres" id="3"]
+[ext_resource type="Material" path="res://battlefields/meridian/materials/dark_star.tres" id="4"]
+[ext_resource type="Material" path="res://battlefields/meridian/materials/aurora.tres" id="5"]
+[ext_resource type="Material" path="res://battlefields/meridian/materials/constellations.tres" id="6"]
+[ext_resource type="Material" path="res://battlefields/meridian/materials/crystal.tres" id="7"]
+[ext_resource type="Material" path="res://battlefields/meridian/materials/crystal_chips.tres" id="8"]
+[ext_resource type="Material" path="res://battlefields/meridian/materials/crystal_giants.tres" id="9"]
+[ext_resource type="Material" path="res://battlefields/meridian/materials/crystal_orbit.tres" id="10"]
+[ext_resource type="Material" path="res://battlefields/meridian/materials/hull.tres" id="11"]
+[ext_resource type="Material" path="res://battlefields/meridian/materials/table.tres" id="12"]
+[ext_resource type="Material" path="res://battlefields/meridian/materials/metal.tres" id="13"]
+[ext_resource type="Material" path="res://battlefields/meridian/materials/halos.tres" id="14"]
+[ext_resource type="Resource" path="res://battlefields/meridian/mood.tres" id="15"]
+[ext_resource type="PackedScene" path="res://battlefields/meridian/scenery.tscn" id="16"]
+[ext_resource type="PackedScene" path="res://battlefields/meridian/table.tscn" id="17"]
+[ext_resource type="PackedScene" path="res://battlefields/meridian/props/violet.tscn" id="18"]
+[ext_resource type="PackedScene" path="res://battlefields/meridian/props/blue.tscn" id="19"]
+[ext_resource type="PackedScene" path="res://battlefields/meridian/props/rose.tscn" id="20"]
+[ext_resource type="PackedScene" path="res://battlefields/meridian/props/forks.tscn" id="21"]
+[ext_resource type="PackedScene" path="res://battlefields/meridian/props/orrery.tscn" id="22"]
+[ext_resource type="PackedScene" path="res://battlefields/meridian/props/black_hole.tscn" id="23"]
+[ext_resource type="PackedScene" path="res://battlefields/meridian/props/comet.tscn" id="24"]
+[ext_resource type="MultiMesh" path="res://battlefields/meridian/models/shards.multimesh" id="25"]
+[ext_resource type="Script" path="res://battlefields/meridian/shards.gd" id="26"]
+[ext_resource type="Shader" path="res://battlefields/meridian/particles/spray.gdshader" id="27"]
+[ext_resource type="QuadMesh" path="res://battlefields/meridian/particles/glow.tres" id="28"]
+[ext_resource type="Script" path="res://battlefields/shared/burst.gd" id="29"]
+
+[sub_resource type="ShaderMaterial" id="RisingMotion"]
+shader = ExtResource("27")
+shader_parameter/life = 2.6
+shader_parameter/velocity = Vector3(0, 0.75, 0)
+shader_parameter/spread = 0.35
+shader_parameter/size = 0.1
+shader_parameter/drag = 0.6
+shader_parameter/disc = Vector2(2.4, 8.4)
+shader_parameter/brightness = 1.6
+shader_parameter/shares = Vector2(0.333, 0.333)
+shader_parameter/color_a = Color(0.5607843, 0.9137255, 1, 1)
+shader_parameter/color_b = Color(1, 0.7215686, 0.5333333, 1)
+shader_parameter/color_c = Color(1, 1, 1, 1)
+
+[node name="Meridian" type="Node3D"]
+script = ExtResource("1")
+void_materials = Array[ShaderMaterial]([ExtResource("2"), ExtResource("3"), ExtResource("4"), ExtResource("5"), ExtResource("6"), ExtResource("7"), ExtResource("8"), ExtResource("9"), ExtResource("10"), ExtResource("11"), ExtResource("12")])
+glowing_materials = Array[ShaderMaterial]([ExtResource("13"), ExtResource("14")])
+dark_star = ExtResource("4")
+mood = ExtResource("15")
+
+[node name="Scenery" parent="." instance=ExtResource("16")]
+
+[node name="Table" parent="." instance=ExtResource("17")]
+
+[node name="Violet" parent="." instance=ExtResource("18")]
+
+[node name="Blue" parent="." instance=ExtResource("19")]
+
+[node name="Rose" parent="." instance=ExtResource("20")]
+
+[node name="Forks" parent="." instance=ExtResource("21")]
+
+[node name="Orrery" parent="." instance=ExtResource("22")]
+
+[node name="BlackHole" parent="." instance=ExtResource("23")]
+
+[node name="Comet" parent="." instance=ExtResource("24")]
+
+[node name="Shards" type="MultiMeshInstance3D" parent="." node_paths=PackedStringArray("table")]
+material_override = ExtResource("8")
+custom_aabb = AABB(-30, -40, -30, 60, 60, 60)
+instance_shader_parameters/glow = 0.35
+multimesh = ExtResource("25")
+script = ExtResource("26")
+table = NodePath("../Table")
+islets = PackedVector3Array(-9.85, -0.6, -1.85, -9.85, -0.6, 0.75, 9.85, -0.6, -1.85, 9.85, -0.6, 0.75)
+
+[node name="Left" type="OmniLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9.6, 1.8, -5)
+light_color = Color(0.6588235, 0.4705882, 1, 1)
+light_energy = 2.8
+omni_range = 9.0
+omni_attenuation = 1.8
+
+[node name="Right" type="OmniLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9.6, 1.8, -5)
+light_color = Color(0.5607843, 0.9137255, 1, 1)
+light_energy = 2.8
+omni_range = 9.0
+omni_attenuation = 1.8
+
+[node name="Rising" type="GPUParticles3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.05, 0)
+cast_shadow = 0
+emitting = false
+amount = 60
+lifetime = 3.75
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -30, -40, 80, 60, 80)
+process_material = SubResource("RisingMotion")
+draw_pass_1 = ExtResource("28")
+script = ExtResource("29")
+
+[connection signal="solved" from="Forks" to="." method="awaken"]

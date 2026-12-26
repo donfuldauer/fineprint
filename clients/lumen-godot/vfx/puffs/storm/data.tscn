@@ -1,0 +1,38 @@
+[gd_scene format=3 uid="uid://13lfg07ip2hs"]
+
+[ext_resource type="Script" path="res://vfx/particles/spray.gd" id="layer"]
+[ext_resource type="QuadMesh" path="res://vfx/particles/light_quad.tres" id="light"]
+[ext_resource type="Script" path="res://vfx/particles/puff.gd" id="puff"]
+[ext_resource type="Shader" path="res://vfx/particles/spray.gdshader" id="spray"]
+
+[sub_resource type="ShaderMaterial" id="Squares"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 32
+shader_parameter/mode = 2
+shader_parameter/color_a = Color(1.612, 0.5898, 0.2055, 1)
+shader_parameter/color_b = Color(1.612, 0.5898, 0.2055, 1)
+shader_parameter/size = Vector2(0.03, 0.07)
+shader_parameter/life = Vector2(0.25, 0.5)
+shader_parameter/radius = 0.1
+shader_parameter/outward = Vector2(0.4, 1.6)
+shader_parameter/drag = 3.0
+
+[node name="Data" type="Node3D"]
+script = ExtResource("puff")
+
+[node name="Squares" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 11
+lifetime = 0.5
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Squares")
+draw_pass_1 = ExtResource("light")
+script = ExtResource("layer")
+tone_a = 2
+tone_b = 2

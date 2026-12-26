@@ -1,0 +1,41 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://cards/faces/keyword_pip.gd" id="1_cxtwh"]
+[ext_resource type="Texture2D" path="res://cards/textures/pip.png" id="2_jvju6"]
+[ext_resource type="Texture2D" path="res://cards/textures/pip_ring.png" id="3_r8aom"]
+[ext_resource type="Texture2D" path="res://cards/glyphs/mark_flying.svg" id="4_e4ml4"]
+
+[node name="Pip" type="Control" unique_id=1143637318]
+layout_mode = 3
+anchors_preset = 0
+script = ExtResource("1_cxtwh")
+
+[node name="Disc" type="TextureRect" parent="." unique_id=1814429104]
+texture_filter = 4
+layout_mode = 0
+offset_left = -53.333
+offset_top = -53.333
+offset_right = 53.333
+offset_bottom = 53.333
+texture = ExtResource("2_jvju6")
+expand_mode = 1
+
+[node name="Ring" type="TextureRect" parent="." unique_id=2058846607]
+texture_filter = 4
+layout_mode = 0
+offset_left = -53.333
+offset_top = -53.333
+offset_right = 53.333
+offset_bottom = 53.333
+texture = ExtResource("3_r8aom")
+expand_mode = 1
+
+[node name="Mark" type="TextureRect" parent="." unique_id=256783455]
+texture_filter = 4
+layout_mode = 0
+offset_left = -23.76
+offset_top = -23.76
+offset_right = 23.76
+offset_bottom = 23.76
+texture = ExtResource("4_e4ml4")
+expand_mode = 1

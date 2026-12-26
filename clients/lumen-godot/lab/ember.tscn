@@ -1,0 +1,25 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://lab/ember.gd" id="1"]
+[ext_resource type="PackedScene" path="res://companions/ember/ember.tscn" id="2"]
+[ext_resource type="PackedScene" path="res://stage/stage.tscn" id="3"]
+
+[sub_resource type="StandardMaterial3D" id="floor"]
+albedo_color = Color(0.22745098, 0.25490198, 0.32156864, 1)
+roughness = 0.85
+
+[sub_resource type="CylinderMesh" id="disc"]
+material = SubResource("floor")
+top_radius = 30.0
+bottom_radius = 30.0
+height = 0.1
+
+[node name="Ember" type="Node3D"]
+script = ExtResource("1")
+companion = ExtResource("2")
+
+[node name="Stage" parent="." instance=ExtResource("3")]
+
+[node name="Floor" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.05, 0)
+mesh = SubResource("disc")

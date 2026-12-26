@@ -1,0 +1,38 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://game/table/table.gd" id="1"]
+[ext_resource type="Resource" path="res://game/table/wide.tres" id="2"]
+[ext_resource type="Resource" path="res://game/table/tall.tres" id="3"]
+[ext_resource type="Script" path="res://game/table/timeline.gd" id="4"]
+[ext_resource type="Script" path="res://game/table/hand_fan.gd" id="5"]
+[ext_resource type="Script" path="res://game/table/card_piles.gd" id="6"]
+[ext_resource type="Script" path="res://game/table/link_arrows.gd" id="7"]
+[ext_resource type="Script" path="res://game/table/director.gd" id="8"]
+
+[node name="Table" type="Node3D" node_paths=PackedStringArray("timeline", "fan", "piles", "links", "director", "holder")]
+script = ExtResource("1")
+wide = ExtResource("2")
+narrow = ExtResource("3")
+timeline = NodePath("Timeline")
+fan = NodePath("HandFan")
+piles = NodePath("CardPiles")
+links = NodePath("LinkArrows")
+director = NodePath("Director")
+holder = NodePath("Cards")
+
+[node name="Cards" type="Node3D" parent="."]
+
+[node name="CardPiles" type="Node" parent="."]
+script = ExtResource("6")
+
+[node name="LinkArrows" type="Node" parent="."]
+script = ExtResource("7")
+
+[node name="Timeline" type="Node" parent="."]
+script = ExtResource("4")
+
+[node name="HandFan" type="Node" parent="."]
+script = ExtResource("5")
+
+[node name="Director" type="Node" parent="."]
+script = ExtResource("8")

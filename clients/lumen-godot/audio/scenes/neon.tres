@@ -1,0 +1,439 @@
+[gd_resource type="Resource" script_class="SoundScene" format=3]
+
+[ext_resource type="AudioStream" path="res://audio/ambience/neon_bed.ogg" id="1_7ok8y"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/ui_click_1.ogg" id="2_1xv60"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/ui_click_2.ogg" id="3_vv7em"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/ui_click_3.ogg" id="4_ocr51"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/ui_back_1.ogg" id="5_hpa5e"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/ui_back_2.ogg" id="6_mmh4u"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/ui_open_1.ogg" id="7_gks6o"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/ui_open_2.ogg" id="8_jsdsd"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/ui_error_1.ogg" id="9_prceg"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/land_w_1.ogg" id="10_wi318"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/land_u_1.ogg" id="11_5cwjq"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/land_b_1.ogg" id="12_x2ijp"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/land_r_1.ogg" id="13_albky"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/land_g_1.ogg" id="14_vukpg"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/land_c_1.ogg" id="15_d1fna"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/cast_w_1.ogg" id="16_0l2on"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/cast_u_1.ogg" id="17_u8cw7"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/cast_b_1.ogg" id="18_mblh1"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/cast_r_1.ogg" id="19_jrbrd"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/cast_g_1.ogg" id="20_dkxc7"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/cast_c_1.ogg" id="21_wv3sk"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/resolve_1.ogg" id="22_1cmg0"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/resolve_2.ogg" id="23_df0jh"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/counter_1.ogg" id="24_gou3i"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/counter_2.ogg" id="25_jw6ea"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/token_1.ogg" id="26_l3wa2"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/token_2.ogg" id="27_cw73i"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/token_3.ogg" id="28_063pc"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/buff_1.ogg" id="29_tkmob"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/buff_2.ogg" id="30_0v4ly"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/target_1.ogg" id="31_3hp0l"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/target_2.ogg" id="32_d2n4i"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/enter_big_1.ogg" id="33_gu7ha"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/enter_big_2.ogg" id="34_le6bx"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/signature_rise_1.ogg" id="35_lyu4c"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/signature_hit_1.ogg" id="36_vf3mq"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/attack_declare_1.ogg" id="37_d7k3i"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/attack_declare_2.ogg" id="38_feiur"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/death_1.ogg" id="39_6fvjv"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/death_2.ogg" id="40_feo0v"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/death_3.ogg" id="41_8sgxk"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/exile_1.ogg" id="42_vnh04"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/exile_2.ogg" id="43_jh6ow"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/sweep_1.ogg" id="44_xk6fj"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/life_gain_1.ogg" id="45_jmeau"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/life_gain_2.ogg" id="46_w608f"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/life_loss_1.ogg" id="47_6kb4t"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/life_loss_2.ogg" id="48_6onky"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/turn_mine_1.ogg" id="49_c67v7"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/turn_theirs_1.ogg" id="50_s5csj"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/victory_1.ogg" id="51_15e12"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/defeat_1.ogg" id="52_5su70"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/draw_game_1.ogg" id="53_36sfg"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/prop_crystal_1.ogg" id="54_o13oo"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/prop_crystal_2.ogg" id="55_1x4rl"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/prop_crystal_3.ogg" id="56_0hccm"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/prop_bell_1.ogg" id="57_3o7r6"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/prop_bell_2.ogg" id="58_ck8wp"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/prop_petal_1.ogg" id="59_ur83u"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/prop_petal_2.ogg" id="60_ckwek"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/prop_petal_3.ogg" id="61_1tnq7"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/prop_robot_1.ogg" id="62_cc8cf"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/prop_robot_2.ogg" id="63_cmwq1"]
+[ext_resource type="AudioStream" path="res://audio/effects/neon/prop_robot_3.ogg" id="64_o03eo"]
+[ext_resource type="AudioStream" path="res://audio/music/neon/base.ogg" id="65_7hahv"]
+[ext_resource type="AudioStream" path="res://audio/music/neon/arp2.ogg" id="66_njtks"]
+[ext_resource type="AudioStream" path="res://audio/music/neon/kick.ogg" id="67_vys50"]
+[ext_resource type="AudioStream" path="res://audio/music/neon/brush.ogg" id="68_mibhn"]
+[ext_resource type="AudioStream" path="res://audio/music/neon/hat.ogg" id="69_ljxqh"]
+[ext_resource type="AudioStream" path="res://audio/music/neon/drive.ogg" id="70_1chim"]
+[ext_resource type="Script" path="res://audio/sound_scene.gd" id="71_kn3ex"]
+[ext_resource type="Script" path="res://audio/ambience_speck.gd" id="72_aelq3"]
+[ext_resource type="AudioStream" path="res://audio/ambience/drip_1_hall.ogg" id="73_txtui"]
+[ext_resource type="AudioStream" path="res://audio/ambience/drip_2_hall.ogg" id="74_lah6j"]
+[ext_resource type="AudioStream" path="res://audio/ambience/drip_3_hall.ogg" id="75_lh8wc"]
+[ext_resource type="AudioStream" path="res://audio/ambience/drip_4_hall.ogg" id="76_8y3tf"]
+[ext_resource type="AudioStream" path="res://audio/ambience/drip_5_hall.ogg" id="77_j6lvo"]
+[ext_resource type="AudioStream" path="res://audio/ambience/drip_1.ogg" id="78_kdcmm"]
+[ext_resource type="AudioStream" path="res://audio/ambience/drip_2.ogg" id="79_pws3e"]
+[ext_resource type="AudioStream" path="res://audio/ambience/drip_3.ogg" id="80_82jhi"]
+[ext_resource type="AudioStream" path="res://audio/ambience/drip_4.ogg" id="81_ykwcy"]
+[ext_resource type="AudioStream" path="res://audio/ambience/drip_5.ogg" id="82_ixw2h"]
+[ext_resource type="AudioStream" path="res://audio/ambience/thunder_1_hall.ogg" id="83_1emce"]
+[ext_resource type="AudioStream" path="res://audio/ambience/thunder_2_hall.ogg" id="84_11l5r"]
+[ext_resource type="AudioStream" path="res://audio/ambience/thunder_1.ogg" id="85_ybixn"]
+[ext_resource type="AudioStream" path="res://audio/ambience/thunder_2.ogg" id="86_w5rob"]
+[ext_resource type="AudioStream" path="res://audio/ambience/train_1_hall.ogg" id="87_vhnlv"]
+[ext_resource type="AudioStream" path="res://audio/ambience/train_1.ogg" id="88_ulyfw"]
+
+[sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_muboi"]
+random_pitch = 1.0028923
+random_volume_offset_db = 1.0
+streams_count = 3
+stream_0/stream = ExtResource("2_1xv60")
+stream_1/stream = ExtResource("3_vv7em")
+stream_2/stream = ExtResource("4_ocr51")
+
+[sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_vlh32"]
+random_pitch = 1.0028923
+random_volume_offset_db = 1.0
+streams_count = 2
+stream_0/stream = ExtResource("5_hpa5e")
+stream_1/stream = ExtResource("6_mmh4u")
+
+[sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_pva8n"]
+random_pitch = 1.0028923
+random_volume_offset_db = 1.0
+streams_count = 2
+stream_0/stream = ExtResource("7_gks6o")
+stream_1/stream = ExtResource("8_jsdsd")
+
+[sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_a1q3m"]
+random_pitch = 1.0028923
+random_volume_offset_db = 1.0
+streams_count = 1
+stream_0/stream = ExtResource("9_prceg")
+
+[sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_nfo87"]
+random_pitch = 1.0028923
+random_volume_offset_db = 1.0
+streams_count = 1
+stream_0/stream = ExtResource("10_wi318")
+
+[sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_q7wgt"]
+random_pitch = 1.0028923
+random_volume_offset_db = 1.0
+streams_count = 1
+stream_0/stream = ExtResource("11_5cwjq")
+
+[sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_jsbum"]
+random_pitch = 1.0028923
+random_volume_offset_db = 1.0
+streams_count = 1
+stream_0/stream = ExtResource("12_x2ijp")
+
+[sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_6pibj"]
+random_pitch = 1.0028923
+random_volume_offset_db = 1.0
+streams_count = 1
+stream_0/stream = ExtResource("13_albky")
+
+[sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_m0win"]
+random_pitch = 1.0028923
+random_volume_offset_db = 1.0
+streams_count = 1
+stream_0/stream = ExtResource("14_vukpg")
+
+[sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_jq0nn"]
+random_pitch = 1.0028923
+random_volume_offset_db = 1.0
+streams_count = 1
+stream_0/stream = ExtResource("15_d1fna")
+
+[sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_8mmcd"]
+random_pitch = 1.0028923
+random_volume_offset_db = 1.0
+streams_count = 1
+stream_0/stream = ExtResource("16_0l2on")
+
+[sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_prbva"]
+random_pitch = 1.0028923
+random_volume_offset_db = 1.0
+streams_count = 1
+stream_0/stream = ExtResource("17_u8cw7")
+
+[sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_f6pyv"]
+random_pitch = 1.0028923
+random_volume_offset_db = 1.0
+streams_count = 1
+stream_0/stream = ExtResource("18_mblh1")
+
+[sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_8abh7"]
+random_pitch = 1.0028923
+random_volume_offset_db = 1.0
+streams_count = 1
+stream_0/stream = ExtResource("19_jrbrd")
+
+[sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_whva5"]
+random_pitch = 1.0028923
+random_volume_offset_db = 1.0
+streams_count = 1
+stream_0/stream = ExtResource("20_dkxc7")
+
+[sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_44kyo"]
+random_pitch = 1.0028923
+random_volume_offset_db = 1.0
+streams_count = 1
+stream_0/stream = ExtResource("21_wv3sk")
+
+[sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_oleey"]
+random_pitch = 1.0028923
+random_volume_offset_db = 1.0
+streams_count = 2
+stream_0/stream = ExtResource("22_1cmg0")
+stream_1/stream = ExtResource("23_df0jh")
+
+[sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_rbhvo"]
+random_pitch = 1.0028923
+random_volume_offset_db = 1.0
+streams_count = 2
+stream_0/stream = ExtResource("24_gou3i")
+stream_1/stream = ExtResource("25_jw6ea")
+
+[sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_ui30r"]
+random_pitch = 1.0028923
+random_volume_offset_db = 1.0
+streams_count = 3
+stream_0/stream = ExtResource("26_l3wa2")
+stream_1/stream = ExtResource("27_cw73i")
+stream_2/stream = ExtResource("28_063pc")
+
+[sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_im82b"]
+random_pitch = 1.0028923
+random_volume_offset_db = 1.0
+streams_count = 2
+stream_0/stream = ExtResource("29_tkmob")
+stream_1/stream = ExtResource("30_0v4ly")
+
+[sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_mv1fo"]
+random_pitch = 1.0028923
+random_volume_offset_db = 1.0
+streams_count = 2
+stream_0/stream = ExtResource("31_3hp0l")
+stream_1/stream = ExtResource("32_d2n4i")
+
+[sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_ijpei"]
+random_pitch = 1.0028923
+random_volume_offset_db = 1.0
+streams_count = 2
+stream_0/stream = ExtResource("33_gu7ha")
+stream_1/stream = ExtResource("34_le6bx")
+
+[sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_hf175"]
+random_pitch = 1.0028923
+random_volume_offset_db = 1.0
+streams_count = 1
+stream_0/stream = ExtResource("35_lyu4c")
+
+[sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_hfimw"]
+random_pitch = 1.0028923
+random_volume_offset_db = 1.0
+streams_count = 1
+stream_0/stream = ExtResource("36_vf3mq")
+
+[sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_urqv4"]
+random_pitch = 1.0028923
+random_volume_offset_db = 1.0
+streams_count = 2
+stream_0/stream = ExtResource("37_d7k3i")
+stream_1/stream = ExtResource("38_feiur")
+
+[sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_1osoq"]
+random_pitch = 1.0028923
+random_volume_offset_db = 1.0
+streams_count = 3
+stream_0/stream = ExtResource("39_6fvjv")
+stream_1/stream = ExtResource("40_feo0v")
+stream_2/stream = ExtResource("41_8sgxk")
+
+[sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_bji63"]
+random_pitch = 1.0028923
+random_volume_offset_db = 1.0
+streams_count = 2
+stream_0/stream = ExtResource("42_vnh04")
+stream_1/stream = ExtResource("43_jh6ow")
+
+[sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_sgssb"]
+random_pitch = 1.0028923
+random_volume_offset_db = 1.0
+streams_count = 1
+stream_0/stream = ExtResource("44_xk6fj")
+
+[sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_7e2at"]
+random_pitch = 1.0028923
+random_volume_offset_db = 1.0
+streams_count = 2
+stream_0/stream = ExtResource("45_jmeau")
+stream_1/stream = ExtResource("46_w608f")
+
+[sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_1osx5"]
+random_pitch = 1.0028923
+random_volume_offset_db = 1.0
+streams_count = 2
+stream_0/stream = ExtResource("47_6kb4t")
+stream_1/stream = ExtResource("48_6onky")
+
+[sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_m6lv3"]
+random_pitch = 1.0028923
+random_volume_offset_db = 1.0
+streams_count = 1
+stream_0/stream = ExtResource("49_c67v7")
+
+[sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_4rin1"]
+random_pitch = 1.0028923
+random_volume_offset_db = 1.0
+streams_count = 1
+stream_0/stream = ExtResource("50_s5csj")
+
+[sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_qm0pi"]
+random_pitch = 1.0028923
+random_volume_offset_db = 1.0
+streams_count = 1
+stream_0/stream = ExtResource("51_15e12")
+
+[sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_bgexn"]
+random_pitch = 1.0028923
+random_volume_offset_db = 1.0
+streams_count = 1
+stream_0/stream = ExtResource("52_5su70")
+
+[sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_s013t"]
+random_pitch = 1.0028923
+random_volume_offset_db = 1.0
+streams_count = 1
+stream_0/stream = ExtResource("53_36sfg")
+
+[sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_mn8sg"]
+random_pitch = 1.0028923
+random_volume_offset_db = 1.0
+streams_count = 3
+stream_0/stream = ExtResource("54_o13oo")
+stream_1/stream = ExtResource("55_1x4rl")
+stream_2/stream = ExtResource("56_0hccm")
+
+[sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_f78gv"]
+random_pitch = 1.0028923
+random_volume_offset_db = 1.0
+streams_count = 2
+stream_0/stream = ExtResource("57_3o7r6")
+stream_1/stream = ExtResource("58_ck8wp")
+
+[sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_snuy4"]
+random_pitch = 1.0028923
+random_volume_offset_db = 1.0
+streams_count = 3
+stream_0/stream = ExtResource("59_ur83u")
+stream_1/stream = ExtResource("60_ckwek")
+stream_2/stream = ExtResource("61_1tnq7")
+
+[sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_j3dbi"]
+random_pitch = 1.0028923
+random_volume_offset_db = 1.0
+streams_count = 3
+stream_0/stream = ExtResource("62_cc8cf")
+stream_1/stream = ExtResource("63_cmwq1")
+stream_2/stream = ExtResource("64_o03eo")
+
+[sub_resource type="AudioStreamSynchronized" id="AudioStreamSynchronized_0uxhw"]
+stream_count = 6
+stream_0/stream = ExtResource("65_7hahv")
+stream_0/volume = 0.0
+stream_1/stream = ExtResource("66_njtks")
+stream_1/volume = 0.0
+stream_2/stream = ExtResource("67_vys50")
+stream_2/volume = 0.0
+stream_3/stream = ExtResource("68_mibhn")
+stream_3/volume = 0.0
+stream_4/stream = ExtResource("69_ljxqh")
+stream_4/volume = 0.0
+stream_5/stream = ExtResource("70_1chim")
+stream_5/volume = 0.0
+
+[sub_resource type="Resource" id="Resource_qgxuy"]
+resource_name = "drip"
+script = ExtResource("72_aelq3")
+takes = Array[AudioStream]([ExtResource("78_kdcmm"), ExtResource("79_pws3e"), ExtResource("80_82jhi"), ExtResource("81_ykwcy"), ExtResource("82_ixw2h")])
+echoes = Array[AudioStream]([ExtResource("73_txtui"), ExtResource("74_lah6j"), ExtResource("75_lh8wc"), ExtResource("76_8y3tf"), ExtResource("77_j6lvo")])
+every = 1.2
+gain = 0.06
+hall = 0.15
+
+[sub_resource type="Resource" id="Resource_tikca"]
+resource_name = "thunder"
+script = ExtResource("72_aelq3")
+takes = Array[AudioStream]([ExtResource("85_ybixn"), ExtResource("86_w5rob")])
+echoes = Array[AudioStream]([ExtResource("83_1emce"), ExtResource("84_11l5r")])
+every = 47.0
+gain = 0.14
+hall = 0.4
+
+[sub_resource type="Resource" id="Resource_kks13"]
+resource_name = "train"
+script = ExtResource("72_aelq3")
+takes = Array[AudioStream]([ExtResource("88_ulyfw")])
+echoes = Array[AudioStream]([ExtResource("87_vhnlv")])
+every = 38.0
+gain = 0.08
+hall = 0.35
+
+[resource]
+script = ExtResource("71_kn3ex")
+music = SubResource("AudioStreamSynchronized_0uxhw")
+ranges = PackedVector2Array(0, 0, 0.4, 0.7, 0.02, 0.2, 0.08, 0.3, 0.15, 0.45, 0.65, 0.9)
+bed = ExtResource("1_7ok8y")
+bed_gain = 0.22
+specks = Array[ExtResource("72_aelq3")]([SubResource("Resource_qgxuy"), SubResource("Resource_tikca"), SubResource("Resource_kks13")])
+effects = Dictionary[StringName, AudioStreamRandomizer]({
+&"attack.declare": SubResource("AudioStreamRandomizer_urqv4"),
+&"buff": SubResource("AudioStreamRandomizer_im82b"),
+&"cast.B": SubResource("AudioStreamRandomizer_f6pyv"),
+&"cast.C": SubResource("AudioStreamRandomizer_44kyo"),
+&"cast.G": SubResource("AudioStreamRandomizer_whva5"),
+&"cast.R": SubResource("AudioStreamRandomizer_8abh7"),
+&"cast.U": SubResource("AudioStreamRandomizer_prbva"),
+&"cast.W": SubResource("AudioStreamRandomizer_8mmcd"),
+&"counter": SubResource("AudioStreamRandomizer_rbhvo"),
+&"death": SubResource("AudioStreamRandomizer_1osoq"),
+&"defeat": SubResource("AudioStreamRandomizer_bgexn"),
+&"draw.game": SubResource("AudioStreamRandomizer_s013t"),
+&"enter.big": SubResource("AudioStreamRandomizer_ijpei"),
+&"exile": SubResource("AudioStreamRandomizer_bji63"),
+&"land.B": SubResource("AudioStreamRandomizer_jsbum"),
+&"land.C": SubResource("AudioStreamRandomizer_jq0nn"),
+&"land.G": SubResource("AudioStreamRandomizer_m0win"),
+&"land.R": SubResource("AudioStreamRandomizer_6pibj"),
+&"land.U": SubResource("AudioStreamRandomizer_q7wgt"),
+&"land.W": SubResource("AudioStreamRandomizer_nfo87"),
+&"life.gain": SubResource("AudioStreamRandomizer_7e2at"),
+&"life.loss": SubResource("AudioStreamRandomizer_1osx5"),
+&"prop.bell": SubResource("AudioStreamRandomizer_f78gv"),
+&"prop.crystal": SubResource("AudioStreamRandomizer_mn8sg"),
+&"prop.petal": SubResource("AudioStreamRandomizer_snuy4"),
+&"prop.robot": SubResource("AudioStreamRandomizer_j3dbi"),
+&"resolve": SubResource("AudioStreamRandomizer_oleey"),
+&"signature.hit": SubResource("AudioStreamRandomizer_hfimw"),
+&"signature.rise": SubResource("AudioStreamRandomizer_hf175"),
+&"sweep": SubResource("AudioStreamRandomizer_sgssb"),
+&"target": SubResource("AudioStreamRandomizer_mv1fo"),
+&"token": SubResource("AudioStreamRandomizer_ui30r"),
+&"turn.mine": SubResource("AudioStreamRandomizer_m6lv3"),
+&"turn.theirs": SubResource("AudioStreamRandomizer_4rin1"),
+&"ui.back": SubResource("AudioStreamRandomizer_vlh32"),
+&"ui.click": SubResource("AudioStreamRandomizer_muboi"),
+&"ui.error": SubResource("AudioStreamRandomizer_a1q3m"),
+&"ui.open": SubResource("AudioStreamRandomizer_pva8n"),
+&"victory": SubResource("AudioStreamRandomizer_qm0pi")
+})

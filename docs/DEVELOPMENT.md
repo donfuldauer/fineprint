@@ -365,6 +365,9 @@ play refuses are faults at registration"). Extend the shared functions in
 It also refuses a cost on a mode of a triggered ability, which nothing could
 charge; modes of spells and activated abilities can have one (`docs/DECISIONS.md`,
 "#447 — A cost on a mode of a triggered ability is refused").
+It also refuses a printed replacement ability with a limited number of uses
+(`shield`), which nothing counts (`docs/DECISIONS.md`, "#451 — A printed
+replacement with a limited number of uses is refused").
 
 The two-seat sessions in `tests/spec_api_live_matrix.rs` exercise the following
 operations through the public API.
@@ -1145,6 +1148,7 @@ bytes.
 | `main-status` | `main` only (skipped on pull requests): opens or comments on the `ci:main-broken` issue when broken, closes it only when every job succeeded, and leaves it alone when incomplete (permissions `contents: read`, `issues: write`). NOT a required status check |
 | `rerun-main` (workflow `.github/workflows/rerun-main.yml`) | `python3 scripts/main_ci.py rerun` after a failed CI run on `main` (permissions `actions: write`, `contents: read`). NOT a required status check |
 | `lumen …` (workflow `.github/workflows/lumen.yml`) | The Lumen client: type check and build, the browser suite in Chromium, Firefox and WebKit, and a debug build of the desktop shell on Linux, Windows and macOS (REQ-NFR-003). Runs when `clients/lumen/**`, the browser binding or `xtask/src/lumen_db.rs` changes. NOT a required status check |
+| `lumen godot …` (workflow `.github/workflows/lumen-godot.yml`) | The native Lumen client: its extension and headless tests on Linux, and the exported app on Linux, Windows and macOS, each started for a short match between computer players (REQ-NFR-003). Only Linux draws it. Runs when `clients/lumen-godot/**`, the shared card content or `crates/fineprint-bindings/**` changes. NOT a required status check |
 | `cr` (workflow `.github/workflows/cr.yml`) | `cargo xtask cr fetch` (pull requests; `--force` on the weekly schedule and `workflow_dispatch`), then `cargo xtask cr check`, then `cargo run --locked -p fineprint-ingest -- vocab --cr cr-cache/rules.txt --check` (runs even if the citation check failed), then `cargo test --locked -p fineprint-ingest --test spec_ingest_vocab` with `FINEPRINT_REQUIRE_CR_CACHE=1` (step `env:`; the real-CR test fails instead of skipping when `cr-cache/rules.txt` is missing; also runs even if an earlier check failed), then `cargo test --locked -p fineprint-core --lib keywords::` and the `spec_keywords_*` tests of `fineprint-core` (FP-074; the keyword macro tests) with the same `FINEPRINT_REQUIRE_CR_CACHE=1` step `env:` (their rule-exists checks skip without the cache in the CI test jobs and fail here; also runs even if an earlier check failed); `cr-cache/` cached with actions/cache. Runs on pull requests touching `docs/SRS.md`, `docs/cr-citations.json`, `xtask/src/cr/**`, `crates/fineprint-dsl/data/vocab.json`, `crates/fineprint-dsl/src/vocab/**`, `crates/fineprint-ingest/src/vocab/**`, `**/*.rs` or the workflow, and weekly (Monday). NOT a required status check (it depends on the network) |
 
 `fmt` and `clippy` run on Linux only: formatting and lints do not depend on the OS, and `test`
@@ -1270,8 +1274,8 @@ Use the hosted table for phase comparisons.
 
 `cargo xtask guard` runs over `git ls-files` (tracked and staged files).
 
-- `headers`: every `.rs .cs .c .cpp .h .ts .js .py` file has the MPL-2.0 header sentence within
-  its first 20 lines (after an optional `#!` line); comment markers (`//`, `///`, `//!`, `#`,
+- `headers`: every `.rs .cs .c .cpp .h .ts .js .py .gd .gdshader .gdshaderinc` file has the
+  MPL-2.0 header sentence within its first 20 lines (after an optional `#!` line); comment markers (`//`, `///`, `//!`, `#`,
   `/*`, `*`, `<!--`) are stripped and whitespace collapsed before a case-sensitive containment
   check. Skipped: paths under `target/`, `node_modules/`, `dist/`. Generated files need the
   header too.

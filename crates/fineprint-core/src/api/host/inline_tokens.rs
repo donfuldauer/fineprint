@@ -6,7 +6,8 @@
 //! every modification of characteristics, every granted keyword and every destination of a moved card
 //! can be carried out, as far as the definition alone tells, whatever kind of ability holds it
 //! (REQ-ING-007, REQ-ING-009, REQ-ING-010a). It also refuses a mode of a triggered ability that has
-//! a cost, which nothing could charge, and every ability that play would leave out or run without a
+//! a cost, which nothing could charge, a printed replacement with a limited number of uses, which
+//! nothing counts, and every ability that play would leave out or run without a
 //! part of it because the live host has no procedure for an instruction or a mana ability
 //! (REQ-ING-008, REQ-DSL-015).
 //!
@@ -22,6 +23,7 @@
 use super::World;
 use super::instructions::{first_unsupported, unsupported_in_script};
 use super::play::NoMana;
+use super::replacement::has_limited_uses;
 use super::tokens::{check_copy, token_card};
 use crate::choice::{DefinitionError, Interrupt};
 use crate::effects::{check_modifiers, copy_exceptions, destination, inline_spec, never_returns};
@@ -283,12 +285,32 @@ fn costed_mode(map: &Map<String, Value>) -> Option<String> {
     ))
 }
 
-/// Why play would leave out the continuous effects, the modification or a mode of the triggered
-/// ability `map`, if it can never carry them out, or if they would make a match impossible to save
-/// (REQ-ING-008).
+/// Why play would leave out `map`, if that is a replacement ability with a limited number of uses, by
+/// count or by counters (REQ-ING-008, REQ-DSL-009; docs/DECISIONS.md "#451"). CR 604.2, 701.19b: a
+/// static ability applies each time while its object has it. CR 614.3, 615.7: only what a spell or an
+/// ability made when it resolved can be used up.
+fn limited_uses(map: &Map<String, Value>) -> Option<String> {
+    // To ask for the members first keeps the walk cheap.
+    if map.get("kind").and_then(Value::as_str) != Some("REPLACEMENT") || !map.contains_key("shield")
+    {
+        return None;
+    }
+    // Nothing reads an ability that the DSL can't read, and a matcher can have the same words.
+    let ability = serde_json::from_value(Value::Object(map.clone())).ok()?;
+    let limited = matches!(&ability, AbilityAST::Replacement(a) if has_limited_uses(a));
+    let why = "a printed replacement can't have a limited number of uses";
+    limited.then(|| about(&ability, why.into()))
+}
+
+/// Why play would leave out the continuous effects, the modification, a mode of the triggered
+/// ability or the replacement ability `map`, if it can never carry them out, or if they would make a
+/// match impossible to save (REQ-ING-008).
 fn refused(map: &Map<String, Value>, installed: bool) -> Option<String> {
-    if let Some(why) = refused_effects(map, installed).or_else(|| costed_mode(map)) {
-        return Some(why);
+    let why = refused_effects(map, installed)
+        .or_else(|| costed_mode(map))
+        .or_else(|| limited_uses(map));
+    if why.is_some() {
+        return why;
     }
     let text = |key: &str| map.get(key).and_then(Value::as_str);
     // Also a grant in an effect of a keyword or of players, which no layer applies.
@@ -381,7 +403,7 @@ fn never_installed(f: &CardFaceDSL) -> bool {
 /// Why play would leave out a part of an ability, other than a token.
 #[derive(Default)]
 pub(super) struct Faults {
-    /// A modification, a keyword, a destination or a cost of a mode.
+    /// A modification, a keyword, a destination, a cost of a mode or a limited number of uses.
     refused: Option<String>,
     /// An ability or an instruction that the live host can never run.
     unrunnable: Option<String>,
@@ -431,8 +453,9 @@ pub(super) fn check(
 
 /// REQ-ING-007, REQ-ING-008, REQ-ING-010a, CR 111.3, 613.1. Refuses a definition with a token
 /// instruction, a modification of characteristics, a granted keyword or a destination that play
-/// could not carry out, with a cost on a mode of a triggered ability, or with an effect that play
-/// leaves out because the match could not be saved with it, on any face and in any ability. It also
+/// could not carry out, with a cost on a mode of a triggered ability, with a limited number of uses
+/// on a replacement ability, or with an effect that play leaves out because the match could not be
+/// saved with it, on any face and in any ability. It also
 /// refuses an ability with an instruction, or a mana ability, that the live host can never run
 /// (REQ-DSL-015). The fault names the ability of the card. A fault of a token is reported before the
 /// others, and one of an instruction or a mana ability after them.

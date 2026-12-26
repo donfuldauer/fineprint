@@ -1,0 +1,12 @@
+[gd_resource type="QuadMesh" format=3]
+
+[ext_resource type="Shader" path="res://battlefields/shared/particles/sprite.gdshader" id="1_ln3vu"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_e8ib7"]
+render_priority = 5
+shader = ExtResource("1_ln3vu")
+shader_parameter/kind = 9
+
+[resource]
+material = SubResource("ShaderMaterial_e8ib7")
+size = Vector2(2, 2)

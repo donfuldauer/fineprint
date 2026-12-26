@@ -1,0 +1,74 @@
+[gd_scene format=3 uid="uid://b2ckqoorea7md"]
+
+[ext_resource type="Script" path="res://vfx/particles/spray.gd" id="layer"]
+[ext_resource type="QuadMesh" path="res://vfx/particles/light_quad.tres" id="light"]
+[ext_resource type="QuadMesh" path="res://vfx/particles/matter_quad.tres" id="matter"]
+[ext_resource type="Script" path="res://vfx/particles/puff.gd" id="puff"]
+[ext_resource type="Shader" path="res://vfx/particles/spray.gdshader" id="spray"]
+
+[sub_resource type="ShaderMaterial" id="Moths"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 25
+shader_parameter/mode = 4
+shader_parameter/color_a = Color(0.4549, 0.3137, 0.6902, 1)
+shader_parameter/color_b = Color(0.1725, 0.102, 0.3137, 1)
+shader_parameter/glows = false
+shader_parameter/size = Vector2(0.096, 0.188)
+shader_parameter/spin = 24.0
+shader_parameter/life = Vector2(0.9, 1.8)
+shader_parameter/delay = Vector2(0.1, 0.55)
+shader_parameter/half_extents = Vector3(0.48, 0.03, 0.6)
+shader_parameter/outward = Vector2(0.2, 1)
+shader_parameter/rise = Vector2(0.9, 2.6)
+shader_parameter/drag = 0.7
+shader_parameter/turbulence = 0.6
+
+[sub_resource type="ShaderMaterial" id="Wisps"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 29
+shader_parameter/sprite_b = 30
+shader_parameter/color_a = Color(1.612, 0.5898, 0.2055, 1)
+shader_parameter/color_b = Color(1.464, 1.018, 0.284, 1)
+shader_parameter/alpha = 0.55
+shader_parameter/size = Vector2(0.288, 0.525)
+shader_parameter/grow = 1.4
+shader_parameter/life = Vector2(0.6, 1.2)
+shader_parameter/delay = Vector2(0.05, 0.5)
+shader_parameter/half_extents = Vector3(0.48, 0.03, 0.6)
+shader_parameter/rise = Vector2(0.8, 1.8)
+shader_parameter/drag = 0.8
+
+[node name="DestroyB" type="Node3D"]
+script = ExtResource("puff")
+
+[node name="Moths" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 31
+lifetime = 2.35
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Moths")
+draw_pass_1 = ExtResource("matter")
+script = ExtResource("layer")
+
+[node name="Wisps" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 20
+lifetime = 1.7
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Wisps")
+draw_pass_1 = ExtResource("light")
+script = ExtResource("layer")
+tone_a = 2
+tone_b = 4

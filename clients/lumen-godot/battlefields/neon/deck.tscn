@@ -1,0 +1,60 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://battlefields/neon/deck.gd" id="1_uwu6k"]
+[ext_resource type="Material" path="res://battlefields/neon/materials/deck.tres" id="2_g16ls"]
+[ext_resource type="PackedScene" path="res://battlefields/neon/models/deck.glb" id="3_fs5rm"]
+[ext_resource type="Material" path="res://battlefields/neon/materials/halos.tres" id="4_eqdng"]
+[ext_resource type="MultiMesh" path="res://battlefields/neon/models/halos.multimesh" id="5_v843d"]
+[ext_resource type="Script" path="res://battlefields/neon/lamp.gd" id="6_6likh"]
+
+[node name="Deck" type="Node3D" unique_id=1951162277 node_paths=PackedStringArray("light_left", "light_right")]
+script = ExtResource("1_uwu6k")
+material = ExtResource("2_g16ls")
+light_left = NodePath("LightLeft")
+light_right = NodePath("LightRight")
+
+[node name="Model" parent="." unique_id=122184399 instance=ExtResource("3_fs5rm")]
+
+[node name="Halos" type="MultiMeshInstance3D" parent="." unique_id=572661960]
+material_override = ExtResource("4_eqdng")
+cast_shadow = 0
+multimesh = ExtResource("5_v843d")
+
+[node name="LightLeft" type="OmniLight3D" parent="." unique_id=510153850]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9.4, 2.2, -5.6)
+light_color = Color(1, 0.18431373, 0.57254905, 1)
+light_energy = 4.774648
+omni_range = 9.0
+omni_attenuation = 1.8
+
+[node name="LightRight" type="OmniLight3D" parent="." unique_id=1041550275]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9.4, 2.2, -5.6)
+light_color = Color(0.13333334, 0.84705883, 1, 1)
+light_energy = 4.1380286
+omni_range = 9.0
+omni_attenuation = 1.8
+
+[node name="SkyPink" type="Marker3D" parent="." unique_id=1409945881]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9.5, 15, -15)
+gizmo_extents = 0.3
+script = ExtResource("6_6likh")
+color = Color(1, 0.18431373, 0.57254905, 1)
+radius = 1.5
+channel = 15
+
+[node name="SkyBlue" type="Marker3D" parent="." unique_id=2040938945]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 8.5, 19, -17)
+gizmo_extents = 0.3
+script = ExtResource("6_6likh")
+color = Color(0.13333334, 0.84705883, 1, 1)
+gain = 0.9
+radius = 1.7
+channel = 16
+
+[node name="Lightning" type="Marker3D" parent="." unique_id=1196280732]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3, 22, -18)
+gizmo_extents = 0.3
+script = ExtResource("6_6likh")
+color = Color(0.65882355, 0.78431374, 1, 1)
+radius = 6.0
+channel = 17

@@ -1,0 +1,8 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://battlefields/neon/shaders/fish.gdshader" id="1"]
+
+[resource]
+render_priority = 8
+shader = ExtResource("1")
+shader_parameter/color = Color(0.20784314, 0.72156863, 1, 1)

@@ -970,11 +970,18 @@ fn req_api_004_fork_tells_its_own_answers_behind_an_edit() {
         }),
     ];
     // Which answers the edit interrupted, and which came after it.
-    let split = |behind: &[ChoiceResponse], after: &[ChoiceResponse]| {
-        part(behind, &[], &|w| w.play.open.answers = after.to_vec())
+    let split = |behind: &[ChoiceResponse], after: &[ChoiceResponse], of_match: bool| {
+        part(behind, &[], &|w| {
+            w.play.open.answers = after.to_vec();
+            w.play.open.edits[0].of_match = of_match;
+            let sampled = w.play.sampled_open.as_mut().expect("sampled");
+            sampled.decided = vec![None; after.len()];
+        })
     };
-    assert_ne!(split(&[Yes], &[No]), split(&[No], &[Yes]));
-    assert_ne!(split(&[Yes], &[No]), split(&[Yes, No], &[]));
+    assert_ne!(split(&[Yes], &[No], false), split(&[No], &[Yes], false));
+    assert_ne!(split(&[Yes], &[No], false), split(&[Yes, No], &[], false));
+    // Behind an edit of the match, that doesn't show, but the order stays.
+    assert_eq!(split(&[Yes], &[No], true), split(&[Yes, No], &[], true));
     let all: BTreeSet<_> = others.iter().chain([&first]).collect();
     assert_eq!(all.len(), 9);
     // An edit of the match isn't mentioned, and the answers behind it are like any other.

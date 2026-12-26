@@ -1968,6 +1968,8 @@ mod injected_rules_tests;
 #[cfg(test)]
 mod inline_tokens_tests;
 #[cfg(test)]
+mod limited_uses_tests;
+#[cfg(test)]
 mod undefined_x_tests;
 #[cfg(test)]
 mod unrunnable_tests;

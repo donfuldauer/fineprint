@@ -1,0 +1,879 @@
+{
+	"effects": [
+		{
+			"name": "ui.hover",
+			"body": 0.1,
+			"takes": 3
+		},
+		{
+			"name": "ui.click",
+			"body": 0.5,
+			"takes": 3,
+			"tonal": true,
+			"room": 0.1
+		},
+		{
+			"name": "ui.back",
+			"body": 0.6,
+			"takes": 2,
+			"tonal": true,
+			"room": 0.12
+		},
+		{
+			"name": "ui.open",
+			"body": 0.9,
+			"takes": 2,
+			"tonal": true,
+			"room": 0.12,
+			"hall": 0.12
+		},
+		{
+			"name": "ui.error",
+			"body": 0.6,
+			"takes": 1,
+			"tonal": true,
+			"room": 0.1
+		},
+		{
+			"name": "ui.toggle",
+			"body": 0.2,
+			"takes": 3,
+			"room": 0.08
+		},
+		{
+			"name": "card.hover",
+			"body": 0.16,
+			"takes": 4
+		},
+		{
+			"name": "card.lift",
+			"body": 0.32,
+			"takes": 4,
+			"room": 0.06
+		},
+		{
+			"name": "card.draw",
+			"body": 0.45,
+			"takes": 4,
+			"room": 0.08
+		},
+		{
+			"name": "card.play",
+			"body": 0.7,
+			"takes": 4,
+			"room": 0.14
+		},
+		{
+			"name": "card.shuffle",
+			"body": 1.5,
+			"takes": 2,
+			"room": 0.1
+		},
+		{
+			"name": "card.flip",
+			"body": 0.42,
+			"takes": 3,
+			"room": 0.1
+		},
+		{
+			"name": "card.tap",
+			"body": 0.34,
+			"takes": 4,
+			"room": 0.08
+		},
+		{
+			"name": "card.untap",
+			"body": 0.32,
+			"takes": 4,
+			"room": 0.08
+		},
+		{
+			"name": "land.W",
+			"body": 2.4,
+			"takes": 1,
+			"tonal": true,
+			"room": 0.18,
+			"hall": 0.24
+		},
+		{
+			"name": "land.U",
+			"body": 2.4,
+			"takes": 1,
+			"tonal": true,
+			"room": 0.18,
+			"hall": 0.24
+		},
+		{
+			"name": "land.B",
+			"body": 2.4,
+			"takes": 1,
+			"tonal": true,
+			"room": 0.18,
+			"hall": 0.24
+		},
+		{
+			"name": "land.R",
+			"body": 2.4,
+			"takes": 1,
+			"tonal": true,
+			"room": 0.18,
+			"hall": 0.24
+		},
+		{
+			"name": "land.G",
+			"body": 2.4,
+			"takes": 1,
+			"tonal": true,
+			"room": 0.18,
+			"hall": 0.24
+		},
+		{
+			"name": "land.C",
+			"body": 2.4,
+			"takes": 1,
+			"tonal": true,
+			"room": 0.18,
+			"hall": 0.24
+		},
+		{
+			"name": "cast.W",
+			"body": 2.7,
+			"takes": 1,
+			"tonal": true,
+			"room": 0.12,
+			"hall": 0.3
+		},
+		{
+			"name": "cast.U",
+			"body": 2.7,
+			"takes": 1,
+			"tonal": true,
+			"room": 0.12,
+			"hall": 0.3
+		},
+		{
+			"name": "cast.B",
+			"body": 2.7,
+			"takes": 1,
+			"tonal": true,
+			"room": 0.12,
+			"hall": 0.3
+		},
+		{
+			"name": "cast.R",
+			"body": 2.7,
+			"takes": 1,
+			"tonal": true,
+			"room": 0.12,
+			"hall": 0.3
+		},
+		{
+			"name": "cast.G",
+			"body": 2.7,
+			"takes": 1,
+			"tonal": true,
+			"room": 0.12,
+			"hall": 0.3
+		},
+		{
+			"name": "cast.C",
+			"body": 2.7,
+			"takes": 1,
+			"tonal": true,
+			"room": 0.12,
+			"hall": 0.3
+		},
+		{
+			"name": "resolve",
+			"body": 1.7,
+			"takes": 2,
+			"tonal": true,
+			"room": 0.1,
+			"hall": 0.3
+		},
+		{
+			"name": "counter",
+			"body": 1.6,
+			"takes": 2,
+			"tonal": true,
+			"room": 0.2,
+			"hall": 0.2,
+			"duck": [
+				0.55,
+				0.5
+			]
+		},
+		{
+			"name": "token",
+			"body": 0.8,
+			"takes": 3,
+			"tonal": true,
+			"room": 0.18,
+			"hall": 0.1
+		},
+		{
+			"name": "buff",
+			"body": 1.7,
+			"takes": 2,
+			"tonal": true,
+			"room": 0.1,
+			"hall": 0.28
+		},
+		{
+			"name": "target",
+			"body": 0.8,
+			"takes": 2,
+			"tonal": true,
+			"room": 0.12,
+			"hall": 0.12
+		},
+		{
+			"name": "enter.small",
+			"body": 0.8,
+			"takes": 3,
+			"room": 0.18
+		},
+		{
+			"name": "enter.big",
+			"body": 2.4,
+			"takes": 2,
+			"tonal": true,
+			"room": 0.2,
+			"hall": 0.24,
+			"duck": [
+				0.55,
+				0.7
+			],
+			"rank": 2
+		},
+		{
+			"name": "signature.rise",
+			"body": 2.3,
+			"takes": 1,
+			"tonal": true,
+			"room": 0.08,
+			"hall": 0.4,
+			"duck": [
+				0.32,
+				1.9
+			],
+			"rank": 3
+		},
+		{
+			"name": "signature.hit",
+			"body": 4.4,
+			"takes": 1,
+			"tonal": true,
+			"room": 0.12,
+			"hall": 0.34,
+			"duck": [
+				0.25,
+				1.7
+			],
+			"rank": 4
+		},
+		{
+			"name": "attack.declare",
+			"body": 1.1,
+			"takes": 2,
+			"tonal": true,
+			"room": 0.2,
+			"hall": 0.12
+		},
+		{
+			"name": "attack.whoosh",
+			"body": 0.42,
+			"takes": 4,
+			"room": 0.08
+		},
+		{
+			"name": "hit.light",
+			"body": 0.5,
+			"takes": 4,
+			"room": 0.14
+		},
+		{
+			"name": "hit.heavy",
+			"body": 1.5,
+			"takes": 3,
+			"room": 0.18,
+			"hall": 0.1,
+			"duck": [
+				0.6,
+				0.35
+			],
+			"rank": 3
+		},
+		{
+			"name": "block",
+			"body": 0.9,
+			"takes": 3,
+			"room": 0.22,
+			"hall": 0.06
+		},
+		{
+			"name": "death",
+			"body": 1.7,
+			"takes": 3,
+			"tonal": true,
+			"room": 0.12,
+			"hall": 0.26
+		},
+		{
+			"name": "exile",
+			"body": 1.9,
+			"takes": 2,
+			"tonal": true,
+			"hall": 0.4
+		},
+		{
+			"name": "sweep",
+			"body": 4.6,
+			"takes": 1,
+			"tonal": true,
+			"room": 0.12,
+			"hall": 0.4,
+			"duck": [
+				0.22,
+				2.2
+			],
+			"rank": 4
+		},
+		{
+			"name": "life.gain",
+			"body": 1.9,
+			"takes": 2,
+			"tonal": true,
+			"room": 0.1,
+			"hall": 0.3
+		},
+		{
+			"name": "life.loss",
+			"body": 1.2,
+			"takes": 2,
+			"tonal": true,
+			"room": 0.14,
+			"hall": 0.12,
+			"duck": [
+				0.65,
+				0.4
+			],
+			"rank": 2
+		},
+		{
+			"name": "turn.mine",
+			"body": 2.6,
+			"takes": 1,
+			"tonal": true,
+			"room": 0.12,
+			"hall": 0.34,
+			"duck": [
+				0.7,
+				0.6
+			],
+			"rank": 2
+		},
+		{
+			"name": "turn.theirs",
+			"body": 1.7,
+			"takes": 1,
+			"tonal": true,
+			"room": 0.14,
+			"hall": 0.26
+		},
+		{
+			"name": "timer",
+			"body": 0.3,
+			"takes": 2,
+			"room": 0.2,
+			"loose": 15
+		},
+		{
+			"name": "victory",
+			"body": 7.5,
+			"takes": 1,
+			"tonal": true,
+			"room": 0.1,
+			"hall": 0.34,
+			"duck": [
+				0.1,
+				6
+			],
+			"rank": 5
+		},
+		{
+			"name": "defeat",
+			"body": 6.5,
+			"takes": 1,
+			"tonal": true,
+			"room": 0.1,
+			"hall": 0.36,
+			"duck": [
+				0.1,
+				5.4
+			],
+			"rank": 5
+		},
+		{
+			"name": "draw.game",
+			"body": 6.5,
+			"takes": 1,
+			"tonal": true,
+			"room": 0.1,
+			"hall": 0.36,
+			"duck": [
+				0.12,
+				5
+			],
+			"rank": 5
+		},
+		{
+			"name": "prop.stone",
+			"body": 1.2,
+			"takes": 3,
+			"room": 0.26
+		},
+		{
+			"name": "prop.crystal",
+			"body": 2.6,
+			"takes": 3,
+			"tonal": true,
+			"room": 0.1,
+			"hall": 0.4
+		},
+		{
+			"name": "prop.bell",
+			"body": 4.6,
+			"takes": 2,
+			"tonal": true,
+			"room": 0.08,
+			"hall": 0.4
+		},
+		{
+			"name": "prop.lantern",
+			"body": 1.4,
+			"takes": 3,
+			"room": 0.2,
+			"hall": 0.08
+		},
+		{
+			"name": "prop.petal",
+			"body": 1.5,
+			"takes": 3,
+			"tonal": true,
+			"hall": 0.3
+		},
+		{
+			"name": "prop.neon",
+			"body": 1.3,
+			"takes": 3,
+			"room": 0.2
+		},
+		{
+			"name": "prop.water",
+			"body": 1.4,
+			"takes": 3,
+			"room": 0.18,
+			"hall": 0.12
+		},
+		{
+			"name": "prop.robot",
+			"body": 1,
+			"takes": 3,
+			"tonal": true,
+			"room": 0.18
+		},
+		{
+			"name": "companion.chirp",
+			"body": 0.4,
+			"takes": 4,
+			"room": 0.14
+		},
+		{
+			"name": "companion.happy",
+			"body": 0.8,
+			"takes": 3,
+			"room": 0.16
+		},
+		{
+			"name": "companion.sad",
+			"body": 1.1,
+			"takes": 3,
+			"room": 0.2,
+			"hall": 0.08
+		},
+		{
+			"name": "companion.surprise",
+			"body": 0.6,
+			"takes": 3,
+			"room": 0.16
+		}
+	],
+	"scenes": [
+		{
+			"id": "menu",
+			"layers": [
+				{
+					"name": "base",
+					"on": null
+				},
+				{
+					"name": "strings",
+					"on": [
+						0,
+						0.25
+					]
+				},
+				{
+					"name": "horn",
+					"on": [
+						0.1,
+						0.4
+					]
+				},
+				{
+					"name": "timpani",
+					"on": [
+						0.4,
+						0.75
+					]
+				}
+			],
+			"bed": 0.17,
+			"specks": [
+				{
+					"name": "pop",
+					"every": 0.8,
+					"gain": 0.075,
+					"hall": 0.05
+				},
+				{
+					"name": "gust",
+					"every": 19,
+					"gain": 0.06,
+					"hall": 0.2
+				}
+			]
+		},
+		{
+			"id": "ziggurat",
+			"layers": [
+				{
+					"name": "base",
+					"on": null
+				},
+				{
+					"name": "marimba",
+					"on": [
+						0.12,
+						0.4
+					]
+				},
+				{
+					"name": "strings",
+					"on": [
+						0.45,
+						0.75
+					]
+				},
+				{
+					"name": "frame",
+					"on": [
+						0,
+						0.15
+					]
+				},
+				{
+					"name": "slap",
+					"on": [
+						0.05,
+						0.3
+					]
+				},
+				{
+					"name": "taiko",
+					"on": [
+						0.55,
+						0.85
+					]
+				}
+			],
+			"bed": 0.22,
+			"specks": [
+				{
+					"name": "bird",
+					"every": 6,
+					"gain": 0.05,
+					"hall": 0.4
+				},
+				{
+					"name": "bird2",
+					"every": 11,
+					"gain": 0.045,
+					"hall": 0.5
+				},
+				{
+					"name": "drip",
+					"every": 3.4,
+					"gain": 0.06,
+					"hall": 0.25
+				},
+				{
+					"name": "frog",
+					"every": 17,
+					"gain": 0.03,
+					"hall": 0.25
+				}
+			]
+		},
+		{
+			"id": "vesper",
+			"layers": [
+				{
+					"name": "base",
+					"on": null
+				},
+				{
+					"name": "high",
+					"on": [
+						0.4,
+						0.75
+					]
+				},
+				{
+					"name": "strings",
+					"on": [
+						0.35,
+						0.65
+					]
+				},
+				{
+					"name": "timpani",
+					"on": [
+						0.5,
+						0.8
+					]
+				},
+				{
+					"name": "cymbal",
+					"on": [
+						0.6,
+						0.9
+					]
+				}
+			],
+			"bed": 0.2,
+			"specks": [
+				{
+					"name": "pop",
+					"every": 0.7,
+					"gain": 0.08,
+					"hall": 0.06
+				},
+				{
+					"name": "tolling",
+					"every": 41,
+					"gain": 0.07,
+					"hall": 0.8
+				},
+				{
+					"name": "owl",
+					"every": 34,
+					"gain": 0.04,
+					"hall": 0.8
+				},
+				{
+					"name": "gust",
+					"every": 13,
+					"gain": 0.1,
+					"hall": 0.3
+				}
+			]
+		},
+		{
+			"id": "neon",
+			"layers": [
+				{
+					"name": "base",
+					"on": null
+				},
+				{
+					"name": "arp2",
+					"on": [
+						0.4,
+						0.7
+					]
+				},
+				{
+					"name": "kick",
+					"on": [
+						0.02,
+						0.2
+					]
+				},
+				{
+					"name": "brush",
+					"on": [
+						0.08,
+						0.3
+					]
+				},
+				{
+					"name": "hat",
+					"on": [
+						0.15,
+						0.45
+					]
+				},
+				{
+					"name": "drive",
+					"on": [
+						0.65,
+						0.9
+					]
+				}
+			],
+			"bed": 0.22,
+			"specks": [
+				{
+					"name": "drip",
+					"every": 1.2,
+					"gain": 0.06,
+					"hall": 0.15
+				},
+				{
+					"name": "thunder",
+					"every": 47,
+					"gain": 0.14,
+					"hall": 0.4
+				},
+				{
+					"name": "train",
+					"every": 38,
+					"gain": 0.08,
+					"hall": 0.35
+				}
+			]
+		},
+		{
+			"id": "meridian",
+			"layers": [
+				{
+					"name": "base",
+					"on": null
+				},
+				{
+					"name": "choir",
+					"on": [
+						0.2,
+						0.6
+					]
+				},
+				{
+					"name": "harp",
+					"on": [
+						0.1,
+						0.4
+					]
+				},
+				{
+					"name": "strings",
+					"on": [
+						0.5,
+						0.8
+					]
+				},
+				{
+					"name": "heart",
+					"on": [
+						0.35,
+						0.7
+					]
+				}
+			],
+			"bed": 0.2,
+			"specks": [
+				{
+					"name": "ping",
+					"every": 6,
+					"gain": 0.045,
+					"hall": 1
+				},
+				{
+					"name": "ice",
+					"every": 13,
+					"gain": 0.07,
+					"hall": 0.6
+				},
+				{
+					"name": "gust",
+					"every": 21,
+					"gain": 0.07,
+					"hall": 0.4
+				}
+			]
+		}
+	],
+	"specks": [
+		{
+			"name": "gust",
+			"scene": "menu",
+			"takes": 3
+		},
+		{
+			"name": "ice",
+			"scene": "meridian",
+			"takes": 4
+		},
+		{
+			"name": "ping",
+			"scene": "meridian",
+			"takes": 5
+		},
+		{
+			"name": "train",
+			"scene": "neon",
+			"takes": 1
+		},
+		{
+			"name": "thunder",
+			"scene": "neon",
+			"takes": 2
+		},
+		{
+			"name": "drip",
+			"scene": "ziggurat",
+			"takes": 5
+		},
+		{
+			"name": "owl",
+			"scene": "vesper",
+			"takes": 2
+		},
+		{
+			"name": "tolling",
+			"scene": "vesper",
+			"takes": 1
+		},
+		{
+			"name": "pop",
+			"scene": "menu",
+			"takes": 6
+		},
+		{
+			"name": "frog",
+			"scene": "ziggurat",
+			"takes": 2
+		},
+		{
+			"name": "bird2",
+			"scene": "ziggurat",
+			"takes": 4
+		},
+		{
+			"name": "bird",
+			"scene": "ziggurat",
+			"takes": 4
+		}
+	]
+}

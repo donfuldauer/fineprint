@@ -1,0 +1,14 @@
+[gd_scene format=3 uid="uid://4pjjc1h8kd1c"]
+
+[ext_resource type="Material" path="res://vfx/pieces/dim.tres" id="material"]
+[ext_resource type="Script" path="res://vfx/pieces/piece.gd" id="script"]
+
+[sub_resource type="QuadMesh" id="mesh"]
+size = Vector2(2, 2)
+
+[node name="Dim" type="MeshInstance3D"]
+material_override = ExtResource("material")
+cast_shadow = 0
+custom_aabb = AABB(-200, -200, -200, 400, 400, 400)
+mesh = SubResource("mesh")
+script = ExtResource("script")

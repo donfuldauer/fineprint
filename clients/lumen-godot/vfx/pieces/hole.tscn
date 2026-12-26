@@ -1,0 +1,14 @@
+[gd_scene format=3 uid="uid://co04n36a0b1ti"]
+
+[ext_resource type="Material" path="res://vfx/pieces/hole.tres" id="material"]
+[ext_resource type="Script" path="res://vfx/pieces/piece.gd" id="script"]
+
+[sub_resource type="QuadMesh" id="mesh"]
+size = Vector2(2, 2)
+
+[node name="Hole" type="MeshInstance3D"]
+material_override = ExtResource("material")
+cast_shadow = 0
+custom_aabb = AABB(-4, -4, -4, 8, 8, 8)
+mesh = SubResource("mesh")
+script = ExtResource("script")

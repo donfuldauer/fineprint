@@ -1,0 +1,69 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://battlefields/vesper/props/bell.gd" id="1_rw3b8"]
+[ext_resource type="PackedScene" path="res://battlefields/vesper/models/bell.glb" id="2_5rio5"]
+[ext_resource type="Script" path="res://battlefields/shared/handle.gd" id="3_nbqkm"]
+[ext_resource type="Shader" path="res://battlefields/shared/particles/burst.gdshader" id="4_12yhb"]
+[ext_resource type="QuadMesh" path="res://battlefields/shared/particles/ring.tres" id="5_lcb02"]
+[ext_resource type="Script" path="res://battlefields/shared/burst.gd" id="6_iotjt"]
+
+[sub_resource type="SphereShape3D" id="SphereShape3D_jul3h"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_33b4g"]
+shader = ExtResource("4_12yhb")
+shader_parameter/direction = Vector3(0, 0, 0)
+shader_parameter/spread = 1.0
+shader_parameter/speed = Vector2(0, 0)
+shader_parameter/from = 0.0
+shader_parameter/size = Vector2(0.4, 0.4)
+shader_parameter/life = Vector2(1.2, 1.2)
+shader_parameter/grow = 3.4
+shader_parameter/gravity = 0.0
+shader_parameter/drag = 0.8
+shader_parameter/color_a = Color(0.97769153, 0.86504203, 0.7977378, 0.5)
+
+[node name="Bell" type="Node3D" unique_id=843121402]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 10.95, -0.28, -6.05)
+script = ExtResource("1_rw3b8")
+
+[node name="Model" parent="." unique_id=1229534469 instance=ExtResource("2_5rio5")]
+transform = Transform3D(0.9130889, 1.8626451e-09, -0.4077605, 0.040708125, 0.9950042, 0.091156796, 0.4057234, -0.09983343, 0.90852726, 0, 0, 0)
+
+[node name="Frame" parent="Model/Cote" parent_id_path=PackedInt32Array(1229534469, 1083970238) index="0" unique_id=1483887580]
+layers = 2
+
+[node name="Swing" parent="Model/Cote" parent_id_path=PackedInt32Array(1229534469, 1083970238) index="1" unique_id=1381233761]
+script = ExtResource("3_nbqkm")
+
+[node name="Bronze" parent="Model/Cote/Swing" index="0" unique_id=970922304]
+layers = 2
+instance_shader_parameters/color_gain = 1.0504
+
+[node name="Tongue" parent="Model/Cote/Swing/Clapper" parent_id_path=PackedInt32Array(1229534469, 735453813) index="0" unique_id=790105300]
+layers = 2
+
+[node name="Hit" type="StaticBody3D" parent="Model/Cote/Swing" index="2" unique_id=774295412]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.35, 0)
+collision_layer = 4
+collision_mask = 0
+metadata/label = "Passing bell"
+
+[node name="Shape" type="CollisionShape3D" parent="Model/Cote/Swing/Hit" unique_id=1387683694]
+shape = SubResource("SphereShape3D_jul3h")
+
+[node name="Ring" type="GPUParticles3D" parent="." unique_id=1251525163]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.15, 0.73, 0.25)
+cast_shadow = 0
+emitting = false
+amount = 1
+lifetime = 1.2
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-30, -10, -30, 60, 30, 60)
+process_material = SubResource("ShaderMaterial_33b4g")
+draw_pass_1 = ExtResource("5_lcb02")
+script = ExtResource("6_iotjt")
+
+[editable path="Model"]

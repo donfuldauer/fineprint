@@ -1,0 +1,8 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://battlefields/neon/particles/mote.gdshader" id="1"]
+
+[resource]
+render_priority = 20
+shader = ExtResource("1")
+shader_parameter/style = 1

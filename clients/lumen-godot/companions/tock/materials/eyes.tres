@@ -1,0 +1,17 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://companions/tock/materials/eyes.gdshader" id="1_oargm"]
+[ext_resource type="Texture2D" path="res://companions/shared/pets1/studio.exr" id="2_cfs8c"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_oargm")
+shader_parameter/studio = ExtResource("2_cfs8c")
+shader_parameter/reflection = 0.4
+shader_parameter/rim_light = Vector3(0.2, 0.12, 0.06)
+shader_parameter/lash = Vector3(0.05, 0.02, 0.01)
+shader_parameter/lid_roughness = 0.3
+shader_parameter/lid_metal = 1.0
+shader_parameter/sink = 0.0
+shader_parameter/coat_roughness = 0.04
+shader_parameter/specular_intensity = 0.5

@@ -1,0 +1,71 @@
+[gd_scene format=3 uid="uid://fqr7knk0er8g"]
+
+[ext_resource type="Script" path="res://vfx/particles/spray.gd" id="layer"]
+[ext_resource type="QuadMesh" path="res://vfx/particles/light_quad.tres" id="light"]
+[ext_resource type="QuadMesh" path="res://vfx/particles/matter_quad.tres" id="matter"]
+[ext_resource type="Script" path="res://vfx/particles/puff.gd" id="puff"]
+[ext_resource type="Shader" path="res://vfx/particles/spray.gdshader" id="spray"]
+
+[sub_resource type="ShaderMaterial" id="Leaves"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 15
+shader_parameter/sprite_b = 16
+shader_parameter/mode = 3
+shader_parameter/color_a = Color(0.5608, 0.8157, 0.2902, 1)
+shader_parameter/color_b = Color(0.3608, 0.6118, 0.2039, 1)
+shader_parameter/glows = false
+shader_parameter/size = Vector2(0.0875, 0.175)
+shader_parameter/spin = 5.0
+shader_parameter/life = Vector2(1.1, 2)
+shader_parameter/cone = 1.4
+shader_parameter/speed = Vector2(1.2, 3.6)
+shader_parameter/drag = 2.2
+shader_parameter/gravity = 1.9
+shader_parameter/turbulence = 0.35
+shader_parameter/floor_mode = 2
+
+[sub_resource type="ShaderMaterial" id="Motes"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 2
+shader_parameter/color_a = Color(1.335, 1.464, 0.8036, 1)
+shader_parameter/color_b = Color(0.4698, 1.042, 0.3935, 1)
+shader_parameter/size = Vector2(0.025, 0.05625)
+shader_parameter/life = Vector2(0.6, 1.4)
+shader_parameter/cone = 1.5
+shader_parameter/speed = Vector2(0.4, 1.8)
+shader_parameter/drag = 1.8
+shader_parameter/gravity = -0.4
+shader_parameter/turbulence = 0.4
+
+[node name="Leaf" type="Node3D"]
+script = ExtResource("puff")
+
+[node name="Leaves" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 20
+lifetime = 2
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Leaves")
+draw_pass_1 = ExtResource("matter")
+script = ExtResource("layer")
+
+[node name="Motes" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 10
+lifetime = 1.4
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Motes")
+draw_pass_1 = ExtResource("light")
+script = ExtResource("layer")

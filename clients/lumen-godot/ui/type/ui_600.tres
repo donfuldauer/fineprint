@@ -1,0 +1,17 @@
+[gd_resource type="FontVariation" format=3]
+
+[ext_resource type="FontFile" path="res://ui/fonts/manrope.woff2" id="1_a5t2k"]
+[ext_resource type="FontFile" path="res://ui/fonts/manrope_ext.woff2" id="2_k8e3v"]
+
+[sub_resource type="FontVariation" id="FontVariation_b61si"]
+base_font = ExtResource("2_k8e3v")
+variation_opentype = {
+2003265652: 600
+}
+
+[resource]
+fallbacks = Array[Font]([SubResource("FontVariation_b61si")])
+base_font = ExtResource("1_a5t2k")
+variation_opentype = {
+2003265652: 600
+}
