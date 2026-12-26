@@ -195,6 +195,14 @@ fn req_core_006_selectors_that_read_only_the_object() {
             PredicateAST::IsCreature,
             power(ValueExpressionAST::X),
         ])),
+        filter(PredicateAST::HasCounter {
+            kind: "a".to_owned(),
+            compare: Some((Cmp::Ge, Box::new(ValueExpressionAST::X))),
+        }),
+        filter(PredicateAST::ManaValue {
+            cmp: Cmp::Ge,
+            value: Box::new(ValueExpressionAST::X),
+        }),
         ObjectSelectorAST::Ref(ReferenceAST::Equipped),
         ObjectSelectorAST::Filter(SelectorFilter {
             zones: None,
@@ -248,6 +256,23 @@ fn req_cast_001_items_count_their_picks() {
         random: Some(true),
     };
     assert_eq!(plain_picks(&random), None);
+}
+
+/// REQ-CAST-001, CR 601.2b: of several announced sacrifices with the same selector each item gets
+/// its own: how many came before it is counted.
+#[test]
+fn req_cast_001_like_sacrifices_are_counted() {
+    let sacrifice = |predicate| CostAST::Sacrifice {
+        selector: matching(predicate),
+        count: lit(1),
+    };
+    let creature = || sacrifice(Some(PredicateAST::IsCreature));
+    let costs = [creature(), sacrifice(None), creature(), CostAST::TapSource];
+    let leaves = flatten(costs.iter(), SOURCE, true);
+    let counted: Vec<usize> = (0..leaves.len())
+        .map(|at| earlier(&leaves[..at], &leaves[at].node))
+        .collect();
+    assert_eq!(counted, [0, 0, 1, 0]);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -470,8 +495,7 @@ fn req_cast_001_the_search_agrees_with_scratch_boards() {
         for movers in [Some(vec![]), Some(some)] {
             let calm = known(movers.clone().unwrap_or_default()).is_some_and(|m| m.is_empty());
             let mut asked = fake.with_movers(movers);
-            let mut ahead = ItemsAhead::new(&asked, PAYER, SOURCE, SOURCE, &items);
-            ahead.next = 1;
+            let ahead = ItemsAhead::new(&asked, PAYER, SOURCE, SOURCE, &items).after_first();
             let Goal::Count(n) = (match &item {
                 Item::Pick { goal, .. } => *goal,
                 _ => continue,

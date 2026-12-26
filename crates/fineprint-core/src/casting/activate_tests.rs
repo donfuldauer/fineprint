@@ -2862,3 +2862,72 @@ fn composite_picks_leave_later_parts_their_objects() {
         }
     }
 }
+
+/// REQ-CAST-001, REQ-CORE-004, CR 601.2h: a pick from a library lists every candidate, also one
+/// that would leave the next item without a card, because the payer doesn't see which it is. The
+/// default is still one that pays all.
+#[test]
+fn req_core_004_a_pick_from_a_library_tells_nothing() {
+    let exile = |selector| CostAST::ExileFromZone {
+        zone: Zone::Library,
+        selector,
+        count: Some(lit(1)),
+        min_total_mv: None,
+    };
+    let costs = [exile(any_sel()), exile(creature_sel())];
+    let items: Vec<&CostAST> = costs.iter().collect();
+    let mut fake = Fake::new();
+    fake.creatures.insert(o(40));
+    fake.movers = Some(vec![]);
+    let mut ahead = ItemsAhead::new(&fake, p(1), o(SOURCE), o(SOURCE), &items);
+    ahead = ahead.after_first();
+    let asked = fake.looking_ahead(ahead);
+    let usable = usable(&asked, p(1), &costs[0], ids(&[40, 41]), ids(&[40])).expect("payable");
+    assert_eq!((usable.listed, usable.first), (ids(&[40, 41]), ids(&[41])));
+}
+
+/// REQ-CAST-001, CR 606.5, 601.2h: loyalty counts for an offer although it picks nothing: it is
+/// paid before the parts whose objects are searched.
+#[test]
+fn req_cast_001_loyalty_counts_in_a_search() {
+    let remove = CostAST::RemoveCounters {
+        from: any_sel(),
+        kind: "loyalty".to_owned(),
+        amount: lit(1),
+    };
+    for (delta, other, payable_now) in [
+        (-3, sacrifice(any_sel(), 1), true),
+        (-4, sacrifice(any_sel(), 1), false),
+        (-2, remove.clone(), true),
+        (-3, remove, false),
+    ] {
+        let cost = composite(vec![other, CostAST::Loyalty { delta: lit(delta) }]);
+        for movers in [None, Some(vec![])] {
+            let mut fake = Fake::new();
+            fake.movers = movers;
+            let got = payable(
+                &fake,
+                p(1),
+                o(SOURCE),
+                o(SOURCE),
+                &[&cost],
+                &mut Budget::new(),
+            );
+            assert_eq!(got, payable_now, "{delta} {cost:?}");
+        }
+    }
+}
+
+/// REQ-CAST-001, CR 701.67a: a host that doesn't look ahead answers for the waterbend items alone,
+/// which share the pool and the permanents.
+#[test]
+fn req_cast_001_a_pool_for_two_waterbend_items() {
+    let bend = CostAST::Waterbend { mana: mana("{2}") };
+    let life = CostAST::PayLife { amount: lit(50) };
+    let mut fake = Fake::new();
+    let pays = |fake: &Fake, items: &[&CostAST]| fake.pool_pays_items(p(1), o(SOURCE), items);
+    assert!(pays(&fake, &[&bend, &life]));
+    assert!(!pays(&fake, &[&bend, &bend]));
+    fake.pool.add(ManaUnit::new(ManaType::Colorless, o(60)));
+    assert!(pays(&fake, &[&bend, &bend]));
+}
