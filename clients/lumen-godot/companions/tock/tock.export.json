@@ -1,0 +1,170 @@
+{
+ "id": "tock",
+ "kind": "companions",
+ "models": {
+  "models/tock": {
+   "nodes": [
+    {
+     "name": "root"
+    },
+    {
+     "name": "body"
+    },
+    {
+     "name": "head"
+    },
+    {
+     "name": "browL"
+    },
+    {
+     "name": "tuftL"
+    },
+    {
+     "name": "browR"
+    },
+    {
+     "name": "tuftR"
+    },
+    {
+     "name": "beak"
+    },
+    {
+     "name": "bell"
+    },
+    {
+     "name": "Eyes",
+     "materials": [
+      "eyes"
+     ],
+     "vertices": 650,
+     "triangles": 1296,
+     "channels": {
+      "aSurf.xy": "TEXCOORD_0",
+      "aMask": "TEXCOORD_1..2",
+      "aSurf.z": "COLOR_0 alpha",
+      "color": "COLOR_0, sRGB encoded"
+     },
+     "castShadow": false,
+     "receiveShadow": false
+    },
+    {
+     "name": "wingL"
+    },
+    {
+     "name": "featherL"
+    },
+    {
+     "name": "quillL"
+    },
+    {
+     "name": "wingR"
+    },
+    {
+     "name": "featherR"
+    },
+    {
+     "name": "quillR"
+    },
+    {
+     "name": "gearA"
+    },
+    {
+     "name": "gearB"
+    },
+    {
+     "name": "gearC"
+    },
+    {
+     "name": "key"
+    },
+    {
+     "name": "tailfan"
+    },
+    {
+     "name": "footL"
+    },
+    {
+     "name": "footR"
+    },
+    {
+     "name": "Body",
+     "materials": [
+      "brass"
+     ],
+     "vertices": 15884,
+     "triangles": 22728,
+     "channels": {
+      "aSurf.xy": "TEXCOORD_0",
+      "aMask": "TEXCOORD_1..2",
+      "aSurf.z": "COLOR_0 alpha",
+      "color": "COLOR_0, sRGB encoded"
+     },
+     "castShadow": true,
+     "receiveShadow": true
+    }
+   ],
+   "triangles": 24024
+  }
+ },
+ "textures": [],
+ "shaderMaterials": {
+  "ground": {
+   "uGlow": {
+    "linear": [
+     0.12332003826460018,
+     0.06782602104553011,
+     0.019731206122336028
+    ],
+    "srgb": "#624a26"
+   },
+   "uDark": 0.66,
+   "uCore": 0.3
+  },
+  "eyes": {
+   "uTime": 0.016666666666666666,
+   "uRim": {
+    "linear": [
+     0.2,
+     0.12,
+     0.06
+    ],
+    "srgb": "#7c6145"
+   },
+   "uTint": 0.8711685571415475,
+   "uPower": 0,
+   "uMouth": [
+    0.35,
+    0
+   ],
+   "uLook": [
+    0.04525773435456451,
+    0.03627690759958946
+   ],
+   "uLids": {
+    "x": 0,
+    "y": 0,
+    "z": 0,
+    "w": 0
+   },
+   "uPupil": 0,
+   "uSink": 0
+  },
+  "brass": {
+   "uTime": 0.016666666666666666,
+   "uRim": {
+    "linear": [
+     0.2,
+     0.12,
+     0.06
+    ],
+    "srgb": "#7c6145"
+   },
+   "uTint": 0.8711685571415475,
+   "uPower": 0,
+   "uMouth": [
+    0.35,
+    0
+   ]
+  }
+ }
+}

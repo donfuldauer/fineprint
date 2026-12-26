@@ -1,0 +1,93 @@
+[gd_scene format=3 uid="uid://dcp6gu2fhj35a"]
+
+[ext_resource type="Script" path="res://vfx/particles/spray.gd" id="layer"]
+[ext_resource type="QuadMesh" path="res://vfx/particles/light_quad.tres" id="light"]
+[ext_resource type="QuadMesh" path="res://vfx/particles/matter_quad.tres" id="matter"]
+[ext_resource type="Script" path="res://vfx/particles/puff.gd" id="puff"]
+[ext_resource type="Shader" path="res://vfx/particles/spray.gdshader" id="spray"]
+
+[sub_resource type="ShaderMaterial" id="Thorns"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 27
+shader_parameter/mode = 1
+shader_parameter/color_a = Color(0.4784, 0.6118, 0.2353, 1)
+shader_parameter/color_b = Color(0.7843, 0.8627, 0.4784, 1)
+shader_parameter/glows = false
+shader_parameter/size = Vector2(0.07, 0.13)
+shader_parameter/stretch = 0.01
+shader_parameter/life = Vector2(0.25, 0.5)
+shader_parameter/cone = 1.4
+shader_parameter/speed = Vector2(2, 6)
+shader_parameter/drag = 3.0
+
+[sub_resource type="ShaderMaterial" id="Leaves"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 15
+shader_parameter/sprite_b = 16
+shader_parameter/mode = 3
+shader_parameter/color_a = Color(0.5255, 0.7843, 0.2745, 1)
+shader_parameter/color_b = Color(0.5255, 0.7843, 0.2745, 1)
+shader_parameter/glows = false
+shader_parameter/size = Vector2(0.05, 0.1)
+shader_parameter/spin = 6.0
+shader_parameter/life = Vector2(0.6, 1.2)
+shader_parameter/cone = 3.0
+shader_parameter/speed = Vector2(0.4, 1.4)
+shader_parameter/drag = 1.5
+shader_parameter/gravity = 1.6
+shader_parameter/turbulence = 0.2
+
+[sub_resource type="ShaderMaterial" id="Motes"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 2
+shader_parameter/color_a = Color(1.464, 1.018, 0.284, 1)
+shader_parameter/color_b = Color(1.612, 0.5898, 0.2055, 1)
+shader_parameter/size = Vector2(0.02, 0.04)
+shader_parameter/life = Vector2(0.4, 0.9)
+shader_parameter/cone = 3.0
+shader_parameter/speed = Vector2(0.2, 1)
+shader_parameter/turbulence = 0.3
+
+[node name="TrailG" type="Node3D"]
+script = ExtResource("puff")
+
+[node name="Thorns" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 45
+lifetime = 0.5
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Thorns")
+draw_pass_1 = ExtResource("matter")
+script = ExtResource("layer")
+
+[node name="Leaves" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 72
+lifetime = 1.2
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Leaves")
+draw_pass_1 = ExtResource("matter")
+script = ExtResource("layer")
+
+[node name="Motes" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 54
+lifetime = 0.9
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Motes")
+draw_pass_1 = ExtResource("light")
+script = ExtResource("layer")
+tone_a = 4
+tone_b = 2

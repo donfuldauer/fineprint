@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://bod007cl1icov"
+path="res://.godot/imported/bright.glsl-6f1eee0b6d4648b1598f2b5317488c5b.res"
+
+[deps]
+
+source_file="res://stage/post/bright.glsl"
+dest_files=["res://.godot/imported/bright.glsl-6f1eee0b6d4648b1598f2b5317488c5b.res"]
+
+[params]
+

@@ -1,0 +1,24 @@
+[gd_resource type="Resource" script_class="Mood" format=3]
+
+[ext_resource type="Script" path="res://core/mood.gd" id="1_qgsol"]
+
+[resource]
+script = ExtResource("1_qgsol")
+background = Color(0.0056053908, 0.0074990317, 0.011612245, 1)
+fog_color = Color(0.0056053908, 0.0074990317, 0.011612245, 1)
+fog_near = 40.0
+fog_far = 120.0
+key_color = Color(1, 0.87962246, 0.71569353, 1)
+key_intensity = 3.2
+key_position = Vector3(-7, 15, 6)
+fill_sky = Color(0.3467041, 0.46778384, 0.6866853, 1)
+fill_ground = Color(0.023153365, 0.016807375, 0.014443844, 1)
+fill_intensity = 1.1
+rim_color = Color(0.2746773, 0.45641106, 1, 1)
+rim_intensity = 1.2
+rim_position = Vector3(8, 6, -12)
+bloom_strength = 0.45
+bloom_radius = 0.6
+saturation = 1.05
+accent_a = Color(0.9098039, 0.7882353, 0.5411765, 1)
+accent_b = Color(0.49803922, 0.6901961, 1, 1)

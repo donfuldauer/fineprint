@@ -1,0 +1,15 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://companions/umbra/shaders/shadow.gdshader" id="1"]
+
+[resource]
+render_priority = 3
+shader = ExtResource("1")
+shader_parameter/speed = -0.55
+shader_parameter/wild = 0.8
+shader_parameter/rise = -0.62
+shader_parameter/solid = 0.94
+shader_parameter/ramp_a = Vector3(0.16, 0.05, 0.42)
+shader_parameter/ramp_b = Vector3(0.05, 0.016, 0.16)
+shader_parameter/ramp_c = Vector3(0.02, 0.008, 0.075)
+shader_parameter/ramp_d = Vector3(0.012, 0.005, 0.045)

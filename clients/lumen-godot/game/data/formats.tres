@@ -1,0 +1,26 @@
+[gd_resource type="Resource" script_class="Formats" format=3]
+
+[ext_resource type="Script" path="res://game/data/formats.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+texts = Dictionary[String, PackedStringArray]({
+"core-duel": PackedStringArray("Duel", "Two players, twenty life. The classic."),
+"frontier-duel": PackedStringArray("Frontier Duel", "A duel under the frontier deck rules."),
+"open-duel": PackedStringArray("Open Duel", "A duel with the widest card pool."),
+"heritage-duel": PackedStringArray("Heritage Duel", "A duel under the heritage deck rules."),
+"archive-duel": PackedStringArray("Archive Duel", "A duel under the archive deck rules."),
+"multiplayer": PackedStringArray("Free-for-all", "Everyone for themselves. Three seats or more."),
+"leader": PackedStringArray("Leader", "Your leader waits in the command zone. Leader damage is tracked."),
+"short-leader": PackedStringArray("Short Leader", "Leader rules with a quicker life total."),
+"spell-leader": PackedStringArray("Spell Leader", "A leader and a signature spell, both in the command zone."),
+"paired-teams": PackedStringArray("Paired Teams", "Two against two with a shared turn and life total."),
+"raid-boss": PackedStringArray("Raid Boss", "Seat 1 runs the schemes. The others stand together."),
+"world-tour": PackedStringArray("World Tour", "A deck of worlds bends the rules. Roll the planar die."),
+"persona": PackedStringArray("Persona", "An avatar changes your starting hand and life."),
+"intrigue": PackedStringArray("Intrigue", "Secret agendas are chosen before the first hand."),
+"carnival": PackedStringArray("Carnival", "Venues to visit and stickers to earn."),
+"digital": PackedStringArray("Digital", "Generated cards and private choices."),
+"subgame": PackedStringArray("Subgame", "A game inside the game can take over the table."),
+"ante": PackedStringArray("Ante", "Cards at stake, visible to all. Only this local game is affected.")
+})

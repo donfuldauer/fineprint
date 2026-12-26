@@ -1,0 +1,12 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://battlefields/meridian/shaders/table.gdshader" id="1"]
+[ext_resource type="Cubemap" path="res://battlefields/meridian/textures/nebula.webp" id="2"]
+[ext_resource type="Texture2D" path="res://battlefields/meridian/textures/chart.png" id="3"]
+[ext_resource type="Texture2D" path="res://battlefields/meridian/textures/cut.png" id="4"]
+
+[resource]
+shader = ExtResource("1")
+shader_parameter/nebula = ExtResource("2")
+shader_parameter/chart_map = ExtResource("3")
+shader_parameter/cut_map = ExtResource("4")

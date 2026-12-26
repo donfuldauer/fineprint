@@ -1,0 +1,17 @@
+[gd_resource type="FontVariation" format=3]
+
+[ext_resource type="FontFile" path="res://ui/fonts/manrope.woff2" id="1_mg58k"]
+[ext_resource type="FontFile" path="res://ui/fonts/manrope_ext.woff2" id="2_w6o67"]
+
+[sub_resource type="FontVariation" id="FontVariation_nysh2"]
+base_font = ExtResource("2_w6o67")
+variation_opentype = {
+2003265652: 500
+}
+
+[resource]
+fallbacks = Array[Font]([SubResource("FontVariation_nysh2")])
+base_font = ExtResource("1_mg58k")
+variation_opentype = {
+2003265652: 500
+}

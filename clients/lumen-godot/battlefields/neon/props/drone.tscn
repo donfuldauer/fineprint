@@ -1,0 +1,125 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://battlefields/neon/props/drone.gd" id="1_sd166"]
+[ext_resource type="Script" path="res://battlefields/shared/handle.gd" id="2_3hbim"]
+[ext_resource type="PackedScene" path="res://battlefields/neon/models/drone.glb" id="3_bgxcb"]
+[ext_resource type="Script" path="res://battlefields/neon/lamp.gd" id="4_0nk66"]
+[ext_resource type="Shader" path="res://battlefields/neon/particles/emit.gdshader" id="5_7vuw0"]
+[ext_resource type="QuadMesh" path="res://battlefields/neon/particles/spark.tres" id="6_78hqj"]
+[ext_resource type="Script" path="res://battlefields/shared/burst.gd" id="7_pn8qy"]
+
+[sub_resource type="SphereShape3D" id="SphereShape3D_mnkv0"]
+radius = 0.62
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_4a4hx"]
+shader = ExtResource("5_7vuw0")
+shader_parameter/velocity = Vector3(0, -1, 0)
+shader_parameter/spread = 2.2
+shader_parameter/life = 0.5
+shader_parameter/size = 0.04
+shader_parameter/even_growth = true
+shader_parameter/gravity = 8.0
+shader_parameter/ground = 0.02
+shader_parameter/color_a = Color(0.13333334, 0.84705883, 1, 1)
+shader_parameter/brightness = 4.0
+
+[sub_resource type="Animation" id="Animation_y2n41"]
+length = 0.1653
+loop_mode = 1
+tracks/0/type = "value"
+tracks/0/imported = false
+tracks/0/enabled = true
+tracks/0/path = NodePath("Body/Model/Courier/Rotor0:rotation:y")
+tracks/0/interp = 1
+tracks/0/loop_wrap = false
+tracks/0/keys = {
+"times": PackedFloat32Array(0, 0.1653),
+"transitions": PackedFloat32Array(1, 1),
+"update": 0,
+"values": [0.0, -6.283185307179586]
+}
+tracks/1/type = "value"
+tracks/1/imported = false
+tracks/1/enabled = true
+tracks/1/path = NodePath("Body/Model/Courier/Rotor1:rotation:y")
+tracks/1/interp = 1
+tracks/1/loop_wrap = false
+tracks/1/keys = {
+"times": PackedFloat32Array(0, 0.1653),
+"transitions": PackedFloat32Array(1, 1),
+"update": 0,
+"values": [0.0, 6.283185307179586]
+}
+tracks/2/type = "value"
+tracks/2/imported = false
+tracks/2/enabled = true
+tracks/2/path = NodePath("Body/Model/Courier/Rotor2:rotation:y")
+tracks/2/interp = 1
+tracks/2/loop_wrap = false
+tracks/2/keys = {
+"times": PackedFloat32Array(0, 0.1653),
+"transitions": PackedFloat32Array(1, 1),
+"update": 0,
+"values": [0.0, -6.283185307179586]
+}
+tracks/3/type = "value"
+tracks/3/imported = false
+tracks/3/enabled = true
+tracks/3/path = NodePath("Body/Model/Courier/Rotor3:rotation:y")
+tracks/3/interp = 1
+tracks/3/loop_wrap = false
+tracks/3/keys = {
+"times": PackedFloat32Array(0, 0.1653),
+"transitions": PackedFloat32Array(1, 1),
+"update": 0,
+"values": [0.0, 6.283185307179586]
+}
+
+[sub_resource type="AnimationLibrary" id="AnimationLibrary_egsw1"]
+_data = {
+&"hover": SubResource("Animation_y2n41")
+}
+
+[node name="Drone" type="Node3D" unique_id=1465956446]
+script = ExtResource("1_sd166")
+
+[node name="Body" type="Node3D" parent="." unique_id=869103531]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.6, 0.36, -7.1)
+rotation_order = 0
+script = ExtResource("2_3hbim")
+
+[node name="Model" parent="Body" unique_id=2068743625 instance=ExtResource("3_bgxcb")]
+
+[node name="Hit" type="StaticBody3D" parent="Body" unique_id=1194159338]
+collision_layer = 4
+collision_mask = 0
+metadata/label = "Courier drone"
+
+[node name="Shape" type="CollisionShape3D" parent="Body/Hit" unique_id=1864491735]
+shape = SubResource("SphereShape3D_mnkv0")
+
+[node name="Lamp" type="Marker3D" parent="Body" unique_id=869465319]
+gizmo_extents = 0.3
+script = ExtResource("4_0nk66")
+color = Color(0.13333334, 0.84705883, 1, 1)
+gain = 0.4
+radius = 0.2
+channel = 5
+
+[node name="Sparks" type="GPUParticles3D" parent="." unique_id=1164302372]
+cast_shadow = 0
+emitting = false
+amount = 22
+lifetime = 0.585
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-8, -8, -8, 16, 16, 16)
+process_material = SubResource("ShaderMaterial_4a4hx")
+draw_pass_1 = ExtResource("6_78hqj")
+script = ExtResource("7_pn8qy")
+
+[node name="Rotors" type="AnimationPlayer" parent="." unique_id=850654743]
+libraries/ = SubResource("AnimationLibrary_egsw1")
+autoplay = &"hover"

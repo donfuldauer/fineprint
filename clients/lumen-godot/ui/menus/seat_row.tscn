@@ -1,0 +1,112 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ui/menus/seat_row.gd" id="1_seat_row"]
+[ext_resource type="Script" path="res://ui/parts/art_picture.gd" id="2_art_picture"]
+[ext_resource type="ShaderMaterial" path="res://ui/materials/art_picture.tres" id="3_art_picture"]
+[ext_resource type="Script" path="res://ui/parts/ui_button.gd" id="4_ui_button"]
+[ext_resource type="Script" path="res://ui/parts/segments.gd" id="5_segments"]
+
+[sub_resource type="Gradient" id="gtint"]
+offsets = PackedFloat32Array(0, 1)
+colors = PackedColorArray(1.0000, 1.0000, 1.0000, 0.14, 1.0000, 1.0000, 1.0000, 0)
+
+[sub_resource type="GradientTexture2D" id="tint"]
+gradient = SubResource("gtint")
+width = 128
+height = 4
+fill_from = Vector2(0, 0)
+fill_to = Vector2(1, 0)
+
+[node name="Seat" type="PanelContainer"]
+script = ExtResource("1_seat_row")
+theme_type_variation = &"SeatBox"
+
+[node name="Tint" type="TextureRect" parent="."]
+unique_name_in_owner = true
+texture = SubResource("tint")
+expand_mode = 1
+mouse_filter = 2
+show_behind_parent = true
+
+[node name="Pad" type="MarginContainer" parent="."]
+
+[node name="Column" type="VBoxContainer" parent="Pad"]
+theme_override_constants/separation = 8
+
+[node name="Top" type="HBoxContainer" parent="Pad/Column"]
+theme_override_constants/separation = 13
+
+[node name="CoverBox" type="Control" parent="Pad/Column/Top"]
+custom_minimum_size = Vector2(57.6, 57.6)
+
+[node name="Cover" type="Control" parent="Pad/Column/Top/CoverBox"]
+unique_name_in_owner = true
+script = ExtResource("2_art_picture")
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+material = ExtResource("3_art_picture")
+
+[node name="Words" type="VBoxContainer" parent="Pad/Column/Top"]
+theme_override_constants/separation = 0
+size_flags_horizontal = 3
+size_flags_vertical = 4
+
+[node name="Who" type="Label" parent="Pad/Column/Top/Words"]
+unique_name_in_owner = true
+theme_type_variation = &"Small"
+
+[node name="Deck" type="Label" parent="Pad/Column/Top/Words"]
+unique_name_in_owner = true
+theme_type_variation = &"SeatName"
+text_overrun_behavior = 3
+
+[node name="Prev" type="Button" parent="Pad/Column/Top"]
+unique_name_in_owner = true
+script = ExtResource("4_ui_button")
+theme_type_variation = &"RoundButton"
+symbol = "left"
+symbol_size = 14
+least = Vector2(35, 35)
+icon_alignment = 1
+grow = 1.06
+accessibility_name = "Previous deck"
+tooltip_text = "Previous deck"
+size_flags_vertical = 4
+size_flags_horizontal = 4
+
+[node name="Next" type="Button" parent="Pad/Column/Top"]
+unique_name_in_owner = true
+script = ExtResource("4_ui_button")
+theme_type_variation = &"RoundButton"
+symbol = "right"
+symbol_size = 14
+least = Vector2(35, 35)
+icon_alignment = 1
+grow = 1.06
+accessibility_name = "Next deck"
+tooltip_text = "Next deck"
+size_flags_vertical = 4
+size_flags_horizontal = 4
+
+[node name="Choices" type="BoxContainer" parent="Pad/Column"]
+unique_name_in_owner = true
+theme_override_constants/separation = 8
+
+[node name="Kind" type="PanelContainer" parent="Pad/Column/Choices"]
+unique_name_in_owner = true
+script = ExtResource("5_segments")
+theme_type_variation = &"SegmentsBox"
+
+[node name="Gap" type="Control" parent="Pad/Column/Choices"]
+unique_name_in_owner = true
+mouse_filter = 2
+size_flags_horizontal = 3
+
+[node name="Level" type="PanelContainer" parent="Pad/Column/Choices"]
+unique_name_in_owner = true
+script = ExtResource("5_segments")
+theme_type_variation = &"SegmentsBox"

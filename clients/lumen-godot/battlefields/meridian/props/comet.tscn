@@ -1,0 +1,185 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://battlefields/meridian/props/comet.gd" id="1"]
+[ext_resource type="Script" path="res://battlefields/shared/handle.gd" id="2"]
+[ext_resource type="PackedScene" path="res://battlefields/meridian/models/comet.glb" id="3"]
+[ext_resource type="Shader" path="res://battlefields/meridian/particles/spray.gdshader" id="4"]
+[ext_resource type="QuadMesh" path="res://battlefields/meridian/particles/glow.tres" id="5"]
+[ext_resource type="QuadMesh" path="res://battlefields/meridian/particles/spark.tres" id="6"]
+[ext_resource type="Script" path="res://battlefields/shared/burst.gd" id="7"]
+
+[sub_resource type="Curve3D" id="Path"]
+_data = {
+"points": PackedVector3Array(0, 0, 0, 0.9, 0.526667, -0.493333, 0, 0, 0, -0.955351, -0.230436, -0.190684, 1.24007, 0.299113, 0.247513, 2.7, 1.58, -1.48, -0.682995, 0.50272, -1.70211, 0.7787, -0.573164, 1.94062, 6.7, 0.98, 2.72, 0.73304, 0.792914, -2.21804, -0.756659, -0.818463, 2.28951, 6.5, -1.92, 9.72, 2.4313, 0.370272, -1.26672, -3.42219, -0.521178, 1.78298, 2.1, -3.82, 16.22, 3.42219, -0.521178, 1.78298, -2.4313, 0.370272, -1.26672, -13.9, -3.82, 16.22, 0.734228, -0.831831, 2.33009, -0.736023, 0.833864, -2.33578, -18.3, -1.92, 9.72, -1.10805, -0.475471, 1.97858, 1.08023, 0.463532, -1.9289, -18.3, 1.18, 2.22, -2.37089, 0.114511, 0.64307, 2.41931, -0.116849, -0.656201, -11.9, 0.98, -2.08, -2.15891, 0.197755, -0.490263, 1.56776, -0.143606, 0.356021, -3.9, 0.48, -1.58, -1.3, 0.16, -0.526667, 0, 0, 0, 0, 0, 0),
+"tilts": PackedFloat32Array(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+}
+point_count = 11
+
+[sub_resource type="Animation" id="Flight"]
+length = 3.6
+tracks/0/type = "value"
+tracks/0/path = NodePath("Flight/Follower:progress_ratio")
+tracks/0/interp = 1
+tracks/0/loop_wrap = false
+tracks/0/imported = false
+tracks/0/enabled = true
+tracks/0/keys = {
+"times": PackedFloat32Array(0, 0.432, 3.6),
+"transitions": PackedFloat32Array(2, 1, 1),
+"update": 0,
+"values": [0.0, 0.07, 1.0]
+}
+tracks/1/type = "value"
+tracks/1/path = NodePath("Flight/Follower/Body/Trail:emitting")
+tracks/1/interp = 1
+tracks/1/loop_wrap = true
+tracks/1/imported = false
+tracks/1/enabled = true
+tracks/1/keys = {
+"times": PackedFloat32Array(0, 3.58),
+"transitions": PackedFloat32Array(1, 1),
+"update": 1,
+"values": [true, false]
+}
+tracks/2/type = "method"
+tracks/2/path = NodePath(".")
+tracks/2/interp = 1
+tracks/2/loop_wrap = true
+tracks/2/imported = false
+tracks/2/enabled = true
+tracks/2/keys = {
+"times": PackedFloat32Array(0.432, 0.864, 1.296, 1.728, 2.16, 2.592),
+"transitions": PackedFloat32Array(1, 1, 1, 1, 1, 1),
+"values": [{
+"args": [],
+"method": &"chime"
+}, {
+"args": [],
+"method": &"chime"
+}, {
+"args": [],
+"method": &"chime"
+}, {
+"args": [],
+"method": &"chime"
+}, {
+"args": [],
+"method": &"chime"
+}, {
+"args": [],
+"method": &"chime"
+}]
+}
+
+[sub_resource type="AnimationLibrary" id="Library"]
+_data = {
+&"flight": SubResource("Flight")
+}
+
+[sub_resource type="SphereShape3D" id="SphereShape3D_4"]
+radius = 0.42
+
+[sub_resource type="ShaderMaterial" id="TrailMotion"]
+shader = ExtResource("4")
+shader_parameter/life = 1.1
+shader_parameter/velocity = Vector3(0, -0.1, 0)
+shader_parameter/spread = 0.25
+shader_parameter/size = 0.36
+shader_parameter/grow = 0.15
+shader_parameter/drag = 1.0
+shader_parameter/brightness = 1.7
+shader_parameter/shares = Vector2(0.75, 0.25)
+shader_parameter/color_a = Color(0.6235294, 0.8627451, 1, 1)
+shader_parameter/color_b = Color(1, 0.7215686, 0.5333333, 1)
+
+[sub_resource type="ShaderMaterial" id="DripMotion"]
+shader = ExtResource("4")
+shader_parameter/life = 1.2
+shader_parameter/velocity = Vector3(0, 0.35, -0.1)
+shader_parameter/spread = 0.2
+shader_parameter/size = 0.1
+shader_parameter/drag = 0.6
+shader_parameter/brightness = 1.1
+shader_parameter/color_a = Color(0.5607843, 0.9137255, 1, 1)
+
+[sub_resource type="ShaderMaterial" id="LandingMotion"]
+shader = ExtResource("4")
+shader_parameter/life = 0.8
+shader_parameter/velocity = Vector3(0, 1.8, 0)
+shader_parameter/spread = 2.4
+shader_parameter/size = 0.05
+shader_parameter/gravity = 7.0
+shader_parameter/floor_height = 0.02
+shader_parameter/brightness = 4.0
+shader_parameter/color_a = Color(0.5607843, 0.9137255, 1, 1)
+
+[node name="Comet" type="Node3D"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 5.9, 0.42, -6.72)
+script = ExtResource("1")
+
+[node name="Flight" type="Path3D" parent="."]
+curve = SubResource("Path")
+
+[node name="Follower" type="PathFollow3D" parent="Flight"]
+rotation_mode = 0
+loop = false
+
+[node name="Body" type="Node3D" parent="Flight/Follower"]
+rotation_order = 0
+script = ExtResource("2")
+
+[node name="Model" parent="Flight/Follower/Body" instance=ExtResource("3")]
+
+[node name="Comet" parent="Flight/Follower/Body/Model" index="0"]
+cast_shadow = 0
+instance_shader_parameters/color_gain = 1.05
+
+[node name="Hit" type="StaticBody3D" parent="Flight/Follower/Body"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)
+collision_layer = 4
+collision_mask = 0
+metadata/label = "Captive comet"
+
+[node name="Shape" type="CollisionShape3D" parent="Flight/Follower/Body/Hit"]
+shape = SubResource("SphereShape3D_4")
+
+[node name="Trail" type="GPUParticles3D" parent="Flight/Follower/Body"]
+cast_shadow = 0
+emitting = false
+amount = 152
+lifetime = 1.265
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -30, -40, 80, 60, 80)
+process_material = SubResource("TrailMotion")
+draw_pass_1 = ExtResource("5")
+
+[node name="Drip" type="GPUParticles3D" parent="Flight/Follower/Body"]
+cast_shadow = 0
+emitting = true
+amount = 9
+lifetime = 1.38
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -30, -40, 80, 60, 80)
+process_material = SubResource("DripMotion")
+draw_pass_1 = ExtResource("5")
+
+[node name="Landing" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 36
+lifetime = 0.92
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -30, -40, 80, 60, 80)
+process_material = SubResource("LandingMotion")
+draw_pass_1 = ExtResource("6")
+script = ExtResource("7")
+
+[node name="Motion" type="AnimationPlayer" parent="."]
+libraries/ = SubResource("Library")
+
+[editable path="Flight/Follower/Body/Model"]

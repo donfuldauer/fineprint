@@ -1,0 +1,90 @@
+[gd_scene format=3 uid="uid://bfe22pprwnals"]
+
+[ext_resource type="PackedScene" path="res://lab/vfx_card.tscn" id="card"]
+[ext_resource type="Shader" path="res://lab/vfx_pulse.gdshader" id="pulse"]
+[ext_resource type="Script" path="res://lab/vfx.gd" id="script"]
+[ext_resource type="Script" path="res://lab/vfx_stage.gd" id="stage"]
+[ext_resource type="Texture2D" path="res://lab/vfx_table.webp" id="table"]
+[ext_resource type="PackedScene" path="res://vfx/vfx.tscn" id="vfx"]
+
+[sub_resource type="Environment" id="environment"]
+background_mode = 1
+background_color = Color(0.06667, 0.08235, 0.1098, 1)
+ambient_light_source = 2
+ambient_light_color = Color(0.6235, 0.7137, 0.8471, 1)
+ambient_light_energy = 0.35
+tonemap_mode = 3
+tonemap_exposure = 0.926
+tonemap_white = 40.0
+glow_enabled = true
+glow_levels/1 = 0.52
+glow_levels/2 = 0.56
+glow_levels/3 = 0.6
+glow_levels/4 = 0.64
+glow_levels/5 = 0.68
+glow_levels/6 = 0.5
+glow_intensity = 2.2
+glow_blend_mode = 0
+glow_hdr_luminance_cap = 60.0
+adjustment_enabled = true
+adjustment_saturation = 1.05
+
+[sub_resource type="ShaderMaterial" id="pulse"]
+render_priority = 120
+shader = ExtResource("pulse")
+
+[sub_resource type="QuadMesh" id="screen"]
+material = SubResource("pulse")
+size = Vector2(2, 2)
+
+[sub_resource type="StandardMaterial3D" id="wood"]
+albedo_texture = ExtResource("table")
+roughness = 0.75
+uv1_scale = Vector3(4, 4, 4)
+
+[sub_resource type="PlaneMesh" id="plane"]
+material = SubResource("wood")
+size = Vector2(50, 50)
+
+[node name="VfxLab" type="Node3D" node_paths=PackedStringArray("vfx", "stage")]
+script = ExtResource("script")
+vfx = NodePath("Vfx")
+stage = NodePath("Stage")
+card_scene = ExtResource("card")
+
+[node name="Vfx" parent="." instance=ExtResource("vfx")]
+
+[node name="Stage" type="Node3D" parent="." node_paths=PackedStringArray("eye", "pulse")]
+script = ExtResource("stage")
+eye = NodePath("Eye")
+pulse = NodePath("Pulse")
+
+[node name="Eye" type="Camera3D" parent="Stage"]
+transform = Transform3D(1, 0, 0, 0, 0.564058, 0.825735, 0, -0.825735, 0.564058, 0, 14.2, 10.6)
+fov = 36.0
+near = 0.1
+far = 400.0
+
+[node name="Key" type="DirectionalLight3D" parent="Stage"]
+transform = Transform3D(0.650791, 0.646843, -0.397573, 0, 0.523635, 0.851943, 0.759257, -0.554437, 0.340777, -7, 15, 6)
+light_color = Color(1, 0.9451, 0.8627, 1)
+light_energy = 1.0186
+shadow_enabled = true
+directional_shadow_max_distance = 40.0
+
+[node name="Rim" type="DirectionalLight3D" parent="Stage"]
+transform = Transform3D(-0.83205, -0.213066, 0.512148, 0, 0.923287, 0.384111, -0.5547, 0.319599, -0.768221, 8, 6, -12)
+light_color = Color(0.5608, 0.7059, 1, 1)
+light_energy = 0.382
+
+[node name="Environment" type="WorldEnvironment" parent="Stage"]
+environment = SubResource("environment")
+
+[node name="Pulse" type="MeshInstance3D" parent="Stage"]
+visible = false
+cast_shadow = 0
+custom_aabb = AABB(-200, -200, -200, 400, 400, 400)
+mesh = SubResource("screen")
+
+[node name="Floor" type="MeshInstance3D" parent="."]
+mesh = SubResource("plane")

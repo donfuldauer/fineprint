@@ -1,0 +1,413 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ui/menus/help.gd" id="1_help"]
+[ext_resource type="Theme" path="res://ui/theme.tres" id="2_theme"]
+[ext_resource type="Script" path="res://ui/parts/ui_button.gd" id="3_ui_button"]
+[ext_resource type="Script" path="res://ui/parts/auto_grid.gd" id="4_auto_grid"]
+[ext_resource type="Script" path="res://ui/parts/glass_panel.gd" id="5_glass_panel"]
+[ext_resource type="ShaderMaterial" path="res://ui/materials/glass.tres" id="6_glass"]
+[ext_resource type="PackedScene" path="res://ui/menus/help_step.tscn" id="7_help_step"]
+
+[sub_resource type="Gradient" id="gs"]
+colors = PackedColorArray(0.055, 0.043, 0.078, 0.58, 0.027, 0.02, 0.043, 0.92)
+
+[sub_resource type="GradientTexture2D" id="page"]
+gradient = SubResource("gs")
+width = 256
+height = 256
+fill = 1
+fill_from = Vector2(0.5, 0)
+fill_to = Vector2(0.5, 0.9)
+
+[sub_resource type="Gradient" id="gfoot"]
+offsets = PackedFloat32Array(0, 1)
+colors = PackedColorArray(0.0275, 0.0196, 0.0431, 0, 0.0275, 0.0196, 0.0431, 0.85)
+
+[sub_resource type="GradientTexture2D" id="foot"]
+gradient = SubResource("gfoot")
+width = 4
+height = 128
+fill_from = Vector2(0, 0)
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Gradient" id="ghead"]
+offsets = PackedFloat32Array(0, 0.84, 1)
+colors = PackedColorArray(0.0549, 0.0431, 0.0706, 0.96, 0.0549, 0.0431, 0.0706, 0.96, 0.0549, 0.0431, 0.0706, 0)
+
+[sub_resource type="GradientTexture2D" id="head"]
+gradient = SubResource("ghead")
+width = 4
+height = 128
+fill_from = Vector2(0, 0)
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Gradient" id="gunder"]
+offsets = PackedFloat32Array(0, 1)
+colors = PackedColorArray(0.8941, 0.7647, 0.5255, 1, 0.8941, 0.7647, 0.5255, 0)
+
+[sub_resource type="GradientTexture2D" id="under"]
+gradient = SubResource("gunder")
+width = 128
+height = 4
+fill_from = Vector2(0, 0)
+fill_to = Vector2(1, 0)
+
+[node name="Learn" type="Control"]
+script = ExtResource("1_help")
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 0
+most_width = 1088.0
+theme = ExtResource("2_theme")
+accessibility_name = "Learn"
+
+[node name="Shade" type="TextureRect" parent="."]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+texture = SubResource("page")
+expand_mode = 1
+mouse_filter = 2
+
+[node name="Frame" type="VBoxContainer" parent="."]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/separation = 0
+
+[node name="Bar" type="MarginContainer" parent="Frame"]
+unique_name_in_owner = true
+theme_override_constants/margin_left = 38
+theme_override_constants/margin_top = 13
+theme_override_constants/margin_right = 38
+theme_override_constants/margin_bottom = 10
+
+[node name="Row" type="HBoxContainer" parent="Frame/Bar"]
+theme_override_constants/separation = 16
+
+[node name="Back" type="Button" parent="Frame/Bar/Row"]
+unique_name_in_owner = true
+script = ExtResource("3_ui_button")
+theme_type_variation = &"RoundButton"
+symbol = "back"
+symbol_size = 19
+least = Vector2(38.4, 38.4)
+icon_alignment = 1
+grow = 1.06
+accessibility_name = "Back to the main menu"
+tooltip_text = "Back to the main menu"
+size_flags_vertical = 4
+size_flags_horizontal = 4
+sfx = "ui.back"
+
+[node name="Heading" type="Label" parent="Frame/Bar/Row"]
+unique_name_in_owner = true
+theme_type_variation = &"H1"
+text = "Learn"
+size_flags_horizontal = 3
+
+[node name="Scroll" type="ScrollContainer" parent="Frame"]
+unique_name_in_owner = true
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+follow_focus = true
+
+[node name="Pad" type="MarginContainer" parent="Frame/Scroll"]
+unique_name_in_owner = true
+size_flags_horizontal = 3
+theme_override_constants/margin_left = 38
+theme_override_constants/margin_top = 8
+theme_override_constants/margin_right = 38
+theme_override_constants/margin_bottom = 24
+
+[node name="Body" type="VBoxContainer" parent="Frame/Scroll/Pad"]
+theme_override_constants/separation = 19
+
+[node name="Columns" type="Container" parent="Frame/Scroll/Pad/Body"]
+unique_name_in_owner = true
+script = ExtResource("4_auto_grid")
+columns = 2
+gap = Vector2(19.2, 19.2)
+
+[node name="FirstTurn" type="PanelContainer" parent="Frame/Scroll/Pad/Body/Columns"]
+script = ExtResource("5_glass_panel")
+theme_type_variation = &"GlassWide"
+material = ExtResource("6_glass")
+size_flags_vertical = 3
+
+[node name="Column" type="VBoxContainer" parent="Frame/Scroll/Pad/Body/Columns/FirstTurn"]
+theme_override_constants/separation = 9
+
+[node name="HeadYourfirstturn" type="VBoxContainer" parent="Frame/Scroll/Pad/Body/Columns/FirstTurn/Column"]
+theme_override_constants/separation = 4
+
+[node name="Title" type="Label" parent="Frame/Scroll/Pad/Body/Columns/FirstTurn/Column/HeadYourfirstturn"]
+theme_type_variation = &"H2"
+text = "Your first turn"
+
+[node name="Line" type="TextureRect" parent="Frame/Scroll/Pad/Body/Columns/FirstTurn/Column/HeadYourfirstturn"]
+texture = SubResource("under")
+expand_mode = 1
+mouse_filter = 2
+custom_minimum_size = Vector2(0, 1)
+
+[node name="Steps" type="VBoxContainer" parent="Frame/Scroll/Pad/Body/Columns/FirstTurn/Column"]
+theme_override_constants/separation = 13
+
+[node name="Step1" parent="Frame/Scroll/Pad/Body/Columns/FirstTurn/Column/Steps" instance=ExtResource("7_help_step")]
+number = 1
+title = "Look at your hand"
+text = "Seven cards. Lands make mana, everything else costs it. Two to five lands is a good start."
+
+[node name="Step2" parent="Frame/Scroll/Pad/Body/Columns/FirstTurn/Column/Steps" instance=ExtResource("7_help_step")]
+number = 2
+title = "Play a land"
+text = "One each turn. Click it, or drag it to the table."
+
+[node name="Step3" parent="Frame/Scroll/Pad/Body/Columns/FirstTurn/Column/Steps" instance=ExtResource("7_help_step")]
+number = 3
+title = "Cast something"
+text = "The symbols beside the name of a card are its price: {1}{G} is one green mana and one of any color. Cards you can afford glow."
+
+[node name="Step4" parent="Frame/Scroll/Pad/Body/Columns/FirstTurn/Column/Steps" instance=ExtResource("7_help_step")]
+number = 4
+title = "Attack"
+text = "Creatures wait one turn, then they can attack. Your opponent chooses who blocks."
+
+[node name="Step5" parent="Frame/Scroll/Pad/Body/Columns/FirstTurn/Column/Steps" instance=ExtResource("7_help_step")]
+number = 5
+title = "Pass the turn"
+text = "The bright button always says what happens next. Bring the other side from 20 life to 0 to win."
+
+[node name="Stack" type="PanelContainer" parent="Frame/Scroll/Pad/Body/Columns"]
+script = ExtResource("5_glass_panel")
+theme_type_variation = &"GlassWide"
+material = ExtResource("6_glass")
+size_flags_vertical = 3
+
+[node name="Column" type="VBoxContainer" parent="Frame/Scroll/Pad/Body/Columns/Stack"]
+theme_override_constants/separation = 9
+
+[node name="HeadThestack" type="VBoxContainer" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column"]
+theme_override_constants/separation = 4
+
+[node name="Title" type="Label" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column/HeadThestack"]
+theme_type_variation = &"H2"
+text = "The stack"
+
+[node name="Line" type="TextureRect" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column/HeadThestack"]
+texture = SubResource("under")
+expand_mode = 1
+mouse_filter = 2
+custom_minimum_size = Vector2(0, 1)
+
+[node name="Text" type="Label" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column"]
+theme_type_variation = &"Prose"
+text = "Spells wait on the right side of the screen before they happen, and both players may answer. The newest one is on top and happens first."
+autowrap_mode = 3
+
+[node name="HeadControls" type="VBoxContainer" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column"]
+theme_override_constants/separation = 4
+
+[node name="Title" type="Label" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column/HeadControls"]
+theme_type_variation = &"H2"
+text = "Controls"
+
+[node name="Line" type="TextureRect" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column/HeadControls"]
+texture = SubResource("under")
+expand_mode = 1
+mouse_filter = 2
+custom_minimum_size = Vector2(0, 1)
+
+[node name="Keys" type="VBoxContainer" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column"]
+theme_override_constants/separation = 8
+
+[node name="Key0" type="HBoxContainer" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column/Keys"]
+theme_override_constants/separation = 13
+
+[node name="Keys" type="HBoxContainer" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column/Keys/Key0"]
+theme_override_constants/separation = 5
+custom_minimum_size = Vector2(150, 0)
+alignment = 2
+
+[node name="K0" type="PanelContainer" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column/Keys/Key0/Keys"]
+theme_type_variation = &"Kbd"
+size_flags_vertical = 4
+
+[node name="Text" type="Label" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column/Keys/Key0/Keys/K0"]
+theme_type_variation = &"KbdText"
+text = "Space"
+
+[node name="K1" type="PanelContainer" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column/Keys/Key0/Keys"]
+theme_type_variation = &"Kbd"
+size_flags_vertical = 4
+
+[node name="Text" type="Label" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column/Keys/Key0/Keys/K1"]
+theme_type_variation = &"KbdText"
+text = "Enter"
+
+[node name="Text" type="Label" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column/Keys/Key0"]
+theme_type_variation = &"KeyText"
+text = "Press the bright button"
+size_flags_horizontal = 3
+size_flags_vertical = 4
+autowrap_mode = 3
+
+[node name="Key1" type="HBoxContainer" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column/Keys"]
+theme_override_constants/separation = 13
+
+[node name="Keys" type="HBoxContainer" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column/Keys/Key1"]
+theme_override_constants/separation = 5
+custom_minimum_size = Vector2(150, 0)
+alignment = 2
+
+[node name="K0" type="PanelContainer" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column/Keys/Key1/Keys"]
+theme_type_variation = &"Kbd"
+size_flags_vertical = 4
+
+[node name="Text" type="Label" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column/Keys/Key1/Keys/K0"]
+theme_type_variation = &"KbdText"
+text = "Esc"
+
+[node name="Text" type="Label" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column/Keys/Key1"]
+theme_type_variation = &"KeyText"
+text = "Close, or take back a spell you are casting"
+size_flags_horizontal = 3
+size_flags_vertical = 4
+autowrap_mode = 3
+
+[node name="Key2" type="HBoxContainer" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column/Keys"]
+theme_override_constants/separation = 13
+
+[node name="Keys" type="HBoxContainer" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column/Keys/Key2"]
+theme_override_constants/separation = 5
+custom_minimum_size = Vector2(150, 0)
+alignment = 2
+
+[node name="K0" type="PanelContainer" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column/Keys/Key2/Keys"]
+theme_type_variation = &"Kbd"
+size_flags_vertical = 4
+
+[node name="Text" type="Label" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column/Keys/Key2/Keys/K0"]
+theme_type_variation = &"KbdText"
+text = "Tab"
+
+[node name="Text" type="Label" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column/Keys/Key2"]
+theme_type_variation = &"KeyText"
+text = "Move through every choice in the panel"
+size_flags_horizontal = 3
+size_flags_vertical = 4
+autowrap_mode = 3
+
+[node name="Key3" type="HBoxContainer" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column/Keys"]
+theme_override_constants/separation = 13
+
+[node name="Keys" type="HBoxContainer" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column/Keys/Key3"]
+theme_override_constants/separation = 5
+custom_minimum_size = Vector2(150, 0)
+alignment = 2
+
+[node name="K0" type="PanelContainer" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column/Keys/Key3/Keys"]
+theme_type_variation = &"Kbd"
+size_flags_vertical = 4
+
+[node name="Text" type="Label" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column/Keys/Key3/Keys/K0"]
+theme_type_variation = &"KbdText"
+text = "L"
+
+[node name="Text" type="Label" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column/Keys/Key3"]
+theme_type_variation = &"KeyText"
+text = "Open the match log"
+size_flags_horizontal = 3
+size_flags_vertical = 4
+autowrap_mode = 3
+
+[node name="Key4" type="HBoxContainer" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column/Keys"]
+theme_override_constants/separation = 13
+
+[node name="Keys" type="HBoxContainer" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column/Keys/Key4"]
+theme_override_constants/separation = 5
+custom_minimum_size = Vector2(150, 0)
+alignment = 2
+
+[node name="K0" type="PanelContainer" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column/Keys/Key4/Keys"]
+theme_type_variation = &"Kbd"
+size_flags_vertical = 4
+
+[node name="Text" type="Label" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column/Keys/Key4/Keys/K0"]
+theme_type_variation = &"KbdText"
+text = "Click"
+
+[node name="Text" type="Label" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column/Keys/Key4"]
+theme_type_variation = &"KeyText"
+text = "Play, choose, attack or block"
+size_flags_horizontal = 3
+size_flags_vertical = 4
+autowrap_mode = 3
+
+[node name="Key5" type="HBoxContainer" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column/Keys"]
+theme_override_constants/separation = 13
+
+[node name="Keys" type="HBoxContainer" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column/Keys/Key5"]
+theme_override_constants/separation = 5
+custom_minimum_size = Vector2(150, 0)
+alignment = 2
+
+[node name="K0" type="PanelContainer" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column/Keys/Key5/Keys"]
+theme_type_variation = &"Kbd"
+size_flags_vertical = 4
+
+[node name="Text" type="Label" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column/Keys/Key5/Keys/K0"]
+theme_type_variation = &"KbdText"
+text = "Hold"
+
+[node name="K1" type="PanelContainer" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column/Keys/Key5/Keys"]
+theme_type_variation = &"Kbd"
+size_flags_vertical = 4
+
+[node name="Text" type="Label" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column/Keys/Key5/Keys/K1"]
+theme_type_variation = &"KbdText"
+text = "Right click"
+
+[node name="Text" type="Label" parent="Frame/Scroll/Pad/Body/Columns/Stack/Column/Keys/Key5"]
+theme_type_variation = &"KeyText"
+text = "Read a card up close"
+size_flags_horizontal = 3
+size_flags_vertical = 4
+autowrap_mode = 3
+
+[node name="Keywords" type="PanelContainer" parent="Frame/Scroll/Pad/Body"]
+script = ExtResource("5_glass_panel")
+theme_type_variation = &"GlassWide"
+material = ExtResource("6_glass")
+size_flags_vertical = 3
+
+[node name="Column" type="VBoxContainer" parent="Frame/Scroll/Pad/Body/Keywords"]
+theme_override_constants/separation = 9
+
+[node name="HeadKeywords" type="VBoxContainer" parent="Frame/Scroll/Pad/Body/Keywords/Column"]
+theme_override_constants/separation = 4
+
+[node name="Title" type="Label" parent="Frame/Scroll/Pad/Body/Keywords/Column/HeadKeywords"]
+theme_type_variation = &"H2"
+text = "Keywords"
+
+[node name="Line" type="TextureRect" parent="Frame/Scroll/Pad/Body/Keywords/Column/HeadKeywords"]
+texture = SubResource("under")
+expand_mode = 1
+mouse_filter = 2
+custom_minimum_size = Vector2(0, 1)
+
+[node name="Words" type="Container" parent="Frame/Scroll/Pad/Body/Keywords/Column"]
+unique_name_in_owner = true
+script = ExtResource("4_auto_grid")
+least_width = 272.0
+gap = Vector2(28.8, 14.4)
+fill = true

@@ -1,0 +1,98 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ui/menus/menu_choice.gd" id="1_menu_choice"]
+[ext_resource type="Script" path="res://ui/parts/ui_icon.gd" id="2_ui_icon"]
+
+[sub_resource type="Gradient" id="gglow"]
+offsets = PackedFloat32Array(0, 0.8)
+colors = PackedColorArray(1.0000, 0.7451, 0.3725, 0.26, 1.0000, 0.7451, 0.3725, 0)
+
+[sub_resource type="GradientTexture2D" id="glow"]
+gradient = SubResource("gglow")
+width = 128
+height = 4
+fill_from = Vector2(0, 0)
+fill_to = Vector2(1, 0)
+
+[sub_resource type="Gradient" id="gline"]
+offsets = PackedFloat32Array(0, 0.55, 1)
+colors = PackedColorArray(0.8941, 0.7647, 0.5255, 1, 0.8941, 0.7647, 0.5255, 0.3, 0.8941, 0.7647, 0.5255, 0)
+
+[sub_resource type="GradientTexture2D" id="line"]
+gradient = SubResource("gline")
+width = 128
+height = 4
+fill_from = Vector2(0, 0)
+fill_to = Vector2(1, 0)
+
+[node name="Choice" type="Button"]
+script = ExtResource("1_menu_choice")
+theme_type_variation = &"ChoiceRow"
+
+[node name="Pad" type="MarginContainer" parent="."]
+unique_name_in_owner = true
+theme_override_constants/margin_left = 0
+theme_override_constants/margin_top = 8
+theme_override_constants/margin_right = 6
+theme_override_constants/margin_bottom = 8
+
+[node name="Row" type="HBoxContainer" parent="Pad"]
+theme_override_constants/separation = 16
+
+[node name="GemBox" type="Control" parent="Pad/Row"]
+custom_minimum_size = Vector2(14, 14)
+size_flags_vertical = 4
+mouse_filter = 2
+
+[node name="Gem" type="Panel" parent="Pad/Row/GemBox"]
+unique_name_in_owner = true
+theme_type_variation = &"ChoiceGem"
+offset_left = 3
+offset_top = 3
+offset_right = 11
+offset_bottom = 11
+rotation = 0.7854
+pivot_offset_ratio = Vector2(0.5, 0.5)
+
+[node name="Words" type="VBoxContainer" parent="Pad/Row"]
+theme_override_constants/separation = 0
+size_flags_horizontal = 3
+alignment = 1
+
+[node name="Title" type="Label" parent="Pad/Row/Words"]
+unique_name_in_owner = true
+theme_type_variation = &"ChoiceName"
+
+[node name="Hint" type="Label" parent="Pad/Row/Words"]
+unique_name_in_owner = true
+theme_type_variation = &"Small"
+
+[node name="Sign" type="TextureRect" parent="Pad/Row"]
+unique_name_in_owner = true
+script = ExtResource("2_ui_icon")
+symbol = "swords"
+pixels = 22
+modulate = Color(0.894, 0.765, 0.525, 1)
+size_flags_vertical = 4
+
+[node name="Glow" type="TextureRect" parent="."]
+unique_name_in_owner = true
+texture = SubResource("glow")
+expand_mode = 1
+mouse_filter = 2
+show_behind_parent = true
+layout_mode = 1
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -19
+
+[node name="Line" type="TextureRect" parent="."]
+unique_name_in_owner = true
+texture = SubResource("line")
+expand_mode = 1
+mouse_filter = 2
+layout_mode = 1
+anchor_top = 1.0
+anchor_bottom = 1.0
+anchor_right = 1.0
+offset_top = -1

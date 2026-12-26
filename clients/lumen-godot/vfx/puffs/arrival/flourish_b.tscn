@@ -1,0 +1,142 @@
+[gd_scene format=3 uid="uid://dhot4k1nruxbr"]
+
+[ext_resource type="Script" path="res://vfx/particles/spray.gd" id="layer"]
+[ext_resource type="QuadMesh" path="res://vfx/particles/light_quad.tres" id="light"]
+[ext_resource type="QuadMesh" path="res://vfx/particles/matter_quad.tres" id="matter"]
+[ext_resource type="Script" path="res://vfx/particles/puff.gd" id="puff"]
+[ext_resource type="Shader" path="res://vfx/particles/spray.gdshader" id="spray"]
+
+[sub_resource type="ShaderMaterial" id="Moths"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 25
+shader_parameter/mode = 4
+shader_parameter/color_a = Color(0.4784, 0.3333, 0.7216, 1)
+shader_parameter/color_b = Color(0.2275, 0.1333, 0.3922, 1)
+shader_parameter/glows = false
+shader_parameter/size = Vector2(0.09, 0.17)
+shader_parameter/spin = 24.0
+shader_parameter/life = Vector2(1, 1.9)
+shader_parameter/delay = Vector2(0, 0.25)
+shader_parameter/radius = 0.8
+shader_parameter/around = 1.8
+shader_parameter/rise = Vector2(0.9, 2.4)
+shader_parameter/drag = 1.0
+shader_parameter/turbulence = 0.5
+
+[sub_resource type="ShaderMaterial" id="Smoke"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 9
+shader_parameter/sprite_b = 10
+shader_parameter/sprite_c = 11
+shader_parameter/sprite_d = 12
+shader_parameter/color_a = Color(0.2275, 0.1529, 0.3216, 1)
+shader_parameter/color_b = Color(0.102, 0.07059, 0.1569, 1)
+shader_parameter/alpha = 0.75
+shader_parameter/glows = false
+shader_parameter/size = Vector2(0.22, 0.4)
+shader_parameter/grow = 1.9
+shader_parameter/spin = 1.0
+shader_parameter/life = Vector2(0.8, 1.5)
+shader_parameter/radius = 0.85
+shader_parameter/inner = 1.0
+shader_parameter/outward = Vector2(0.2, 0.9)
+shader_parameter/around = 0.9
+shader_parameter/rise = Vector2(0.1, 0.5)
+shader_parameter/drag = 1.6
+
+[sub_resource type="ShaderMaterial" id="Wisps"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 29
+shader_parameter/sprite_b = 30
+shader_parameter/color_a = Color(1.612, 0.5898, 0.2055, 1)
+shader_parameter/color_b = Color(1.464, 1.018, 0.284, 1)
+shader_parameter/alpha = 0.5
+shader_parameter/size = Vector2(0.25, 0.42)
+shader_parameter/grow = 1.4
+shader_parameter/life = Vector2(0.6, 1.2)
+shader_parameter/delay = Vector2(0, 0.2)
+shader_parameter/radius = 0.8
+shader_parameter/inner = 1.0
+shader_parameter/rise = Vector2(0.5, 1.2)
+shader_parameter/drag = 1.0
+
+[sub_resource type="ShaderMaterial" id="Embers"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 2
+shader_parameter/color_a = Color(1.612, 0.5898, 0.2055, 1)
+shader_parameter/color_b = Color(1.464, 1.018, 0.284, 1)
+shader_parameter/size = Vector2(0.02, 0.045)
+shader_parameter/life = Vector2(0.7, 1.4)
+shader_parameter/delay = Vector2(0, 0.35)
+shader_parameter/radius = 0.9
+shader_parameter/rise = Vector2(0.5, 1.8)
+shader_parameter/drag = 0.9
+shader_parameter/turbulence = 0.4
+
+[node name="FlourishB" type="Node3D"]
+script = ExtResource("puff")
+
+[node name="Moths" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 15
+lifetime = 2.15
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Moths")
+draw_pass_1 = ExtResource("matter")
+script = ExtResource("layer")
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.27, 0)
+
+[node name="Smoke" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 18
+lifetime = 1.5
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Smoke")
+draw_pass_1 = ExtResource("matter")
+script = ExtResource("layer")
+
+[node name="Wisps" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 10
+lifetime = 1.4
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Wisps")
+draw_pass_1 = ExtResource("light")
+script = ExtResource("layer")
+tone_a = 2
+tone_b = 4
+
+[node name="Embers" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 24
+lifetime = 1.75
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Embers")
+draw_pass_1 = ExtResource("light")
+script = ExtResource("layer")
+tone_a = 2
+tone_b = 4

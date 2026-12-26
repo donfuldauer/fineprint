@@ -1,0 +1,10 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://game/match/match_flow.gd" id="1"]
+[ext_resource type="PackedScene" path="res://game/table/table.tscn" id="2"]
+
+[node name="Match" type="Node" node_paths=PackedStringArray("table")]
+script = ExtResource("1")
+table = NodePath("Table")
+
+[node name="Table" parent="." instance=ExtResource("2")]

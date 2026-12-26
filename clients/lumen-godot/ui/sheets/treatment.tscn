@@ -1,0 +1,26 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ui/parts/ui_button.gd" id="1_ui_button"]
+
+[node name="Treatment" type="Button"]
+script = ExtResource("1_ui_button")
+theme_type_variation = &"Flat"
+toggle_mode = true
+
+[node name="Column" type="VBoxContainer" parent="."]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/separation = 5
+
+[node name="Slot" type="MarginContainer" parent="Column"]
+unique_name_in_owner = true
+
+[node name="Label" type="Label" parent="Column"]
+unique_name_in_owner = true
+theme_type_variation = &"Caption"
+horizontal_alignment = 1
+autowrap_mode = 3
+theme_override_font_sizes/font_size = 12

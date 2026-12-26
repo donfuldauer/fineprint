@@ -1,0 +1,7 @@
+.godot/
+rust/target/
+/bin/
+/build/
+/shared/
+/test-results/
+*.translation

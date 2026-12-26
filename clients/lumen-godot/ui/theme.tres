@@ -1,0 +1,4909 @@
+[gd_resource type="Theme" format=3]
+
+[ext_resource type="FontVariation" path="res://ui/type/ui.tres" id="1_iag4h"]
+[ext_resource type="FontVariation" path="res://ui/type/prose_italic.tres" id="2_8v3t1"]
+[ext_resource type="FontVariation" path="res://ui/type/title_700.tres" id="3_0xrcv"]
+[ext_resource type="FontVariation" path="res://ui/type/title_wide.tres" id="4_o3grh"]
+[ext_resource type="FontVariation" path="res://ui/type/ui_650.tres" id="5_2d6lx"]
+[ext_resource type="Script" path="res://ui/parts/plate_layer.gd" id="6_6eqeh"]
+[ext_resource type="Script" path="res://ui/parts/plate_box.gd" id="7_qx2h7"]
+[ext_resource type="FontVariation" path="res://ui/type/ui_600.tres" id="8_p22xw"]
+[ext_resource type="FontVariation" path="res://ui/type/title.tres" id="9_rkkq4"]
+[ext_resource type="FontVariation" path="res://ui/type/ui_700.tres" id="10_8dcbj"]
+[ext_resource type="FontVariation" path="res://ui/type/prose.tres" id="11_4f1vg"]
+[ext_resource type="FontVariation" path="res://ui/type/title_750.tres" id="12_mjtt5"]
+[ext_resource type="Texture2D" path="res://ui/shapes/thumb.svg" id="13_2kqek"]
+[ext_resource type="FontVariation" path="res://ui/type/ui_750.tres" id="14_5hoqc"]
+[ext_resource type="FontVariation" path="res://ui/type/title_wider.tres" id="15_rjlhu"]
+[ext_resource type="FontVariation" path="res://ui/type/title_560.tres" id="16_p7okc"]
+
+[sub_resource type="Gradient" id="Gradient_ukikx"]
+colors = PackedColorArray(0.89411765, 0.7647059, 0.5254902, 0.45, 0.5529412, 0.42352942, 0.23529412, 0.45)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_07r1r"]
+gradient = SubResource("Gradient_ukikx")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_tdyqp"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_07r1r")
+
+[sub_resource type="Gradient" id="Gradient_o65j8"]
+colors = PackedColorArray(0.16470589, 0.14117648, 0.16470589, 1, 0.09019608, 0.078431375, 0.101960786, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_llaf7"]
+gradient = SubResource("Gradient_o65j8")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_77ubk"]
+script = ExtResource("6_6eqeh")
+inset = 1.0
+texture = SubResource("GradientTexture2D_llaf7")
+
+[sub_resource type="StyleBox" id="StyleBox_75air"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 18.0
+content_margin_top = 6.0
+content_margin_right = 18.0
+content_margin_bottom = 6.0
+script = ExtResource("7_qx2h7")
+shape = 1
+radii = Vector4(0, 0, 0, 0)
+cut = 9.6
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_tdyqp"), SubResource("Resource_77ubk")])
+
+[sub_resource type="Resource" id="Resource_qa07h"]
+script = ExtResource("6_6eqeh")
+blur = 9.0
+outside = true
+color = Color(1, 0.8352941, 0.5411765, 0.9)
+
+[sub_resource type="Resource" id="Resource_yvw5d"]
+script = ExtResource("6_6eqeh")
+inset = -1.0
+width = 1.5
+
+[sub_resource type="StyleBox" id="StyleBox_jcbc7"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+shape = 1
+radii = Vector4(0, 0, 0, 0)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_qa07h"), SubResource("Resource_yvw5d")])
+
+[sub_resource type="Gradient" id="Gradient_u4508"]
+colors = PackedColorArray(1, 0.95, 0.66, 1, 0.6901961, 0.5294118, 0.29411766, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_dutwl"]
+gradient = SubResource("Gradient_u4508")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_iahsj"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_dutwl")
+
+[sub_resource type="Gradient" id="Gradient_1xbet"]
+colors = PackedColorArray(0.2901961, 0.24705882, 0.2784314, 1, 0.13333334, 0.11372549, 0.14901961, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_mrka3"]
+gradient = SubResource("Gradient_1xbet")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_cx16i"]
+script = ExtResource("6_6eqeh")
+inset = 1.0
+texture = SubResource("GradientTexture2D_mrka3")
+
+[sub_resource type="StyleBox" id="StyleBox_twr70"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 18.0
+content_margin_top = 6.0
+content_margin_right = 18.0
+content_margin_bottom = 6.0
+script = ExtResource("7_qx2h7")
+shape = 1
+radii = Vector4(0, 0, 0, 0)
+cut = 9.6
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_iahsj"), SubResource("Resource_cx16i")])
+
+[sub_resource type="Gradient" id="Gradient_vn7du"]
+colors = PackedColorArray(1, 0.9411765, 0.8039216, 1, 0.89411765, 0.7647059, 0.5254902, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_2fdgp"]
+gradient = SubResource("Gradient_vn7du")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_lonxp"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_2fdgp")
+
+[sub_resource type="Gradient" id="Gradient_n6dg4"]
+colors = PackedColorArray(0.3529412, 0.2901961, 0.3137255, 1, 0.17254902, 0.14509805, 0.1882353, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_oood7"]
+gradient = SubResource("Gradient_n6dg4")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_rbsek"]
+script = ExtResource("6_6eqeh")
+inset = 1.0
+texture = SubResource("GradientTexture2D_oood7")
+
+[sub_resource type="StyleBox" id="StyleBox_koi0u"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 18.0
+content_margin_top = 6.0
+content_margin_right = 18.0
+content_margin_bottom = 6.0
+script = ExtResource("7_qx2h7")
+shape = 1
+radii = Vector4(0, 0, 0, 0)
+cut = 9.6
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_lonxp"), SubResource("Resource_rbsek")])
+
+[sub_resource type="Gradient" id="Gradient_6v1ey"]
+colors = PackedColorArray(0.89411765, 0.7647059, 0.5254902, 1, 0.5529412, 0.42352942, 0.23529412, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_etwc6"]
+gradient = SubResource("Gradient_6v1ey")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_g7twm"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_etwc6")
+
+[sub_resource type="Gradient" id="Gradient_2nhc5"]
+colors = PackedColorArray(0.23137255, 0.19607843, 0.22352941, 1, 0.105882354, 0.09019608, 0.11764706, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_402gk"]
+gradient = SubResource("Gradient_2nhc5")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_dpw3f"]
+script = ExtResource("6_6eqeh")
+inset = 1.0
+texture = SubResource("GradientTexture2D_402gk")
+
+[sub_resource type="StyleBox" id="StyleBox_ssrme"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 18.0
+content_margin_top = 6.0
+content_margin_right = 18.0
+content_margin_bottom = 6.0
+script = ExtResource("7_qx2h7")
+shape = 1
+radii = Vector4(0, 0, 0, 0)
+cut = 9.6
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_g7twm"), SubResource("Resource_dpw3f")])
+
+[sub_resource type="Gradient" id="Gradient_rf4b1"]
+colors = PackedColorArray(1, 0.9411765, 0.8039216, 1, 0.89411765, 0.7647059, 0.5254902, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_gpfcu"]
+gradient = SubResource("Gradient_rf4b1")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_emw1l"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_gpfcu")
+
+[sub_resource type="Gradient" id="Gradient_pj3c5"]
+colors = PackedColorArray(0.3529412, 0.2901961, 0.3137255, 1, 0.17254902, 0.14509805, 0.1882353, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_ugiue"]
+gradient = SubResource("Gradient_pj3c5")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_lqv0v"]
+script = ExtResource("6_6eqeh")
+inset = 1.0
+texture = SubResource("GradientTexture2D_ugiue")
+
+[sub_resource type="StyleBox" id="StyleBox_bmnn3"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 18.0
+content_margin_top = 6.0
+content_margin_right = 18.0
+content_margin_bottom = 6.0
+script = ExtResource("7_qx2h7")
+shape = 1
+radii = Vector4(0, 0, 0, 0)
+cut = 9.6
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_emw1l"), SubResource("Resource_lqv0v")])
+
+[sub_resource type="Resource" id="Resource_rus7o"]
+script = ExtResource("6_6eqeh")
+color = Color(0.023529412, 0.019607844, 0.03529412, 0.3)
+
+[sub_resource type="Resource" id="Resource_f7uqi"]
+script = ExtResource("6_6eqeh")
+width = 1.0
+color = Color(0.89411765, 0.7647059, 0.5254902, 0.1)
+
+[sub_resource type="StyleBox" id="StyleBox_68ol3"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 12.0
+content_margin_top = 4.0
+content_margin_right = 12.0
+content_margin_bottom = 4.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(99, 99, 99, 99)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_rus7o"), SubResource("Resource_f7uqi")])
+
+[sub_resource type="Resource" id="Resource_2csrx"]
+script = ExtResource("6_6eqeh")
+inset = -7.0
+width = 4.0
+color = Color(0, 0, 0, 0.5)
+
+[sub_resource type="Resource" id="Resource_wf8nx"]
+script = ExtResource("6_6eqeh")
+inset = -5.0
+width = 2.0
+color = Color(1, 0.9411765, 0.8039216, 1)
+
+[sub_resource type="StyleBox" id="StyleBox_04j4i"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(99, 99, 99, 99)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_2csrx"), SubResource("Resource_wf8nx")])
+
+[sub_resource type="Resource" id="Resource_yma3t"]
+script = ExtResource("6_6eqeh")
+color = Color(0.023529412, 0.019607844, 0.03529412, 0.5)
+
+[sub_resource type="Resource" id="Resource_4r3us"]
+script = ExtResource("6_6eqeh")
+width = 1.0
+color = Color(1, 0.9411765, 0.8039216, 1)
+
+[sub_resource type="StyleBox" id="StyleBox_62x5m"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 12.0
+content_margin_top = 4.0
+content_margin_right = 12.0
+content_margin_bottom = 4.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(99, 99, 99, 99)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_yma3t"), SubResource("Resource_4r3us")])
+
+[sub_resource type="Gradient" id="Gradient_h3hnd"]
+colors = PackedColorArray(1, 0.9411765, 0.7764706, 1, 0.91764706, 0.6862745, 0.34509805, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_jcacb"]
+gradient = SubResource("Gradient_h3hnd")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_h0ss8"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_jcacb")
+
+[sub_resource type="StyleBox" id="StyleBox_xa8uw"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 12.0
+content_margin_top = 4.0
+content_margin_right = 12.0
+content_margin_bottom = 4.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(99, 99, 99, 99)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_h0ss8")])
+
+[sub_resource type="Resource" id="Resource_gbtna"]
+script = ExtResource("6_6eqeh")
+color = Color(0.023529412, 0.019607844, 0.03529412, 0.5)
+
+[sub_resource type="Resource" id="Resource_hanov"]
+script = ExtResource("6_6eqeh")
+width = 1.0
+color = Color(0.89411765, 0.7647059, 0.5254902, 0.26)
+
+[sub_resource type="StyleBox" id="StyleBox_uqrc6"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 12.0
+content_margin_top = 4.0
+content_margin_right = 12.0
+content_margin_bottom = 4.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(99, 99, 99, 99)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_gbtna"), SubResource("Resource_hanov")])
+
+[sub_resource type="Gradient" id="Gradient_hwkbn"]
+colors = PackedColorArray(1, 0.8862745, 0.6431373, 1, 0.8666667, 0.60784316, 0.2509804, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_a3tb1"]
+gradient = SubResource("Gradient_hwkbn")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_8o8pe"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_a3tb1")
+
+[sub_resource type="StyleBox" id="StyleBox_e02lp"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 12.0
+content_margin_top = 4.0
+content_margin_right = 12.0
+content_margin_bottom = 4.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(99, 99, 99, 99)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_8o8pe")])
+
+[sub_resource type="StyleBox" id="StyleBox_tpxi8"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 4.0
+content_margin_top = 4.0
+content_margin_right = 4.0
+content_margin_bottom = 4.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(99, 99, 99, 99)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_rus7o"), SubResource("Resource_f7uqi")])
+
+[sub_resource type="StyleBox" id="StyleBox_skrj5"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 4.0
+content_margin_top = 0.0
+content_margin_right = 4.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(99, 99, 99, 99)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_2csrx"), SubResource("Resource_wf8nx")])
+
+[sub_resource type="StyleBox" id="StyleBox_hlkvg"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 4.0
+content_margin_top = 4.0
+content_margin_right = 4.0
+content_margin_bottom = 4.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(99, 99, 99, 99)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_yma3t"), SubResource("Resource_4r3us")])
+
+[sub_resource type="StyleBox" id="StyleBox_cqqo0"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 4.0
+content_margin_top = 4.0
+content_margin_right = 4.0
+content_margin_bottom = 4.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(99, 99, 99, 99)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_h0ss8")])
+
+[sub_resource type="StyleBox" id="StyleBox_dyq1x"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 4.0
+content_margin_top = 4.0
+content_margin_right = 4.0
+content_margin_bottom = 4.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(99, 99, 99, 99)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_gbtna"), SubResource("Resource_hanov")])
+
+[sub_resource type="StyleBox" id="StyleBox_jxs48"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 4.0
+content_margin_top = 4.0
+content_margin_right = 4.0
+content_margin_bottom = 4.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(99, 99, 99, 99)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_8o8pe")])
+
+[sub_resource type="Resource" id="Resource_13txo"]
+script = ExtResource("6_6eqeh")
+width = 1.0
+color = Color(0.89411765, 0.7647059, 0.5254902, 1)
+
+[sub_resource type="StyleBox" id="StyleBox_4mdn0"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(0, 0, 0, 0)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_13txo")])
+
+[sub_resource type="Resource" id="Resource_ae7xo"]
+script = ExtResource("6_6eqeh")
+blur = 14.0
+outside = true
+color = Color(1, 0.70980394, 0.3019608, 1)
+
+[sub_resource type="Gradient" id="Gradient_3ooab"]
+colors = PackedColorArray(1, 0.9647059, 0.8627451, 1, 1, 0.70980394, 0.3019608, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_dwhj6"]
+gradient = SubResource("Gradient_3ooab")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_efid5"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_dwhj6")
+
+[sub_resource type="StyleBox" id="StyleBox_fsk45"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(0, 0, 0, 0)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_ae7xo"), SubResource("Resource_efid5")])
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_cpams"]
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_ea1hf"]
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_348nv"]
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_f266t"]
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_c0qxu"]
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_tojwm"]
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_0iwoi"]
+content_margin_left = 6.0
+content_margin_top = 2.0
+content_margin_right = 6.0
+content_margin_bottom = 2.0
+
+[sub_resource type="Resource" id="Resource_iipds"]
+script = ExtResource("6_6eqeh")
+inset = -7.0
+width = 4.0
+color = Color(0, 0, 0, 0.5)
+
+[sub_resource type="Resource" id="Resource_mpv4p"]
+script = ExtResource("6_6eqeh")
+inset = -5.0
+width = 2.0
+color = Color(1, 0.9411765, 0.8039216, 1)
+
+[sub_resource type="StyleBox" id="StyleBox_0v4v1"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(8, 8, 8, 8)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_iipds"), SubResource("Resource_mpv4p")])
+
+[sub_resource type="Resource" id="Resource_586up"]
+script = ExtResource("6_6eqeh")
+color = Color(1, 0.8392157, 0.54901963, 0.2)
+
+[sub_resource type="StyleBox" id="StyleBox_r01r7"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 6.0
+content_margin_top = 2.0
+content_margin_right = 6.0
+content_margin_bottom = 2.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(4, 4, 4, 4)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_586up")])
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_d5gio"]
+content_margin_left = 6.0
+content_margin_top = 2.0
+content_margin_right = 6.0
+content_margin_bottom = 2.0
+
+[sub_resource type="Resource" id="Resource_drntq"]
+script = ExtResource("6_6eqeh")
+inset = -2.5
+color = Color(0.65882355, 0.52156866, 0.30980393, 1)
+
+[sub_resource type="Resource" id="Resource_h6ihv"]
+script = ExtResource("6_6eqeh")
+inset = -1.5
+color = Color(0.09019608, 0.07058824, 0.05882353, 1)
+
+[sub_resource type="Gradient" id="Gradient_d8vu0"]
+colors = PackedColorArray(0.48235294, 0.42352942, 0.3372549, 1, 0.23529412, 0.19607843, 0.15686275, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_klvcj"]
+gradient = SubResource("Gradient_d8vu0")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_rgkxd"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_klvcj")
+
+[sub_resource type="StyleBox" id="StyleBox_o5wg0"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(0.5, 0.5, 0.5, 0.5)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_drntq"), SubResource("Resource_h6ihv"), SubResource("Resource_rgkxd")])
+
+[sub_resource type="Resource" id="Resource_nim6h"]
+script = ExtResource("6_6eqeh")
+inset = -3.0
+blur = 18.0
+outside = true
+color = Color(1, 0.70980394, 0.3019608, 1)
+
+[sub_resource type="Resource" id="Resource_2bwvh"]
+script = ExtResource("6_6eqeh")
+inset = -2.5
+color = Color(1, 0.8862745, 0.627451, 1)
+
+[sub_resource type="Resource" id="Resource_d332n"]
+script = ExtResource("6_6eqeh")
+inset = -1.5
+color = Color(0.09019608, 0.07058824, 0.05882353, 1)
+
+[sub_resource type="Gradient" id="Gradient_ke01x"]
+colors = PackedColorArray(1, 0.9843137, 0.9098039, 1, 1, 0.67058825, 0.22745098, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_pyqu7"]
+gradient = SubResource("Gradient_ke01x")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_rur8d"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_pyqu7")
+
+[sub_resource type="StyleBox" id="StyleBox_l7128"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(0.5, 0.5, 0.5, 0.5)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_nim6h"), SubResource("Resource_2bwvh"), SubResource("Resource_d332n"), SubResource("Resource_rur8d")])
+
+[sub_resource type="Gradient" id="Gradient_8f2ts"]
+colors = PackedColorArray(1, 0.76862746, 0.6901961, 1, 0.6039216, 0.23137255, 0.18039216, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_woidl"]
+gradient = SubResource("Gradient_8f2ts")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_6df2r"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_woidl")
+
+[sub_resource type="Gradient" id="Gradient_k8j7m"]
+colors = PackedColorArray(0.41960785, 0.17254902, 0.15294118, 1, 0.20784314, 0.08235294, 0.09019608, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_ix8nm"]
+gradient = SubResource("Gradient_k8j7m")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_ujw5i"]
+script = ExtResource("6_6eqeh")
+inset = 1.0
+texture = SubResource("GradientTexture2D_ix8nm")
+
+[sub_resource type="StyleBox" id="StyleBox_3flmr"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 18.0
+content_margin_top = 6.0
+content_margin_right = 18.0
+content_margin_bottom = 6.0
+script = ExtResource("7_qx2h7")
+shape = 1
+radii = Vector4(0, 0, 0, 0)
+cut = 9.6
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_6df2r"), SubResource("Resource_ujw5i")])
+
+[sub_resource type="Gradient" id="Gradient_1n3lq"]
+colors = PackedColorArray(1, 0.6156863, 0.5254902, 1, 0.48235294, 0.18431373, 0.14509805, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_6wova"]
+gradient = SubResource("Gradient_1n3lq")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_0ij8a"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_6wova")
+
+[sub_resource type="Gradient" id="Gradient_s37nu"]
+colors = PackedColorArray(0.3372549, 0.13725491, 0.12156863, 1, 0.16470589, 0.06666667, 0.07058824, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_cnard"]
+gradient = SubResource("Gradient_s37nu")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_5ebxq"]
+script = ExtResource("6_6eqeh")
+inset = 1.0
+texture = SubResource("GradientTexture2D_cnard")
+
+[sub_resource type="StyleBox" id="StyleBox_mxpo2"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 18.0
+content_margin_top = 6.0
+content_margin_right = 18.0
+content_margin_bottom = 6.0
+script = ExtResource("7_qx2h7")
+shape = 1
+radii = Vector4(0, 0, 0, 0)
+cut = 9.6
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_0ij8a"), SubResource("Resource_5ebxq")])
+
+[sub_resource type="Gradient" id="Gradient_nxi8o"]
+colors = PackedColorArray(1, 0.76862746, 0.6901961, 1, 0.6039216, 0.23137255, 0.18039216, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_lpn2u"]
+gradient = SubResource("Gradient_nxi8o")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_k7uil"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_lpn2u")
+
+[sub_resource type="Gradient" id="Gradient_idjc4"]
+colors = PackedColorArray(0.41960785, 0.17254902, 0.15294118, 1, 0.20784314, 0.08235294, 0.09019608, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_xc3nl"]
+gradient = SubResource("Gradient_idjc4")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_5yivr"]
+script = ExtResource("6_6eqeh")
+inset = 1.0
+texture = SubResource("GradientTexture2D_xc3nl")
+
+[sub_resource type="StyleBox" id="StyleBox_5wibb"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 18.0
+content_margin_top = 6.0
+content_margin_right = 18.0
+content_margin_bottom = 6.0
+script = ExtResource("7_qx2h7")
+shape = 1
+radii = Vector4(0, 0, 0, 0)
+cut = 9.6
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_k7uil"), SubResource("Resource_5yivr")])
+
+[sub_resource type="Resource" id="Resource_y82us"]
+script = ExtResource("6_6eqeh")
+offset = Vector2(0, 14)
+blur = 30.0
+outside = true
+color = Color(0, 0, 0, 0.67)
+
+[sub_resource type="StyleBox" id="StyleBox_ugb31"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(8, 8, 8, 8)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_y82us")])
+
+[sub_resource type="Resource" id="Resource_rjrv3"]
+script = ExtResource("6_6eqeh")
+offset = Vector2(0, 14)
+blur = 30.0
+outside = true
+color = Color(0, 0, 0, 0.67)
+
+[sub_resource type="Resource" id="Resource_81xbj"]
+script = ExtResource("6_6eqeh")
+inset = -2.0
+blur = 34.0
+outside = true
+color = Color(1, 0.7529412, 0.37254903, 1)
+
+[sub_resource type="Resource" id="Resource_y1cng"]
+script = ExtResource("6_6eqeh")
+inset = -4.0
+width = 2.0
+color = Color(1, 0.9411765, 0.8039216, 1)
+
+[sub_resource type="StyleBox" id="StyleBox_clu6g"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(8, 8, 8, 8)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_rjrv3"), SubResource("Resource_81xbj"), SubResource("Resource_y1cng")])
+
+[sub_resource type="Resource" id="Resource_7iqr0"]
+script = ExtResource("6_6eqeh")
+color = Color(0.023529412, 0.019607844, 0.03529412, 0.6)
+
+[sub_resource type="Gradient" id="Gradient_tlrjv"]
+offsets = PackedFloat32Array(0, 0.15)
+colors = PackedColorArray(0, 0, 0, 0.5, 0, 0, 0, 0)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_24btm"]
+gradient = SubResource("Gradient_tlrjv")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_x1pvo"]
+script = ExtResource("6_6eqeh")
+width = 3.0
+texture = SubResource("GradientTexture2D_24btm")
+
+[sub_resource type="Resource" id="Resource_el1u2"]
+script = ExtResource("6_6eqeh")
+width = 1.0
+color = Color(0.89411765, 0.7647059, 0.5254902, 0.26)
+
+[sub_resource type="StyleBox" id="StyleBox_68mif"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 12.0
+content_margin_top = 0.0
+content_margin_right = 12.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(4, 4, 4, 4)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_7iqr0"), SubResource("Resource_x1pvo"), SubResource("Resource_el1u2")])
+
+[sub_resource type="Resource" id="Resource_sb2p3"]
+script = ExtResource("6_6eqeh")
+color = Color(0.023529412, 0.019607844, 0.03529412, 0.6)
+
+[sub_resource type="Gradient" id="Gradient_n6nr3"]
+offsets = PackedFloat32Array(0, 0.15)
+colors = PackedColorArray(0, 0, 0, 0.5, 0, 0, 0, 0)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_deund"]
+gradient = SubResource("Gradient_n6nr3")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_0plt0"]
+script = ExtResource("6_6eqeh")
+width = 3.0
+texture = SubResource("GradientTexture2D_deund")
+
+[sub_resource type="Resource" id="Resource_hh11v"]
+script = ExtResource("6_6eqeh")
+width = 1.0
+color = Color(1, 0.5019608, 0.4, 1)
+
+[sub_resource type="StyleBox" id="StyleBox_6trpq"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 12.0
+content_margin_top = 0.0
+content_margin_right = 12.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(4, 4, 4, 4)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_sb2p3"), SubResource("Resource_0plt0"), SubResource("Resource_hh11v")])
+
+[sub_resource type="Resource" id="Resource_ec0qk"]
+script = ExtResource("6_6eqeh")
+blur = 18.0
+outside = true
+color = Color(1, 0.74509805, 0.37254903, 0.3)
+
+[sub_resource type="Resource" id="Resource_u817c"]
+script = ExtResource("6_6eqeh")
+color = Color(0.023529412, 0.019607844, 0.03529412, 0.6)
+
+[sub_resource type="Gradient" id="Gradient_6qpyu"]
+offsets = PackedFloat32Array(0, 0.15)
+colors = PackedColorArray(0, 0, 0, 0.5, 0, 0, 0, 0)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_oasy5"]
+gradient = SubResource("Gradient_6qpyu")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_h4hu4"]
+script = ExtResource("6_6eqeh")
+width = 3.0
+texture = SubResource("GradientTexture2D_oasy5")
+
+[sub_resource type="Resource" id="Resource_63nwq"]
+script = ExtResource("6_6eqeh")
+width = 1.0
+color = Color(0.89411765, 0.7647059, 0.5254902, 1)
+
+[sub_resource type="StyleBox" id="StyleBox_skqwp"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 12.0
+content_margin_top = 0.0
+content_margin_right = 12.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(4, 4, 4, 4)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_ec0qk"), SubResource("Resource_u817c"), SubResource("Resource_h4hu4"), SubResource("Resource_63nwq")])
+
+[sub_resource type="Resource" id="Resource_sb3ux"]
+script = ExtResource("6_6eqeh")
+color = Color(0.023529412, 0.019607844, 0.03529412, 0.6)
+
+[sub_resource type="Gradient" id="Gradient_87wsa"]
+offsets = PackedFloat32Array(0, 0.15)
+colors = PackedColorArray(0, 0, 0, 0.5, 0, 0, 0, 0)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_2o2g4"]
+gradient = SubResource("Gradient_87wsa")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_rw71s"]
+script = ExtResource("6_6eqeh")
+width = 3.0
+texture = SubResource("GradientTexture2D_2o2g4")
+
+[sub_resource type="Resource" id="Resource_gf52r"]
+script = ExtResource("6_6eqeh")
+width = 1.0
+color = Color(0.89411765, 0.7647059, 0.5254902, 1)
+
+[sub_resource type="StyleBox" id="StyleBox_pqa31"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 14.0
+content_margin_top = 8.0
+content_margin_right = 14.0
+content_margin_bottom = 8.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(4, 4, 4, 4)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_sb3ux"), SubResource("Resource_rw71s"), SubResource("Resource_gf52r")])
+
+[sub_resource type="Resource" id="Resource_qxn7q"]
+script = ExtResource("6_6eqeh")
+color = Color(0.023529412, 0.019607844, 0.03529412, 0.6)
+
+[sub_resource type="Gradient" id="Gradient_yr55n"]
+offsets = PackedFloat32Array(0, 0.15)
+colors = PackedColorArray(0, 0, 0, 0.5, 0, 0, 0, 0)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_wyfna"]
+gradient = SubResource("Gradient_yr55n")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_7m6sr"]
+script = ExtResource("6_6eqeh")
+width = 3.0
+texture = SubResource("GradientTexture2D_wyfna")
+
+[sub_resource type="Resource" id="Resource_ns5ls"]
+script = ExtResource("6_6eqeh")
+width = 1.0
+color = Color(0.89411765, 0.7647059, 0.5254902, 0.26)
+
+[sub_resource type="StyleBox" id="StyleBox_dymdv"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 14.0
+content_margin_top = 8.0
+content_margin_right = 14.0
+content_margin_bottom = 8.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(4, 4, 4, 4)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_qxn7q"), SubResource("Resource_7m6sr"), SubResource("Resource_ns5ls")])
+
+[sub_resource type="Resource" id="Resource_wnvi3"]
+script = ExtResource("6_6eqeh")
+color = Color(0.023529412, 0.019607844, 0.03529412, 0.6)
+
+[sub_resource type="Gradient" id="Gradient_1n2yq"]
+offsets = PackedFloat32Array(0, 0.15)
+colors = PackedColorArray(0, 0, 0, 0.5, 0, 0, 0, 0)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_jrq2h"]
+gradient = SubResource("Gradient_1n2yq")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_wi5do"]
+script = ExtResource("6_6eqeh")
+width = 3.0
+texture = SubResource("GradientTexture2D_jrq2h")
+
+[sub_resource type="Resource" id="Resource_juu8a"]
+script = ExtResource("6_6eqeh")
+width = 1.0
+color = Color(0.89411765, 0.7647059, 0.5254902, 1)
+
+[sub_resource type="StyleBox" id="StyleBox_5ep35"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 14.0
+content_margin_top = 8.0
+content_margin_right = 14.0
+content_margin_bottom = 8.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(4, 4, 4, 4)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_wnvi3"), SubResource("Resource_wi5do"), SubResource("Resource_juu8a")])
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_gi3bk"]
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_qr2om"]
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_8esgc"]
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_crg0b"]
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_yap4p"]
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+
+[sub_resource type="Resource" id="Resource_1meyh"]
+script = ExtResource("6_6eqeh")
+inset = -4.0
+width = 2.0
+color = Color(1, 0.9411765, 0.8039216, 1)
+
+[sub_resource type="StyleBox" id="StyleBox_7ob6u"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(99, 99, 99, 99)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_1meyh")])
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_xmmii"]
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+
+[sub_resource type="Resource" id="Resource_ck516"]
+script = ExtResource("6_6eqeh")
+blur = 16.0
+outside = true
+color = Color(1, 0.74509805, 0.37254903, 0.5)
+
+[sub_resource type="Resource" id="Resource_rnyt6"]
+script = ExtResource("6_6eqeh")
+inset = -2.0
+width = 2.0
+color = Color(1, 0.9411765, 0.8039216, 1)
+
+[sub_resource type="StyleBox" id="StyleBox_kww1d"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(99, 99, 99, 99)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_ck516"), SubResource("Resource_rnyt6")])
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_uqunj"]
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+
+[sub_resource type="Resource" id="Resource_tryqm"]
+script = ExtResource("6_6eqeh")
+blur = 16.0
+outside = true
+color = Color(1, 0.74509805, 0.37254903, 0.5)
+
+[sub_resource type="Resource" id="Resource_r10ty"]
+script = ExtResource("6_6eqeh")
+inset = -2.0
+width = 2.0
+color = Color(1, 0.9411765, 0.8039216, 1)
+
+[sub_resource type="StyleBox" id="StyleBox_hdldh"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(99, 99, 99, 99)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_tryqm"), SubResource("Resource_r10ty")])
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_n13ar"]
+content_margin_left = 18.0
+content_margin_top = 16.0
+content_margin_right = 18.0
+content_margin_bottom = 17.0
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_qjiqb"]
+content_margin_left = 18.0
+content_margin_top = 14.0
+content_margin_right = 8.0
+content_margin_bottom = 16.0
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_qdnvv"]
+content_margin_left = 16.0
+content_margin_top = 13.0
+content_margin_right = 16.0
+content_margin_bottom = 13.0
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_qtwyf"]
+content_margin_left = 22.0
+content_margin_top = 10.0
+content_margin_right = 22.0
+content_margin_bottom = 10.0
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_1kqm0"]
+content_margin_left = 26.0
+content_margin_top = 22.0
+content_margin_right = 26.0
+content_margin_bottom = 22.0
+
+[sub_resource type="Resource" id="Resource_qsmrm"]
+script = ExtResource("6_6eqeh")
+color = Color(0, 0, 0, 0.28)
+
+[sub_resource type="Resource" id="Resource_0alx7"]
+script = ExtResource("6_6eqeh")
+width = 1.0
+color = Color(0.89411765, 0.7647059, 0.5254902, 0.12)
+
+[sub_resource type="StyleBox" id="StyleBox_nwf1u"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 13.0
+content_margin_top = 10.0
+content_margin_right = 13.0
+content_margin_bottom = 10.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(4, 4, 4, 4)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_qsmrm"), SubResource("Resource_0alx7")])
+
+[sub_resource type="Gradient" id="Gradient_v3ubi"]
+colors = PackedColorArray(0.33333334, 0.28235295, 0.22745098, 1, 0.105882354, 0.09019608, 0.11764706, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_ouv3d"]
+gradient = SubResource("Gradient_v3ubi")
+fill = 1
+fill_from = Vector2(0.5, 0.25)
+fill_to = Vector2(0.5, 1.1)
+
+[sub_resource type="Resource" id="Resource_qt64t"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_ouv3d")
+
+[sub_resource type="Resource" id="Resource_o46hp"]
+script = ExtResource("6_6eqeh")
+inset = -1.8
+width = 0.8
+color = Color(0.89411765, 0.7647059, 0.5254902, 0.26)
+
+[sub_resource type="Resource" id="Resource_djnq2"]
+script = ExtResource("6_6eqeh")
+inset = -1.0
+width = 1.0
+color = Color(0, 0, 0, 0.7)
+
+[sub_resource type="StyleBox" id="StyleBox_u06lt"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(4, 4, 4, 4)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_qt64t"), SubResource("Resource_o46hp"), SubResource("Resource_djnq2")])
+
+[sub_resource type="Resource" id="Resource_adlcx"]
+script = ExtResource("6_6eqeh")
+color = Color(0.89411765, 0.7647059, 0.5254902, 0.35)
+
+[sub_resource type="StyleBox" id="StyleBox_3t7t0"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(9, 9, 9, 9)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_adlcx")])
+
+[sub_resource type="Resource" id="Resource_jbl3n"]
+script = ExtResource("6_6eqeh")
+color = Color(0.89411765, 0.7647059, 0.5254902, 0.6)
+
+[sub_resource type="StyleBox" id="StyleBox_l3vk2"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(9, 9, 9, 9)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_jbl3n")])
+
+[sub_resource type="Resource" id="Resource_u2j5q"]
+script = ExtResource("6_6eqeh")
+color = Color(0.89411765, 0.7647059, 0.5254902, 0.6)
+
+[sub_resource type="StyleBox" id="StyleBox_mcivq"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(9, 9, 9, 9)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_u2j5q")])
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_evljv"]
+content_margin_left = 0.0
+content_margin_top = 4.0
+content_margin_right = 0.0
+content_margin_bottom = 4.0
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_feu0l"]
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+
+[sub_resource type="Gradient" id="Gradient_5jgu7"]
+colors = PackedColorArray(0.7882353, 0.5411765, 0.20784314, 1, 1, 0.84705883, 0.56078434, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_q808v"]
+gradient = SubResource("Gradient_5jgu7")
+height = 4
+
+[sub_resource type="Resource" id="Resource_d1w4u"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_q808v")
+
+[sub_resource type="StyleBox" id="StyleBox_dso82"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 2.5
+content_margin_right = 0.0
+content_margin_bottom = 2.5
+script = ExtResource("7_qx2h7")
+radii = Vector4(9, 9, 9, 9)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_d1w4u")])
+
+[sub_resource type="Gradient" id="Gradient_stvsn"]
+colors = PackedColorArray(0.8784314, 0.627451, 0.27058825, 1, 1, 0.9019608, 0.6901961, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_hamrn"]
+gradient = SubResource("Gradient_stvsn")
+height = 4
+
+[sub_resource type="Resource" id="Resource_1kq7p"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_hamrn")
+
+[sub_resource type="StyleBox" id="StyleBox_8ashi"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 2.5
+content_margin_right = 0.0
+content_margin_bottom = 2.5
+script = ExtResource("7_qx2h7")
+radii = Vector4(9, 9, 9, 9)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_1kq7p")])
+
+[sub_resource type="Resource" id="Resource_hv8y3"]
+script = ExtResource("6_6eqeh")
+color = Color(0.023529412, 0.019607844, 0.03529412, 0.75)
+
+[sub_resource type="Resource" id="Resource_quvku"]
+script = ExtResource("6_6eqeh")
+inset = -1.0
+width = 1.0
+color = Color(0.89411765, 0.7647059, 0.5254902, 0.26)
+
+[sub_resource type="StyleBox" id="StyleBox_ega1e"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 2.5
+content_margin_right = 0.0
+content_margin_bottom = 2.5
+script = ExtResource("7_qx2h7")
+radii = Vector4(9, 9, 9, 9)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_hv8y3"), SubResource("Resource_quvku")])
+
+[sub_resource type="Resource" id="Resource_pblll"]
+script = ExtResource("6_6eqeh")
+offset = Vector2(0, 2)
+color = Color(0.043137256, 0.03529412, 0.05490196, 1)
+
+[sub_resource type="Resource" id="Resource_6k03p"]
+script = ExtResource("6_6eqeh")
+inset = -1.0
+width = 1.0
+color = Color(0, 0, 0, 0.53)
+
+[sub_resource type="Gradient" id="Gradient_pdxxu"]
+colors = PackedColorArray(0.2901961, 0.2509804, 0.28235295, 1, 0.14117648, 0.12156863, 0.15686275, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_uwnun"]
+gradient = SubResource("Gradient_pdxxu")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_7hr1u"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_uwnun")
+
+[sub_resource type="Gradient" id="Gradient_cwcpu"]
+offsets = PackedFloat32Array(0, 0.1)
+colors = PackedColorArray(1, 1, 1, 0.2, 1, 1, 1, 0)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_ppjuq"]
+gradient = SubResource("Gradient_cwcpu")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_tnbuk"]
+script = ExtResource("6_6eqeh")
+width = 1.0
+texture = SubResource("GradientTexture2D_ppjuq")
+
+[sub_resource type="StyleBox" id="StyleBox_sks0p"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 9.0
+content_margin_top = 4.0
+content_margin_right = 9.0
+content_margin_bottom = 5.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(4, 4, 4, 4)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_pblll"), SubResource("Resource_6k03p"), SubResource("Resource_7hr1u"), SubResource("Resource_tnbuk")])
+
+[sub_resource type="Resource" id="Resource_minra"]
+script = ExtResource("6_6eqeh")
+color = Color(0.03137255, 0.023529412, 0.039215688, 0.3)
+
+[sub_resource type="Resource" id="Resource_vo767"]
+script = ExtResource("6_6eqeh")
+color = Color(1, 0.9019608, 0.7058824, 0.035)
+
+[sub_resource type="Resource" id="Resource_08thc"]
+script = ExtResource("6_6eqeh")
+width = 1.0
+color = Color(0.89411765, 0.7647059, 0.5254902, 0.16)
+
+[sub_resource type="StyleBox" id="StyleBox_2j5cn"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 15.0
+content_margin_top = 22.0
+content_margin_right = 15.0
+content_margin_bottom = 8.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(10, 10, 10, 10)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_minra"), SubResource("Resource_vo767"), SubResource("Resource_08thc")])
+
+[sub_resource type="Gradient" id="Gradient_mpb8g"]
+colors = PackedColorArray(0.8509804, 0.65882355, 0.3254902, 1, 0.3764706, 0.25490198, 0.105882354, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_dgk1w"]
+gradient = SubResource("Gradient_mpb8g")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_5rklb"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_dgk1w")
+
+[sub_resource type="Gradient" id="Gradient_5utgg"]
+offsets = PackedFloat32Array(0, 0.78)
+colors = PackedColorArray(0.84705883, 0.2509804, 0.16470589, 1, 0.3019608, 0.039215688, 0.047058824, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_yamnn"]
+gradient = SubResource("Gradient_5utgg")
+fill = 1
+fill_from = Vector2(0.5, 0)
+fill_to = Vector2(0.5, 0.95)
+
+[sub_resource type="Resource" id="Resource_2g5fp"]
+script = ExtResource("6_6eqeh")
+inset = 1.5
+texture = SubResource("GradientTexture2D_yamnn")
+
+[sub_resource type="StyleBox" id="StyleBox_ninl4"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 8.0
+content_margin_top = 0.0
+content_margin_right = 8.0
+content_margin_bottom = 1.0
+script = ExtResource("7_qx2h7")
+shape = 1
+radii = Vector4(0, 0, 0, 0)
+cut = 7.5
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_5rklb"), SubResource("Resource_2g5fp")])
+
+[sub_resource type="Gradient" id="Gradient_x31om"]
+colors = PackedColorArray(0.83137256, 0.84705883, 0.89411765, 1, 0.2901961, 0.28627452, 0.34901962, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_ecwcd"]
+gradient = SubResource("Gradient_x31om")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_siby7"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_ecwcd")
+
+[sub_resource type="Gradient" id="Gradient_6go87"]
+offsets = PackedFloat32Array(0, 0.78)
+colors = PackedColorArray(0.84705883, 0.2509804, 0.16470589, 1, 0.3019608, 0.039215688, 0.047058824, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_joxt1"]
+gradient = SubResource("Gradient_6go87")
+fill = 1
+fill_from = Vector2(0.5, 0)
+fill_to = Vector2(0.5, 0.95)
+
+[sub_resource type="Resource" id="Resource_a1da8"]
+script = ExtResource("6_6eqeh")
+inset = 1.5
+texture = SubResource("GradientTexture2D_joxt1")
+
+[sub_resource type="StyleBox" id="StyleBox_ymrd8"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 8.0
+content_margin_top = 0.0
+content_margin_right = 8.0
+content_margin_bottom = 1.0
+script = ExtResource("7_qx2h7")
+shape = 1
+radii = Vector4(0, 0, 0, 0)
+cut = 7.5
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_siby7"), SubResource("Resource_a1da8")])
+
+[sub_resource type="Gradient" id="Gradient_y0e1k"]
+colors = PackedColorArray(0.8509804, 0.65882355, 0.3254902, 1, 0.3764706, 0.25490198, 0.105882354, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_3o00i"]
+gradient = SubResource("Gradient_y0e1k")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_5qoe2"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_3o00i")
+
+[sub_resource type="Gradient" id="Gradient_boct0"]
+offsets = PackedFloat32Array(0, 0.78)
+colors = PackedColorArray(0.49019608, 0.18431373, 0.15294118, 1, 0.16862746, 0.05882353, 0.078431375, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_2yhj0"]
+gradient = SubResource("Gradient_boct0")
+fill = 1
+fill_from = Vector2(0.5, 0)
+fill_to = Vector2(0.5, 0.95)
+
+[sub_resource type="Resource" id="Resource_6ulju"]
+script = ExtResource("6_6eqeh")
+inset = 1.5
+texture = SubResource("GradientTexture2D_2yhj0")
+
+[sub_resource type="StyleBox" id="StyleBox_xexid"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 8.0
+content_margin_top = 0.0
+content_margin_right = 8.0
+content_margin_bottom = 1.0
+script = ExtResource("7_qx2h7")
+shape = 1
+radii = Vector4(0, 0, 0, 0)
+cut = 7.5
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_5qoe2"), SubResource("Resource_6ulju")])
+
+[sub_resource type="Gradient" id="Gradient_f004y"]
+colors = PackedColorArray(0.83137256, 0.84705883, 0.89411765, 1, 0.2901961, 0.28627452, 0.34901962, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_a2mlq"]
+gradient = SubResource("Gradient_f004y")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_8c7eg"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_a2mlq")
+
+[sub_resource type="Gradient" id="Gradient_2nepr"]
+offsets = PackedFloat32Array(0, 0.78)
+colors = PackedColorArray(0.24705882, 0.26666668, 0.40784314, 1, 0.078431375, 0.078431375, 0.16470589, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_0uuke"]
+gradient = SubResource("Gradient_2nepr")
+fill = 1
+fill_from = Vector2(0.5, 0)
+fill_to = Vector2(0.5, 0.95)
+
+[sub_resource type="Resource" id="Resource_ya1rl"]
+script = ExtResource("6_6eqeh")
+inset = 1.5
+texture = SubResource("GradientTexture2D_0uuke")
+
+[sub_resource type="StyleBox" id="StyleBox_m8y8d"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 8.0
+content_margin_top = 0.0
+content_margin_right = 8.0
+content_margin_bottom = 1.0
+script = ExtResource("7_qx2h7")
+shape = 1
+radii = Vector4(0, 0, 0, 0)
+cut = 7.5
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_8c7eg"), SubResource("Resource_ya1rl")])
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_sfb3i"]
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_2xfgv"]
+content_margin_left = 0.0
+content_margin_top = 4.0
+content_margin_right = 0.0
+content_margin_bottom = 4.0
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_wbxmf"]
+content_margin_left = 0.0
+content_margin_top = 4.0
+content_margin_right = 0.0
+content_margin_bottom = 4.0
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_p3ck3"]
+content_margin_left = 12.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+bg_color = Color(1, 1, 1, 0)
+border_width_left = 2
+border_color = Color(1, 0.7764706, 0.41960785, 1)
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_r2nop"]
+content_margin_left = 12.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+bg_color = Color(1, 1, 1, 0)
+border_width_left = 2
+border_color = Color(0.42745098, 0.39215687, 0.4627451, 1)
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_iw3pv"]
+content_margin_left = 12.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+bg_color = Color(1, 1, 1, 0)
+border_width_left = 2
+border_color = Color(1, 0.49019608, 0.38431373, 1)
+
+[sub_resource type="Resource" id="Resource_pusf0"]
+script = ExtResource("6_6eqeh")
+blur = 10.0
+outside = true
+color = Color(1, 0.74509805, 0.37254903, 0.8)
+
+[sub_resource type="Gradient" id="Gradient_f2cvb"]
+colors = PackedColorArray(1, 0.9411765, 0.7764706, 1, 0.9254902, 0.654902, 0.25490198, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_y01ed"]
+gradient = SubResource("Gradient_f2cvb")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_e73nc"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_y01ed")
+
+[sub_resource type="StyleBox" id="StyleBox_hgn14"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(99, 99, 99, 99)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_pusf0"), SubResource("Resource_e73nc")])
+
+[sub_resource type="Gradient" id="Gradient_cmdsq"]
+colors = PackedColorArray(1, 0.78431374, 0.43137255, 0.2, 1, 0.78431374, 0.43137255, 0)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_mf6yk"]
+gradient = SubResource("Gradient_cmdsq")
+height = 4
+
+[sub_resource type="Resource" id="Resource_kkkvk"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_mf6yk")
+
+[sub_resource type="StyleBox" id="StyleBox_qjeft"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 16.0
+content_margin_top = 0.0
+content_margin_right = 10.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(0, 0, 0, 0)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_kkkvk")])
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_llfjl"]
+content_margin_left = 10.0
+content_margin_top = 0.0
+content_margin_right = 10.0
+content_margin_bottom = 0.0
+
+[sub_resource type="Gradient" id="Gradient_l3xg0"]
+colors = PackedColorArray(1, 0.9254902, 0.78431374, 0.05, 1, 0.9254902, 0.78431374, 0.02)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_4hdm7"]
+gradient = SubResource("Gradient_l3xg0")
+height = 4
+
+[sub_resource type="Resource" id="Resource_e6dka"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_4hdm7")
+
+[sub_resource type="Resource" id="Resource_uml6x"]
+script = ExtResource("6_6eqeh")
+width = 1.0
+color = Color(0.89411765, 0.7647059, 0.5254902, 0.1)
+
+[sub_resource type="StyleBox" id="StyleBox_83doa"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 5.0
+content_margin_top = 4.0
+content_margin_right = 10.0
+content_margin_bottom = 4.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(5, 5, 5, 5)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_e6dka"), SubResource("Resource_uml6x")])
+
+[sub_resource type="Gradient" id="Gradient_nydux"]
+colors = PackedColorArray(1, 0.8392157, 0.54901963, 0.24, 1, 0.8392157, 0.54901963, 0.06)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_5xc6w"]
+gradient = SubResource("Gradient_nydux")
+height = 4
+
+[sub_resource type="Resource" id="Resource_gy2m5"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_5xc6w")
+
+[sub_resource type="Resource" id="Resource_ipi3o"]
+script = ExtResource("6_6eqeh")
+width = 1.0
+color = Color(1, 0.8862745, 0.6666667, 0.6)
+
+[sub_resource type="StyleBox" id="StyleBox_hdpdx"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 5.0
+content_margin_top = 4.0
+content_margin_right = 10.0
+content_margin_bottom = 4.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(5, 5, 5, 5)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_gy2m5"), SubResource("Resource_ipi3o")])
+
+[sub_resource type="Resource" id="Resource_hokxs"]
+script = ExtResource("6_6eqeh")
+blur = 14.0
+outside = true
+color = Color(1, 0.74509805, 0.37254903, 0.5)
+
+[sub_resource type="Gradient" id="Gradient_36cn4"]
+colors = PackedColorArray(1, 0.78431374, 0.43137255, 0.5, 1, 0.74509805, 0.3529412, 0.16)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_e4ets"]
+gradient = SubResource("Gradient_36cn4")
+height = 4
+
+[sub_resource type="Resource" id="Resource_jwrxr"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_e4ets")
+
+[sub_resource type="Resource" id="Resource_rmb8p"]
+script = ExtResource("6_6eqeh")
+width = 1.0
+color = Color(1, 0.9411765, 0.8039216, 1)
+
+[sub_resource type="StyleBox" id="StyleBox_1eme5"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 5.0
+content_margin_top = 4.0
+content_margin_right = 10.0
+content_margin_bottom = 4.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(5, 5, 5, 5)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_hokxs"), SubResource("Resource_jwrxr"), SubResource("Resource_rmb8p")])
+
+[sub_resource type="Gradient" id="Gradient_v84yj"]
+colors = PackedColorArray(1, 0.9254902, 0.78431374, 0.1, 1, 0.9254902, 0.78431374, 0.035)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_pk3mj"]
+gradient = SubResource("Gradient_v84yj")
+height = 4
+
+[sub_resource type="Resource" id="Resource_lpv74"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_pk3mj")
+
+[sub_resource type="Resource" id="Resource_tbgfp"]
+script = ExtResource("6_6eqeh")
+width = 1.0
+color = Color(0.89411765, 0.7647059, 0.5254902, 0.17)
+
+[sub_resource type="StyleBox" id="StyleBox_petbq"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 5.0
+content_margin_top = 4.0
+content_margin_right = 10.0
+content_margin_bottom = 4.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(5, 5, 5, 5)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_lpv74"), SubResource("Resource_tbgfp")])
+
+[sub_resource type="Resource" id="Resource_s01y8"]
+script = ExtResource("6_6eqeh")
+blur = 14.0
+outside = true
+color = Color(1, 0.74509805, 0.37254903, 0.4)
+
+[sub_resource type="Gradient" id="Gradient_s8mx6"]
+colors = PackedColorArray(1, 0.74509805, 0.3529412, 0.42, 1, 0.74509805, 0.3529412, 0.1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_t727x"]
+gradient = SubResource("Gradient_s8mx6")
+height = 4
+
+[sub_resource type="Resource" id="Resource_kknug"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_t727x")
+
+[sub_resource type="Resource" id="Resource_b4fde"]
+script = ExtResource("6_6eqeh")
+width = 1.0
+color = Color(1, 0.9411765, 0.8039216, 1)
+
+[sub_resource type="StyleBox" id="StyleBox_jykv2"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 5.0
+content_margin_top = 4.0
+content_margin_right = 10.0
+content_margin_bottom = 4.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(5, 5, 5, 5)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_s01y8"), SubResource("Resource_kknug"), SubResource("Resource_b4fde")])
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_uerkd"]
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+
+[sub_resource type="Resource" id="Resource_ldi30"]
+script = ExtResource("6_6eqeh")
+inset = -1.0
+color = Color(0.4862745, 0.39215687, 0.24705882, 1)
+
+[sub_resource type="Resource" id="Resource_5h14h"]
+script = ExtResource("6_6eqeh")
+color = Color(0.09019608, 0.07450981, 0.105882354, 1)
+
+[sub_resource type="StyleBox" id="StyleBox_c1lq7"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(99, 99, 99, 99)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_ldi30"), SubResource("Resource_5h14h")])
+
+[sub_resource type="Resource" id="Resource_3nvoo"]
+script = ExtResource("6_6eqeh")
+blur = 20.0
+outside = true
+color = Color(1, 0.70980394, 0.3019608, 1)
+
+[sub_resource type="Resource" id="Resource_lt27x"]
+script = ExtResource("6_6eqeh")
+inset = -1.5
+color = Color(1, 0.9490196, 0.8039216, 1)
+
+[sub_resource type="Gradient" id="Gradient_e0px1"]
+colors = PackedColorArray(1, 0.9843137, 0.9019608, 1, 0.9411765, 0.64705884, 0.23137255, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_ryln1"]
+gradient = SubResource("Gradient_e0px1")
+fill = 1
+fill_from = Vector2(0.5, 0.25)
+fill_to = Vector2(0.5, 1.1)
+
+[sub_resource type="Resource" id="Resource_nkx88"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_ryln1")
+
+[sub_resource type="StyleBox" id="StyleBox_x24l4"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(99, 99, 99, 99)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_3nvoo"), SubResource("Resource_lt27x"), SubResource("Resource_nkx88")])
+
+[sub_resource type="Resource" id="Resource_482ud"]
+script = ExtResource("6_6eqeh")
+blur = 20.0
+outside = true
+color = Color(1, 0.41568628, 0.3019608, 1)
+
+[sub_resource type="Resource" id="Resource_tuw0e"]
+script = ExtResource("6_6eqeh")
+inset = -1.5
+color = Color(1, 0.8509804, 0.8, 1)
+
+[sub_resource type="Gradient" id="Gradient_pdl65"]
+colors = PackedColorArray(1, 0.7176471, 0.627451, 1, 0.7882353, 0.2784314, 0.18431373, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_7y0tb"]
+gradient = SubResource("Gradient_pdl65")
+fill = 1
+fill_from = Vector2(0.5, 0.25)
+fill_to = Vector2(0.5, 1.1)
+
+[sub_resource type="Resource" id="Resource_ofrwl"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_7y0tb")
+
+[sub_resource type="StyleBox" id="StyleBox_5gwwv"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(99, 99, 99, 99)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_482ud"), SubResource("Resource_tuw0e"), SubResource("Resource_ofrwl")])
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_qc8xi"]
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+
+[sub_resource type="Resource" id="Resource_g2l7v"]
+script = ExtResource("6_6eqeh")
+offset = Vector2(0, 6)
+blur = 12.0
+color = Color(0, 0, 0, 0.4)
+
+[sub_resource type="Gradient" id="Gradient_2cuxe"]
+colors = PackedColorArray(0.56078434, 0.49803922, 0.4117647, 1, 0.29803923, 0.2509804, 0.21176471, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_ub6tl"]
+gradient = SubResource("Gradient_2cuxe")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_ji8ju"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_ub6tl")
+
+[sub_resource type="Gradient" id="Gradient_o7jcv"]
+colors = PackedColorArray(0.24313726, 0.21176471, 0.22745098, 1, 0.13725491, 0.11764706, 0.13725491, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_fywiy"]
+gradient = SubResource("Gradient_o7jcv")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_5j5ks"]
+script = ExtResource("6_6eqeh")
+inset = 2.0
+texture = SubResource("GradientTexture2D_fywiy")
+
+[sub_resource type="StyleBox" id="StyleBox_gjf7x"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 29.0
+content_margin_top = 7.0
+content_margin_right = 29.0
+content_margin_bottom = 7.0
+script = ExtResource("7_qx2h7")
+shape = 1
+radii = Vector4(0, 0, 0, 0)
+cut = 16.8
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_g2l7v"), SubResource("Resource_ji8ju"), SubResource("Resource_5j5ks")])
+
+[sub_resource type="Resource" id="Resource_0qcbq"]
+script = ExtResource("6_6eqeh")
+blur = 18.0
+outside = true
+color = Color(1, 0.7764706, 0.41960785, 0.9)
+
+[sub_resource type="Resource" id="Resource_r2jqj"]
+script = ExtResource("6_6eqeh")
+inset = -1.5
+width = 2.0
+
+[sub_resource type="StyleBox" id="StyleBox_1dkkl"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+shape = 1
+radii = Vector4(0, 0, 0, 0)
+cut = 17.6
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_0qcbq"), SubResource("Resource_r2jqj")])
+
+[sub_resource type="Resource" id="Resource_76pnb"]
+script = ExtResource("6_6eqeh")
+offset = Vector2(0, 6)
+blur = 12.0
+color = Color(0, 0, 0, 0.5)
+
+[sub_resource type="Resource" id="Resource_gig2r"]
+script = ExtResource("6_6eqeh")
+blur = 30.0
+color = Color(1, 0.72, 0.33, 0.8)
+
+[sub_resource type="Gradient" id="Gradient_ayjoj"]
+offsets = PackedFloat32Array(0, 0.55, 1)
+colors = PackedColorArray(1, 0.9529412, 0.8235294, 1, 0.7764706, 0.5411765, 0.22745098, 1, 0.43137255, 0.25882354, 0.08235294, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_guajd"]
+gradient = SubResource("Gradient_ayjoj")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_n6avt"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_guajd")
+
+[sub_resource type="Gradient" id="Gradient_elwnv"]
+offsets = PackedFloat32Array(0, 0.48, 0.52, 1)
+colors = PackedColorArray(1, 0.8832941, 0.6316471, 1, 0.94529414, 0.7009412, 0.3471765, 1, 0.8468235, 0.55505884, 0.2122353, 1, 0.9197647, 0.67541176, 0.33988237, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_pur52"]
+gradient = SubResource("Gradient_elwnv")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_ev3nx"]
+script = ExtResource("6_6eqeh")
+inset = 2.0
+texture = SubResource("GradientTexture2D_pur52")
+
+[sub_resource type="Gradient" id="Gradient_gwbni"]
+offsets = PackedFloat32Array(0, 0.7)
+colors = PackedColorArray(1, 0.98, 0.88, 0.85, 1, 0.98, 0.88, 0)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_gk8pn"]
+gradient = SubResource("Gradient_gwbni")
+fill = 1
+fill_from = Vector2(0.5, 0)
+fill_to = Vector2(0.5, 0.9)
+
+[sub_resource type="Resource" id="Resource_dwap7"]
+script = ExtResource("6_6eqeh")
+inset = 2.0
+texture = SubResource("GradientTexture2D_gk8pn")
+
+[sub_resource type="StyleBox" id="StyleBox_wynhs"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 29.0
+content_margin_top = 7.0
+content_margin_right = 29.0
+content_margin_bottom = 7.0
+script = ExtResource("7_qx2h7")
+shape = 1
+radii = Vector4(0, 0, 0, 0)
+cut = 16.8
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_76pnb"), SubResource("Resource_gig2r"), SubResource("Resource_n6avt"), SubResource("Resource_ev3nx"), SubResource("Resource_dwap7")])
+
+[sub_resource type="Resource" id="Resource_1kp0a"]
+script = ExtResource("6_6eqeh")
+offset = Vector2(0, 6)
+blur = 12.0
+color = Color(0, 0, 0, 0.5)
+
+[sub_resource type="Resource" id="Resource_vkh4g"]
+script = ExtResource("6_6eqeh")
+blur = 20.0
+color = Color(1, 0.72, 0.33, 0.6)
+
+[sub_resource type="Gradient" id="Gradient_raa1v"]
+offsets = PackedFloat32Array(0, 0.55, 1)
+colors = PackedColorArray(1, 0.9529412, 0.8235294, 1, 0.7764706, 0.5411765, 0.22745098, 1, 0.43137255, 0.25882354, 0.08235294, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_3nyd6"]
+gradient = SubResource("Gradient_raa1v")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_jjnfn"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_3nyd6")
+
+[sub_resource type="Gradient" id="Gradient_0u4wr"]
+offsets = PackedFloat32Array(0, 0.48, 0.52, 1)
+colors = PackedColorArray(1, 0.8745098, 0.6039216, 1, 0.9411765, 0.6784314, 0.29803923, 1, 0.8352941, 0.52156866, 0.15294118, 1, 0.9137255, 0.6509804, 0.2901961, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_vyukd"]
+gradient = SubResource("Gradient_0u4wr")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_nvpql"]
+script = ExtResource("6_6eqeh")
+inset = 2.0
+texture = SubResource("GradientTexture2D_vyukd")
+
+[sub_resource type="Gradient" id="Gradient_4btfc"]
+offsets = PackedFloat32Array(0, 0.7)
+colors = PackedColorArray(1, 0.98, 0.88, 0.85, 1, 0.98, 0.88, 0)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_7i15y"]
+gradient = SubResource("Gradient_4btfc")
+fill = 1
+fill_from = Vector2(0.5, 0)
+fill_to = Vector2(0.5, 0.9)
+
+[sub_resource type="Resource" id="Resource_2s0rp"]
+script = ExtResource("6_6eqeh")
+inset = 2.0
+texture = SubResource("GradientTexture2D_7i15y")
+
+[sub_resource type="StyleBox" id="StyleBox_rd6yq"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 29.0
+content_margin_top = 7.0
+content_margin_right = 29.0
+content_margin_bottom = 7.0
+script = ExtResource("7_qx2h7")
+shape = 1
+radii = Vector4(0, 0, 0, 0)
+cut = 16.8
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_1kp0a"), SubResource("Resource_vkh4g"), SubResource("Resource_jjnfn"), SubResource("Resource_nvpql"), SubResource("Resource_2s0rp")])
+
+[sub_resource type="Resource" id="Resource_2cksm"]
+script = ExtResource("6_6eqeh")
+offset = Vector2(0, 6)
+blur = 12.0
+color = Color(0, 0, 0, 0.5)
+
+[sub_resource type="Resource" id="Resource_jbwbc"]
+script = ExtResource("6_6eqeh")
+blur = 20.0
+color = Color(1, 0.72, 0.33, 0.5)
+
+[sub_resource type="Gradient" id="Gradient_11ugv"]
+offsets = PackedFloat32Array(0, 0.55, 1)
+colors = PackedColorArray(1, 0.9529412, 0.8235294, 1, 0.7764706, 0.5411765, 0.22745098, 1, 0.43137255, 0.25882354, 0.08235294, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_ja7ux"]
+gradient = SubResource("Gradient_11ugv")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_6jks5"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_ja7ux")
+
+[sub_resource type="Gradient" id="Gradient_cre5r"]
+offsets = PackedFloat32Array(0, 0.48, 0.52, 1)
+colors = PackedColorArray(1, 0.8745098, 0.6039216, 1, 0.9411765, 0.6784314, 0.29803923, 1, 0.8352941, 0.52156866, 0.15294118, 1, 0.9137255, 0.6509804, 0.2901961, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_5ilks"]
+gradient = SubResource("Gradient_cre5r")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_6uvne"]
+script = ExtResource("6_6eqeh")
+inset = 2.0
+texture = SubResource("GradientTexture2D_5ilks")
+
+[sub_resource type="Gradient" id="Gradient_tbeo2"]
+offsets = PackedFloat32Array(0, 0.7)
+colors = PackedColorArray(1, 0.98, 0.88, 0.85, 1, 0.98, 0.88, 0)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_tpesm"]
+gradient = SubResource("Gradient_tbeo2")
+fill = 1
+fill_from = Vector2(0.5, 0)
+fill_to = Vector2(0.5, 0.9)
+
+[sub_resource type="Resource" id="Resource_nghcn"]
+script = ExtResource("6_6eqeh")
+inset = 2.0
+texture = SubResource("GradientTexture2D_tpesm")
+
+[sub_resource type="StyleBox" id="StyleBox_5j2h0"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 29.0
+content_margin_top = 7.0
+content_margin_right = 29.0
+content_margin_bottom = 7.0
+script = ExtResource("7_qx2h7")
+shape = 1
+radii = Vector4(0, 0, 0, 0)
+cut = 16.8
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_2cksm"), SubResource("Resource_jbwbc"), SubResource("Resource_6jks5"), SubResource("Resource_6uvne"), SubResource("Resource_nghcn")])
+
+[sub_resource type="Resource" id="Resource_xw0d5"]
+script = ExtResource("6_6eqeh")
+offset = Vector2(0, 6)
+blur = 12.0
+color = Color(0, 0, 0, 0.5)
+
+[sub_resource type="Resource" id="Resource_g23mw"]
+script = ExtResource("6_6eqeh")
+blur = 20.0
+color = Color(1, 0.72, 0.33, 0.6)
+
+[sub_resource type="Gradient" id="Gradient_xvv0d"]
+offsets = PackedFloat32Array(0, 0.55, 1)
+colors = PackedColorArray(1, 0.9529412, 0.8235294, 1, 0.7764706, 0.5411765, 0.22745098, 1, 0.43137255, 0.25882354, 0.08235294, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_hvwvk"]
+gradient = SubResource("Gradient_xvv0d")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_t0y5t"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_hvwvk")
+
+[sub_resource type="Gradient" id="Gradient_405ja"]
+offsets = PackedFloat32Array(0, 0.48, 0.52, 1)
+colors = PackedColorArray(1, 0.8682353, 0.58411765, 1, 0.9382353, 0.662353, 0.26294118, 1, 0.82705885, 0.49764708, 0.11058824, 1, 0.9094118, 0.6335294, 0.2547059, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_x67tr"]
+gradient = SubResource("Gradient_405ja")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_jtsfg"]
+script = ExtResource("6_6eqeh")
+inset = 2.0
+texture = SubResource("GradientTexture2D_x67tr")
+
+[sub_resource type="Gradient" id="Gradient_y14gh"]
+offsets = PackedFloat32Array(0, 0.7)
+colors = PackedColorArray(1, 0.98, 0.88, 0.85, 1, 0.98, 0.88, 0)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_nrua1"]
+gradient = SubResource("Gradient_y14gh")
+fill = 1
+fill_from = Vector2(0.5, 0)
+fill_to = Vector2(0.5, 0.9)
+
+[sub_resource type="Resource" id="Resource_2b6gb"]
+script = ExtResource("6_6eqeh")
+inset = 2.0
+texture = SubResource("GradientTexture2D_nrua1")
+
+[sub_resource type="StyleBox" id="StyleBox_73w6h"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 29.0
+content_margin_top = 7.0
+content_margin_right = 29.0
+content_margin_bottom = 7.0
+script = ExtResource("7_qx2h7")
+shape = 1
+radii = Vector4(0, 0, 0, 0)
+cut = 16.8
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_xw0d5"), SubResource("Resource_g23mw"), SubResource("Resource_t0y5t"), SubResource("Resource_jtsfg"), SubResource("Resource_2b6gb")])
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_ntmgt"]
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_w0u76"]
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+
+[sub_resource type="Resource" id="Resource_jbcsm"]
+script = ExtResource("6_6eqeh")
+offset = Vector2(0, 4)
+blur = 10.0
+outside = true
+color = Color(0, 0, 0, 0.53)
+
+[sub_resource type="Resource" id="Resource_cbvqy"]
+script = ExtResource("6_6eqeh")
+inset = -1.0
+width = 1.0
+color = Color(0.89411765, 0.7647059, 0.5254902, 0.26)
+
+[sub_resource type="StyleBox" id="StyleBox_rhvnb"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(5, 5, 5, 5)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_jbcsm"), SubResource("Resource_cbvqy")])
+
+[sub_resource type="Resource" id="Resource_ajh4l"]
+script = ExtResource("6_6eqeh")
+inset = -4.0
+width = 3.0
+color = Color(0, 0, 0, 0.5)
+
+[sub_resource type="Resource" id="Resource_y621a"]
+script = ExtResource("6_6eqeh")
+inset = -1.0
+width = 1.0
+color = Color(0.89411765, 0.7647059, 0.5254902, 1)
+
+[sub_resource type="Resource" id="Resource_opgn1"]
+script = ExtResource("6_6eqeh")
+inset = -5.0
+width = 1.0
+color = Color(0.89411765, 0.7647059, 0.5254902, 0.26)
+
+[sub_resource type="StyleBox" id="StyleBox_rb6w7"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(99, 99, 99, 99)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_ajh4l"), SubResource("Resource_y621a"), SubResource("Resource_opgn1")])
+
+[sub_resource type="Resource" id="Resource_5falm"]
+script = ExtResource("6_6eqeh")
+blur = 20.0
+outside = true
+color = Color(1, 0.74509805, 0.37254903, 0.7)
+
+[sub_resource type="Resource" id="Resource_yser4"]
+script = ExtResource("6_6eqeh")
+inset = -2.0
+width = 2.0
+color = Color(1, 0.9411765, 0.8039216, 1)
+
+[sub_resource type="StyleBox" id="StyleBox_8seoc"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_5falm"), SubResource("Resource_yser4")])
+
+[sub_resource type="Resource" id="Resource_6oowd"]
+script = ExtResource("6_6eqeh")
+offset = Vector2(0, 4)
+blur = 10.0
+outside = true
+color = Color(0, 0, 0, 0.53)
+
+[sub_resource type="Resource" id="Resource_r5fue"]
+script = ExtResource("6_6eqeh")
+inset = -1.0
+width = 1.0
+color = Color(0.89411765, 0.7647059, 0.5254902, 0.26)
+
+[sub_resource type="StyleBox" id="StyleBox_p0ed0"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(99, 99, 99, 99)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_6oowd"), SubResource("Resource_r5fue")])
+
+[sub_resource type="Resource" id="Resource_ptwis"]
+script = ExtResource("6_6eqeh")
+blur = 20.0
+outside = true
+color = Color(1, 0.74509805, 0.37254903, 0.7)
+
+[sub_resource type="Resource" id="Resource_pm1h3"]
+script = ExtResource("6_6eqeh")
+inset = -2.0
+width = 2.0
+color = Color(1, 0.9411765, 0.8039216, 1)
+
+[sub_resource type="StyleBox" id="StyleBox_nabo1"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(99, 99, 99, 99)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_ptwis"), SubResource("Resource_pm1h3")])
+
+[sub_resource type="Resource" id="Resource_4hqnv"]
+script = ExtResource("6_6eqeh")
+inset = -1.8
+width = 0.8
+color = Color(0.89411765, 0.7647059, 0.5254902, 0.26)
+
+[sub_resource type="Resource" id="Resource_1ctpq"]
+script = ExtResource("6_6eqeh")
+inset = -1.0
+width = 1.0
+color = Color(0, 0, 0, 0.7)
+
+[sub_resource type="StyleBox" id="StyleBox_i8p22"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(4, 4, 4, 4)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_4hqnv"), SubResource("Resource_1ctpq")])
+
+[sub_resource type="Resource" id="Resource_55x45"]
+script = ExtResource("6_6eqeh")
+offset = Vector2(0, 4)
+blur = 12.0
+outside = true
+color = Color(0, 0, 0, 0.45)
+
+[sub_resource type="Resource" id="Resource_sn1wt"]
+script = ExtResource("6_6eqeh")
+color = Color(0.078431375, 0.06666667, 0.09411765, 0.82)
+
+[sub_resource type="Gradient" id="Gradient_qx338"]
+offsets = PackedFloat32Array(0, 0.6)
+colors = PackedColorArray(1, 0.8862745, 0.6666667, 0.12, 1, 0.8862745, 0.6666667, 0)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_u8ais"]
+gradient = SubResource("Gradient_qx338")
+fill = 1
+fill_from = Vector2(0.5, 0.18)
+fill_to = Vector2(0.5, 1)
+
+[sub_resource type="Resource" id="Resource_mxxqc"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_u8ais")
+
+[sub_resource type="Resource" id="Resource_2yj37"]
+script = ExtResource("6_6eqeh")
+inset = 1.0
+width = 2.0
+color = Color(0.039215688, 0.03137255, 0.047058824, 0.6)
+
+[sub_resource type="Resource" id="Resource_37hnu"]
+script = ExtResource("6_6eqeh")
+width = 1.0
+color = Color(0.89411765, 0.7647059, 0.5254902, 0.2)
+
+[sub_resource type="Resource" id="Resource_76x76"]
+script = ExtResource("6_6eqeh")
+inset = 3.0
+width = 0.8
+color = Color(0.89411765, 0.7647059, 0.5254902, 0.2)
+
+[sub_resource type="StyleBox" id="StyleBox_ii6to"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(99, 99, 99, 99)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_55x45"), SubResource("Resource_sn1wt"), SubResource("Resource_mxxqc"), SubResource("Resource_2yj37"), SubResource("Resource_37hnu"), SubResource("Resource_76x76")])
+
+[sub_resource type="Resource" id="Resource_5foco"]
+script = ExtResource("6_6eqeh")
+offset = Vector2(0, 4)
+blur = 12.0
+outside = true
+color = Color(0, 0, 0, 0.45)
+
+[sub_resource type="Resource" id="Resource_t6xxa"]
+script = ExtResource("6_6eqeh")
+blur = 16.0
+outside = true
+color = Color(1, 0.74509805, 0.37254903, 0.4)
+
+[sub_resource type="Resource" id="Resource_ekpk2"]
+script = ExtResource("6_6eqeh")
+color = Color(0.078431375, 0.06666667, 0.09411765, 0.82)
+
+[sub_resource type="Gradient" id="Gradient_c5v7k"]
+offsets = PackedFloat32Array(0, 0.6)
+colors = PackedColorArray(1, 0.8862745, 0.6666667, 0.39, 1, 0.8862745, 0.6666667, 0)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_xo60g"]
+gradient = SubResource("Gradient_c5v7k")
+fill = 1
+fill_from = Vector2(0.5, 0.18)
+fill_to = Vector2(0.5, 1)
+
+[sub_resource type="Resource" id="Resource_krqc4"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_xo60g")
+
+[sub_resource type="Resource" id="Resource_qitxy"]
+script = ExtResource("6_6eqeh")
+inset = 1.0
+width = 2.0
+color = Color(0.039215688, 0.03137255, 0.047058824, 0.6)
+
+[sub_resource type="Resource" id="Resource_es5xs"]
+script = ExtResource("6_6eqeh")
+width = 1.0
+color = Color(1, 0.9411765, 0.8039216, 1)
+
+[sub_resource type="Resource" id="Resource_usp3n"]
+script = ExtResource("6_6eqeh")
+inset = 3.0
+width = 0.8
+color = Color(0.89411765, 0.7647059, 0.5254902, 0.2)
+
+[sub_resource type="StyleBox" id="StyleBox_5v6rq"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(99, 99, 99, 99)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_5foco"), SubResource("Resource_t6xxa"), SubResource("Resource_ekpk2"), SubResource("Resource_krqc4"), SubResource("Resource_qitxy"), SubResource("Resource_es5xs"), SubResource("Resource_usp3n")])
+
+[sub_resource type="Resource" id="Resource_nsb8s"]
+script = ExtResource("6_6eqeh")
+offset = Vector2(0, 4)
+blur = 12.0
+outside = true
+color = Color(0, 0, 0, 0.45)
+
+[sub_resource type="Resource" id="Resource_dbna5"]
+script = ExtResource("6_6eqeh")
+blur = 16.0
+outside = true
+color = Color(1, 0.74509805, 0.37254903, 0.5)
+
+[sub_resource type="Resource" id="Resource_7plb4"]
+script = ExtResource("6_6eqeh")
+color = Color(0.078431375, 0.06666667, 0.09411765, 0.82)
+
+[sub_resource type="Gradient" id="Gradient_subt8"]
+offsets = PackedFloat32Array(0, 0.6)
+colors = PackedColorArray(1, 0.8862745, 0.6666667, 0.49, 1, 0.8862745, 0.6666667, 0)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_uwy0e"]
+gradient = SubResource("Gradient_subt8")
+fill = 1
+fill_from = Vector2(0.5, 0.18)
+fill_to = Vector2(0.5, 1)
+
+[sub_resource type="Resource" id="Resource_mawnl"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_uwy0e")
+
+[sub_resource type="Resource" id="Resource_kuk6o"]
+script = ExtResource("6_6eqeh")
+inset = 1.0
+width = 2.0
+color = Color(0.039215688, 0.03137255, 0.047058824, 0.6)
+
+[sub_resource type="Resource" id="Resource_x1xw0"]
+script = ExtResource("6_6eqeh")
+width = 1.0
+color = Color(1, 0.9411765, 0.8039216, 1)
+
+[sub_resource type="Resource" id="Resource_5gr1v"]
+script = ExtResource("6_6eqeh")
+inset = 3.0
+width = 0.8
+color = Color(0.89411765, 0.7647059, 0.5254902, 0.2)
+
+[sub_resource type="StyleBox" id="StyleBox_ggq70"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(99, 99, 99, 99)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_nsb8s"), SubResource("Resource_dbna5"), SubResource("Resource_7plb4"), SubResource("Resource_mawnl"), SubResource("Resource_kuk6o"), SubResource("Resource_x1xw0"), SubResource("Resource_5gr1v")])
+
+[sub_resource type="Resource" id="Resource_24t7y"]
+script = ExtResource("6_6eqeh")
+offset = Vector2(0, 4)
+blur = 12.0
+outside = true
+color = Color(0, 0, 0, 0.45)
+
+[sub_resource type="Resource" id="Resource_igtks"]
+script = ExtResource("6_6eqeh")
+color = Color(0.078431375, 0.06666667, 0.09411765, 0.82)
+
+[sub_resource type="Gradient" id="Gradient_tbvkb"]
+offsets = PackedFloat32Array(0, 0.6)
+colors = PackedColorArray(1, 0.8862745, 0.6666667, 0.24, 1, 0.8862745, 0.6666667, 0)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_u0typ"]
+gradient = SubResource("Gradient_tbvkb")
+fill = 1
+fill_from = Vector2(0.5, 0.18)
+fill_to = Vector2(0.5, 1)
+
+[sub_resource type="Resource" id="Resource_hlugd"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_u0typ")
+
+[sub_resource type="Resource" id="Resource_j3o4m"]
+script = ExtResource("6_6eqeh")
+inset = 1.0
+width = 2.0
+color = Color(0.039215688, 0.03137255, 0.047058824, 0.6)
+
+[sub_resource type="Resource" id="Resource_7ddfb"]
+script = ExtResource("6_6eqeh")
+width = 1.0
+color = Color(0.89411765, 0.7647059, 0.5254902, 0.5)
+
+[sub_resource type="Resource" id="Resource_au04l"]
+script = ExtResource("6_6eqeh")
+inset = 3.0
+width = 0.8
+color = Color(0.89411765, 0.7647059, 0.5254902, 0.2)
+
+[sub_resource type="StyleBox" id="StyleBox_npxoq"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(99, 99, 99, 99)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_24t7y"), SubResource("Resource_igtks"), SubResource("Resource_hlugd"), SubResource("Resource_j3o4m"), SubResource("Resource_7ddfb"), SubResource("Resource_au04l")])
+
+[sub_resource type="Resource" id="Resource_us84y"]
+script = ExtResource("6_6eqeh")
+offset = Vector2(0, 4)
+blur = 12.0
+outside = true
+color = Color(0, 0, 0, 0.45)
+
+[sub_resource type="Resource" id="Resource_wvnu7"]
+script = ExtResource("6_6eqeh")
+blur = 16.0
+outside = true
+color = Color(1, 0.74509805, 0.37254903, 0.4)
+
+[sub_resource type="Resource" id="Resource_bkall"]
+script = ExtResource("6_6eqeh")
+color = Color(0.078431375, 0.06666667, 0.09411765, 0.82)
+
+[sub_resource type="Gradient" id="Gradient_e6dhl"]
+offsets = PackedFloat32Array(0, 0.6)
+colors = PackedColorArray(1, 0.8862745, 0.6666667, 0.44, 1, 0.8862745, 0.6666667, 0)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_a2q25"]
+gradient = SubResource("Gradient_e6dhl")
+fill = 1
+fill_from = Vector2(0.5, 0.18)
+fill_to = Vector2(0.5, 1)
+
+[sub_resource type="Resource" id="Resource_6kqdi"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_a2q25")
+
+[sub_resource type="Resource" id="Resource_y6vv5"]
+script = ExtResource("6_6eqeh")
+inset = 1.0
+width = 2.0
+color = Color(0.039215688, 0.03137255, 0.047058824, 0.6)
+
+[sub_resource type="Resource" id="Resource_qnba0"]
+script = ExtResource("6_6eqeh")
+width = 1.0
+color = Color(1, 0.9411765, 0.8039216, 1)
+
+[sub_resource type="Resource" id="Resource_aoiqd"]
+script = ExtResource("6_6eqeh")
+inset = 3.0
+width = 0.8
+color = Color(0.89411765, 0.7647059, 0.5254902, 0.2)
+
+[sub_resource type="StyleBox" id="StyleBox_dsyyv"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(99, 99, 99, 99)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_us84y"), SubResource("Resource_wvnu7"), SubResource("Resource_bkall"), SubResource("Resource_6kqdi"), SubResource("Resource_y6vv5"), SubResource("Resource_qnba0"), SubResource("Resource_aoiqd")])
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_dp4t0"]
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_a0twr"]
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+
+[sub_resource type="Resource" id="Resource_7qvjc"]
+script = ExtResource("6_6eqeh")
+blur = 56.0
+outside = true
+color = Color(1, 0.74509805, 0.37254903, 0.5)
+
+[sub_resource type="Resource" id="Resource_spxdr"]
+script = ExtResource("6_6eqeh")
+inset = -8.0
+color = Color(0.5529412, 0.42352942, 0.23529412, 1)
+
+[sub_resource type="Resource" id="Resource_bpp6e"]
+script = ExtResource("6_6eqeh")
+inset = -7.0
+color = Color(0.07058824, 0.05490196, 0.09019608, 1)
+
+[sub_resource type="Resource" id="Resource_i3lko"]
+script = ExtResource("6_6eqeh")
+inset = -1.5
+color = Color(0.89411765, 0.7647059, 0.5254902, 1)
+
+[sub_resource type="Gradient" id="Gradient_m22jn"]
+offsets = PackedFloat32Array(0, 0.74)
+colors = PackedColorArray(0.47843137, 0.3529412, 0.20392157, 1, 0.10980392, 0.08235294, 0.1254902, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_hdu1u"]
+gradient = SubResource("Gradient_m22jn")
+fill = 1
+fill_from = Vector2(0.5, 0.24)
+fill_to = Vector2(0.5, 1.1)
+
+[sub_resource type="Resource" id="Resource_fxatr"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_hdu1u")
+
+[sub_resource type="StyleBox" id="StyleBox_5ipqv"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(99, 99, 99, 99)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_7qvjc"), SubResource("Resource_spxdr"), SubResource("Resource_bpp6e"), SubResource("Resource_i3lko"), SubResource("Resource_fxatr")])
+
+[sub_resource type="Resource" id="Resource_aw5a1"]
+script = ExtResource("6_6eqeh")
+blur = 56.0
+outside = true
+color = Color(1, 0.74509805, 0.37254903, 0.5)
+
+[sub_resource type="Resource" id="Resource_djkys"]
+script = ExtResource("6_6eqeh")
+inset = -8.0
+color = Color(0.5529412, 0.42352942, 0.23529412, 1)
+
+[sub_resource type="Resource" id="Resource_sr1sd"]
+script = ExtResource("6_6eqeh")
+inset = -7.0
+color = Color(0.07058824, 0.05490196, 0.09019608, 1)
+
+[sub_resource type="Resource" id="Resource_wdj48"]
+script = ExtResource("6_6eqeh")
+inset = -1.5
+color = Color(0.89411765, 0.7647059, 0.5254902, 1)
+
+[sub_resource type="Gradient" id="Gradient_ci5yc"]
+offsets = PackedFloat32Array(0, 0.74)
+colors = PackedColorArray(0.2901961, 0.30980393, 0.5254902, 1, 0.078431375, 0.07058824, 0.12156863, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_lpc1i"]
+gradient = SubResource("Gradient_ci5yc")
+fill = 1
+fill_from = Vector2(0.5, 0.24)
+fill_to = Vector2(0.5, 1.1)
+
+[sub_resource type="Resource" id="Resource_i7fur"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_lpc1i")
+
+[sub_resource type="StyleBox" id="StyleBox_54mf0"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(99, 99, 99, 99)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_aw5a1"), SubResource("Resource_djkys"), SubResource("Resource_sr1sd"), SubResource("Resource_wdj48"), SubResource("Resource_i7fur")])
+
+[sub_resource type="Resource" id="Resource_ngmpq"]
+script = ExtResource("6_6eqeh")
+color = Color(0.07058824, 0.05882353, 0.08627451, 0.74)
+
+[sub_resource type="Resource" id="Resource_jm3pr"]
+script = ExtResource("6_6eqeh")
+width = 1.0
+color = Color(0.89411765, 0.7647059, 0.5254902, 0.26)
+
+[sub_resource type="Gradient" id="Gradient_sl5cq"]
+offsets = PackedFloat32Array(0, 0.05)
+colors = PackedColorArray(1, 0.92156863, 0.74509805, 0.12, 1, 0.92156863, 0.74509805, 0)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_dxf83"]
+gradient = SubResource("Gradient_sl5cq")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_g0lyu"]
+script = ExtResource("6_6eqeh")
+inset = 1.0
+width = 1.0
+texture = SubResource("GradientTexture2D_dxf83")
+
+[sub_resource type="StyleBox" id="StyleBox_pcld6"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 9.0
+content_margin_top = 9.0
+content_margin_right = 11.0
+content_margin_bottom = 9.0
+script = ExtResource("7_qx2h7")
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_ngmpq"), SubResource("Resource_jm3pr"), SubResource("Resource_g0lyu")])
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_5op5w"]
+content_margin_left = 12.0
+content_margin_top = 3.0
+content_margin_right = 12.0
+content_margin_bottom = 3.0
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_tr711"]
+content_margin_left = 12.0
+content_margin_top = 3.0
+content_margin_right = 12.0
+content_margin_bottom = 3.0
+
+[sub_resource type="Resource" id="Resource_6k2uj"]
+script = ExtResource("6_6eqeh")
+offset = Vector2(0, 1)
+blur = 8.0
+outside = true
+color = Color(1, 0.7058824, 0.3137255, 0.7)
+
+[sub_resource type="Gradient" id="Gradient_h1or2"]
+colors = PackedColorArray(1, 0.9137255, 0.7137255, 1, 0.8980392, 0.6509804, 0.3019608, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_48mvt"]
+gradient = SubResource("Gradient_h1or2")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_ygqmj"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_48mvt")
+
+[sub_resource type="StyleBox" id="StyleBox_oqh4y"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 12.0
+content_margin_top = 3.0
+content_margin_right = 12.0
+content_margin_bottom = 3.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(99, 99, 99, 99)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_6k2uj"), SubResource("Resource_ygqmj")])
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_b24j3"]
+content_margin_left = 12.0
+content_margin_top = 3.0
+content_margin_right = 12.0
+content_margin_bottom = 3.0
+
+[sub_resource type="Resource" id="Resource_7etbe"]
+script = ExtResource("6_6eqeh")
+offset = Vector2(0, 1)
+blur = 7.0
+outside = true
+color = Color(1, 0.7058824, 0.3137255, 0.6)
+
+[sub_resource type="Gradient" id="Gradient_antqt"]
+colors = PackedColorArray(1, 0.8862745, 0.6431373, 1, 0.8666667, 0.60784316, 0.2509804, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_xpuw5"]
+gradient = SubResource("Gradient_antqt")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_p6gv2"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_xpuw5")
+
+[sub_resource type="Gradient" id="Gradient_omf0x"]
+offsets = PackedFloat32Array(0, 0.2)
+colors = PackedColorArray(1, 1, 1, 0.5, 1, 1, 1, 0)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_ys8cm"]
+gradient = SubResource("Gradient_omf0x")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_bec1f"]
+script = ExtResource("6_6eqeh")
+inset = 0.5
+width = 1.0
+texture = SubResource("GradientTexture2D_ys8cm")
+
+[sub_resource type="StyleBox" id="StyleBox_g8hys"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 12.0
+content_margin_top = 3.0
+content_margin_right = 12.0
+content_margin_bottom = 3.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(99, 99, 99, 99)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_7etbe"), SubResource("Resource_p6gv2"), SubResource("Resource_bec1f")])
+
+[sub_resource type="Resource" id="Resource_umhjk"]
+script = ExtResource("6_6eqeh")
+color = Color(0.023529412, 0.019607844, 0.03529412, 0.55)
+
+[sub_resource type="Resource" id="Resource_mews2"]
+script = ExtResource("6_6eqeh")
+inset = -1.0
+width = 1.0
+color = Color(0.89411765, 0.7647059, 0.5254902, 0.26)
+
+[sub_resource type="StyleBox" id="StyleBox_ilde8"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 3.0
+content_margin_top = 3.0
+content_margin_right = 3.0
+content_margin_bottom = 3.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(26, 26, 26, 26)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_umhjk"), SubResource("Resource_mews2")])
+
+[sub_resource type="Resource" id="Resource_8qhg3"]
+script = ExtResource("6_6eqeh")
+color = Color(1, 0.9254902, 0.78431374, 0.06)
+
+[sub_resource type="Resource" id="Resource_ujw1t"]
+script = ExtResource("6_6eqeh")
+width = 1.0
+color = Color(0.89411765, 0.7647059, 0.5254902, 0.15)
+
+[sub_resource type="StyleBox" id="StyleBox_w6lq0"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 7.0
+content_margin_top = 7.0
+content_margin_right = 7.0
+content_margin_bottom = 7.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(5, 5, 5, 5)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_8qhg3"), SubResource("Resource_ujw1t")])
+
+[sub_resource type="Gradient" id="Gradient_hwqnb"]
+offsets = PackedFloat32Array(0, 0.62, 1)
+colors = PackedColorArray(0.050980393, 0.043137256, 0.06666667, 0.86, 0.050980393, 0.043137256, 0.06666667, 0.86, 0.050980393, 0.043137256, 0.06666667, 0)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_55kbr"]
+gradient = SubResource("Gradient_hwqnb")
+height = 4
+
+[sub_resource type="Resource" id="Resource_28u00"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_55kbr")
+
+[sub_resource type="Gradient" id="Gradient_yhwd1"]
+colors = PackedColorArray(0.89411765, 0.7647059, 0.5254902, 0.7, 0.89411765, 0.7647059, 0.5254902, 0)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_3k1ve"]
+gradient = SubResource("Gradient_yhwd1")
+height = 4
+
+[sub_resource type="Resource" id="Resource_tnu4v"]
+script = ExtResource("6_6eqeh")
+width = 1.0
+texture = SubResource("GradientTexture2D_3k1ve")
+
+[sub_resource type="StyleBox" id="StyleBox_leghk"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 22.0
+content_margin_top = 1.0
+content_margin_right = 16.0
+content_margin_bottom = 4.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(0, 0, 0, 0)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_28u00"), SubResource("Resource_tnu4v")])
+
+[sub_resource type="Resource" id="Resource_0x777"]
+script = ExtResource("6_6eqeh")
+inset = -5.0
+width = 2.0
+color = Color(1, 0.9411765, 0.8039216, 1)
+
+[sub_resource type="StyleBox" id="StyleBox_uu8tp"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(10, 18, 18, 10)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_0x777")])
+
+[sub_resource type="Resource" id="Resource_t8lh6"]
+script = ExtResource("6_6eqeh")
+offset = Vector2(0, 6)
+blur = 16.0
+outside = true
+color = Color(0, 0, 0, 0.67)
+
+[sub_resource type="Gradient" id="Gradient_5encr"]
+offsets = PackedFloat32Array(0, 0.6, 1)
+colors = PackedColorArray(0.1629804, 0.14854902, 0.17741176, 1, 0.14494118, 0.13411765, 0.15937255, 0.95, 0.14494118, 0.13411765, 0.15937255, 0.95)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_ssr1p"]
+gradient = SubResource("Gradient_5encr")
+height = 4
+
+[sub_resource type="Resource" id="Resource_d8ddo"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_ssr1p")
+
+[sub_resource type="Gradient" id="Gradient_efwaq"]
+offsets = PackedFloat32Array(0, 0.05)
+colors = PackedColorArray(1, 1, 1, 0.13, 1, 1, 1, 0)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_jiqwn"]
+gradient = SubResource("Gradient_efwaq")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_wv8pg"]
+script = ExtResource("6_6eqeh")
+inset = 1.0
+width = 1.0
+texture = SubResource("GradientTexture2D_jiqwn")
+
+[sub_resource type="Resource" id="Resource_mjok4"]
+script = ExtResource("6_6eqeh")
+width = 1.0
+color = Color(1, 0.7764706, 0.41960785, 0.6)
+
+[sub_resource type="Gradient" id="Gradient_neb30"]
+offsets = PackedFloat32Array(0, 0.0155, 0.0157, 1)
+colors = PackedColorArray(1, 0.7764706, 0.41960785, 1, 1, 0.7764706, 0.41960785, 1, 1, 0.7764706, 0.41960785, 0, 1, 0.7764706, 0.41960785, 0)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_vwro6"]
+gradient = SubResource("Gradient_neb30")
+width = 1024
+height = 4
+
+[sub_resource type="Resource" id="Resource_ky77m"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_vwro6")
+
+[sub_resource type="StyleBox" id="StyleBox_alm0f"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 10.4
+content_margin_top = 4.8
+content_margin_right = 12.8
+content_margin_bottom = 4.8
+script = ExtResource("7_qx2h7")
+radii = Vector4(6, 14, 14, 6)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_t8lh6"), SubResource("Resource_d8ddo"), SubResource("Resource_wv8pg"), SubResource("Resource_mjok4"), SubResource("Resource_ky77m")])
+
+[sub_resource type="Resource" id="Resource_x6w22"]
+script = ExtResource("6_6eqeh")
+offset = Vector2(0, 6)
+blur = 16.0
+outside = true
+color = Color(0, 0, 0, 0.67)
+
+[sub_resource type="Gradient" id="Gradient_j3ann"]
+offsets = PackedFloat32Array(0, 0.6, 1)
+colors = PackedColorArray(0.09019608, 0.07450981, 0.105882354, 1, 0.07058824, 0.05882353, 0.08627451, 0.95, 0.07058824, 0.05882353, 0.08627451, 0.95)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_syue6"]
+gradient = SubResource("Gradient_j3ann")
+height = 4
+
+[sub_resource type="Resource" id="Resource_w8pbe"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_syue6")
+
+[sub_resource type="Gradient" id="Gradient_arv4h"]
+offsets = PackedFloat32Array(0, 0.05)
+colors = PackedColorArray(1, 1, 1, 0.13, 1, 1, 1, 0)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_pr6km"]
+gradient = SubResource("Gradient_arv4h")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_6vpmk"]
+script = ExtResource("6_6eqeh")
+inset = 1.0
+width = 1.0
+texture = SubResource("GradientTexture2D_pr6km")
+
+[sub_resource type="Resource" id="Resource_7mnin"]
+script = ExtResource("6_6eqeh")
+width = 1.0
+color = Color(1, 0.7764706, 0.41960785, 0.6)
+
+[sub_resource type="Gradient" id="Gradient_26brx"]
+offsets = PackedFloat32Array(0, 0.0155, 0.0157, 1)
+colors = PackedColorArray(1, 0.7764706, 0.41960785, 1, 1, 0.7764706, 0.41960785, 1, 1, 0.7764706, 0.41960785, 0, 1, 0.7764706, 0.41960785, 0)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_qeto8"]
+gradient = SubResource("Gradient_26brx")
+width = 1024
+height = 4
+
+[sub_resource type="Resource" id="Resource_e6evk"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_qeto8")
+
+[sub_resource type="StyleBox" id="StyleBox_3dvdy"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 10.4
+content_margin_top = 4.8
+content_margin_right = 12.8
+content_margin_bottom = 4.8
+script = ExtResource("7_qx2h7")
+radii = Vector4(6, 14, 14, 6)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_x6w22"), SubResource("Resource_w8pbe"), SubResource("Resource_6vpmk"), SubResource("Resource_7mnin"), SubResource("Resource_e6evk")])
+
+[sub_resource type="Resource" id="Resource_agijh"]
+script = ExtResource("6_6eqeh")
+inset = -5.0
+width = 2.0
+color = Color(1, 0.9411765, 0.8039216, 1)
+
+[sub_resource type="StyleBox" id="StyleBox_bs808"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(10, 18, 18, 10)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_agijh")])
+
+[sub_resource type="Resource" id="Resource_u3744"]
+script = ExtResource("6_6eqeh")
+offset = Vector2(0, 6)
+blur = 16.0
+outside = true
+color = Color(0, 0, 0, 0.67)
+
+[sub_resource type="Resource" id="Resource_yhl7f"]
+script = ExtResource("6_6eqeh")
+blur = 20.0
+outside = true
+color = Color(1, 0.7764706, 0.41960785, 0.45)
+
+[sub_resource type="Gradient" id="Gradient_4f88o"]
+offsets = PackedFloat32Array(0, 0.6, 1)
+colors = PackedColorArray(0.1629804, 0.14854902, 0.17741176, 1, 0.14494118, 0.13411765, 0.15937255, 0.95, 0.14494118, 0.13411765, 0.15937255, 0.95)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_s4quu"]
+gradient = SubResource("Gradient_4f88o")
+height = 4
+
+[sub_resource type="Resource" id="Resource_mhakg"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_s4quu")
+
+[sub_resource type="Gradient" id="Gradient_1s3jb"]
+offsets = PackedFloat32Array(0, 0.05)
+colors = PackedColorArray(1, 1, 1, 0.13, 1, 1, 1, 0)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_3kc86"]
+gradient = SubResource("Gradient_1s3jb")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_wq8kc"]
+script = ExtResource("6_6eqeh")
+inset = 1.0
+width = 1.0
+texture = SubResource("GradientTexture2D_3kc86")
+
+[sub_resource type="Resource" id="Resource_rh6f6"]
+script = ExtResource("6_6eqeh")
+width = 1.0
+color = Color(1, 0.7764706, 0.41960785, 1)
+
+[sub_resource type="Gradient" id="Gradient_lq2jj"]
+offsets = PackedFloat32Array(0, 0.0155, 0.0157, 1)
+colors = PackedColorArray(1, 0.7764706, 0.41960785, 1, 1, 0.7764706, 0.41960785, 1, 1, 0.7764706, 0.41960785, 0, 1, 0.7764706, 0.41960785, 0)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_yaiyy"]
+gradient = SubResource("Gradient_lq2jj")
+width = 1024
+height = 4
+
+[sub_resource type="Resource" id="Resource_wekyw"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_yaiyy")
+
+[sub_resource type="StyleBox" id="StyleBox_u2cxi"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 10.4
+content_margin_top = 4.8
+content_margin_right = 12.8
+content_margin_bottom = 4.8
+script = ExtResource("7_qx2h7")
+radii = Vector4(6, 14, 14, 6)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_u3744"), SubResource("Resource_yhl7f"), SubResource("Resource_mhakg"), SubResource("Resource_wq8kc"), SubResource("Resource_rh6f6"), SubResource("Resource_wekyw")])
+
+[sub_resource type="Resource" id="Resource_yms6u"]
+script = ExtResource("6_6eqeh")
+offset = Vector2(0, 6)
+blur = 16.0
+outside = true
+color = Color(0, 0, 0, 0.67)
+
+[sub_resource type="Resource" id="Resource_vdfx4"]
+script = ExtResource("6_6eqeh")
+blur = 20.0
+outside = true
+color = Color(1, 0.7764706, 0.41960785, 0.45)
+
+[sub_resource type="Gradient" id="Gradient_fc17u"]
+offsets = PackedFloat32Array(0, 0.6, 1)
+colors = PackedColorArray(0.09019608, 0.07450981, 0.105882354, 1, 0.07058824, 0.05882353, 0.08627451, 0.95, 0.07058824, 0.05882353, 0.08627451, 0.95)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_rs6om"]
+gradient = SubResource("Gradient_fc17u")
+height = 4
+
+[sub_resource type="Resource" id="Resource_yw7jn"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_rs6om")
+
+[sub_resource type="Gradient" id="Gradient_qabq4"]
+offsets = PackedFloat32Array(0, 0.05)
+colors = PackedColorArray(1, 1, 1, 0.13, 1, 1, 1, 0)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_y5umx"]
+gradient = SubResource("Gradient_qabq4")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_u5op3"]
+script = ExtResource("6_6eqeh")
+inset = 1.0
+width = 1.0
+texture = SubResource("GradientTexture2D_y5umx")
+
+[sub_resource type="Resource" id="Resource_0d653"]
+script = ExtResource("6_6eqeh")
+width = 1.0
+color = Color(1, 0.7764706, 0.41960785, 1)
+
+[sub_resource type="Gradient" id="Gradient_lcxe1"]
+offsets = PackedFloat32Array(0, 0.0155, 0.0157, 1)
+colors = PackedColorArray(1, 0.7764706, 0.41960785, 1, 1, 0.7764706, 0.41960785, 1, 1, 0.7764706, 0.41960785, 0, 1, 0.7764706, 0.41960785, 0)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_q4dvb"]
+gradient = SubResource("Gradient_lcxe1")
+width = 1024
+height = 4
+
+[sub_resource type="Resource" id="Resource_5gyfp"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_q4dvb")
+
+[sub_resource type="StyleBox" id="StyleBox_4p0y6"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 10.4
+content_margin_top = 4.8
+content_margin_right = 12.8
+content_margin_bottom = 4.8
+script = ExtResource("7_qx2h7")
+radii = Vector4(6, 14, 14, 6)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_yms6u"), SubResource("Resource_vdfx4"), SubResource("Resource_yw7jn"), SubResource("Resource_u5op3"), SubResource("Resource_0d653"), SubResource("Resource_5gyfp")])
+
+[sub_resource type="Resource" id="Resource_cta7e"]
+script = ExtResource("6_6eqeh")
+inset = -5.0
+width = 2.0
+color = Color(1, 0.9411765, 0.8039216, 1)
+
+[sub_resource type="StyleBox" id="StyleBox_d5t11"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(10, 18, 18, 10)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_cta7e")])
+
+[sub_resource type="Resource" id="Resource_v85fj"]
+script = ExtResource("6_6eqeh")
+offset = Vector2(0, 6)
+blur = 16.0
+outside = true
+color = Color(0, 0, 0, 0.67)
+
+[sub_resource type="Gradient" id="Gradient_j6arm"]
+offsets = PackedFloat32Array(0, 0.6, 1)
+colors = PackedColorArray(0.1629804, 0.14854902, 0.17741176, 1, 0.14494118, 0.13411765, 0.15937255, 0.95, 0.14494118, 0.13411765, 0.15937255, 0.95)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_h83uo"]
+gradient = SubResource("Gradient_j6arm")
+height = 4
+
+[sub_resource type="Resource" id="Resource_80q3q"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_h83uo")
+
+[sub_resource type="Gradient" id="Gradient_5uj6p"]
+offsets = PackedFloat32Array(0, 0.05)
+colors = PackedColorArray(1, 1, 1, 0.13, 1, 1, 1, 0)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_6n167"]
+gradient = SubResource("Gradient_5uj6p")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_tcd5k"]
+script = ExtResource("6_6eqeh")
+inset = 1.0
+width = 1.0
+texture = SubResource("GradientTexture2D_6n167")
+
+[sub_resource type="Resource" id="Resource_12odx"]
+script = ExtResource("6_6eqeh")
+width = 1.0
+color = Color(1, 0.49019608, 0.38431373, 0.6)
+
+[sub_resource type="Gradient" id="Gradient_qqgvt"]
+offsets = PackedFloat32Array(0, 0.0155, 0.0157, 1)
+colors = PackedColorArray(1, 0.49019608, 0.38431373, 1, 1, 0.49019608, 0.38431373, 1, 1, 0.49019608, 0.38431373, 0, 1, 0.49019608, 0.38431373, 0)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_2noys"]
+gradient = SubResource("Gradient_qqgvt")
+width = 1024
+height = 4
+
+[sub_resource type="Resource" id="Resource_5a5gp"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_2noys")
+
+[sub_resource type="StyleBox" id="StyleBox_yjvhw"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 10.4
+content_margin_top = 4.8
+content_margin_right = 12.8
+content_margin_bottom = 4.8
+script = ExtResource("7_qx2h7")
+radii = Vector4(6, 14, 14, 6)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_v85fj"), SubResource("Resource_80q3q"), SubResource("Resource_tcd5k"), SubResource("Resource_12odx"), SubResource("Resource_5a5gp")])
+
+[sub_resource type="Resource" id="Resource_its3r"]
+script = ExtResource("6_6eqeh")
+offset = Vector2(0, 6)
+blur = 16.0
+outside = true
+color = Color(0, 0, 0, 0.67)
+
+[sub_resource type="Gradient" id="Gradient_b8wtr"]
+offsets = PackedFloat32Array(0, 0.6, 1)
+colors = PackedColorArray(0.09019608, 0.07450981, 0.105882354, 1, 0.07058824, 0.05882353, 0.08627451, 0.95, 0.07058824, 0.05882353, 0.08627451, 0.95)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_alpcm"]
+gradient = SubResource("Gradient_b8wtr")
+height = 4
+
+[sub_resource type="Resource" id="Resource_74m0r"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_alpcm")
+
+[sub_resource type="Gradient" id="Gradient_qm82w"]
+offsets = PackedFloat32Array(0, 0.05)
+colors = PackedColorArray(1, 1, 1, 0.13, 1, 1, 1, 0)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_evvsw"]
+gradient = SubResource("Gradient_qm82w")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_3g41y"]
+script = ExtResource("6_6eqeh")
+inset = 1.0
+width = 1.0
+texture = SubResource("GradientTexture2D_evvsw")
+
+[sub_resource type="Resource" id="Resource_ljyhy"]
+script = ExtResource("6_6eqeh")
+width = 1.0
+color = Color(1, 0.49019608, 0.38431373, 0.6)
+
+[sub_resource type="Gradient" id="Gradient_mi2sr"]
+offsets = PackedFloat32Array(0, 0.0155, 0.0157, 1)
+colors = PackedColorArray(1, 0.49019608, 0.38431373, 1, 1, 0.49019608, 0.38431373, 1, 1, 0.49019608, 0.38431373, 0, 1, 0.49019608, 0.38431373, 0)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_f8381"]
+gradient = SubResource("Gradient_mi2sr")
+width = 1024
+height = 4
+
+[sub_resource type="Resource" id="Resource_4imdr"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_f8381")
+
+[sub_resource type="StyleBox" id="StyleBox_sk6s6"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 10.4
+content_margin_top = 4.8
+content_margin_right = 12.8
+content_margin_bottom = 4.8
+script = ExtResource("7_qx2h7")
+radii = Vector4(6, 14, 14, 6)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_its3r"), SubResource("Resource_74m0r"), SubResource("Resource_3g41y"), SubResource("Resource_ljyhy"), SubResource("Resource_4imdr")])
+
+[sub_resource type="Resource" id="Resource_16ul1"]
+script = ExtResource("6_6eqeh")
+inset = -5.0
+width = 2.0
+color = Color(1, 0.9411765, 0.8039216, 1)
+
+[sub_resource type="StyleBox" id="StyleBox_1ypbo"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(10, 18, 18, 10)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_16ul1")])
+
+[sub_resource type="Resource" id="Resource_h07ej"]
+script = ExtResource("6_6eqeh")
+offset = Vector2(0, 6)
+blur = 16.0
+outside = true
+color = Color(0, 0, 0, 0.67)
+
+[sub_resource type="Resource" id="Resource_p1m3m"]
+script = ExtResource("6_6eqeh")
+blur = 20.0
+outside = true
+color = Color(1, 0.49019608, 0.38431373, 0.45)
+
+[sub_resource type="Gradient" id="Gradient_l5ben"]
+offsets = PackedFloat32Array(0, 0.6, 1)
+colors = PackedColorArray(0.1629804, 0.14854902, 0.17741176, 1, 0.14494118, 0.13411765, 0.15937255, 0.95, 0.14494118, 0.13411765, 0.15937255, 0.95)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_4hxuy"]
+gradient = SubResource("Gradient_l5ben")
+height = 4
+
+[sub_resource type="Resource" id="Resource_5t1ng"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_4hxuy")
+
+[sub_resource type="Gradient" id="Gradient_4j8mr"]
+offsets = PackedFloat32Array(0, 0.05)
+colors = PackedColorArray(1, 1, 1, 0.13, 1, 1, 1, 0)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_xhpjm"]
+gradient = SubResource("Gradient_4j8mr")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_t8a5m"]
+script = ExtResource("6_6eqeh")
+inset = 1.0
+width = 1.0
+texture = SubResource("GradientTexture2D_xhpjm")
+
+[sub_resource type="Resource" id="Resource_eqem5"]
+script = ExtResource("6_6eqeh")
+width = 1.0
+color = Color(1, 0.49019608, 0.38431373, 1)
+
+[sub_resource type="Gradient" id="Gradient_2mfok"]
+offsets = PackedFloat32Array(0, 0.0155, 0.0157, 1)
+colors = PackedColorArray(1, 0.49019608, 0.38431373, 1, 1, 0.49019608, 0.38431373, 1, 1, 0.49019608, 0.38431373, 0, 1, 0.49019608, 0.38431373, 0)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_jpxoc"]
+gradient = SubResource("Gradient_2mfok")
+width = 1024
+height = 4
+
+[sub_resource type="Resource" id="Resource_d073n"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_jpxoc")
+
+[sub_resource type="StyleBox" id="StyleBox_17rsa"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 10.4
+content_margin_top = 4.8
+content_margin_right = 12.8
+content_margin_bottom = 4.8
+script = ExtResource("7_qx2h7")
+radii = Vector4(6, 14, 14, 6)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_h07ej"), SubResource("Resource_p1m3m"), SubResource("Resource_5t1ng"), SubResource("Resource_t8a5m"), SubResource("Resource_eqem5"), SubResource("Resource_d073n")])
+
+[sub_resource type="Resource" id="Resource_y3fbf"]
+script = ExtResource("6_6eqeh")
+offset = Vector2(0, 6)
+blur = 16.0
+outside = true
+color = Color(0, 0, 0, 0.67)
+
+[sub_resource type="Resource" id="Resource_suinq"]
+script = ExtResource("6_6eqeh")
+blur = 20.0
+outside = true
+color = Color(1, 0.49019608, 0.38431373, 0.45)
+
+[sub_resource type="Gradient" id="Gradient_hsksc"]
+offsets = PackedFloat32Array(0, 0.6, 1)
+colors = PackedColorArray(0.09019608, 0.07450981, 0.105882354, 1, 0.07058824, 0.05882353, 0.08627451, 0.95, 0.07058824, 0.05882353, 0.08627451, 0.95)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_rrehl"]
+gradient = SubResource("Gradient_hsksc")
+height = 4
+
+[sub_resource type="Resource" id="Resource_575k0"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_rrehl")
+
+[sub_resource type="Gradient" id="Gradient_tvrbb"]
+offsets = PackedFloat32Array(0, 0.05)
+colors = PackedColorArray(1, 1, 1, 0.13, 1, 1, 1, 0)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_r4kfm"]
+gradient = SubResource("Gradient_tvrbb")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_ujfxy"]
+script = ExtResource("6_6eqeh")
+inset = 1.0
+width = 1.0
+texture = SubResource("GradientTexture2D_r4kfm")
+
+[sub_resource type="Resource" id="Resource_rw6yk"]
+script = ExtResource("6_6eqeh")
+width = 1.0
+color = Color(1, 0.49019608, 0.38431373, 1)
+
+[sub_resource type="Gradient" id="Gradient_mvoau"]
+offsets = PackedFloat32Array(0, 0.0155, 0.0157, 1)
+colors = PackedColorArray(1, 0.49019608, 0.38431373, 1, 1, 0.49019608, 0.38431373, 1, 1, 0.49019608, 0.38431373, 0, 1, 0.49019608, 0.38431373, 0)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_bvo5u"]
+gradient = SubResource("Gradient_mvoau")
+width = 1024
+height = 4
+
+[sub_resource type="Resource" id="Resource_13q0a"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_bvo5u")
+
+[sub_resource type="StyleBox" id="StyleBox_hi5ef"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 10.4
+content_margin_top = 4.8
+content_margin_right = 12.8
+content_margin_bottom = 4.8
+script = ExtResource("7_qx2h7")
+radii = Vector4(6, 14, 14, 6)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_y3fbf"), SubResource("Resource_suinq"), SubResource("Resource_575k0"), SubResource("Resource_ujfxy"), SubResource("Resource_rw6yk"), SubResource("Resource_13q0a")])
+
+[sub_resource type="Resource" id="Resource_awpdm"]
+script = ExtResource("6_6eqeh")
+blur = 14.0
+outside = true
+color = Color(1, 0.74509805, 0.37254903, 0.4)
+
+[sub_resource type="Gradient" id="Gradient_56hat"]
+colors = PackedColorArray(1, 0.90588236, 0.6901961, 1, 0.8352941, 0.56078434, 0.2, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_qjblo"]
+gradient = SubResource("Gradient_56hat")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_dg120"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_qjblo")
+
+[sub_resource type="Resource" id="Resource_ucbka"]
+script = ExtResource("6_6eqeh")
+width = 2.0
+color = Color(1, 1, 1, 0.33)
+
+[sub_resource type="StyleBox" id="StyleBox_f6uk2"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(99, 99, 99, 99)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_awpdm"), SubResource("Resource_dg120"), SubResource("Resource_ucbka")])
+
+[sub_resource type="Resource" id="Resource_52mso"]
+script = ExtResource("6_6eqeh")
+inset = -1.0
+width = 1.0
+color = Color(0.89411765, 0.7647059, 0.5254902, 1)
+
+[sub_resource type="StyleBox" id="StyleBox_hpd20"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(4, 4, 4, 4)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_52mso")])
+
+[sub_resource type="Resource" id="Resource_ejt5v"]
+script = ExtResource("6_6eqeh")
+color = Color(0.023529412, 0.019607844, 0.03529412, 0.6)
+
+[sub_resource type="Gradient" id="Gradient_eaddx"]
+offsets = PackedFloat32Array(0, 0.15)
+colors = PackedColorArray(0, 0, 0, 0.5, 0, 0, 0, 0)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_r7ss1"]
+gradient = SubResource("Gradient_eaddx")
+width = 4
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Resource" id="Resource_eteh6"]
+script = ExtResource("6_6eqeh")
+width = 3.0
+texture = SubResource("GradientTexture2D_r7ss1")
+
+[sub_resource type="Resource" id="Resource_yca27"]
+script = ExtResource("6_6eqeh")
+width = 1.0
+color = Color(0.89411765, 0.7647059, 0.5254902, 0.26)
+
+[sub_resource type="StyleBox" id="StyleBox_m0bbf"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 4.0
+content_margin_top = 0.0
+content_margin_right = 4.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(4, 4, 4, 4)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_ejt5v"), SubResource("Resource_eteh6"), SubResource("Resource_yca27")])
+
+[sub_resource type="Resource" id="Resource_pytyj"]
+script = ExtResource("6_6eqeh")
+color = Color(0.29803923, 0.47058824, 0.22745098, 0.55)
+
+[sub_resource type="Resource" id="Resource_c62t3"]
+script = ExtResource("6_6eqeh")
+width = 1.0
+color = Color(0.6039216, 0.87058824, 0.49803922, 0.53)
+
+[sub_resource type="StyleBox" id="StyleBox_2t5xb"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 7.0
+content_margin_top = 1.0
+content_margin_right = 7.0
+content_margin_bottom = 1.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(99, 99, 99, 99)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_pytyj"), SubResource("Resource_c62t3")])
+
+[sub_resource type="Gradient" id="Gradient_26ggh"]
+offsets = PackedFloat32Array(0, 0.0074, 0.0076, 1)
+colors = PackedColorArray(0.89411765, 0.7647059, 0.5254902, 1, 0.89411765, 0.7647059, 0.5254902, 1, 0.050980393, 0.043137256, 0.06666667, 0.8, 0.050980393, 0.043137256, 0.06666667, 0)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_i08v7"]
+gradient = SubResource("Gradient_26ggh")
+width = 1024
+height = 4
+
+[sub_resource type="Resource" id="Resource_jvabv"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_i08v7")
+
+[sub_resource type="StyleBox" id="StyleBox_c51jh"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 13.0
+content_margin_top = 5.0
+content_margin_right = 22.0
+content_margin_bottom = 5.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(0, 0, 0, 0)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_jvabv")])
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_348ta"]
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_fcxnx"]
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_htob2"]
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_dutpq"]
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+
+[sub_resource type="Resource" id="Resource_g5044"]
+script = ExtResource("6_6eqeh")
+color = Color(0.05490196, 0.043137256, 0.07058824, 0.96)
+
+[sub_resource type="Resource" id="Resource_og6u0"]
+script = ExtResource("6_6eqeh")
+width = 1.0
+color = Color(0.89411765, 0.7647059, 0.5254902, 0.4)
+
+[sub_resource type="StyleBox" id="StyleBox_v8wwb"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 10.0
+content_margin_top = 5.0
+content_margin_right = 10.0
+content_margin_bottom = 5.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(4, 4, 4, 4)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_g5044"), SubResource("Resource_og6u0")])
+
+[sub_resource type="Resource" id="Resource_7i5ty"]
+script = ExtResource("6_6eqeh")
+blur = 9.0
+outside = true
+color = Color(1, 0.70980394, 0.3019608, 1)
+
+[sub_resource type="Resource" id="Resource_77bgh"]
+script = ExtResource("6_6eqeh")
+color = Color(1, 0.70980394, 0.3019608, 1)
+
+[sub_resource type="StyleBox" id="StyleBox_r173p"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(0.5, 0.5, 0.5, 0.5)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_7i5ty"), SubResource("Resource_77bgh")])
+
+[sub_resource type="Resource" id="Resource_4rj6k"]
+script = ExtResource("6_6eqeh")
+color = Color(0.89411765, 0.7647059, 0.5254902, 0.35)
+
+[sub_resource type="StyleBox" id="StyleBox_vn8y7"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(9, 9, 9, 9)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_4rj6k")])
+
+[sub_resource type="Resource" id="Resource_ogc67"]
+script = ExtResource("6_6eqeh")
+color = Color(0.89411765, 0.7647059, 0.5254902, 0.6)
+
+[sub_resource type="StyleBox" id="StyleBox_5ayfd"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(9, 9, 9, 9)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_ogc67")])
+
+[sub_resource type="Resource" id="Resource_s76hg"]
+script = ExtResource("6_6eqeh")
+color = Color(0.89411765, 0.7647059, 0.5254902, 0.6)
+
+[sub_resource type="StyleBox" id="StyleBox_sdeu1"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(9, 9, 9, 9)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_s76hg")])
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_2o2w1"]
+content_margin_left = 4.0
+content_margin_top = 0.0
+content_margin_right = 4.0
+content_margin_bottom = 0.0
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_xvldk"]
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+
+[sub_resource type="Gradient" id="Gradient_a1m7w"]
+offsets = PackedFloat32Array(0, 0.18, 0.82, 1)
+colors = PackedColorArray(0.050980393, 0.043137256, 0.06666667, 0, 0.050980393, 0.043137256, 0.06666667, 0.85, 0.050980393, 0.043137256, 0.06666667, 0.85, 0.050980393, 0.043137256, 0.06666667, 0)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_pkaul"]
+gradient = SubResource("Gradient_a1m7w")
+width = 1024
+height = 4
+
+[sub_resource type="Resource" id="Resource_wkllp"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_pkaul")
+
+[sub_resource type="StyleBox" id="StyleBox_x6xv0"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 22.0
+content_margin_top = 6.0
+content_margin_right = 22.0
+content_margin_bottom = 6.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(0, 0, 0, 0)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_wkllp")])
+
+[sub_resource type="Resource" id="Resource_5spxr"]
+script = ExtResource("6_6eqeh")
+offset = Vector2(0, 6)
+blur = 16.0
+outside = true
+color = Color(0, 0, 0, 0.67)
+
+[sub_resource type="Gradient" id="Gradient_r25i0"]
+offsets = PackedFloat32Array(0, 0.75)
+colors = PackedColorArray(0.3529412, 0.2901961, 0.3137255, 1, 0.101960786, 0.08627451, 0.11764706, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_b1cvc"]
+gradient = SubResource("Gradient_r25i0")
+fill = 1
+fill_from = Vector2(0.5, 0.2)
+fill_to = Vector2(0.5, 1.2)
+
+[sub_resource type="Resource" id="Resource_f61nj"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_b1cvc")
+
+[sub_resource type="Resource" id="Resource_jsjwu"]
+script = ExtResource("6_6eqeh")
+inset = 1.0
+width = 3.0
+color = Color(0, 0, 0, 0.4)
+
+[sub_resource type="Resource" id="Resource_ff7x7"]
+script = ExtResource("6_6eqeh")
+width = 1.0
+color = Color(1, 0.9411765, 0.8039216, 1)
+
+[sub_resource type="StyleBox" id="StyleBox_1sjo0"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 8.0
+content_margin_top = 8.0
+content_margin_right = 8.0
+content_margin_bottom = 8.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(99, 99, 99, 99)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_5spxr"), SubResource("Resource_f61nj"), SubResource("Resource_jsjwu"), SubResource("Resource_ff7x7")])
+
+[sub_resource type="Resource" id="Resource_qq41g"]
+script = ExtResource("6_6eqeh")
+offset = Vector2(0, 6)
+blur = 16.0
+outside = true
+color = Color(0, 0, 0, 0.67)
+
+[sub_resource type="Gradient" id="Gradient_l3ypv"]
+offsets = PackedFloat32Array(0, 0.75)
+colors = PackedColorArray(0.3529412, 0.2901961, 0.3137255, 1, 0.101960786, 0.08627451, 0.11764706, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_2ygme"]
+gradient = SubResource("Gradient_l3ypv")
+fill = 1
+fill_from = Vector2(0.5, 0.2)
+fill_to = Vector2(0.5, 1.2)
+
+[sub_resource type="Resource" id="Resource_b71ii"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_2ygme")
+
+[sub_resource type="Resource" id="Resource_qejvv"]
+script = ExtResource("6_6eqeh")
+inset = 1.0
+width = 3.0
+color = Color(0, 0, 0, 0.4)
+
+[sub_resource type="Resource" id="Resource_iun4o"]
+script = ExtResource("6_6eqeh")
+width = 1.0
+color = Color(1, 0.9411765, 0.8039216, 1)
+
+[sub_resource type="StyleBox" id="StyleBox_7wyal"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 8.0
+content_margin_top = 8.0
+content_margin_right = 8.0
+content_margin_bottom = 8.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(99, 99, 99, 99)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_qq41g"), SubResource("Resource_b71ii"), SubResource("Resource_qejvv"), SubResource("Resource_iun4o")])
+
+[sub_resource type="Resource" id="Resource_a51wl"]
+script = ExtResource("6_6eqeh")
+offset = Vector2(0, 6)
+blur = 16.0
+outside = true
+color = Color(0, 0, 0, 0.67)
+
+[sub_resource type="Gradient" id="Gradient_pu054"]
+offsets = PackedFloat32Array(0, 0.75)
+colors = PackedColorArray(0.3529412, 0.2901961, 0.3137255, 1, 0.101960786, 0.08627451, 0.11764706, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_b3s2e"]
+gradient = SubResource("Gradient_pu054")
+fill = 1
+fill_from = Vector2(0.5, 0.2)
+fill_to = Vector2(0.5, 1.2)
+
+[sub_resource type="Resource" id="Resource_1d486"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_b3s2e")
+
+[sub_resource type="Resource" id="Resource_t8g7u"]
+script = ExtResource("6_6eqeh")
+inset = 1.0
+width = 3.0
+color = Color(0, 0, 0, 0.4)
+
+[sub_resource type="Resource" id="Resource_ldeg5"]
+script = ExtResource("6_6eqeh")
+width = 1.0
+color = Color(0.89411765, 0.7647059, 0.5254902, 1)
+
+[sub_resource type="StyleBox" id="StyleBox_8pgmc"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 8.0
+content_margin_top = 8.0
+content_margin_right = 8.0
+content_margin_bottom = 8.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(99, 99, 99, 99)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_a51wl"), SubResource("Resource_1d486"), SubResource("Resource_t8g7u"), SubResource("Resource_ldeg5")])
+
+[sub_resource type="Resource" id="Resource_t1iit"]
+script = ExtResource("6_6eqeh")
+offset = Vector2(0, 6)
+blur = 16.0
+outside = true
+color = Color(0, 0, 0, 0.67)
+
+[sub_resource type="Gradient" id="Gradient_nu8xs"]
+offsets = PackedFloat32Array(0, 0.75)
+colors = PackedColorArray(0.3529412, 0.2901961, 0.3137255, 1, 0.101960786, 0.08627451, 0.11764706, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_k686f"]
+gradient = SubResource("Gradient_nu8xs")
+fill = 1
+fill_from = Vector2(0.5, 0.2)
+fill_to = Vector2(0.5, 1.2)
+
+[sub_resource type="Resource" id="Resource_rgiug"]
+script = ExtResource("6_6eqeh")
+texture = SubResource("GradientTexture2D_k686f")
+
+[sub_resource type="Resource" id="Resource_gftqm"]
+script = ExtResource("6_6eqeh")
+inset = 1.0
+width = 3.0
+color = Color(0, 0, 0, 0.4)
+
+[sub_resource type="Resource" id="Resource_qi2eu"]
+script = ExtResource("6_6eqeh")
+width = 1.0
+color = Color(1, 0.9411765, 0.8039216, 1)
+
+[sub_resource type="StyleBox" id="StyleBox_p1ioa"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 8.0
+content_margin_top = 8.0
+content_margin_right = 8.0
+content_margin_bottom = 8.0
+script = ExtResource("7_qx2h7")
+radii = Vector4(99, 99, 99, 99)
+layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_t1iit"), SubResource("Resource_rgiug"), SubResource("Resource_gftqm"), SubResource("Resource_qi2eu")])
+
+[resource]
+default_font = ExtResource("1_iag4h")
+default_font_size = 14
+Alert/base_type = &"Label"
+Alert/colors/font_color = Color(1, 0.7019608, 0.6313726, 1)
+Alert/font_sizes/font_size = 14
+Alert/fonts/font = ExtResource("1_iag4h")
+BannerSub/base_type = &"Label"
+BannerSub/colors/font_color = Color(0.9019608, 0.85490197, 0.78431374, 1)
+BannerSub/font_sizes/font_size = 19
+BannerSub/fonts/font = ExtResource("2_8v3t1")
+BannerText/base_type = &"Label"
+BannerText/colors/font_color = Color(1, 0.972549, 0.9019608, 1)
+BannerText/colors/font_shadow_color = Color(0, 0, 0, 0.8)
+BannerText/constants/shadow_offset_x = 0
+BannerText/constants/shadow_offset_y = 1
+BannerText/constants/shadow_outline_size = 3
+BannerText/font_sizes/font_size = 47
+BannerText/fonts/font = ExtResource("3_0xrcv")
+BigGold/base_type = &"Label"
+BigGold/colors/font_color = Color(0.89411765, 0.7647059, 0.5254902, 1)
+BigGold/font_sizes/font_size = 30
+BigGold/fonts/font = ExtResource("3_0xrcv")
+BigName/base_type = &"Label"
+BigName/colors/font_color = Color(1, 0.9411765, 0.8039216, 1)
+BigName/colors/font_shadow_color = Color(0, 0, 0, 0.6)
+BigName/constants/shadow_offset_x = 0
+BigName/constants/shadow_offset_y = 1
+BigName/constants/shadow_outline_size = 3
+BigName/font_sizes/font_size = 42
+BigName/fonts/font = ExtResource("4_o3grh")
+Button/colors/font_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+Button/colors/font_disabled_color = Color(0.9529412, 0.9254902, 0.8745098, 0.45)
+Button/colors/font_focus_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+Button/colors/font_hover_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+Button/colors/font_hover_pressed_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+Button/colors/font_pressed_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+Button/colors/icon_disabled_color = Color(0.9529412, 0.9254902, 0.8745098, 0.45)
+Button/colors/icon_focus_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+Button/colors/icon_hover_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+Button/colors/icon_hover_pressed_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+Button/colors/icon_normal_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+Button/colors/icon_pressed_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+Button/constants/h_separation = 8
+Button/constants/icon_max_width = 0
+Button/font_sizes/font_size = 14
+Button/fonts/font = ExtResource("5_2d6lx")
+Button/styles/disabled = SubResource("StyleBox_75air")
+Button/styles/focus = SubResource("StyleBox_jcbc7")
+Button/styles/hover = SubResource("StyleBox_twr70")
+Button/styles/hover_pressed = SubResource("StyleBox_koi0u")
+Button/styles/normal = SubResource("StyleBox_ssrme")
+Button/styles/pressed = SubResource("StyleBox_bmnn3")
+Caption/base_type = &"Label"
+Caption/colors/font_color = Color(0.7254902, 0.6901961, 0.6431373, 1)
+Caption/font_sizes/font_size = 12
+Caption/fonts/font = ExtResource("8_p22xw")
+CardName/base_type = &"Label"
+CardName/colors/font_color = Color(0.8627451, 0.8117647, 0.7372549, 1)
+CardName/font_sizes/font_size = 14
+CardName/fonts/font = ExtResource("8_p22xw")
+Chip/base_type = &"Button"
+Chip/colors/font_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+Chip/colors/font_disabled_color = Color(0.9529412, 0.9254902, 0.8745098, 0.45)
+Chip/colors/font_focus_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+Chip/colors/font_hover_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+Chip/colors/font_hover_pressed_color = Color(0.16862746, 0.09019608, 0.015686275, 1)
+Chip/colors/font_pressed_color = Color(0.16862746, 0.09019608, 0.015686275, 1)
+Chip/colors/icon_disabled_color = Color(0.9529412, 0.9254902, 0.8745098, 0.45)
+Chip/colors/icon_focus_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+Chip/colors/icon_hover_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+Chip/colors/icon_hover_pressed_color = Color(0.16862746, 0.09019608, 0.015686275, 1)
+Chip/colors/icon_normal_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+Chip/colors/icon_pressed_color = Color(0.16862746, 0.09019608, 0.015686275, 1)
+Chip/font_sizes/font_size = 13
+Chip/styles/disabled = SubResource("StyleBox_68ol3")
+Chip/styles/focus = SubResource("StyleBox_04j4i")
+Chip/styles/hover = SubResource("StyleBox_62x5m")
+Chip/styles/hover_pressed = SubResource("StyleBox_xa8uw")
+Chip/styles/normal = SubResource("StyleBox_uqrc6")
+Chip/styles/pressed = SubResource("StyleBox_e02lp")
+ChipSmall/base_type = &"Chip"
+ChipSmall/font_sizes/font_size = 12
+ChipSmall/styles/disabled = SubResource("StyleBox_tpxi8")
+ChipSmall/styles/focus = SubResource("StyleBox_skrj5")
+ChipSmall/styles/hover = SubResource("StyleBox_hlkvg")
+ChipSmall/styles/hover_pressed = SubResource("StyleBox_cqqo0")
+ChipSmall/styles/normal = SubResource("StyleBox_dyq1x")
+ChipSmall/styles/pressed = SubResource("StyleBox_jxs48")
+ChoiceGem/base_type = &"Panel"
+ChoiceGem/styles/panel = SubResource("StyleBox_4mdn0")
+ChoiceGemLit/base_type = &"Panel"
+ChoiceGemLit/styles/panel = SubResource("StyleBox_fsk45")
+ChoiceName/base_type = &"Label"
+ChoiceName/colors/font_color = Color(0.87058824, 0.827451, 0.7607843, 1)
+ChoiceName/colors/font_shadow_color = Color(0, 0, 0, 0.7)
+ChoiceName/constants/shadow_offset_x = 0
+ChoiceName/constants/shadow_offset_y = 1
+ChoiceName/constants/shadow_outline_size = 3
+ChoiceName/font_sizes/font_size = 25
+ChoiceName/fonts/font = ExtResource("9_rkkq4")
+ChoiceRow/base_type = &"Button"
+ChoiceRow/styles/disabled = SubResource("StyleBoxEmpty_cpams")
+ChoiceRow/styles/focus = SubResource("StyleBoxEmpty_ea1hf")
+ChoiceRow/styles/hover = SubResource("StyleBoxEmpty_348nv")
+ChoiceRow/styles/hover_pressed = SubResource("StyleBoxEmpty_f266t")
+ChoiceRow/styles/normal = SubResource("StyleBoxEmpty_c0qxu")
+ChoiceRow/styles/pressed = SubResource("StyleBoxEmpty_tojwm")
+Count/base_type = &"Button"
+Count/colors/font_color = Color(0.84705883, 0.8039216, 0.7411765, 1)
+Count/colors/font_disabled_color = Color(0.84705883, 0.8039216, 0.7411765, 1)
+Count/colors/font_focus_color = Color(0.84705883, 0.8039216, 0.7411765, 1)
+Count/colors/font_hover_color = Color(1, 1, 1, 1)
+Count/colors/font_hover_pressed_color = Color(1, 1, 1, 1)
+Count/colors/font_pressed_color = Color(1, 1, 1, 1)
+Count/colors/icon_disabled_color = Color(0.89411765, 0.7647059, 0.5254902, 1)
+Count/colors/icon_focus_color = Color(0.89411765, 0.7647059, 0.5254902, 1)
+Count/colors/icon_hover_color = Color(0.89411765, 0.7647059, 0.5254902, 1)
+Count/colors/icon_hover_pressed_color = Color(0.89411765, 0.7647059, 0.5254902, 1)
+Count/colors/icon_normal_color = Color(0.89411765, 0.7647059, 0.5254902, 1)
+Count/colors/icon_pressed_color = Color(0.89411765, 0.7647059, 0.5254902, 1)
+Count/constants/h_separation = 4
+Count/fonts/font = ExtResource("10_8dcbj")
+Count/styles/disabled = SubResource("StyleBoxEmpty_0iwoi")
+Count/styles/focus = SubResource("StyleBox_0v4v1")
+Count/styles/hover = SubResource("StyleBox_r01r7")
+Count/styles/hover_pressed = SubResource("StyleBox_r01r7")
+Count/styles/normal = SubResource("StyleBoxEmpty_d5gio")
+Count/styles/pressed = SubResource("StyleBox_r01r7")
+Crest/base_type = &"Panel"
+Crest/styles/panel = SubResource("StyleBox_o5wg0")
+CrestLit/base_type = &"Panel"
+CrestLit/styles/panel = SubResource("StyleBox_l7128")
+DangerButton/base_type = &"Button"
+DangerButton/styles/hover = SubResource("StyleBox_3flmr")
+DangerButton/styles/normal = SubResource("StyleBox_mxpo2")
+DangerButton/styles/pressed = SubResource("StyleBox_5wibb")
+DeckName/base_type = &"Label"
+DeckName/colors/font_color = Color(1, 0.9607843, 0.8784314, 1)
+DeckName/colors/font_shadow_color = Color(0, 0, 0, 0.9)
+DeckName/constants/shadow_offset_x = 0
+DeckName/constants/shadow_offset_y = 1
+DeckName/constants/shadow_outline_size = 3
+DeckName/font_sizes/font_size = 21
+DeckName/fonts/font = ExtResource("9_rkkq4")
+DeckRim/base_type = &"Panel"
+DeckRim/styles/panel = SubResource("StyleBox_ugb31")
+DeckRimOn/base_type = &"Panel"
+DeckRimOn/styles/panel = SubResource("StyleBox_clu6g")
+DeckText/base_type = &"Label"
+DeckText/colors/font_color = Color(0.8352941, 0.7921569, 0.73333335, 1)
+DeckText/colors/font_shadow_color = Color(0, 0, 0, 0.7)
+DeckText/constants/line_spacing = -3
+DeckText/constants/shadow_offset_x = 0
+DeckText/constants/shadow_offset_y = 1
+DeckText/constants/shadow_outline_size = 3
+DeckText/font_sizes/font_size = 15
+DeckText/fonts/font = ExtResource("11_4f1vg")
+Empty/base_type = &"Label"
+Empty/colors/font_color = Color(0.7254902, 0.6901961, 0.6431373, 1)
+Empty/font_sizes/font_size = 18
+Empty/fonts/font = ExtResource("2_8v3t1")
+EntryBy/base_type = &"Label"
+EntryBy/colors/font_color = Color(0.8117647, 0.76862746, 0.7058824, 1)
+EntryBy/font_sizes/font_size = 12
+EntryBy/fonts/font = ExtResource("8_p22xw")
+EntryTitle/base_type = &"Label"
+EntryTitle/colors/font_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+EntryTitle/font_sizes/font_size = 15
+EntryTitle/fonts/font = ExtResource("9_rkkq4")
+EntryTo/base_type = &"Label"
+EntryTo/colors/font_color = Color(1, 0.8392157, 0.6039216, 1)
+EntryTo/font_sizes/font_size = 12
+EntryTo/fonts/font = ExtResource("1_iag4h")
+FieldBox/base_type = &"PanelContainer"
+FieldBox/styles/panel = SubResource("StyleBox_68mif")
+FieldBoxBad/base_type = &"PanelContainer"
+FieldBoxBad/styles/panel = SubResource("StyleBox_6trpq")
+FieldBoxOn/base_type = &"PanelContainer"
+FieldBoxOn/styles/panel = SubResource("StyleBox_skqwp")
+Figure/base_type = &"Label"
+Figure/colors/font_color = Color(1, 0.9411765, 0.8039216, 1)
+Figure/font_sizes/font_size = 30
+Figure/fonts/font = ExtResource("3_0xrcv")
+FileButton/base_type = &"Button"
+FileButton/colors/font_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+FileButton/colors/font_disabled_color = Color(0.9529412, 0.9254902, 0.8745098, 0.45)
+FileButton/colors/font_focus_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+FileButton/colors/font_hover_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+FileButton/colors/font_hover_pressed_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+FileButton/colors/font_pressed_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+FileButton/colors/icon_disabled_color = Color(0.9529412, 0.9254902, 0.8745098, 0.45)
+FileButton/colors/icon_focus_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+FileButton/colors/icon_hover_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+FileButton/colors/icon_hover_pressed_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+FileButton/colors/icon_normal_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+FileButton/colors/icon_pressed_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+FileButton/styles/focus = SubResource("StyleBox_0v4v1")
+FileButton/styles/hover = SubResource("StyleBox_pqa31")
+FileButton/styles/normal = SubResource("StyleBox_dymdv")
+FileButton/styles/pressed = SubResource("StyleBox_5ep35")
+Flat/base_type = &"Button"
+Flat/colors/font_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+Flat/colors/font_disabled_color = Color(0.9529412, 0.9254902, 0.8745098, 0.45)
+Flat/colors/font_focus_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+Flat/colors/font_hover_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+Flat/colors/font_hover_pressed_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+Flat/colors/font_pressed_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+Flat/colors/icon_disabled_color = Color(0.9529412, 0.9254902, 0.8745098, 0.45)
+Flat/colors/icon_focus_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+Flat/colors/icon_hover_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+Flat/colors/icon_hover_pressed_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+Flat/colors/icon_normal_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+Flat/colors/icon_pressed_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+Flat/styles/disabled = SubResource("StyleBoxEmpty_gi3bk")
+Flat/styles/focus = SubResource("StyleBox_0v4v1")
+Flat/styles/hover = SubResource("StyleBoxEmpty_qr2om")
+Flat/styles/hover_pressed = SubResource("StyleBoxEmpty_8esgc")
+Flat/styles/normal = SubResource("StyleBoxEmpty_crg0b")
+Flat/styles/pressed = SubResource("StyleBoxEmpty_yap4p")
+From/base_type = &"Label"
+From/colors/font_color = Color(0.7254902, 0.6901961, 0.6431373, 1)
+From/font_sizes/font_size = 15
+From/fonts/font = ExtResource("2_8v3t1")
+Gain/base_type = &"Label"
+Gain/colors/font_color = Color(0.56078434, 0.9490196, 0.60784316, 1)
+Gain/colors/font_shadow_color = Color(0, 0, 0, 0.9)
+Gain/constants/shadow_offset_x = 0
+Gain/constants/shadow_offset_y = 1
+Gain/constants/shadow_outline_size = 3
+Gain/font_sizes/font_size = 34
+Gain/fonts/font = ExtResource("12_mjtt5")
+GemButton/base_type = &"Button"
+GemButton/styles/focus = SubResource("StyleBox_7ob6u")
+GemButton/styles/hover = SubResource("StyleBoxEmpty_xmmii")
+GemButton/styles/hover_pressed = SubResource("StyleBox_kww1d")
+GemButton/styles/normal = SubResource("StyleBoxEmpty_uqunj")
+GemButton/styles/pressed = SubResource("StyleBox_hdldh")
+GemCount/base_type = &"Label"
+GemCount/colors/font_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+GemCount/colors/font_shadow_color = Color(0, 0, 0, 0.9)
+GemCount/constants/shadow_offset_x = 0
+GemCount/constants/shadow_offset_y = 1
+GemCount/constants/shadow_outline_size = 3
+GemCount/font_sizes/font_size = 15
+GemCount/fonts/font = ExtResource("12_mjtt5")
+Glass/base_type = &"PanelContainer"
+Glass/styles/panel = SubResource("StyleBoxEmpty_n13ar")
+GlassLog/base_type = &"PanelContainer"
+GlassLog/styles/panel = SubResource("StyleBoxEmpty_qjiqb")
+GlassNote/base_type = &"PanelContainer"
+GlassNote/styles/panel = SubResource("StyleBoxEmpty_qdnvv")
+GlassSlim/base_type = &"PanelContainer"
+GlassSlim/styles/panel = SubResource("StyleBoxEmpty_qtwyf")
+GlassWide/base_type = &"PanelContainer"
+GlassWide/styles/panel = SubResource("StyleBoxEmpty_1kqm0")
+GlossaryBox/base_type = &"PanelContainer"
+GlossaryBox/styles/panel = SubResource("StyleBox_nwf1u")
+GlyphBox/base_type = &"PanelContainer"
+GlyphBox/styles/panel = SubResource("StyleBox_u06lt")
+Gold/base_type = &"Label"
+Gold/colors/font_color = Color(0.89411765, 0.7647059, 0.5254902, 1)
+Gold/font_sizes/font_size = 12
+Gold/fonts/font = ExtResource("5_2d6lx")
+GridContainer/constants/h_separation = 8
+GridContainer/constants/v_separation = 8
+H1/base_type = &"Label"
+H1/colors/font_color = Color(1, 0.9411765, 0.8039216, 1)
+H1/colors/font_shadow_color = Color(0, 0, 0, 0.5)
+H1/constants/shadow_offset_x = 0
+H1/constants/shadow_offset_y = 1
+H1/constants/shadow_outline_size = 3
+H1/font_sizes/font_size = 28
+H1/fonts/font = ExtResource("4_o3grh")
+H2/base_type = &"Label"
+H2/colors/font_color = Color(1, 0.9411765, 0.8039216, 1)
+H2/constants/line_spacing = -4
+H2/font_sizes/font_size = 19
+H2/fonts/font = ExtResource("4_o3grh")
+H3/base_type = &"Label"
+H3/colors/font_color = Color(0.89411765, 0.7647059, 0.5254902, 1)
+H3/font_sizes/font_size = 13
+H3/fonts/font = ExtResource("10_8dcbj")
+HBoxContainer/constants/separation = 8
+HFlowContainer/constants/h_separation = 8
+HFlowContainer/constants/v_separation = 8
+HScrollBar/styles/grabber = SubResource("StyleBox_3t7t0")
+HScrollBar/styles/grabber_highlight = SubResource("StyleBox_l3vk2")
+HScrollBar/styles/grabber_pressed = SubResource("StyleBox_mcivq")
+HScrollBar/styles/scroll = SubResource("StyleBoxEmpty_evljv")
+HScrollBar/styles/scroll_focus = SubResource("StyleBoxEmpty_feu0l")
+HSlider/constants/center_grabber = 0
+HSlider/icons/grabber = ExtResource("13_2kqek")
+HSlider/icons/grabber_disabled = ExtResource("13_2kqek")
+HSlider/icons/grabber_highlight = ExtResource("13_2kqek")
+HSlider/styles/focus = SubResource("StyleBox_0v4v1")
+HSlider/styles/grabber_area = SubResource("StyleBox_dso82")
+HSlider/styles/grabber_area_highlight = SubResource("StyleBox_8ashi")
+HSlider/styles/slider = SubResource("StyleBox_ega1e")
+Heading/base_type = &"Label"
+Heading/colors/font_color = Color(1, 0.9411765, 0.8039216, 1)
+Heading/font_sizes/font_size = 17
+Heading/fonts/font = ExtResource("4_o3grh")
+Hint/base_type = &"Label"
+Hint/colors/font_color = Color(0.7254902, 0.6901961, 0.6431373, 1)
+Hint/font_sizes/font_size = 13
+Hint/fonts/font = ExtResource("1_iag4h")
+Kbd/base_type = &"PanelContainer"
+Kbd/styles/panel = SubResource("StyleBox_sks0p")
+KbdText/base_type = &"Label"
+KbdText/colors/font_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+KbdText/font_sizes/font_size = 12
+KbdText/fonts/font = ExtResource("10_8dcbj")
+KeyText/base_type = &"Label"
+KeyText/colors/font_color = Color(0.8666667, 0.827451, 0.77254903, 1)
+KeyText/font_sizes/font_size = 14
+KeyText/fonts/font = ExtResource("1_iag4h")
+Label/colors/font_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+Label/constants/line_spacing = 1
+Label/font_sizes/font_size = 14
+Label/fonts/font = ExtResource("1_iag4h")
+LaneBox/base_type = &"PanelContainer"
+LaneBox/styles/panel = SubResource("StyleBox_2j5cn")
+LaneTitle/base_type = &"Label"
+LaneTitle/colors/font_color = Color(0.89411765, 0.7647059, 0.5254902, 1)
+LaneTitle/font_sizes/font_size = 16
+LaneTitle/fonts/font = ExtResource("4_o3grh")
+LifeLowMine/base_type = &"PanelContainer"
+LifeLowMine/styles/panel = SubResource("StyleBox_ninl4")
+LifeLowTheirs/base_type = &"PanelContainer"
+LifeLowTheirs/styles/panel = SubResource("StyleBox_ymrd8")
+LifeMine/base_type = &"PanelContainer"
+LifeMine/styles/panel = SubResource("StyleBox_xexid")
+LifeText/base_type = &"Label"
+LifeText/colors/font_color = Color(1, 0.972549, 0.9098039, 1)
+LifeText/colors/font_shadow_color = Color(0.34901962, 0.1882353, 0.043137256, 1)
+LifeText/constants/shadow_offset_x = 0
+LifeText/constants/shadow_offset_y = 1
+LifeText/font_sizes/font_size = 29
+LifeText/fonts/font = ExtResource("3_0xrcv")
+LifeTheirs/base_type = &"PanelContainer"
+LifeTheirs/styles/panel = SubResource("StyleBox_m8y8d")
+LineEdit/colors/caret_color = Color(1, 0.9411765, 0.8039216, 1)
+LineEdit/colors/clear_button_color = Color(0.89411765, 0.7647059, 0.5254902, 1)
+LineEdit/colors/font_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+LineEdit/colors/font_placeholder_color = Color(0.5529412, 0.5254902, 0.49411765, 1)
+LineEdit/colors/selection_color = Color(1, 0.74509805, 0.37254903, 0.35)
+LineEdit/constants/minimum_character_width = 0
+LineEdit/styles/focus = SubResource("StyleBoxEmpty_sfb3i")
+LineEdit/styles/normal = SubResource("StyleBoxEmpty_2xfgv")
+LineEdit/styles/read_only = SubResource("StyleBoxEmpty_wbxmf")
+LogMine/base_type = &"PanelContainer"
+LogMine/styles/panel = SubResource("StyleBoxFlat_p3ck3")
+LogSystem/base_type = &"PanelContainer"
+LogSystem/styles/panel = SubResource("StyleBoxFlat_r2nop")
+LogTheirs/base_type = &"PanelContainer"
+LogTheirs/styles/panel = SubResource("StyleBoxFlat_iw3pv")
+Loss/base_type = &"Label"
+Loss/colors/font_color = Color(1, 0.47843137, 0.36078432, 1)
+Loss/colors/font_shadow_color = Color(0, 0, 0, 0.9)
+Loss/constants/shadow_offset_x = 0
+Loss/constants/shadow_offset_y = 1
+Loss/constants/shadow_outline_size = 3
+Loss/font_sizes/font_size = 34
+Loss/fonts/font = ExtResource("12_mjtt5")
+Lumen/colors/accent = Color(1, 0.7764706, 0.41960785, 1)
+Lumen/colors/accent_2 = Color(0.49803922, 0.7137255, 1, 1)
+Lumen/colors/bad = Color(1, 0.5019608, 0.4, 1)
+Lumen/colors/common = Color(0.7254902, 0.6901961, 0.6431373, 1)
+Lumen/colors/dim = Color(0.7254902, 0.6901961, 0.6431373, 1)
+Lumen/colors/faint = Color(0.5529412, 0.5254902, 0.49411765, 1)
+Lumen/colors/gold = Color(0.89411765, 0.7647059, 0.5254902, 1)
+Lumen/colors/gold_hi = Color(1, 0.9411765, 0.8039216, 1)
+Lumen/colors/gold_lo = Color(0.5529412, 0.42352942, 0.23529412, 1)
+Lumen/colors/good = Color(0.56078434, 0.8901961, 0.6039216, 1)
+Lumen/colors/hue_B = Color(0.627451, 0.42352942, 0.8352941, 1)
+Lumen/colors/hue_C = Color(0.7882353, 0.8235294, 0.8627451, 1)
+Lumen/colors/hue_G = Color(0.37254903, 0.80784315, 0.41960785, 1)
+Lumen/colors/hue_M = Color(0.8862745, 0.7137255, 0.35686275, 1)
+Lumen/colors/hue_R = Color(1, 0.41568628, 0.23921569, 1)
+Lumen/colors/hue_U = Color(0.3019608, 0.6392157, 1, 1)
+Lumen/colors/hue_W = Color(0.9647059, 0.8901961, 0.65882355, 1)
+Lumen/colors/ink = Color(0.9529412, 0.9254902, 0.8745098, 1)
+Lumen/colors/line = Color(0.89411765, 0.7647059, 0.5254902, 0.26)
+Lumen/colors/mine = Color(1, 0.7764706, 0.41960785, 1)
+Lumen/colors/mythic = Color(1, 0.5764706, 0.39607844, 1)
+Lumen/colors/neutral = Color(0.7254902, 0.7764706, 0.9098039, 1)
+Lumen/colors/note = Color(1, 0.8392157, 0.6039216, 1)
+Lumen/colors/rare = Color(1, 0.827451, 0.43137255, 1)
+Lumen/colors/stack = Color(0.49803922, 0.7137255, 1, 1)
+Lumen/colors/theirs = Color(1, 0.49019608, 0.38431373, 1)
+Lumen/colors/uncommon = Color(0.64705884, 0.8627451, 0.9411765, 1)
+MarkBox/base_type = &"PanelContainer"
+MarkBox/styles/panel = SubResource("StyleBox_hgn14")
+MarkText/base_type = &"Label"
+MarkText/colors/font_color = Color(0.16862746, 0.09019608, 0.015686275, 1)
+MarkText/font_sizes/font_size = 14
+MarkText/fonts/font = ExtResource("14_5hoqc")
+MenuDanger/base_type = &"MenuItem"
+MenuDanger/colors/font_color = Color(1, 0.6156863, 0.5254902, 1)
+MenuDanger/colors/font_disabled_color = Color(1, 0.6156863, 0.5254902, 0.45)
+MenuDanger/colors/font_focus_color = Color(1, 0.6156863, 0.5254902, 1)
+MenuDanger/colors/font_hover_color = Color(1, 0.6156863, 0.5254902, 1)
+MenuDanger/colors/font_hover_pressed_color = Color(1, 0.6156863, 0.5254902, 1)
+MenuDanger/colors/font_pressed_color = Color(1, 0.6156863, 0.5254902, 1)
+MenuDanger/colors/icon_disabled_color = Color(1, 0.6156863, 0.5254902, 0.45)
+MenuDanger/colors/icon_focus_color = Color(1, 0.6156863, 0.5254902, 1)
+MenuDanger/colors/icon_hover_color = Color(1, 0.6156863, 0.5254902, 1)
+MenuDanger/colors/icon_hover_pressed_color = Color(1, 0.6156863, 0.5254902, 1)
+MenuDanger/colors/icon_normal_color = Color(1, 0.6156863, 0.5254902, 1)
+MenuDanger/colors/icon_pressed_color = Color(1, 0.6156863, 0.5254902, 1)
+MenuItem/base_type = &"Button"
+MenuItem/colors/font_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+MenuItem/colors/font_disabled_color = Color(0.9529412, 0.9254902, 0.8745098, 0.45)
+MenuItem/colors/font_focus_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+MenuItem/colors/font_hover_color = Color(1, 0.9411765, 0.8039216, 1)
+MenuItem/colors/font_hover_pressed_color = Color(1, 0.9411765, 0.8039216, 1)
+MenuItem/colors/font_pressed_color = Color(1, 0.9411765, 0.8039216, 1)
+MenuItem/colors/icon_disabled_color = Color(0.9529412, 0.9254902, 0.8745098, 0.45)
+MenuItem/colors/icon_focus_color = Color(0.89411765, 0.7647059, 0.5254902, 1)
+MenuItem/colors/icon_hover_color = Color(0.89411765, 0.7647059, 0.5254902, 1)
+MenuItem/colors/icon_hover_pressed_color = Color(0.89411765, 0.7647059, 0.5254902, 1)
+MenuItem/colors/icon_normal_color = Color(0.89411765, 0.7647059, 0.5254902, 1)
+MenuItem/colors/icon_pressed_color = Color(0.89411765, 0.7647059, 0.5254902, 1)
+MenuItem/constants/h_separation = 14
+MenuItem/font_sizes/font_size = 17
+MenuItem/fonts/font = ExtResource("9_rkkq4")
+MenuItem/styles/focus = SubResource("StyleBox_0v4v1")
+MenuItem/styles/hover = SubResource("StyleBox_qjeft")
+MenuItem/styles/hover_pressed = SubResource("StyleBox_qjeft")
+MenuItem/styles/normal = SubResource("StyleBoxEmpty_llfjl")
+MenuItem/styles/pressed = SubResource("StyleBox_qjeft")
+Motto/base_type = &"Label"
+Motto/colors/font_color = Color(0.89411765, 0.7647059, 0.5254902, 1)
+Motto/font_sizes/font_size = 16
+Motto/fonts/font = ExtResource("2_8v3t1")
+Name/base_type = &"Label"
+Name/colors/font_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+Name/colors/font_shadow_color = Color(0, 0, 0, 0.8)
+Name/constants/shadow_offset_x = 0
+Name/constants/shadow_offset_y = 1
+Name/constants/shadow_outline_size = 3
+Name/font_sizes/font_size = 16
+Name/fonts/font = ExtResource("9_rkkq4")
+Now/base_type = &"Label"
+Now/colors/font_color = Color(1, 0.9411765, 0.8039216, 1)
+Now/colors/font_shadow_color = Color(0, 0, 0, 0.9)
+Now/constants/shadow_offset_x = 0
+Now/constants/shadow_offset_y = 1
+Now/constants/shadow_outline_size = 3
+Now/font_sizes/font_size = 16
+Now/fonts/font = ExtResource("4_o3grh")
+Number/base_type = &"Label"
+Number/colors/font_color = Color(1, 0.9411765, 0.8039216, 1)
+Number/font_sizes/font_size = 20
+Number/fonts/font = ExtResource("3_0xrcv")
+OptionRow/base_type = &"Button"
+OptionRow/colors/font_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+OptionRow/colors/font_disabled_color = Color(0.9529412, 0.9254902, 0.8745098, 0.45)
+OptionRow/colors/font_focus_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+OptionRow/colors/font_hover_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+OptionRow/colors/font_hover_pressed_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+OptionRow/colors/font_pressed_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+OptionRow/colors/icon_disabled_color = Color(0.9529412, 0.9254902, 0.8745098, 0.45)
+OptionRow/colors/icon_focus_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+OptionRow/colors/icon_hover_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+OptionRow/colors/icon_hover_pressed_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+OptionRow/colors/icon_normal_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+OptionRow/colors/icon_pressed_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+OptionRow/styles/disabled = SubResource("StyleBox_83doa")
+OptionRow/styles/focus = SubResource("StyleBox_0v4v1")
+OptionRow/styles/hover = SubResource("StyleBox_hdpdx")
+OptionRow/styles/hover_pressed = SubResource("StyleBox_1eme5")
+OptionRow/styles/normal = SubResource("StyleBox_petbq")
+OptionRow/styles/pressed = SubResource("StyleBox_jykv2")
+PanelContainer/styles/panel = SubResource("StyleBoxEmpty_uerkd")
+PassTo/base_type = &"Label"
+PassTo/colors/font_color = Color(0.8627451, 0.8117647, 0.7372549, 1)
+PassTo/font_sizes/font_size = 21
+PassTo/fonts/font = ExtResource("2_8v3t1")
+PhaseBar/base_type = &"Control"
+PhaseBar/colors/idle = Color(0.65882355, 0.6039216, 0.5254902, 1)
+PhaseBar/colors/ink = Color(0.16862746, 0.09019608, 0.015686275, 1)
+PhaseBar/colors/past = Color(0.5529412, 0.42352942, 0.23529412, 1)
+PhaseBar/colors/pip = Color(0.3647059, 0.32156864, 0.2627451, 1)
+PhaseBar/colors/pip_lit = Color(1, 0.8745098, 0.6039216, 1)
+PhaseBar/colors/rail = Color(0.89411765, 0.7647059, 0.5254902, 1)
+PhaseBar/styles/beat = SubResource("StyleBox_c1lq7")
+PhaseBar/styles/lit_mine = SubResource("StyleBox_x24l4")
+PhaseBar/styles/lit_theirs = SubResource("StyleBox_5gwwv")
+PlainBox/base_type = &"PanelContainer"
+PlainBox/styles/panel = SubResource("StyleBoxEmpty_qc8xi")
+PlateName/base_type = &"Label"
+PlateName/colors/font_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+PlateName/colors/font_shadow_color = Color(0, 0, 0, 0.8)
+PlateName/constants/shadow_offset_x = 0
+PlateName/constants/shadow_offset_y = 1
+PlateName/constants/shadow_outline_size = 3
+PlateName/font_sizes/font_size = 16
+PlateName/fonts/font = ExtResource("9_rkkq4")
+PrimaryButton/base_type = &"Button"
+PrimaryButton/colors/font_color = Color(0.16862746, 0.09019608, 0.015686275, 1)
+PrimaryButton/colors/font_disabled_color = Color(0.7176471, 0.67058825, 0.6117647, 1)
+PrimaryButton/colors/font_focus_color = Color(0.16862746, 0.09019608, 0.015686275, 1)
+PrimaryButton/colors/font_hover_color = Color(0.16862746, 0.09019608, 0.015686275, 1)
+PrimaryButton/colors/font_hover_pressed_color = Color(0.16862746, 0.09019608, 0.015686275, 1)
+PrimaryButton/colors/font_pressed_color = Color(0.16862746, 0.09019608, 0.015686275, 1)
+PrimaryButton/colors/icon_disabled_color = Color(0.7176471, 0.67058825, 0.6117647, 1)
+PrimaryButton/colors/icon_focus_color = Color(0.16862746, 0.09019608, 0.015686275, 1)
+PrimaryButton/colors/icon_hover_color = Color(0.16862746, 0.09019608, 0.015686275, 1)
+PrimaryButton/colors/icon_hover_pressed_color = Color(0.16862746, 0.09019608, 0.015686275, 1)
+PrimaryButton/colors/icon_normal_color = Color(0.16862746, 0.09019608, 0.015686275, 1)
+PrimaryButton/colors/icon_pressed_color = Color(0.16862746, 0.09019608, 0.015686275, 1)
+PrimaryButton/font_sizes/font_size = 18
+PrimaryButton/fonts/font = ExtResource("12_mjtt5")
+PrimaryButton/styles/disabled = SubResource("StyleBox_gjf7x")
+PrimaryButton/styles/focus = SubResource("StyleBox_1dkkl")
+PrimaryButton/styles/hover = SubResource("StyleBox_wynhs")
+PrimaryButton/styles/hover_pressed = SubResource("StyleBox_rd6yq")
+PrimaryButton/styles/normal = SubResource("StyleBox_5j2h0")
+PrimaryButton/styles/pressed = SubResource("StyleBox_73w6h")
+PrimaryHint/base_type = &"Label"
+PrimaryHint/colors/font_color = Color(0.16862746, 0.09019608, 0.015686275, 0.78)
+PrimaryHint/font_sizes/font_size = 11
+PrimaryHint/fonts/font = ExtResource("10_8dcbj")
+PrimaryText/base_type = &"Label"
+PrimaryText/colors/font_color = Color(0.16862746, 0.09019608, 0.015686275, 1)
+PrimaryText/font_sizes/font_size = 18
+PrimaryText/fonts/font = ExtResource("12_mjtt5")
+Prose/base_type = &"Label"
+Prose/colors/font_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+Prose/constants/line_spacing = -2
+Prose/font_sizes/font_size = 17
+Prose/fonts/font = ExtResource("11_4f1vg")
+ProseItalic/base_type = &"Label"
+ProseItalic/colors/font_color = Color(0.79607844, 0.7490196, 0.68235296, 1)
+ProseItalic/font_sizes/font_size = 16
+ProseItalic/fonts/font = ExtResource("2_8v3t1")
+Record/base_type = &"Label"
+Record/colors/font_color = Color(0.5529412, 0.5254902, 0.49411765, 1)
+Record/font_sizes/font_size = 12
+Record/fonts/font = ExtResource("1_iag4h")
+RichBody/base_type = &"RichTextLabel"
+RichBody/colors/default_color = Color(0.8666667, 0.827451, 0.77254903, 1)
+RichBody/font_sizes/normal_font_size = 14
+RichBody/fonts/normal_font = ExtResource("1_iag4h")
+RichFlavor/base_type = &"RichTextLabel"
+RichFlavor/colors/default_color = Color(0.79607844, 0.7490196, 0.68235296, 1)
+RichFlavor/font_sizes/normal_font_size = 16
+RichFlavor/fonts/normal_font = ExtResource("2_8v3t1")
+RichHint/base_type = &"RichTextLabel"
+RichHint/colors/default_color = Color(0.7254902, 0.6901961, 0.6431373, 1)
+RichHint/font_sizes/normal_font_size = 13
+RichHint/fonts/normal_font = ExtResource("1_iag4h")
+RichKeyword/base_type = &"RichTextLabel"
+RichKeyword/colors/default_color = Color(0.8666667, 0.827451, 0.77254903, 1)
+RichKeyword/font_sizes/bold_font_size = 13
+RichKeyword/font_sizes/normal_font_size = 13
+RichKeyword/fonts/bold_font = ExtResource("10_8dcbj")
+RichKeyword/fonts/normal_font = ExtResource("1_iag4h")
+RichLog/base_type = &"RichTextLabel"
+RichLog/colors/default_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+RichLog/constants/line_separation = -3
+RichLog/font_sizes/normal_font_size = 15
+RichLog/fonts/normal_font = ExtResource("11_4f1vg")
+RichLogSystem/base_type = &"RichTextLabel"
+RichLogSystem/colors/default_color = Color(0.7254902, 0.6901961, 0.6431373, 1)
+RichLogSystem/constants/line_separation = -3
+RichLogSystem/font_sizes/normal_font_size = 15
+RichLogSystem/fonts/normal_font = ExtResource("2_8v3t1")
+RichNote/base_type = &"RichTextLabel"
+RichNote/colors/default_color = Color(1, 0.8392157, 0.6039216, 1)
+RichNote/font_sizes/normal_font_size = 13
+RichNote/fonts/normal_font = ExtResource("1_iag4h")
+RichOption/base_type = &"RichTextLabel"
+RichOption/colors/default_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+RichOption/constants/line_separation = -3
+RichOption/font_sizes/normal_font_size = 18
+RichOption/fonts/normal_font = ExtResource("11_4f1vg")
+RichProse/base_type = &"RichTextLabel"
+RichProse/colors/default_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+RichProse/font_sizes/normal_font_size = 17
+RichProse/fonts/normal_font = ExtResource("11_4f1vg")
+RichSheetHint/base_type = &"RichTextLabel"
+RichSheetHint/colors/default_color = Color(0.8627451, 0.8117647, 0.7372549, 1)
+RichSheetHint/font_sizes/normal_font_size = 17
+RichSheetHint/fonts/normal_font = ExtResource("11_4f1vg")
+RichSmall/base_type = &"RichTextLabel"
+RichSmall/colors/default_color = Color(0.7254902, 0.6901961, 0.6431373, 1)
+RichSmall/font_sizes/normal_font_size = 13
+RichSmall/fonts/normal_font = ExtResource("1_iag4h")
+RichStep/base_type = &"RichTextLabel"
+RichStep/colors/default_color = Color(0.8666667, 0.827451, 0.77254903, 1)
+RichStep/constants/line_separation = -3
+RichStep/font_sizes/normal_font_size = 16
+RichStep/fonts/normal_font = ExtResource("11_4f1vg")
+RichStrong/base_type = &"RichTextLabel"
+RichStrong/colors/default_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+RichStrong/font_sizes/normal_font_size = 14
+RichStrong/fonts/normal_font = ExtResource("5_2d6lx")
+RichTextLabel/colors/default_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+RichTextLabel/font_sizes/normal_font_size = 14
+RichTextLabel/fonts/normal_font = ExtResource("1_iag4h")
+RichTextLabel/styles/focus = SubResource("StyleBoxEmpty_ntmgt")
+RichTextLabel/styles/normal = SubResource("StyleBoxEmpty_w0u76")
+RichTicker/base_type = &"RichTextLabel"
+RichTicker/colors/default_color = Color(0.9098039, 0.87058824, 0.80784315, 1)
+RichTicker/constants/line_separation = -3
+RichTicker/font_sizes/normal_font_size = 15
+RichTicker/fonts/normal_font = ExtResource("11_4f1vg")
+RichTitle/base_type = &"RichTextLabel"
+RichTitle/colors/default_color = Color(1, 0.9411765, 0.8039216, 1)
+RichTitle/font_sizes/normal_font_size = 17
+RichTitle/fonts/normal_font = ExtResource("4_o3grh")
+Rim/base_type = &"Panel"
+Rim/styles/panel = SubResource("StyleBox_rhvnb")
+RimAvatar/base_type = &"Panel"
+RimAvatar/styles/panel = SubResource("StyleBox_rb6w7")
+RimOn/base_type = &"Panel"
+RimOn/styles/panel = SubResource("StyleBox_8seoc")
+RimRound/base_type = &"Panel"
+RimRound/styles/panel = SubResource("StyleBox_p0ed0")
+RimRoundOn/base_type = &"Panel"
+RimRoundOn/styles/panel = SubResource("StyleBox_nabo1")
+RimThumb/base_type = &"Panel"
+RimThumb/styles/panel = SubResource("StyleBox_i8p22")
+RoundButton/base_type = &"Button"
+RoundButton/colors/font_color = Color(0.89411765, 0.7647059, 0.5254902, 1)
+RoundButton/colors/font_disabled_color = Color(0.89411765, 0.7647059, 0.5254902, 0.35)
+RoundButton/colors/font_focus_color = Color(0.89411765, 0.7647059, 0.5254902, 1)
+RoundButton/colors/font_hover_color = Color(1, 0.9411765, 0.8039216, 1)
+RoundButton/colors/font_hover_pressed_color = Color(1, 0.9411765, 0.8039216, 1)
+RoundButton/colors/font_pressed_color = Color(1, 0.9411765, 0.8039216, 1)
+RoundButton/colors/icon_disabled_color = Color(0.89411765, 0.7647059, 0.5254902, 0.35)
+RoundButton/colors/icon_focus_color = Color(0.89411765, 0.7647059, 0.5254902, 1)
+RoundButton/colors/icon_hover_color = Color(1, 0.9411765, 0.8039216, 1)
+RoundButton/colors/icon_hover_pressed_color = Color(1, 0.9411765, 0.8039216, 1)
+RoundButton/colors/icon_normal_color = Color(0.89411765, 0.7647059, 0.5254902, 1)
+RoundButton/colors/icon_pressed_color = Color(1, 0.9411765, 0.8039216, 1)
+RoundButton/styles/disabled = SubResource("StyleBox_ii6to")
+RoundButton/styles/focus = SubResource("StyleBox_04j4i")
+RoundButton/styles/hover = SubResource("StyleBox_5v6rq")
+RoundButton/styles/hover_pressed = SubResource("StyleBox_ggq70")
+RoundButton/styles/normal = SubResource("StyleBox_npxoq")
+RoundButton/styles/pressed = SubResource("StyleBox_dsyyv")
+ScrollContainer/styles/focus = SubResource("StyleBoxEmpty_dp4t0")
+ScrollContainer/styles/panel = SubResource("StyleBoxEmpty_a0twr")
+Seal/base_type = &"PanelContainer"
+Seal/styles/panel = SubResource("StyleBox_5ipqv")
+SealLost/base_type = &"PanelContainer"
+SealLost/styles/panel = SubResource("StyleBox_54mf0")
+SeatBox/base_type = &"PanelContainer"
+SeatBox/styles/panel = SubResource("StyleBox_pcld6")
+SeatName/base_type = &"Label"
+SeatName/colors/font_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+SeatName/font_sizes/font_size = 16
+SeatName/fonts/font = ExtResource("9_rkkq4")
+Segment/base_type = &"Button"
+Segment/colors/font_color = Color(0.7254902, 0.6901961, 0.6431373, 1)
+Segment/colors/font_disabled_color = Color(0.7254902, 0.6901961, 0.6431373, 0.45)
+Segment/colors/font_focus_color = Color(0.7254902, 0.6901961, 0.6431373, 1)
+Segment/colors/font_hover_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+Segment/colors/font_hover_pressed_color = Color(0.16862746, 0.09019608, 0.015686275, 1)
+Segment/colors/font_pressed_color = Color(0.16862746, 0.09019608, 0.015686275, 1)
+Segment/colors/icon_disabled_color = Color(0.7254902, 0.6901961, 0.6431373, 0.45)
+Segment/colors/icon_focus_color = Color(0.7254902, 0.6901961, 0.6431373, 1)
+Segment/colors/icon_hover_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+Segment/colors/icon_hover_pressed_color = Color(0.16862746, 0.09019608, 0.015686275, 1)
+Segment/colors/icon_normal_color = Color(0.7254902, 0.6901961, 0.6431373, 1)
+Segment/colors/icon_pressed_color = Color(0.16862746, 0.09019608, 0.015686275, 1)
+Segment/constants/h_separation = 6
+Segment/styles/disabled = SubResource("StyleBoxEmpty_5op5w")
+Segment/styles/focus = SubResource("StyleBox_04j4i")
+Segment/styles/hover = SubResource("StyleBoxEmpty_tr711")
+Segment/styles/hover_pressed = SubResource("StyleBox_oqh4y")
+Segment/styles/normal = SubResource("StyleBoxEmpty_b24j3")
+Segment/styles/pressed = SubResource("StyleBox_g8hys")
+SegmentText/base_type = &"Label"
+SegmentText/colors/font_color = Color(1, 1, 1, 1)
+SegmentText/fonts/font = ExtResource("5_2d6lx")
+SegmentsBox/base_type = &"PanelContainer"
+SegmentsBox/styles/panel = SubResource("StyleBox_ilde8")
+ShareBox/base_type = &"PanelContainer"
+ShareBox/styles/panel = SubResource("StyleBox_w6lq0")
+SheetFrom/base_type = &"Label"
+SheetFrom/colors/font_color = Color(0.8627451, 0.8117647, 0.7372549, 1)
+SheetFrom/font_sizes/font_size = 18
+SheetFrom/fonts/font = ExtResource("2_8v3t1")
+SheetHint/base_type = &"Label"
+SheetHint/colors/font_color = Color(0.8627451, 0.8117647, 0.7372549, 1)
+SheetHint/font_sizes/font_size = 17
+SheetHint/fonts/font = ExtResource("11_4f1vg")
+SheetName/base_type = &"Label"
+SheetName/colors/font_color = Color(1, 0.9411765, 0.8039216, 1)
+SheetName/constants/line_spacing = -2
+SheetName/font_sizes/font_size = 23
+SheetName/fonts/font = ExtResource("4_o3grh")
+SheetTitle/base_type = &"Label"
+SheetTitle/colors/font_color = Color(1, 0.9411765, 0.8039216, 1)
+SheetTitle/colors/font_shadow_color = Color(1, 0.7058824, 0.3137255, 0.1)
+SheetTitle/constants/shadow_offset_x = 0
+SheetTitle/constants/shadow_offset_y = 1
+SheetTitle/constants/shadow_outline_size = 14
+SheetTitle/font_sizes/font_size = 33
+SheetTitle/fonts/font = ExtResource("15_rjlhu")
+SideBox/base_type = &"PanelContainer"
+SideBox/styles/panel = SubResource("StyleBox_leghk")
+Small/base_type = &"Label"
+Small/colors/font_color = Color(0.7254902, 0.6901961, 0.6431373, 1)
+Small/colors/font_shadow_color = Color(0, 0, 0, 0.5)
+Small/constants/shadow_offset_x = 0
+Small/constants/shadow_offset_y = 1
+Small/constants/shadow_outline_size = 3
+Small/font_sizes/font_size = 13
+Small/fonts/font = ExtResource("1_iag4h")
+SmallPlateName/base_type = &"Label"
+SmallPlateName/colors/font_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+SmallPlateName/colors/font_shadow_color = Color(0, 0, 0, 0.8)
+SmallPlateName/constants/shadow_offset_x = 0
+SmallPlateName/constants/shadow_offset_y = 1
+SmallPlateName/constants/shadow_outline_size = 3
+SmallPlateName/font_sizes/font_size = 13
+SmallPlateName/fonts/font = ExtResource("9_rkkq4")
+StackMine/base_type = &"Button"
+StackMine/styles/focus = SubResource("StyleBox_uu8tp")
+StackMine/styles/hover = SubResource("StyleBox_alm0f")
+StackMine/styles/hover_pressed = SubResource("StyleBox_alm0f")
+StackMine/styles/normal = SubResource("StyleBox_3dvdy")
+StackMine/styles/pressed = SubResource("StyleBox_alm0f")
+StackMineNext/base_type = &"Button"
+StackMineNext/styles/focus = SubResource("StyleBox_bs808")
+StackMineNext/styles/hover = SubResource("StyleBox_u2cxi")
+StackMineNext/styles/hover_pressed = SubResource("StyleBox_u2cxi")
+StackMineNext/styles/normal = SubResource("StyleBox_4p0y6")
+StackMineNext/styles/pressed = SubResource("StyleBox_u2cxi")
+StackTheirs/base_type = &"Button"
+StackTheirs/styles/focus = SubResource("StyleBox_d5t11")
+StackTheirs/styles/hover = SubResource("StyleBox_yjvhw")
+StackTheirs/styles/hover_pressed = SubResource("StyleBox_yjvhw")
+StackTheirs/styles/normal = SubResource("StyleBox_sk6s6")
+StackTheirs/styles/pressed = SubResource("StyleBox_yjvhw")
+StackTheirsNext/base_type = &"Button"
+StackTheirsNext/styles/focus = SubResource("StyleBox_1ypbo")
+StackTheirsNext/styles/hover = SubResource("StyleBox_17rsa")
+StackTheirsNext/styles/hover_pressed = SubResource("StyleBox_17rsa")
+StackTheirsNext/styles/normal = SubResource("StyleBox_hi5ef")
+StackTheirsNext/styles/pressed = SubResource("StyleBox_17rsa")
+StackTitle/base_type = &"Label"
+StackTitle/colors/font_color = Color(0.89411765, 0.7647059, 0.5254902, 1)
+StackTitle/colors/font_shadow_color = Color(0, 0, 0, 0.8)
+StackTitle/constants/shadow_offset_x = 0
+StackTitle/constants/shadow_offset_y = 1
+StackTitle/constants/shadow_outline_size = 3
+StackTitle/font_sizes/font_size = 15
+StackTitle/fonts/font = ExtResource("4_o3grh")
+Stats/base_type = &"Label"
+Stats/colors/font_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+Stats/font_sizes/font_size = 22
+Stats/fonts/font = ExtResource("3_0xrcv")
+StepNo/base_type = &"Label"
+StepNo/colors/font_color = Color(0.16862746, 0.09019608, 0.015686275, 1)
+StepNo/font_sizes/font_size = 16
+StepNo/fonts/font = ExtResource("3_0xrcv")
+StepNumber/base_type = &"PanelContainer"
+StepNumber/styles/panel = SubResource("StyleBox_f6uk2")
+StepText/base_type = &"Label"
+StepText/colors/font_color = Color(0.16862746, 0.09019608, 0.015686275, 1)
+StepText/font_sizes/font_size = 16
+StepText/fonts/font = ExtResource("3_0xrcv")
+StepTitle/base_type = &"Label"
+StepTitle/colors/font_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+StepTitle/font_sizes/font_size = 16
+StepTitle/fonts/font = ExtResource("9_rkkq4")
+StepperEdit/base_type = &"LineEdit"
+StepperEdit/colors/font_color = Color(1, 0.9411765, 0.8039216, 1)
+StepperEdit/constants/minimum_character_width = 0
+StepperEdit/font_sizes/font_size = 19
+StepperEdit/fonts/font = ExtResource("3_0xrcv")
+StepperEdit/styles/focus = SubResource("StyleBox_hpd20")
+StepperEdit/styles/normal = SubResource("StyleBox_m0bbf")
+Strong/base_type = &"Label"
+Strong/colors/font_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+Strong/font_sizes/font_size = 14
+Strong/fonts/font = ExtResource("5_2d6lx")
+Tag/base_type = &"PanelContainer"
+Tag/styles/panel = SubResource("StyleBox_2t5xb")
+TagText/base_type = &"Label"
+TagText/colors/font_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+TagText/font_sizes/font_size = 12
+TagText/fonts/font = ExtResource("5_2d6lx")
+TickerBox/base_type = &"PanelContainer"
+TickerBox/styles/panel = SubResource("StyleBox_c51jh")
+Tile/base_type = &"Button"
+Tile/colors/font_color = Color(0.7254902, 0.6901961, 0.6431373, 1)
+Tile/colors/font_disabled_color = Color(0.7254902, 0.6901961, 0.6431373, 0.45)
+Tile/colors/font_focus_color = Color(0.7254902, 0.6901961, 0.6431373, 1)
+Tile/colors/font_hover_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+Tile/colors/font_hover_pressed_color = Color(1, 0.9411765, 0.8039216, 1)
+Tile/colors/font_pressed_color = Color(1, 0.9411765, 0.8039216, 1)
+Tile/colors/icon_disabled_color = Color(0.7254902, 0.6901961, 0.6431373, 0.45)
+Tile/colors/icon_focus_color = Color(0.7254902, 0.6901961, 0.6431373, 1)
+Tile/colors/icon_hover_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+Tile/colors/icon_hover_pressed_color = Color(1, 0.9411765, 0.8039216, 1)
+Tile/colors/icon_normal_color = Color(0.7254902, 0.6901961, 0.6431373, 1)
+Tile/colors/icon_pressed_color = Color(1, 0.9411765, 0.8039216, 1)
+Tile/styles/focus = SubResource("StyleBox_0v4v1")
+Tile/styles/hover = SubResource("StyleBoxEmpty_348ta")
+Tile/styles/hover_pressed = SubResource("StyleBoxEmpty_fcxnx")
+Tile/styles/normal = SubResource("StyleBoxEmpty_htob2")
+Tile/styles/pressed = SubResource("StyleBoxEmpty_dutpq")
+Tiny/base_type = &"Label"
+Tiny/colors/font_color = Color(0.7254902, 0.6901961, 0.6431373, 1)
+Tiny/font_sizes/font_size = 12
+Tiny/fonts/font = ExtResource("8_p22xw")
+TipBox/base_type = &"PanelContainer"
+TipBox/styles/panel = SubResource("StyleBox_v8wwb")
+TooltipLabel/colors/font_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
+TooltipLabel/font_sizes/font_size = 13
+TooltipLabel/fonts/font = ExtResource("1_iag4h")
+TooltipPanel/styles/panel = SubResource("StyleBox_v8wwb")
+Triumph/base_type = &"Label"
+Triumph/colors/font_color = Color(1, 1, 1, 1)
+Triumph/font_sizes/font_size = 72
+Triumph/fonts/font = ExtResource("3_0xrcv")
+Turn/base_type = &"Label"
+Turn/colors/font_color = Color(0.81960785, 0.7764706, 0.7137255, 1)
+Turn/font_sizes/font_size = 13
+Turn/fonts/font = ExtResource("8_p22xw")
+TypeLine/base_type = &"Label"
+TypeLine/colors/font_color = Color(0.7254902, 0.6901961, 0.6431373, 1)
+TypeLine/font_sizes/font_size = 14
+TypeLine/fonts/font = ExtResource("8_p22xw")
+UnreadGem/base_type = &"Panel"
+UnreadGem/styles/panel = SubResource("StyleBox_r173p")
+VBoxContainer/constants/separation = 8
+VScrollBar/styles/grabber = SubResource("StyleBox_vn8y7")
+VScrollBar/styles/grabber_highlight = SubResource("StyleBox_5ayfd")
+VScrollBar/styles/grabber_pressed = SubResource("StyleBox_sdeu1")
+VScrollBar/styles/scroll = SubResource("StyleBoxEmpty_2o2w1")
+VScrollBar/styles/scroll_focus = SubResource("StyleBoxEmpty_xvldk")
+Value/base_type = &"Label"
+Value/colors/font_color = Color(0.89411765, 0.7647059, 0.5254902, 1)
+Value/font_sizes/font_size = 14
+Value/fonts/font = ExtResource("10_8dcbj")
+Waiting/base_type = &"Label"
+Waiting/colors/font_color = Color(0.8862745, 0.84313726, 0.7764706, 1)
+Waiting/font_sizes/font_size = 17
+Waiting/fonts/font = ExtResource("2_8v3t1")
+WaitingBox/base_type = &"PanelContainer"
+WaitingBox/styles/panel = SubResource("StyleBox_x6xv0")
+Warn/base_type = &"Label"
+Warn/colors/font_color = Color(1, 0.8117647, 0.5411765, 1)
+Warn/font_sizes/font_size = 13
+Warn/fonts/font = ExtResource("1_iag4h")
+Wedge/base_type = &"Button"
+Wedge/colors/font_color = Color(1, 0.9411765, 0.8039216, 1)
+Wedge/colors/font_disabled_color = Color(1, 0.9411765, 0.8039216, 0.45)
+Wedge/colors/font_focus_color = Color(1, 0.9411765, 0.8039216, 1)
+Wedge/colors/font_hover_color = Color(1, 0.9411765, 0.8039216, 1)
+Wedge/colors/font_hover_pressed_color = Color(1, 0.9411765, 0.8039216, 1)
+Wedge/colors/font_pressed_color = Color(1, 0.9411765, 0.8039216, 1)
+Wedge/colors/icon_disabled_color = Color(1, 0.9411765, 0.8039216, 0.45)
+Wedge/colors/icon_focus_color = Color(1, 0.9411765, 0.8039216, 1)
+Wedge/colors/icon_hover_color = Color(1, 0.9411765, 0.8039216, 1)
+Wedge/colors/icon_hover_pressed_color = Color(1, 0.9411765, 0.8039216, 1)
+Wedge/colors/icon_normal_color = Color(1, 0.9411765, 0.8039216, 1)
+Wedge/colors/icon_pressed_color = Color(1, 0.9411765, 0.8039216, 1)
+Wedge/styles/focus = SubResource("StyleBox_04j4i")
+Wedge/styles/hover = SubResource("StyleBox_1sjo0")
+Wedge/styles/hover_pressed = SubResource("StyleBox_7wyal")
+Wedge/styles/normal = SubResource("StyleBox_8pgmc")
+Wedge/styles/pressed = SubResource("StyleBox_p1ioa")
+WedgeText/base_type = &"Label"
+WedgeText/colors/font_color = Color(1, 0.9411765, 0.8039216, 1)
+WedgeText/font_sizes/font_size = 11
+WedgeText/fonts/font = ExtResource("5_2d6lx")
+WordText/base_type = &"Label"
+WordText/colors/font_color = Color(0.8666667, 0.827451, 0.77254903, 1)
+WordText/font_sizes/font_size = 14
+WordText/fonts/font = ExtResource("1_iag4h")
+Wordmark/base_type = &"Label"
+Wordmark/colors/font_color = Color(1, 1, 1, 1)
+Wordmark/colors/font_shadow_color = Color(0.23529412, 0.1254902, 0.03137255, 0.9)
+Wordmark/constants/shadow_offset_x = 0
+Wordmark/constants/shadow_offset_y = 2
+Wordmark/font_sizes/font_size = 83
+Wordmark/fonts/font = ExtResource("16_p7okc")

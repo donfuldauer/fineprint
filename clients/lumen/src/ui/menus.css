@@ -114,7 +114,7 @@
 .filters .gem .lx-mana { margin: 0; }
 .filters .gem:hover { opacity: 1; scale: 1.1; }
 .filters .gem[aria-pressed="true"] { opacity: 1; box-shadow: 0 0 0 2px var(--lx-gold-hi), 0 0 16px rgb(255 190 95 / .5); }
-.pip { width: .5rem; height: .5rem; rotate: 45deg; background: #a9a6b2; } .pip.uncommon { background: #8ed0e8; } .pip.rare { background: #f0c257; } .pip.mythic { background: #ff7440; }
+.pip { width: .5rem; height: .5rem; rotate: 45deg; background: #a9a6b2; box-shadow: 0 0 0 1px #1a12068c; } .pip.uncommon { background: #8ed0e8; } .pip.rare { background: #f0c257; } .pip.mythic { background: #ff7440; }
 .wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(10.6rem, 28vw), 1fr)); gap: 1.25rem 1.1rem; padding: .4rem .2rem 2rem; }
 .lx .lx-pickcard { position: relative; display: block; width: 100%; animation: lx-deal .6s calc(var(--i, 0) * 28ms) var(--lx-ease) backwards; }
 @keyframes lx-deal { from { opacity: 0; translate: 0 26px; } }

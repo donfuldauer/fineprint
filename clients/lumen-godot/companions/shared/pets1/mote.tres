@@ -1,0 +1,7 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://companions/shared/pets1/mote.gdshader" id="1_j8qa3"]
+
+[resource]
+render_priority = 6
+shader = ExtResource("1_j8qa3")

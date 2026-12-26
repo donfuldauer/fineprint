@@ -1,0 +1,101 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ui/parts/glass_panel.gd" id="1_glass_panel"]
+[ext_resource type="ShaderMaterial" path="res://ui/materials/glass.tres" id="2_glass"]
+[ext_resource type="Script" path="res://ui/parts/ui_button.gd" id="3_ui_button"]
+[ext_resource type="Script" path="res://ui/parts/fit_scroll.gd" id="4_fit_scroll"]
+[ext_resource type="Script" path="res://ui/parts/ui_icon.gd" id="5_ui_icon"]
+[ext_resource type="PackedScene" path="res://ui/parts/primary_button.tscn" id="6_primary_button"]
+
+[node name="Dock" type="VBoxContainer"]
+theme_override_constants/separation = 9
+
+[node name="Sheet" type="PanelContainer" parent="."]
+unique_name_in_owner = true
+script = ExtResource("1_glass_panel")
+theme_type_variation = &"Glass"
+material = ExtResource("2_glass")
+
+[node name="Column" type="VBoxContainer" parent="Sheet"]
+theme_override_constants/separation = 9
+
+[node name="HeadRow" type="HBoxContainer" parent="Sheet/Column"]
+theme_override_constants/separation = 6
+
+[node name="Head" type="VBoxContainer" parent="Sheet/Column/HeadRow"]
+unique_name_in_owner = true
+size_flags_horizontal = 3
+size_flags_vertical = 4
+theme_override_constants/separation = -3
+
+[node name="TitleRow" type="HFlowContainer" parent="Sheet/Column/HeadRow/Head"]
+unique_name_in_owner = true
+
+[node name="Title" type="Label" parent="Sheet/Column/HeadRow/Head/TitleRow"]
+unique_name_in_owner = true
+theme_type_variation = &"Heading"
+autowrap_mode = 0
+
+[node name="Folder" type="Button" parent="Sheet/Column/HeadRow"]
+unique_name_in_owner = true
+script = ExtResource("3_ui_button")
+theme_type_variation = &"RoundButton"
+symbol = "down"
+symbol_size = 16
+least = Vector2(38, 38)
+size_flags_vertical = 0
+visible = false
+icon_alignment = 1
+grow = 1.06
+
+[node name="Scroll" type="ScrollContainer" parent="Sheet/Column"]
+unique_name_in_owner = true
+script = ExtResource("4_fit_scroll")
+horizontal_scroll_mode = 0
+follow_focus = true
+
+[node name="Body" type="VBoxContainer" parent="Sheet/Column/Scroll"]
+unique_name_in_owner = true
+size_flags_horizontal = 3
+theme_override_constants/separation = 6.4
+
+[node name="Warn" type="HBoxContainer" parent="Sheet/Column"]
+unique_name_in_owner = true
+visible = false
+
+[node name="Icon" type="TextureRect" parent="Sheet/Column/Warn"]
+script = ExtResource("5_ui_icon")
+symbol = "warning"
+pixels = 16
+modulate = Color(1, 0.812, 0.541, 1)
+size_flags_vertical = 0
+
+[node name="WarnText" type="Label" parent="Sheet/Column/Warn"]
+unique_name_in_owner = true
+theme_type_variation = &"Warn"
+size_flags_horizontal = 3
+autowrap_mode = 3
+
+[node name="Alert" type="Label" parent="Sheet/Column"]
+unique_name_in_owner = true
+theme_type_variation = &"Alert"
+visible = false
+autowrap_mode = 3
+accessibility_live = 2
+
+[node name="Extras" type="HFlowContainer" parent="Sheet/Column"]
+unique_name_in_owner = true
+
+[node name="Foot" type="VBoxContainer" parent="."]
+unique_name_in_owner = true
+theme_override_constants/separation = 8
+
+[node name="Primary" parent="Foot" instance=ExtResource("6_primary_button")]
+unique_name_in_owner = true
+
+[node name="Live" type="Label" parent="."]
+unique_name_in_owner = true
+self_modulate = Color(1, 1, 1, 0)
+mouse_filter = 2
+top_level = true
+accessibility_live = 1

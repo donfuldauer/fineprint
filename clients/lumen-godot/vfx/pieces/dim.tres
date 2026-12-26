@@ -1,0 +1,9 @@
+[gd_resource type="ShaderMaterial" format=3 uid="uid://dkaf2erl7um38"]
+
+[ext_resource type="Texture2D" path="res://vfx/textures/noise.png" id="noise"]
+[ext_resource type="Shader" path="res://vfx/pieces/dim.gdshader" id="shader"]
+
+[resource]
+render_priority = 5
+shader = ExtResource("shader")
+shader_parameter/noise_map = ExtResource("noise")

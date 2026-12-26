@@ -1,0 +1,18 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://companions/pip/shaders/eyes.gdshader" id="1"]
+[ext_resource type="Texture2D" path="res://companions/shared/pets2/textures/studio.exr" id="t0"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1")
+shader_parameter/studio = ExtResource("t0")
+shader_parameter/rim_color = Vector3(0.22, 0.24, 0.12)
+shader_parameter/reflection = 0.3
+shader_parameter/specular = 0.5
+shader_parameter/coat = 1.0
+shader_parameter/coat_roughness = 0.04
+shader_parameter/sink = 0.012
+shader_parameter/lash = Vector3(0.02, 0.012, 0.01)
+shader_parameter/lash_glow = Vector3(0.0, 0.0, 0.0)
+shader_parameter/lid_roughness = 0.8

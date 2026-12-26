@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="SoundEffect" format=3]
+
+[ext_resource type="Script" path="res://audio/sound_effect.gd" id="1_kihuo"]
+[ext_resource type="AudioStream" path="res://audio/effects/ui_toggle_1.ogg" id="2_w58yb"]
+[ext_resource type="AudioStream" path="res://audio/effects/ui_toggle_2.ogg" id="3_d540r"]
+[ext_resource type="AudioStream" path="res://audio/effects/ui_toggle_3.ogg" id="4_0sjy5"]
+
+[sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_cpn24"]
+random_pitch = 1.0412621
+random_volume_offset_db = 1.0
+streams_count = 3
+stream_0/stream = ExtResource("2_w58yb")
+stream_1/stream = ExtResource("3_d540r")
+stream_2/stream = ExtResource("4_0sjy5")
+
+[resource]
+script = ExtResource("1_kihuo")
+takes = SubResource("AudioStreamRandomizer_cpn24")
+body = 0.2

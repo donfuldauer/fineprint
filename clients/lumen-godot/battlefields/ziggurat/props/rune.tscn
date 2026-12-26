@@ -1,0 +1,165 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://battlefields/ziggurat/props/rune.gd" id="1_oncjf"]
+[ext_resource type="Material" path="res://battlefields/ziggurat/materials/rune.tres" id="2_ii86r"]
+[ext_resource type="QuadMesh" path="res://battlefields/shared/particles/halo.tres" id="3_l4wnl"]
+[ext_resource type="Script" path="res://battlefields/shared/halo.gd" id="4_wbwwa"]
+[ext_resource type="Shader" path="res://battlefields/shared/particles/burst.gdshader" id="5_miuc2"]
+[ext_resource type="QuadMesh" path="res://battlefields/shared/particles/smoke.tres" id="6_hmbei"]
+[ext_resource type="Script" path="res://battlefields/shared/burst.gd" id="7_smhs6"]
+[ext_resource type="QuadMesh" path="res://battlefields/shared/particles/glow.tres" id="8_6tb5x"]
+[ext_resource type="QuadMesh" path="res://battlefields/shared/particles/ring.tres" id="9_oxn0x"]
+
+[sub_resource type="PlaneMesh" id="PlaneMesh_7vyx0"]
+material = ExtResource("2_ii86r")
+size = Vector2(0.5, 0.5)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_5f0kx"]
+shader = ExtResource("5_miuc2")
+shader_parameter/direction = null
+shader_parameter/spread = null
+shader_parameter/speed = Vector2(0.2, 0.6)
+shader_parameter/from = null
+shader_parameter/size = Vector2(0.12, 0.25)
+shader_parameter/life = Vector2(0.6, 1.1)
+shader_parameter/grow = 1.0
+shader_parameter/gravity = 0.0
+shader_parameter/drag = 0.8
+shader_parameter/bounce = null
+shader_parameter/floor_height = null
+shader_parameter/fade_in = null
+shader_parameter/tumbles = null
+shader_parameter/breeze = 0.4
+shader_parameter/roll = 0.12
+shader_parameter/streaks = null
+shader_parameter/color_a = Color(1, 0.90910774, 0.7533642, 0.5)
+shader_parameter/color_b = null
+shader_parameter/color_c = null
+shader_parameter/color_d = null
+shader_parameter/color_count = null
+shader_parameter/brightness = 0.36
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_ffemc"]
+shader = ExtResource("5_miuc2")
+shader_parameter/direction = Vector3(0, 1, 0)
+shader_parameter/spread = 0.7
+shader_parameter/speed = Vector2(0.3, 1.5)
+shader_parameter/from = null
+shader_parameter/size = Vector2(0.03, 0.08)
+shader_parameter/life = Vector2(0.7, 1.6)
+shader_parameter/grow = null
+shader_parameter/gravity = -0.5
+shader_parameter/drag = 0.8
+shader_parameter/bounce = null
+shader_parameter/floor_height = null
+shader_parameter/fade_in = null
+shader_parameter/tumbles = null
+shader_parameter/breeze = null
+shader_parameter/roll = null
+shader_parameter/streaks = null
+shader_parameter/color_a = Color(1, 0.80946815, 0.46135613, 1)
+shader_parameter/color_b = null
+shader_parameter/color_c = null
+shader_parameter/color_d = null
+shader_parameter/color_count = null
+shader_parameter/brightness = 2.2
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_p8kbl"]
+shader = ExtResource("5_miuc2")
+shader_parameter/direction = null
+shader_parameter/spread = null
+shader_parameter/speed = Vector2(0, 0)
+shader_parameter/from = 0.0
+shader_parameter/size = Vector2(0.3, 0.3)
+shader_parameter/life = Vector2(0.7, 0.7)
+shader_parameter/grow = 2.4
+shader_parameter/gravity = 0.0
+shader_parameter/drag = 0.8
+shader_parameter/bounce = null
+shader_parameter/floor_height = null
+shader_parameter/fade_in = null
+shader_parameter/tumbles = null
+shader_parameter/breeze = null
+shader_parameter/roll = null
+shader_parameter/streaks = null
+shader_parameter/color_a = Color(1, 0.80946815, 0.46135613, 1)
+shader_parameter/color_b = null
+shader_parameter/color_c = null
+shader_parameter/color_d = null
+shader_parameter/color_count = null
+shader_parameter/brightness = 1.6
+
+[sub_resource type="ConvexPolygonShape3D" id="ConvexPolygonShape3D_8t75e"]
+points = PackedVector3Array(0, 0.5, 0, 0, -0.5, 0, 0.225, 0.4330127, 0, 0.18202882, 0.4330127, 0.12931275, 0.069528826, 0.4330127, 0.20923243, -0.069528826, 0.4330127, 0.20923243, -0.18202882, 0.4330127, 0.12931275, -0.225, 0.4330127, 2.694223e-17, -0.18202882, 0.4330127, -0.12931275, -0.069528826, 0.4330127, -0.20923243, 0.069528826, 0.4330127, -0.20923243, 0.18202882, 0.4330127, -0.12931275, 0.3897114, 0.25, 0, 0.31528318, 0.25, 0.22397625, 0.12042745, 0.25, 0.3624012, -0.12042745, 0.25, 0.3624012, -0.31528318, 0.25, 0.22397625, -0.3897114, 0.25, 4.666531e-17, -0.31528318, 0.25, -0.22397625, -0.12042745, 0.25, -0.3624012, 0.12042745, 0.25, -0.3624012, 0.31528318, 0.25, -0.22397625, 0.45, 3.061617e-17, 0, 0.36405763, 3.061617e-17, 0.2586255, 0.13905765, 3.061617e-17, 0.41846487, -0.13905765, 3.061617e-17, 0.41846487, -0.36405763, 3.061617e-17, 0.2586255, -0.45, 3.061617e-17, 5.388446e-17, -0.36405763, 3.061617e-17, -0.2586255, -0.13905765, 3.061617e-17, -0.41846487, 0.13905765, 3.061617e-17, -0.41846487, 0.36405763, 3.061617e-17, -0.2586255, 0.3897114, -0.25, 0, 0.31528318, -0.25, 0.22397625, 0.12042745, -0.25, 0.3624012, -0.12042745, -0.25, 0.3624012, -0.31528318, -0.25, 0.22397625, -0.3897114, -0.25, 4.666531e-17, -0.31528318, -0.25, -0.22397625, -0.12042745, -0.25, -0.3624012, 0.12042745, -0.25, -0.3624012, 0.31528318, -0.25, -0.22397625, 0.225, -0.4330127, 0, 0.18202882, -0.4330127, 0.12931275, 0.069528826, -0.4330127, 0.20923243, -0.069528826, -0.4330127, 0.20923243, -0.18202882, -0.4330127, 0.12931275, -0.225, -0.4330127, 2.694223e-17, -0.18202882, -0.4330127, -0.12931275, -0.069528826, -0.4330127, -0.20923243, 0.069528826, -0.4330127, -0.20923243, 0.18202882, -0.4330127, -0.12931275)
+
+[node name="Rune" type="Node3D" unique_id=202815160]
+script = ExtResource("1_oncjf")
+
+[node name="Face" type="MeshInstance3D" parent="." unique_id=725754805]
+transform = Transform3D(0.9950042, 0.09983342, 0, -0.09983342, 0.9950042, 0, 0, 0, 1, 0, 0.155, 0)
+cast_shadow = 0
+mesh = SubResource("PlaneMesh_7vyx0")
+
+[node name="Halo" type="MeshInstance3D" parent="." unique_id=1394685269]
+transform = Transform3D(0.75, 0, 0, 0, 0.75, 0, 0, 0, 0.75, 0, 0.28, 0)
+visible = false
+cast_shadow = 0
+instance_shader_parameters/tint = Vector4(0.55, 0.34100002, 0.09900001, 1)
+mesh = ExtResource("3_l4wnl")
+script = ExtResource("4_wbwwa")
+color = Color(0.55, 0.34100002, 0.09900001, 0.55)
+size = 0.75
+level = 0.0
+
+[node name="Dust" type="GPUParticles3D" parent="." unique_id=1737964897]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.15, 0)
+cast_shadow = 0
+emitting = false
+amount = 5
+lifetime = 1.1
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-15, -8, -15, 50, 25, 40)
+process_material = SubResource("ShaderMaterial_5f0kx")
+draw_pass_1 = ExtResource("6_hmbei")
+script = ExtResource("7_smhs6")
+
+[node name="Motes" type="GPUParticles3D" parent="." unique_id=1954159173]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.2, 0)
+cast_shadow = 0
+emitting = false
+amount = 18
+lifetime = 1.6
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-15, -8, -15, 50, 25, 40)
+process_material = SubResource("ShaderMaterial_ffemc")
+draw_pass_1 = ExtResource("8_6tb5x")
+script = ExtResource("7_smhs6")
+
+[node name="Ring" type="GPUParticles3D" parent="." unique_id=458144229]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.2, 0)
+cast_shadow = 0
+emitting = false
+amount = 1
+lifetime = 0.7
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-15, -8, -15, 50, 25, 40)
+process_material = SubResource("ShaderMaterial_p8kbl")
+draw_pass_1 = ExtResource("9_oxn0x")
+script = ExtResource("7_smhs6")
+
+[node name="Hit" type="StaticBody3D" parent="." unique_id=168193084]
+collision_layer = 4
+collision_mask = 0
+metadata/label = "Sun rune"
+
+[node name="Shape" type="CollisionShape3D" parent="Hit" unique_id=525309075]
+shape = SubResource("ConvexPolygonShape3D_8t75e")

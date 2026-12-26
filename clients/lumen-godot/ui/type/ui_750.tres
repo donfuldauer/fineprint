@@ -1,0 +1,17 @@
+[gd_resource type="FontVariation" format=3]
+
+[ext_resource type="FontFile" path="res://ui/fonts/manrope.woff2" id="1_1c4e3"]
+[ext_resource type="FontFile" path="res://ui/fonts/manrope_ext.woff2" id="2_xpok3"]
+
+[sub_resource type="FontVariation" id="FontVariation_t3jc2"]
+base_font = ExtResource("2_xpok3")
+variation_opentype = {
+2003265652: 750
+}
+
+[resource]
+fallbacks = Array[Font]([SubResource("FontVariation_t3jc2")])
+base_font = ExtResource("1_1c4e3")
+variation_opentype = {
+2003265652: 750
+}

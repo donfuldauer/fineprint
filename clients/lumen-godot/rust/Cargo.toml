@@ -1,0 +1,28 @@
+[package]
+name = "lumen-godot"
+version = "0.0.0"
+description = "Godot extension of the native Lumen client: hosts matches of the rules engine"
+edition = "2024"
+license = "MPL-2.0"
+rust-version = "1.97"
+publish = false
+
+# Keeps this crate out of the engine workspace at the repository root: it has its own lock
+# file, and engine builds never need the Godot bindings.
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+fineprint-bindings = { path = "../../../crates/fineprint-bindings" }
+godot = { version = "=0.5.6", features = ["api-4-7"] }
+serde_json = { version = "=1.0.154", default-features = false, features = ["std", "float_roundtrip"] }
+
+# Matches between computer players are too slow without optimization.
+[profile.dev]
+opt-level = 1
+
+[profile.release]
+strip = true
+lto = "thin"

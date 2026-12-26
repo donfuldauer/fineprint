@@ -1,0 +1,36 @@
+[gd_scene format=3]
+
+[ext_resource type="DPITexture" path="res://ui/shapes/empty.svg" id="1_empty"]
+
+[node name="Lane" type="VBoxContainer"]
+theme_override_constants/separation = 0
+
+[node name="Title" type="Label" parent="."]
+unique_name_in_owner = true
+theme_type_variation = &"LaneTitle"
+horizontal_alignment = 1
+
+[node name="Hint" type="Label" parent="."]
+unique_name_in_owner = true
+theme_type_variation = &"Hint"
+horizontal_alignment = 1
+
+[node name="Gap" type="Control" parent="."]
+custom_minimum_size = Vector2(0, 5)
+
+[node name="Box" type="PanelContainer" parent="."]
+theme_type_variation = &"LaneBox"
+size_flags_horizontal = 4
+
+[node name="Empty" type="TextureRect" parent="Box"]
+unique_name_in_owner = true
+texture = ExtResource("1_empty")
+stretch_mode = 3
+modulate = Color(1, 1, 1, 0.3)
+size_flags_horizontal = 4
+
+[node name="Cards" type="HFlowContainer" parent="Box"]
+unique_name_in_owner = true
+alignment = 1
+theme_override_constants/h_separation = 13
+theme_override_constants/v_separation = 13

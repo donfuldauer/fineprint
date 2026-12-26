@@ -1,0 +1,17 @@
+[gd_resource type="FontVariation" format=3]
+
+[ext_resource type="FontFile" path="res://ui/fonts/print/cinzel.woff2" id="1_o23h1"]
+[ext_resource type="FontFile" path="res://ui/fonts/print/cinzel_ext.woff2" id="2_r4tks"]
+
+[sub_resource type="FontVariation" id="FontVariation_6armc"]
+base_font = ExtResource("2_r4tks")
+variation_opentype = {
+2003265652: 700
+}
+
+[resource]
+fallbacks = Array[Font]([SubResource("FontVariation_6armc")])
+base_font = ExtResource("1_o23h1")
+variation_opentype = {
+2003265652: 700
+}

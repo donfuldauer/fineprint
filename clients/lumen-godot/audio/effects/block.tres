@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="SoundEffect" format=3]
+
+[ext_resource type="Script" path="res://audio/sound_effect.gd" id="1_wg32q"]
+[ext_resource type="AudioStream" path="res://audio/effects/block_1.ogg" id="2_heebl"]
+[ext_resource type="AudioStream" path="res://audio/effects/block_2.ogg" id="3_mu0ps"]
+[ext_resource type="AudioStream" path="res://audio/effects/block_3.ogg" id="4_nejy0"]
+
+[sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_bd5he"]
+random_pitch = 1.0412621
+random_volume_offset_db = 1.0
+streams_count = 3
+stream_0/stream = ExtResource("2_heebl")
+stream_1/stream = ExtResource("3_mu0ps")
+stream_2/stream = ExtResource("4_nejy0")
+
+[resource]
+script = ExtResource("1_wg32q")
+takes = SubResource("AudioStreamRandomizer_bd5he")
+body = 0.9

@@ -1,0 +1,130 @@
+[gd_scene format=3 uid="uid://ckee5rm3sipdt"]
+
+[ext_resource type="Script" path="res://vfx/particles/spray.gd" id="layer"]
+[ext_resource type="QuadMesh" path="res://vfx/particles/light_quad.tres" id="light"]
+[ext_resource type="QuadMesh" path="res://vfx/particles/matter_quad.tres" id="matter"]
+[ext_resource type="Script" path="res://vfx/particles/puff.gd" id="puff"]
+[ext_resource type="Shader" path="res://vfx/particles/spray.gdshader" id="spray"]
+
+[sub_resource type="ShaderMaterial" id="Sparks"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 3
+shader_parameter/mode = 1
+shader_parameter/color_a = Color(1.702, 1.538, 1.134, 1)
+shader_parameter/color_b = Color(1.612, 0.5898, 0.2055, 1)
+shader_parameter/size = Vector2(0.022, 0.045)
+shader_parameter/stretch = 0.045
+shader_parameter/life = Vector2(0.2, 0.55)
+shader_parameter/delay = Vector2(0, 0.06)
+shader_parameter/cone = 1.4
+shader_parameter/speed = Vector2(2, 6)
+shader_parameter/drag = 2.0
+shader_parameter/gravity = 9.0
+shader_parameter/floor_mode = 1
+
+[sub_resource type="ShaderMaterial" id="Glow"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 1
+shader_parameter/color_a = Color(1.612, 0.5898, 0.2055, 1)
+shader_parameter/color_b = Color(1.612, 0.5898, 0.2055, 1)
+shader_parameter/size = Vector2(0.6, 0.8)
+shader_parameter/grow = 0.4
+shader_parameter/life = Vector2(0.3, 0.4)
+
+[sub_resource type="ShaderMaterial" id="Rings"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 5
+shader_parameter/mode = 2
+shader_parameter/color_a = Color(1.612, 0.5898, 0.2055, 1)
+shader_parameter/color_b = Color(1.612, 0.5898, 0.2055, 1)
+shader_parameter/alpha = 0.5
+shader_parameter/size = Vector2(0.16, 0.16)
+shader_parameter/grow = 3.6
+shader_parameter/life = Vector2(0.4, 0.5)
+
+[sub_resource type="ShaderMaterial" id="Smoke"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 9
+shader_parameter/sprite_b = 11
+shader_parameter/color_a = Color(0.2902, 0.3216, 0.4078, 1)
+shader_parameter/color_b = Color(0.2902, 0.3216, 0.4078, 1)
+shader_parameter/alpha = 0.45
+shader_parameter/glows = false
+shader_parameter/size = Vector2(0.16, 0.26)
+shader_parameter/grow = 2.1
+shader_parameter/spin = 0.6
+shader_parameter/life = Vector2(0.7, 1.2)
+shader_parameter/delay = Vector2(0.1, 0.3)
+shader_parameter/outward = Vector2(0.1, 0.4)
+shader_parameter/rise = Vector2(0.3, 0.8)
+
+[node name="StormNodes" type="Node3D"]
+script = ExtResource("puff")
+
+[node name="Sparks" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 13
+lifetime = 0.61
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Sparks")
+draw_pass_1 = ExtResource("light")
+script = ExtResource("layer")
+tone_a = 1
+tone_b = 2
+
+[node name="Glow" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 1
+lifetime = 0.4
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Glow")
+draw_pass_1 = ExtResource("light")
+script = ExtResource("layer")
+tone_a = 2
+tone_b = 2
+constant = true
+
+[node name="Rings" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 1
+lifetime = 0.5
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Rings")
+draw_pass_1 = ExtResource("light")
+script = ExtResource("layer")
+tone_a = 2
+tone_b = 2
+constant = true
+
+[node name="Smoke" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 3
+lifetime = 1.5
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Smoke")
+draw_pass_1 = ExtResource("matter")
+script = ExtResource("layer")

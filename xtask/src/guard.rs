@@ -9,8 +9,9 @@
 //!
 //! # headers (REQ-NFR-012)
 //!
-//! Every tracked file with extension `.rs .cs .c .cpp .h .ts .js .py` must contain the MPL-2.0
-//! header sentence within its first 20 lines (after an optional `#!` shebang line). Each line is
+//! Every tracked file with extension `.rs .cs .c .cpp .h .ts .js .py .gd .gdshader .gdshaderinc`
+//! must contain the MPL-2.0 header sentence within its first 20 lines (after an optional `#!`
+//! shebang line). Each line is
 //! stripped of a leading comment marker (`//`, `///`, `//!`, `#`, `/*`, `*`, `<!--`) and
 //! surrounding whitespace, the lines are joined with single spaces and whitespace is collapsed;
 //! the result must contain [`HEADER_SENTENCE`] (case-sensitive containment). Skipped: paths
@@ -54,7 +55,19 @@ use std::process::Command;
 pub const HEADER_SENTENCE: &str = "This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.";
 
 /// Extensions that need the header.
-const HEADER_EXTS: [&str; 8] = ["rs", "cs", "c", "cpp", "h", "ts", "js", "py"];
+const HEADER_EXTS: [&str; 11] = [
+    "rs",
+    "cs",
+    "c",
+    "cpp",
+    "h",
+    "ts",
+    "js",
+    "py",
+    "gd",
+    "gdshader",
+    "gdshaderinc",
+];
 
 /// Directory components whose files are skipped by the header guard.
 const HEADER_SKIP_DIRS: [&str; 3] = ["target", "node_modules", "dist"];
@@ -1189,6 +1202,19 @@ mod tests {
         assert_eq!(check_headers("example.cpp", "int main() {}\n").len(), 1);
         let with = format!("{}int main() {{}}\n", prefixed("//"));
         assert!(headers_ok("example.cpp", &with));
+    }
+
+    /// REQ-NFR-012: Godot scripts and shaders are header-checked.
+    #[test]
+    fn req_nfr_012_headers_godot() {
+        for (ext, marker) in [("gd", "#"), ("gdshader", "//"), ("gdshaderinc", "//")] {
+            let path = format!("clients/game/x.{ext}");
+            assert_eq!(check_headers(&path, "x\n").len(), 1, "{ext}");
+            assert!(headers_ok(&path, &prefixed(marker)), "{ext}");
+        }
+        // Files that Godot writes itself have no place for a header.
+        assert!(headers_ok("x.gd.uid", "uid://abc\n"));
+        assert!(headers_ok("x.tscn", "[gd_scene]\n"));
     }
 
     fn cr_lines(n: usize) -> String {

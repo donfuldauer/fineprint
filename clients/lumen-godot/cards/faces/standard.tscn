@@ -1,0 +1,202 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://cards/faces/print_sheet.gd" id="1_bw7jd"]
+[ext_resource type="Texture2D" path="res://cards/frames/standard_unit.png" id="2_jc1fe"]
+[ext_resource type="Texture2D" path="res://cards/frames/standard_spell.png" id="3_rlhjf"]
+[ext_resource type="Texture2D" path="res://cards/frames/standard_land.png" id="4_07uv6"]
+[ext_resource type="Texture2D" path="res://cards/frames/standard_unit_tint.png" id="5_iwi4d"]
+[ext_resource type="Texture2D" path="res://cards/frames/standard_spell_tint.png" id="6_3npai"]
+[ext_resource type="Texture2D" path="res://cards/frames/standard_land_tint.png" id="7_0tg11"]
+[ext_resource type="Resource" path="res://cards/faces/preview_face.tres" id="8_x1iqk"]
+[ext_resource type="Shader" path="res://cards/shaders/frame.gdshader" id="9_n14gf"]
+[ext_resource type="Script" path="res://cards/faces/hue_marks.gd" id="10_267vn"]
+[ext_resource type="Script" path="res://cards/faces/cost_row.gd" id="11_lfsb8"]
+[ext_resource type="Script" path="res://cards/faces/fit_label.gd" id="12_fhirt"]
+[ext_resource type="FontVariation" path="res://ui/fonts/print/title_bold.tres" id="13_kwpae"]
+[ext_resource type="FontVariation" path="res://ui/fonts/print/body_semibold.tres" id="14_2vi1y"]
+[ext_resource type="Script" path="res://cards/faces/rules_label.gd" id="15_k4rlj"]
+[ext_resource type="FontVariation" path="res://ui/fonts/print/body.tres" id="16_pm6tc"]
+[ext_resource type="FontVariation" path="res://ui/fonts/print/body_italic.tres" id="17_2acsk"]
+[ext_resource type="FontVariation" path="res://ui/fonts/print/body_semibold_italic.tres" id="18_csv07"]
+[ext_resource type="Script" path="res://cards/faces/rarity_gem.gd" id="19_5ccyh"]
+[ext_resource type="Texture2D" path="res://cards/textures/gem_rare.png" id="20_am80w"]
+[ext_resource type="Texture2D" path="res://cards/faces/glow.tres" id="21_rvf37"]
+[ext_resource type="Script" path="res://cards/faces/stats_label.gd" id="22_snbmq"]
+[ext_resource type="FontVariation" path="res://ui/fonts/print/title_black.tres" id="23_y3wqi"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_743c6"]
+resource_local_to_scene = true
+shader = ExtResource("9_n14gf")
+shader_parameter/count = null
+shader_parameter/band_r = null
+shader_parameter/band_g = null
+shader_parameter/tint_b = null
+shader_parameter/tint_a = null
+
+[node name="Standard" type="Control" unique_id=1207802927 node_paths=PackedStringArray("only_land", "never_land")]
+layout_mode = 3
+anchors_preset = 0
+offset_right = 640.0
+offset_bottom = 896.0
+mouse_filter = 2
+script = ExtResource("1_bw7jd")
+frames = Dictionary[String, Texture2D]({
+"land": ExtResource("4_07uv6"),
+"spell": ExtResource("3_rlhjf"),
+"unit": ExtResource("2_jc1fe")
+})
+tints = Dictionary[String, Texture2D]({
+"land": ExtResource("7_0tg11"),
+"spell": ExtResource("6_3npai"),
+"unit": ExtResource("5_iwi4d")
+})
+only_land = [NodePath("LandTypeLine"), NodePath("LandGem"), NodePath("LandGlow"), NodePath("LandGlyph")]
+never_land = [NodePath("TypeLine"), NodePath("Gem"), NodePath("Rules"), NodePath("EmptyMarks")]
+preview = ExtResource("8_x1iqk")
+
+[node name="Frame" type="TextureRect" parent="." unique_id=36773049]
+material = SubResource("ShaderMaterial_743c6")
+layout_mode = 0
+anchor_right = 1.0
+anchor_bottom = 1.0
+expand_mode = 1
+
+[node name="EmptyMarks" type="Control" parent="." unique_id=1931829102]
+modulate = Color(1, 1, 1, 0.2)
+anchors_preset = 0
+offset_left = 290.0
+offset_top = 692.0
+offset_right = 350.0
+offset_bottom = 752.0
+script = ExtResource("10_267vn")
+look = 1
+radius = 62.0
+only_first = false
+only_without_text = true
+
+[node name="Cost" type="Control" parent="." unique_id=118327399]
+anchors_preset = 0
+offset_left = 38.0
+offset_top = 60.0
+offset_right = 38.0
+offset_bottom = 60.0
+script = ExtResource("11_lfsb8")
+
+[node name="Title" type="Control" parent="." unique_id=628487545 node_paths=PackedStringArray("cost")]
+anchors_preset = 0
+offset_left = 44.0
+offset_top = 29.0
+offset_right = 598.0
+offset_bottom = 73.0
+script = ExtResource("12_fhirt")
+font = ExtResource("13_kwpae")
+color = Color(1, 0.9647059, 0.8862745, 1)
+blur = 3.6
+cost = NodePath("../Cost")
+
+[node name="TypeLine" type="Control" parent="." unique_id=1577649226]
+anchors_preset = 0
+offset_left = 44.0
+offset_top = 545.0
+offset_right = 534.0
+offset_bottom = 589.0
+script = ExtResource("12_fhirt")
+field = "type_line"
+font = ExtResource("14_2vi1y")
+font_size = 26.0
+smallest = 15.0
+color = Color(0.9372549, 0.9019608, 0.8235294, 1)
+blur = 3.6
+
+[node name="LandTypeLine" type="Control" parent="." unique_id=102847442]
+anchors_preset = 0
+offset_left = 44.0
+offset_top = 775.0
+offset_right = 534.0
+offset_bottom = 819.0
+script = ExtResource("12_fhirt")
+field = "type_line"
+font = ExtResource("14_2vi1y")
+font_size = 26.0
+smallest = 15.0
+color = Color(0.9372549, 0.9019608, 0.8235294, 1)
+blur = 3.6
+
+[node name="Rules" type="Control" parent="." unique_id=1256749242]
+anchors_preset = 0
+offset_left = 58.0
+offset_top = 616.0
+offset_right = 582.0
+offset_bottom = 852.0
+script = ExtResource("15_k4rlj")
+font = ExtResource("16_pm6tc")
+font_strong = ExtResource("14_2vi1y")
+font_italic = ExtResource("17_2acsk")
+font_strong_italic = ExtResource("18_csv07")
+color = Color(0.96862745, 0.94509804, 0.89411765, 1)
+rule_tint = "metal"
+
+[node name="Gem" type="Control" parent="." unique_id=2003751390]
+anchors_preset = 0
+offset_left = 590.0
+offset_top = 580.0
+offset_right = 590.0
+offset_bottom = 580.0
+script = ExtResource("19_5ccyh")
+
+[node name="Picture" type="TextureRect" parent="Gem" unique_id=12159541]
+texture_filter = 4
+layout_mode = 0
+offset_left = -26.667
+offset_top = -26.667
+offset_right = 26.667
+offset_bottom = 26.667
+texture = ExtResource("20_am80w")
+expand_mode = 1
+
+[node name="LandGem" type="Control" parent="." unique_id=1582108477]
+anchors_preset = 0
+offset_left = 590.0
+offset_top = 810.0
+offset_right = 590.0
+offset_bottom = 810.0
+script = ExtResource("19_5ccyh")
+
+[node name="Picture" type="TextureRect" parent="LandGem" unique_id=1263700670]
+texture_filter = 4
+layout_mode = 0
+offset_left = -26.667
+offset_top = -26.667
+offset_right = 26.667
+offset_bottom = 26.667
+texture = ExtResource("20_am80w")
+expand_mode = 1
+
+[node name="LandGlow" type="TextureRect" parent="." unique_id=1951824550]
+modulate = Color(1, 1, 1, 0.9)
+layout_mode = 0
+offset_left = 272.0
+offset_top = 810.0
+offset_right = 368.0
+offset_bottom = 906.0
+texture = ExtResource("21_rvf37")
+expand_mode = 1
+
+[node name="LandGlyph" type="Control" parent="." unique_id=2040369674 node_paths=PackedStringArray("glow")]
+anchors_preset = 0
+offset_left = 290.0
+offset_top = 828.0
+offset_right = 350.0
+offset_bottom = 888.0
+script = ExtResource("10_267vn")
+glow = NodePath("../LandGlow")
+
+[node name="Stats" type="Control" parent="." unique_id=211907721]
+anchors_preset = 0
+offset_left = 457.0
+offset_top = 812.9
+offset_right = 601.0
+offset_bottom = 869.10004
+script = ExtResource("22_snbmq")
+font = ExtResource("23_y3wqi")
+font_size = 56.2

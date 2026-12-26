@@ -1,0 +1,131 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://battlefields/vesper/props/lantern.gd" id="1_kue8t"]
+[ext_resource type="Script" path="res://battlefields/shared/handle.gd" id="2_msjg6"]
+[ext_resource type="PackedScene" path="res://battlefields/vesper/models/lantern.glb" id="3_ov6en"]
+[ext_resource type="QuadMesh" path="res://battlefields/shared/particles/flame.tres" id="4_xbu1n"]
+[ext_resource type="Script" path="res://battlefields/vesper/props/flame.gd" id="5_1lelf"]
+[ext_resource type="QuadMesh" path="res://battlefields/shared/particles/halo.tres" id="6_6illj"]
+[ext_resource type="Shader" path="res://battlefields/shared/particles/burst.gdshader" id="7_2x4i3"]
+[ext_resource type="QuadMesh" path="res://battlefields/shared/particles/spark.tres" id="8_fi62q"]
+[ext_resource type="Script" path="res://battlefields/shared/burst.gd" id="9_5ae1s"]
+
+[sub_resource type="ConvexPolygonShape3D" id="ConvexPolygonShape3D_ldmn1"]
+points = PackedVector3Array(0, 0.55, 0, 0, -0.55, 0, 0.21, 0.47631398, 0, 0.16989356, 0.47631398, 0.123434894, 0.064893566, 0.47631398, 0.19972187, -0.064893566, 0.47631398, 0.19972187, -0.16989356, 0.47631398, 0.123434894, -0.21, 0.47631398, 2.5717583e-17, -0.16989356, 0.47631398, -0.123434894, -0.064893566, 0.47631398, -0.19972187, 0.064893566, 0.47631398, -0.19972187, 0.16989356, 0.47631398, -0.123434894, 0.36373064, 0.275, 0, 0.2942643, 0.275, 0.21379551, 0.11239895, 0.275, 0.3459284, -0.11239895, 0.275, 0.3459284, -0.2942643, 0.275, 0.21379551, -0.36373064, 0.275, 4.454416e-17, -0.2942643, 0.275, -0.21379551, -0.11239895, 0.275, -0.3459284, 0.11239895, 0.275, -0.3459284, 0.2942643, 0.275, -0.21379551, 0.42, 3.367779e-17, 0, 0.33978713, 3.367779e-17, 0.24686979, 0.12978713, 3.367779e-17, 0.39944375, -0.12978713, 3.367779e-17, 0.39944375, -0.33978713, 3.367779e-17, 0.24686979, -0.42, 3.367779e-17, 5.1435166e-17, -0.33978713, 3.367779e-17, -0.24686979, -0.12978713, 3.367779e-17, -0.39944375, 0.12978713, 3.367779e-17, -0.39944375, 0.33978713, 3.367779e-17, -0.24686979, 0.36373064, -0.275, 0, 0.2942643, -0.275, 0.21379551, 0.11239895, -0.275, 0.3459284, -0.11239895, -0.275, 0.3459284, -0.2942643, -0.275, 0.21379551, -0.36373064, -0.275, 4.454416e-17, -0.2942643, -0.275, -0.21379551, -0.11239895, -0.275, -0.3459284, 0.11239895, -0.275, -0.3459284, 0.2942643, -0.275, -0.21379551, 0.21, -0.47631398, 0, 0.16989356, -0.47631398, 0.123434894, 0.064893566, -0.47631398, 0.19972187, -0.064893566, -0.47631398, 0.19972187, -0.16989356, -0.47631398, 0.123434894, -0.21, -0.47631398, 2.5717583e-17, -0.16989356, -0.47631398, -0.123434894, -0.064893566, -0.47631398, -0.19972187, 0.064893566, -0.47631398, -0.19972187, 0.16989356, -0.47631398, -0.123434894)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_s1ai3"]
+shader = ExtResource("7_2x4i3")
+shader_parameter/direction = Vector3(-0.5, 0.4, 0.4)
+shader_parameter/spread = 0.8
+shader_parameter/speed = Vector2(1.5, 4)
+shader_parameter/from = 0.05
+shader_parameter/size = Vector2(0.012, 0.024)
+shader_parameter/life = Vector2(0.5, 1.1)
+shader_parameter/gravity = 6.0
+shader_parameter/drag = 0.8
+shader_parameter/bounce = 0.4
+shader_parameter/floor_height = -1.4
+shader_parameter/streaks = true
+shader_parameter/color_a = Color(1, 0.71864456, 0.42358288, 1)
+shader_parameter/brightness = 4.0
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_xuuf3"]
+shader = ExtResource("7_2x4i3")
+shader_parameter/direction = Vector3(0.5, 0.4, 0.4)
+shader_parameter/spread = 0.8
+shader_parameter/speed = Vector2(1.5, 4)
+shader_parameter/from = 0.05
+shader_parameter/size = Vector2(0.012, 0.024)
+shader_parameter/life = Vector2(0.5, 1.1)
+shader_parameter/gravity = 6.0
+shader_parameter/drag = 0.8
+shader_parameter/bounce = 0.4
+shader_parameter/floor_height = -1.4
+shader_parameter/streaks = true
+shader_parameter/color_a = Color(1, 0.71864456, 0.42358288, 1)
+shader_parameter/brightness = 4.0
+
+[node name="Lantern" type="Node3D" unique_id=551677884]
+script = ExtResource("1_kue8t")
+
+[node name="Swing" type="Node3D" parent="." unique_id=640035408]
+script = ExtResource("2_msjg6")
+
+[node name="Model" parent="Swing" unique_id=315995668 instance=ExtResource("3_ov6en")]
+
+[node name="Iron" parent="Swing/Model/Lantern" parent_id_path=PackedInt32Array(315995668, 822206535) index="0" unique_id=187216333]
+layers = 2
+
+[node name="Glass" parent="Swing/Model/Lantern" parent_id_path=PackedInt32Array(315995668, 822206535) index="1" unique_id=39277123]
+layers = 2
+
+[node name="Flame" type="MeshInstance3D" parent="Swing" unique_id=1510912452]
+transform = Transform3D(0.115, 0, 0, 0, 0.115, 0, 0, 0, 0.115, 0, -0.62, 0)
+cast_shadow = 0
+instance_shader_parameters/tint = Vector4(1, 0.86, 0.7, 1)
+mesh = ExtResource("4_xbu1n")
+script = ExtResource("5_1lelf")
+flicker = 0.18
+rhythm = 0.2999
+color = Color(1, 0.86, 0.7, 1)
+size = 0.115
+
+[node name="Halo" type="MeshInstance3D" parent="Swing" unique_id=2100990912]
+transform = Transform3D(1.35, 0, 0, 0, 1.35, 0, 0, 0, 1.35, 0, -0.62, 0)
+cast_shadow = 0
+instance_shader_parameters/tint = Vector4(0.46, 0.2, 0.055, 1)
+mesh = ExtResource("6_6illj")
+script = ExtResource("5_1lelf")
+flicker = 0.12
+rhythm = 0.9055
+color = Color(0.46, 0.2, 0.055, 1)
+size = 1.35
+
+[node name="Lamp" type="OmniLight3D" parent="Swing" unique_id=765233664]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.62, 0)
+light_color = Color(1, 0.735357, 0.46135613, 1)
+light_energy = 0.91
+light_cull_mask = 2
+omni_range = 4.6
+omni_attenuation = 1.55
+
+[node name="Hit" type="StaticBody3D" parent="Swing" unique_id=1740926900]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.62, 0)
+collision_layer = 4
+collision_mask = 0
+metadata/label = "Iron lantern"
+
+[node name="Shape" type="CollisionShape3D" parent="Swing/Hit" unique_id=1153950931]
+shape = SubResource("ConvexPolygonShape3D_ldmn1")
+
+[node name="SparksLeft" type="GPUParticles3D" parent="." unique_id=449456170]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.62, 0)
+cast_shadow = 0
+emitting = false
+amount = 22
+lifetime = 1.1
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-30, -10, -30, 60, 30, 60)
+process_material = SubResource("ShaderMaterial_s1ai3")
+draw_pass_1 = ExtResource("8_fi62q")
+script = ExtResource("9_5ae1s")
+
+[node name="SparksRight" type="GPUParticles3D" parent="." unique_id=1837194402]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.62, 0)
+cast_shadow = 0
+emitting = false
+amount = 22
+lifetime = 1.1
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-30, -10, -30, 60, 30, 60)
+process_material = SubResource("ShaderMaterial_xuuf3")
+draw_pass_1 = ExtResource("8_fi62q")
+script = ExtResource("9_5ae1s")
+
+[editable path="Swing/Model"]
