@@ -196,6 +196,44 @@ expand_mode = 1
 mouse_filter = 2
 custom_minimum_size = Vector2(0, 1)
 
+[node name="DisplayRow" type="BoxContainer" parent="Frame/Scroll/Pad/Columns/Picture/Column"]
+unique_name_in_owner = true
+theme_override_constants/separation = 13
+custom_minimum_size = Vector2(0, 38.4)
+
+[node name="Label" type="Label" parent="Frame/Scroll/Pad/Columns/Picture/Column/DisplayRow"]
+theme_type_variation = &"Hint"
+text = "Display"
+custom_minimum_size = Vector2(78, 0)
+size_flags_vertical = 4
+theme_override_font_sizes/font_size = 14
+
+[node name="Display" type="PanelContainer" parent="Frame/Scroll/Pad/Columns/Picture/Column/DisplayRow"]
+unique_name_in_owner = true
+script = ExtResource("8_segments")
+theme_type_variation = &"SegmentsBox"
+size_flags_vertical = 4
+size_flags_horizontal = 0
+
+[node name="ResolutionRow" type="BoxContainer" parent="Frame/Scroll/Pad/Columns/Picture/Column"]
+unique_name_in_owner = true
+theme_override_constants/separation = 13
+custom_minimum_size = Vector2(0, 38.4)
+
+[node name="Label" type="Label" parent="Frame/Scroll/Pad/Columns/Picture/Column/ResolutionRow"]
+theme_type_variation = &"Hint"
+text = "Resolution"
+custom_minimum_size = Vector2(78, 0)
+size_flags_vertical = 4
+theme_override_font_sizes/font_size = 14
+
+[node name="Resolution" type="PanelContainer" parent="Frame/Scroll/Pad/Columns/Picture/Column/ResolutionRow"]
+unique_name_in_owner = true
+script = ExtResource("8_segments")
+theme_type_variation = &"SegmentsBox"
+size_flags_vertical = 4
+size_flags_horizontal = 0
+
 [node name="QualityRow" type="BoxContainer" parent="Frame/Scroll/Pad/Columns/Picture/Column"]
 unique_name_in_owner = true
 theme_override_constants/separation = 13
@@ -204,7 +242,7 @@ custom_minimum_size = Vector2(0, 38.4)
 [node name="Label" type="Label" parent="Frame/Scroll/Pad/Columns/Picture/Column/QualityRow"]
 theme_type_variation = &"Hint"
 text = "Quality"
-custom_minimum_size = Vector2(70, 0)
+custom_minimum_size = Vector2(78, 0)
 size_flags_vertical = 4
 theme_override_font_sizes/font_size = 14
 
@@ -223,9 +261,6 @@ label = "Text size"
 unique_name_in_owner = true
 
 [node name="Patterns" parent="Frame/Scroll/Pad/Columns/Picture/Column" instance=ExtResource("9_toggle_row")]
-unique_name_in_owner = true
-
-[node name="Fullscreen" parent="Frame/Scroll/Pad/Columns/Picture/Column" instance=ExtResource("9_toggle_row")]
 unique_name_in_owner = true
 
 [node name="Play" type="PanelContainer" parent="Frame/Scroll/Pad/Columns"]

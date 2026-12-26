@@ -66,11 +66,16 @@ rules engine (Rust) ── rust/ GDExtension: match host, computer players, reda
   before the script.
 - A new kind of material on the table or in the interface is drawn once in
   `game/loading/warm_up.gd`, so that its pipelines are ready before play. `game/loading/rehearsal.gd`
-  does the same for the next lower quality. A place gets ready when its first match begins.
-- The renderer builds the pipelines of everything new before it draws the next picture. The first time
-  on a graphics card, `core/unveil.gd` therefore shows a place, the cards and the effects a few pieces at
-  a time, and the loading screen counts them. It comes back before the first match in a place that was
-  never played on that card. What was played is in `user://warm.txt`.
+  does the same for the next lower quality.
+- The renderer builds the pipelines of everything new before it draws the next picture, so
+  `core/unveil.gd` shows new things a few at a time. On the first start with a graphics card the
+  loading screen prepares only the menu. `game/loading/backstage.gd` prepares cards, effects, places
+  and companions behind it, far away from the game and before a camera of its own. A match that starts
+  earlier waits for what it needs. What is ready is in `user://warm.txt`.
+- A place that is only prepared has `backstage` set. It must not change what all places share, such as
+  global shader parameters.
+- A shader that moves the vertices of `draw_mesh` gets them as they are in the mesh. The transform of
+  the call comes later.
 
 ## Budgets
 

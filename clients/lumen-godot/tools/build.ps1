@@ -51,12 +51,26 @@ if (Test-Path .godot/exported) { Remove-Item -Recurse -Force .godot/exported }
 New-Item -ItemType Directory -Force build/windows | Out-Null
 # Godot only bakes the shaders into the app when it has a screen. Without them the app works too, but
 # its first start takes longer.
-# The type matters: PowerShell would make a plain string of a list with one item.
-[string[]] $screen = if ($env:CI) { "--headless" } else { "--audio-driver", "Dummy" }
+$export = "--path", ".", "--export-release", "Windows", $out
 # With a screen Godot also writes project.godot anew, without its comments.
 $kept = [IO.File]::ReadAllBytes("$PWD/project.godot")
-try { Run $godot ($screen + @("--path", ".", "--export-release", "Windows", $out)) }
+try {
+    if ($env:CI) {
+        # Its graphics are virtual, and nobody would close a window that hangs.
+        $shown = Start-Process $godot -ArgumentList (@("--audio-driver", "Dummy") + $export) -PassThru `
+            -RedirectStandardOutput build/export.log -RedirectStandardError build/export-errors.log
+        $null = $shown.Handle
+        if (-not $shown.WaitForExit(1500 * 1000)) { $shown.Kill($true); $shown.WaitForExit() }
+        Get-Content build/export.log, build/export-errors.log | Write-Host
+        if ($shown.ExitCode -ne 0 -or -not (Test-Path $out)) {
+            Write-Host "Without a screen: the shaders stay unbaked."
+            Run $godot (@("--headless") + $export)
+        }
+    }
+    else { Run $godot (@("--audio-driver", "Dummy") + $export) }
+}
 finally { [IO.File]::WriteAllBytes("$PWD/project.godot", $kept) }
 # Godot may end with success although the export failed.
 if (-not (Test-Path $out)) { throw "Godot wrote no app." }
-Write-Host "`nBuilt $out"
+$baked = @(Get-ChildItem .godot/exported/*/shader_baker -Recurse -Filter *.cache -ErrorAction SilentlyContinue).Count
+Write-Host "`nBuilt $out with $baked files of baked shaders"

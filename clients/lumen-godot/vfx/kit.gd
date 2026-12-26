@@ -73,7 +73,7 @@ func refresh() -> void:
 	camera = _stage.camera if _stage and _stage.camera else get_viewport().get_camera_3d()
 	if not is_instance_valid(_field) and Time.get_ticks_msec() >= _next_look:
 		_next_look = Time.get_ticks_msec() + 1000
-		var fields := get_tree().root.find_children("*", "Battlefield", true, false)
+		var fields := get_tree().root.find_children("*", "Battlefield", true, false).filter(func(field: Battlefield) -> bool: return not field.backstage)
 		_field = fields[0] if fields else null
 	_surround(_field.mood if is_instance_valid(_field) and _field.mood else default_mood)
 func _surround(mood: Mood) -> void:

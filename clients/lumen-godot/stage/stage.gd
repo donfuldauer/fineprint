@@ -182,7 +182,15 @@ func _use(next: String, midway := false) -> void:
 ## The web version limits the ratio of pixels to points. On an ordinary screen this changes nothing.
 func _fit() -> void:
 	var density := _density()
-	get_viewport().scaling_3d_scale = minf(1.0, minf(tiers[tier].pixel_ratio, max_pixel_ratio) / density)
+	var share := tiers[tier].pixel_ratio / density
+	if picture_height < 0: share = 1.0
+	elif picture_height > 0: share = float(picture_height) / maxf(1.0, get_window().size.y)
+	get_viewport().scaling_3d_scale = clampf(minf(share, max_pixel_ratio / density), 0.25, 1.0)
+
+func _set_picture_height(v: int) -> void:
+	if v == picture_height: return
+	picture_height = v
+	if is_node_ready() and tiers.has(tier): _fit()
 
 func _density() -> float:
 	var screen := get_window().current_screen

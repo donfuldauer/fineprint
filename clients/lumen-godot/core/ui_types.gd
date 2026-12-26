@@ -27,7 +27,12 @@ class Settings extends Resource:
 	@export var auto_tap := true
 	@export var speed := 1.0
 	@export var pattern_halos := false
-	@export var fullscreen := false
+	## borderless, exclusive or window.
+	@export var display := "borderless"
+	## Of the 3D picture on the full screen, in pixels. 0 leaves it to the quality, -1 takes all of the screen.
+	@export var picture_height := 0
+	## In pixels, 0 for the usual one.
+	@export var window_height := 0
 
 class DeckListing:
 	var id := ""

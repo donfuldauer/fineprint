@@ -18849,6 +18849,19 @@ No committed definition, grammar production or keyword macro sets the member. `S
 
 **Alternatives:** an animation from another thread (Godot has none for the interface); a percentage from the clock (a guess that would be wrong on other computers); preparing all four places at the first start (much longer for places that may never be played).
 
+## Lumen in Godot — Places get ready behind the menu, and the game starts on the full screen
+
+**Decision:**
+
+1. *Preparation.* The first start with a graphics card prepares only what the menu shows. Cards, effects, all places and all companions follow while the menu is open, one piece at a time and out of sight. This replaces the loading screen before the first match in a place, unless a match starts before its place is ready. Then the screen covers the rest and counts it.
+2. *Window.* The game opens as a borderless window over the whole screen. Settings offers the full screen alone and a window too. A saved choice of the old "Full screen" switch isn't read, because its default was off and it was saved with everything else.
+3. *Resolution.* In a window it is the size of the window. On the full screen it is the height of the 3D picture, and the interface stays as sharp as the screen. Godot doesn't change the mode of a screen.
+4. *Apps from CI* get baked shaders where the virtual graphics of the runner allow it, with a time limit and the old way as a fallback.
+
+**Rationale:** feedback after playing on a Mac: two waits in a row are too much, and a game is expected to fill the screen and to have a way out.
+
+**Alternatives:** baking alone (it shortens both waits but removes neither); preparing everything behind the first loading screen (one wait, but the longest); a list of screen modes (Godot can't set them, and flat screens scale badly).
+
 ## #450 — Keywords are written out before the engine expands them
 
 **Decision:** the engine expands a keyword only through `keywords::ALL_KEYWORDS`. It writes the short forms of the parameters out first (`normalized` in `keywords/instance.rs`) and then asks the macro. Registration, the trial and play share it.
