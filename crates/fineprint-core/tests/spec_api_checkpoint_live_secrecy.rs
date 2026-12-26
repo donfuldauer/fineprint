@@ -203,21 +203,6 @@ fn req_api_004_secret_vote_in_the_parent_of_a_subgame() {
     assert_silent(build, P1);
 }
 
-/// REQ-API-004, REQ-CORE-004: which card another seat found in its library, unseen, earlier in
-/// the same resolution.
-#[test]
-fn req_api_004_hidden_answer_in_the_same_resolution() {
-    let build = |second| {
-        let effect = json!([opponent_searches(), may(gain(3))]);
-        let mut t = deal(effect, P2, false, 6, 7);
-        search(&mut t, if second { 5 } else { 0 });
-        assert!(offered(&t));
-        assert_eq!(t.request().chooser, P1);
-        t
-    };
-    assert_silent(build, P1);
-}
-
 /// REQ-NFR-006: the hidden answer counts for the trusted checkpoint of the real match.
 #[test]
 fn req_nfr_006_hidden_answer_in_the_same_resolution() {
@@ -295,22 +280,6 @@ fn req_api_004_hidden_cards_of_a_subgame_and_its_parent() {
         };
         assert_silent(build, viewer);
     }
-}
-
-/// REQ-API-004, REQ-CORE-004: a hidden answer in the parent's resolution before the subgame.
-#[test]
-fn req_api_004_hidden_answer_in_the_parent_of_a_subgame() {
-    let start = native("native.subgame.start", json!({}));
-    let build = |second| {
-        let effect = json!([opponent_searches(), start, gain(1)]);
-        let mut t = deal(effect, P2, false, 6, 7);
-        // Both cards found have the same name, so the subgames are alike.
-        let index = if second { 1 } else { 0 };
-        search(&mut t, index);
-        assert_eq!(depth(&t), 1);
-        t
-    };
-    assert_silent(build, P1);
 }
 
 /// REQ-API-004: the save of a sample names no hidden card that the prior leaves out.

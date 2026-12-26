@@ -207,6 +207,9 @@ impl Session {
             if !movement && !rewind {
                 mode.execute(&mut anchor, &immediate).map_err(rejected)?;
             }
+            // REQ-API-004. Those of a determinized fork that came from the match stay marked.
+            let left = anchor.play.given.as_mut();
+            let given = left.map_or(0, |left| std::mem::take(&mut left.answers));
             anchor
                 .play
                 .interventions
@@ -214,6 +217,7 @@ impl Session {
                     movement: movement.then(|| request.command.clone()),
                     settle: request.run_sba_and_triggers_after,
                     answers,
+                    given,
                 });
             // Some answers still wait while an earlier edit asks something: then the question
             // is that edit's, which the new one only interrupts.

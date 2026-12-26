@@ -4,9 +4,10 @@
 
 //! CR-098 on whole matches (REQ-NFR-006, REQ-CORE-006, REQ-API-005): matches that play on
 //! differently have different trusted checkpoints, and a restored match or a plain fork has that
-//! of the original. A determinized fork takes nothing hidden from its viewer into its save or its
-//! checkpoint (REQ-API-004, REQ-CORE-004). Synthetic cards only.
-use super::fork::{before_action, refused};
+//! of the original. Of an answer given in the match that the viewer of a determinized fork isn't told,
+//! the checkpoint of the fork says only who gave it (REQ-API-004, REQ-CORE-004). Synthetic cards
+//! only.
+use super::fork::before_action;
 use super::*;
 use crate::api::test_support::{P1, P2, config, deck_of, defs, engine};
 use crate::choice::{ChoicePayload, ChoiceTarget};
@@ -1089,41 +1090,6 @@ fn picks(t: &Table) -> Vec<(ObjectId, String)> {
     picks.flatten().map(|id| (id, name(id))).collect()
 }
 
-/// REQ-API-004, REQ-CORE-004, REQ-NFR-006, CR 400.2, 402.3, 701.23e. A card that another player
-/// found or put away without revealing it is unknown to the viewer: neither the save nor the
-/// checkpoint of a determinized fork tells it, at a later question of the resolution and in a
-/// child game. The sample picks as many cards of the stated quality.
-#[test]
-fn req_api_004_secret_picks_of_another_player_do_not_leak() {
-    for what in [Secretly::Finds, Secretly::PutsBack] {
-        for child in [false, true] {
-            let mut all = [0, 1].map(|n| secretly(what, Some(n), child, false));
-            let at = format!("{what:?} {child}");
-            assert_ne!(picks(&all[0]), picks(&all[1]), "{at}");
-            assert_ne!(all[0].checkpoint(), all[1].checkpoint(), "{at}");
-            for salt in 0..4 {
-                let forks = all.each_mut().map(|t| {
-                    let own = t.id;
-                    let options = ForkOptions {
-                        determinize_for: Some(P1),
-                        fork_salt: Some(salt),
-                        ..Default::default()
-                    };
-                    let id = t.e.fork_match(own, options).unwrap();
-                    t.id = id;
-                    let picked = picks(t);
-                    assert_eq!(picked.len(), 1, "{at}");
-                    assert!(what == Secretly::PutsBack || picked[0].1 == UNIT, "{at}");
-                    let seen = (t.save(id), t.session().match_checkpoint(), picked);
-                    t.id = own;
-                    seen
-                });
-                assert!(forks[0] == forks[1], "{at} {salt}");
-            }
-        }
-    }
-}
-
 /// REQ-API-004, CR 701.23b. That nothing was found is known, so it stays so in the sample.
 #[test]
 fn req_api_004_failed_search_stays_failed_in_a_fork() {
@@ -1255,69 +1221,6 @@ fn sampled_as<T>(t: &mut Table, salt: u64, read: impl Fn(&Table) -> T) -> Option
     Some(out)
 }
 
-/// REQ-API-004, REQ-CORE-004, CR 400.2, 701.23e. A viewer who knew one of the cards before a
-/// secret pick doesn't know whether it was the one picked. The sample can pick it as well as any
-/// other.
-#[test]
-fn req_api_004_card_known_before_a_secret_pick_does_not_leak() {
-    for what in [Secretly::Finds, Secretly::PutsBack] {
-        for child in [false, true] {
-            let at = format!("{what:?} {child}");
-            let run = |n| secretly_after(what, Some(n), child, false, |t| knows_first(t, what));
-            let (mut known, mut other) = (run(0), run(1));
-            assert_eq!(seen(&known), seen(&other), "{at}");
-            let real = picks(&known)[0].0;
-            assert_ne!(real, picks(&other)[0].0);
-            let mut picked = BTreeSet::new();
-            for salt in 0..40 {
-                let fork = sampled(&mut known, salt);
-                assert!(fork == sampled(&mut other, salt), "{at} {salt}");
-                assert_eq!(fork.2.len(), 1);
-                picked.insert(fork.2[0].0);
-            }
-            assert!(
-                picked.contains(&real) && picked.len() > 1,
-                "{at}: {picked:?}"
-            );
-        }
-    }
-}
-
-/// REQ-API-004, CR 701.23i. The same while the picked card has not moved yet, because the next
-/// player still searches.
-#[test]
-fn req_api_004_known_card_does_not_leak_before_the_pick_is_carried_out() {
-    let effect = json!([
-        {"op": "SEARCH_LIBRARY", "player": {"ref": "EACH_OPPONENT"}, "count": {"LITERAL": 1},
-            "toZone": "HAND", "selector": {"zones": ["LIBRARY"], "pred": "HAS_CARD_TYPE",
-                "value": {"name": "Artifact"}}}
-    ]);
-    let run = |n: usize| {
-        let main = [spell(SPELL, effect.clone()), permanent(json!([]))];
-        let mut t = Table::with(&main, &[], 3, |c| c.format.starting_hand_size = 5);
-        knows_first(&mut t, Secretly::Finds);
-        t.act(P1, SPELL, None);
-        let search = |q: &Q| matches!(q.payload, ChoicePayload::SelectObjectsFromZone { .. });
-        t.pass_until(|_, q| search(q));
-        let q = t.question();
-        assert_eq!(q.chooser, P2);
-        t.answer(R::SubmitObjectSelection {
-            objects: vec![offered(&q)[n]],
-        });
-        assert!(search(&t.question()) && t.question().chooser == P3);
-        t
-    };
-    let (mut known, mut other) = (run(0), run(1));
-    assert_eq!(seen(&known), seen(&other));
-    let mut picked = BTreeSet::new();
-    for salt in 0..12 {
-        let fork = sampled(&mut known, salt);
-        assert!(fork == sampled(&mut other, salt), "{salt}");
-        picked.insert(fork.2[0].0);
-    }
-    assert!(picked.contains(&picks(&known)[0].0) && picked.len() > 1);
-}
-
 /// A match at a question after player 2 answered `op`, a choice among the cards of their hand,
 /// with the card at `index`. Player 1 knew the first card if `known`.
 fn from_hand(op: &Value, index: usize, known: bool) -> Table {
@@ -1437,38 +1340,6 @@ fn req_api_004_hidden_order_of_another_player_does_not_leak() {
     }
 }
 
-/// REQ-API-004, REQ-CORE-004, CR 701.20a. A card revealed where it is, to somebody else only,
-/// tells the viewer nothing about the pick, whether they knew one of the cards or not. The same
-/// holds if they see the whole hand, or one kind of card in it, afterwards. A sampled hand with
-/// more cards of that kind than they saw contradicts them, so that fork is refused, for every pick.
-#[test]
-fn req_api_004_picks_revealed_to_somebody_else_do_not_leak() {
-    let foe = json!({"ref": "EACH_OPPONENT"});
-    let hidden = json!({"op": "REVEAL", "to": foe});
-    let hand = json!({"zones": ["HAND"], "pred": "OWNED_BY", "player": foe});
-    let kind = json!({"zones": ["HAND"], "pred": "HAS_CARD_TYPE",
-        "value": {"name": "Artifact"}});
-    let look = |objects: &Value| json!({"op": "REVEAL", "to": you(), "objects": objects});
-    for then in [vec![], vec![look(&hand)], vec![look(&kind)]] {
-        for known in [false, true] {
-            let at = format!("{then:?} {known}");
-            let mut all: Vec<Table> = (0..5)
-                .map(|n| from_hand_then(&hidden, &then, n, known))
-                .collect();
-            let first = seen(&all[0]);
-            let mut picked = BTreeSet::new();
-            for salt in 0..12 {
-                let forks: Vec<_> = all.iter_mut().map(|t| try_sampled(t, salt)).collect();
-                assert!(forks.iter().all(|f| *f == forks[0]), "{at} {salt}");
-                assert!(forks[0].is_some() || then == [look(&kind)], "{at} {salt}");
-                picked.extend(forks[0].iter().map(|f| f.2[0].0));
-            }
-            assert!(all.iter().all(|t| seen(t) == first), "{at}");
-            assert!(picked.len() > 1, "{at}");
-        }
-    }
-}
-
 /// REQ-NFR-006, CR 614.10b, 728.1, 728.4. An effect that follows a skipped turn restarts the
 /// game. The answer given before the restart decides what it does afterwards, so it counts at the
 /// mulligan questions of the new game.
@@ -1496,242 +1367,8 @@ fn req_nfr_006_answer_before_a_restart_is_covered() {
     });
 }
 
-/// Artifacts by mana value. Two of them have the same value.
-const VALUED: [(&str, u32); 4] = [
-    ("test.live_two", 2),
-    ("test.live_pair", 2),
-    ("test.live_three", 3),
-    ("test.live_five", 5),
-];
-
-fn value_of(name: &str) -> i64 {
-    let found = VALUED.iter().find(|(id, _)| *id == name);
-    found.map_or(0, |&(_, n)| n.into())
-}
-
-/// Player 2 secretly puts a card of `name` from their library or hand on top of their library, and
-/// player 1 gains life equal to its mana value. The match waits at a question of the same
-/// resolution, in a child game that begins after it (`child`), or at the order of two triggers
-/// after it (`after`).
-fn valued(what: Secretly, name: &str, child: bool, after: bool, known: bool) -> Table {
-    valued_from(what, name, child, after, known, &[], |c| {
-        c.format.starting_hand_size = 20;
-    })
-}
-
-/// [`valued`], with the instructions `first` before the pick and a match configuration changed by
-/// `edit`.
-fn valued_from(
-    what: Secretly,
-    name: &str,
-    child: bool,
-    after: bool,
-    known: bool,
-    first: &[Value],
-    edit: impl FnOnce(&mut MatchConfig),
-) -> Table {
-    let foe = json!({"ref": "EACH_OPPONENT"});
-    let mut act = match what {
-        Secretly::Finds => json!({"op": "SEARCH_LIBRARY", "player": foe, "position": "TOP",
-            "count": {"LITERAL": 1}, "selector": {"zones": ["LIBRARY"], "pred": "HAS_CARD_TYPE",
-                "value": {"name": "Artifact"}}}),
-        Secretly::PutsBack => json!({"op": "MOVE", "position": "TOP",
-            "objects": {"zones": ["HAND"], "pred": "OWNED_BY", "player": foe},
-            "choice": {"kind": "OBJECTS", "chooser": foe,
-                "min": {"LITERAL": 1}, "max": {"LITERAL": 1}}}),
-    };
-    act["toZone"] = json!("LIBRARY");
-    let top = json!({"zones": ["LIBRARY"], "pred": "OWNED_BY", "player": foe,
-        "count": {"LITERAL": 1}, "ordering": {"by": "ZONE_POSITION", "direction": "ASC"}});
-    let value = json!({"ATTR": {"ref": "BOUND", "var": "$it", "attr": "MANA_VALUE"}});
-    let mut effect = first.to_vec();
-    effect.extend([
-        act,
-        json!({"op": "FOR_EACH", "iterator": top, "bind": "$it",
-            "body": [{"op": "GAIN_LIFE", "player": you(), "amount": value}]}),
-    ]);
-    if child {
-        effect.push(native("native.subgame.start", json!({})));
-    }
-    if !after {
-        effect.push(may(gain(1)));
-    }
-    let on_gain = |id: &str| {
-        json!({"kind": "TRIGGERED", "abilityId": id, "effect": [draws_nothing()],
-            "trigger": {"mode": "EVENT", "event": {"kind": "LIFE_GAINED", "subject": you()}}})
-    };
-    let watcher = card(OTHER, "Artifact", json!([on_gain("a"), on_gain("b")]));
-    let mut main = vec![spell(SPELL, json!(effect))];
-    main.extend(VALUED.map(|(id, n)| {
-        let mut d = card(id, "Artifact", json!([]));
-        d.faces[0].mana_cost = ManaCostDSL::parse(&format!("{{{n}}}")).ok();
-        d.seal().unwrap()
-    }));
-    let mut t = Table::with(&main, &[watcher], 2, |c| {
-        c.format.format_id = "subgame".into();
-        edit(c);
-    });
-    if after {
-        t.spawn(OTHER, P1);
-    }
-    let zone = match what {
-        Secretly::Finds => ZoneId::Library(P2),
-        Secretly::PutsBack => ZoneId::Hand(P2),
-    };
-    let w = t.live();
-    let is = |&id: &ObjectId| w.defs[&w.zones.object(id).unwrap().card].card_def_id == name;
-    let object = w.zones.contents(zone).into_iter().find(is).unwrap();
-    if known {
-        let command = SandboxCommand::RevealTo {
-            object,
-            viewers: vec![P1],
-        };
-        t.sandbox(command, false);
-    }
-    t.act(P1, SPELL, None);
-    t.pass_until(|_, q| matches!(q.payload, ChoicePayload::SelectObjectsFromZone { .. }));
-    t.answer(R::SubmitObjectSelection {
-        objects: vec![object],
-    });
-    if child {
-        assert_eq!(t.session().parents.len(), 1);
-    } else if after {
-        assert_eq!(
-            t.question().choice_type,
-            ChoiceType::OrderSimultaneousTriggers
-        );
-        assert_eq!(t.life(P1), 20 + value_of(name));
-    } else {
-        assert!(asks(&t.question(), &R::Yes));
-    }
-    t
-}
-
 fn draws_nothing() -> Value {
     json!({"op": "DRAW", "player": you(), "count": {"LITERAL": 0}})
-}
-
-/// The places where a match of [`valued`] can wait: `child` and `after`.
-const WAITS: [(bool, bool); 3] = [(false, false), (true, false), (false, true)];
-
-/// REQ-API-004. If a public result depends on a card that another player picked in secret, the
-/// sampled pick has the same result: the viewer saw it.
-#[test]
-fn req_api_004_sampled_pick_fits_its_public_result() {
-    for what in [Secretly::Finds, Secretly::PutsBack] {
-        for (child, after) in WAITS {
-            for (name, value) in VALUED {
-                let at = format!("{what:?} {child} {after} {name}");
-                let mut t = valued(what, name, child, after, false);
-                assert_eq!(picks(&t)[0].1, name);
-                for salt in 0..6 {
-                    let fork = sampled(&mut t, salt).2;
-                    assert_eq!(value_of(&fork[0].1), i64::from(value), "{at} {salt}");
-                }
-            }
-        }
-    }
-}
-
-/// REQ-API-004, REQ-CORE-004. Picks with the same public result look the same to the viewer, so
-/// the forks are equal, and the sample can be any card with that result.
-#[test]
-fn req_api_004_picks_with_the_same_public_result_do_not_leak() {
-    for what in [Secretly::Finds, Secretly::PutsBack] {
-        for (child, after) in WAITS {
-            if what == Secretly::PutsBack && after {
-                // The card has left the hand for good, and the physical ids of the hidden cards
-                // in a hand still tell which one (issue #454).
-                continue;
-            }
-            let at = format!("{what:?} {child} {after}");
-            let mut all =
-                ["test.live_two", "test.live_pair"].map(|n| valued(what, n, child, after, false));
-            assert_eq!(seen(&all[0]), seen(&all[1]), "{at}");
-            assert_ne!(picks(&all[0]), picks(&all[1]), "{at}");
-            let mut names = BTreeSet::new();
-            for salt in 0..12 {
-                let [a, b] = all.each_mut().map(|t| sampled(t, salt));
-                assert!(a == b, "{at} {salt}");
-                names.insert(a.2[0].1.clone());
-            }
-            assert_eq!(names.len(), 2, "{at}");
-        }
-    }
-}
-
-/// [`valued`] for a search after the instructions `first`, with `fives` cards of mana value 5 in
-/// each deck and `hand` cards in each starting hand.
-fn few_fives(fives: u32, hand: u32, after: bool, known: bool, first: &[Value]) -> Table {
-    valued_from(Secretly::Finds, FIVE, false, after, known, first, |c| {
-        few_fives_decks(c, fives, hand);
-    })
-}
-
-/// [`few_fives`] with one of them, in a child game that begins after the search.
-fn few_fives_in_a_child() -> Table {
-    valued_from(Secretly::Finds, FIVE, true, false, false, &[], |c| {
-        few_fives_decks(c, 1, 7);
-    })
-}
-
-fn few_fives_decks(c: &mut MatchConfig, fives: u32, hand: u32) {
-    c.format.starting_hand_size = hand;
-    let mut deck = deck_of(FIVE, fives);
-    for (name, count) in [(SPELL, 9), ("test.live_two", 12), ("test.live_pair", 12)] {
-        deck.main.extend(deck_of(name, count).main);
-    }
-    c.decks = vec![deck; 2];
-}
-
-const FIVE: &str = "test.live_five";
-
-/// REQ-API-004, REQ-CORE-004. The library has one card that explains what the viewer saw. A
-/// sample that has it there, too, picks it. In any other sample no pick fits, although all of them
-/// look the same to the viewer, and the fork is refused.
-#[test]
-fn req_api_004_only_pick_that_fits_is_kept_or_the_fork_is_refused() {
-    for after in [false, true] {
-        for known in [false, true] {
-            let at = format!("{after} {known}");
-            let mut t = few_fives(1, 7, after, known, &[]);
-            let real = picks(&t);
-            assert_eq!((real[0].1.as_str(), library_has(&t, FIVE)), (FIVE, 1));
-            let (mut kept, mut refused) = (0, 0);
-            for salt in 0..24 {
-                let fork = sampled_as(&mut t, salt, |t| (picks(t), library_has(t, FIVE)));
-                let Some((picked, fits)) = fork else {
-                    refused += 1;
-                    continue;
-                };
-                assert_eq!((picked[0].1.as_str(), fits), (FIVE, 1), "{at} {salt}");
-                assert!(!known || picked == real, "{at} {salt}");
-                kept += 1;
-            }
-            // A viewer who knew that the card was in the library has it there in every sample.
-            assert!(
-                kept > 0 && (refused == 0) == known,
-                "{at}: {kept} {refused}"
-            );
-        }
-    }
-}
-
-/// REQ-API-004. The match waits at the order of two triggers after the resolution, where the life
-/// total is in everyone's view. No fork shows another one: if the sampled hand has both cards of
-/// mana value 5, all picks look the same, and yet the pick is what doesn't fit. That something else
-/// differed before the pick, here a card discarded at random, is no excuse either.
-#[test]
-fn req_api_004_no_fork_contradicts_the_public_result_of_a_pick() {
-    for first in [vec![], vec![discards_at_random()]] {
-        let mut t = few_fives(2, 14, true, false, &first);
-        let life = |t: &Table| seen(t).0["players"][0]["life"].clone();
-        assert_eq!(life(&t), 25);
-        let forks: Vec<_> = (0..40).map(|salt| sampled_as(&mut t, salt, life)).collect();
-        assert!(forks.iter().flatten().all(|life| *life == 25), "{forks:?}");
-        let kept = forks.iter().flatten().count();
-        assert!(kept > 0 && kept < forks.len(), "{forks:?}");
-    }
 }
 
 /// Player 2 discards a card at random.
@@ -1739,155 +1376,6 @@ fn discards_at_random() -> Value {
     let foe = json!({"ref": "EACH_OPPONENT"});
     json!({"op": "DISCARD", "player": foe, "count": {"LITERAL": 1},
         "choice": {"chooser": foe, "kind": "OBJECTS", "random": true}})
-}
-
-/// REQ-API-004, CR 701.20a. The viewer knows the cards of the hand, and one of them is picked and
-/// revealed to them where it is. That changes nothing in their view. Only the reveal itself tells
-/// which card it was, but not which of several equal ones: a fork picks an equal card, and doesn't
-/// depend on which copy it really was.
-#[test]
-fn req_api_004_reveal_of_a_known_card_is_kept_in_a_fork() {
-    let mut all: Vec<Table> = (0..5)
-        .map(|index| {
-            let reveal = json!({"op": "REVEAL", "to": you()});
-            from_hand_after(&[], &reveal, &[], index, |t| {
-                for object in t.live().zones.contents(ZoneId::Hand(P2)) {
-                    let viewers = vec![P1];
-                    t.sandbox(SandboxCommand::RevealTo { object, viewers }, false);
-                }
-            })
-        })
-        .collect();
-    let names: Vec<_> = all.iter().map(|t| picks(t)[0].1.clone()).collect();
-    assert_eq!(names.iter().collect::<BTreeSet<_>>().len(), 2);
-    let mut copies = BTreeSet::new();
-    for salt in 0..12 {
-        let forks: Vec<_> = all.iter_mut().map(|t| sampled(t, salt)).collect();
-        for (fork, name) in forks.iter().zip(&names) {
-            assert_eq!(fork.2[0].1, *name, "{salt}");
-            copies.insert(fork.2[0].0);
-            let same = names.iter().position(|n| n == name).unwrap();
-            assert_eq!(*fork, forks[same], "{salt}");
-        }
-    }
-    assert!(copies.len() > 2);
-}
-
-/// REQ-API-004, CR 701.20a. The viewer sees the whole hand, then a card of it is put into the
-/// library in secret. No fork has another hand than the one that they saw: a sample that deals
-/// another one is refused, whichever card was picked. The same holds for library cards that they
-/// saw.
-#[test]
-fn req_api_004_hand_seen_before_a_secret_pick_stays_in_a_fork() {
-    let foe = json!({"ref": "EACH_OPPONENT"});
-    let hand = json!({"zones": ["HAND"], "pred": "OWNED_BY", "player": foe});
-    let top = json!({"zones": ["LIBRARY"], "pred": "OWNED_BY", "player": foe,
-        "count": {"LITERAL": 3}, "ordering": {"by": "ZONE_POSITION", "direction": "ASC"}});
-    let put = json!({"op": "MOVE", "toZone": "LIBRARY", "position": "TOP"});
-    let names = |t: &Table, zone: ZoneId, count: usize| -> Vec<String> {
-        let base = outer(t).base();
-        let ids = base.zones.contents(zone).into_iter().take(count);
-        let card = |id| base.zones.object(id).unwrap().card;
-        ids.map(|id| base.defs[&card(id)].card_def_id.clone())
-            .collect()
-    };
-    for (objects, zone, count) in [(hand, ZoneId::Hand(P2), 5), (top, ZoneId::Library(P2), 3)] {
-        let look = json!({"op": "REVEAL", "to": you(), "objects": objects});
-        let mut all: Vec<Table> = (0..5)
-            .map(|n| from_hand_after(std::slice::from_ref(&look), &put, &[], n, |_| ()))
-            .collect();
-        let mut real = names(&all[0], zone, count);
-        if zone == ZoneId::Hand(P2) {
-            real.sort_unstable();
-        }
-        let mut picked = BTreeSet::new();
-        let mut kept = 0;
-        for salt in 0..60 {
-            let forks: Vec<_> = all.iter_mut().map(|t| try_sampled(t, salt)).collect();
-            assert!(forks.iter().all(|f| *f == forks[0]), "{zone:?} {salt}");
-            let seen = sampled_as(&mut all[0], salt, |t| names(t, zone, count));
-            assert_eq!(seen.is_some(), forks[0].is_some());
-            let Some((mut seen, fork)) = seen.zip(forks[0].as_ref()) else {
-                continue;
-            };
-            if zone == ZoneId::Hand(P2) {
-                // Only which cards they are, not the order.
-                seen.sort_unstable();
-            }
-            assert_eq!(seen, real, "{zone:?} {salt}");
-            picked.insert(fork.2[0].0);
-            kept += 1;
-        }
-        // The viewer still knows that the library cards are there, so every sample has them.
-        let all_kept = kept == 60;
-        assert_eq!(all_kept, zone != ZoneId::Hand(P2), "{zone:?} {kept}");
-        assert!(picked.len() > 1, "{zone:?} {picked:?}");
-    }
-}
-
-/// REQ-API-004, REQ-CORE-004. A fork whose sample doesn't fit is refused with one error, whatever
-/// the cause: in a resolution, after it and in a child game. It differs from the errors for a bad
-/// request, and another salt or an ordinary decision gives a fork.
-#[test]
-fn req_api_004_refusal_of_a_sample_is_one_documented_error() {
-    let expected =
-        ApiError::IllegalResponse("no sample fits this question for this viewer and salt".into());
-    let fork = |t: &mut Table, viewer: u64, salt: u64| {
-        let options = ForkOptions {
-            determinize_for: Some(PlayerId::new(viewer)),
-            fork_salt: Some(salt),
-            ..Default::default()
-        };
-        let made = t.e.fork_match(t.id, options);
-        made.map(|id| assert!(t.e.sessions.remove(&id).is_some()))
-    };
-    let look = [look(&foes("HAND"))];
-    let put = json!({"op": "MOVE", "toZone": "LIBRARY", "position": "TOP"});
-    let mut all = [
-        from_hand_after(&look, &put, &[], 0, |_| ()),
-        few_fives(1, 7, false, false, &[]),
-        few_fives(1, 7, true, false, &[]),
-        few_fives_in_a_child(),
-    ];
-    for (n, t) in all.iter_mut().enumerate() {
-        let made: Vec<_> = (0..60).map(|salt| fork(t, 1, salt)).collect();
-        let kept = made.iter().filter(|r| r.is_ok()).count();
-        assert!(kept > 0 && kept < made.len(), "{n}: {kept}");
-        let mut errors = made.into_iter().filter_map(Result::err);
-        assert!(errors.all(|e| e == expected), "{n}");
-        assert_eq!(fork(t, 9, 0), Err(ApiError::UnknownPlayer), "{n}");
-    }
-    let t = &mut all[0];
-    t.pass_until(|t, q| is_priority(q) && q.chooser == P1 && t.stack().is_empty());
-    assert!((0..60).all(|salt| fork(t, 1, salt).is_ok()));
-    // The lists are closed, and the request has no prior for the cards of player 2.
-    let mut closed = Table::with(&[permanent(json!([]))], &[], 2, |c| {
-        c.format.deck_lists_open = false;
-    });
-    let error = fork(&mut closed, 1, 0).unwrap_err();
-    assert!(matches!(&error, ApiError::IllegalResponse(_)) && error != expected);
-}
-
-/// REQ-API-004, REQ-CORE-004. The viewer sees the top of the library, then a card found in secret
-/// is put on top of it, and the match waits after the resolution. Where the seen cards are now
-/// would tell which one was found, so forks take nothing from it. Refusals are compared, too.
-#[test]
-fn req_api_004_cards_seen_before_a_recorded_pick_do_not_leak() {
-    let foe = json!({"ref": "EACH_OPPONENT"});
-    let top = json!({"zones": ["LIBRARY"], "pred": "OWNED_BY", "player": foe,
-        "count": {"LITERAL": 3}, "ordering": {"by": "ZONE_POSITION", "direction": "ASC"}});
-    let look = [json!({"op": "REVEAL", "to": you(), "objects": top})];
-    let mut all = ["test.live_two", "test.live_pair"].map(|name| {
-        valued_from(Secretly::Finds, name, false, true, false, &look, |c| {
-            c.format.starting_hand_size = 20;
-        })
-    });
-    assert_eq!(seen(&all[0]), seen(&all[1]));
-    assert_ne!(picks(&all[0]), picks(&all[1]));
-    for salt in 0..12 {
-        let [a, b] = all.each_mut().map(|t| try_sampled(t, salt));
-        assert!(a == b, "{salt}");
-    }
 }
 
 /// REQ-API-004. A card is discarded at random after a secret pick. The fork tries other random
@@ -1909,14 +1397,6 @@ fn req_api_004_random_result_after_a_pick_fits() {
         .collect();
     assert!(forks.iter().all(|cards| *cards == real), "{forks:?}");
     assert!(forks.len() > 8, "{forks:?}");
-}
-
-/// How many cards of `name` the library of player 2 had before the pick.
-fn library_has(t: &Table, name: &str) -> usize {
-    let base = outer(t).base();
-    let library = base.zones.contents(ZoneId::Library(P2)).into_iter();
-    let is = |id: &ObjectId| base.defs[&base.zones.object(*id).unwrap().card].card_def_id == name;
-    library.filter(is).count()
 }
 
 /// How the matches of a [`Row`] differ before the source is used.
@@ -1968,16 +1448,8 @@ struct Row {
     runs: Vec<Secrets>,
     /// How many questions the effect asks player 1 before the one at which the match waits.
     asks: usize,
-    /// The issue that covers a known leak in these of [`CELLS`]. Forks of the row differ there.
-    leaks: Option<(&'static str, [bool; 4])>,
-    /// In which of [`CELLS`] every fork is refused, so that only the refusals are compared.
-    refused: [bool; 4],
-    /// In which of [`CELLS`] player 1 can tell all matches apart, so that none are compared.
-    told: [bool; 4],
     /// At which question the match waits inside the resolution.
     moment: Moment,
-    /// Whether player 1 saw the hand of player 2, which every fork must then have.
-    hand_seen: bool,
 }
 
 /// Whether the match waits inside the resolution or after it, and whether the source is a spell
@@ -2041,11 +1513,7 @@ fn row(name: &'static str, earlier: Earlier, effect: Vec<Value>, runs: Vec<Secre
         salts: 8,
         runs,
         asks,
-        leaks: None,
-        refused: [false; 4],
-        told: [false; 4],
         moment: Moment::Moved,
-        hand_seen: false,
     }
 }
 
@@ -2065,39 +1533,11 @@ impl Row {
         self
     }
 
-    fn hand_seen(mut self) -> Row {
-        self.hand_seen = true;
-        self
-    }
-
-    fn leaks(mut self, issue: &'static str, cells: [bool; 4]) -> Row {
-        self.leaks = Some((issue, cells));
-        self
-    }
-
-    fn refused(mut self, cells: [bool; 4]) -> Row {
-        self.refused = cells;
-        self
-    }
-
     fn moment(mut self, moment: Moment) -> Row {
         self.moment = moment;
         self
     }
-
-    fn told(mut self, cells: [bool; 4]) -> Row {
-        self.told = cells;
-        self
-    }
 }
-
-const ALL: [bool; 4] = [true; 4];
-const INSIDE: [bool; 4] = [true, true, false, false];
-const AFTER: [bool; 4] = [false, false, true, true];
-const ABILITY_ONLY: [bool; 4] = [true, false, true, false];
-const SPELL_ONLY: [bool; 4] = [false, true, false, true];
-const AFTER_ABILITY: [bool; 4] = [false, false, true, false];
-const AFTER_SPELL: [bool; 4] = [false, false, false, true];
 
 /// Rows in which player 1 sees cards, and then a secret move or pick is made among them.
 fn rows_seen_before_a_pick() -> Vec<Row> {
@@ -2110,55 +1550,42 @@ fn rows_seen_before_a_pick() -> Vec<Row> {
     let one = vec![look(&top(2)), one_to("TOP", &top(2))];
     vec![
         row("look at the top 2, reorder them", Nothing, order, later(2)),
-        row("look at the top 2, one on top", Nothing, one, later(2))
-            .salts(24)
-            .refused(AFTER_ABILITY),
+        row("look at the top 2, one on top", Nothing, one, later(2)).salts(24),
         row(
             "look at a hand, one card on top",
             Nothing,
             look_put(),
             later(5),
-        )
-        .hand_seen()
-        .leaks("#454", AFTER_ABILITY)
-        .refused(SPELL_ONLY),
+        ),
         row(
             "look at a hand of 3, one card on top",
             Nothing,
             look_put(),
             later(3),
         )
-        .hand_seen()
-        .hand(3)
-        .leaks("#454", AFTER),
+        .hand(3),
         row(
             "look at a hand of 4 kinds, one card on top",
             Nothing,
             look_put(),
             later(5),
         )
-        .hand_seen()
-        .kinds(4)
-        .refused(ALL),
+        .kinds(4),
         row(
             "another deal, look at a hand, one card on top",
             Deal,
             look_put(),
             first(6),
         )
-        .hand_seen()
         .kinds(3),
-        row("look at a library, search", Nothing, look_find(), later(5))
-            .leaks("#454", AFTER_ABILITY)
-            .refused(SPELL_ONLY),
+        row("look at a library, search", Nothing, look_find(), later(5)),
         row(
             "look at a library, search with a hand of 3",
             Nothing,
             look_find(),
             later(3),
         )
-        .hand(3)
-        .leaks("#454", AFTER),
+        .hand(3),
         row(
             "another deal, look at a library, search",
             Deal,
@@ -2199,8 +1626,8 @@ fn rows_seen_and_lost() -> Vec<Row> {
     let o2 = vec![bottom.clone(), look(&hand), ask(), bottom];
     let mut rows = vec![
         row("secret order, look at the top card", Nothing, n1, later(5)),
-        row("hand card on top, look at it", Nothing, n2, later(5)).leaks("#454", AFTER),
-        row("shuffle, look at the top card", Order(5), n3, first(5)).leaks("#454", AFTER_SPELL),
+        row("hand card on top, look at it", Nothing, n2, later(5)),
+        row("shuffle, look at the top card", Order(5), n3, first(5)),
         row("look at the top 5", Order(5), n4, first(5)).kinds(4),
         row("look at the top card, search", Order(5), n6, first(5)),
         row("look at the top card", Order(5), n8.clone(), first(5)),
@@ -2210,16 +1637,14 @@ fn rows_seen_and_lost() -> Vec<Row> {
             Order(5),
             n10,
             first(5),
-        )
-        .leaks("#454", AFTER),
+        ),
         // The same card is picked, and then another copy of a card is shown.
         row(
             "hand card to the bottom, look at the top",
             Order(5),
             m1,
             first(5),
-        )
-        .leaks("#454", AFTER),
+        ),
         // Then the same cards are shown in another order.
         row(
             "hand card to the bottom, look at the top 5",
@@ -2227,9 +1652,7 @@ fn rows_seen_and_lost() -> Vec<Row> {
             o1,
             first(5),
         )
-        .salts(16)
-        .leaks("#454", AFTER_SPELL)
-        .refused(AFTER_ABILITY),
+        .salts(16),
         row(
             "hand card to the bottom, look at the hand",
             Deal,
@@ -2241,17 +1664,13 @@ fn rows_seen_and_lost() -> Vec<Row> {
     // What player 1 knows at the end, and what lies in public zones.
     rows.extend([discarded(), discarded().kinds(4)]);
     let revealed = revealed_on_the_library(1).into_iter();
-    rows.extend(revealed.map(|row| row.refused(AFTER)));
-    rows.extend(
-        random_after_a_pick()
-            .into_iter()
-            .map(|row| row.leaks("#476 case 3", AFTER)),
-    );
+    rows.extend(revealed.map(|row| row));
+    rows.extend(random_after_a_pick().into_iter().map(|row| row));
     rows
 }
 
-/// Rows with a leak that is older than the picks of a sample.
-fn rows_with_known_leaks() -> Vec<Row> {
+/// Rows in which the sample keeps something of the match (#454, #476).
+fn rows_kept_by_a_sample() -> Vec<Row> {
     use Earlier::{Nothing, Order, Pick, Shown};
     let hand = foes("HAND");
     let [_, draw] = shuffle_and_draw();
@@ -2267,25 +1686,21 @@ fn rows_with_known_leaks() -> Vec<Row> {
             two,
             first(2),
         )
-        .kinds(4)
-        .leaks("#476 case 1", INSIDE)
-        .refused(AFTER),
+        .kinds(4),
         row(
             "search to the battlefield",
             Order(5),
             vec![search("BATTLEFIELD")],
             first(5),
         )
-        .kinds(4)
-        .leaks("#476 case 2", ABILITY_ONLY),
+        .kinds(4),
         row(
             "a hand card shown to its owner's side",
             Shown,
             vec![],
             first(5),
         )
-        .kinds(4)
-        .leaks("#476 case 3", ALL),
+        .kinds(4),
         // #476 case 4. It told the pick after the resolution, too, until such forks were refused.
         row(
             "hidden pick that stays, look at the hand",
@@ -2293,41 +1708,35 @@ fn rows_with_known_leaks() -> Vec<Row> {
             vec![stays, look(&hand)],
             later(5),
         )
-        .kinds(4)
-        .refused(AFTER),
-        row("draw", Order(60), vec![draw], first(2))
-            .kinds(4)
-            .leaks("#454", AFTER),
+        .kinds(4),
+        row("draw", Order(60), vec![draw], first(2)).kinds(4),
         // Which copy of the card player 1 still identifies.
         row(
             "look at the top card, know it",
             Order(5),
             vec![look(&top(1))],
             first(5),
-        )
-        .leaks("#454", ALL),
+        ),
         row(
             "hand card to the bottom, look at the top card, know it",
             Order(5),
             copy,
             first(5),
-        )
-        .leaks("#454", INSIDE)
-        .refused(AFTER),
+        ),
     ];
     for kinds in [1, 2, 4] {
         rows.extend(picked_from_a_hand_seen_while_open(kinds));
     }
     for kinds in [2, 4] {
         let revealed = revealed_on_the_library(kinds).into_iter();
-        rows.extend(revealed.map(|row| row.leaks("#476 case 1", INSIDE).refused(AFTER)));
+        rows.extend(revealed.map(|row| row));
     }
     rows
 }
 
 /// Player 1 sees the hand, and one card of it is discarded. The graveyard is public (CR 400.2), so
 /// player 1 may know which card it is as soon as it is there, although their view shows it only
-/// when the resolution ends. No two of these matches are equal for them.
+/// when the resolution ends.
 fn discarded() -> Row {
     let hand = foes("HAND");
     let mut discard = one_to("TOP", &hand);
@@ -2335,8 +1744,6 @@ fn discarded() -> Row {
     let effect = vec![look(&hand), discard];
     let name = "look at a hand, one card discarded";
     row(name, Earlier::Nothing, effect, later(5))
-        .hand_seen()
-        .told(ALL)
 }
 
 /// A card goes from the hand on the library, or a hidden choice puts it there, and player 1 then
@@ -2377,9 +1784,9 @@ fn picked_from_a_hand_seen_while_open(kinds: u32) -> Vec<Row> {
             let row = row(name, earlier, effect, later(5)).kinds(kinds);
             match (shown, kinds) {
                 // The sample keeps that player 2 knows the card that they picked.
-                (false, _) => row.leaks("#476 case 3", AFTER),
-                (true, 1) => row.refused(AFTER),
-                (true, _) => row.leaks("#476 case 1", INSIDE).refused(AFTER),
+                (false, _) => row,
+                (true, 1) => row,
+                (true, _) => row,
             }
         })
     });
@@ -2408,11 +1815,7 @@ fn picked_but_not_moved() -> Vec<Row> {
         ),
         ("look at a hand, the discard is replaced", Moment::Replaced),
     ];
-    let row = |(name, moment)| {
-        row(name, Earlier::Nothing, effect.clone(), later(5))
-            .hand_seen()
-            .moment(moment)
-    };
+    let row = |(name, moment)| row(name, Earlier::Nothing, effect.clone(), later(5)).moment(moment);
     let kinds = |row: Row| {
         [2, 4].map(|kinds| Row {
             kinds,
@@ -2435,9 +1838,7 @@ fn picked_but_hidden() -> Vec<Row> {
     ];
     rows.map(|(name, op)| {
         let effect = vec![look(&hand), op];
-        row(name, Earlier::Nothing, effect, later(3))
-            .hand(3)
-            .hand_seen()
+        row(name, Earlier::Nothing, effect, later(3)).hand(3)
     })
     .into()
 }
@@ -2647,224 +2048,358 @@ fn play(row: &Row, (first, second): Secrets, inside: bool, by_spell: bool) -> (T
     (t, observed)
 }
 
-/// The save, the checkpoint and the keys of a fork for player 1, or the error.
-type Fork = Result<(Vec<u8>, String, Vec<String>), ApiError>;
+/// The part `open-action` of the match checkpoint.
+fn open_part(t: &Table) -> Vec<u8> {
+    let mut out = Vec::new();
+    t.live().play.encode_open(t.live(), &mut out);
+    out
+}
 
-fn fork_of(t: &mut Table, salt: u64) -> (Fork, Option<Vec<String>>) {
+/// REQ-API-004, REQ-CORE-004, CR 400.2, 401.2, 402.3. Matches that player 1 can't tell apart
+/// have, in their forks for player 1, the same part `open-action` of the checkpoint, although
+/// player 2 picked other cards or ordered them in another way. The checkpoints of the matches
+/// themselves differ. What else of a fork can differ is what its sample keeps (#454, #476).
+#[test]
+fn req_api_004_open_action_of_a_fork_is_the_same_whatever_was_secret() {
+    let mut rows = rows_seen_before_a_pick();
+    rows.extend(rows_seen_and_lost());
+    rows.extend(rows_kept_by_a_sample());
+    rows.extend([picked_but_not_moved(), picked_but_hidden()].concat());
+    let (mut compared, mut real) = (0, 0);
+    for row in rows {
+        for (inside, by_spell) in CELLS {
+            if !inside && row.moment != Moment::Moved {
+                continue;
+            }
+            let at = format!("{} inside {inside} by a spell {by_spell}", row.name);
+            let mut groups: Vec<(Vec<Value>, Vec<Table>)> = Vec::new();
+            for &secrets in &row.runs {
+                let (t, observed) = play(&row, secrets, inside, by_spell);
+                match groups.iter_mut().find(|(o, _)| *o == observed) {
+                    Some((_, tables)) => tables.push(t),
+                    None => groups.push((observed, vec![t])),
+                }
+            }
+            for (_, tables) in &mut groups {
+                let parts: BTreeSet<_> = tables.iter().map(open_part).collect();
+                real += parts.len() - 1;
+                for salt in 0..row.salts.min(4) {
+                    let forks = tables.iter_mut();
+                    let parts: Vec<_> = forks
+                        .filter_map(|t| sampled_as(t, salt, open_part))
+                        .collect();
+                    compared += parts.len();
+                    assert!(parts.iter().all(|part| *part == parts[0]), "{at} {salt}");
+                }
+            }
+        }
+    }
+    assert!(compared > 2000 && real > 300, "{compared} {real}");
+}
+
+/// Two picks of player 2, `pick` and later one in the fork, each followed by a question of
+/// player 1. The match waits at the first of these. `hidden` picks don't tell how many cards.
+fn two_picks(objects: &Value, hidden: bool, pick: &[usize]) -> Table {
+    let mut op = one_to("BOTTOM", objects);
+    op["choice"]["hidden"] = json!(hidden);
+    if hidden {
+        // Nothing moves, so that no order is asked for.
+        op["choice"]["max"] = json!({"LITERAL": 2});
+        op = json!({"op": "REVEAL", "to": foe(), "objects": objects, "choice": op["choice"]});
+    }
+    let effect = json!([op, may(gain(1)), op, may(gain(2))]);
+    let main = [spell(SPELL, effect), permanent(json!([]))];
+    let mut t = Table::with(&main, &[], 2, |c| c.format.starting_hand_size = 6);
+    for _ in 0..4 {
+        t.spawn(UNIT, P2);
+    }
+    t.act(P1, SPELL, None);
+    pick_of(&mut t, pick);
+    t
+}
+
+/// Player 2 picks these of the offered cards, and orders them if asked. Player 1 is asked next.
+fn pick_of(t: &mut Table, pick: &[usize]) {
+    t.pass_until(|_, q| matches!(q.payload, ChoicePayload::SelectObjectsFromZone { .. }));
+    let offered = offered(&t.question());
+    let objects = pick.iter().map(|&n| offered[n]).collect();
+    t.answer(R::SubmitObjectSelection { objects });
+    t.pass_until(|_, q| q.chooser == P1 && asks(q, &R::Yes));
+}
+
+/// The first salt with which each of these matches gives a fork for player 1.
+fn common_salt(matches: &mut [Table]) -> u64 {
+    let mut salts = 0..40;
+    let given = salts.find(|&salt| {
+        let mut all = matches.iter_mut();
+        all.all(|t| sampled_as(t, salt, |_| ()).is_some())
+    });
+    given.unwrap()
+}
+
+/// Puts `t` into its fork for player 1.
+fn into_fork(t: &mut Table, salt: u64) {
     let options = ForkOptions {
         determinize_for: Some(P1),
         fork_salt: Some(salt),
         ..Default::default()
     };
-    t.e.roots.clear();
-    match t.e.fork_match(t.id, options) {
-        Ok(id) => {
-            let session = t.e.session(id).unwrap();
-            let hand = hand_before(session);
-            let keys = t.e.roots.keys().cloned().collect();
-            let fork = (t.save(id), session.match_checkpoint(), keys);
-            t.e.sessions.remove(&id);
-            (Ok(fork), Some(hand))
-        }
-        Err(e) => (Err(e), None),
-    }
+    t.id = t.e.fork_match(t.id, options).unwrap();
 }
 
-/// The names of player 2's cards in hand before the unfinished action, sorted.
-fn hand_before(session: &Session) -> Vec<String> {
-    let answers = session.chunk.as_ref().unwrap();
-    let w = before_action(answers).unwrap().0;
-    let ids = w.zones.contents(ZoneId::Hand(P2)).into_iter();
-    let name = |id| {
-        let card = w.zones.object(id).unwrap().card;
-        w.printed_card(card).unwrap().card_def_id.clone()
+/// Puts `t` into the copy that its save restores, and checks that both are the same.
+fn into_restored(t: &mut Table) {
+    let both = |t: &Table| (open_part(t), t.session().match_checkpoint());
+    let before = both(t);
+    t.id = t.e.deserialize_state(&t.save(t.id)).unwrap();
+    assert_eq!(both(t), before);
+}
+
+fn gain_life(t: &mut Table, settle: bool) {
+    let life = SandboxCommand::MutatePlayer {
+        player: P1,
+        mutations: vec![PlayerMutation::SetLife(t.life(P1) + 5)],
     };
-    let mut names: Vec<String> = ids.map(name).collect();
-    names.sort_unstable();
-    names
+    t.sandbox(life, settle);
 }
 
-/// How the forks of matches compare that player 1 can't tell apart.
-#[derive(Debug, Default)]
-struct Compared {
-    /// The sizes of the groups of such matches.
-    groups: Vec<usize>,
-    pairs: usize,
-    differ: usize,
-    /// In what they differ: `save`, `checkpoint`, `keys` or `refusal`, which is whether a fork is
-    /// refused, and the error.
-    outputs: BTreeSet<&'static str>,
-    forks: usize,
-    accepted: usize,
-}
-
-/// The outputs in which two forks differ (see [`Compared::outputs`]).
-fn differences(a: &Fork, b: &Fork) -> Vec<&'static str> {
-    let (Ok(a), Ok(b)) = (a, b) else {
-        return if a == b { vec![] } else { vec!["refusal"] };
-    };
-    let all = [
-        ("save", a.0 != b.0),
-        ("checkpoint", a.1 != b.1),
-        ("keys", a.2 != b.2),
+/// REQ-API-004, REQ-CORE-004, CR 400.2, 402.3. The fork says that player 2 picked, not what, and
+/// for a hidden choice not how many. What they pick in the fork, and what they pick among cards
+/// that everyone sees, is told. This stays so in a restored fork, and after sandbox edits with or
+/// without a new run. The match itself tells every pick.
+#[test]
+fn req_api_004_secret_picks_stay_out_of_the_checkpoint_of_a_fork() {
+    let edits: [&dyn Fn(&mut Table); 5] = [
+        &|_| (),
+        &into_restored,
+        &|t| gain_life(t, false),
+        &|t| gain_life(t, true),
+        &|t| {
+            gain_life(t, true);
+            into_restored(t);
+            gain_life(t, false);
+        },
     ];
-    all.into_iter()
-        .filter_map(|(o, d)| d.then_some(o))
-        .collect()
-}
-
-fn compare(row: &Row, inside: bool, by_spell: bool) -> Compared {
-    let at = format!("{} inside {inside} by a spell {by_spell}", row.name);
-    let mut groups: Vec<(Vec<Value>, Vec<Table>)> = Vec::new();
-    for &secrets in &row.runs {
-        let (t, observed) = play(row, secrets, inside, by_spell);
-        match groups.iter_mut().find(|(o, _)| *o == observed) {
-            Some((_, tables)) => tables.push(t),
-            None => groups.push((observed, vec![t])),
-        }
-    }
-    let mut out = Compared::default();
-    for (_, tables) in &mut groups {
-        out.groups.push(tables.len());
-        for salt in 0..row.salts {
-            let mut first = None;
-            for t in tables.iter_mut() {
-                let (fork, hand) = fork_of(t, salt);
-                out.forks += 1;
-                match &fork {
-                    Ok(_) => out.accepted += 1,
-                    Err(e) => assert_eq!(*e, refused(), "{at} {salt}"),
-                }
-                if row.hand_seen && hand.is_some() {
-                    assert_eq!(hand, Some(hand_before(t.session())), "{at} {salt}");
-                }
-                match &first {
-                    None => first = Some(fork),
-                    Some(first) => {
-                        out.pairs += 1;
-                        out.differ += usize::from(*first != fork);
-                        out.outputs.extend(differences(first, &fork));
-                    }
-                }
-            }
-        }
-    }
-    out
-}
-
-/// Matches that player 1 can't tell apart give equal forks for equal salts, or are refused alike:
-/// the save, the checkpoint and the keys, or the error.
-fn check(rows: Vec<Row>) {
-    for row in rows {
-        for (cell, (inside, by_spell)) in CELLS.into_iter().enumerate() {
-            let at = format!("{} inside {inside} by a spell {by_spell}", row.name);
-            let found = compare(&row, inside, by_spell);
-            if row.told[cell] {
-                assert_eq!(found.groups, vec![1; row.runs.len()], "{at}: {found:?}");
+    let yard = json!({"zones": ["BATTLEFIELD"], "pred": "OWNED_BY", "player": foe()});
+    for (objects, hidden, secret) in [
+        (foes("HAND"), false, true),
+        (foes("HAND"), true, true),
+        (yard.clone(), true, true),
+        (yard, false, false),
+    ] {
+        for (n, edit) in edits.iter().enumerate() {
+            let at = format!("{objects} {hidden} edit {n}");
+            // Before the fork's own pick, and after two different ones.
+            let (mut before, mut real) = (BTreeSet::new(), BTreeSet::new());
+            let mut after: BTreeMap<usize, BTreeSet<Vec<u8>>> = BTreeMap::new();
+            let picks: &[&[usize]] = if hidden {
+                &[&[0], &[1], &[1, 2]]
             } else {
-                assert!(found.groups.iter().any(|&n| n > 1), "{at}: {found:?}");
-            }
-            match row.leaks {
-                Some((issue, cells)) if cells[cell] => {
-                    assert!(found.differ > 0, "{at}: is {issue} fixed? {found:?}");
-                    // Never in the refusal. In case 2 the checkpoint is equal after the
-                    // resolution, as it was before #421.
-                    let mut outputs = BTreeSet::from(["save", "checkpoint", "keys"]);
-                    if issue == "#476 case 2" && !inside {
-                        outputs.remove("checkpoint");
+                &[&[0], &[1]]
+            };
+            let built = picks.iter().map(|pick| two_picks(&objects, hidden, pick));
+            let salt = common_salt(&mut built.collect::<Vec<_>>());
+            for pick in picks {
+                for own in [0, 1] {
+                    let mut t = two_picks(&objects, hidden, pick);
+                    real.insert(open_part(&t));
+                    into_fork(&mut t, salt);
+                    edit(&mut t);
+                    before.insert(open_part(&t));
+                    t.answer(R::Yes);
+                    pick_of(&mut t, &[own]);
+                    let told = after.entry(own).or_default();
+                    told.insert(open_part(&t));
+                    if n == 0 {
+                        // Now the answers behind the edit are of both kinds.
+                        gain_life(&mut t, true);
+                        told.insert(open_part(&t));
+                    } else if n < 3 {
+                        edit(&mut t);
+                        told.insert(open_part(&t));
                     }
-                    assert_eq!(found.outputs, outputs, "{at}: {issue}");
-                }
-                _ => assert_eq!(found.differ, 0, "{at}: {found:?}"),
-            }
-            assert_eq!(found.accepted == 0, row.refused[cell], "{at}: {found:?}");
-        }
-    }
-}
-
-/// REQ-API-004, REQ-CORE-004, CR 400.2, 401.2, 402.3, 701.20a, 701.20e, 701.23e. Player 1 sees
-/// cards of player 2, who then picks one of them or reorders them in secret. No fork, and no
-/// refusal, depends on what they did, and no fork contradicts the hand that player 1 saw.
-#[test]
-fn req_api_004_picks_among_seen_cards_do_not_leak() {
-    check(rows_seen_before_a_pick());
-}
-
-/// REQ-API-004, REQ-CORE-004, CR 401.2, 402.3, 701.20d, 701.20e. Player 1 sees a card, and then
-/// can't identify it any more. Neither where it was, nor which copy of it was shown, nor the order
-/// of several cards changes a fork or a refusal.
-#[test]
-fn req_api_004_cards_seen_and_lost_again_do_not_leak() {
-    check(rows_seen_and_lost());
-}
-
-/// REQ-API-004, REQ-CORE-004. The known exceptions, issues #454 and #476. The forks still have to
-/// differ here, so that whoever fixes one changes this table.
-#[test]
-fn req_api_004_known_leaks_of_a_fork_are_listed() {
-    check(rows_with_known_leaks());
-}
-
-/// The zone that the card which player 2 picked is in now, in an unfinished resolution.
-fn zone_of_the_pick(t: &Table) -> ZoneId {
-    let base = before_action(t.session().chunk.as_ref().unwrap())
-        .unwrap()
-        .0;
-    let card = base.zones.object(picks(t)[0].0).unwrap().card;
-    let asked = t.session().chunk.as_ref().and_then(Chunk::pending);
-    let now = t.live().unfinished(asked.unwrap()).unwrap();
-    let mut all = now.zones.all_object_ids().into_iter();
-    all.find_map(|id| now.zones.object(id).filter(|o| o.card == card))
-        .unwrap()
-        .zone
-}
-
-/// REQ-API-004, REQ-CORE-004, CR 400.2, 401.2, 402.3, 701.20a. The rule for all forks: every output,
-/// a refusal included, may depend only on what the player may know at the moment of the fork, that
-/// is their own knowledge and the public zones. If [`observes`] is equal, so are the forks. This
-/// holds wherever the picked card is by then.
-#[test]
-fn req_api_004_fork_depends_only_on_knowledge_and_public_zones() {
-    let mut rows = vec![(discarded(), true), (discarded().kinds(4), true)];
-    let hidden = [
-        picked_but_not_moved(),
-        picked_but_hidden(),
-        revealed_on_the_library(1),
-        picked_from_a_hand_seen_while_open(1),
-        random_after_a_pick(),
-    ];
-    rows.extend(hidden.into_iter().flatten().map(|row| (row, false)));
-    for by_spell in [false, true] {
-        for (row, public) in &rows {
-            let at = format!("{} {} kinds by a spell {by_spell}", row.name, row.kinds);
-            let mut runs: Vec<_> = row
-                .runs
-                .iter()
-                .map(|&secrets| play(row, secrets, true, by_spell))
-                .collect();
-            for (t, _) in &runs {
-                assert_eq!(zone_of_the_pick(t).kind().is_public(), *public, "{at}");
-            }
-            let (mut accepted, mut equal) = (0, 0);
-            for salt in 0..row.salts {
-                let forks: Vec<_> = runs.iter_mut().map(|(t, _)| fork_of(t, salt).0).collect();
-                accepted += forks.iter().filter(|f| f.is_ok()).count();
-                for (n, fork) in forks.iter().enumerate() {
-                    for m in 0..n {
-                        if runs[m].1 == runs[n].1 {
-                            assert!(*fork == forks[m], "{at} {m} {n} {salt}");
-                            equal += 1;
-                        }
-                    }
+                    into_restored(&mut t);
                 }
             }
-            assert!(accepted > 0, "{at}");
-            assert_eq!(
-                equal == 0,
-                *public,
-                "{at}: only a public pick tells every match apart"
+            assert_eq!(real.len(), picks.len(), "{at}");
+            let expected = if secret { 1 } else { picks.len() };
+            assert_eq!(before.len(), expected, "{at}");
+            assert!(
+                after[&0].is_disjoint(&after[&1]),
+                "{at}: the fork's own pick"
             );
         }
+    }
+}
+
+/// REQ-API-004, REQ-NFR-006. An edit in a fork that itself asks something interrupts the answers
+/// given in the match. They stay out while it asks and after it, and its own answer is told.
+#[test]
+fn req_api_004_secret_picks_stay_out_while_an_edit_asks() {
+    // The edit is made in the fork, or already in the match.
+    let run = |in_fork: bool, salt: u64, pick: usize, own: bool| {
+        let mut t = two_picks(&foes("HAND"), false, &[pick]);
+        if in_fork {
+            into_fork(&mut t, salt);
+        }
+        let yard = t.live().zones.contents(ZoneId::Battlefield);
+        let object = yard[0];
+        let pause = json!({"abilityId": "pause", "kind": "REPLACEMENT", "optional": true,
+            "match": {"event": "ZONE_CHANGE", "affected": {"ref": "SELF"},
+                "filters": {"to": "GRAVEYARD"}},
+            "replaceWith": [{"op": "SKIP"}]});
+        let inject = SandboxCommand::InjectReplacementEffect {
+            node: pause,
+            controller: P2,
+            source: Some(object),
+        };
+        t.sandbox(inject, false);
+        let command = SandboxCommand::MoveObject {
+            object,
+            to: ZoneId::Graveyard(P2),
+            position: Position::Top,
+            bypass_replacements: false,
+            bypass_triggers: false,
+        };
+        t.sandbox(command, false);
+        assert_eq!(t.question().chooser, P2);
+        if !in_fork {
+            into_fork(&mut t, salt);
+        }
+        into_restored(&mut t);
+        let asked = open_part(&t);
+        t.answer(yes_or_no(own));
+        assert!(t.question().chooser == P1 && asks(&t.question(), &R::Yes));
+        into_restored(&mut t);
+        // The own answer is before the decision from which the action starts again, so the state
+        // has what came of it.
+        (
+            asked,
+            open_part(&t),
+            t.live().zones.object(object).is_some(),
+        )
+    };
+    let picks = [0, 1].map(|n| two_picks(&foes("HAND"), false, &[n]));
+    let salt = common_salt(&mut { picks });
+    for in_fork in [true, false] {
+        let run = |pick, own| run(in_fork, salt, pick, own);
+        let [a, b, c] = [run(0, true), run(1, true), run(1, false)];
+        assert_eq!(a, b, "{in_fork}");
+        assert_eq!(b.0, c.0, "{in_fork}");
+        assert_ne!(b.2, c.2, "{in_fork}");
+    }
+}
+
+/// REQ-API-004, REQ-CORE-004, CR 730.1a. In a child game the checkpoint of a fork says only that
+/// there is a game around it. When the child has ended, that game still doesn't tell the pick, and
+/// neither does one that is started in the fork.
+#[test]
+fn req_api_004_secret_picks_stay_out_of_the_parent_of_a_fork() {
+    for what in [Secretly::Finds, Secretly::PutsBack] {
+        let salt = common_salt(&mut [0, 1].map(|n| secretly(what, Some(n), true, false)));
+        let mut ends = BTreeSet::new();
+        let mut parents = BTreeSet::new();
+        for index in [0, 1] {
+            let mut t = secretly(what, Some(index), true, false);
+            let real = t.session().parents[0].checkpoint;
+            assert!(parents.insert(real), "{what:?}");
+            into_fork(&mut t, salt);
+            into_restored(&mut t);
+            let marker = sha256(b"fineprint-sampled-parent");
+            assert_eq!(t.session().parents[0].checkpoint, marker);
+            let mut bytes = checkpoint_bytes(t.live(), None, true);
+            bytes.extend_from_slice(b"subgame-parent");
+            bytes.extend_from_slice(marker.as_bytes());
+            assert_eq!(
+                t.session().match_checkpoint(),
+                format!("0x{}", sha256(&bytes).to_hex())
+            );
+            t.e.concede(t.id, P2).unwrap();
+            assert!(asks(&t.question(), &R::Yes));
+            into_restored(&mut t);
+            ends.insert(open_part(&t));
+        }
+        assert_eq!(ends.len(), 1, "{what:?}");
+    }
+}
+
+/// REQ-API-004, CR 702.106a. A name that another player chose in secret before the game is
+/// sampled, and the checkpoint of the fork says only that they chose one.
+#[test]
+fn req_api_004_secret_name_stays_out_of_the_checkpoint_of_a_fork() {
+    const AGENDA: &str = "test.live_agenda";
+    let mut agenda = permanent(json!([
+        {"kind": "KEYWORD", "abilityId": "agenda", "keyword": "HIDDEN_AGENDA"}]));
+    agenda.card_def_id = AGENDA.into();
+    agenda.layout = fineprint_dsl::card::LayoutBehavior::Intrigue;
+    let face = &mut agenda.faces[0];
+    face.name = AGENDA.into();
+    face.card_types = vec!["Intrigue".into()];
+    face.subtypes.clear();
+    (face.power, face.toughness, face.mana_cost) = (None, None, None);
+    let mut e = engine();
+    let report = e.register_card_definitions(vec![agenda.seal().unwrap()]);
+    assert!(report.rejected.is_empty(), "{report:?}");
+    let mut c = config(TimeoutPolicy::AutoPass);
+    c.format.format_id = "intrigue".into();
+    c.format.deck.max_sideboard = 5;
+    c.format.deck_lists_open = true;
+    for deck in &mut c.decks {
+        deck.sideboard = deck_of(AGENDA, 1).main;
+    }
+    let id = e.create_match(c, 23).unwrap();
+    let mut t = Table { e, id };
+    let names: Vec<_> = t.live().agenda_names().into_iter().take(2).collect();
+    let mut parts = BTreeSet::new();
+    let mut sampled = BTreeSet::new();
+    let mut real = BTreeSet::new();
+    let start = t.id;
+    for name in names {
+        t.id = t.e.deserialize_state(&t.save(start)).unwrap();
+        assert_eq!(t.question().chooser, P1);
+        t.answer(R::SubmitCardName { name });
+        assert_eq!(t.question().chooser, P2);
+        real.insert(open_part(&t));
+        let of_match = t.id;
+        for salt in 0..20 {
+            let options = ForkOptions {
+                determinize_for: Some(P2),
+                fork_salt: Some(salt),
+                ..Default::default()
+            };
+            t.id = t.e.fork_match(of_match, options).unwrap();
+            sampled.insert(format!(
+                "{:?}",
+                t.session().chunk.as_ref().unwrap().answers()
+            ));
+            parts.insert(open_part(&t));
+            t.id = of_match;
+        }
+    }
+    assert_eq!(real.len(), 2);
+    assert!(sampled.len() > 1, "{sampled:?}");
+    assert_eq!(parts.len(), 1);
+}
+
+/// REQ-API-004. The viewer's own answers are told, and of a fork of a fork neither viewer is told
+/// what they didn't see.
+#[test]
+fn req_api_004_fork_of_a_fork_keeps_both_viewers_from_secret_picks() {
+    let run = |pick: usize, viewers: &[PlayerId]| {
+        let mut t = two_picks(&foes("HAND"), false, &[pick]);
+        for &viewer in viewers {
+            t.id = t.fork(Some(viewer));
+        }
+        open_part(&t)
+    };
+    for (viewers, told) in [
+        (&[P2][..], true),
+        (&[P1], false),
+        (&[P2, P2], true),
+        (&[P1, P2], false),
+        (&[P2, P1], false),
+    ] {
+        assert_eq!(run(0, viewers) != run(1, viewers), told, "{viewers:?}");
     }
 }
 
@@ -2887,25 +2422,6 @@ fn identified(t: &Table) -> Vec<String> {
     names
 }
 
-/// REQ-API-004, CR 401.2, 701.20e. A library is shuffled and player 1 then sees its top card.
-/// Nobody picks anything, so nothing else compares what they see: the fork shuffles again until
-/// the top card is one with the same definition.
-#[test]
-fn req_api_004_card_seen_after_a_shuffle_is_the_same_in_a_fork() {
-    let shuffle = json!({"op": "SHUFFLE", "player": foe()});
-    let effect = vec![shuffle, look(&top(1))];
-    let row = row("shuffle, look", Earlier::Nothing, effect, later(1)).kinds(2);
-    for by_spell in [false, true] {
-        let (mut t, _) = play(&row, (0, 0), true, by_spell);
-        let real = identified(&t);
-        assert_eq!(real.len(), 1);
-        for salt in 0..20 {
-            let fork = sampled_as(&mut t, salt, identified);
-            assert_eq!(fork.as_ref(), Some(&real), "{by_spell} {salt}");
-        }
-    }
-}
-
 /// REQ-API-004, CR 402.3, 701.20e. Player 2 puts three of 20 different hand cards on their library
 /// in secret, and player 1 then sees them. There are 1140 ways to pick three, and only one fits.
 #[test]
@@ -2924,44 +2440,6 @@ fn req_api_004_pick_of_several_seen_cards_is_found() {
         for salt in 0..10 {
             let fork = sampled_as(&mut t, salt, identified);
             assert_eq!(fork.as_ref(), Some(&real), "{by_spell} {salt}");
-        }
-    }
-}
-
-/// REQ-API-004, CR 402.3, 724.4. Player 2 picks one of five equal cards from a hand that player 1
-/// saw while it was open, or of which one card is still revealed. In every fork, also after the
-/// resolution, the picked copy, the hand and the library are the same whichever it was. So what
-/// still differs after the resolution (#476 case 3) isn't a pick that the fork kept.
-#[test]
-fn req_api_004_pick_from_a_hand_seen_while_open_is_sampled() {
-    for row in picked_from_a_hand_seen_while_open(1) {
-        for (inside, by_spell) in CELLS {
-            let at = format!("{} inside {inside} by a spell {by_spell}", row.name);
-            let mut runs: Vec<_> = row
-                .runs
-                .iter()
-                .map(|&secrets| play(&row, secrets, inside, by_spell))
-                .collect();
-            let real: BTreeSet<_> = runs.iter().map(|(t, _)| picks(t)).collect();
-            assert_eq!(real.len(), runs.len(), "{at}");
-            assert!(runs.iter().all(|run| run.1 == runs[0].1), "{at}");
-            for salt in 0..row.salts {
-                let forks = runs.iter_mut().map(|(t, _)| {
-                    sampled_as(t, salt, |t| {
-                        let chunk = t.session().chunk.as_ref().unwrap();
-                        let w = before_action(chunk).unwrap().0;
-                        let zones = [ZoneId::Hand(P2), ZoneId::Library(P2)];
-                        let card = |id| w.zones.object(id).unwrap().card;
-                        let cards = zones.map(|zone| {
-                            let ids = w.zones.contents(zone).into_iter();
-                            ids.map(card).collect::<Vec<_>>()
-                        });
-                        (picks(t), cards)
-                    })
-                });
-                let forks: Vec<_> = forks.collect();
-                assert!(forks.iter().all(|fork| *fork == forks[0]), "{at} {salt}");
-            }
         }
     }
 }

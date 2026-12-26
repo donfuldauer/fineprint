@@ -24,8 +24,6 @@ impl Knowledge {
         if players.peek().is_none() {
             return;
         }
-        let players: Vec<PlayerId> = players.collect();
-        self.shows.push(card, &players);
         Arc::make_mut(&mut self.known)
             .entry(card)
             .or_default()

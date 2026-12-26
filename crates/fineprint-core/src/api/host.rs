@@ -1719,7 +1719,7 @@ pub(super) fn advance(w: &mut World, choices: &mut ChoiceContext<'_>) -> Result<
         if w.game_over.is_some() {
             return Ok(());
         }
-        choices.resume_interrupted(edit.answers);
+        choices.resume_interrupted(edit.answers, edit.given);
         w.play.open.edits.pop();
     }
     if w.game_over.is_some() {
@@ -1862,7 +1862,12 @@ pub(super) fn procedure(tap: Tap) -> Procedure {
         w.play.decision = None;
         w.play.last_decision = None;
         w.play.open = Default::default();
+        w.play.sampled_open = None;
         let left = w.play.nested_departures.clone();
+        let given = w.play.given.take();
+        if let Some(given) = &given {
+            choices.watch(given.answers);
+        }
         let result = advance(w, choices);
         let checkpoint = w.play.child_checkpoint.take();
         let now = choices.next_request_id().get();
@@ -1872,10 +1877,6 @@ pub(super) fn procedure(tap: Tap) -> Procedure {
             let mut pending = checkpoint
                 .as_ref()
                 .and_then(read_tap)
-                .map(|mut child| {
-                    child.play.before_child = Some(Arc::new(w.clone()));
-                    child
-                })
                 .unwrap_or_else(|| w.clone());
             // REQ-NFR-006. A departure at the decision itself is in the world already.
             let last = w.play.last_decision;
@@ -1889,6 +1890,15 @@ pub(super) fn procedure(tap: Tap) -> Procedure {
                     .collect(),
                 edits,
             };
+            if let Some(play::Given { viewers, .. }) = given {
+                pending.play.sampled_open = Some(play::SampledOpen {
+                    viewers: viewers.clone(),
+                    asked: choices.asked_since(from).to_vec(),
+                });
+                // A run that begins at this question gets the answers that are still to come.
+                let answers = choices.given_left();
+                pending.play.given = (answers > 0).then_some(play::Given { viewers, answers });
+            }
             write_tap(&tap, Some(pending));
         }
         result

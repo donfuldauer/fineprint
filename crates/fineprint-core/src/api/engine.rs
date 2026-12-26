@@ -103,24 +103,9 @@ pub trait IRulesEngine {
     /// Branch the match at its current decision (REQ-API-004). A determinization
     /// starts an independent search. Its saves require this engine's root store.
     ///
-    /// A determinization can be refused while an action is unfinished: at a question inside a
-    /// resolution, or after one before a player next gets priority, for example at the order of
-    /// triggers. There the sample has to lead to the same question, and secret choices that other
-    /// players made in the action have to fit what the viewer saw. A decision with priority has no
-    /// such refusal, except in a child game, because the game around it is inside a resolution.
-    ///
-    /// The refusal is always the same [`ApiError::IllegalResponse`], with the text
-    /// `no sample fits this question for this viewer and salt`. It doesn't tell the cause, which
-    /// can depend on hidden cards. The request itself is not at fault, and nothing has changed. The
-    /// host can try another [`ForkOptions::fork_salt`] (the same salt is refused again), or fork at
-    /// an ordinary decision, before the action or after it. In some situations hardly any salt
-    /// gives a fork, so it should limit its attempts.
-    ///
     /// # Errors
-    /// [`ApiError::UnknownSession`], [`ApiError::UnknownPlayer`] for the viewer,
-    /// [`ApiError::IllegalResponse`] with that text for the refusal and with another one for a
-    /// missing or inconsistent prior, or a request suspended inside a procedure without a
-    /// resumable decision boundary.
+    /// Unknown session or viewer, missing or inconsistent prior, or a request
+    /// suspended inside a procedure without a resumable decision boundary.
     fn fork_match(
         &mut self,
         session: MatchSessionId,
@@ -913,11 +898,31 @@ impl Session {
 
     /// The view source over the live world with `knowledge`.
     fn view_source<'a>(&'a self, id: MatchSessionId, knowledge: &'a Knowledge) -> ViewSource<'a> {
-        world_source(&self.live, knowledge)
-            .with_priority(self.pending())
-            .with_state_version(self.state_version())
-            .with_match_id(&format!("match-{}", id.0))
-            .with_sandboxed(self.sandbox.sandboxed())
+        let w = &self.live;
+        let source = ViewSource::new(
+            &w.game,
+            &w.zones,
+            &w.permanents,
+            &w.memories,
+            knowledge,
+            &w.defs,
+        )
+        .with_priority(self.pending())
+        .with_planar(w.play.variants.planar())
+        .with_stack(w.stack_entries())
+        .with_command_damage(&w.play.command.damage)
+        .with_control(&w.play.control)
+        .with_events(&w.events)
+        .with_play_state(&w.play.pools, &w.play.lands, &w.play.rules)
+        .with_back_faces(&w.play.back_faces)
+        .with_format(&w.format)
+        .with_state_version(self.state_version())
+        .with_match_id(&format!("match-{}", id.0))
+        .with_sandboxed(self.sandbox.sandboxed());
+        match w.play.day_night {
+            Some(value) => source.with_day_night(value),
+            None => source,
+        }
     }
 
     fn is_over(&self) -> bool {
@@ -1295,57 +1300,6 @@ impl Session {
     }
 }
 
-/// The view source over `w` with `knowledge`, without anything of the session.
-pub(super) fn world_source<'a>(w: &'a World, knowledge: &'a Knowledge) -> ViewSource<'a> {
-    let source = ViewSource::new(
-        &w.game,
-        &w.zones,
-        &w.permanents,
-        &w.memories,
-        knowledge,
-        &w.defs,
-    )
-    .with_planar(w.play.variants.planar())
-    .with_stack(w.stack_entries())
-    .with_command_damage(&w.play.command.damage)
-    .with_control(&w.play.control)
-    .with_events(&w.events)
-    .with_play_state(&w.play.pools, &w.play.lands, &w.play.rules)
-    .with_back_faces(&w.play.back_faces)
-    .with_format(&w.format);
-    match w.play.day_night {
-        Some(value) => source.with_day_night(value),
-        None => source,
-    }
-}
-
-/// What `viewer` sees of `w` through `source`.
-pub(super) fn world_view(
-    w: &World,
-    source: &ViewSource<'_>,
-    viewer: Viewer,
-) -> Result<RedactedGameStateView, ApiError> {
-    let mut view = project_view(source, viewer).map_err(|e| match e {
-        ViewError::UnknownPlayer(_) => ApiError::UnknownPlayer,
-        other => internal(other),
-    })?;
-    view.zones.ante = w.ante_view();
-    if let Viewer::Player(p) = viewer
-        && let Some(options) = w.play.companion_options.get(&p)
-        && let Some(owner) = view
-            .players
-            .iter_mut()
-            .find(|o| o.player_id == crate::view::player_wire(p))
-    {
-        owner.designations.companion_options = options
-            .iter()
-            .map(|(&id, name)| (crate::view::object_wire(id), name.clone()))
-            .collect();
-    }
-    view.zones.agenda_reveals = w.agenda_reveals();
-    Ok(view)
-}
-
 /// The match checkpoint of the recorded world `w` inside `parent`, without a shortcut (CR-098).
 /// `open` is false if `w` waits for no answer.
 fn world_checkpoint(w: &World, parent: Option<&Parent>, open: bool) -> Digest {
@@ -1364,7 +1318,7 @@ fn checkpoint_bytes(w: &World, parent: Option<&Parent>, open: bool) -> Vec<u8> {
         def.definition_hash.encode_canonical(&mut bytes);
     }
     if open {
-        w.play.open.encode(&mut bytes);
+        w.play.encode_open(w, &mut bytes);
     }
     if let Some(parent) = parent {
         bytes.extend_from_slice(b"subgame-parent");
@@ -2328,11 +2282,27 @@ impl IRulesEngine for RulesEngine {
         if let Viewer::Player(p) = viewer {
             s.check_player(p)?;
         }
-        world_view(
-            &s.live,
-            &s.view_source(session, &s.live.play.knowledge),
-            viewer,
-        )
+        let knowledge = &s.live.play.knowledge;
+        let mut view =
+            project_view(&s.view_source(session, knowledge), viewer).map_err(|e| match e {
+                ViewError::UnknownPlayer(_) => ApiError::UnknownPlayer,
+                other => internal(other),
+            })?;
+        view.zones.ante = s.live.ante_view();
+        if let Viewer::Player(p) = viewer
+            && let Some(options) = s.live.play.companion_options.get(&p)
+            && let Some(owner) = view
+                .players
+                .iter_mut()
+                .find(|o| o.player_id == crate::view::player_wire(p))
+        {
+            owner.designations.companion_options = options
+                .iter()
+                .map(|(&id, name)| (crate::view::object_wire(id), name.clone()))
+                .collect();
+        }
+        view.zones.agenda_reveals = s.live.agenda_reveals();
+        Ok(view)
     }
 }
 

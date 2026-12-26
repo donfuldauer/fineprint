@@ -19,13 +19,6 @@ mod supplements;
 /// a random result of the unfinished resolution can take more than one.
 const SHOWN_ATTEMPTS: u32 = 16;
 
-/// How many secret picks of other seats a fork carries out at most to find some that agree with
-/// what the viewer saw since.
-const PICK_ATTEMPTS: u32 = 256;
-
-/// How many different combinations are drawn for a question that picked several secret cards.
-const PICK_COMBINATIONS: usize = 64;
-
 /// Options of `forkMatch`. Default is a plain copy, with no resampling.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ForkOptions {
@@ -81,8 +74,9 @@ impl Root {
         let mut child = Session::from_world(origin, self.world.clone(), Some(Arc::clone(self)))?;
         for (base, answers) in &self.parents {
             // REQ-API-004. From the sampled game, never from the real one.
-            let (chunk, world) = suspended_parent(base, answers)?;
-            let checkpoint = world_checkpoint(&world, child.parents.last(), true);
+            let (chunk, _) = suspended_parent(base, answers)?;
+            // Not its own checkpoint, because the sample can still tell more of the real game.
+            let checkpoint = sha256(b"fineprint-sampled-parent");
             child.parents.push(Parent { chunk, checkpoint });
         }
         child.shortcut.clone_from(&self.shortcut);
@@ -140,14 +134,11 @@ impl RulesEngine {
         for (index, (Parent { chunk, .. }, live)) in
             parent.parents.iter().zip(&suspended).enumerate()
         {
-            // The state inside the resolution differs by what other players did in secret, for
-            // example the card they found. The one before it doesn't, and it shows the same.
-            let before = inner.as_ref().unwrap_or(before_child(live));
+            let before = inner.as_ref().unwrap_or(live);
             let (base, answers) = self.sample_world(before, Some(chunk), viewer, &opts, &linked)?;
             let (_, resumed) = suspended_parent(&base, &answers)?;
             verify_hands(live, &resumed, viewer)?;
-            let child = suspended.get(index + 1).unwrap_or(&parent.live);
-            let mut child = before_child(child).clone();
+            let mut child = suspended.get(index + 1).unwrap_or(&parent.live).clone();
             let known = observed.pop().unwrap_or_default();
             sample_parents(&mut child, live, &resumed, &known)?;
             linked = inherited_links(&child, &resumed)?;
@@ -237,9 +228,7 @@ impl RulesEngine {
             }
         }
         let supplementary = supplements::split_prior(&live.format, &mut context);
-        let pending = chunk.and_then(Chunk::pending);
-        let mut shown = Shown::of(live, pending, viewer);
-        shown.linked = linked.keys().copied().collect();
+        let shown = Shown::of(live, chunk.and_then(Chunk::pending), viewer);
         let mut linked = linked.clone();
         linked.extend(shown.definitions());
         let linked = &linked;
@@ -256,7 +245,7 @@ impl RulesEngine {
             if !residences.contains_key(&card)
                 || (!hidden.contains(&card) && live.printed_card(card) != Some(def))
             {
-                return Err(refused());
+                return Err(inconsistent_links());
             }
         }
         hidden.retain(|card| !shown.cards.contains_key(card));
@@ -277,8 +266,8 @@ impl RulesEngine {
             &shown.decks,
         );
         let names = SecretNames::sample(&mut world, live, &hidden);
-        sample_returned(&mut world, &hidden, linked);
         prune_departed(&mut world, viewer);
+        sample_returned(&mut world, &hidden, linked);
         world.prune_digital(&hidden);
         world.play.domain.clear();
         world.play.checkpoints.clear();
@@ -384,66 +373,30 @@ const SEARCHES: [&str; 2] = ["CR 701.23a", "CR 734.1"];
 /// that the replay shows them again.
 #[derive(Default)]
 struct Shown {
-    viewer: Option<PlayerId>,
     /// Cards that were in a zone, with their definition and the zone they are in now.
     cards: BTreeMap<CardId, (CardDefinitionDSL, crate::zones::ZoneId)>,
     /// Cards that were in a supplementary deck.
     decks: BTreeSet<CardId>,
-    /// Cards that a child game showed to have been in the library as it began.
-    linked: BTreeSet<CardId>,
-    /// The cards that the viewer sees now as physical cards, with their zone: in a public zone
-    /// (CR 400.2) or in a hand that they see. Only the pick of such a card is known to them.
-    open: BTreeMap<CardId, crate::zones::ZoneId>,
-    /// The other cards that the viewer identifies now, by zone and definition. Which of several
-    /// equal cards one is, is hidden (CR 401.2, 402.3).
-    closed: Vec<(crate::zones::ZoneId, String)>,
 }
 
 impl Shown {
     fn of(live: &World, pending: Option<&PendingChoiceRequest>, viewer: PlayerId) -> Shown {
-        let mut shown = Shown {
-            viewer: Some(viewer),
-            ..Shown::default()
+        let mut shown = Shown::default();
+        let Some((request, now)) = pending.and_then(|r| Some((r, live.unfinished(r)?))) else {
+            return shown;
         };
-        let unfinished = pending.and_then(|r| Some((r, live.unfinished(r)?)));
         let subjects = live.play.control.viewing_players(viewer);
         let partner = crate::format::paired::partner(&live.game, viewer);
         let knows = |knowledge, permanents, record: crate::zones::ObjectRecord, card| {
             partner.is_some_and(|p| record.zone == crate::zones::ZoneId::Hand(p))
                 || identifies_card(knowledge, permanents, record, card, &subjects)
         };
-        let (zones, permanents, knowledge) = unfinished.as_ref().map_or(
-            (&live.zones, &live.permanents, &live.play.knowledge),
-            |(_, now)| (&now.zones, &now.permanents, &now.knowledge),
-        );
-        let offered = match &unfinished {
-            Some((request, _))
-                if subjects.contains(&request.chooser)
-                    && SEARCHES.contains(&request.reason.cr.as_str()) =>
-            {
-                offered(request)
-            }
-            _ => BTreeSet::new(),
-        };
-        for (card, record) in residences_in(zones, permanents) {
-            if !offered.contains(&record.id) && !knows(knowledge, permanents, record, card) {
-                continue;
-            }
-            let seen = match record.zone {
-                crate::zones::ZoneId::Hand(p) => subjects.contains(&p) || partner == Some(p),
-                zone => zone.kind().is_public() && !record.face_down,
-            };
-            if seen {
-                shown.open.insert(card, record.zone);
-            } else if let Some(def) = live.printed_card(card) {
-                shown
-                    .closed
-                    .push((record.zone, def.definition_hash.clone()));
-            }
-        }
-        shown.closed.sort_unstable();
-        let Some((_, now)) = &unfinished else {
-            return shown;
+        let offered = if subjects.contains(&request.chooser)
+            && SEARCHES.contains(&request.reason.cr.as_str())
+        {
+            offered(request)
+        } else {
+            BTreeSet::new()
         };
         let before = residences(live);
         for (card, record) in residences_in(&now.zones, &now.permanents) {
@@ -506,21 +459,32 @@ impl Shown {
         Ok(())
     }
 
-    /// Whether the resolution that `world` leaves unfinished at `pending` shows the same cards: the
-    /// same physical ones where the viewer sees those, else as many with each definition.
+    /// Whether `answer` picked cards from a hidden zone of `anchor` that are shown by now.
+    fn brought_out(&self, anchor: &World, answer: &ChoiceResponse) -> bool {
+        let ChoiceResponse::SubmitObjectSelection { objects } = answer else {
+            return false;
+        };
+        !objects.is_empty()
+            && objects.iter().all(|&id| {
+                anchor
+                    .zones
+                    .object(id)
+                    .is_some_and(|o| !o.zone.kind().is_public() && self.cards.contains_key(&o.card))
+            })
+    }
+
+    /// Whether the resolution that `world` leaves unfinished at `pending` shows the same cards.
     fn reached(&self, world: &World, pending: Option<&PendingChoiceRequest>) -> bool {
         if self.cards.is_empty() {
             return true;
         }
-        if pending.and_then(|r| world.unfinished(r)).is_none() {
-            return false;
-        }
-        let Some(viewer) = self.viewer else {
+        let Some(now) = pending.and_then(|r| world.unfinished(r)) else {
             return false;
         };
-        let sampled = Shown::of(world, pending, viewer);
-        let same = |card| sampled.open.get(card) == self.open.get(card);
-        self.cards.keys().all(same) && sampled.closed == self.closed
+        let zones = residences_in(&now.zones, &now.permanents);
+        self.cards
+            .iter()
+            .all(|(card, (_, zone))| zones.get(card).map(|o| o.zone) == Some(*zone))
     }
 }
 
@@ -577,12 +541,8 @@ fn residences_in(
         .collect()
 }
 
-/// The text of every refusal of a determinized fork (see [`IRulesEngine::fork_match`]). It is the
-/// same whatever didn't fit, because that can depend on hidden cards (REQ-API-004, REQ-CORE-004).
-const REFUSED: &str = "no sample fits this question for this viewer and salt";
-
-pub(super) fn refused() -> ApiError {
-    ApiError::IllegalResponse(REFUSED.into())
+fn inconsistent_links() -> ApiError {
+    ApiError::IllegalResponse("inconsistent subgame card evidence".into())
 }
 
 /// This pass must not consult the original definition of any unknown
@@ -609,12 +569,12 @@ fn observed_links(
                 &subjects,
             );
         let definition = if known {
-            let visible = child.printed_card(card).ok_or_else(refused)?;
+            let visible = child.printed_card(card).ok_or_else(inconsistent_links)?;
             if deeper
                 .get(&card)
                 .is_some_and(|required| required != visible)
             {
-                return Err(refused());
+                return Err(inconsistent_links());
             }
             visible
         } else if let Some(def) = deeper.get(&card) {
@@ -625,6 +585,22 @@ fn observed_links(
         links.insert(parent, definition.clone());
     }
     Ok(links)
+}
+
+/// Take identity from the sampled parent only. Child-local edits are not
+/// imported across the boundary, nor are hidden edits used as evidence.
+fn inherited_links(child: &World, parent: &World) -> Result<Assignments, ApiError> {
+    let residences = residences(child);
+    child
+        .play
+        .parent_cards
+        .iter()
+        .filter(|(card, _)| residences.contains_key(card))
+        .map(|(&card, &source)| {
+            let def = parent.printed_card(source).ok_or_else(inconsistent_links)?;
+            Ok((card, def.clone()))
+        })
+        .collect()
 }
 
 /// CR 730.1a. A child game numbers the library cards of the game around it from top to bottom, so
@@ -651,40 +627,18 @@ fn sample_parents(
         let mut sources = sources.into_iter().filter(|c| !known.contains_key(c));
         for source in pairs.values_mut() {
             if own.contains(source) && !known.contains_key(source) {
-                *source = sources.next().ok_or_else(refused)?;
+                *source = sources.next().ok_or(ApiError::NoPendingChoice)?;
             }
         }
     }
     Ok(())
 }
 
-/// Take identity from the sampled parent only. Child-local edits are not
-/// imported across the boundary, nor are hidden edits used as evidence.
-fn inherited_links(child: &World, parent: &World) -> Result<Assignments, ApiError> {
-    let residences = residences(child);
-    child
-        .play
-        .parent_cards
-        .iter()
-        .filter(|(card, _)| residences.contains_key(card))
-        .map(|(&card, &source)| {
-            let def = parent.printed_card(source).ok_or_else(refused)?;
-            Ok((card, def.clone()))
-        })
-        .collect()
-}
-
 fn fork_error(error: crate::fork::ForkError) -> ApiError {
     match error {
         crate::fork::ForkError::Internal(message) => ApiError::Internal(message),
-        crate::fork::ForkError::Unsatisfiable => refused(),
         other => ApiError::IllegalResponse(other.to_string()),
     }
-}
-
-/// The world before the resolution that `live` starts a child game in.
-fn before_child(live: &World) -> &World {
-    live.play.before_child.as_deref().unwrap_or(live)
 }
 
 fn suspended_parent(base: &World, answers: &[ChoiceResponse]) -> Result<(Chunk, World), ApiError> {
@@ -693,7 +647,7 @@ fn suspended_parent(base: &World, answers: &[ChoiceResponse]) -> Result<(Chunk, 
         .map_err(internal)?;
     let live = read_tap(&tap)
         .filter(|w| w.play.child_seed.is_some())
-        .ok_or_else(refused)?;
+        .ok_or_else(|| ApiError::IllegalResponse("sample cannot resume parent".into()))?;
     Ok((chunk, live))
 }
 
@@ -714,7 +668,9 @@ fn verify_hands(live: &World, resumed: &World, viewer: PlayerId) -> Result<(), A
                     || live.defs.get(&card) != resumed.defs.get(&card)
             })
         {
-            return Err(refused());
+            return Err(ApiError::IllegalResponse(
+                "sample changed an observed hand".into(),
+            ));
         }
     }
     Ok(())
@@ -870,7 +826,6 @@ fn continuation(
     let earlier = earlier.saturating_sub(returned.len());
     anchor.play.returned_children.truncate(earlier);
     anchor.play.returned_children.extend(returned);
-    anchor.play.parent_cards = sampled.play.parent_cards;
     anchor.defs = sampled.defs;
     anchor.catalog = sampled.catalog;
     anchor.prune_digital(hidden);
@@ -900,25 +855,13 @@ fn continuation(
     knowledge.copy_reveals(&anchor.play.knowledge);
     anchor.play.knowledge = knowledge;
     source.play.interventions.clear();
-    let mut tries = Tries {
-        left: PICK_ATTEMPTS,
-        random: false,
-    };
     for mut edit in std::mem::take(&mut anchor.play.interventions) {
         let original = edit.clone();
         if !edit.answers.is_empty() {
             edit.answers = if setup {
                 setup_prefix(&anchor, &source, viewer, &edit.answers, names)?
             } else {
-                sampled_prefix(
-                    &mut anchor,
-                    &source,
-                    viewer,
-                    &edit.answers,
-                    shown,
-                    &mut tries,
-                )?
-                .0
+                sampled_prefix(&mut anchor, &source, viewer, &edit.answers, shown)?.0
             }
             .answers()
             .to_vec();
@@ -926,8 +869,10 @@ fn continuation(
         source.play.interventions.push(original);
         anchor.play.interventions.push(edit);
     }
+    let invalid = || ApiError::IllegalResponse("sample cannot resume this action".into());
     if setup {
         let probe = setup_prefix(&anchor, &source, viewer, chunk.answers(), names)?;
+        anchor.play.keep_given(viewer, probe.answers().len());
         return Ok((anchor, probe.answers().to_vec()));
     }
     let subjects = source.play.control.viewing_players(viewer);
@@ -935,13 +880,11 @@ fn continuation(
     let secret = chunk.pending().is_some_and(hidden);
     // A random result of the unfinished resolution that the viewer saw should come out again. If
     // it never does, the last sample that asks the same question is used.
-    let mut last = Err(refused());
+    let mut last = Err(invalid());
     for _ in 0..SHOWN_ATTEMPTS {
         let mut start = anchor.clone();
         let answers = &chunk.answers()[index..];
-        if let Ok((probe, world)) =
-            sampled_prefix(&mut start, &source, viewer, answers, shown, &mut tries)
-        {
+        if let Ok((probe, world)) = sampled_prefix(&mut start, &source, viewer, answers, shown) {
             let reached = probe
                 .pending()
                 .map(|r| (r.chooser, r.choice_type, ordinary(&world, r)));
@@ -949,13 +892,14 @@ fn continuation(
             let without = secret && !probe.pending().is_some_and(hidden);
             if without || reached == asked {
                 let same = without || shown.reached(&world, probe.pending());
+                start.play.keep_given(viewer, probe.answers().len());
                 last = Ok((start, probe.answers().to_vec()));
                 if same {
                     break;
                 }
             }
         }
-        if shown.cards.is_empty() && !tries.random {
+        if shown.cards.is_empty() {
             // Another draw is of no use.
             break;
         }
@@ -983,6 +927,7 @@ fn setup_prefix(
     answers: &[ChoiceResponse],
     names: &SecretNames,
 ) -> Result<Chunk, ApiError> {
+    let invalid = || ApiError::IllegalResponse("sample cannot resume this action".into());
     let subjects = BTreeSet::from([viewer]);
     let private = |r: &PendingChoiceRequest| private(r, &subjects);
     let secret =
@@ -990,23 +935,23 @@ fn setup_prefix(
     let decision = |r: &PendingChoiceRequest| (r.chooser, r.choice_type, r.reason.source);
     let start = |world: &World| {
         ChoiceSession::start(world.clone(), procedure(Arc::new(Mutex::new(None))))
-            .map_err(|_| refused())
+            .map_err(|_| invalid())
     };
     let mut original = start(source)?;
     let mut kept = std::collections::VecDeque::new();
     for answer in answers {
-        let r = original.pending().ok_or_else(refused)?;
+        let r = original.pending().ok_or_else(invalid)?;
         if !secret(r) {
             kept.push_back(answer.clone());
         }
         let id = r.request_id;
-        original.submit(id, answer.clone()).map_err(|_| refused())?;
+        original.submit(id, answer.clone()).map_err(|_| invalid())?;
     }
-    let target = original.pending().map(decision).ok_or_else(refused)?;
+    let target = original.pending().map(decision).ok_or_else(invalid)?;
     let mut probe = start(anchor)?;
     let mut asked = BTreeMap::<ObjectId, usize>::new();
     loop {
-        let r = probe.pending().ok_or_else(refused)?;
+        let r = probe.pending().ok_or_else(invalid)?;
         if kept.is_empty() && decision(r) == target {
             return Ok(probe);
         }
@@ -1021,7 +966,7 @@ fn setup_prefix(
                 |name| ChoiceResponse::SubmitCardName { name },
             )
         } else {
-            let answer = kept.pop_front().ok_or_else(refused)?;
+            let answer = kept.pop_front().ok_or_else(invalid)?;
             if private(r) {
                 r.default_on_timeout.clone()
             } else {
@@ -1029,7 +974,7 @@ fn setup_prefix(
             }
         };
         let id = r.request_id;
-        probe.submit(id, answer).map_err(|_| refused())?;
+        probe.submit(id, answer).map_err(|_| invalid())?;
     }
 }
 
@@ -1044,404 +989,30 @@ fn private(r: &PendingChoiceRequest, subjects: &BTreeSet<PlayerId>) -> bool {
     r.hidden && !subjects.contains(&r.chooser) && r.reveal_to.iter().all(|p| !subjects.contains(p))
 }
 
-/// The cards that a question let another seat pick without showing them to the viewer, with the
-/// hidden zone they were in: a card found in a library (CR 701.23e) or put there from a hand
-/// (CR 400.2, 402.3). The request itself isn't secret, so its other parts, the number of cards
-/// included, are known.
-#[derive(Default)]
-struct Secret(BTreeMap<ObjectId, crate::zones::ZoneId>);
-
-/// A card in a hidden zone at a question of another seat.
-struct Unseen {
-    card: CardId,
-    zone: crate::zones::ZoneId,
-    /// Whether the viewer identified it at the question. That doesn't tell whether it was picked.
-    known: bool,
-}
-
-impl Secret {
-    /// Those of the cards picked by `answer` that the viewer doesn't see as physical cards now.
-    /// That they know what a hidden one is, where it was or in a new place, doesn't tell which of
-    /// several equal cards was picked.
-    fn of(
-        world: &World,
-        r: &PendingChoiceRequest,
-        answer: &ChoiceResponse,
-        viewer: PlayerId,
-        shown: &Shown,
-    ) -> Secret {
-        let mut unseen = Secret::unseen(world, r, picked(answer), viewer);
-        unseen.retain(|_, c| !shown.open.contains_key(&c.card));
-        Secret(unseen.into_iter().map(|(id, c)| (id, c.zone)).collect())
-    }
-
-    /// Those of `objects` whose pick `world` doesn't show the viewer when it asks `r`.
-    fn unseen(
-        world: &World,
-        r: &PendingChoiceRequest,
-        objects: Vec<ObjectId>,
-        viewer: PlayerId,
-    ) -> BTreeMap<ObjectId, Unseen> {
-        use crate::zones::ZoneId;
-        // CR 724.4. Who controls the chooser sees what the chooser sees.
-        let subjects = world.play.control.viewing_players(viewer);
-        let told =
-            subjects.contains(&r.chooser) || r.reveal_to.iter().any(|p| subjects.contains(p));
-        if told || objects.is_empty() {
-            return BTreeMap::new();
-        }
-        let partner = crate::format::paired::partner(&world.game, viewer);
-        let now = world.unfinished(r);
-        let (zones, permanents, knowledge) = now.as_ref().map_or(
-            (&world.zones, &world.permanents, &world.play.knowledge),
-            |now| (&now.zones, &now.permanents, &now.knowledge),
-        );
-        let unseen = objects.into_iter().filter_map(|id| {
-            let record = *zones.object(id)?;
-            // Someone who sees a hand sees which card leaves it.
-            let watched = matches!(record.zone, ZoneId::Hand(p)
-                if subjects.contains(&p) || partner == Some(p));
-            let card = Unseen {
-                card: record.card,
-                zone: record.zone,
-                known: identifies_card(knowledge, permanents, record, record.card, &subjects),
-            };
-            (!watched && !record.zone.kind().is_public()).then_some((id, card))
-        });
-        unseen.collect()
-    }
-
-    /// `answer` with every secret card replaced by one that the sampled `r` offers from the same
-    /// zone, so a stated quality holds: the different ways to do that, in random order. It can be
-    /// one that the viewer knew before the pick, but none that they see somewhere else now. The
-    /// order depends on the sample and on what the viewer knows, not on the real pick. Cards with
-    /// the same definition that the viewer can't tell apart count once.
-    fn samples(
-        &self,
-        world: &World,
-        r: &PendingChoiceRequest,
-        answer: &ChoiceResponse,
-        viewer: PlayerId,
-        shown: &Shown,
-    ) -> Vec<ChoiceResponse> {
-        let zones: Vec<_> = picked(answer)
-            .iter()
-            .filter_map(|id| self.0.get(id).copied().map(Some))
-            .collect();
-        ways(world, r, &zones, viewer, shown)
-            .into_iter()
-            .filter_map(|way| self.put(answer, way))
-            .filter(|a| r.validate(a).is_ok())
-            .collect()
-    }
-
-    /// `answer` with its secret cards replaced by `new`, in order.
-    fn put(&self, answer: &ChoiceResponse, new: Vec<ObjectId>) -> Option<ChoiceResponse> {
-        let mut answer = answer.clone();
-        let lists: Vec<&mut Vec<ObjectId>> = match &mut answer {
-            ChoiceResponse::SubmitObjectSelection { objects } => vec![objects],
-            ChoiceResponse::SubmitOrdering {
-                top,
-                bottom,
-                graveyard,
-            } => vec![top, bottom, graveyard],
-            _ => return None,
-        };
-        let mut new = new.into_iter();
-        for object in lists.into_iter().flatten() {
-            if self.0.contains_key(object) {
-                *object = new.next()?;
-            }
-        }
-        Some(answer)
-    }
-}
-
-/// The different ways to take a card that the sampled `r` offers for each of `zones`, or from any
-/// hidden zone for `None` (see [`Secret::samples`]).
-fn ways(
-    world: &World,
-    r: &PendingChoiceRequest,
-    zones: &[Option<crate::zones::ZoneId>],
-    viewer: PlayerId,
-    shown: &Shown,
-) -> Vec<Vec<ObjectId>> {
-    use crate::choice::ChoicePayload;
-    let offered = match &r.payload {
-        ChoicePayload::SelectObjectsFromZone { candidates } => candidates.clone(),
-        ChoicePayload::OrderCards { cards, .. } => cards.clone(),
-        _ => vec![],
-    };
-    let mut pool = Secret::unseen(world, r, offered, viewer);
-    pool.retain(|_, c| !shown.open.contains_key(&c.card) && !shown.linked.contains(&c.card));
-    let definition = |id: &ObjectId| {
-        let c = pool.get(id)?;
-        Some(world.defs.get(&c.card)?.definition_hash.clone())
-    };
-    let kind = |id: &ObjectId| Some((pool.get(id)?.known, definition(id)?));
-    // A copy: the draws of the resolution don't move.
-    let mut prng = world.game.prng().clone();
-    let mut shuffled = || {
-        let mut order: Vec<ObjectId> = pool.keys().copied().collect();
-        prng.shuffle(&mut order);
-        order
-    };
-    let mut found = Vec::new();
-    let mut kinds = BTreeSet::new();
-    if let [zone] = zones {
-        // Every card, one after the other.
-        let mut order = shuffled();
-        order.retain(|id| {
-            pool.get(id)
-                .is_some_and(|c| zone.is_none_or(|z| z == c.zone))
-        });
-        let each = order.into_iter().map(|id| vec![id]);
-        found.extend(each.filter(|way| kinds.insert(vec![kind(&way[0])])));
-        return found;
-    }
-    for _ in 0..PICK_COMBINATIONS {
-        let Some(way) = fill(zones, shuffled(), &pool) else {
-            break;
-        };
-        let mut key: Vec<_> = way.iter().map(kind).collect();
-        key.sort_unstable();
-        if kinds.insert(key) {
-            found.push(way);
-        }
-    }
-    // Cards like those that the viewer identifies now may have been shown for this pick.
-    let mut wanted: Vec<&String> = shown.closed.iter().map(|(_, def)| def).collect();
-    let (seen, other): (Vec<_>, Vec<_>) = shuffled().into_iter().partition(|id| {
-        let at = definition(id).and_then(|def| wanted.iter().position(|&w| *w == def));
-        at.map(|at| wanted.swap_remove(at)).is_some()
-    });
-    found.extend(fill(zones, [seen, other].concat(), &pool));
-    found
-}
-
-/// The answers to try for a question that hides even how many cards were picked: the default one,
-/// then every number of cards. Only cards that the viewer sees as physical cards now are kept.
-fn hidden_picks(
-    world: &World,
-    r: &PendingChoiceRequest,
-    answer: &[ObjectId],
-    source: &World,
-    viewer: PlayerId,
-    shown: &Shown,
-) -> Vec<ChoiceResponse> {
-    let card = |id| source.zones.object(id).map(|o| o.card);
-    let kept: Vec<ObjectId> = answer
-        .iter()
-        .copied()
-        .filter(|&id| card(id).is_some_and(|c| shown.open.contains_key(&c)))
-        .collect();
-    let mut found = vec![];
-    if kept.is_empty() {
-        found.push(r.default_on_timeout.clone());
-    }
-    let offered = offered(r).len();
-    for more in 0..=offered.saturating_sub(kept.len()) {
-        if found.len() >= PICK_COMBINATIONS {
-            break;
-        }
-        let picks = if more == 0 {
-            vec![vec![]]
-        } else {
-            ways(world, r, &vec![None; more], viewer, shown)
-        };
-        found.extend(picks.into_iter().map(|way| {
-            let objects = [kept.clone(), way].concat();
-            ChoiceResponse::SubmitObjectSelection { objects }
-        }));
-    }
-    found.retain(|a| r.validate(a).is_ok());
-    found
-}
-
-/// For each of `zones` the first card of `order` that is in it and not taken yet.
-fn fill(
-    zones: &[Option<crate::zones::ZoneId>],
-    mut order: Vec<ObjectId>,
-    pool: &BTreeMap<ObjectId, Unseen>,
-) -> Option<Vec<ObjectId>> {
-    let pick = |zone: Option<crate::zones::ZoneId>| {
-        let fits = |c: &Unseen| zone.is_none_or(|z| z == c.zone);
-        let at = order.iter().position(|id| pool.get(id).is_some_and(fits))?;
-        Some(order.remove(at))
-    };
-    zones.iter().copied().map(pick).collect()
-}
-
-/// What the viewer observes at a question of an unfinished action (REQ-API-004): their view of the
-/// board and the events since `from` as an unfinished resolution leaves them, the cards that it
-/// showed them, and what is asked.
-#[derive(PartialEq)]
-struct Sight {
-    view: Option<crate::view::RedactedGameStateView>,
-    events: Option<Vec<crate::view::EngineDomainEvent>>,
-    /// The definitions of the cards shown since `from`, sorted: neither which copy it was nor the
-    /// order in which the engine went through them is something that the viewer sees.
-    shows: Vec<Option<String>>,
-    chooser: PlayerId,
-    choice: ChoiceType,
-    /// The whole question, if it is the viewer's.
-    own: Option<(u64, u64, crate::choice::ChoicePayload)>,
-}
-
-/// The events and shown cards that precede a [`Sight`].
-#[derive(Clone, Copy, Default)]
-struct Before {
-    reported: super::Reported,
-    shows: usize,
-}
-
-/// The world in which `r` is asked: inside the resolution, if it is one that asks.
-fn working(world: &World, r: &PendingChoiceRequest) -> Arc<World> {
-    let inner = world.unfinished(r).and_then(|now| now.world);
-    inner.unwrap_or_else(|| Arc::new(world.clone()))
-}
-
-impl Before {
-    fn of(world: &World, r: &PendingChoiceRequest, subjects: &BTreeSet<PlayerId>) -> Before {
-        let w = working(world, r);
-        Before {
-            reported: super::Reported::of(&w),
-            shows: w.play.knowledge.shown_to(subjects).len(),
-        }
-    }
-}
-
-impl Sight {
-    fn of(
-        world: &World,
-        r: &PendingChoiceRequest,
-        viewer: PlayerId,
-        subjects: &BTreeSet<PlayerId>,
-        from: Before,
-    ) -> Sight {
-        use crate::view::{Viewer, redact_events};
-        let w = working(world, r);
-        let source = super::world_source(&w, &w.play.knowledge);
-        let mut view = super::world_view(&w, &source, Viewer::Player(viewer)).ok();
-        if let Some(view) = &mut view {
-            // It covers the hidden cards.
-            view.state_hash.clear();
-        }
-        let markers = w.play.domain.iter().skip(from.reported.markers).cloned();
-        let mut events =
-            crate::api::domain::collect(&w, from.reported.batches, markers.collect(), vec![]);
-        // It names the hidden cards too.
-        #[cfg(any(debug_assertions, feature = "rules-trace"))]
-        events.retain(|e| !matches!(e, crate::view::OmniscientEvent::RulesTrace(_)));
-        let shows = w.play.knowledge.shown_to(subjects);
-        let shows = shows.into_iter().skip(from.shows);
-        let definition = |card| Some(w.printed_card(card)?.definition_hash.clone());
-        let mut shows: Vec<_> = shows.map(definition).collect();
-        shows.sort_unstable();
-        Sight {
-            view,
-            events: redact_events(&source, &events, Viewer::Player(viewer)).ok(),
-            shows,
-            chooser: r.chooser,
-            choice: r.choice_type,
-            own: subjects
-                .contains(&r.chooser)
-                .then(|| (r.min, r.max, r.payload.clone())),
-        }
-    }
-}
-
-/// The objects that `answer` picks or orders.
-fn picked(answer: &ChoiceResponse) -> Vec<ObjectId> {
-    match answer {
-        ChoiceResponse::SubmitObjectSelection { objects } => objects.clone(),
-        ChoiceResponse::SubmitOrdering {
-            top,
-            bottom,
-            graveyard,
-        } => [top, bottom, graveyard]
-            .into_iter()
-            .flatten()
-            .copied()
-            .collect(),
-        _ => vec![],
-    }
-}
-
-/// The tries that are left to find secret picks which agree with what the viewer saw.
-struct Tries {
-    left: u32,
-    /// Whether one failed after a random result, so that other random results may help.
-    random: bool,
-}
-
-/// A question at which [`sampled_prefix`] picks for another seat, and the picks not tried yet.
-struct Branch {
-    index: usize,
-    departures: Vec<(u64, PlayerId)>,
-    probe: Chunk,
-    world: World,
-    rest: std::vec::IntoIter<ChoiceResponse>,
-}
-
-/// What [`sampled_prefix`] does at a question.
-enum Step {
-    Finished,
-    Answer(ChoiceResponse),
-    /// One of these picks.
-    Pick(Vec<ChoiceResponse>),
-    /// The sample has no such question.
-    Skip,
-}
-
 /// Re-derives the unfinished action in the sampled world: from `anchor`, the sampled copy of
 /// `source`, to the question at which `answers` leave `source`. A priority declaration has to
 /// occur on its new menu. Other private selections of another seat are regenerated from the
 /// sampled request. Returns the run and the world it recorded.
-///
-/// The picks that a viewer didn't see are drawn from the sample. The first ones are used with
-/// which the viewer observes the same at every later question as in the match. Both the draws
-/// and that test depend only on the sample and on what the viewer observed, so the result tells
-/// nothing else about the real picks. If no pick fits, there is no result. That the viewer sees the
-/// same after all of them doesn't show that the picks aren't at fault: the real one can be a kind
-/// of card that the sample doesn't have there.
 fn sampled_prefix(
     anchor: &mut World,
     source: &World,
     viewer: PlayerId,
     answers: &[ChoiceResponse],
     shown: &Shown,
-    tries: &mut Tries,
 ) -> Result<(Chunk, World), ApiError> {
+    let invalid = || ApiError::IllegalResponse("sample cannot resume this action".into());
     let tap = Arc::new(Mutex::new(None));
-    // Only these runs record what they show. They are dropped.
     let open = |world: &World, answers: &[ChoiceResponse], tap: &Tap| {
-        let mut watched = world.clone();
-        watched.play.knowledge.record_shows();
-        for world in watched.play.checkpoints.values_mut() {
-            Arc::make_mut(world).play.knowledge.record_shows();
-        }
-        ChoiceSession::replay(watched, procedure(Arc::clone(tap)), answers).map_err(|_| refused())
+        ChoiceSession::replay(world.clone(), procedure(Arc::clone(tap)), answers)
+            .map_err(|_| invalid())
     };
-    let subjects = source.play.control.viewing_players(viewer);
-    // The questions of the match, each with the world that it left.
-    let true_tap = Arc::new(Mutex::new(None));
-    let mut original = open(source, &[], &true_tap)?;
-    let mut real = Vec::with_capacity(answers.len() + 1);
-    for input in answers.iter().map(Some).chain([None]) {
-        let asked = original.pending().ok_or_else(refused)?.clone();
-        let id = asked.request_id;
-        real.push((asked, read_tap(&true_tap).ok_or_else(refused)?));
-        if let Some(input) = input {
-            original.submit(id, input.clone()).map_err(|_| refused())?;
-        }
-    }
-    let mut sights: BTreeMap<usize, Sight> = BTreeMap::new();
+    let mut original = open(source, &[], &Arc::new(Mutex::new(None)))?;
     let mut probe = open(anchor, &[], &tap)?;
+    let subjects = source.play.control.viewing_players(viewer);
     let window = |r: &PendingChoiceRequest| hidden_window(r, &subjects);
     // The sample can have a window more or less than the match. Every later departure then
     // happens at another question id.
-    let shift = |anchor: &mut World, probe: &mut Chunk, from: u64, more: bool| {
+    let shift = |anchor: &mut World, probe: Chunk, from: u64, more: bool| {
         let mut moved = false;
         let departures = anchor.play.nested_departures.iter_mut();
         for (at, _) in departures.filter(|d| d.0 >= from) {
@@ -1449,165 +1020,68 @@ fn sampled_prefix(
             moved = true;
         }
         if moved {
-            *probe = open(anchor, probe.answers(), &tap)?;
+            open(anchor, probe.answers(), &tap)
+        } else {
+            Ok(probe)
         }
-        Ok::<(), ApiError>(())
     };
-    // Where the first secret pick was made, in the match and in the sample.
-    let mut from: Option<(Before, Before)> = None;
-    let mut step = |anchor: &mut World,
-                    probe: &mut Chunk,
-                    from: &mut Option<(Before, Before)>,
-                    index: usize|
-     -> Result<Step, ApiError> {
-        let (asked, world) = real.get(index).ok_or_else(refused)?;
-        let input = answers.get(index);
+    for input in answers.iter().map(Some).chain([None]) {
+        let asked = original.pending().ok_or_else(invalid)?.clone();
+        if let Some(input) = input {
+            original
+                .submit(asked.request_id, input.clone())
+                .map_err(|_| invalid())?;
+        }
         let pass = matches!(input, Some(ChoiceResponse::PassPriority));
         // Pass every window that only the sample has.
         while let Some(id) = probe
             .pending()
-            .filter(|r| window(r) && !(window(asked) && (pass || r.chooser == asked.chooser)))
+            .filter(|r| window(r) && !(window(&asked) && (pass || r.chooser == asked.chooser)))
             .map(|r| r.request_id)
         {
-            shift(anchor, probe, id.get(), true)?;
+            probe = shift(anchor, probe, id.get(), true)?;
             probe
                 .submit(id, ChoiceResponse::PassPriority)
-                .map_err(|_| refused())?;
+                .map_err(|_| invalid())?;
         }
-        let r = probe.pending().ok_or_else(refused)?;
-        let alone = window(asked) && !(window(r) && r.chooser == asked.chooser);
-        let mut fits = |from: (Before, Before), r: &PendingChoiceRequest| {
-            let sampled = read_tap(&tap).ok_or_else(refused)?;
-            let now = Sight::of(&sampled, r, viewer, &subjects, from.1);
-            let then = sights
-                .entry(index)
-                .or_insert_with(|| Sight::of(world, asked, viewer, &subjects, from.0));
-            if now == *then { Ok(()) } else { Err(refused()) }
-        };
-        if let Some(from) = *from
-            && !alone
-        {
-            fits(from, r)?;
-        }
-        let Some(input) = input else {
-            return Ok(Step::Finished);
-        };
-        if alone {
+        let Some(input) = input else { break };
+        let r = probe.pending().ok_or_else(invalid)?;
+        if window(&asked) && !(window(r) && r.chooser == asked.chooser) {
             if !pass {
-                return Err(refused());
+                return Err(invalid());
             }
             let id = r.request_id.get();
-            shift(anchor, probe, id + 1, false)?;
-            return Ok(Step::Skip);
+            probe = shift(anchor, probe, id + 1, false)?;
+            continue;
         }
-        if pass {
+        let answer = if pass {
             // Passing is represented by can_pass, outside the action list.
-            return Ok(Step::Answer(ChoiceResponse::PassPriority));
-        }
-        if let crate::choice::ChoicePayload::PriorityAction { actions, .. } = &r.payload {
-            let found = actions.iter().find(|candidate| *candidate == input);
-            return Ok(Step::Answer(found.ok_or_else(refused)?.clone()));
-        }
-        if r.reason.cr == "CR 702.94a" && *input == ChoiceResponse::Yes && r.validate(input).is_ok()
+            ChoiceResponse::PassPriority
+        } else if let crate::choice::ChoicePayload::PriorityAction { actions, .. } = &r.payload {
+            actions
+                .iter()
+                .find(|candidate| *candidate == input)
+                .ok_or_else(invalid)?
+                .clone()
+        } else if r.reason.cr == "CR 702.94a"
+            && *input == ChoiceResponse::Yes
+            && r.validate(input).is_ok()
         {
             // A card that was revealed as it was drawn is public.
-            return Ok(Step::Answer(ChoiceResponse::Yes));
-        }
-        // Something that differs already where the first secret pick is made, for example after a
-        // random result, would still differ after every pick.
-        let mut begin = |sampled: &World| {
-            if from.is_none() {
-                let marks = (
-                    Before::of(world, asked, &subjects),
-                    Before::of(sampled, r, &subjects),
-                );
-                *from = Some(marks);
-                fits(marks, r)?;
+            ChoiceResponse::Yes
+        } else if private(r, &subjects) {
+            if shown.brought_out(anchor, input) && r.validate(input).is_ok() {
+                input.clone()
+            } else {
+                r.default_on_timeout.clone()
             }
-            Ok::<(), ApiError>(())
+        } else {
+            input.clone()
         };
-        if private(r, &subjects) {
-            let ChoiceResponse::SubmitObjectSelection { objects } = input else {
-                return Ok(Step::Answer(r.default_on_timeout.clone()));
-            };
-            let sampled = read_tap(&tap).ok_or_else(refused)?;
-            begin(&sampled)?;
-            let picks = hidden_picks(&sampled, r, objects, world, viewer, shown);
-            return Ok(Step::Pick(picks));
-        }
-        let secret = Secret::of(world, asked, input, viewer, shown);
-        if secret.0.is_empty() {
-            return Ok(Step::Answer(input.clone()));
-        }
-        let sampled = read_tap(&tap).ok_or_else(refused)?;
-        begin(&sampled)?;
-        Ok(Step::Pick(
-            secret.samples(&sampled, r, input, viewer, shown),
-        ))
-    };
-    let mut branches: Vec<Branch> = Vec::new();
-    let mut index = 0;
-    loop {
-        let mut picking = false;
-        let result = step(anchor, &mut probe, &mut from, index).and_then(|step| {
-            match step {
-                Step::Finished => return Ok(true),
-                Step::Skip => (),
-                Step::Answer(answer) => {
-                    let id = probe.pending().ok_or_else(refused)?.request_id;
-                    probe.submit(id, answer).map_err(|_| refused())?;
-                }
-                Step::Pick(picks) => {
-                    branches.push(Branch {
-                        index,
-                        departures: anchor.play.nested_departures.clone(),
-                        probe: probe.snapshot(),
-                        world: read_tap(&tap).ok_or_else(refused)?,
-                        rest: picks.into_iter(),
-                    });
-                    // Go on with the first of them.
-                    picking = true;
-                    return Err(refused());
-                }
-            }
-            Ok(false)
-        });
-        match result {
-            Ok(true) => {
-                let world = read_tap(&tap).ok_or_else(refused)?;
-                return Ok((probe, world));
-            }
-            Ok(false) => {
-                index += 1;
-                continue;
-            }
-            Err(_) if picking => (),
-            Err(_) => {
-                // Inside the resolution, if one asks.
-                let now = probe.pending().zip(read_tap(&tap));
-                let random =
-                    now.is_some_and(|(r, w)| working(&w, r).game.prng() != anchor.game.prng());
-                tries.random |= random && from.is_some();
-            }
-        }
-        // The next pick of the last question that has one left.
-        loop {
-            let branch = branches.last_mut().ok_or_else(refused)?;
-            let Some(pick) = branch.rest.next() else {
-                branches.pop();
-                continue;
-            };
-            tries.left = tries.left.checked_sub(1).ok_or_else(refused)?;
-            anchor.play.nested_departures.clone_from(&branch.departures);
-            probe = branch.probe.snapshot();
-            write_tap(&tap, Some(branch.world.clone()));
-            let id = probe.pending().ok_or_else(refused)?.request_id;
-            if probe.submit(id, pick).is_ok() {
-                index = branch.index + 1;
-                break;
-            }
-        }
+        probe.submit(r.request_id, answer).map_err(|_| invalid())?;
     }
+    let world = read_tap(&tap).ok_or_else(invalid)?;
+    Ok((probe, world))
 }
 
 /// The action that a shortened shortcut takes from the player with priority (CR 733.2c), if the

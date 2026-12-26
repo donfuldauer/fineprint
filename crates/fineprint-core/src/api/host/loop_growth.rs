@@ -237,7 +237,8 @@ impl World {
             // reads them.
             last_decision: _,
             open: _,
-            before_child: _,
+            given: _,
+            sampled_open: _,
             child_seed: _,
             inline_subgames: _,
             returned_children: _,

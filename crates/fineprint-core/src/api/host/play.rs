@@ -32,6 +32,27 @@ pub(crate) struct Intervention {
     pub(crate) movement: Option<crate::sandbox::SandboxCommand>,
     pub(crate) settle: bool,
     pub(crate) answers: Vec<ChoiceResponse>,
+    /// How many of these were given in the match of which this is a determinized fork.
+    pub(crate) given: usize,
+}
+
+impl Intervention {
+    fn encode_command(&self, out: &mut Vec<u8>) {
+        self.movement.is_some().encode_canonical(out);
+        if let Some(command) = &self.movement {
+            crate::layers::put_typed(out, command);
+        }
+        self.settle.encode_canonical(out);
+    }
+}
+
+/// REQ-API-004. In a determinized fork: which answers were given in the match, and the players for
+/// whom the fork was sampled. What these aren't told of the answers stays out of the checkpoint.
+#[derive(Clone, Debug)]
+pub(in crate::api) struct Given {
+    pub(super) viewers: BTreeSet<PlayerId>,
+    /// How many answers of a run that begins at this world were given in the match.
+    pub(in crate::api) answers: usize,
 }
 
 /// CR-098, REQ-NFR-006. What leads from the recorded world to the question it waits for: the
@@ -49,9 +70,13 @@ pub(in crate::api) struct OpenAction {
 }
 
 impl OpenAction {
+    fn is_empty(&self) -> bool {
+        self.answers.is_empty() && self.departures.is_empty() && self.edits.is_empty()
+    }
+
     /// Writes nothing at an ordinary decision.
     pub(in crate::api) fn encode(&self, out: &mut Vec<u8>) {
-        if self.answers.is_empty() && self.departures.is_empty() && self.edits.is_empty() {
+        if self.is_empty() {
             return;
         }
         out.extend_from_slice(b"open-action");
@@ -59,12 +84,52 @@ impl OpenAction {
         self.departures.encode_canonical(out);
         (self.edits.len() as u64).encode_canonical(out);
         for edit in &self.edits {
-            edit.movement.is_some().encode_canonical(out);
-            if let Some(command) = &edit.movement {
-                crate::layers::put_typed(out, command);
-            }
-            edit.settle.encode_canonical(out);
+            edit.encode_command(out);
             edit.answers.encode_canonical(out);
+        }
+    }
+}
+
+/// REQ-API-004. What else the part `open-action` of a determinized fork is written from.
+#[derive(Clone, Debug)]
+pub(super) struct SampledOpen {
+    pub(super) viewers: BTreeSet<PlayerId>,
+    /// The question of each answer in [`OpenAction::answers`].
+    pub(super) asked: Vec<crate::choice::Asked>,
+}
+
+impl SampledOpen {
+    /// As [`OpenAction::encode`], but an answer given in the match that a viewer isn't told only
+    /// says that it was given, and by whom.
+    fn encode(&self, open: &OpenAction, world: &World, out: &mut Vec<u8>) {
+        // An object keeps its zone for as long as it exists (CR 400.7). One that the unfinished
+        // action made isn't in the recorded world and counts as hidden.
+        let public = |id| {
+            let object = world.zones.object(id);
+            object.is_some_and(|o| o.zone.kind().is_public())
+        };
+        let control = &world.play.control;
+        let viewers = self.viewers.iter();
+        let subjects: Vec<_> = viewers.map(|&v| control.viewing_players(v)).collect();
+        out.extend_from_slice(b"open-action-sample");
+        (open.answers.len() as u64).encode_canonical(out);
+        for (answer, asked) in open.answers.iter().zip(&self.asked) {
+            let masked = asked.given && subjects.iter().any(|s| asked.secret(s, public));
+            masked.encode_canonical(out);
+            if masked {
+                asked.chooser.encode_canonical(out);
+            } else {
+                answer.encode_canonical(out);
+            }
+        }
+        open.departures.encode_canonical(out);
+        (open.edits.len() as u64).encode_canonical(out);
+        for edit in &open.edits {
+            edit.encode_command(out);
+            // Their questions come again only after this edit.
+            let (given, own) = edit.answers.split_at(edit.given.min(edit.answers.len()));
+            (given.len() as u64).encode_canonical(out);
+            own.encode_canonical(out);
         }
     }
 }
@@ -79,8 +144,6 @@ pub(in crate::api) struct Unfinished {
     pub(in crate::api) zones: Zones,
     pub(in crate::api) permanents: Permanents,
     pub(in crate::api) knowledge: crate::knowledge::Knowledge,
-    /// The whole world, in a run that records what it shows for a determinized fork.
-    pub(in crate::api) world: Option<std::sync::Arc<World>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -100,9 +163,10 @@ pub(crate) struct Play {
     /// Set on the recorded world only. Covered by the match checkpoint, not by the state hash.
     pub(in crate::api) open: OpenAction,
     pub(crate) child_seed: Option<u64>,
-    /// Set on the recorded world of a child game's start only: the world before the resolution
-    /// that starts it, which a determinized fork samples. Never encoded, hashed or saved.
-    pub(in crate::api) before_child: Option<std::sync::Arc<World>>,
+    /// Set on a world from which a determinized fork runs. Never hashed.
+    pub(in crate::api) given: Option<Given>,
+    /// Set with `open` on the recorded world of a determinized fork. Never in the state hash.
+    pub(super) sampled_open: Option<SampledOpen>,
     pub(crate) inline_subgames: bool,
     pub(crate) returned_children: std::collections::VecDeque<BTreeSet<CardId>>,
     /// How much of the log and of `domain` precedes the last child that returned in this
@@ -236,6 +300,25 @@ impl Play {
 }
 
 impl Play {
+    /// The part `open-action` of the match checkpoint. `world` is the world of this state.
+    pub(in crate::api) fn encode_open(&self, world: &World, out: &mut Vec<u8>) {
+        match &self.sampled_open {
+            Some(sampled) if !self.open.is_empty() => sampled.encode(&self.open, world, out),
+            _ => self.open.encode(out),
+        }
+    }
+
+    /// Marks the first `answers` of a run from here, and those that wait behind the sandbox
+    /// edits, as given in the match of which this is a fork for `viewer` (REQ-API-004).
+    pub(in crate::api) fn keep_given(&mut self, viewer: PlayerId, answers: usize) {
+        for edit in &mut self.interventions {
+            edit.given = edit.answers.len();
+        }
+        let before = self.given.take().map(|g| g.viewers).unwrap_or_default();
+        let viewers = before.into_iter().chain([viewer]).collect();
+        self.given = Some(Given { viewers, answers });
+    }
+
     #[cfg(test)]
     pub(in crate::api) fn demo_push(&mut self, entry: StackEntry) {
         self.stack.push(entry);

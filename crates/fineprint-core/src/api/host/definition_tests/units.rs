@@ -823,7 +823,7 @@ fn req_api_002_last_decision_of_a_search_window_is_refused() {
                 objects: vec![ids[256]],
             });
         }
-        c.resume_interrupted(answers);
+        c.resume_interrupted(answers, 0);
         let result = w.instruction(&mut c, &environment::context(P1, source), &read(&search));
         assert_eq!(kinds(&w), Vec::<String>::new());
         if passes {

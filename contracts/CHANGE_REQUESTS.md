@@ -2180,10 +2180,23 @@ Tags: the origin is 0 for an event, 1 state, 2 delayed, 3 reflexive, 4 sourceles
 (the ability id tells those apart). An item of a proposal is 0 for a step (player,
 choice), 1 for a repetition (count, items), 2 for a conditional action (text).
 
-Also changed: a determinized fork samples what is hidden from its viewer in these
-parts (REQ-API-004), including a card that another player picked from a hidden
-zone without revealing it. The requests themselves, with their `hidden` flag, do
-not change. See docs/DECISIONS.md "#421".
+Determinized forks: their match checkpoint leaves out what the viewer isn't told
+(REQ-API-004), in two parts.
+- `open-action-sample` in place of `open-action`, written under the same condition.
+  Count of the answers, then per answer a bool: true for one that was given in the
+  match and is secret from a viewer, followed by the player who gave it only; false
+  for any other, followed by the answer. Then the departures as in `open-action`,
+  and the count of the edits, then per edit the command and whether it settles as
+  in `open-action`, how many of the interrupted answers were given in the match,
+  and the other interrupted answers.
+- `subgame-parent` has a fixed value, the SHA-256 of the literal bytes
+  `fineprint-sampled-parent`.
+Secret means: another player gave it, it was not revealed to the viewer, and the
+choice was hidden or offered an object outside the public zones. What a player does
+with priority is public, apart from passing in a window of CR 734.1, a face-down
+cast and which card is foretold. In `returned-children` and in the excluded action
+of `shortcut`, a determinized fork has only what its viewer may know. See
+docs/DECISIONS.md "#421".
 
 Why: REQ-NFR-006, REQ-CORE-006 and REQ-API-005. Two matches that differed only in
 one of these parts had equal checkpoints but went on differently: a triggered

@@ -13,7 +13,10 @@ use fineprint_base::ids::{ObjectId, PlayerId};
 
 use fineprint_base::hash::Digest;
 
-use super::{ChoiceError, ChoiceOptions, ChoiceResponse, PendingChoiceRequest, RequestId};
+use super::ChoiceType;
+use super::{
+    ChoiceError, ChoiceOptions, ChoicePayload, ChoiceResponse, PendingChoiceRequest, RequestId,
+};
 use crate::txn::Transactional;
 
 /// Why a procedure stopped before producing its output (REQ-NET-003).
@@ -80,7 +83,7 @@ pub struct ChoiceContext<'a> {
     digests: &'a [Digest],
     /// Previously accepted choices inside an action interrupted by a sandbox
     /// edit. Revalidate them without consuming new replies or request ids.
-    interrupted: std::collections::VecDeque<ChoiceResponse>,
+    interrupted: std::collections::VecDeque<(ChoiceResponse, bool)>,
     /// Already validated local asks, excluded from the new answer list.
     resumed: usize,
     /// New answers consumed so far in this run.
@@ -88,6 +91,10 @@ pub struct ChoiceContext<'a> {
     /// Every answer consumed so far in this run, resumed ones included. The answer to the
     /// question with id `n` is at index `n`.
     consumed: Vec<ChoiceResponse>,
+    /// In a determinized fork, how many of the new answers were given in the match (REQ-API-004).
+    given: Option<usize>,
+    /// In a determinized fork, the question of each consumed answer.
+    asked: Vec<Asked>,
     /// The digest of the request this run suspended on, once it has.
     suspended: Option<Digest>,
     /// A protocol misuse seen in this run (reported even if the procedure swallows it).
@@ -148,6 +155,8 @@ impl<'a> ChoiceContext<'a> {
             resumed: 0,
             position: 0,
             consumed: Vec::new(),
+            given: None,
+            asked: Vec::new(),
             departures: Departures::default(),
             suspended: None,
             misuse: None,
@@ -202,8 +211,12 @@ impl ChoiceContext<'_> {
         (result, self.capture.pop().unwrap_or_default())
     }
 
-    pub(crate) fn resume_interrupted(&mut self, answers: Vec<ChoiceResponse>) {
-        self.interrupted.extend(answers);
+    /// Gives these answers again. The first `given` were given in the match of which this is a
+    /// determinized fork.
+    pub(crate) fn resume_interrupted(&mut self, answers: Vec<ChoiceResponse>, given: usize) {
+        let answers = answers.into_iter().enumerate();
+        self.interrupted
+            .extend(answers.map(|(n, answer)| (answer, n < given)));
     }
 
     /// The id the next [`ChoiceContext::ask`] must carry: the 0-based position of that ask in
@@ -223,6 +236,32 @@ impl ChoiceContext<'_> {
         usize::try_from(from)
             .ok()
             .and_then(|from| self.consumed.get(from..))
+            .unwrap_or_default()
+    }
+
+    /// Records from now on what is asked. The first `given` new answers were given in the match
+    /// of which this is a determinized fork (REQ-API-004).
+    pub(crate) fn watch(&mut self, given: usize) {
+        self.given = Some(given);
+    }
+
+    /// How many answers given in the match are still to come, without the resumed ones.
+    pub(crate) fn given_left(&self) -> usize {
+        self.given.unwrap_or(0).saturating_sub(self.position)
+    }
+
+    fn consume(&mut self, request: &PendingChoiceRequest, answer: &ChoiceResponse, given: bool) {
+        self.consumed.push(answer.clone());
+        if self.given.is_some() {
+            self.asked.push(Asked::of(request, answer, given));
+        }
+    }
+
+    /// The questions of [`Self::answers_since`] in a determinized fork.
+    pub(crate) fn asked_since(&self, from: u64) -> &[Asked] {
+        usize::try_from(from)
+            .ok()
+            .and_then(|from| self.asked.get(from..))
             .unwrap_or_default()
     }
 
@@ -407,10 +446,10 @@ impl ChoiceContext<'_> {
             self.misuse.get_or_insert_with(|| e.clone());
             return Err(Interrupt::Error(e));
         }
-        if let Some(answer) = self.interrupted.pop_front() {
+        if let Some((answer, given)) = self.interrupted.pop_front() {
             request.validate(&answer).map_err(ChoiceError::Procedure)?;
             self.resumed += 1;
-            self.consumed.push(answer.clone());
+            self.consume(&request, &answer, given);
             return Ok(answer);
         }
         let index = self.position;
@@ -421,8 +460,9 @@ impl ChoiceContext<'_> {
                     self.misuse.get_or_insert_with(|| e.clone());
                     return Err(Interrupt::Error(e));
                 }
+                let given = self.given.is_some_and(|given| index < given);
                 self.position += 1;
-                self.consumed.push(answer.clone());
+                self.consume(&request, answer, given);
                 Ok(answer.clone())
             }
             #[cfg(feature = "simulation")]
@@ -442,6 +482,67 @@ impl ChoiceContext<'_> {
             }
         }
     }
+}
+
+/// Who could see an answer (REQ-API-004, CR-098): the parts of its question that tell this.
+#[derive(Clone, Debug)]
+pub(crate) struct Asked {
+    pub(crate) chooser: PlayerId,
+    /// Whether it was given in the match, and not in the determinized fork itself.
+    pub(crate) given: bool,
+    hidden: bool,
+    reveal_to: Vec<PlayerId>,
+    /// The objects that it let the chooser pick.
+    offered: Vec<ObjectId>,
+}
+
+impl Asked {
+    pub(crate) fn of(r: &PendingChoiceRequest, answer: &ChoiceResponse, given: bool) -> Asked {
+        let offered = match &r.payload {
+            ChoicePayload::SelectObjectsFromZone { candidates } => candidates.clone(),
+            ChoicePayload::OrderCards { cards, .. } => cards.clone(),
+            ChoicePayload::PregameAction { eligible } => eligible.clone(),
+            ChoicePayload::PayManaAndCosts { methods, .. } => {
+                methods.iter().flat_map(|(_, o)| o.clone()).collect()
+            }
+            _ => Vec::new(),
+        };
+        Asked {
+            chooser: r.chooser,
+            given,
+            hidden: r.hidden && !openly_done(r, answer),
+            reveal_to: r.reveal_to.clone(),
+            offered,
+        }
+    }
+
+    /// Whether someone who sees what `subjects` see isn't told the answer: another player gave
+    /// it, it wasn't revealed to them, and the choice was hidden or among objects of which one
+    /// isn't `public`.
+    pub(crate) fn secret(
+        &self,
+        subjects: &std::collections::BTreeSet<PlayerId>,
+        public: impl Fn(ObjectId) -> bool,
+    ) -> bool {
+        !subjects.contains(&self.chooser)
+            && self.reveal_to.iter().all(|p| !subjects.contains(p))
+            && (self.hidden || self.offered.iter().any(|&o| !public(o)))
+    }
+}
+
+/// Whether `answer` is something that everyone sees a player do with priority. The request is
+/// hidden only because it lists what else they could do. Not seen are: which card is foretold
+/// (CR 116.2h) or cast face down, and that a window of CR 734.1 was passed.
+fn openly_done(r: &PendingChoiceRequest, answer: &ChoiceResponse) -> bool {
+    r.choice_type == ChoiceType::PriorityAction
+        && match answer {
+            ChoiceResponse::PassPriority => r.reason.cr != "CR 734.1",
+            ChoiceResponse::InitiateCast { cast_mode, .. } => {
+                !matches!(cast_mode.as_str(), "MORPH" | "DISGUISE")
+            }
+            ChoiceResponse::SpecialAction { kind, .. } => kind != "FORETELL",
+            _ => true,
+        }
 }
 
 /// The request well-formedness checked by [`ChoiceContext::ask`] before it publishes or replays
