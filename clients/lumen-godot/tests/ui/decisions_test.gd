@@ -46,7 +46,10 @@ func _check(name: String, got: Variant, want: Variant) -> void:
 func _make(kind: String, change := {}) -> Trial:
 	var t := Trial.new()
 	var ctx: Dictionary = change.get("ctx", (UiSamples.data.samples[kind] as Dictionary).get("ctx", {}))
-	t.d = ChoicePanel.create(UiSamples.request(kind, change), UiSamples.context(func(a: Variant) -> void: t.sent.append(a), ctx), {})
+	return _show(t, UiSamples.request(kind, change), ctx)
+
+func _show(t: Trial, request: Dictionary, ctx := {}) -> Trial:
+	t.d = ChoicePanel.create(request, UiSamples.context(func(a: Variant) -> void: t.sent.append(a), ctx), {})
 	root.add_child(t.d)
 	if t.d.layout == "dock": t.d.size = Vector2(288, 400)
 	return t
@@ -100,6 +103,22 @@ func _casting() -> void:
 	t = _make("CHOOSE_COSTS_AND_X")
 	_type(t, "99")
 	_check("costs out of range", t.d.confirm(), false)
+	# REQ-CAST-001: the panel starts from the engine's default answer, and all of it can be changed.
+	var own := {"configureCosts": {"alternative": 1, "additional": [1], "x": 3, "symbol_options": [0, 1], "harmonize": 3}}
+	var asked := UiSamples.request("CHOOSE_COSTS_AND_X", {"payload": {"alternativeCosts": ["Free", "Trade"], "additionalCosts": ["Boost", "Echo"],
+		"xRange": [1, 6], "symbolSlots": [["R", "U"], ["W", "B"]], "harmonizeCandidates": [2, 3]}})
+	asked.defaultOnTimeout = own
+	t = _show(Trial.new(), asked)
+	t.main()
+	_check("costs default", t.sent, [own])
+	_check("costs default marks", _all(t, "OptionRow").filter(func(r: OptionRow) -> bool: return r.button_pressed).map(func(r: OptionRow) -> String: return r.accessibility_name), ["Trade", "Echo", "Bramblehide Cub"])
+	_check("costs default values", [(_all(t, "Stepper")[0] as Stepper).value, (_all(t, "HSlider")[0] as HSlider).value], [3, 2.0])
+	_check("costs default halos", t.d.halos(), {"OBJ_2": "target", "OBJ_3": "selected", "OBJ_31": "source"})
+	_check("costs default symbols", _all(t, "Segments").map(func(s: Segments) -> Variant: return s.value), [0, 1])
+	t = _show(Trial.new(), asked)
+	for label: String in ["Regular cost", "Echo", "None", "Less: Value of X", "Symbol 2: W"]: t.press(label)
+	t.main()
+	_check("costs default changed", t.sent, [{"configureCosts": {"alternative": null, "additional": [], "x": 2, "symbol_options": [0, 0], "harmonize": null}}])
 	t = _make("DIVIDE_VALUE")
 	_check("divide incomplete", t.d.confirm(), false)
 	t.d.pick("PLAYER_2")
@@ -111,6 +130,8 @@ func _casting() -> void:
 	t = _make("DIVIDE_VALUE", {"payload": {"total": 3, "recipients": [[FOE, 1]]}})
 	t.main()
 	_check("divide single", t.sent, [{"submitDivision": {"assignments": [[FOE, 3]]}}])
+
+func _all(t: Trial, type: String) -> Array: return t.d.find_children("*", type, true, false)
 
 func _type(t: Trial, text: String) -> void:
 	var edit := t.d.find_children("*", "LineEdit", true, false)[0] as LineEdit
