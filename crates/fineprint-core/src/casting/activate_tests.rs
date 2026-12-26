@@ -235,6 +235,8 @@ pub(super) struct Fake {
     pool: ManaPool,
     prng: Pcg64Dxsm,
     fail_apply: bool,
+    /// Actions on these objects fail, although they are listed.
+    refused: BTreeSet<ObjectId>,
     /// Paying a cost item fails with this error.
     fault: Option<ChoiceError>,
     noted: Vec<ChoiceError>,
@@ -293,6 +295,7 @@ impl Fake {
             pool: ManaPool::new(),
             prng: Pcg64Dxsm::from_u64_seed(5),
             fail_apply: false,
+            refused: BTreeSet::new(),
             fault: None,
             noted: Vec::new(),
             random_repeat: false,
@@ -771,7 +774,7 @@ impl CostHost for Fake {
         action: &CostAction,
         objects: &[ObjectId],
     ) -> Result<ManaActivation, PayError> {
-        if self.fail_apply {
+        if self.fail_apply || objects.iter().any(|id| self.refused.contains(id)) {
             return Err(PayError::Illegal("refused".to_owned()));
         }
         if let Some(actions) = &mut self.deferred {
@@ -2930,4 +2933,33 @@ fn req_cast_001_a_pool_for_two_waterbend_items() {
     assert!(!pays(&fake, &[&bend, &bend]));
     fake.pool.add(ManaUnit::new(ManaType::Colorless, o(60)));
     assert!(pays(&fake, &[&bend, &bend]));
+}
+
+/// REQ-CAST-001, CR 118.3, 118.11, 601.2h: an offer counts only what the host really performs. If it
+/// refuses to move the objects with the lowest ids, others may do; if it refuses all, nothing pays.
+#[test]
+fn req_cast_001_an_offer_is_paid_on_a_scratch_board() {
+    let cost = composite(vec![sacrifice(any_sel(), 1), sacrifice(creature_sel(), 1)]);
+    for movers in [Some(vec![]), Some(ids(&[12])), Some(ids(&[11, 12])), None] {
+        for (refused, payable_now) in [
+            (vec![], true),
+            (vec![13], true),
+            (vec![13, 14], true),
+            (vec![12, 13, 14], false),
+            (vec![11, 12], false),
+        ] {
+            let mut fake = Fake::new();
+            fake.movers = movers.clone();
+            fake.refused = set(&refused);
+            let got = payable(
+                &fake,
+                p(1),
+                o(SOURCE),
+                o(SOURCE),
+                &[&cost],
+                &mut Budget::new(),
+            );
+            assert_eq!(got, payable_now, "{movers:?} {refused:?}");
+        }
+    }
 }

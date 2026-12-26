@@ -1048,6 +1048,8 @@ struct Model {
     purpose: SpendPurpose,
     /// Whether objects can be tapped and mana spent in other ways before the payment.
     loose: bool,
+    /// Whether something that the search doesn't see can tap the source before its {Q}.
+    tapped_first: bool,
     /// The objects that only the last leaf may move.
     barred: Vec<usize>,
     /// The last leaf.
@@ -1100,6 +1102,12 @@ impl Model {
             Item::Random { selector, .. } => reads_status(selector),
             _ => false,
         };
+        // A source that is untapped now is in the lists that need that.
+        let untaps = untaps
+            && (board.is_tapped(source)
+                || !board
+                    .eligible(player, source, &CostAction::Untap, None)
+                    .is_empty());
         let other = (untaps || items.iter().any(by_status))
             .then(|| board.with_status_changed(player))
             .flatten();
@@ -1396,6 +1404,7 @@ impl Model {
             start,
             purpose: board.purpose(player, id),
             loose,
+            tapped_first: loose,
             barred: Vec::new(),
             last: leaves.len().saturating_sub(1),
         })
@@ -1449,12 +1458,12 @@ impl Model {
     }
 
     /// Whether the source can pay `symbol` in its turn. While the search is loose, making mana may
-    /// have tapped it for {Q}.
+    /// have tapped it for {Q}, if it can.
     fn symbol_ready(&self, paid: &Paid, symbol: &CostAction, tapped: bool) -> bool {
         self.symbol_payable(
             paid,
             symbol,
-            tapped || self.loose && *symbol == CostAction::Untap,
+            tapped || self.tapped_first && *symbol == CostAction::Untap,
         )
     }
 
@@ -2106,46 +2115,6 @@ fn board_options<S: CostHost + PayState>(
     }
 }
 
-/// Whether `picked` is a way to pay `item` on `board`.
-fn still_offered<S: CostHost + PayState>(
-    board: &S,
-    by: Payer,
-    item: &Item<'_>,
-    own: &OwnSymbols,
-    picked: &[ObjectId],
-) -> bool {
-    let all_in = |ids: &[ObjectId]| picked.iter().all(|id| ids.contains(id));
-    match item {
-        Item::Forage if picked.len() == 3 => all_in(&forage_cards(board, by)),
-        Item::Pick { .. } | Item::Forage | Item::Waterbend(_) => {
-            let order = board_order(board, by, item, own, all_in);
-            let picked_weight = |(id, weight): (&ObjectId, &i128)| match picked.contains(id) {
-                true => *weight,
-                false => 0,
-            };
-            let total: i128 = order
-                .objects
-                .iter()
-                .zip(order.weights.iter())
-                .map(picked_weight)
-                .sum();
-            all_in(&order.objects)
-                && match item {
-                    Item::Pick {
-                        goal: Goal::Total(n) | Goal::Power(n),
-                        ..
-                    } => total >= *n,
-                    Item::Pick {
-                        goal: Goal::Count(n),
-                        ..
-                    } => u64::try_from(picked.len()).is_ok_and(|have| have == *n),
-                    _ => true,
-                }
-        }
-        _ => true,
-    }
-}
-
 /// Pays `leaf` on `board` with `picked`, which [`board_options`] offers.
 fn pay_leaf<S: CostHost + PayState>(
     board: &mut S,
@@ -2251,7 +2220,9 @@ impl OnBoards<'_> {
         }
     }
 
-    /// Whether `picks` really pay everything.
+    /// Whether `picks` really pay everything: the state can refuse to perform an action on an object
+    /// that it lists, for instance because a replacement effect fails (CR 118.11). Which objects are
+    /// listed isn't looked at again, because the model knows that wherever this is asked.
     fn confirm<S: CostHost + PayState>(
         &self,
         state: &S,
@@ -2264,9 +2235,6 @@ impl OnBoards<'_> {
             self.arrive(at, &mut own);
             let item = self.item(&board, at);
             let picked = picks.get(at).map(Vec::as_slice).unwrap_or_default();
-            if !still_offered(&board, self.by, &item, &own, picked) {
-                return Ok(false);
-            }
             budget.state()?;
             match self.pay(&mut board, &mut own, at, &item, picked) {
                 Turn::Paid => {}
@@ -2624,7 +2592,16 @@ pub(crate) fn outlook<S: CostHost + PayState>(
     let leaves = flatten(items.iter().copied(), source, tracked);
     let own = Symbols::before(state, source, tracked, &leaves);
     // An item that can't be paid whatever is picked leaves no model.
-    let model = Model::new(state, by, &leaves, &own, None, true);
+    let mut model = Model::new(state, by, &leaves, &own, None, true);
+    if let Some(model) = &mut model
+        && leaves.iter().any(|leaf| leaf.node == CostAST::UntapSource)
+    {
+        // CR 107.6: waterbend or an ability of its own can tap the source before its {Q}.
+        let bends = |leaf: &Leaf| matches!(leaf.node, CostAST::Waterbend { .. });
+        let abilities = || state.available_mana_abilities(player);
+        model.tapped_first =
+            leaves.iter().any(bends) || abilities().iter().any(|(id, _)| *id == source);
+    }
     if let Some(model) = &model {
         match search(model, None, budget, &mut |_, _| Ok(true)) {
             Err(LimitReached) => return Outlook::Open,

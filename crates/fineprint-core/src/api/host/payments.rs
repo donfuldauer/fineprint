@@ -1084,7 +1084,43 @@ impl World {
         Some((scratch, request))
     }
 
+    /// Whether `total` can be paid, with whatever mana abilities the player activates first.
     fn can_pay_total(&self, req: &CastRequest, proposal: &Proposal, total: &LockedCost) -> bool {
+        self.can_pay_as_it_is(req, proposal, total)
+            || self
+                .with_source_tapped_for_mana(req, total)
+                .is_some_and(|board| board.can_pay_as_it_is(req, proposal, total))
+    }
+
+    /// CR 107.6, 601.2g: an untapped source that has to pay {Q} can be tapped for mana first, also
+    /// for mana that nothing needs. `None` if that is no way: the cost has no mana to pay, so that
+    /// no mana ability can be activated, or the source has no ability that taps and leaves it.
+    fn with_source_tapped_for_mana(&self, req: &CastRequest, total: &LockedCost) -> Option<World> {
+        let (player, id) = (req.caster, req.object);
+        if !self.request_symbols(req)?.untaps() || self.permanents.get(id)?.status().tapped {
+            return None;
+        }
+        let ManaPart::Payable(mana) = total.mana() else {
+            return None;
+        };
+        if mana.is_zero() && waterbend_mana(total.other()).is_zero() {
+            return None;
+        }
+        let sources = self.mana_sources(player);
+        let ability = sources.iter().find(|s| {
+            s.source == id
+                && s.uses_tap
+                && !self.mana_ability_uses_up_source(player, id, &s.ability_id)
+        })?;
+        let mut board = self.clone();
+        board
+            .activate_mana_ability(player, id, &ability.ability_id)
+            .ok()?;
+        Some(board)
+    }
+
+    /// [`World::can_pay_total`] with only the mana abilities that make mana the cost needs.
+    fn can_pay_as_it_is(&self, req: &CastRequest, proposal: &Proposal, total: &LockedCost) -> bool {
         let ManaPart::Payable(cost) = total.mana() else {
             return false;
         };

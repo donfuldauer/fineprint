@@ -648,8 +648,7 @@ fn symbols(n: usize) -> Vec<Value> {
 
 /// REQ-CAST-001, REQ-API-002, CR 601.2h: a cost with up to four {T} and {Q} lets its source pay
 /// them early and move. One with more is offered, asked about and paid as if they could only be
-/// paid in their turn, which needs another object to move. At top level it is not offered if it
-/// has both, because one of them can't be paid now.
+/// paid in their turn, which needs another object to move, at top level too (#448).
 #[test]
 fn req_cast_001_more_than_four_symbols_are_not_paid_early() {
     for n in 2..=6 {
@@ -661,10 +660,6 @@ fn req_cast_001_more_than_four_symbols_are_not_paid_early() {
             assert_eq!(offered_alone(cost, false), within, "{n}");
             let (mut g, id) = Game::probe(cost);
             let one = g.spawn(OTHER);
-            if !within && cost == &direct {
-                assert!(!g.offered(id, "go"), "{n}");
-                continue;
-            }
             if within {
                 assert_eq!(candidates(&g.begin(id)), [one, id], "{n}");
                 g.answer(pick(&[id]));
@@ -782,21 +777,22 @@ fn req_cast_001_the_source_never_pays_a_tap_pick() {
 }
 
 /// REQ-CAST-001, CR 601.2h, 107.6: a source that has to be tapped before it can pay {Q} may be
-/// tapped for another part of the cost. That was offered before and stays on offer. At top level it
-/// was not, and still isn't: the source has to be tapped when the ability is offered.
+/// tapped for another part of the cost, at top level and inside a COMPOSITE (#448).
 #[test]
 fn req_cast_001_a_source_tapped_for_a_cost_pays_its_untap_symbol() {
     let costs = json!([tap_artifact(), untap()]);
-    assert!(!offered_alone(&costs, false));
-    let cost = json!([composite(costs)]);
-    let (mut g, id) = Game::probe(&cost);
-    g.pay(id);
-    assert_eq!(g.events_of(id), ["tap", "untap"]);
+    for cost in [costs.clone(), json!([composite(costs)])] {
+        let (mut g, id) = Game::probe(&cost);
+        g.pay(id);
+        assert_eq!(g.events_of(id), ["tap", "untap"]);
+    }
     // Nor does a later {T} that could be paid now keep it back.
-    let cost = json!([composite(json!([tap_artifact(), untap(), tap()]))]);
-    let (mut g, id) = Game::probe(&cost);
-    g.pay(id);
-    assert_eq!(g.events_of(id), ["tap", "untap", "tap"]);
+    let costs = json!([tap_artifact(), untap(), tap()]);
+    for cost in [costs.clone(), json!([composite(costs)])] {
+        let (mut g, id) = Game::probe(&cost);
+        g.pay(id);
+        assert_eq!(g.events_of(id), ["tap", "untap", "tap"]);
+    }
 }
 
 /// REQ-DSL-007, REQ-DSL-014, CR 702.184a: an ability still knows the one creature tapped for its

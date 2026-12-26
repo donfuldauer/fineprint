@@ -2032,17 +2032,10 @@ impl ActionHost for World {
                 {
                     continue;
                 }
-                // CR 107.5, 107.6. The first symbol decides: {T} makes a later {Q} payable. In a
-                // cost with too many symbols each has to be payable now.
+                // CR 107.5, 107.6, 118.3. Only a {Q} of the cost can untap a source for its {T}, and
+                // only a permanent can pay either. Everything else the search for a payment decides.
                 let own = casting::OwnSymbols::of(object, &a.cost);
-                let mut symbols = a
-                    .cost
-                    .iter()
-                    .filter(|c| matches!(c, CostAST::TapSource | CostAST::UntapSource))
-                    .take(if own.over_limit() { usize::MAX } else { 1 });
-                if symbols.any(|symbol| {
-                    perm.is_none_or(|p| p.status().tapped == (*symbol == CostAST::TapSource))
-                }) {
+                if own.is_due() && perm.is_none_or(|p| p.status().tapped && !own.untaps()) {
                     continue;
                 }
                 if !self.activatable(&req) {

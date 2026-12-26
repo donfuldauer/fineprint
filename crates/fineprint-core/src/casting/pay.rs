@@ -797,8 +797,8 @@ pub(crate) fn waterbend_mana(items: &[CostAST]) -> ManaComponent {
 }
 
 /// Whether the pool as it is now pays `mana` and, with the permanents that can be tapped for
-/// them, the waterbend items (CR 601.2g, 701.67a). If there are any, what they tap must leave the
-/// other items payable ([`PayState::pool_pays_items`]).
+/// them, the waterbend items (CR 601.2g, 701.67a). If there are any, or a {Q}, all items must be
+/// payable as the permanents are now ([`PayState::pool_pays_items`]).
 fn mana_is_payable<S: PayState>(
     state: &S,
     player: PlayerId,
@@ -810,7 +810,8 @@ fn mana_is_payable<S: PayState>(
     let Some(plan) = plan_payment(state.mana_pool(player), mana, purpose) else {
         return false;
     };
-    if waterbend_mana(items).is_zero() {
+    // CR 107.6: a source that has to pay {Q} may have to be tapped for mana first.
+    if waterbend_mana(items).is_zero() && !untaps_source(items) {
         return true;
     }
     let mut scratch = state.clone();
@@ -820,6 +821,15 @@ fn mana_is_payable<S: PayState>(
         stack_object,
         &payment_order(&scratch, player, items),
     )
+}
+
+/// Whether a {Q} is among `items`, also inside COMPOSITE items.
+fn untaps_source(items: &[CostAST]) -> bool {
+    items.iter().any(|item| match item {
+        CostAST::UntapSource => true,
+        CostAST::Composite { costs } => untaps_source(costs),
+        _ => false,
+    })
 }
 
 /// CR 601.2h: `items` in the order they are paid in: those with random elements or

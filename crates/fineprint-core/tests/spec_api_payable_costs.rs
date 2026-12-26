@@ -1448,6 +1448,129 @@ fn req_cast_001_an_untapped_source_pays_for_waterbend() {
     assert!(!g.offered(id, "go"));
 }
 
+/// A match with the probe, an artifact with `cost` and a mana ability if `mana`, tapped or not.
+fn artifact_source(cost: &Value, tapped: bool, mana: bool) -> (Game, ObjectId) {
+    let mut abilities = vec![go(cost)];
+    if mana {
+        abilities.push(mana_ability());
+    }
+    let mut g = Game::new(vec![card(PROBE, &["Artifact"], &[], json!(abilities))]);
+    let id = g.spawn(PROBE);
+    g.set_tapped(id, tapped);
+    (g, id)
+}
+
+/// REQ-CAST-001, CR 107.6, 601.2h, 701.26a, 701.67a: "tap an untapped artifact, {Q}" and
+/// "waterbend {1}, {Q}" with an untapped source: the source is tapped for the first part, alone and
+/// next to another artifact, because it has to be tapped for its {Q}.
+#[test]
+fn req_cast_001_a_source_is_tapped_for_a_part_and_untapped() {
+    for tapping in [tap_objects(artifacts()), waterbend()] {
+        for cost in shapes(json!([tapping, untap()])) {
+            for others in [0, 1] {
+                let (mut g, id) = artifact_source(&cost, false, false);
+                for _ in 0..others {
+                    g.spawn(OTHER);
+                }
+                g.pay(id);
+                assert_eq!(g.log, [("tap", id.get()), ("untap", id.get())], "{cost}");
+                assert!(!g.tapped(id), "{cost}");
+            }
+        }
+    }
+}
+
+/// REQ-CAST-001, CR 107.5, 107.6, 118.3: own symbols that the status of the source doesn't allow
+/// are refused, whatever else the source could be tapped for later.
+#[test]
+fn req_cast_001_symbols_that_cannot_be_paid_are_refused() {
+    let artifact = || tap_objects(artifacts());
+    for (items, tapped) in [
+        (json!([tap()]), true),
+        (json!([untap()]), false),
+        (json!([tap(), tap()]), false),
+        (json!([tap(), tap()]), true),
+        (json!([untap(), untap()]), false),
+        (json!([untap(), untap()]), true),
+        (json!([untap(), artifact()]), false),
+        (json!([tap(), untap(), untap()]), false),
+        (json!([tap(), untap(), tap(), untap(), tap(), tap()]), false),
+        (json!([artifact(), untap(), untap()]), false),
+    ] {
+        for cost in shapes(items) {
+            // Without mana to pay, the mana ability of the source can't be activated.
+            let (g, id) = artifact_source(&cost, tapped, true);
+            assert!(!g.offered(id, "go"), "{tapped} {cost}");
+        }
+    }
+}
+
+/// REQ-CAST-001, CR 107.6, 118.3: a cost with more than four own symbols is offered if each can be
+/// paid in its turn, and only then.
+#[test]
+fn req_cast_001_many_symbols_after_a_tap() {
+    let five = [untap(), tap(), untap(), tap(), untap()];
+    let with = |first: Value| json!([&[first][..], &five].concat());
+    for cost in shapes(with(tap_objects(artifacts()))) {
+        let (mut g, id) = artifact_source(&cost, false, false);
+        g.pay(id);
+        assert_eq!(g.log.len(), 6, "{cost}");
+        assert!(!g.tapped(id));
+    }
+    for cost in shapes(with(tap_objects(creatures()))) {
+        let (mut g, id) = artifact_source(&cost, false, false);
+        g.spawn(SMALL);
+        assert!(!g.offered(id, "go"), "{cost}");
+        g.set_tapped(id, true);
+        g.pay(id);
+    }
+}
+
+/// REQ-CAST-001, CR 107.6, 601.2g: "{1}, {Q}" with an untapped source: its own mana ability taps
+/// it. Mana from elsewhere leaves it untapped, so payment isn't automatic until it is tapped too.
+#[test]
+fn req_cast_001_a_source_tapped_for_mana_pays_its_untap_symbol() {
+    let mana_cost = json!({"cost":"PAY_MANA","mana":"{1}"});
+    let cost = json!([mana_cost, untap()]);
+    let auto = |g: &Game| match g.request().payload {
+        ChoicePayload::PayManaAndCosts { auto_pay, .. } => auto_pay,
+        other => panic!("not the payment: {other:?}"),
+    };
+    let make = |source: ObjectId| R::PayCosts {
+        auto_pay: false,
+        methods: vec![],
+        mana_abilities: vec![(source, "m".to_owned())],
+    };
+    let (g, id) = artifact_source(&cost, false, false);
+    assert!(!g.offered(id, "go"));
+    for font_first in [false, true] {
+        let (mut g, id) = artifact_source(&cost, false, true);
+        let font = font_first.then(|| g.spawn(FONT));
+        g.begin(id);
+        assert!(!auto(&g));
+        if let Some(font) = font {
+            g.answer(make(font));
+            assert!(!auto(&g), "the {{1}} is there, but {{Q}} can't be paid");
+        }
+        g.answer(make(id));
+        assert!(auto(&g));
+        g.settle();
+        assert_eq!((g.life(), g.tapped(id)), (21, false));
+    }
+    // The mana was there before.
+    let (mut g, id) = artifact_source(&cost, false, true);
+    let font = g.spawn(FONT);
+    g.answer(R::Activate {
+        object: font,
+        ability_id: "m".into(),
+    });
+    g.begin(id);
+    assert!(!auto(&g));
+    g.answer(make(id));
+    g.settle();
+    assert_eq!((g.life(), g.tapped(id)), (21, false));
+}
+
 /// REQ-CAST-001, CR 601.2g, 601.2h: making the mana can put a card where an item looks for it.
 #[test]
 fn req_cast_001_a_mana_source_can_pay_another_item() {
