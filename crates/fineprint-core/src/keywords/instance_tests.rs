@@ -9,7 +9,7 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use fineprint_dsl::ability::KeywordInstanceAST;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::instance::EngineKeywords;
 use super::test_support::kw;
@@ -323,17 +323,24 @@ fn req_ing_008_hostile_parameters() {
     let node = json!({"cost": "PAY_MANA", "mana": "{1}"});
     let costs = json!(vec![node; 60_000]);
     let text = "{1}".repeat(60_000);
-    let deep = (0..5_000).fold(json!("{1}"), |v, _| json!([v]));
+    // Built and moved, never passed to `json!` or cloned: both recurse over every level with
+    // large frames and overflow the test thread's stack in an unoptimised build.
+    let deep = || (0..5_000).fold(json!("{1}"), |v, _| Value::Array(vec![v]));
     for id in [
         "MORPH", "SUSPEND", "PLOT", "DISGUISE", "FORETELL", "EQUIP", "WARD",
     ] {
-        let with = |cost: &Value| match id {
-            "SUSPEND" => json!({"n": 2, "cost": cost}),
-            _ => json!({ "cost": cost }),
+        let with = |cost: Value| {
+            let mut params = Map::from_iter([("cost".to_owned(), cost)]);
+            if id == "SUSPEND" {
+                params.insert("n".to_owned(), json!(2));
+            }
+            Value::Object(params)
         };
-        assert_eq!(check(id, with(&costs)), Ok(()), "{id}");
-        let _ = check(id, with(&json!(text)));
-        refused(id, id, &with(&deep));
+        assert_eq!(check(id, with(costs.clone())), Ok(()), "{id}");
+        let _ = check(id, with(json!(text)));
+        let why = check(id, with(deep())).expect_err(id);
+        assert!(why.contains(id), "{id}: {why}");
+        assert!(why.contains("parameter"), "{id}: {why}");
     }
     // A linear congruential generator, so that every run is the same.
     let mut seed = 450_u32;
