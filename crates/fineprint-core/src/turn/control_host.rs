@@ -135,8 +135,11 @@ impl RestartHost for World {
         self.starting_player = None;
         // CR 800.4a. A departure during this resolution is still to be applied in the new game.
         let departures = std::mem::take(&mut self.play.nested_departures);
+        // REQ-API-004. A determinized fork stays one.
+        let viewers = self.play.viewers.take();
         self.play = Play {
             nested_departures: departures,
+            viewers,
             digital: self.play.digital.restarted(),
             ..Play::default()
         };

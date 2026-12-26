@@ -743,14 +743,26 @@ impl World {
     }
 }
 
-impl Transactional for World {
-    fn state_hash(&self) -> Digest {
+impl World {
+    /// The state hash in the match checkpoint and in the key of a determinized fork, and so in its
+    /// save. For a determinized fork it leaves out what its viewers aren't told of the abilities on
+    /// the stack (REQ-API-004, CR-098). What stays inside the engine compares the full
+    /// [`Transactional::state_hash`].
+    pub(super) fn checkpoint_hash(&self) -> Digest {
+        self.hash_state(self.play.viewers.is_some())
+    }
+
+    fn hash_state(&self, sampled: bool) -> Digest {
         let mut out = Vec::new();
         self.game.state_hash().encode_canonical(&mut out);
         self.zones.encode_canonical(&mut out);
         self.permanents.encode_records(&mut out);
         self.events.encode_canonical(&mut out);
-        self.play.encode(&self.permanents, &mut out);
+        if sampled {
+            self.play.encode_told(&self.permanents, &mut out);
+        } else {
+            self.play.encode(&self.permanents, &mut out);
+        }
         // CR 615.7. A shield keeps its remaining amount only in the registry.
         if !self.replacements.is_empty() {
             out.extend_from_slice(b"replacements");
@@ -770,6 +782,12 @@ impl Transactional for World {
             }
         }
         sha256(&out)
+    }
+}
+
+impl Transactional for World {
+    fn state_hash(&self) -> Digest {
+        self.hash_state(false)
     }
 
     fn priority_player(&self) -> Option<PlayerId> {
@@ -1713,17 +1731,19 @@ impl TurnHost for World {
 pub(super) fn advance(w: &mut World, choices: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
     // The newest command temporarily interrupts the previous decision.
     // Resume the unfinished action after its edits have settled.
-    for edit in std::mem::take(&mut w.play.interventions).into_iter().rev() {
+    w.play.open.edits = std::mem::take(&mut w.play.interventions);
+    while let Some(edit) = w.play.open.edits.last().cloned() {
         w.intervene(&edit, choices)?;
         if w.game_over.is_some() {
             return Ok(());
         }
-        choices.resume_interrupted(edit.answers);
+        choices.resume_interrupted(edit.answers, &edit.given);
+        w.play.open.edits.pop();
     }
     if w.game_over.is_some() {
         return Ok(());
     }
-    let Some(mut scheduler) = w.scheduler.take() else {
+    let Some(scheduler) = w.scheduler.take() else {
         let options = w.start.clone();
         let mut cursor = w.play.opening.take();
         let result = crate::turn::start::run_from_cursor(w, &options, choices, &mut cursor);
@@ -1734,6 +1754,23 @@ pub(super) fn advance(w: &mut World, choices: &mut ChoiceContext<'_>) -> Result<
         w.scheduler = Some(TurnScheduler::new(report.starting_player));
         return Ok(());
     };
+    // REQ-NFR-006, CR 614.10. A question asked between two turns belongs to no turn. The next run
+    // selects the turn again, so the recorded world has the turns and skips as they were before.
+    let before = w.play.suspended.is_none().then(|| scheduler.clone());
+    let result = take_turn(w, scheduler, choices);
+    if result.is_err() && w.scheduler.is_none() {
+        w.scheduler = before;
+    }
+    result
+}
+
+/// The rest of the current turn if it was suspended, otherwise the next one. Puts the scheduler
+/// back once a turn began or none is left.
+fn take_turn(
+    w: &mut World,
+    mut scheduler: TurnScheduler,
+    choices: &mut ChoiceContext<'_>,
+) -> Result<(), Interrupt> {
     scheduler.set_teams(crate::format::paired::teams(&w.game));
     let registry = TurnBasedRegistry::standard();
     if let Some(choice) = w.play.suspended.take() {
@@ -1807,6 +1844,14 @@ pub(super) fn read_tap(tap: &Tap) -> Option<World> {
     tap.lock().unwrap_or_else(PoisonError::into_inner).clone()
 }
 
+/// Who decides at the question for `chooser` whose world the tap holds (CR 724.5).
+pub(super) fn decided(tap: &Tap, chooser: PlayerId) -> crate::choice::Decided {
+    let world = tap.lock().unwrap_or_else(PoisonError::into_inner);
+    let control = world.as_ref().map(|w| &w.play.control);
+    let decider = control.map_or(chooser, |control| control.controller_of(chooser));
+    crate::choice::Decided { chooser, decider }
+}
+
 /// Empties the tap.
 pub(super) fn take_tap(tap: &Tap) -> Option<World> {
     tap.lock().unwrap_or_else(PoisonError::into_inner).take()
@@ -1841,14 +1886,42 @@ pub(super) fn procedure(tap: Tap) -> Procedure {
             crate::format::subgames::enabled(&w.format).then(|| Arc::new(Mutex::new(None)));
         w.play.unfinished = Some(Default::default());
         w.play.decision = None;
+        w.play.last_decision = None;
+        w.play.open = Default::default();
+        w.play.decided = Vec::new();
+        let left = w.play.nested_departures.clone();
+        let given = std::mem::take(&mut w.play.given);
+        let sampled = w.play.viewers.is_some();
+        if sampled {
+            choices.watch(given);
+        }
         let result = advance(w, choices);
         let checkpoint = w.play.child_checkpoint.take();
-        w.apply_nested_losses(choices.next_request_id().get())?;
+        let now = choices.next_request_id().get();
+        w.apply_nested_losses(now)?;
+        let edits = std::mem::take(&mut w.play.open.edits);
         if matches!(result, Err(Interrupt::Pending(_))) {
-            let pending = checkpoint
+            let mut pending = checkpoint
                 .as_ref()
                 .and_then(read_tap)
                 .unwrap_or_else(|| w.clone());
+            // REQ-NFR-006. A departure at the decision itself is in the world already.
+            let last = w.play.last_decision;
+            let from = last.unwrap_or(0);
+            pending.play.open = play::OpenAction {
+                answers: choices.answers_since(from).to_vec(),
+                departures: left
+                    .into_iter()
+                    .filter(|&(at, _)| at <= now && last.is_none_or(|last| at > last))
+                    .map(|(at, p)| (at - from, p))
+                    .collect(),
+                edits,
+            };
+            if sampled {
+                pending.play.decided = choices.decided_since(from).to_vec();
+                // A run that begins at this question gets the answers that are still to come.
+                pending.play.given = choices.given_left().to_vec();
+            }
             write_tap(&tap, Some(pending));
         }
         result
