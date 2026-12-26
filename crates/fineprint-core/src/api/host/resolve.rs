@@ -1164,6 +1164,7 @@ impl World {
             self.play.hooks.storm.remove(&source);
         }
         self.play.slots.remove(&id);
+        self.play.trigger_modes.remove(&id);
         self.play.flip_snapshot.remove(&id);
         self.play.proposals.remove(&id);
     }

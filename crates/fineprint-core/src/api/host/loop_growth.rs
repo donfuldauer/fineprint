@@ -232,6 +232,15 @@ impl World {
             child_checkpoint: _,
             unfinished: _,
             decision: _,
+            // Which question the run came from, and what a recorded world adds for the match
+            // checkpoint and for forks (CR-098). No check and nothing that a check carries out
+            // reads them.
+            last_decision: _,
+            open: _,
+            given: _,
+            decided: _,
+            viewers: _,
+            trigger_modes: _,
             child_seed: _,
             inline_subgames: _,
             returned_children: _,
@@ -244,6 +253,7 @@ impl World {
             opening: _,
             suspended: _,
             injections: _,
+            told_injections: _,
             interventions: _,
             checkpoints: _,
             resume: _,

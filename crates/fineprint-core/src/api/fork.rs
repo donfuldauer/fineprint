@@ -8,9 +8,6 @@ use crate::fork::{
     ForkComponents, ForkContext, ForkRequest, UnknownCardPrior, fork_assignments, identifies_card,
     physical_cards,
 };
-use crate::txn::Transactional;
-use fineprint_base::encode::CanonicalEncode;
-use fineprint_base::hash::sha256;
 use fineprint_base::ids::{CardId, ObjectId};
 use std::collections::BTreeSet;
 
@@ -75,7 +72,11 @@ impl Root {
         }
         let mut child = Session::from_world(origin, self.world.clone(), Some(Arc::clone(self)))?;
         for (base, answers) in &self.parents {
-            child.parents.push(suspended_parent(base, answers)?.0);
+            // REQ-API-004. From the sampled game, never from the real one.
+            let (chunk, _) = suspended_parent(base, answers)?;
+            // Not its own checkpoint, because the sample can still tell more of the real game.
+            let checkpoint = sha256(b"fineprint-sampled-parent");
+            child.parents.push(Parent { chunk, checkpoint });
         }
         child.shortcut.clone_from(&self.shortcut);
         child.excluded.clone_from(&self.excluded);
@@ -108,7 +109,9 @@ impl RulesEngine {
         let suspended = parent
             .parents
             .iter()
-            .map(|chunk| suspended_parent(chunk.base(), chunk.answers()).map(|(_, world)| world))
+            .map(|Parent { chunk, .. }| {
+                suspended_parent(chunk.base(), chunk.answers()).map(|(_, world)| world)
+            })
             .collect::<Result<Vec<_>, _>>()?;
         // A child also shows cards that its unfinished resolution brought out.
         let pending = parent.chunk.as_ref().and_then(Chunk::pending);
@@ -121,20 +124,26 @@ impl RulesEngine {
         {
             linked = observed_links(child, viewer, &linked)?;
         }
+        let excluded = known_exclusion(parent, viewer);
         let mut parents = Vec::with_capacity(suspended.len());
         let mut keys = Vec::new();
-        for (index, (chunk, live)) in parent.parents.iter().zip(&suspended).enumerate() {
-            let (base, answers) = self.sample_world(live, Some(chunk), viewer, &opts, &linked)?;
+        for (index, (Parent { chunk, .. }, live)) in
+            parent.parents.iter().zip(&suspended).enumerate()
+        {
+            let (mut base, answers) =
+                self.sample_world(live, Some(chunk), viewer, &opts, &linked)?;
+            base.play.begin_sample(viewer);
             let (_, resumed) = suspended_parent(&base, &answers)?;
             verify_hands(live, &resumed, viewer)?;
             let child = suspended.get(index + 1).unwrap_or(&parent.live);
             linked = inherited_links(child, &resumed)?;
-            root_key(&base, parent, &answers)?.encode_canonical(&mut keys);
+            root_key(&base, parent, &answers, excluded)?.encode_canonical(&mut keys);
             parents.push((base, answers));
         }
-        let (world, prefix) =
+        let (mut world, prefix) =
             self.sample_world(&parent.live, parent.chunk.as_ref(), viewer, &opts, &linked)?;
-        let mut key = root_key(&world, parent, &prefix)?;
+        world.play.begin_sample(viewer);
+        let mut key = root_key(&world, parent, &prefix, excluded)?;
         if !keys.is_empty() {
             key.encode_canonical(&mut keys);
             key = sha256(&keys).to_hex();
@@ -146,7 +155,7 @@ impl RulesEngine {
             parents,
             sandboxed,
             shortcut: parent.shortcut.clone(),
-            excluded: parent.excluded.clone(),
+            excluded: excluded.cloned(),
             world,
         });
         let child = root.open(root.origin())?;
@@ -252,6 +261,7 @@ impl RulesEngine {
         );
         let names = SecretNames::sample(&mut world, live, &hidden);
         prune_departed(&mut world, viewer);
+        sample_returned(&mut world, &hidden, linked);
         world.prune_digital(&hidden);
         world.play.domain.clear();
         world.play.checkpoints.clear();
@@ -773,6 +783,12 @@ fn continuation(
         // CR 103.1. Everyone already knows who plays first.
         anchor.start.starting_player = sampled.starting_player;
     }
+    // Those of the same resolution, which are the last ones.
+    let returned = sampled.play.returned_children;
+    let earlier = anchor.play.returned_children.len();
+    let earlier = earlier.saturating_sub(returned.len());
+    anchor.play.returned_children.truncate(earlier);
+    anchor.play.returned_children.extend(returned);
     anchor.defs = sampled.defs;
     anchor.catalog = sampled.catalog;
     anchor.prune_digital(hidden);
@@ -805,21 +821,22 @@ fn continuation(
     for mut edit in std::mem::take(&mut anchor.play.interventions) {
         let original = edit.clone();
         if !edit.answers.is_empty() {
-            edit.answers = if setup {
+            let prefix = if setup {
                 setup_prefix(&anchor, &source, viewer, &edit.answers, names)?
             } else {
-                sampled_prefix(&mut anchor, &source, viewer, &edit.answers, shown)?.0
-            }
-            .answers()
-            .to_vec();
+                sampled_prefix(&mut anchor, &source, viewer, &edit.answers, shown)?
+            };
+            edit.answers = prefix.chunk.answers().to_vec();
+            edit.given = prefix.decided;
         }
         source.play.interventions.push(original);
         anchor.play.interventions.push(edit);
     }
     let invalid = || ApiError::IllegalResponse("sample cannot resume this action".into());
     if setup {
-        let probe = setup_prefix(&anchor, &source, viewer, chunk.answers(), names)?;
-        return Ok((anchor, probe.answers().to_vec()));
+        let prefix = setup_prefix(&anchor, &source, viewer, chunk.answers(), names)?;
+        anchor.play.given = prefix.decided;
+        return Ok((anchor, prefix.chunk.answers().to_vec()));
     }
     let subjects = source.play.control.viewing_players(viewer);
     let hidden = |r: &PendingChoiceRequest| hidden_window(r, &subjects);
@@ -830,15 +847,18 @@ fn continuation(
     for _ in 0..SHOWN_ATTEMPTS {
         let mut start = anchor.clone();
         let answers = &chunk.answers()[index..];
-        if let Ok((probe, world)) = sampled_prefix(&mut start, &source, viewer, answers, shown) {
+        if let Ok(prefix) = sampled_prefix(&mut start, &source, viewer, answers, shown) {
+            let (probe, world) = (&prefix.chunk, &prefix.world);
             let reached = probe
                 .pending()
-                .map(|r| (r.chooser, r.choice_type, ordinary(&world, r)));
+                .map(|r| (r.chooser, r.choice_type, ordinary(world, r)));
             // The viewer can't notice that the sample has no such window. It goes on.
             let without = secret && !probe.pending().is_some_and(hidden);
             if without || reached == asked {
-                let same = without || shown.reached(&world, probe.pending());
-                last = Ok((start, probe.answers().to_vec()));
+                let same = without || shown.reached(world, probe.pending());
+                let answers = probe.answers().to_vec();
+                start.play.given = prefix.decided;
+                last = Ok((start, answers));
                 if same {
                     break;
                 }
@@ -861,6 +881,15 @@ fn unfinished_deal(world: &World) -> bool {
         && world.game_over.is_none()
 }
 
+/// The answers of an unfinished action, given again in the sample.
+struct Prefix {
+    chunk: Chunk,
+    /// Who decided each of them in the match.
+    decided: Vec<crate::choice::Decided>,
+    /// The world recorded at the question after them.
+    world: World,
+}
+
 /// The answers that bring `anchor`, the sampled start of the deal, to the choice at which
 /// `answers` leave `source`, the true one. A sampled card can ask for another number of names
 /// than the card it replaces, so the secret choices of other seats are answered from `names`
@@ -871,18 +900,18 @@ fn setup_prefix(
     viewer: PlayerId,
     answers: &[ChoiceResponse],
     names: &SecretNames,
-) -> Result<Chunk, ApiError> {
+) -> Result<Prefix, ApiError> {
     let invalid = || ApiError::IllegalResponse("sample cannot resume this action".into());
     let subjects = BTreeSet::from([viewer]);
     let private = |r: &PendingChoiceRequest| private(r, &subjects);
     let secret =
         |r: &PendingChoiceRequest| r.choice_type == ChoiceType::ChooseCardName && private(r);
     let decision = |r: &PendingChoiceRequest| (r.chooser, r.choice_type, r.reason.source);
-    let start = |world: &World| {
-        ChoiceSession::start(world.clone(), procedure(Arc::new(Mutex::new(None))))
-            .map_err(|_| invalid())
+    let tap: Tap = Arc::new(Mutex::new(None));
+    let start = |world: &World, tap: &Tap| {
+        ChoiceSession::start(world.clone(), procedure(Arc::clone(tap))).map_err(|_| invalid())
     };
-    let mut original = start(source)?;
+    let mut original = start(source, &Arc::new(Mutex::new(None)))?;
     let mut kept = std::collections::VecDeque::new();
     for answer in answers {
         let r = original.pending().ok_or_else(invalid)?;
@@ -893,12 +922,17 @@ fn setup_prefix(
         original.submit(id, answer.clone()).map_err(|_| invalid())?;
     }
     let target = original.pending().map(decision).ok_or_else(invalid)?;
-    let mut probe = start(anchor)?;
+    let mut probe = start(anchor, &tap)?;
+    let mut decided = Vec::new();
     let mut asked = BTreeMap::<ObjectId, usize>::new();
     loop {
         let r = probe.pending().ok_or_else(invalid)?;
         if kept.is_empty() && decision(r) == target {
-            return Ok(probe);
+            return Ok(Prefix {
+                chunk: probe,
+                decided,
+                world: read_tap(&tap).ok_or_else(invalid)?,
+            });
         }
         let answer = if secret(r) {
             let name = r.reason.source.and_then(|id| {
@@ -919,6 +953,7 @@ fn setup_prefix(
             }
         };
         let id = r.request_id;
+        decided.push(super::decided(&tap, r.chooser));
         probe.submit(id, answer).map_err(|_| invalid())?;
     }
 }
@@ -937,14 +972,14 @@ fn private(r: &PendingChoiceRequest, subjects: &BTreeSet<PlayerId>) -> bool {
 /// Re-derives the unfinished action in the sampled world: from `anchor`, the sampled copy of
 /// `source`, to the question at which `answers` leave `source`. A priority declaration has to
 /// occur on its new menu. Other private selections of another seat are regenerated from the
-/// sampled request. Returns the run and the world it recorded.
+/// sampled request.
 fn sampled_prefix(
     anchor: &mut World,
     source: &World,
     viewer: PlayerId,
     answers: &[ChoiceResponse],
     shown: &Shown,
-) -> Result<(Chunk, World), ApiError> {
+) -> Result<Prefix, ApiError> {
     let invalid = || ApiError::IllegalResponse("sample cannot resume this action".into());
     let tap = Arc::new(Mutex::new(None));
     let open = |world: &World, answers: &[ChoiceResponse], tap: &Tap| {
@@ -953,6 +988,7 @@ fn sampled_prefix(
     };
     let mut original = open(source, &[], &Arc::new(Mutex::new(None)))?;
     let mut probe = open(anchor, &[], &tap)?;
+    let mut decided = Vec::new();
     let subjects = source.play.control.viewing_players(viewer);
     let window = |r: &PendingChoiceRequest| hidden_window(r, &subjects);
     // The sample can have a window more or less than the match. Every later departure then
@@ -979,11 +1015,12 @@ fn sampled_prefix(
         }
         let pass = matches!(input, Some(ChoiceResponse::PassPriority));
         // Pass every window that only the sample has.
-        while let Some(id) = probe
+        while let Some((id, chooser)) = probe
             .pending()
             .filter(|r| window(r) && !(window(&asked) && (pass || r.chooser == asked.chooser)))
-            .map(|r| r.request_id)
+            .map(|r| (r.request_id, r.chooser))
         {
+            decided.push(super::decided(&tap, chooser));
             probe = shift(anchor, probe, id.get(), true)?;
             probe
                 .submit(id, ChoiceResponse::PassPriority)
@@ -1023,18 +1060,70 @@ fn sampled_prefix(
         } else {
             input.clone()
         };
+        decided.push(super::decided(&tap, r.chooser));
         probe.submit(r.request_id, answer).map_err(|_| invalid())?;
     }
-    let world = read_tap(&tap).ok_or_else(invalid)?;
-    Ok((probe, world))
+    Ok(Prefix {
+        chunk: probe,
+        decided,
+        world: read_tap(&tap).ok_or_else(invalid)?,
+    })
+}
+
+/// The action that a shortened shortcut takes from the player with priority (CR 733.2c), if the
+/// viewer knows that it applies. For the menu of another player it applies only if the action is
+/// on the menu, which can depend on hidden cards (REQ-API-004). Passing always is.
+fn known_exclusion(session: &Session, viewer: PlayerId) -> Option<&ChoiceResponse> {
+    let chooser = session.chunk.as_ref()?.pending()?.chooser;
+    let subjects = session.live.play.control.viewing_players(viewer);
+    session
+        .excluded
+        .as_ref()
+        .filter(|&a| *a == ChoiceResponse::PassPriority || subjects.contains(&chooser))
+}
+
+/// CR 730.5. The library cards that don't return from a child game which ended in the unfinished
+/// resolution. In place of those that the viewer can't identify, `world` gets as many of the
+/// same owner from the top of its sampled library: which cards of the match they were depends on
+/// its hidden order (REQ-API-004). `hidden` are the resampled cards.
+fn sample_returned(world: &mut World, hidden: &BTreeSet<CardId>, linked: &Assignments) {
+    let sampled = |card: &CardId| hidden.contains(card) && !linked.contains_key(card);
+    let mut used = BTreeSet::new();
+    let mut children = std::mem::take(&mut world.play.returned_children);
+    for excluded in &mut children {
+        for player in world.zones.players() {
+            let cards: Vec<CardId> = world
+                .zones
+                .contents(crate::zones::ZoneId::Library(player))
+                .into_iter()
+                .filter_map(|id| world.zones.object(id).map(|o| o.card))
+                .filter(&sampled)
+                .collect();
+            let count = cards.iter().filter(|c| excluded.remove(c)).count();
+            let new: Vec<_> = cards
+                .iter()
+                .filter(|c| !used.contains(*c))
+                .take(count)
+                .collect();
+            used.extend(new.iter().copied().copied());
+            excluded.extend(new.into_iter().copied());
+        }
+    }
+    world.play.returned_children = children;
 }
 
 /// A local save key, separate from the network state hash. Include private
 /// sampled assignments and the continuation, even if the board has not moved.
-fn root_key(
+///
+/// The key tells no more of the abilities on the stack than the checkpoint does (REQ-API-004,
+/// CR-098). So two samples can share a key and go on differently. The engine then keeps the later
+/// one for the saves of both. But it has all that the checkpoint depends on: with equal keys the
+/// checkpoints are equal, and the samples are for the same players.
+pub(super) fn root_key(
     world: &World,
     parent: &Session,
     prefix: &[ChoiceResponse],
+    excluded: Option<&ChoiceResponse>,
 ) -> Result<String, ApiError> {
     let mut bytes = Vec::new();
     prefix.encode_canonical(&mut bytes);
@@ -1064,8 +1153,9 @@ fn root_key(
     {
         proposal.digest().encode_canonical(&mut bytes);
     }
-    parent.excluded.encode_canonical(&mut bytes);
-    world.state_hash().encode_canonical(&mut bytes);
+    excluded.cloned().encode_canonical(&mut bytes);
+    world.play.encode_sample(&mut bytes);
+    world.checkpoint_hash().encode_canonical(&mut bytes);
     world.lki.encode_canonical(&mut bytes);
     world.memories.encode_canonical(&mut bytes);
     world.starting_player.encode_canonical(&mut bytes);

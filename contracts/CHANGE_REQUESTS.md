@@ -2120,6 +2120,131 @@ Consumers affected: Rust code that matches these enums exhaustively. Clients tha
 show engine faults can meet the new kind and must not treat it as a pause. Saves
 and replays keep their format.
 
+## CR-098 — Triggers, open actions, subgames and other live state in the trusted match checkpoint
+Requested by: #421   Kind: additive   Status: open
+
+Change: extend the V1 transactional digest and the V1 match checkpoint of CR-075
+in the style of CR-085, CR-091 and CR-096. Each part below is written only when
+its condition holds, as literal bytes followed by its canonical encoding, so the
+bytes of a state without any of them are unchanged. Counts are canonical u64;
+sets, lists and maps use their canonical encoding. DSL values use their canonical
+JSON bytes, tagged as in the layer encoding. An ability that may be absent is a
+canonical bool, followed by the DSL value if it is true.
+
+World state goes into the transactional digest, at the end of the play encoding,
+after the parts of CR-096, in this order:
+- `returned-children`: written while a child game has ended in a resolution that
+  still asks something. Count, then per ended child in order the set of cards that
+  don't return to their libraries (CR 730.5).
+- `sandbox-injections`: a 32-byte digest, when a command injected an effect. For
+  each such command in order, the SHA-256 of the digest before it (optional), the
+  command (JSON bytes) and, for a rule or player effect, its entry in the registry
+  (id and effect, in the layer encoding). The entry has the players and objects
+  that the references named at the injection (CR 608.2h).
+- `stack-triggers`: count, then per triggered ability on the stack, bottom first,
+  the stack object, the origin, the ability id, the bindings, the stored ability
+  (may be absent), the instructions chosen for it (DSL value) and its target slots
+  (DSL value). The X that `trigger-x` holds is left out of the bindings.
+- `stack-activated`: count, then per activated ability on the stack, bottom first,
+  the stack object, its instructions (DSL value) and its target slots (DSL value).
+  A copy of an ability is an entry of its own in one of these two parts.
+- `waiting-triggers`: count, then per triggered ability that is not on the stack
+  yet, those with an ability first and then the inherent ones, each in the order
+  they triggered: origin, controller, source, ability id, all bindings,
+  occurrences and ability (may be absent). It includes the triggers whose order,
+  targets, modes or division are still being asked for.
+- `player-control`: written when an effect that controls another player waits or
+  applies. The waiting ones in creation order as pairs (controlled player,
+  controller), then the one of this turn (optional: set of controlled players,
+  controller) (CR 724.1a).
+
+The match checkpoint alone gets the following parts, after the definition hashes
+and in this order. The transactional digest doesn't have them, so rollbacks and
+sandbox comparisons don't change.
+- `open-action`: written while the match waits for an answer that is no ordinary
+  decision, that is, one from which the match can't go on by itself. The answers
+  since the last ordinary decision, with the one that opened the action (all
+  answers of the run if it had none); the players who left the game after that
+  decision, as pairs (questions since then, player); and the count of the sandbox
+  edits that have not settled, then per edit whether it moves an object, that
+  command (canonical JSON bytes, tagged as a DSL value) if it does, whether it
+  settles, and the answers it interrupted.
+- `subgame-parent`: written in a child game. The 32-byte match checkpoint of the
+  game around it, as it was when the child began. That one contains its own parent.
+- `shortcut`: written while a proposal is open or an action is excluded. The
+  proposal (optional): proposer, items, turn order, current end and number of
+  responses; then the excluded action (optional) (CR 733.2b, 733.2c).
+
+No new tag: at a question between two turns (a choice between two effects that
+skip the turn, CR 614.10) the turn parts of CR-085 and CR-091 are written now, as
+they were before the next turn was selected.
+
+Tags: the origin is 0 for an event, 1 state, 2 delayed, 3 reflexive, 4 sourceless
+(the ability id tells those apart). An item of a proposal is 0 for a step (player,
+choice), 1 for a repetition (count, items), 2 for a conditional action (text).
+
+Determinized forks: their match checkpoint leaves out what the viewer isn't told of
+the match (REQ-API-004), in these parts.
+- `open-action-sample` in place of `open-action`, written under the same condition, in
+  every unfinished action of the fork, wherever the fork was made.
+  A map from each player who was asked to the number of answers of the match that
+  aren't told, whether the question was open or hidden. Then the list of the told
+  answers. Both include the answers that a sandbox edit interrupted, which come
+  first. Then the departures as in `open-action`, and the count of the edits made
+  in the fork, then per edit the command and whether it settles as in
+  `open-action`, and the number of the interrupted answers. An edit made in the
+  match isn't mentioned.
+- `shortcut-sample` in place of `shortcut`, unless a shortcut was proposed in the fork
+  itself. Written while a proposal of the match is open and the fork has answers: the
+  list of the answers given in the fork. The proposal, the responses given in the
+  match and an excluded action that follows from them aren't mentioned. After a
+  proposal in the fork, `shortcut` is written in full.
+- `subgame-parent` has a fixed value, the SHA-256 of the literal bytes
+  `fineprint-sampled-parent`.
+- `sandbox-injections` has only the commands given in the fork.
+- `stack-modes-sample` in place of `stack-triggers`, `stack-activated` and
+  `waiting-triggers`. Written when there is an entry: count, then per triggered
+  ability on the stack, bottom first, the stack object and the chosen modes (list of
+  indices), if each viewer decided them in the match or if they were chosen in the
+  fork. Nothing else of these three parts is written.
+The key of a determinized fork, and with it its save, has the same state digest as the
+checkpoint, so it leaves out the same of the stack. It has the answers and the
+commands as before. The digest that the engine compares internally is the full one.
+The key also has, each after a tag, what else the checkpoint of the fork depends on:
+- `sampled-for`: the set of the players for whom the fork was sampled, over all levels
+  of a fork of a fork. Always written;
+- `sampled-answers`: when the fork begins with answers of the match. Per sandbox edit
+  that waits and then for the action, a list with an entry per answer: the player asked
+  (optional), absent if the answer is told;
+- `sampled-departures`: who left in the unfinished action, as pairs (question, player).
+So forks with equal keys are for the same players and have equal checkpoints when
+they are made. Two forks for the same players that differ only in what their
+checkpoint doesn't tell of the stack have the same key, also if they go on
+differently. Forks for other players never have the same key. The save of the
+earlier one is then replayed on the later one, as before this change (#494). It
+opens the later one; or, if the earlier one was edited, the later one with those
+edits, a consistent game that is neither fork; or it is refused as corrupt, if the
+recorded game state doesn't fit.
+An answer of the match is told if every viewer of the fork decided it, for
+themselves or for a player whom they controlled then (CR 724.5). There are several
+viewers in a fork of a fork. The map names the player asked, not the one who
+decided. Every answer given in the fork itself to a question of an action or to a
+proposal that is still open is told. So two determinized forks
+can have the same checkpoint and still go on differently, after an open or a hidden
+choice, a sandbox command, a shortcut or a trigger on the stack: it is no key. In
+`returned-children`, a determinized fork has only what its viewer may know. See docs/DECISIONS.md "#421".
+
+Why: REQ-NFR-006, REQ-CORE-006 and REQ-API-005. Two matches that differed only in
+one of these parts had equal checkpoints but went on differently: a triggered
+ability with the mode "gain 1" or "gain 5" on the stack, for example.
+
+Consumers affected: trusted replay verification. A `matchHashesV1` stream recorded
+while one of these parts was written no longer matches; record it again. This
+holds for most streams, because `open-action` is written at every question asked
+inside an action, targets and payments included. Keys of determinized forks
+change. Client hashes, views and the save format are unaffected. The golden corpus
+is regenerated on every run, so no committed hash changes.
+
 ## CR-109 — A budget for a run of state-based-action checks (#436)
 Requested by: #436   Kind: additive   Status: open
 
