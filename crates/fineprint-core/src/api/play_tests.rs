@@ -415,7 +415,7 @@ fn req_api_002_pregame_plot_then_cast() {
                 };
                 started = true;
             }
-            // CR 118.9: the cast from exile names the alternative cost that plot gives.
+            // CR 702.170d: the cast from exile names the alternative cost that plot gives.
             ChoicePayload::ChooseCostsAndX { .. } => {
                 if let ChoiceResponse::ConfigureCosts { alternative, .. } = &mut response {
                     *alternative = Some(0);

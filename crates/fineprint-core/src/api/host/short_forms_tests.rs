@@ -378,10 +378,10 @@ fn others(granted: Option<(&str, &str, &Value)>) -> Vec<CardDefinitionDSL> {
 }
 
 /// A match with the subject, which has the keyword in print or by [`GRANT`].
-fn bench(kind: &str, subtype: &str, name: &str, params: &Value, granted: bool) -> Bench {
+fn bench(kind: &str, subtype: &str, kw: &str, params: &Value, granted: bool) -> Bench {
     // An Aura needs an enchant ability of its own.
     let own = match (granted, subtype) {
-        (false, _) => json!([keyword(name, params)]),
+        (false, _) => json!([keyword(kw, params)]),
         (true, "Aura") => {
             let object = json!({"zones":["BATTLEFIELD"],"pred":"IS_LAND"});
             json!([{"kind":"KEYWORD","abilityId":"own","keyword":"ENCHANT","params":{"object":object}}])
@@ -393,7 +393,7 @@ fn bench(kind: &str, subtype: &str, name: &str, params: &Value, granted: bool) -
     } else {
         "BATTLEFIELD"
     };
-    let mut cards = others(granted.then_some((zone, name, params)));
+    let mut cards = others(granted.then_some((zone, kw, params)));
     cards.push(card(SUBJECT, kind, subtype, "{1}", own));
     Bench::new(cards)
 }
@@ -442,12 +442,12 @@ fn enchant(params: &Value, granted: bool) -> Story {
 }
 
 /// CR 702.37c, 702.37e, 702.168a, 702.168d: casts the card face down and turns it face up.
-fn face_down(name: &str, params: &Value, granted: bool) -> Story {
-    let mut b = bench("Creature", "Elf", name, params, granted);
+fn face_down(kw: &str, params: &Value, granted: bool) -> Story {
+    let mut b = bench("Creature", "Elf", kw, params, granted);
     let id = b.hand(SUBJECT);
     b.grant();
     b.pool(P1, 3);
-    let cast = b.take(id, &format!("CAST {name}"), &[]);
+    let cast = b.take(id, &format!("CAST {kw}"), &[]);
     let Some(down) = b.find("battlefield", SUBJECT) else {
         return (json!({ "cast": cast }), b.story);
     };
@@ -464,11 +464,11 @@ fn face_down(name: &str, params: &Value, granted: bool) -> Story {
 
 /// CR 702.21a, 702.168a: whether a face-down permanent survives a spell of an opponent who has
 /// this much mana.
-fn survives(name: &str, params: &Value, pool: usize) -> bool {
-    let mut b = bench("Creature", "Elf", name, params, false);
+fn survives(kw: &str, params: &Value, pool: usize) -> bool {
+    let mut b = bench("Creature", "Elf", kw, params, false);
     let id = b.hand(SUBJECT);
     b.pool(P1, 3);
-    assert!(b.take(id, &format!("CAST {name}"), &[]));
+    assert!(b.take(id, &format!("CAST {kw}"), &[]));
     let down = b.get("battlefield", SUBJECT);
     let bolt = b.put(BOLT, ZoneId::Hand(P2), P2);
     b.pool(P2, pool);
@@ -478,12 +478,12 @@ fn survives(name: &str, params: &Value, pool: usize) -> bool {
 }
 
 /// CR 702.62a, 702.143a, 702.170a: exiles the card with the special action and casts it later.
-fn exiled(name: &str, params: &Value, granted: bool) -> Story {
-    let mut b = bench("Creature", "Elf", name, params, granted);
+fn exiled(kw: &str, params: &Value, granted: bool) -> Story {
+    let mut b = bench("Creature", "Elf", kw, params, granted);
     let id = b.hand(SUBJECT);
     b.grant();
     b.pool(P1, 5);
-    let action = b.take(id, name, &[]);
+    let action = b.take(id, kw, &[]);
     let left = b.mana_left(0);
     if b.find("exile", SUBJECT).is_none() {
         return (json!({ "action": action }), b.story);
@@ -492,7 +492,7 @@ fn exiled(name: &str, params: &Value, granted: bool) -> Story {
     b.pool(P1, 5);
     let mut cast = false;
     if let Some(card) = b.find("exile", SUBJECT) {
-        cast = b.take(id_of(&card), &format!("CAST {name}"), &[]);
+        cast = b.take(id_of(&card), &format!("CAST {kw}"), &[]);
     }
     let seen = json!({"action":action,"left":left,"cast":cast,"after":b.mana_left(0),
         "on":b.find("battlefield", SUBJECT).is_some()});
@@ -507,13 +507,13 @@ fn same(found: &[Value], expected: &[Value], what: &str) {
     }
 }
 
-/// The story of `name` with these parameters.
-fn story(name: &str, params: &Value, granted: bool) -> Story {
-    match name {
+/// The story of `kw` with these parameters.
+fn story(kw: &str, params: &Value, granted: bool) -> Story {
+    match kw {
         "EQUIP" => equip(params, granted),
         "ENCHANT" => enchant(params, granted),
-        "MORPH" | "DISGUISE" => face_down(name, params, granted),
-        _ => exiled(name, params, granted),
+        "MORPH" | "DISGUISE" => face_down(kw, params, granted),
+        _ => exiled(kw, params, granted),
     }
 }
 
@@ -552,13 +552,13 @@ fn cost_forms() -> Vec<(&'static str, Value, Value, Vec<Value>)> {
 /// through the same states and offers as one with the long form.
 #[test]
 fn req_dsl_014_printed_short_costs_play_like_long_ones() {
-    for (name, others, long, shorts) in cost_forms() {
-        let expected = story(name, &with(&others, &long), false);
+    for (kw, others, long, shorts) in cost_forms() {
+        let expected = story(kw, &with(&others, &long), false);
         let counters = match others.get("megamorph") {
             Some(_) => json!({"+1/+1":1}),
             None => json!({}),
         };
-        let seen = match name {
+        let seen = match kw {
             "EQUIP" => json!({"early":false,"used":true,"left":3,"on":true}),
             "MORPH" | "DISGUISE" => {
                 json!({"cast":true,"early":false,"up":true,"left":3,"counters":counters})
@@ -568,11 +568,11 @@ fn req_dsl_014_printed_short_costs_play_like_long_ones() {
             "PLOT" => json!({"action":true,"left":3,"cast":true,"after":5,"on":true}),
             _ => json!({"action":true,"left":3,"cast":true,"after":3,"on":true}),
         };
-        assert_eq!(expected.0, seen, "{name} {others}");
+        assert_eq!(expected.0, seen, "{kw} {others}");
         for short in shorts {
-            let found = story(name, &with(&others, &short), false);
-            assert_eq!(found.0, seen, "{name} {others} {short}");
-            same(&found.1, &expected.1, &format!("{name} {others} {short}"));
+            let found = story(kw, &with(&others, &short), false);
+            assert_eq!(found.0, seen, "{kw} {others} {short}");
+            same(&found.1, &expected.1, &format!("{kw} {others} {short}"));
         }
     }
 }
@@ -582,16 +582,16 @@ fn req_dsl_014_printed_short_costs_play_like_long_ones() {
 /// of one does nothing yet; what a grant does never depends on the form.
 #[test]
 fn req_dsl_014_granted_short_costs_play_like_long_ones() {
-    for (name, others, long, shorts) in cost_forms() {
-        let expected = story(name, &with(&others, &long), true);
-        if name == "EQUIP" {
+    for (kw, others, long, shorts) in cost_forms() {
+        let expected = story(kw, &with(&others, &long), true);
+        if kw == "EQUIP" {
             let seen = json!({"early":false,"used":true,"left":3,"on":true});
             assert_eq!(expected.0, seen, "{others}");
         }
         for short in shorts {
-            let found = story(name, &with(&others, &short), true);
-            assert_eq!(found.0, expected.0, "{name} {others} {short}");
-            same(&found.1, &expected.1, &format!("{name} {others} {short}"));
+            let found = story(kw, &with(&others, &short), true);
+            assert_eq!(found.0, expected.0, "{kw} {others} {short}");
+            same(&found.1, &expected.1, &format!("{kw} {others} {short}"));
         }
     }
 }
@@ -602,11 +602,11 @@ fn req_dsl_014_granted_short_costs_play_like_long_ones() {
 fn req_dsl_014_several_costs_are_all_paid() {
     let life = json!({"cost":"PAY_LIFE","amount":{"LITERAL":4}});
     let several = json!([mana("{2}"), life]);
-    for (name, others) in [("MORPH", json!({})), ("SUSPEND", json!({"n":1}))] {
-        let (seen, states) = story(name, &with(&others, &several), false);
-        assert_eq!(seen["left"], 3, "{name}");
+    for (kw, others) in [("MORPH", json!({})), ("SUSPEND", json!({"n":1}))] {
+        let (seen, states) = story(kw, &with(&others, &several), false);
+        assert_eq!(seen["left"], 3, "{kw}");
         let last = states.last().expect("state");
-        assert_eq!(last[2]["players"][0]["life"], 16, "{name}");
+        assert_eq!(last[2]["players"][0]["life"], 16, "{kw}");
     }
 }
 
@@ -652,24 +652,24 @@ fn req_ing_008_registration_does_not_depend_on_the_form() {
     for cost in ["{2}", "{X}", "{X}{1}", "two"] {
         let (text, node) = (json!(cost), mana(cost));
         let list = json!([node]);
-        for name in ["WARD", "EQUIP", "DISGUISE", "PLOT", "FORETELL"] {
-            forms.push((name, json!({"cost":list}), json!({"cost":text})));
+        for kw in ["WARD", "EQUIP", "DISGUISE", "PLOT", "FORETELL"] {
+            forms.push((kw, json!({"cost":list}), json!({"cost":text})));
         }
-        for name in ["PLOT", "FORETELL"] {
-            forms.push((name, json!({"cost":list}), json!({"cost":node})));
+        for kw in ["PLOT", "FORETELL"] {
+            forms.push((kw, json!({"cost":list}), json!({"cost":node})));
         }
-        for (name, others) in [("MORPH", json!({})), ("SUSPEND", json!({"n":2}))] {
+        for (kw, others) in [("MORPH", json!({})), ("SUSPEND", json!({"n":2}))] {
             for short in [&text, &list] {
-                forms.push((name, with(&others, &node), with(&others, short)));
+                forms.push((kw, with(&others, &node), with(&others, short)));
             }
         }
     }
     let mut accepted = 0;
     let mut refused = 0;
-    for (name, long, short) in &forms {
+    for (kw, long, short) in &forms {
         let [long, short] = [long, short].map(|params| {
-            let k = keyword(name, params);
-            let word = json!({"op":"ADD_KEYWORD","keyword":name,"params":params});
+            let k = keyword(kw, params);
+            let word = json!({"op":"ADD_KEYWORD","keyword":kw,"params":params});
             let ability = json!({"op":"ADD_ABILITY","ability":k});
             let grant = |modification: Value| {
                 json!({"op":"CREATE_CONTINUOUS_EFFECT","duration":{"kind":"UNTIL_END_OF_TURN"},
@@ -686,14 +686,14 @@ fn req_ing_008_registration_does_not_depend_on_the_form() {
                 json!([enters(None, json!([grant(ability)]))]),
                 json!([wrapped]),
             ];
-            let kind = match *name {
+            let kind = match *kw {
                 "EQUIP" => ("Artifact", "Equipment"),
                 "ENCHANT" => ("Enchantment", "Aura"),
                 _ => ("Creature", "Elf"),
             };
             cards.map(|a| registered(&card(SUBJECT, kind.0, kind.1, "{1}", a)).0)
         });
-        assert_eq!(short, long, "{name}");
+        assert_eq!(short, long, "{kw}");
         let ok = |s: &&SupportStatus| **s == SupportStatus::AutoParsed;
         accepted += short.iter().filter(ok).count();
         refused += short.iter().filter(|s| !ok(s)).count();

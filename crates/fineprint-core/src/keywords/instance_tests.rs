@@ -291,6 +291,9 @@ fn req_ing_008_nothing_else_is_written_out() {
     }
     refused("ENCHANT", "ENCHANT", &json!({"what": "CREATURE", "x": 1}));
     let single = ["MORPH", "SUSPEND"];
+    for id in single {
+        same(id, &json!({"cost": []}));
+    }
     let lists = ["WARD", "EQUIP", "DISGUISE", "PLOT", "FORETELL"];
     for id in single.into_iter().chain(lists) {
         for cost in [

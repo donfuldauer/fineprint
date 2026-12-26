@@ -18759,3 +18759,53 @@ A second, independent comparison covered about 17,000 definitions. 172 are newly
 **Existing replays and saves:** loading a log registers the definitions again, so a log with a card that is refused now doesn't load, unless its format accepts UNSUPPORTED cards. Saves are unaffected: restoring uses the definitions in the save, and play is unchanged.
 
 **Alternatives:** waiting for a trial of every ability (#428; a trial misses the branches that it doesn't take); PARTIAL instead of UNSUPPORTED (a deck could still use the card, and the ability would still be dropped); running the supported part of the ability in play (it changes what the card does without telling anyone); a list of operations for registration (rejected in #442, because it could disagree with play).
+
+## #450 — Keywords are written out before the engine expands them
+
+**Decision:** the engine expands a keyword only through `keywords::ALL_KEYWORDS`. It writes the short forms of the parameters out first (`normalized` in `keywords/instance.rs`) and then asks the macro. Registration, the trial and play share it.
+
+1. *Short forms.* Every form that `check_instance` accepts and a macro doesn't take:
+   - `{"what":"CREATURE"}` of ENCHANT, if there is no `object`;
+   - a cost as a mana string: WARD, EQUIP, MORPH, DISGUISE, SUSPEND, PLOT and FORETELL;
+   - one cost object of PLOT and FORETELL, whose macros take a list. The macro of DISGUISE takes both. EQUIP and WARD with one object stay refused, as before;
+   - a cost list of MORPH and SUSPEND, whose macros take one cost. One element is that cost. Several become one `COMPOSITE`, whose parts are all paid. An empty list stays as it is and is refused.
+2. *Several costs of MORPH and SUSPEND.* The macro puts the cost into its `specialAction`, which nothing in play reads. The special action takes the cost from the ability as written (`action_routes` in `api/host/specials.rs`), reads all the forms itself and pays every item of the list. So `COMPOSITE` loses nothing. `action_routes` doesn't normalize: it wants the list, and it can't pay a `COMPOSITE`.
+3. *The written form stays* in the definition, its hash, the state, saves and everything sent to clients. Only what is expanded or read is written out. The instance is borrowed if there is nothing to write out.
+4. *Several instances.* `expand_all` writes all of them out before it compares them, so two forms of the same enchant or ward are the same.
+5. *Guard.* `ALL_KEYWORDS` is an `EngineKeywords`, which has no way to expand an instance as written. A second registry could still do it, so `clippy.toml` disallows `KeywordRegistry::expand`, `KeywordRegistry::expand_all` and `KeywordArgs::new`. The paths go through a module that exists only in the unit test build of `fineprint-core`. That build contains all product code of the crate, and other crates and the integration tests, which test the public registry on purpose, aren't affected. The macros themselves (`keywords/`) are exempt. IMPENDING, ESCAPE and GIFT read parameters that have no short form through `KeywordArgs::new`, each with an `allow`. `req_dsl_014_raw_expansion_is_a_lint_error` expects the lint, so clippy fails if an entry stops working.
+6. *Registries that stay:* `play.rs` builds two only to look macros up by name (`get`), which reads no parameters.
+
+**The ward of a face-down permanent.** The engine writes the ward of disguise and cloak with the cost `"{2}"` (CR 702.168a, 701.58a). The macro of WARD refused it, so this ward never triggered. The normalization covers WARD, and the engine still writes the same bytes: `GOLDEN_FACE_DOWN` and the layout tests pin them, and they are part of state hashes. Printed and granted WARD with a mana string were refused until now and work too. The other keywords that the engine writes were checked: the abilities of the predefined tokens (the Roles use the short form of enchant), and keyword counters and phrases, which have no parameters.
+
+**What changes status.** Measured with a throwaway comparison against `main` with #446: 4,944 definitions, which are 412 parameter sets of the eight keywords, each printed alone, with an X elsewhere, with a condition, in a keyword parameter, and granted by an instruction, a static ability and a granted static ability. 200 change from UNSUPPORTED to AUTO_PARSED, none the other way:
+
+| Keyword | Newly accepted | Why it was refused |
+| --- | --- | --- |
+| MORPH, SUSPEND | printed, with a mana string or a cost list | the trial expanded the string or list, and the macro takes one cost |
+| DISGUISE | printed, with a mana string | the macro takes no string |
+| PLOT, FORETELL | printed, with one cost object | the trial wrote only the string out |
+| WARD | printed and granted, with a mana string | the macro takes no string |
+
+- *An X.* An {X} in such a cost counts exactly like that of the long form, for the X of the card (CR 107.3i) and for the limit of a chosen X (CR 107.3f). So FORETELL with `"{X}"` or one object with {X} supplies the X of another ability, as its list form does. An EQUIP string with {X} was written out before and gives the same answer.
+- *Malformed costs* stay refused. Some faults now name the malformed mana instead of the type of the parameter.
+
+**Play that changes** for cards that were accepted before:
+
+- EQUIP with a mana string is offered, printed and granted.
+- An Aura with the short form of enchant, a Role too, leaves when its permanent stops being a creature (CR 303.4c, 704.5m).
+- Disguised and cloaked permanents have a working ward (CR 702.21a).
+- PLOT and FORETELL with a mana string: the cast from exile goes through the alternative cost of the expansion, like the long form. So it asks `CHOOSE_COSTS_AND_X`, and the answer must name the alternative. The default answer names none and reverses the cast, for both forms.
+- The loop detector (CR 104.4b) took a ward that it couldn't expand for one that reads any number. It no longer does, so a loop beside a cloaked permanent is a draw instead of a pause. This is the same for every face-down card, so it reveals nothing.
+
+**Existing replays and saves:** the hash of a definition doesn't change. A recorded match that contains one of these can offer other actions, ask other questions or reach another state now. Then loading it reports a difference or refuses the save as corrupt; it never goes on with another meaning. Matches with short-form equip or enchant, Roles, face-down permanents with ward, or plot and foretell with a mana string are the ones concerned. No committed golden value changes.
+
+**Rationale:** REQ-DSL-014, REQ-ING-008, REQ-ING-010a. #433 decided that registration and play use one function. Play expanded the instance as written, the macro refused it, and the error was dropped.
+
+**Not changed, each with another cause:**
+
+- Grants of MORPH, DISGUISE, SUSPEND, PLOT and FORETELL do nothing in any form, because the special actions read the printed face (#433).
+- FORETELL with anything but one mana cost is accepted but never offered (`special_cost` takes one mana cost).
+- MORPH and SUSPEND with a `COMPOSITE` cost are accepted, but the special action is never offered.
+- A keyword counter named after a quality (`HEXPROOF_FROM_RED`) has no macro.
+
+**Alternatives:** writing definitions out when they are registered (changes their hashes or lets state and definition disagree); letting the macros take the short forms (changes the public registry, and each macro would repeat it); the engine writing the long form of ward (changes recorded states and golden bytes, and a printed or granted ward would stay refused); an error for MORPH and SUSPEND with several costs (their grants are accepted, and the special action pays them); a text scan for raw expansions (misses aliases); making the raw methods private (they are public API, used by the integration tests and by ingest); normalizing at each call site (the next one would forget it).
