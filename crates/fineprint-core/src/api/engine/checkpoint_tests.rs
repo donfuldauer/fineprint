@@ -3240,8 +3240,9 @@ fn req_api_004_checkpoint_and_key_of_a_fork_have_the_same_digest() {
 
 /// REQ-API-004, REQ-API-005. Two forks that differ only in what their viewer isn't told have the
 /// same key, also if they go on differently. The engine has only the later one for the saves of
-/// both (#494): the save of the earlier one opens the later one, or is refused once the recorded
-/// game has gone another way. Nothing else happens to either of them.
+/// both (#494): the save of the earlier one opens the later one, with the edits of the earlier one
+/// if it had any, or is refused once the recorded game has gone another way. Nothing else happens
+/// to either of them.
 #[test]
 fn req_api_004_forks_with_the_same_key_share_their_saves() {
     let mut t = trigger_with_mode(None, false, true, false);
@@ -3258,6 +3259,7 @@ fn req_api_004_forks_with_the_same_key_share_their_saves() {
     let (fork, earlier) = (t.id, key(&t));
     let before = t.save(fork);
     into_restored(&mut t);
+    let fork_before_edit = t.e.deserialize_state(&before).unwrap();
     let own = end(&mut t);
     t.id = fork;
     assert_eq!(end(&mut t), own);
@@ -3268,10 +3270,23 @@ fn req_api_004_forks_with_the_same_key_share_their_saves() {
     into_fork(&mut t, 3);
     assert_eq!(key(&t), earlier);
     let later = t.id;
+    let saved = t.save(later);
     let theirs = end(&mut t);
     assert_ne!(theirs, own);
     t.id = t.e.deserialize_state(&before).unwrap();
     assert_eq!(end(&mut t), theirs);
+    // With an edit it is the later fork after the same edit.
+    let edited = [fork_before_edit, t.e.deserialize_state(&saved).unwrap()].map(|id| {
+        t.id = id;
+        gain_life(&mut t, false);
+        t.save(id)
+    });
+    let edited = edited.map(|save| {
+        t.id = t.e.deserialize_state(&save).unwrap();
+        end(&mut t)
+    });
+    assert_eq!(edited[0], edited[1]);
+    assert_ne!(edited[0], theirs);
     let refused = t.e.deserialize_state(&after);
     assert!(matches!(refused, Err(ApiError::CorruptState(_))));
 

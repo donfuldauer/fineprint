@@ -2205,9 +2205,10 @@ The key of a determinized fork, and with it its save, has the same state digest 
 checkpoint, so it leaves out the same of the stack. It has the answers and the
 commands as before. The digest that the engine compares internally is the full one.
 So two determinized forks that differ only in what isn't told of the stack have the
-same key, also if they go on differently. The save of the earlier one then opens the
-later one, or is refused as corrupt if the recorded state doesn't fit, as before this
-change (#494).
+same key, also if they go on differently. The save of the earlier one is then replayed
+on the later one, as before this change (#494). It opens the later one; or, if the
+earlier one was edited, the later one with those edits, a consistent game that is
+neither fork; or it is refused as corrupt, if the recorded game state doesn't fit.
 An answer of the match is told if every viewer of the fork decided it, for
 themselves or for a player whom they controlled then (CR 724.5). There are several
 viewers in a fork of a fork. The map names the player asked, not the one who
