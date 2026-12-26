@@ -9,8 +9,10 @@
 //! live. The references nested in the filter become links to a list that is stored with the
 //! effect, and the numbers read through a reference or X become literals.
 use super::World;
-use crate::interp::{EvalContext, Referent, eval_value, resolve_reference};
-use crate::layers::RuleEntry;
+use crate::interp::{
+    EvalContext, InterpError, Referent, eval_value, resolve_players, resolve_reference,
+};
+use crate::layers::{PlayerAffected, RuleEntry};
 use fineprint_base::ids::{ObjectId, PlayerId};
 use fineprint_dsl::ability::{RuleModification, StaticEffect};
 use fineprint_dsl::expr::{
@@ -51,6 +53,15 @@ pub(super) fn card_parts(parts: &[StaticEffect]) -> Vec<StaticEffect> {
 /// Whether `r` names a group that stays open (CR 611.2c), like `ALL_PLAYERS`.
 fn open_group(r: &ReferenceAST) -> bool {
     *r == ReferenceAST::EachOpponent
+}
+
+/// Why the `players` of a rule can't be evaluated ([`World::rule_players`]).
+#[derive(Debug)]
+pub(super) enum RulePlayersError {
+    /// It is no player selector.
+    Malformed,
+    /// The interpreter can't evaluate the selector.
+    Unevaluated(InterpError),
 }
 
 struct Fixing<'a> {
@@ -181,6 +192,98 @@ impl Fixing<'_> {
 }
 
 impl World {
+    /// The players that the rule effect `rule` applies to, as the effect of `ctx` is applied. A
+    /// resolved printed effect and an injected one both ask here (REQ-DSL-010, REQ-API-003).
+    ///
+    /// # Errors
+    /// The `players` member is malformed or can't be evaluated.
+    pub(super) fn rule_players(
+        &self,
+        ctx: &EvalContext,
+        rule: &RuleModification,
+    ) -> Result<PlayerAffected, RulePlayersError> {
+        let Some(raw) = rule.params.get("players") else {
+            return Ok(self.unnamed_rule_players(rule.kind, ctx.controller));
+        };
+        let selector = serde_json::from_value::<PlayerSelectorAST>(raw.clone())
+            .map_err(|_| RulePlayersError::Malformed)?;
+        let open = match &selector {
+            PlayerSelectorAST::Players(_) => true,
+            PlayerSelectorAST::Ref(r) => open_group(r),
+        };
+        // CR 611.2c. A group stays open.
+        if open {
+            return Ok(PlayerAffected::Selector(selector));
+        }
+        // CR 608.2h. Who any other reference names is known only now.
+        let named = resolve_players(self, ctx, &selector).map_err(RulePlayersError::Unevaluated)?;
+        Ok(PlayerAffected::Fixed(named.items.into_iter().collect()))
+    }
+
+    /// CR 608.2h. Fixes what the references in the parameters of `rule` name, as the effect of
+    /// `ctx` is applied: those inside filters ([`World::fix_references`]), and each parameter
+    /// that is itself a reference, as `bound:<key>` and `boundPlayers:<key>`.
+    pub(super) fn bind_rule_references(&self, ctx: &EvalContext, rule: &mut RuleModification) {
+        self.fix_references(ctx, rule);
+        for (key, value) in rule.params.clone() {
+            let Ok(ObjectSelectorAST::Ref(reference)) = serde_json::from_value(value) else {
+                continue;
+            };
+            // CR 611.2. What the resolving effect refers to is known only now.
+            let bound = match &reference {
+                ReferenceAST::Target { slot } => match ctx.targets.get(*slot as usize) {
+                    Some(Some(Referent::Object(id))) => id.get().into(),
+                    _ => continue,
+                },
+                ReferenceAST::Bound { .. }
+                | ReferenceAST::Remembered { .. }
+                | ReferenceAST::Linked { .. }
+                | ReferenceAST::Chosen { .. }
+                | ReferenceAST::Enchanted
+                | ReferenceAST::Equipped
+                | ReferenceAST::AttachedTo => {
+                    let Ok(found) = resolve_reference(self, ctx, &reference) else {
+                        continue;
+                    };
+                    let players: Vec<u64> = found
+                        .items
+                        .iter()
+                        .filter_map(|r| match r {
+                            Referent::Player(p) => Some(p.get()),
+                            Referent::Object(_) => None,
+                        })
+                        .collect();
+                    if !players.is_empty() {
+                        rule.params
+                            .insert(format!("boundPlayers:{key}"), players.into());
+                    }
+                    let ids: Vec<u64> = found
+                        .items
+                        .iter()
+                        .filter_map(|r| match r {
+                            Referent::Object(id) => Some(id.get()),
+                            Referent::Player(_) => None,
+                        })
+                        .collect();
+                    // CR 608.2h. A source attached to nothing names nothing, now or later.
+                    let unattached = found.items.is_empty()
+                        && matches!(
+                            reference,
+                            ReferenceAST::Enchanted
+                                | ReferenceAST::Equipped
+                                | ReferenceAST::AttachedTo
+                        );
+                    if ids.is_empty() && !unattached {
+                        continue;
+                    }
+                    ids.into()
+                }
+                _ => continue,
+            };
+            rule.params.insert(format!("bound:{key}"), bound);
+        }
+    }
+
     /// CR 608.2h, 611.2c. Fixes what the references and numbers inside the filters of `rule` name,
     /// as the effect of `ctx` is applied. The filters themselves stay live.
     pub(super) fn fix_references(&self, ctx: &EvalContext, rule: &mut RuleModification) {
