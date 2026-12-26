@@ -262,7 +262,7 @@ pub(super) struct Fake {
 }
 
 impl Fake {
-    fn new() -> Fake {
+    pub(super) fn new() -> Fake {
         let mut counters = BTreeMap::new();
         counters.insert((o(SOURCE), "loyalty".to_owned()), 3);
         counters.insert((o(12), "charge".to_owned()), 2);
@@ -2908,6 +2908,24 @@ fn req_core_004_a_pick_from_a_library_tells_nothing() {
     let asked = fake.looking_ahead(ahead);
     let usable = usable(&asked, p(1), &costs[0], ids(&[40, 41]), ids(&[40])).expect("payable");
     assert_eq!((usable.listed, usable.first), (ids(&[40, 41]), ids(&[41])));
+}
+
+/// REQ-CORE-006, REQ-CAST-001, CR 601.2h: where only scratch boards tell, a cost that some 260 of
+/// them show to be unpayable isn't payable. With one more creature it is.
+#[test]
+fn req_core_006_some_hundred_scratch_boards_are_looked_at() {
+    let mut costs = vec![sacrifice(any_sel(), 1); 3];
+    costs.push(sacrifice(creature_sel(), 2));
+    let items: Vec<&CostAST> = costs.iter().collect();
+    for (creatures, expected) in [(&[13][..], false), (&[13, 14], true)] {
+        let mut fake = Fake::new();
+        fake.battlefield = (11..18).map(o).collect();
+        fake.creatures = set(creatures);
+        fake.movers = None;
+        let source = o(SOURCE);
+        let got = payable(&fake, p(1), source, source, &items, &mut Budget::new());
+        assert_eq!(got, expected, "{creatures:?}");
+    }
 }
 
 /// REQ-CAST-001, CR 601.2b, 601.2h: an object announced for a later item is not listed for this one,

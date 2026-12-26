@@ -887,6 +887,24 @@ fn req_cast_001_more_announcements_than_are_looked_at() {
     assert!(g.start_of_spell().is_some());
 }
 
+/// REQ-CAST-001, REQ-API-002, CR 601.2b, 601.2f: no two of ten creatures without a mana value take
+/// anything off, and all 90 pairs are looked at. With two that do, the spell is offered.
+#[test]
+fn req_cast_001_every_pair_of_ten_announcements_is_looked_at() {
+    let emerge = keyword("EMERGE", json!({"cost":mana_part("{9}")}));
+    let mut offering = keyword("OFFERING", json!({"quality":creature()}));
+    offering["abilityId"] = json!("o");
+    let abilities = [emerge, offering];
+    for (names, payable) in [
+        (vec![FREE; 10], false),
+        ([vec![FREE; 8], vec![BIG; 2]].concat(), true),
+        ([vec![BIG; 2], vec![FREE; 8]].concat(), true),
+    ] {
+        let g = spell_board("{20}", &abilities, ZoneId::Hand(P1), &names);
+        assert_eq!(g.start_of_spell().is_some(), payable, "{names:?}");
+    }
+}
+
 /// REQ-CAST-001, REQ-API-002, CR 601.2h: "return a creature, tap an untapped creature, return a
 /// tapped creature": the second item has creatures enough, but the third needs the one it taps.
 #[test]
@@ -923,6 +941,43 @@ fn req_cast_001_a_discard_leaves_a_card_to_reveal() {
         assert_eq!(candidates(&r).len(), 3, "the creature cards: {cost}");
         g.settle();
         assert_eq!((g.life(), g.count("hands", OTHER)), (21, 1), "{cost}");
+    }
+}
+
+/// REQ-CAST-001, REQ-API-002, CR 601.2h: "discard a card, discard an artifact card, reveal an
+/// artifact card with power 3 or more, reveal a Food card": the hand has three artifact cards, but
+/// two of them are revealed, so the third is kept for the second item.
+#[test]
+fn req_cast_001_a_discard_leaves_two_cards_to_reveal() {
+    let in_hand = |conditions| json!({"zones":["HAND"],"op":"AND","conditions":conditions});
+    let reveal = |conditions| json!({"cost":"REVEAL","selector":in_hand(conditions)});
+    let food = json!({"pred":"HAS_SUBTYPE","value":{"name":"Food"}});
+    let cost = json!([
+        discard(json!({"zones":["HAND"]})),
+        discard(in_hand(json!([artifact()]))),
+        reveal(json!([artifact(), power("GE", 3)])),
+        reveal(json!([food]))
+    ]);
+    for cost in shapes(cost) {
+        for names in orders(&[FRAME, FOOD, OTHER]) {
+            let (mut g, id) = Game::probe(&cost);
+            for name in &names {
+                g.put(name, ZoneId::Hand(P1));
+            }
+            let r = g.begin(id);
+            let hand = g.view()["zones"]["hands"]["PLAYER_1"].clone();
+            let others: Vec<ObjectId> = hand
+                .as_array()
+                .expect("own hand")
+                .iter()
+                .filter(|o| !names.iter().any(|name| o["cardDefId"] == *name))
+                .map(id_of)
+                .collect();
+            assert_eq!(candidates(&r), others, "{names:?} {cost}");
+            g.settle();
+            let left = [FRAME, FOOD, OTHER].map(|name| g.count("hands", name));
+            assert_eq!((g.life(), left), (21, [1, 1, 0]), "{names:?} {cost}");
+        }
     }
 }
 
@@ -1129,6 +1184,38 @@ fn req_cast_001_more_ways_to_make_mana_than_are_looked_at() {
     ] {
         let g = spell_board("{9}", &plot(&cost), ZoneId::Hand(P1), &names);
         assert_eq!(g.start_of_spell(), None, "{names:?}");
+    }
+}
+
+/// REQ-CAST-001, REQ-API-002, CR 601.2g, 601.2h, 701.67a: "{2}, tap three untapped artifacts,
+/// waterbend {2}" with three artifacts and four enchantments for mana. Only the four enchantments
+/// leave the artifacts untapped. Whether a preview gets to them or not, the ability is offered.
+#[test]
+fn req_cast_001_more_ways_to_make_waterbend_mana_than_are_looked_at() {
+    let mut three = tap_objects(artifacts());
+    three["count"] = lit(3);
+    let bend = json!({"cost":"WATERBEND","mana":"{2}"});
+    let mana = mana_part("{2}");
+    for cost in [json!([mana, three, bend]), json!([mana, bend, three])] {
+        for names in [
+            [ROCK, ROCK, ROCK, FONT, FONT, FONT, FONT],
+            [FONT, FONT, FONT, FONT, ROCK, ROCK, ROCK],
+            [ROCK, FONT, ROCK, FONT, FONT, ROCK, FONT],
+        ] {
+            let source = card(PROBE, &["Enchantment"], &[], json!([go(&cost)]));
+            let rock = card(ROCK, &["Artifact"], &[], json!([mana_ability()]));
+            let mut g = Game::new(vec![source, rock]);
+            let id = g.spawn(PROBE);
+            for name in &names {
+                g.spawn(name);
+            }
+            assert!(g.offered(id, "go"), "{names:?} {cost}");
+            g.begin(id);
+            let fonts = g.board(FONT);
+            g.make_mana(&fonts);
+            g.settle();
+            assert_eq!(g.life(), 21, "{names:?} {cost}");
+        }
     }
 }
 

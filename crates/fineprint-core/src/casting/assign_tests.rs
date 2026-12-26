@@ -189,6 +189,16 @@ fn req_core_006_selectors_that_read_only_the_object() {
     assert!(layers[0] < layers[1] && layers[1] < layers[2]);
     assert_eq!(layers[2], layers[3]);
     assert_eq!(layers[2], layers[4]);
+    // Counting counters reads as little as looking for one.
+    let charged = |compare| {
+        filter(PredicateAST::HasCounter {
+            kind: "a".to_owned(),
+            compare,
+        })
+    };
+    let two = (Cmp::Ge, Box::new(ValueExpressionAST::Literal(2)));
+    assert_eq!(reads(&charged(Some(two))), layers[0]);
+    assert_eq!(reads(&charged(None)), layers[0]);
     for other in [
         filter(power(ValueExpressionAST::X)),
         filter(PredicateAST::And(vec![
@@ -273,6 +283,36 @@ fn req_cast_001_like_sacrifices_are_counted() {
         .map(|at| earlier(&leaves[..at], &leaves[at].node))
         .collect();
     assert_eq!(counted, [0, 0, 1, 0]);
+}
+
+/// REQ-CORE-006, CR 601.2h: a cost that takes off counters of a kind that it put on before can
+/// find objects that the board doesn't show yet. With another kind, or before, one look is enough.
+#[test]
+fn req_core_006_counters_put_on_and_taken_off() {
+    let put = |kind: &str| CostAST::PutCounters {
+        on: matching(None),
+        kind: kind.to_owned(),
+        amount: lit(1),
+    };
+    let remove = |kind: &str| CostAST::RemoveCounters {
+        from: matching(None),
+        kind: kind.to_owned(),
+        amount: lit(1),
+    };
+    let ids = || Some(vec![ObjectId::new(12)]);
+    let fake = Fake::new().with_movers(ids());
+    for (costs, known) in [
+        (vec![remove("a")], true),
+        (vec![remove("a"), remove("a")], true),
+        (vec![put("a"), remove("b")], true),
+        (vec![remove("a"), put("a")], true),
+        (vec![put("a"), remove("a")], false),
+        (vec![put("b"), put("a"), remove("b")], false),
+    ] {
+        let leaves = flatten(costs.iter(), SOURCE, true);
+        let expected = if known { ids() } else { None };
+        assert_eq!(movers(&fake, PAYER, &leaves), expected, "{costs:?}");
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
