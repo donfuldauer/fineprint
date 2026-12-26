@@ -115,6 +115,11 @@ func _casting() -> void:
 	_check("costs default values", [(_all(t, "Stepper")[0] as Stepper).value, (_all(t, "HSlider")[0] as HSlider).value], [3, 2.0])
 	_check("costs default halos", t.d.halos(), {"OBJ_2": "target", "OBJ_3": "selected", "OBJ_31": "source"})
 	_check("costs default symbols", _all(t, "Segments").map(func(s: Segments) -> Variant: return s.value), [0, 1])
+	asked.defaultOnTimeout = "passPriority"
+	t = _show(Trial.new(), asked)
+	t.main()
+	_check("costs default of another form", t.sent, [{"configureCosts": {"alternative": null, "additional": [], "x": 1, "symbol_options": [0, 0], "harmonize": null}}])
+	asked.defaultOnTimeout = own
 	t = _show(Trial.new(), asked)
 	for label: String in ["Regular cost", "Echo", "None", "Less: Value of X", "Symbol 2: W"]: t.press(label)
 	t.main()

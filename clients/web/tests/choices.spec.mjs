@@ -250,6 +250,9 @@ test("REQ-CAST-001 · the cost form starts from the default answer", async ({ pa
   const regular = { alternative: null, additional: [], x: 1, symbol_options: [0], harmonize: null };
   await ask({ configureCosts: regular });
   expect(await confirm()).toEqual({ configureCosts: regular });
+  // A default answer of another form.
+  await ask("passPriority");
+  expect(await confirm()).toEqual({ configureCosts: regular });
 });
 
 // REQ-NET-002, REQ-NET-003. Card identities come only from the current viewer.

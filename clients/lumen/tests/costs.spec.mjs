@@ -59,4 +59,8 @@ test("REQ-CAST-001: the cost panel starts from the default answer", async ({ pag
   const regular = { alternative: null, additional: [], x: 1, symbol_options: [0], harmonize: null };
   await ask(page, { configureCosts: regular });
   expect(await confirm(page)).toEqual({ configureCosts: regular });
+
+  // A default answer of another form.
+  await ask(page, "passPriority");
+  expect(await confirm(page)).toEqual({ configureCosts: regular });
 });
