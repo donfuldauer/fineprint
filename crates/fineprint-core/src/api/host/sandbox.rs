@@ -395,7 +395,17 @@ impl World {
             InjectedKind::ContinuousEffect => match StaticEffect::deserialize(&node.node)
                 .map_err(reject)?
             {
-                StaticEffect::Rule(modification) => {
+                StaticEffect::Rule(mut modification) => {
+                    // R12. Only the engine writes what a reference was found to name.
+                    super::fixed_refs::strip_engine_keys(&mut modification);
+                    // Evaluated as while the instruction of a printed effect is carried out, which
+                    // limits the players and objects by the range of influence of `controller`.
+                    let outer = self.play.hooks.current.replace(ctx.clone());
+                    let players = self.injected_rule_players(&ctx, &modification);
+                    self.bind_rule_references(&ctx, &mut modification);
+                    self.play.hooks.current = outer;
+                    // A refusal comes before the timestamp, so it changes nothing.
+                    let players = players?;
                     let timestamp = self.game.issue_timestamp().map_err(reject)?;
                     let id =
                         fineprint_base::ids::EffectId::new(self.play.injected_layers.len() as u64);
@@ -408,9 +418,7 @@ impl World {
                                 controller,
                                 source,
                                 origin: crate::layers::EffectOrigin::Resolved,
-                                players: crate::layers::PlayerAffected::Fixed(
-                                    [controller].into_iter().collect(),
-                                ),
+                                players,
                                 modification,
                             },
                         )
@@ -482,6 +490,30 @@ impl World {
         }
         Ok(())
     }
+
+    /// The players of an injected rule effect: those of the same words in a resolved printed
+    /// effect ([`World::rule_players`], CR 608.2h, 611.2c). Where the printed effect would apply
+    /// to nobody or be left out, the command is refused (REQ-API-003). The text repeats nothing
+    /// of the node (R12).
+    fn injected_rule_players(
+        &self,
+        ctx: &crate::interp::EvalContext,
+        rule: &fineprint_dsl::ability::RuleModification,
+    ) -> Result<crate::layers::PlayerAffected, SandboxError> {
+        use super::fixed_refs::RulePlayersError;
+        use crate::layers::PlayerAffected;
+        let refused = |why: &str| {
+            SandboxError::Rejected(format!("the `players` selector of the rule effect {why}"))
+        };
+        match self.rule_players(ctx, rule) {
+            Err(RulePlayersError::Malformed) => Err(refused("is malformed")),
+            Err(RulePlayersError::Unevaluated(_)) => Err(refused("names no player")),
+            // Without `players` the set always holds the controller.
+            Ok(PlayerAffected::Fixed(named)) if named.is_empty() => Err(refused("names no player")),
+            Ok(players) => Ok(players),
+        }
+    }
+
     fn inject_replacement(
         &mut self,
         ctx: &crate::interp::EvalContext,

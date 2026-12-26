@@ -10,9 +10,10 @@ use crate::effects::{
 };
 use crate::interp::{self, EvalContext, InterpEnv};
 use crate::knowledge::Knowledge;
+use crate::native::{NativeError, NativeRegistry};
 use crate::replacement::{BusError, BusReport, process_batch_leaving_out};
 use fineprint_base::ids::EffectId;
-use fineprint_dsl::ability::{CostAST, StepId};
+use fineprint_dsl::ability::{CostAST, ModeSetAST, StepId};
 use fineprint_dsl::effect::{DurationAST, Instruction, TapAction};
 use fineprint_dsl::expr::{ReferenceAST, Zone};
 
@@ -116,95 +117,131 @@ impl Hooks {
     }
 }
 
-pub(super) fn supported(i: &Instruction) -> bool {
+/// An instruction that the live host can't run (REQ-ING-008, REQ-DSL-015).
+#[derive(Debug)]
+pub(super) struct Unsupported<'a> {
+    instruction: &'a Instruction,
+    why: NativeError,
+}
+
+impl std::fmt::Display for Unsupported<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.instruction.name(), self.why)
+    }
+}
+
+/// The first instruction in `i`, itself included, that the live host can't run, whether or not play
+/// would reach it. Play and registration both ask this, so they agree (REQ-ING-008).
+fn unsupported_in(i: &Instruction) -> Option<Unsupported<'_>> {
     use Instruction::*;
-    let valid = |body: &[Instruction]| body.iter().all(supported);
     match i {
         If {
             then, otherwise, ..
-        } => return valid(then) && otherwise.as_deref().is_none_or(valid),
+        } => first_unsupported(then.iter().chain(otherwise.iter().flatten())),
         ForEach { body, .. }
         | Repeat { body, .. }
         | RepeatWhile { body, .. }
         | May { body, .. }
-        | Unless { body, .. } => return valid(body),
-        ChooseMode { modes, .. } => return modes.iter().all(|m| valid(&m.effect)),
-        Vote { .. } | Remember { .. } => return true,
-        CreateDelayedTrigger { effect, .. } => return valid(effect),
+        | Unless { body, .. } => first_unsupported(body),
+        ChooseMode { modes, .. } => first_unsupported(modes.iter().flat_map(|m| &m.effect)),
+        CreateDelayedTrigger { effect, .. } => first_unsupported(effect),
         ReflexiveTrigger {
             if_action_taken,
             effect,
-        } => return valid(if_action_taken) && valid(effect),
-        _ => {}
-    }
-    if let NativeEffect(ast) = i {
-        return crate::native::NativeRegistry::builtin()
+        } => first_unsupported(if_action_taken.iter().chain(effect)),
+        NativeEffect(ast) => NativeRegistry::builtin()
             .check_instruction(ast)
-            .is_ok();
+            .err()
+            .map(|why| Unsupported {
+                instruction: i,
+                why,
+            }),
+        // Every other operation has a procedure. A new one doesn't compile before it is listed.
+        Vote { .. }
+        | Remember { .. }
+        | EmpowerAlly { .. }
+        | SetDesignation { .. }
+        | Venture
+        | RingTempts
+        | IncreaseSpeed { .. }
+        | Transform { .. }
+        | Convert { .. }
+        | TurnFaceUp { .. }
+        | TurnFaceDown { .. }
+        | PhaseOut { .. }
+        | GainControl { .. }
+        | ExchangeControl { .. }
+        | Meld { .. }
+        | MutateMerge { .. }
+        | Manifest { .. }
+        | Cloak { .. }
+        | Explore { .. }
+        | Connive { .. }
+        | Discover { .. }
+        | Blight { .. }
+        | Waterbend { .. }
+        | CopySpellOrAbility { .. }
+        | ChangeTargets { .. }
+        | CastFrom { .. }
+        | Draw { .. }
+        | Attach { .. }
+        | Goad { .. }
+        | CreateContinuousEffect { .. }
+        | CreateToken { .. }
+        | CreatePredefinedToken { .. }
+        | CreateCopyToken { .. }
+        | Populate
+        | Amass { .. }
+        | Incubate { .. }
+        | Mill { .. }
+        | Discard { .. }
+        | Move { .. }
+        | SearchLibrary { .. }
+        | Shuffle { .. }
+        | Reveal { .. }
+        | LookAt { .. }
+        | PutOnTopOrBottom { .. }
+        | ExileUntil { .. }
+        | PlayPermissionGrant { .. }
+        | DealDamage { .. }
+        | Fight { .. }
+        | Bite { .. }
+        | GainLife { .. }
+        | LoseLife { .. }
+        | SetLife { .. }
+        | Prevent { .. }
+        | Regenerate { .. }
+        | Destroy { .. }
+        | Sacrifice { .. }
+        | CounterSpell { .. }
+        | PutCounters { .. }
+        | RemoveCounters { .. }
+        | MoveCounters { .. }
+        | Proliferate { .. }
+        | TapOrUntap { .. } => None,
     }
-    matches!(
-        i,
-        EmpowerAlly { .. }
-            | SetDesignation { .. }
-            | Venture
-            | RingTempts
-            | IncreaseSpeed { .. }
-            | Transform { .. }
-            | Convert { .. }
-            | TurnFaceUp { .. }
-            | TurnFaceDown { .. }
-            | PhaseOut { .. }
-            | GainControl { .. }
-            | ExchangeControl { .. }
-            | Meld { .. }
-            | MutateMerge { .. }
-            | Manifest { .. }
-            | Cloak { .. }
-            | Explore { .. }
-            | Connive { .. }
-            | Discover { .. }
-            | Blight { .. }
-            | Waterbend { .. }
-            | CopySpellOrAbility { .. }
-            | ChangeTargets { .. }
-            | CastFrom { .. }
-            | Draw { .. }
-            | Attach { .. }
-            | Goad { .. }
-            | CreateContinuousEffect { .. }
-            | CreateToken { .. }
-            | CreatePredefinedToken { .. }
-            | CreateCopyToken { .. }
-            | Populate
-            | Amass { .. }
-            | Incubate { .. }
-            | Mill { .. }
-            | Discard { .. }
-            | Move { .. }
-            | SearchLibrary { .. }
-            | Shuffle { .. }
-            | Reveal { .. }
-            | LookAt { .. }
-            | PutOnTopOrBottom { .. }
-            | ExileUntil { .. }
-            | PlayPermissionGrant { .. }
-            | DealDamage { .. }
-            | Fight { .. }
-            | Bite { .. }
-            | GainLife { .. }
-            | LoseLife { .. }
-            | SetLife { .. }
-            | Prevent { .. }
-            | Regenerate { .. }
-            | Destroy { .. }
-            | Sacrifice { .. }
-            | CounterSpell { .. }
-            | PutCounters { .. }
-            | RemoveCounters { .. }
-            | MoveCounters { .. }
-            | Proliferate { .. }
-            | TapOrUntap { .. }
-    )
+}
+
+/// The first instruction of `body`, or inside of one, that the live host can't run (REQ-ING-008).
+pub(super) fn first_unsupported<'a>(
+    body: impl IntoIterator<Item = &'a Instruction>,
+) -> Option<Unsupported<'a>> {
+    body.into_iter().find_map(unsupported_in)
+}
+
+/// The first instruction that the live host can't run in what an ability does: in its effect or in
+/// one of its modes, chosen or not (REQ-ING-008).
+pub(super) fn unsupported_in_script<'a>(
+    effect: &'a [Instruction],
+    modes: Option<&'a ModeSetAST>,
+) -> Option<Unsupported<'a>> {
+    let modes = modes.into_iter().flat_map(|set| &set.modes);
+    first_unsupported(effect.iter().chain(modes.flat_map(|m| &m.effect)))
+}
+
+/// Whether the live host can run `i` and everything in it.
+pub(super) fn supported(i: &Instruction) -> bool {
+    unsupported_in(i).is_none()
 }
 
 use super::work_limits::fault_in;
