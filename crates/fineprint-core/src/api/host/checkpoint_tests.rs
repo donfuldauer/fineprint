@@ -969,6 +969,12 @@ fn req_api_004_fork_tells_its_own_answers_behind_an_edit() {
             w.play.open.departures = vec![(1, P2)]
         }),
     ];
+    // Which answers the edit interrupted, and which came after it.
+    let split = |behind: &[ChoiceResponse], after: &[ChoiceResponse]| {
+        part(behind, &[], &|w| w.play.open.answers = after.to_vec())
+    };
+    assert_ne!(split(&[Yes], &[No]), split(&[No], &[Yes]));
+    assert_ne!(split(&[Yes], &[No]), split(&[Yes, No], &[]));
     let all: BTreeSet<_> = others.iter().chain([&first]).collect();
     assert_eq!(all.len(), 9);
     // An edit of the match isn't mentioned, and the answers behind it are like any other.

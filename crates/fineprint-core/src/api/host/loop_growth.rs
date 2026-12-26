@@ -239,6 +239,8 @@ impl World {
             open: _,
             given: _,
             sampled_open: _,
+            viewers: _,
+            trigger_modes: _,
             child_seed: _,
             inline_subgames: _,
             returned_children: _,

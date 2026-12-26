@@ -2973,6 +2973,23 @@ fn req_nfr_006_references_of_an_injected_effect_are_covered() {
         t.pass_until(|_, q| q.choice_type == ChoiceType::DeclareAttackers);
         (state, format!("{:?}", t.question().payload))
     });
+    // The digest goes on from the commands before.
+    let then_another = |other| {
+        let mut t = injected_while_attached(&no_gain, true, other);
+        let command = SandboxCommand::InjectTrigger {
+            node: end_trigger("t", json!([])),
+            controller: P1,
+            source: None,
+        };
+        t.sandbox(command, false);
+        t.checkpoint()
+    };
+    assert_ne!(then_another(false), then_another(true));
+    // A reference inside a filter is fixed as well.
+    let filtered = json!({"type": "RULE", "kind": "ATTACK_RESTRICTION",
+        "attackers": {"zones": ["BATTLEFIELD"], "pred": "CONTROLLED_BY", "player": on("ENCHANTED")}});
+    let state = |other| injected_while_attached(&filtered, true, other).checkpoint();
+    assert_ne!(state(false), state(true));
     // Nothing reads the player effect, and the layers cover the other one.
     let mark = json!({"type": "PLAYER", "affected": on("ENCHANTED"),
         "modification": {"op": "TEST_PLAYER_OP"}});
@@ -2990,6 +3007,7 @@ fn req_nfr_006_references_of_an_injected_effect_are_covered() {
 /// that is over and during one that asks something. The commands given in the fork are told.
 #[test]
 fn req_api_004_sandbox_commands_of_the_match_stay_out_of_a_fork() {
+    const FIXED: &str = "fixed reference";
     let no_gain = json!({"type": "RULE", "kind": "LIFE_RULE", "action": "CANT_GAIN_LIFE",
         "players": {"ref": "ENCHANTED"}});
     let inject = |id: &str, source, n| SandboxCommand::InjectTrigger {
@@ -3047,9 +3065,7 @@ fn req_api_004_sandbox_commands_of_the_match_stay_out_of_a_fork() {
         t
     };
     let cases: [(&str, &dyn Fn(usize) -> Table); 6] = [
-        ("fixed reference", &|n| {
-            injected_while_attached(&no_gain, true, n == 1)
-        }),
+        (FIXED, &|n| injected_while_attached(&no_gain, true, n == 1)),
         ("hidden source", &|n| source(false, n)),
         ("hidden source, open action", &|n| source(true, n)),
         ("amount", &|n| amount(false, n)),
@@ -3058,11 +3074,13 @@ fn req_api_004_sandbox_commands_of_the_match_stay_out_of_a_fork() {
     ];
     for (name, build) in cases {
         let (mut real, mut forks, mut own) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
+        let mut keys = BTreeSet::new();
         for n in [0, 1] {
             let mut t = build(n);
             real.insert(t.session().match_checkpoint());
             into_fork(&mut t, 3);
             into_restored(&mut t);
+            keys.insert(t.session().root.as_ref().unwrap().key.clone());
             forks.insert(t.session().match_checkpoint());
             for amount in [2, 3] {
                 let fork = t.id;
@@ -3078,7 +3096,296 @@ fn req_api_004_sandbox_commands_of_the_match_stay_out_of_a_fork() {
         }
         assert_eq!(real.len(), 2, "{name}");
         assert_eq!(forks.len(), 1, "{name}");
+        // The key has the commands, but not what the references named.
+        assert_eq!(keys.len(), if name == FIXED { 1 } else { 2 }, "{name}");
         // Two with the fork's own command, and one of the forks of both.
         assert_eq!(own.len(), 3, "{name}");
     }
+}
+
+/// Three players. In the turn of player 2 their unit has a trigger with a target and one of two
+/// modes. Player `controls` decides for player 2 (CR 724.5). The match waits for the target, or at
+/// the next priority if `placed`. `fork_first` forks for player 1 before anything happens.
+fn trigger_with_mode(
+    controls: Option<PlayerId>,
+    second: bool,
+    placed: bool,
+    fork_first: bool,
+) -> Table {
+    let loses = |n: i64| {
+        json!([{"op": "LOSE_LIFE", "player": {"ref": "TARGET", "slot": 0},
+            "amount": {"LITERAL": n}}])
+    };
+    let trigger = json!({"kind": "TRIGGERED", "abilityId": "t", "effect": [],
+        "trigger": {"mode": "EVENT", "event": {"kind": "LIFE_GAINED", "subject": you()}},
+        "targets": [{"slot": 0, "min": 1, "max": 1, "selector": {"pred": "IS_PLAYER"}}],
+        "modes": {"min": 1, "max": 1, "modes": [
+            {"id": "a", "effect": loses(1)}, {"id": "b", "effect": loses(5)}]}});
+    let control = native("native.turn.control_player", json!({"player": 2}));
+    let mind = card(OTHER, "Artifact", json!([activated("control", control)]));
+    let unit = permanent(json!([activated("act", gain(1)), trigger]));
+    let mut t = Table::new(&[spell(SPELL, json!([]))], &[mind, unit], 3);
+    t.spawn(UNIT, P2);
+    if let Some(controller) = controls {
+        t.spawn(OTHER, controller);
+        t.act(controller, OTHER, Some("control"));
+        t.resolve(0);
+    }
+    if fork_first {
+        assert!(try_fork(&mut t, P1, 3));
+    }
+    use_in_turn_of_p2(&mut t);
+    let mode = R::SelectModes {
+        modes: vec![second.into()],
+    };
+    t.pass_until(|_, q| asks(q, &mode));
+    assert_eq!(t.question().chooser, controls.unwrap_or(P2));
+    t.answer(mode);
+    assert_eq!(t.question().choice_type, ChoiceType::ChooseTargets);
+    if placed {
+        t.pass_until(|_, q| is_priority(q));
+    }
+    t
+}
+
+/// REQ-API-004, CR 603.3c, 724.5. The checkpoint of a fork tells the mode of a trigger on the
+/// stack only if every viewer chose it, or if it was chosen in the fork itself. The key of the fork
+/// has it, because the forks go on differently.
+#[test]
+fn req_api_004_fork_tells_the_mode_of_a_trigger_like_an_answer() {
+    for (controls, viewers, told) in [
+        (None, &[P1][..], false),
+        (None, &[P2], true),
+        (None, &[P2, P2], true),
+        (None, &[P1, P2], false),
+        (None, &[P2, P1], false),
+        (Some(P1), &[P1], true),
+        (Some(P1), &[P2], false),
+        (Some(P1), &[P3], false),
+        (Some(P3), &[P1], false),
+        (Some(P1), &[P1, P2], false),
+    ] {
+        for placed in [true, false] {
+            let at = format!("controlled by {controls:?}, seen by {viewers:?}, placed {placed}");
+            let (mut real, mut forks) = (BTreeSet::new(), BTreeSet::new());
+            let (mut saves, mut lives) = (BTreeSet::new(), BTreeSet::new());
+            for second in [false, true] {
+                let mut t = trigger_with_mode(controls, second, placed, false);
+                real.insert(t.session().match_checkpoint());
+                for &viewer in viewers {
+                    assert!(try_fork(&mut t, viewer, 3), "{at}");
+                }
+                saves.insert(t.save(t.id));
+                t.pass_until(|_, q| is_priority(q));
+                into_restored(&mut t);
+                gain_life(&mut t, false);
+                into_restored(&mut t);
+                forks.insert(t.session().match_checkpoint());
+                t.pass_until(|t, q| is_priority(q) && t.stack().is_empty());
+                lives.insert([P1, P2, P3].map(|p| t.life(p)));
+            }
+            assert_eq!(real.len(), 2, "{at}");
+            assert_eq!(forks.len() == 2, told, "{at}");
+            assert_eq!(saves.len(), 2, "{at}: key");
+            assert_eq!(lives.len(), 2, "{at}: goes on differently");
+        }
+    }
+    // Chosen in the fork itself, and then in a fork of that one.
+    let (mut own, mut second_fork) = (BTreeSet::new(), BTreeSet::new());
+    for second in [false, true] {
+        let mut t = trigger_with_mode(None, second, true, true);
+        own.insert(t.session().match_checkpoint());
+        assert!(try_fork(&mut t, P1, 4));
+        second_fork.insert(t.session().match_checkpoint());
+    }
+    assert_eq!(own.len(), 2);
+    assert_eq!(second_fork.len(), 1);
+}
+
+/// REQ-API-004, CR 603.3, 602.2a. Of the abilities on the stack and the waiting triggers of the
+/// match, the checkpoint of a fork tells nothing else than those modes. That holds for the viewer's
+/// own ones too: here the text comes from a sandbox command or from a choice of player 2, or two
+/// abilities stand in either order.
+#[test]
+fn req_api_004_abilities_of_the_match_stay_out_of_the_checkpoint_of_a_fork() {
+    let cards = |unit: Value| (vec![spell(SPELL, json!([]))], vec![permanent(unit)]);
+    let injected = |large: bool, controller: PlayerId, fork_first: bool| {
+        let (main, others) = cards(json!([]));
+        let mut t = Table::new(&main, &others, 2);
+        let amount = if large { 5 } else { 1 };
+        t.sandbox(
+            SandboxCommand::InjectTrigger {
+                node: end_trigger("t", json!([gain(amount)])),
+                controller,
+                source: None,
+            },
+            false,
+        );
+        if fork_first {
+            into_fork(&mut t, 3);
+        }
+        t.pass_until(|t, q| is_priority(q) && !t.stack().is_empty());
+        t
+    };
+    let activated_twice = |swap: bool| {
+        let unit = json!([activated("one", gain(1)), activated("five", gain(5))]);
+        let (main, others) = cards(unit);
+        let mut t = Table::new(&main, &others, 2);
+        t.spawn(UNIT, P1);
+        let order = if swap {
+            ["one", "five"]
+        } else {
+            ["five", "one"]
+        };
+        for ability in order {
+            t.act(P1, UNIT, Some(ability));
+        }
+        t.pass_until(|_, q| is_priority(q) && q.chooser == P1);
+        t
+    };
+    let waiting = |large: bool| {
+        let later = |n| at_end(json!([gain(n)]));
+        let unit = permanent(json!([end_trigger("t", json!([gain(2)]))]));
+        let main = spell(SPELL, json!([either(later(1), later(5))]));
+        let mut t = Table::new(&[main], &[unit], 2);
+        t.spawn(UNIT, P1);
+        t.act(P1, SPELL, None);
+        t.resolve(large.into());
+        t.pass_until(|_, q| q.choice_type == ChoiceType::OrderSimultaneousTriggers);
+        t
+    };
+    let cases: [(&str, bool, &dyn Fn(bool) -> Table); 6] = [
+        ("trigger of player 2", false, &|b| injected(b, P2, false)),
+        ("trigger of the viewer", false, &|b| injected(b, P1, false)),
+        ("triggers in the fork", true, &|b| injected(b, P2, true)),
+        ("viewer's own, in the fork", true, &|b| {
+            injected(b, P1, true)
+        }),
+        ("two activated abilities", false, &activated_twice),
+        ("waiting trigger", false, &waiting),
+    ];
+    for (name, forked, build) in cases {
+        let (mut real, mut forks) = (BTreeSet::new(), BTreeSet::new());
+        for second in [false, true] {
+            let mut t = build(second);
+            if !forked {
+                real.insert(t.session().match_checkpoint());
+                into_fork(&mut t, 3);
+            }
+            into_restored(&mut t);
+            forks.insert(t.session().match_checkpoint());
+        }
+        assert_eq!(real.len(), if forked { 0 } else { 2 }, "{name}");
+        assert_eq!(forks.len(), 1, "{name}");
+    }
+}
+
+/// REQ-API-004, CR 730.1a. The game around a child game is a sample too: when the child has ended,
+/// its checkpoint tells neither the sandbox commands of the match nor the mode of a trigger.
+#[test]
+fn req_api_004_game_around_a_child_game_tells_no_more_than_the_fork() {
+    let mut trigger = end_trigger("t", json!([]));
+    trigger["trigger"] = json!({"mode": "EVENT", "event": {"kind": "LIFE_LOST", "subject": you()}});
+    trigger["modes"] = json!({"min": 1, "max": 1, "modes": [
+        {"id": "a", "effect": [gain(1)]}, {"id": "b", "effect": [gain(5)]}]});
+    let child = native("native.subgame.start", json!({}));
+    let lose = json!({"op": "LOSE_LIFE", "player": foe(), "amount": {"LITERAL": 1}});
+    // The trigger of player 2 is on the stack below a second spell of player 1.
+    let run = |mode: bool, amount: i64| {
+        let start = json!([{"kind": "SPELL", "abilityId": "run", "effect": [child]}]);
+        let mut fast = card(OTHER, "Instant", start);
+        fast.faces[0].mana_cost = Some(ManaCostDSL::parse("{0}").unwrap());
+        let main = [spell(SPELL, json!([lose])), fast.seal().unwrap()];
+        let mut t = Table::with(&main, &[permanent(json!([trigger]))], 2, |c| {
+            c.format.format_id = "subgame".into();
+            c.format.starting_hand_size = 5;
+        });
+        t.spawn(UNIT, P2);
+        t.sandbox(
+            SandboxCommand::InjectTrigger {
+                node: end_trigger("later", json!([gain(amount)])),
+                controller: P2,
+                source: None,
+            },
+            false,
+        );
+        t.act(P1, SPELL, None);
+        t.play_until(
+            |t, q| is_priority(q) && q.chooser == P1 && t.life(P2) == 19,
+            choose(mode.into()),
+        );
+        assert_eq!(t.stack().len(), 1);
+        t.act(P1, OTHER, None);
+        t.pass_until(|t, _| t.session().parents.len() == 1);
+        t.pass_until(|_, q| is_priority(q));
+        t
+    };
+    for (first, second) in [((false, 1), (true, 1)), ((false, 1), (false, 2))] {
+        let (mut real, mut forks) = (BTreeSet::new(), BTreeSet::new());
+        for (mode, amount) in [first, second] {
+            for sampled in [false, true] {
+                let mut t = run(mode, amount);
+                if sampled {
+                    into_fork(&mut t, 3);
+                }
+                t.e.concede(t.id, P2).unwrap();
+                assert!(t.session().parents.is_empty());
+                t.pass_until(|_, q| is_priority(q));
+                assert_eq!(t.stack().len(), 1);
+                let to = if sampled { &mut forks } else { &mut real };
+                to.insert(t.session().match_checkpoint());
+            }
+        }
+        assert_eq!(real.len(), 2, "{first:?} {second:?}");
+        assert_eq!(forks.len(), 1, "{first:?} {second:?}");
+    }
+}
+
+/// REQ-API-004, CR 728.1, 730.1a. A child game that starts in a determinized fork and a game that
+/// restarts there are parts of the fork, for the same viewers. In the match nobody is one.
+#[test]
+fn req_api_004_games_that_begin_in_a_fork_belong_to_it() {
+    for id in ["native.subgame.start", "native.turn.restart_game"] {
+        for sampled in [false, true] {
+            let begin = spell(SPELL, json!([native(id, json!({}))]));
+            let mut t = Table::with(&[begin], &[], 2, |c| {
+                c.format.format_id = "subgame".into();
+                c.format.starting_hand_size = 2;
+            });
+            if sampled {
+                into_fork(&mut t, 3);
+                assert!(try_fork(&mut t, P2, 3));
+            }
+            t.act(P1, SPELL, None);
+            t.pass_until(|_, q| q.choice_type == ChoiceType::MulliganDecision);
+            let viewers = sampled.then(|| BTreeSet::from([P1, P2]));
+            assert_eq!(t.live().play.viewers, viewers, "{id}");
+            t.pass_until(|_, q| is_priority(q));
+            assert_eq!(t.live().play.viewers, viewers, "{id}");
+        }
+    }
+}
+
+/// REQ-API-004. A run from the recorded world of a fork gets only those answers of the match that
+/// this one hasn't given yet.
+#[test]
+fn req_api_004_answers_of_the_match_are_counted_once() {
+    let mut t = mode_under_control(None, P2, false);
+    let (base, answers) = {
+        let chunk = t.session().chunk.as_ref().unwrap();
+        (chunk.base().clone(), chunk.answers().to_vec())
+    };
+    let total = answers.len() + 3;
+    let decided = |n: usize| crate::choice::Decided {
+        chooser: P2,
+        decider: PlayerId::new(n as u64),
+    };
+    let mut world = base;
+    world.play.keep_given(P1, (0..total).map(decided).collect());
+    let tap: Tap = Default::default();
+    ChoiceSession::replay(world, procedure(Arc::clone(&tap)), &answers).unwrap();
+    let left = read_tap(&tap).unwrap().play.given.unwrap().answers;
+    let left: Vec<_> = left.iter().map(|d| d.decider.get()).collect();
+    assert_eq!(left, [total - 3, total - 2, total - 1].map(|n| n as u64));
+    t.answer(R::No);
 }

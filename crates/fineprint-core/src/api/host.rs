@@ -743,14 +743,24 @@ impl World {
     }
 }
 
-impl Transactional for World {
-    fn state_hash(&self) -> Digest {
+impl World {
+    /// The state hash in the match checkpoint. That of a determinized fork leaves out what its
+    /// viewers aren't told of the abilities on the stack (REQ-API-004, CR-098).
+    pub(super) fn checkpoint_hash(&self) -> Digest {
+        self.hash_state(self.play.viewers.is_some())
+    }
+
+    fn hash_state(&self, sampled: bool) -> Digest {
         let mut out = Vec::new();
         self.game.state_hash().encode_canonical(&mut out);
         self.zones.encode_canonical(&mut out);
         self.permanents.encode_records(&mut out);
         self.events.encode_canonical(&mut out);
-        self.play.encode(&self.permanents, &mut out);
+        if sampled {
+            self.play.encode_told(&self.permanents, &mut out);
+        } else {
+            self.play.encode(&self.permanents, &mut out);
+        }
         // CR 615.7. A shield keeps its remaining amount only in the registry.
         if !self.replacements.is_empty() {
             out.extend_from_slice(b"replacements");
@@ -770,6 +780,12 @@ impl Transactional for World {
             }
         }
         sha256(&out)
+    }
+}
+
+impl Transactional for World {
+    fn state_hash(&self) -> Digest {
+        self.hash_state(false)
     }
 
     fn priority_player(&self) -> Option<PlayerId> {

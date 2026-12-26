@@ -2184,7 +2184,7 @@ Tags: the origin is 0 for an event, 1 state, 2 delayed, 3 reflexive, 4 sourceles
 choice), 1 for a repetition (count, items), 2 for a conditional action (text).
 
 Determinized forks: their match checkpoint leaves out what the viewer isn't told of
-the match (REQ-API-004), in three parts.
+the match (REQ-API-004), in these parts.
 - `open-action-sample` in place of `open-action`, written under the same condition.
   A map from each player who was asked to the number of answers of the match that
   aren't told, whether the question was open or hidden. Then the list of the told
@@ -2196,14 +2196,26 @@ the match (REQ-API-004), in three parts.
 - `subgame-parent` has a fixed value, the SHA-256 of the literal bytes
   `fineprint-sampled-parent`.
 - `sandbox-injections` has only the commands given in the fork.
+- `stack-modes-sample` in place of `stack-triggers`, `stack-activated` and
+  `waiting-triggers`. Written when there is an entry: count, then per triggered
+  ability on the stack, bottom first, the stack object and the chosen modes (list of
+  indices), if each viewer decided them in the match or if they were chosen in the
+  fork. Nothing else of these three parts is written.
+So the checkpoint of a determinized fork has a state digest of its own. The key of the
+fork, and with it its save, has the complete one, with the mode that another player
+chose for a trigger on the stack. That is on purpose. Two forks that differ only there
+go on differently, and with equal keys the save of one would open the other. That the
+viewer may know such a mode is inferred: it is announced as the ability goes on the
+stack (CR 603.3c, 700.2b). The exception covers this mode only, not the source of the
+trigger or what it is bound to.
 An answer of the match is told if every viewer of the fork decided it, for
 themselves or for a player whom they controlled then (CR 724.5). There are several
 viewers in a fork of a fork. The map names the player asked, not the one who
 decided. Every answer given in the fork itself is told. So two determinized forks
 can have the same checkpoint and still go on differently, after an open or a hidden
-choice or after a sandbox command: it is no key. In `returned-children` and in the excluded action of
-`shortcut`, a determinized fork has only what its viewer may know. See
-docs/DECISIONS.md "#421".
+choice, a sandbox command or a trigger on the stack: it is no key. In
+`returned-children` and in the excluded action of `shortcut`, a determinized fork has
+only what its viewer may know. See docs/DECISIONS.md "#421".
 
 Why: REQ-NFR-006, REQ-CORE-006 and REQ-API-005. Two matches that differed only in
 one of these parts had equal checkpoints but went on differently: a triggered

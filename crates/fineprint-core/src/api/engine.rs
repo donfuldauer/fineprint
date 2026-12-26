@@ -96,8 +96,9 @@ pub trait IRulesEngine {
     ///
     /// It is no key for a determinized fork (CR-098, REQ-API-004). Such a checkpoint tells an
     /// answer of the match only if the viewer decided it. Of the others it says how many there
-    /// were for each player asked. It doesn't mention the sandbox commands of the match. So two
-    /// forks can have equal checkpoints and still go on differently.
+    /// were for each player asked. It doesn't mention the sandbox commands of the match, and of
+    /// the abilities on the stack it leaves out what others chose. So two forks can have equal
+    /// checkpoints and still go on differently.
     ///
     /// # Errors
     /// An implementation with checkpoint support rejects unknown sessions.
@@ -491,6 +492,7 @@ pub(super) fn child_world(parent: &World, seed: u64) -> Result<World, ApiError> 
         cards: Arc::clone(&parent.catalog),
     })?;
     child.play.reveal_offers = parent.play.reveal_offers;
+    child.play.viewers.clone_from(&parent.play.viewers);
     // Pair the two unshuffled physical lists before any child-zone changes.
     for &player in parent.game.turn_order() {
         let zone = crate::zones::ZoneId::Library(player);
@@ -1312,9 +1314,8 @@ fn world_checkpoint(w: &World, parent: Option<&Parent>, open: bool) -> Digest {
 }
 
 fn checkpoint_bytes(w: &World, parent: Option<&Parent>, open: bool) -> Vec<u8> {
-    use crate::txn::Transactional;
     let mut bytes = b"fineprint-match-v1".to_vec();
-    w.state_hash().encode_canonical(&mut bytes);
+    w.checkpoint_hash().encode_canonical(&mut bytes);
     w.memories.encode_canonical(&mut bytes);
     w.lki.encode_canonical(&mut bytes);
     (w.defs.len() as u64).encode_canonical(&mut bytes);

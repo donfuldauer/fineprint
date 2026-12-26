@@ -1684,6 +1684,7 @@ impl World {
             self.cap_trigger_divisions(trigger, ability);
         }
         let inherent = std::mem::take(&mut self.play.inherent);
+        let from = choices.next_request_id().get();
         let placed = place_triggers(
             self,
             choices,
@@ -1705,6 +1706,11 @@ impl World {
                 return Err(e);
             }
         };
+        // REQ-API-004. In a determinized fork the choices can still be those of the match.
+        let tell = self.play.viewers.as_ref().is_none_or(|viewers| {
+            let mut decided = choices.decided_since(from).iter().flatten();
+            decided.all(|d| viewers.iter().all(|&v| v == d.decider))
+        });
         // CR 603.8, 113.2c. The board is still the one on which the state triggers triggered.
         let state_key = |w: &World, t: &PendingTrigger| {
             let source = t.source.filter(|_| t.origin == TriggerOrigin::State)?;
@@ -1808,6 +1814,12 @@ impl World {
                 instructions: vec![],
                 targets: vec![],
             });
+            if tell && !s.modes.is_empty() {
+                let decider = self.play.control.controller_of(t.controller);
+                self.play
+                    .trigger_modes
+                    .insert(id, (decider, s.modes.clone()));
+            }
             self.bind(id, script, &s.targets)?;
             if let (Some(source), Some(ability)) = (t.source, a) {
                 self.begin_trigger_reveal(source, ability, id)?;

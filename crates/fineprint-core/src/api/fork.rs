@@ -133,7 +133,7 @@ impl RulesEngine {
         {
             let (mut base, answers) =
                 self.sample_world(live, Some(chunk), viewer, &opts, &linked)?;
-            base.play.hide_edits();
+            base.play.begin_sample(viewer);
             let (_, resumed) = suspended_parent(&base, &answers)?;
             verify_hands(live, &resumed, viewer)?;
             let child = suspended.get(index + 1).unwrap_or(&parent.live);
@@ -143,7 +143,7 @@ impl RulesEngine {
         }
         let (mut world, prefix) =
             self.sample_world(&parent.live, parent.chunk.as_ref(), viewer, &opts, &linked)?;
-        world.play.hide_edits();
+        world.play.begin_sample(viewer);
         let mut key = root_key(&world, parent, &prefix, excluded)?;
         if !keys.is_empty() {
             key.encode_canonical(&mut keys);

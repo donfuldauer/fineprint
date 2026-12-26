@@ -214,6 +214,12 @@ pub(crate) struct Play {
     pub(in crate::api) given: Option<Given>,
     /// Set with `open` on the recorded world of a determinized fork. Never in the state hash.
     pub(super) sampled_open: Option<SampledOpen>,
+    /// In a determinized fork, the players for whom it was sampled (REQ-API-004). Never hashed.
+    pub(in crate::api) viewers: Option<BTreeSet<PlayerId>>,
+    /// The modes chosen for the triggered abilities that were put on the stack, with who decided
+    /// (CR 603.3c). A determinized fork has only those of which its checkpoint may tell. Never in
+    /// the state hash, which has the chosen instructions.
+    pub(super) trigger_modes: BTreeMap<ObjectId, (PlayerId, Vec<u32>)>,
     pub(crate) inline_subgames: bool,
     pub(crate) returned_children: std::collections::VecDeque<BTreeSet<CardId>>,
     /// How much of the log and of `domain` precedes the last child that returned in this
@@ -367,9 +373,13 @@ impl Play {
         self.given = Some(Given { viewers, answers });
     }
 
-    /// REQ-API-004. This is the world of a determinized fork now. No view and no event tells of
-    /// the sandbox commands of the match, so its checkpoint doesn't either.
-    pub(in crate::api) fn hide_edits(&mut self) {
+    /// REQ-API-004. This is the world of a determinized fork for `viewer` now. No view and no event
+    /// tells of the sandbox commands of the match, or of the mode that somebody else chose for a
+    /// trigger, so its checkpoint doesn't either.
+    pub(in crate::api) fn begin_sample(&mut self, viewer: PlayerId) {
+        self.viewers.get_or_insert_default().insert(viewer);
+        self.trigger_modes
+            .retain(|_, (decider, _)| *decider == viewer);
         self.told_injections = None;
         for edit in &mut self.interventions {
             edit.of_match = true;
@@ -386,6 +396,20 @@ impl Play {
     }
 
     pub(super) fn encode(&self, permanents: &crate::permanent::Permanents, out: &mut Vec<u8>) {
+        self.encode_common(permanents, out);
+        self.encode_abilities(out);
+        // CR 724.1. Who decides for whom, now and in the next turn.
+        self.control.encode(out);
+    }
+
+    /// As [`Play::encode`], for the checkpoint of a determinized fork (REQ-API-004, CR-098).
+    pub(super) fn encode_told(&self, permanents: &crate::permanent::Permanents, out: &mut Vec<u8>) {
+        self.encode_common(permanents, out);
+        self.encode_told_modes(out);
+        self.control.encode(out);
+    }
+
+    fn encode_common(&self, permanents: &crate::permanent::Permanents, out: &mut Vec<u8>) {
         self.ante.encode(out);
         if !self.agenda_reveals.is_empty() {
             out.extend_from_slice(b"agenda-reveals");
@@ -552,7 +576,6 @@ impl Play {
     /// CR-098, REQ-NFR-006, REQ-CORE-006. The parts of the live state that change how the match
     /// goes on and that no other part covers. Each is written only when there is something in it.
     fn encode_live(&self, out: &mut Vec<u8>) {
-        use crate::resolve::EntryKind;
         // CR 730.5. The children that ended in the resolution that still asks something.
         if !self.returned_children.is_empty() {
             out.extend_from_slice(b"returned-children");
@@ -565,6 +588,31 @@ impl Play {
             out.extend_from_slice(b"sandbox-injections");
             injections.encode_canonical(out);
         }
+    }
+
+    /// Of the abilities on the stack and the waiting ones, a determinized fork tells only the modes
+    /// that its viewers chose or that were chosen in the fork itself, like the answers. What a
+    /// trigger is bound to, the text of an injected one and what waits can be unknown to them.
+    fn encode_told_modes(&self, out: &mut Vec<u8>) {
+        let told: Vec<_> = self
+            .stack
+            .iter()
+            .filter_map(|e| Some((e.id, &self.trigger_modes.get(&e.id)?.1)))
+            .collect();
+        if told.is_empty() {
+            return;
+        }
+        out.extend_from_slice(b"stack-modes-sample");
+        (told.len() as u64).encode_canonical(out);
+        for (id, modes) in told {
+            id.encode_canonical(out);
+            modes.encode_canonical(out);
+        }
+    }
+
+    /// The abilities on the stack and the triggered ones that wait.
+    fn encode_abilities(&self, out: &mut Vec<u8>) {
+        use crate::resolve::EntryKind;
         let script = |entry: &StackEntry, out: &mut Vec<u8>| {
             crate::layers::put_typed(out, &entry.instructions);
             // The slots of the chosen modes decide which targets are still legal (CR 608.2b).
@@ -618,8 +666,6 @@ impl Play {
             t.occurrences.encode_canonical(out);
             put_ability(t.snapshot.as_deref().or(ability), out);
         }
-        // CR 724.1. Who decides for whom, now and in the next turn.
-        self.control.encode(out);
     }
 }
 
