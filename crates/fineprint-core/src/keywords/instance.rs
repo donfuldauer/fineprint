@@ -6,84 +6,130 @@
 //! REQ-DSL-014). Registration and play use the same function, so they can't disagree.
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use fineprint_dsl::ability::KeywordInstanceAST;
+use fineprint_dsl::canonical::MAX_DEPTH;
 use serde_json::{Value, json};
 
-use super::KeywordRegistry;
+use super::{Expansion, KeywordError, KeywordMacro, KeywordRegistry};
 
-/// The built-in macros ([`KeywordRegistry::with_all`]). They are immutable; custom registries
-/// remain independent.
-pub(crate) static ALL_KEYWORDS: LazyLock<KeywordRegistry> =
-    LazyLock::new(KeywordRegistry::with_all);
+/// The built-in macros ([`KeywordRegistry::with_all`]) as the engine uses them: every instance is
+/// written out ([`normalized`]) before its macro reads it, so a keyword that registration accepts
+/// in a short form means the same wherever it is expanded (REQ-DSL-014).
+///
+/// Code of this crate expands keywords only through [`ALL_KEYWORDS`]. `clippy.toml` disallows the
+/// methods of [`KeywordRegistry`] that take an instance as it is written.
+#[derive(Debug)]
+pub(crate) struct EngineKeywords(pub(super) KeywordRegistry);
 
-/// The keywords whose `cost` the special actions of the host read as a compact mana string, one
-/// cost or a list of costs, whichever of them the macro takes (CR 116.2).
-const SPECIAL_ACTIONS: [&str; 5] = ["MORPH", "DISGUISE", "SUSPEND", "PLOT", "FORETELL"];
+/// The built-in macros. They are immutable; custom registries remain independent.
+pub(crate) static ALL_KEYWORDS: LazyLock<EngineKeywords> =
+    LazyLock::new(|| EngineKeywords(KeywordRegistry::with_all()));
+
+impl EngineKeywords {
+    /// [`KeywordRegistry::get`].
+    pub(crate) fn get(&self, id: &str) -> Option<&KeywordMacro> {
+        self.0.get(id)
+    }
+
+    /// [`KeywordRegistry::ids`].
+    #[cfg(test)]
+    pub(crate) fn ids(&self) -> Vec<&'static str> {
+        self.0.ids()
+    }
+
+    /// [`KeywordRegistry::iter`].
+    #[cfg(test)]
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &KeywordMacro> {
+        self.0.iter()
+    }
+
+    /// [`KeywordRegistry::expand`] of the instance written out.
+    pub(crate) fn expand(&self, k: &KeywordInstanceAST) -> Result<Expansion, KeywordError> {
+        self.0.expand(&normalized(k))
+    }
+
+    /// [`KeywordRegistry::expand_all`] of the instances written out. Two forms of the same
+    /// parameters are the same parameters.
+    pub(crate) fn expand_all(&self, ks: &[KeywordInstanceAST]) -> Result<Expansion, KeywordError> {
+        let ks: Vec<_> = ks.iter().map(normalized).collect();
+        self.0.expand_each(ks.iter().map(AsRef::as_ref))
+    }
+}
 
 /// The cost that the compact mana string `mana` stands for.
 fn pay_mana(mana: &str) -> Value {
     json!({"cost": "PAY_MANA", "mana": mana})
 }
 
-/// `k` with the short forms of a card definition written out as the macros take them: the enchant
-/// restriction `{"what":"CREATURE"}`, and a compact mana string as the cost of plot, foretell and
-/// equip (REQ-ING-010a).
+/// The parameter of a short form, the parameter that its macro takes instead, and the value of
+/// that one. `None` if there is nothing to write out, also for what no macro can read.
+fn long_form(
+    keyword: &str,
+    params: &BTreeMap<String, Value>,
+) -> Option<(&'static str, &'static str, Value)> {
+    if keyword == "ENCHANT" {
+        let short = params.get("what")?.as_str() == Some("CREATURE");
+        let creature = || json!({"zones": ["BATTLEFIELD"], "pred": "IS_CREATURE"});
+        return (short && !params.contains_key("object")).then(|| ("what", "object", creature()));
+    }
+    let written = |cost: &Value| match (keyword, cost) {
+        ("WARD" | "EQUIP" | "DISGUISE" | "PLOT" | "FORETELL", Value::String(mana)) => {
+            Some(json!([pay_mana(mana)]))
+        }
+        ("PLOT" | "FORETELL", one @ Value::Object(_)) => Some(json!([one])),
+        ("MORPH" | "SUSPEND", Value::String(mana)) => Some(pay_mana(mana)),
+        ("MORPH" | "SUSPEND", Value::Array(costs)) => match costs.as_slice() {
+            [] => None,
+            [one] => Some(one.clone()),
+            // All of them are paid, which is what a composite cost says.
+            several => Some(json!({"cost": "COMPOSITE", "costs": several})),
+        },
+        _ => None,
+    };
+    Some(("cost", "cost", written(params.get("cost")?)?))
+}
+
+/// Whether more than `levels` arrays and objects are open at some place in `value`. Recurses at
+/// most `levels` deep itself.
+fn deeper_than(value: &Value, levels: usize) -> bool {
+    let inner = |v: &Value| levels == 0 || deeper_than(v, levels - 1);
+    match value {
+        Value::Array(items) => levels == 0 || items.iter().any(inner),
+        Value::Object(map) => levels == 0 || map.values().any(inner),
+        _ => false,
+    }
+}
+
+/// `k` with the short forms of a definition written out as its macro takes them (REQ-DSL-014,
+/// REQ-ING-010a). Only what is expanded or read: a definition keeps the form it is written in, and
+/// with it its hash.
+///
+/// - The enchant restriction `{"what": "CREATURE"}` (CR 702.5a).
+/// - A cost as a compact mana string: ward, equip, and the special actions morph, disguise,
+///   suspend, plot and foretell (CR 116.2).
+/// - The cost of a special action as one cost or a list, whichever the macro doesn't take.
+///
+/// Cloning a parameter recurses over its nesting. A definition can't be deeper than
+/// [`MAX_DEPTH`] (hash, decoder), but a caller of a public function such as
+/// `support::smoke::plan` can pass a value of its own: such an instance stays as it is.
 pub(crate) fn normalized(k: &KeywordInstanceAST) -> Cow<'_, KeywordInstanceAST> {
     let Some(params) = &k.params else {
         return Cow::Borrowed(k);
     };
-    let (param, value) = match k.keyword.as_str() {
-        "ENCHANT"
-            if params.get("what").and_then(Value::as_str) == Some("CREATURE")
-                && !params.contains_key("object") =>
-        {
-            let creature = json!({"zones": ["BATTLEFIELD"], "pred": "IS_CREATURE"});
-            ("object", creature)
-        }
-        "PLOT" | "FORETELL" | "EQUIP" => match params.get("cost").and_then(Value::as_str) {
-            Some(mana) => ("cost", json!([pay_mana(mana)])),
-            None => return Cow::Borrowed(k),
-        },
-        _ => return Cow::Borrowed(k),
-    };
-    let mut out = k.clone();
-    let params = out.params.get_or_insert_default();
-    if param == "object" {
-        params.remove("what");
+    if params.values().any(|v| deeper_than(v, MAX_DEPTH)) {
+        return Cow::Borrowed(k);
     }
-    params.insert(param.to_owned(), value);
+    let Some((short, long, value)) = long_form(&k.keyword, params) else {
+        return Cow::Borrowed(k);
+    };
+    let mut out = KeywordInstanceAST::new(k.base.clone(), k.keyword.clone());
+    let others = params.iter().filter(|(name, _)| *name != short);
+    let others = others.map(|(name, v)| (name.clone(), v.clone()));
+    out.params = Some(others.chain([(long.to_owned(), value)]).collect());
     Cow::Owned(out)
-}
-
-/// The instances that must all expand for `k` to work: `k` itself or, for the keywords in
-/// [`SPECIAL_ACTIONS`], one for each cost, in the shape that the macro takes.
-fn readable(k: &KeywordInstanceAST) -> Vec<Cow<'_, KeywordInstanceAST>> {
-    let cost = k.params.as_ref().and_then(|p| p.get("cost"));
-    let costs = match cost {
-        Some(cost) if SPECIAL_ACTIONS.contains(&k.keyword.as_str()) => match cost {
-            Value::String(mana) => vec![pay_mana(mana)],
-            Value::Array(costs) => costs.clone(),
-            one => vec![one.clone()],
-        },
-        _ => vec![],
-    };
-    if costs.is_empty() {
-        return vec![normalized(k)];
-    }
-    let single = matches!(k.keyword.as_str(), "MORPH" | "SUSPEND");
-    costs
-        .into_iter()
-        .map(|cost| {
-            let mut one = k.clone();
-            let cost = if single { cost } else { json!([cost]) };
-            one.params
-                .get_or_insert_default()
-                .insert("cost".to_owned(), cost);
-            Cow::Owned(one)
-        })
-        .collect()
 }
 
 /// The registered keyword that the well-formed name `name` starts with, if `_` and more text
@@ -105,7 +151,7 @@ fn with_text(name: &str) -> Option<&str> {
 /// reason holds the id of the keyword and the word "parameter".
 ///
 /// A name that has nothing to do with a registered keyword is accepted, and so is every form of
-/// the parameters that the host reads although the macro has another one. Whether the name is
+/// the parameters that [`normalized`] writes out. Whether the name is
 /// well-formed is the DSL's decision.
 pub(crate) fn check_instance(k: &KeywordInstanceAST) -> Result<(), String> {
     if ALL_KEYWORDS.get(&k.keyword).is_none() {
@@ -117,8 +163,6 @@ pub(crate) fn check_instance(k: &KeywordInstanceAST) -> Result<(), String> {
             None => Ok(()),
         };
     }
-    readable(k)
-        .iter()
-        .try_for_each(|k| ALL_KEYWORDS.expand(k).map(|_| ()))
-        .map_err(|e| e.to_string())
+    let expanded = ALL_KEYWORDS.expand(k);
+    expanded.map(drop).map_err(|e| e.to_string())
 }

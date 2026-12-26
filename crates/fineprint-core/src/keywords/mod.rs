@@ -37,6 +37,8 @@
 //! deferred list ([`DEFERRED_KEYWORDS`]) are in "#76 FP-074".
 
 #![deny(missing_docs)]
+// This module defines the expansion as written, which the rest of the crate must not use.
+#![allow(clippy::disallowed_methods)]
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -64,6 +66,15 @@ mod ext_e;
 mod instance;
 mod payment;
 mod triggers;
+
+/// The names under which `clippy.toml` disallows the methods that read a keyword instance as it is
+/// written. They exist only in the unit test build of this crate, which includes all of its code:
+/// there the lint applies, and the public API stays free for everyone else.
+#[cfg(test)]
+mod as_written {
+    #[allow(unused_imports)]
+    pub(super) use super::{KeywordArgs, KeywordRegistry};
+}
 
 #[cfg(test)]
 mod actions_tests;
@@ -764,6 +775,14 @@ impl KeywordRegistry {
     /// # Errors
     /// The first error of [`KeywordRegistry::expand`], in input order.
     pub fn expand_all(&self, ks: &[KeywordInstanceAST]) -> Result<Expansion, KeywordError> {
+        self.expand_each(ks.iter())
+    }
+
+    /// [`KeywordRegistry::expand_all`] of borrowed instances.
+    fn expand_each<'k>(
+        &self,
+        ks: impl Iterator<Item = &'k KeywordInstanceAST>,
+    ) -> Result<Expansion, KeywordError> {
         let empty = BTreeMap::new();
         let mut seen: Vec<(&str, &BTreeMap<String, Value>)> = Vec::new();
         let mut out = Expansion::default();

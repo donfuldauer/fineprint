@@ -26,6 +26,11 @@ use fineprint_dsl::expr::{
 };
 use fineprint_dsl::mana::{Color, ManaSymbol};
 
+/// The most costs that are tried to find the default answer for the costs of a spell
+/// ([`World::default_cost`]). Definitions are untrusted, and every answer of a cast runs the search
+/// again.
+pub(super) const MAX_DEFAULT_PROBES: usize = 64;
+
 // CR 702.56a-b. The request uses distinct indices. Every repeatable
 // payment therefore has its own slot. Subsequent rounds are interleaved
 // in printed order so the same indices remain valid after mana is spent.
@@ -365,7 +370,7 @@ impl World {
                     {
                         continue;
                     }
-                    if let Ok(mut e) = keywords::KeywordRegistry::with_all().expand(k) {
+                    if let Ok(mut e) = keywords::ALL_KEYWORDS.expand(k) {
                         // CR 601.2b. Conditions on the generated ability (such
                         // as surge or spectacle) gate the cost itself.
                         e.abilities.retain(|a| {
@@ -719,9 +724,8 @@ impl World {
                     std::iter::once(None).chain(spec.harmonize_candidates.iter().copied().map(Some))
                 {
                     proposal.costs.harmonize = harmonize;
-                    if self.affordable_proposal(req, &stages, &mut proposal)
-                        || self.affordable_sacrifice(req, &stages, &proposal, &spec)
-                    {
+                    let mut probes = usize::MAX;
+                    if self.payable(req, &stages, &mut proposal, &spec, &mut probes) {
                         return true;
                     }
                 }
@@ -736,6 +740,67 @@ impl World {
         }
         false
     }
+    /// The default answer for the costs of `req`, whose question lists `spec` (REQ-CAST-001). A
+    /// cast mode that lists alternative costs can only be cast for one of them (CR 601.2b,
+    /// 118.9b), so the default names the first that can be paid, with the first harmonize creature
+    /// it needs, if any (CR 702.180a). If none is found, it names the first one.
+    ///
+    /// `self` is the state with the spell on the stack, in which its total cost is determined
+    /// (CR 601.2a, 601.2f): the spell no longer counts in the zone that it left. The state doesn't
+    /// change, and nothing is random.
+    pub(super) fn default_cost(
+        &self,
+        req: &CastRequest,
+        modes: &[u32],
+        spec: &CostSpec,
+    ) -> Option<(u32, Option<ObjectId>)> {
+        let first = (!spec.alternative_costs.is_empty()).then_some((0, None));
+        if spec.alternative_costs.len() < 2 && spec.harmonize_candidates.is_empty() {
+            return first;
+        }
+        first?;
+        let stages = self.spell_stages(req, req.object);
+        let mut proposal = Proposal {
+            modes: modes.to_vec(),
+            ..Proposal::default()
+        };
+        proposal.costs.x = spec.x_range.map(|(low, _)| low);
+        let creatures = spec.harmonize_candidates.iter().copied().map(Some);
+        let mut probes = MAX_DEFAULT_PROBES;
+        let choices = (0u32..).take(spec.alternative_costs.len()).flat_map(|i| {
+            std::iter::once(None)
+                .chain(creatures.clone())
+                .map(move |h| (i, h))
+        });
+        // Each choice takes at least one probe.
+        for (i, harmonize) in choices.take(MAX_DEFAULT_PROBES) {
+            proposal.costs.alternative = Some(i);
+            proposal.costs.harmonize = harmonize;
+            if self.payable(req, &stages, &mut proposal, spec, &mut probes) {
+                return Some((i, harmonize));
+            }
+        }
+        first
+    }
+
+    /// Whether the costs of `proposal` can be paid, with a sacrifice that reduces them if they
+    /// need one. Takes one of `probes` for each cost that it looks at and none if none is left.
+    fn payable(
+        &self,
+        req: &CastRequest,
+        stages: &CostStages,
+        proposal: &mut Proposal,
+        spec: &CostSpec,
+        probes: &mut usize,
+    ) -> bool {
+        let Some(left) = probes.checked_sub(1) else {
+            return false;
+        };
+        *probes = left;
+        self.affordable_proposal(req, stages, proposal)
+            || self.affordable_sacrifice(req, stages, proposal, spec, probes)
+    }
+
     /// The `{n}` of a cost change stated as `genericAmount`, or as `genericPerOpponent` for each
     /// opponent still in the game, if positive (CR 601.2f, 702.125a, 702.125b).
     fn generic_cost(&self, ctx: &EvalContext, rule: &RuleModification) -> Option<Vec<CostAST>> {
@@ -933,6 +998,7 @@ impl World {
         stages: &CostStages,
         proposal: &Proposal,
         spec: &CostSpec,
+        probes: &mut usize,
     ) -> bool {
         // Use one real, eligible sacrifice for each probe. Preview never
         // commits the choice or combines reductions from different candidates.
@@ -952,6 +1018,10 @@ impl World {
                     &CostAction::Sacrifice,
                     Some(&selector),
                 ) {
+                    let Some(left) = probes.checked_sub(1) else {
+                        return false;
+                    };
+                    *probes = left;
                     let pick = self.sacrifice_pick(id, selector.clone(), by_value);
                     let mut adjusted = stages.clone();
                     Self::apply_sacrifice_reduction(&mut adjusted, req.caster, &pick);
@@ -1096,6 +1166,7 @@ impl World {
                         )
                     })
                 {
+                    // For the default answer the spell is there already, and `object` stays.
                     request.object = scratch.put_on_stack(req);
                 }
                 if let Some(id) = proposal.costs.harmonize

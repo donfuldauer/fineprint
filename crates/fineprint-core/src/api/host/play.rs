@@ -1443,10 +1443,14 @@ impl World {
         let prepared = self.prepared_cast_source(req.object, req.caster);
         let mut txn = Transactions::new(self.clone());
         let cp = txn.checkpoint();
+        let hints = casting::CostHints {
+            entwine: self.entwine_cost(req),
+            default: Some(World::default_cost),
+        };
         let AnnounceOutcome::Announced {
             stack_object,
             proposal,
-        } = casting::announce_with_entwine(txn.state_mut(), ctx, req, self.entwine_cost(req))?
+        } = casting::announce_with(txn.state_mut(), ctx, req, &hints)?
         else {
             // CR 601.2, 734.1. The cast is illegal: it is reversed, not refused.
             txn.state_mut().check_action()?;
@@ -2107,6 +2111,7 @@ impl World {
             AbilityAST::Keyword(k) if k.keyword.eq_ignore_ascii_case(action_kind) => Some(k),
             _ => None,
         })?;
+        let a = crate::keywords::normalized(a);
         let v = a.params.as_ref()?.get("cost")?;
         if let Some(s) = v.as_str() {
             return ManaCostDSL::parse(s).ok();

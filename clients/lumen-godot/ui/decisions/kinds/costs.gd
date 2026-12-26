@@ -15,8 +15,14 @@ func _build() -> void:
 	var range_x: Variant = payload.get("xRange")
 	title("Choose X" if range_x and payload.alternativeCosts.is_empty() and payload.additionalCosts.is_empty() else "Set the cost")
 	origin()
+	# The panel starts from the engine's own answer: some casts need one of the other costs.
+	var own: Variant = q.get("defaultOnTimeout")
+	var start: Dictionary = own.get("configureCosts", {}) if own is Dictionary else {}
+	_alternative = start.get("alternative")
+	_harmonize = start.get("harmonize")
 	_added = Selection.new(range(payload.additionalCosts.size()), 0, payload.additionalCosts.size())
-	if payload.alternativeCosts: _single("Pay with", ["Regular cost"] + payload.alternativeCosts, [], func(i: int) -> void: _alternative = i - 1 if i else null)
+	_added.chosen.assign(start.get("additional", []))
+	if payload.alternativeCosts: _single("Pay with", ["Regular cost"] + payload.alternativeCosts, [], 0 if _alternative == null else _alternative + 1, func(i: int) -> void: _alternative = i - 1 if i else null)
 	if payload.additionalCosts:
 		heading("Add")
 		var box := list("Additional costs")
@@ -29,20 +35,24 @@ func _build() -> void:
 			rows.append(row(o))
 			box.add_child(rows[-1])
 		watch(func() -> void: for i in rows.size(): rows[i].mark(_added.order(i), false))
-	if range_x: _x_row(range_x[0], range_x[1])
+	if range_x:
+		_x = start.get("x")
+		_x_row(range_x[0], range_x[1])
+	_symbols.assign(start.get("symbol_options", []))
+	_symbols.resize(payload.symbolSlots.size())
 	for i: int in payload.symbolSlots.size(): _symbol_row(i, payload.symbolSlots[i])
 	if payload.harmonizeCandidates:
 		_helpers = keys_of(payload.harmonizeCandidates)
 		var named := names(_helpers)
-		_single("Help from", ["None"] + _helpers.map(func(k: String) -> String: return named[k]), [""] + _helpers,
+		_single("Help from", ["None"] + _helpers.map(func(k: String) -> String: return named[k]), [""] + _helpers, payload.harmonizeCandidates.find(_harmonize) + 1,
 			func(i: int) -> void: _harmonize = payload.harmonizeCandidates[i - 1] if i else null)
 
 ## One out of several, as rows that work like a radio group.
-func _single(label: String, texts: Array, keys: Array, take: Callable) -> void:
+func _single(label: String, texts: Array, keys: Array, now: int, take: Callable) -> void:
 	heading(label)
 	var box := list(label)
 	var rows: Array[OptionRow] = []
-	var at := [0]
+	var at := [now]
 	for i in texts.size():
 		var o := option(texts[i], func() -> void:
 			at[0] = i
@@ -54,13 +64,13 @@ func _single(label: String, texts: Array, keys: Array, take: Callable) -> void:
 	watch(func() -> void: for i in rows.size(): rows[i].mark(1 if i == at[0] else 0, false))
 
 func _x_row(least: int, most: int) -> void:
-	_x = least
+	if _x == null: _x = least
 	var line := HBoxContainer.new()
 	line.alignment = BoxContainer.ALIGNMENT_CENTER
 	line.add_theme_constant_override(&"separation", 16)
 	line.add_child(UiKit.label("X", &"BigGold"))
 	var s := preload("res://ui/parts/stepper.tscn").instantiate() as Stepper
-	s.setup("Value of X", least, most, least)
+	s.setup("Value of X", least, most, _x)
 	s.changed.connect(func(v: Variant) -> void:
 		_x = v
 		refresh())
@@ -82,7 +92,6 @@ func _x_row(least: int, most: int) -> void:
 	watch(func() -> void: if _x != null: slider.set_value_no_signal(_x - least))
 
 func _symbol_row(i: int, choices: Array) -> void:
-	_symbols.append(0)
 	var texts := PackedStringArray()
 	var images: Array[Texture2D] = []
 	var plain := RegEx.create_from_string("^\\{?([^{}\\s]{1,3})\\}?$")
@@ -95,7 +104,7 @@ func _symbol_row(i: int, choices: Array) -> void:
 	var words := UiKit.label(label if payload.symbolSlots.size() > 1 else "Pay with")
 	words.size_flags_horizontal = SIZE_EXPAND_FILL
 	line.add_child(words)
-	var pick := Segments.new().setup(label, texts, range(choices.size()), 0, [], images)
+	var pick := Segments.new().setup(label, texts, range(choices.size()), _symbols[i], [], images)
 	for k in choices.size(): pick.buttons[k].accessibility_name = label + ": " + cost_text(choices[k])
 	pick.chosen.connect(func(v: int) -> void:
 		_symbols[i] = v
