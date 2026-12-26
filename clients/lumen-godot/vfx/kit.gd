@@ -243,6 +243,7 @@ func crack_open(at: Vector3, radius: float, a: Color, b: Color, seconds: float, 
 ## ---- clock
 
 func _process(dt: float) -> void:
+	dt = Stage.step(dt)
 	var busy := _acts or _puffs or _lit or rocks.visible
 	# One more round after the last effect clears the ribbons.
 	if not busy and not _awake: return

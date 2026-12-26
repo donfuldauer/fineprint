@@ -37,6 +37,7 @@ func hold(actor: CardActor, work: Callable) -> void:
 	actor.held -= 1
 
 func _process(delta: float) -> void:
+	delta = Stage.step(delta)
 	for step: Step in _running.duplicate():
 		step.age += delta * speed
 		var t := minf(1.0, step.age / step.length)

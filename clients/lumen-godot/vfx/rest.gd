@@ -35,9 +35,9 @@ func tip(x: float, z: float) -> void:
 	_turn()
 ## Warms a card without washing out its picture.
 func heat(amount: float, color := Color.WHITE) -> void:
-	if alive(): card.set_flash(clampf(amount * 0.26, 0.0, 1.0), VfxMath.pure(color))
+	if alive(): card.set_flash(clampf(amount * 0.26, 0.0, 1.0), VfxMath.pure(color).linear_to_srgb())
 func dissolve(amount: float, color := Color.WHITE) -> void:
-	if alive(): card.set_dissolve(amount, color)
+	if alive(): card.set_dissolve(amount, color.linear_to_srgb())
 ## Puts the card back exactly, whatever happened in between. Only once: by the time an afterglow
 ## ends, the game may use the card again.
 func settle(visible := true) -> void:

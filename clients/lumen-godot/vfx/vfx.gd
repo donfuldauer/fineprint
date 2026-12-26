@@ -84,6 +84,7 @@ func warm_up(at: Vector3) -> void:
 	# Nothing of it may show when the loading screen fades.
 	for one in _numbers: one.time = 1000.0
 func _process(dt: float) -> void:
+	dt = Stage.step(dt)
 	for one in _numbers:
 		if one.time == INF: continue
 		if not one.tick(dt, kit.calm): one.time = INF

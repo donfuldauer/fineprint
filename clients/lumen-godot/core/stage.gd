@@ -19,6 +19,10 @@ var camera: Camera3D
 static func of(node: Node) -> Stage:
 	return node.get_tree().get_first_node_in_group(&"stage") as Stage
 
+## Seconds that scripted motion moves on in a frame. After a long frame the picture shows the next
+## moment, not one that is far ahead. Tests may hurry.
+static func step(delta: float) -> float: return minf(delta, 0.05 * maxf(1.0, Engine.time_scale))
+
 ## "auto" measures the frame rate and steps down.
 func set_quality(_tier: String) -> void: pass
 func apply_mood(_mood: Mood, _seconds := 0.0) -> void: pass

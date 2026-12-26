@@ -18,7 +18,7 @@ func set_status(_status: CardStatus) -> void: pass
 ## Pointer position on the card, -1..1 each.
 func set_pointer(_at: Vector2) -> void: pass
 func clear_pointer() -> void: pass
-## 0 solid .. 1 burned away.
+## 0 solid .. 1 burned away. Colors are sRGB here and in set_flash, and may be brighter than white.
 func set_dissolve(_amount: float, _color := Color.WHITE) -> void: pass
 ## 0..1 white-hot flash.
 func set_flash(_amount: float, _color := Color.WHITE) -> void: pass
