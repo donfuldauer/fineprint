@@ -5,6 +5,9 @@ class_name VfxKit
 extends Node3D
 ## What every effect draws with: pooled shapes and particles, ribbons, stones, two lights, and the clock.
 
+## Has both materials that particles are made of.
+const SAMPLE: PackedScene = preload("res://vfx/puffs/arrival/flourish_b.tscn")
+
 ## Mana letters, C for colorless and M for several colors.
 @export var hues: Dictionary[String, VfxHue] = {}
 @export var pieces: Dictionary[StringName, PackedScene] = {}
@@ -154,6 +157,20 @@ func stream(act: VfxAct, scene: PackedScene, at: Vector3, options := {}) -> VfxP
 	var one := puff(scene, at, options)
 	act.at_end(one.halt)
 	return one
+
+## await. See Vfx.warm_up.
+func warm_up(at: Vector3) -> void:
+	var shown := {}
+	for kind in pieces:
+		var piece := _take(kind)
+		piece.position = at
+		piece.fade = 0.01
+		shown[kind] = piece
+	var sample := puff(SAMPLE, at)
+	# The first picture may be under way already.
+	for i in 3: await get_tree().process_frame
+	sample.cut()
+	for kind: StringName in shown: _put_back(shown[kind], kind)
 
 ## ---- light
 

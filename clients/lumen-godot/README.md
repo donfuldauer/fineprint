@@ -64,9 +64,25 @@ The font licenses are inside the app.
 clients/lumen-godot/tools/check.sh
 ```
 
-It checks the format, lints and tests of the extension, then runs the tests of the host, the interface,
-the cards and the game in Godot. `check.sh rust` and `check.sh godot` run one half. No display is needed.
-A new test runs too if its name ends in `_test.gd` and it extends `SceneTree`, or if it extends `GameTest`.
+It runs every test. No display is needed. One part alone, as the workflow does on separate machines:
+
+| Part | Tests |
+|---|---|
+| `check.sh rust` | Format, lints and tests of the extension |
+| `check.sh parts` | The engine inside Godot, the interface, the cards. New `*_test.gd` files in `tests/` run too |
+| `check.sh places` | The battlefields and companions, from `lab/` |
+| `check.sh game` | The real game with mouse and keyboard, that nothing hidden reaches a script, and that nothing is left after a match or after closing the window |
+| `check.sh matches` | Whole matches between computer players |
+
+A new test of the game (`tests/game`, extends `GameTest`) needs a line in `check.sh`.
+
+To see a whole match from a terminal, with a line for every turn:
+
+```bash
+build/linux/lumen.x86_64 --headless --max-fps 60 -- watch seed=7 steps=20 quit=end
+```
+
+All options are in [`game/launch_options.gd`](game/launch_options.gd).
 
 | Tool | Purpose |
 |---|---|
@@ -74,9 +90,9 @@ A new test runs too if its name ends in `_test.gd` and it extends `SceneTree`, o
 | `tools/parity.mjs` | Repeats matches of the web version in the native host and compares every frame |
 | `tools/icons.gd` | Draws the icon files again after a change to `app/icon.svg` |
 
-The workflow `lumen-godot.yml` tests on Linux and builds and starts the app on all three systems. Its
-Windows and macOS runners have no graphics card that Godot supports. There the app plays without a
-display, so the picture is only checked on Linux, with software rendering.
+The workflow `lumen-godot.yml` tests on Linux, then builds the app on all three systems and lets it
+play a match to the end. Its Windows and macOS runners have no graphics card that Godot supports, so
+the app only draws on Linux, with software rendering.
 
 ## Replace an asset
 
@@ -120,7 +136,7 @@ Both versions use the same rules engine and look alike, so you can compare how t
 | | [Web version](../lumen/README.md), Three.js | This version, Godot |
 |---|---|---|
 | Players get it | From a link. Touch screens work too | By a download for each system. No phone build is set up |
-| Size | About 10 MB to download | More than 120 MB to download. Godot is a third of it |
+| Size | About 10 MB to download | About 165 MB to download, 255 MB on disk. Godot is a sixth of it |
 | Updates | The next visit has them | You ship a new build, or build an updater |
 | Trust | The browser isolates it | Without paid certificates, Windows and macOS warn about it |
 | Rules engine | WebAssembly in a worker | A native library on a thread of its own |

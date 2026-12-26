@@ -32,7 +32,8 @@ func cut_glass() -> void:
 	_cutting = true
 	in_work += 1
 	var result: Array[Image] = []
-	var task := WorkerThreadPool.add_task(func() -> void: result.append(GlassCutter.cut(uncut)), false, "Cut glass")
+	var picture := uncut
+	var task := WorkerThreadPool.add_task(func() -> void: result.append(GlassCutter.cut(picture)), false, "Cut glass")
 	while not WorkerThreadPool.is_task_completed(task): await (Engine.get_main_loop() as SceneTree).process_frame
 	WorkerThreadPool.wait_for_task_completion(task)
 	result[0].generate_mipmaps()

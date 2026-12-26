@@ -12,6 +12,8 @@ signal announced(event: StageEvent)
 signal tension_changed(value: float)
 signal finished(result: int)
 signal choice_changed
+## A turn begins, or the match ends: one line for a log.
+signal reported(line: String)
 
 ## How long a moment without and with something to see lasts at least.
 @export var quiet_seconds := 0.02
@@ -108,7 +110,10 @@ func _begin_turn(view: TableView) -> void:
 	_hud.banner("Your turn" if mine else state.name_of(active) + "’s turn", title, "mine" if mine else "theirs" if state.viewer else "neutral")
 	UiKit.sfx("turn.mine" if mine else "turn.theirs")
 	state.note("%s: %s" % [title, state.name_of(active)])
+	reported.emit("%s: %s, lives %s" % [title, state.name_of(active), _lives(view)])
 	announced.emit(StageEvent.make("turn", {"mine": mine, "amount": view.turn.turnNumber}))
+
+func _lives(view: TableView) -> String: return " ".join(view.players.map(func(p: Dictionary) -> String: return str(p.life)))
 
 ## Music follows how close the end is and how full the table has become.
 func _tension(view: TableView) -> float:
@@ -228,6 +233,7 @@ func finish(problem := "") -> void:
 	if state.view == null: return finished.emit(0)
 	refresh()
 	var result := HudWriter.game_over(state, table.director, problem)
+	reported.emit("Match over after %d turns and %d decisions, lives %s: %s" % [state.view.turn.turnNumber, state.frame.decisions, _lives(state.view), problem if problem else result.title])
 	announced.emit(StageEvent.make("gameover", {"result": result.result}))
 	finished.emit(result.result)
 	_hud.game_over(result)

@@ -4,25 +4,19 @@
 class_name Together
 extends RefCounted
 ## Several coroutines at the same time.
-##   var all := Together.new()
+##   var all := timeline.together()
 ##   for card in cards: all.add(move.bind(card))
 ##   await all.done()
 
 signal one_ended
-var _open := 0
+var open := 0
+var _timeline: Timeline
 
-func add(work: Callable) -> void:
-	# A waiting coroutine does not keep its object alive, but its variables.
-	var me := self
-	me._open += 1
-	await work.call()
-	me._open -= 1
-	me.one_ended.emit()
+func _init(timeline: Timeline) -> void: _timeline = timeline
 
-func is_open() -> bool: return _open > 0
-
+## The timeline does the waiting: see there.
+func add(work: Callable) -> void: await _timeline.track(self, work)
 ## await. Returns when all have ended.
-func done() -> void: while _open > 0: await one_ended
-
+func done() -> void: await _timeline.until(self, 0)
 ## await. Returns when at most `left` are still running.
-func down_to(left: int) -> void: while _open > left: await one_ended
+func down_to(left: int) -> void: await _timeline.until(self, left)

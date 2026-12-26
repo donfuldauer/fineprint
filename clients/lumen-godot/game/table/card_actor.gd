@@ -10,7 +10,8 @@ var home := CardPose.new()
 ## Higher follows its home faster.
 var stiffness := 11.0
 var _timeline: Timeline
-var _held := 0
+## How many scripted moves drive the card at the moment.
+var held := 0
 ## Meshes that cast no shadow at the moment.
 var _dark: Array[MeshInstance3D] = []
 
@@ -42,23 +43,19 @@ func cast_shadows(on: bool) -> void:
 ## await. Scripted move. `lift` raises the middle of the path.
 func move(to: CardPose, seconds: float, curve := Timeline.ease_both, lift := 0.0) -> void:
 	var from := current()
-	_held += 1
+	# Not the actor itself, which would then hold itself.
+	var node := card
+	held += 1
 	await _timeline.run(seconds, func(t: float) -> void:
-		if not is_instance_valid(card): return
+		if not is_instance_valid(node): return
 		var k: float = curve.call(t)
 		var place := from.position.lerp(to.position, k)
 		place.y += sin(clampf(k, 0.0, 1.0) * PI) * lift
-		CardPose.new(place, from.rotation.slerp(to.rotation, clampf(k, 0.0, 1.0)), lerpf(from.scale, to.scale, k)).apply(card))
-	_held -= 1
-
-## await. Keeps the spring away while something else drives the card.
-func hold(work: Callable) -> void:
-	_held += 1
-	await work.call()
-	_held -= 1
+		CardPose.new(place, from.rotation.slerp(to.rotation, clampf(k, 0.0, 1.0)), lerpf(from.scale, to.scale, k)).apply(node))
+	held -= 1
 
 func update(delta: float) -> void:
-	if _held > 0: return
+	if held > 0: return
 	var place := card.position
 	var turn := card.quaternion
 	var size := card.scale.x

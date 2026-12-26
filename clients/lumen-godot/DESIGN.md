@@ -59,6 +59,13 @@ rules engine (Rust) ── rust/ GDExtension: match host, computer players, reda
 - Free what you spawn, pool what you spawn often. No work per frame for things that don't move.
 - Motion at 60 Hz must not depend on frame rate. Seeded random numbers in anything that is built.
 - Interface text is never built with BBCode from untrusted strings: escape them.
+- A coroutine that never goes on keeps its variables until its object is gone. One that may be left
+  waiting runs in a node that is freed with what it waits for, and never holds its own object.
+- Everything asked for with `load_threaded_request` is collected, at the latest in `_exit_tree`.
+- `_init` of a script in a scene leaves properties alone that a scene sets. The editor saves them
+  before the script.
+- A new kind of material on the table or in the interface is drawn once in
+  `game/loading/warm_up.gd`, so that its pipelines are ready before play.
 
 ## Budgets
 

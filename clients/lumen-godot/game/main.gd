@@ -35,6 +35,7 @@ var _showcase: Collection
 var _screen := ""
 ## Counts starts, so that a slow one notices that it is out of date.
 var _starts := 0
+var _quitting := false
 
 func _enter_tree() -> void:
 	# Before the stage gets ready.
@@ -42,7 +43,11 @@ func _enter_tree() -> void:
 	stage.max_pixel_ratio = options.number("ratio", 8.0)
 
 func _ready() -> void:
+	get_tree().auto_accept_quit = false
+	if options.number("quit", -1.0) >= 0.0: get_tree().create_timer(options.number("quit"), true, false, true).timeout.connect(quit)
 	Engine.time_scale = clampf(options.number("steps", 1.0), 1.0, 20.0)
+	# The clock only runs as fast as physics can follow, and Godot allows it a few steps a picture.
+	Engine.physics_ticks_per_second = roundi(60.0 / Engine.time_scale)
 	UiKit.portrait = Cards.portrait
 	UiKit.glyph = CardFactory.glyph
 	input.world = world
@@ -66,6 +71,19 @@ func _ready() -> void:
 	_apply_settings()
 	_boot()
 
+func _notification(what: int) -> void: if what == NOTIFICATION_WM_CLOSE_REQUEST: quit()
+
+## Closes the program. First everything stops that others still use: the match, and the sounds, which
+## the mixer lets go of a moment later.
+func quit() -> void:
+	if _quitting: return
+	_quitting = true
+	_starts += 1
+	_end_match()
+	Sound.close()
+	var tree := get_tree()
+	tree.create_timer(0.1, true, false, true).timeout.connect(tree.quit)
+
 func _exit_tree() -> void:
 	UiKit.portrait = Callable()
 	UiKit.glyph = Callable()
@@ -76,13 +94,21 @@ func _boot() -> void:
 	# A picture first, because the next step takes a moment.
 	await get_tree().process_frame
 	loading.tell("Waking the rules engine")
-	_showcase = await Collection.open_showcase(self)
+	_showcase = Collection.new()
+	await _showcase.open_showcase(self)
 	if _showcase.problem: return loading.fail("Lumen could not start", _showcase.problem)
 	collection = _showcase
 	loading.tell("Raising the battlefield")
 	_fly(menu_view.menu(_aspect()))
 	await world.enter(MenuWriter.home(collection, save))
 	world.invite("mine", save.loadout.companion)
+	loading.tell("Lighting the candles")
+	var warm_up := WarmUp.new()
+	add_child(warm_up)
+	# From both places of the camera, because only what is in the picture gets ready.
+	_fly(table_view.table(_aspect(), true))
+	await warm_up.run(vfx, collection.pack, world.catalog.sleeves, table_view.target, loading)
+	_fly(menu_view.menu(_aspect()))
 	if options.has("watch"): await start(_watched())
 	else: menus.show_screen("home", _menu_state())
 	loading.leave()
@@ -105,7 +131,8 @@ func _watched() -> UiTypes.MatchSetup:
 
 ## await. Opens card files of the player. The current cards stay if that fails.
 func import(database: String, decks: String) -> void:
-	var next := await Collection.open_files(self, database, decks)
+	var next := Collection.new()
+	await next.open_files(self, database, decks)
 	if next.problem == "": _use(next)
 	menus.import_finished(next.problem)
 
@@ -220,12 +247,12 @@ func start(setup: UiTypes.MatchSetup) -> void:
 	menus.hide_menus()
 	world.seat(false)
 	_fly(table_view.table(_aspect(), state.people() > 0), 2.2)
-	var ready := Together.new()
-	ready.add(world.enter.bind(place))
-	ready.add(world.invite.bind("mine", save.loadout.companion))
-	ready.add(world.invite.bind("theirs", SEATS.rival_companion(setup, decks, save.loadout.companion)))
-	ready.add(Cards.preload_art.bind(_arts(decks)))
-	await ready.done()
+	# All at the same time.
+	world.enter(place)
+	world.invite("mine", save.loadout.companion)
+	world.invite("theirs", SEATS.rival_companion(setup, decks, save.loadout.companion))
+	await Cards.preload_art(_arts(decks))
+	await world.settle()
 	if turn != _starts: return
 	_open_table(state, host, first)
 	Sound.scene(place)
@@ -242,6 +269,7 @@ func _open_table(state: MatchState, host: LumenHost, first: Dictionary) -> void:
 	flow.announced.connect(world.react)
 	flow.tension_changed.connect(Sound.intensity)
 	flow.finished.connect(_on_finished)
+	if options.has("watch"): flow.reported.connect(func(line: String) -> void: print(line))
 	flow.setup(state, host, hud, vfx, _seat_point)
 	input.match_flow = flow
 	hud.game_over(null)
@@ -257,6 +285,7 @@ func _arts(decks: Array[UiTypes.DeckListing]) -> PackedStringArray:
 	return out
 
 func _on_finished(result: int) -> void:
+	if options.text("quit") == "end": quit()
 	if match_flow.state.view == null: return leave()
 	vfx.victory(result)
 	Sound.sfx("victory" if result > 0 else "defeat" if result < 0 else "draw.game")

@@ -4,11 +4,12 @@
 class_name Timeline
 extends Node
 ## Clock of everything scripted at the table. All waits and moves scale with the speed setting.
+## A coroutine that never goes on keeps its variables until its object is gone. So those that hold
+## cards or each other run here, in a node, and leave with it when a match ends in the middle.
 
 ## 0.6 .. 1.6.
 var speed := 1.0
 var _running: Array[Step] = []
-var _groups: Array[Together] = []
 
 class Step:
 	signal done
@@ -16,23 +17,26 @@ class Step:
 	var length := 0.0
 	var run: Callable
 
-## Forgets everyone who waits. Otherwise the waits would keep each other alive for ever.
-func _exit_tree() -> void:
-	for step in _running: _forget(step.done)
-	for group in _groups: _forget(group.one_ended)
-	_running.clear()
-	_groups.clear()
-
-func _forget(waited: Signal) -> void: for connection in waited.get_connections(): waited.disconnect(connection.callable)
-
 ## Several coroutines at the same time.
-func together() -> Together:
-	var group := Together.new()
-	_groups.append(group)
-	return group
+func together() -> Together: return Together.new(self)
+
+## await. For Together.
+func track(group: Together, work: Callable) -> void:
+	group.open += 1
+	await work.call()
+	group.open -= 1
+	group.one_ended.emit()
+
+## await. For Together.
+func until(group: Together, left: int) -> void: while group.open > left: await group.one_ended
+
+## await. Keeps the spring of a card away while something else drives it.
+func hold(actor: CardActor, work: Callable) -> void:
+	actor.held += 1
+	await work.call()
+	actor.held -= 1
 
 func _process(delta: float) -> void:
-	_groups = _groups.filter(func(group: Together) -> bool: return group.is_open())
 	for step: Step in _running.duplicate():
 		step.age += delta * speed
 		var t := minf(1.0, step.age / step.length)

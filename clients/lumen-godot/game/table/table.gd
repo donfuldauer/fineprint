@@ -212,7 +212,7 @@ func _enter(c: Dictionary, zone: String, token: bool) -> CardActor:
 	return actor
 
 func _draw(actor: CardActor, after: float) -> void:
-	await actor.hold(timeline.wait.bind(after))
+	await timeline.hold(actor, timeline.wait.bind(after))
 	sfx("card.draw", actor.position, 0.8)
 
 ## A card that no longer has a place: under its pile, or gone.

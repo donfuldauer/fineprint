@@ -72,7 +72,7 @@ func scene(id: String) -> void:
 		return
 	# The old scene plays on until the new one is there.
 	_loading = SCENES % id
-	ResourceLoader.load_threaded_request(_loading, "SoundScene")
+	ResourceLoader.load_threaded_request(_loading)
 
 func intensity(value: float) -> void:
 	var x := clampf(value, 0.0, 1.0) if is_finite(value) else 0.0
@@ -98,6 +98,16 @@ func pause(paused: bool) -> void:
 	_paused = paused
 	for player in _scene_players(): player.pause(paused)
 	for lane in _lanes: lane.player.stream_paused = paused
+
+## Silence before the program ends.
+func close() -> void:
+	pause(true)
+	_later.clear()
+	for player in _scene_players(): player.free()
+	for lane in _lanes: lane.player.stop()
+
+## Every threaded load has to be collected before the engine quits.
+func _exit_tree() -> void: if _loading != "": ResourceLoader.load_threaded_get(_loading)
 
 func _notification(what: int) -> void:
 	match what:

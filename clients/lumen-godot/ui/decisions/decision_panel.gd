@@ -18,9 +18,10 @@ const KINDS: Dictionary[String, String] = {
 }
 const DOCK := preload("res://ui/decisions/dock.tscn")
 const WIDE := preload("res://ui/decisions/wide.tscn")
-const ROW := preload("res://ui/decisions/option_row.tscn")
 const CARD := preload("res://ui/decisions/pick_card.tscn")
 const SEARCH := preload("res://ui/parts/search_field.tscn")
+## Loaded on first use, because its script needs this one.
+static var _row_scene: PackedScene
 
 ## A finished panel. `advice` is the engine's advice for this choice, or empty.
 static func create(request: Dictionary, context: UiTypes.DecisionContext, advice: Dictionary = {}) -> DecisionPanel:
@@ -263,7 +264,8 @@ func option(label: String, press: Callable, key := "", icon := "") -> Option:
 	return o
 
 func row(o: Option) -> OptionRow:
-	var node := ROW.instantiate() as OptionRow
+	if _row_scene == null: _row_scene = load("res://ui/decisions/option_row.tscn")
+	var node := _row_scene.instantiate() as OptionRow
 	node.fill(o)
 	node.pressed.connect(o.press)
 	point(node, o.key)
