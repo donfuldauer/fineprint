@@ -997,6 +997,46 @@ fn req_api_004_fork_tells_its_own_answers_behind_an_edit() {
     assert!(!all.contains(&hidden));
 }
 
+/// REQ-API-004, CR-098. The key of a determinized fork names every player for whom it was sampled,
+/// and each departure in the unfinished action with who left and at which question. The key of any
+/// other world has none of this.
+#[test]
+fn req_api_004_key_names_all_viewers_and_departures() {
+    let p3 = PlayerId::new(3);
+    let (w, _) = world(1, 0);
+    let key = |viewers: &[PlayerId], departures: &[(u64, PlayerId)]| {
+        let mut play = w.play.clone();
+        for &viewer in viewers {
+            play.begin_sample(viewer);
+        }
+        play.nested_departures = departures.to_vec();
+        let mut out = Vec::new();
+        play.encode_sample(&mut out);
+        out
+    };
+    assert_eq!(key(&[], &[(1, P1)]), b"");
+    let sets: [&[PlayerId]; 7] = [
+        &[P1],
+        &[P2],
+        &[p3],
+        &[P1, P2],
+        &[P1, p3],
+        &[P2, p3],
+        &[P1, P2, p3],
+    ];
+    let left: [&[(u64, PlayerId)]; 5] =
+        [&[], &[(1, P1)], &[(1, P2)], &[(2, P1)], &[(1, P1), (2, P2)]];
+    let mut keys = BTreeSet::new();
+    for viewers in sets {
+        for departures in left {
+            let one = key(viewers, departures);
+            let reversed: Vec<_> = viewers.iter().rev().chain(viewers).copied().collect();
+            assert_eq!(one, key(&reversed, departures));
+            assert!(keys.insert(one), "{viewers:?} {departures:?}");
+        }
+    }
+}
+
 /// REQ-API-004. The part of a determinized fork says to which trigger on the stack a
 /// told mode belongs, and tells no mode of an ability that has left it. The state hash and the hash
 /// of a match have none of this.

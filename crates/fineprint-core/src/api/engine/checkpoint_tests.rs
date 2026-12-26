@@ -387,6 +387,37 @@ fn req_nfr_006_departures_of_the_open_action_are_covered() {
     assert_eq!(run(Some(1)), states[2]);
 }
 
+/// REQ-NFR-006, CR 514.1, 800.4a. A departure at an ordinary decision that is no priority, the
+/// discard to hand size, is in the state already and belongs to no open action.
+#[test]
+fn req_nfr_006_departure_at_an_ordinary_decision_opens_no_action() {
+    let mut t = Table::new(&[spell(SPELL, json!([gain(1)]))], &[], 3);
+    t.pass_until(|_, q| q.choice_type == ChoiceType::SelectObjectsFromZone);
+    let chooser = t.question().chooser;
+    assert_eq!(open_part(&t), b"");
+    let before = t.checkpoint();
+    t.e.concede(t.id, if chooser == P3 { P2 } else { P3 })
+        .unwrap();
+    assert_eq!(t.question().choice_type, ChoiceType::SelectObjectsFromZone);
+    assert_eq!(open_part(&t), b"");
+    assert_ne!(before, t.checkpoint());
+}
+
+/// REQ-NFR-006, CR 733.2c. The checkpoint of a match has the action that a shortened shortcut took
+/// from the player with priority.
+#[test]
+fn req_nfr_006_excluded_action_is_covered() {
+    let mut t = Table::new(&[spell(SPELL, json!([gain(1)]))], &[], 2);
+    let ChoicePayload::PriorityAction { actions, .. } = t.question().payload else {
+        panic!("priority")
+    };
+    let states = [None, Some(actions[0].clone()), Some(R::PassPriority)].map(|excluded| {
+        t.e.session_mut(t.id).unwrap().excluded = excluded;
+        t.session().match_checkpoint()
+    });
+    assert_eq!(BTreeSet::from(states).len(), 3);
+}
+
 /// REQ-NFR-006, REQ-API-003. A sandbox edit at a nested question keeps the earlier answers, with
 /// or without settling, and also while the edit itself asks something.
 #[test]
@@ -3490,7 +3521,7 @@ fn req_api_004_key_of_a_fork_names_its_viewers() {
         // Player 1 of a fork for player 2, and the other way round: nothing is sampled
         // differently, and both leave out what either of them isn't told.
         assert_eq!(made[4], made[5]);
-        // No sample differs here, so only the viewers tell their keys apart.
+        // The state digest is the same here: only what the key has beside it tells them apart.
         if asks_first {
             let hashes = [P1, P2].map(|viewer| {
                 let real = t.id;
@@ -3593,7 +3624,8 @@ fn shortened(variant: usize) -> Table {
 /// were asked: their checkpoints differ, and so do their keys.
 #[test]
 fn req_api_004_forks_with_other_checkpoints_have_other_keys() {
-    let cases: [(&str, usize, &dyn Fn(usize) -> Table); 3] = [
+    type Case<'a> = (&'a str, usize, &'a dyn Fn(usize) -> Table);
+    let cases: [Case; 3] = [
         ("departure", 4, &departure),
         ("asked", 2, &|variant| named(variant, false)),
         ("asked, behind an edit", 2, &|variant| named(variant, true)),
