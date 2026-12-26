@@ -6,25 +6,32 @@
 //! every modification of characteristics, every granted keyword and every destination of a moved card
 //! can be carried out, as far as the definition alone tells, whatever kind of ability holds it
 //! (REQ-ING-007, REQ-ING-009, REQ-ING-010a). It also refuses a mode of a triggered ability that has
-//! a cost, which nothing could charge (REQ-ING-008).
+//! a cost, which nothing could charge, and every ability that play would leave out or run without a
+//! part of it because the live host has no procedure for an instruction or a mana ability
+//! (REQ-ING-008, REQ-DSL-015).
 //!
 //! The trial of the smoke test resolves only the spell, so it never creates the tokens and the
-//! effects of the other abilities. This check builds each of them with the functions that play uses
-//! and has no rules of its own about what a token, a modification, a keyword or a destination
-//! may say.
+//! effects of the other abilities, and it misses a branch that isn't taken. This check asks the
+//! functions that play uses and has no rules of its own about what a token, a modification, a keyword
+//! or a destination may say, or which instructions and mana abilities the host runs.
 //!
 //! [`check`] walks over the JSON of an ability. [`build`] reads what a token instruction says and
 //! [`refused`] what an effect or a modification says. [`misplaced`] reads where an instruction or a
-//! replacement sends a card. A check of another instruction belongs into one of them.
+//! replacement sends a card, and [`unrunnable`] whether the host can run an ability. A check of
+//! another instruction belongs into one of them.
+use super::World;
+use super::instructions::{first_unsupported, unsupported_in_script};
+use super::play::NoMana;
 use super::tokens::{check_copy, token_card};
 use crate::choice::{DefinitionError, Interrupt};
 use crate::effects::{check_modifiers, copy_exceptions, destination, inline_spec, never_returns};
 use crate::layers::statics::{check_resolved, check_static, defines_only_itself, granted_keyword};
-use fineprint_dsl::ability::{AbilityBase, KeywordInstanceAST, Layer, StaticEffect};
+use fineprint_dsl::ability::{AbilityBase, KeywordInstanceAST, Layer, ReplacementOp, StaticEffect};
 use fineprint_dsl::card::{AbilityAST, CardDefinitionDSL, CardFaceDSL};
 use fineprint_dsl::effect::DurationAST;
 use fineprint_dsl::expr::{ObjectSelectorAST, ReferenceAST, Zone};
 use fineprint_dsl::vocab::RulesVocabulary;
+use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -34,7 +41,7 @@ const MAX_DEPTH: usize = 512;
 
 /// The keywords that were expanded. The parameters of a keyword occur in its expansion too, so
 /// without this record nested keywords would double the work at each level.
-type Seen = BTreeSet<(String, String)>;
+pub(super) type Seen = BTreeSet<(String, String)>;
 
 /// `params` as text, without the ability ids, which an expansion rewrites.
 fn anonymous(params: Option<&Value>) -> String {
@@ -75,15 +82,20 @@ fn of_paradigm(map: &Map<String, Value>) -> bool {
 
 /// Reads the instruction `map` as play does, if it is one that creates tokens, and builds the
 /// token that it describes (CR 111.3, 111.10, 707.9). A `tokenDef` depends on what else is
-/// registered, so it is left to play.
-fn build(map: &Map<String, Value>) -> Result<(), Interrupt> {
+/// registered, so it is left to play. The result is the abilities of an inline token. A predefined
+/// token has those of the engine's own table, and no exception to a copy adds an ability.
+fn build(map: &Map<String, Value>) -> Result<Vec<Value>, Interrupt> {
     match map.get("op").and_then(Value::as_str) {
         Some("CREATE_TOKEN") => {
             if let Some(modifiers) = member(map, "modifiers") {
                 check_modifiers(&modifiers)?;
             }
             if let Some(spec) = member(map, "inline") {
-                token_card(&inline_spec(&spec)?)?;
+                let token = token_card(&inline_spec(&spec)?)?;
+                let abilities = token.faces.iter().flat_map(|f| &f.abilities);
+                return Ok(abilities
+                    .filter_map(|a| serde_json::to_value(a).ok())
+                    .collect());
             }
         }
         Some("CREATE_PREDEFINED_TOKEN") => {
@@ -103,7 +115,7 @@ fn build(map: &Map<String, Value>) -> Result<(), Interrupt> {
         }
         _ => {}
     }
-    Ok(())
+    Ok(vec![])
 }
 
 /// Why `build` failed.
@@ -297,6 +309,42 @@ fn refused(map: &Map<String, Value>, installed: bool) -> Option<String> {
     })
 }
 
+/// Why play can never run the ability `v`, or an instruction in it, if `v` is one (REQ-ING-008,
+/// REQ-DSL-015). It asks what play asks: [`World::fixed_production`] for an activated mana ability and
+/// [`unsupported_in_script`] or [`first_unsupported`] for the others. The abilities that `v` grants
+/// or that a keyword stands for are judged on their own when the walk reaches them.
+fn unrunnable(v: &Value) -> Option<String> {
+    // Nothing reads an ability that the DSL can't read, and nothing without an id is one. A matcher
+    // of an event can have the same kind. To ask for the id first keeps the walk cheap.
+    v.get("abilityId")?;
+    let ability = AbilityAST::deserialize(v).ok()?;
+    let unsupported = match &ability {
+        AbilityAST::Activated(a) => match World::fixed_production(a) {
+            Ok(_) => None,
+            Err(NoMana::NotMana) => unsupported_in_script(&a.effect, a.modes.as_ref()),
+            Err(why) => return Some(about(&ability, why.describe())),
+        },
+        AbilityAST::Triggered(a) => unsupported_in_script(&a.effect, a.modes.as_ref()),
+        AbilityAST::Spell(a) => unsupported_in_script(&a.effect, a.modes.as_ref()),
+        AbilityAST::Replacement(a) => {
+            first_unsupported(a.replace_with.iter().flat_map(|op| match op {
+                ReplacementOp::Instead { instructions } => instructions.as_slice(),
+                ReplacementOp::ModifyEvent { .. }
+                | ReplacementOp::Skip
+                | ReplacementOp::Prevent { .. }
+                | ReplacementOp::Choose { .. } => &[],
+            }))
+        }
+        AbilityAST::Static(_) | AbilityAST::Keyword(_) => None,
+    };
+    unsupported.map(|i| about(&ability, i.to_string()))
+}
+
+/// `why`, with the kind and the id of the ability `a` before it.
+fn about(a: &AbilityAST, why: String) -> String {
+    format!("{} ability {}: {why}", a.kind(), a.base().ability_id)
+}
+
 /// The abilities that a keyword stands for, if `map` has or grants one that wasn't expanded yet.
 fn expansion(map: &Map<String, Value>, seen: &mut Seen) -> Vec<Value> {
     let text = |key: &str| map.get(key).and_then(Value::as_str);
@@ -310,7 +358,8 @@ fn expansion(map: &Map<String, Value>, seen: &mut Seen) -> Vec<Value> {
     if !seen.insert((name.to_owned(), anonymous(params))) {
         return vec![];
     }
-    let mut k = KeywordInstanceAST::new(AbilityBase::new("search".to_owned()), name);
+    // The ids of the abilities name the keyword in a fault.
+    let mut k = KeywordInstanceAST::new(AbilityBase::new(name.to_owned()), name);
     k.params = params.and_then(|p| serde_json::from_value(p.clone()).ok());
     // [`refused`] reports a grant that can't work, and planning a printed keyword that can't.
     super::combat::ALL_KEYWORDS
@@ -329,14 +378,26 @@ fn never_installed(f: &CardFaceDSL) -> bool {
     f.card_types.iter().any(|t| types.contains(&t.as_str()))
 }
 
-/// Reads every token instruction, every modification and every destination that `ability` of the
-/// face `f` states or a keyword in it stands for. The result is why play would leave out another
-/// part of it than a token, if it would.
-fn check(f: &CardFaceDSL, ability: &AbilityAST, seen: &mut Seen) -> Result<Option<String>, String> {
+/// Why play would leave out a part of an ability, other than a token.
+#[derive(Default)]
+pub(super) struct Faults {
+    /// A modification, a keyword, a destination or a cost of a mode.
+    refused: Option<String>,
+    /// An ability or an instruction that the live host can never run.
+    unrunnable: Option<String>,
+}
+
+/// Reads every token instruction, every modification, every destination and every ability that
+/// `ability` of the face `f` states or a keyword or an inline token in it stands for.
+pub(super) fn check(
+    f: &CardFaceDSL,
+    ability: &AbilityAST,
+    seen: &mut Seen,
+) -> Result<Faults, String> {
     let root = serde_json::to_value(ability).map_err(|e| e.to_string())?;
     // CR 604.3, 113.6a. A card that is never installed applies such an ability to itself.
     let installed = !(never_installed(f) && defines_only_itself(ability, &f.text));
-    let mut fault = None;
+    let mut faults = Faults::default();
     let mut scopes = Scopes::default();
     let mut todo = vec![(root, 0, installed, None)];
     while let Some((v, depth, installed, around)) = todo.pop() {
@@ -344,10 +405,13 @@ fn check(f: &CardFaceDSL, ability: &AbilityAST, seen: &mut Seen) -> Result<Optio
             return Err("abilities are nested too deeply".into());
         }
         let scope = scopes.enter(&v, around);
+        faults.unrunnable = faults.unrunnable.or_else(|| unrunnable(&v));
         match v {
             Value::Object(map) => {
-                build(&map).map_err(reason)?;
-                fault = fault
+                let token = build(&map).map_err(reason)?.into_iter();
+                todo.extend(token.map(|v| (v, depth + 1, true, None)));
+                faults.refused = faults
+                    .refused
                     .or_else(|| refused(&map, installed))
                     .or_else(|| misplaced(&map, |slot| scopes.on_stack(scope, slot)));
                 // The host carries out the static abilities of a keyword itself. The abilities in
@@ -362,25 +426,28 @@ fn check(f: &CardFaceDSL, ability: &AbilityAST, seen: &mut Seen) -> Result<Optio
             _ => {}
         }
     }
-    Ok(fault)
+    Ok(faults)
 }
 
 /// REQ-ING-007, REQ-ING-008, REQ-ING-010a, CR 111.3, 613.1. Refuses a definition with a token
 /// instruction, a modification of characteristics, a granted keyword or a destination that play
 /// could not carry out, with a cost on a mode of a triggered ability, or with an effect that play
-/// leaves out because the match could not be saved with it, on any face and in any ability. The
-/// fault names the ability of the card. A fault of a token is reported before the others.
+/// leaves out because the match could not be saved with it, on any face and in any ability. It also
+/// refuses an ability with an instruction, or a mana ability, that the live host can never run
+/// (REQ-DSL-015). The fault names the ability of the card. A fault of a token is reported before the
+/// others, and one of an instruction or a mana ability after them.
 pub(crate) fn check_inline_tokens(d: &CardDefinitionDSL) -> Result<(), String> {
     let mut seen = Seen::new();
-    let mut first = None;
+    let mut first = Faults::default();
     for (f, a) in d
         .faces
         .iter()
         .flat_map(|f| f.abilities.iter().map(move |a| (f, a)))
     {
         let named = |why: String| format!("{}: {why}", a.base().ability_id);
-        let fault = check(f, a, &mut seen).map_err(named)?;
-        first = first.or_else(|| fault.map(named));
+        let faults = check(f, a, &mut seen).map_err(named)?;
+        first.refused = first.refused.or_else(|| faults.refused.map(named));
+        first.unrunnable = first.unrunnable.or_else(|| faults.unrunnable.map(named));
     }
-    first.map_or(Ok(()), Err)
+    first.refused.or(first.unrunnable).map_or(Ok(()), Err)
 }
