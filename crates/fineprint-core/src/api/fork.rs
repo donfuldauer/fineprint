@@ -835,7 +835,7 @@ fn continuation(
     let invalid = || ApiError::IllegalResponse("sample cannot resume this action".into());
     if setup {
         let prefix = setup_prefix(&anchor, &source, viewer, chunk.answers(), names)?;
-        anchor.play.keep_given(viewer, prefix.decided);
+        anchor.play.given = prefix.decided;
         return Ok((anchor, prefix.chunk.answers().to_vec()));
     }
     let subjects = source.play.control.viewing_players(viewer);
@@ -857,7 +857,7 @@ fn continuation(
             if without || reached == asked {
                 let same = without || shown.reached(world, probe.pending());
                 let answers = probe.answers().to_vec();
-                start.play.keep_given(viewer, prefix.decided);
+                start.play.given = prefix.decided;
                 last = Ok((start, answers));
                 if same {
                     break;
@@ -1117,7 +1117,8 @@ fn sample_returned(world: &mut World, hidden: &BTreeSet<CardId>, linked: &Assign
 ///
 /// The key tells no more of the abilities on the stack than the checkpoint does (REQ-API-004,
 /// CR-098). So two samples can share a key and go on differently. The engine then keeps the later
-/// one for the saves of both.
+/// one for the saves of both. But it has all that the checkpoint depends on: with equal keys the
+/// checkpoints are equal, and the samples are for the same players.
 pub(super) fn root_key(
     world: &World,
     parent: &Session,
@@ -1153,6 +1154,7 @@ pub(super) fn root_key(
         proposal.digest().encode_canonical(&mut bytes);
     }
     excluded.cloned().encode_canonical(&mut bytes);
+    world.play.encode_sample(&mut bytes);
     world.checkpoint_hash().encode_canonical(&mut bytes);
     world.lki.encode_canonical(&mut bytes);
     world.memories.encode_canonical(&mut bytes);

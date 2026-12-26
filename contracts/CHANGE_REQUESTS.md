@@ -2185,7 +2185,8 @@ choice), 1 for a repetition (count, items), 2 for a conditional action (text).
 
 Determinized forks: their match checkpoint leaves out what the viewer isn't told of
 the match (REQ-API-004), in these parts.
-- `open-action-sample` in place of `open-action`, written under the same condition.
+- `open-action-sample` in place of `open-action`, written under the same condition, in
+  every unfinished action of the fork, wherever the fork was made.
   A map from each player who was asked to the number of answers of the match that
   aren't told, whether the question was open or hidden. Then the list of the told
   answers. Both include the answers that a sandbox edit interrupted, which come
@@ -2193,6 +2194,11 @@ the match (REQ-API-004), in these parts.
   in the fork, then per edit the command and whether it settles as in
   `open-action`, and the number of the interrupted answers. An edit made in the
   match isn't mentioned.
+- `shortcut-sample` in place of `shortcut`, unless a shortcut was proposed in the fork
+  itself. Written while a proposal of the match is open and the fork has answers: the
+  list of the answers given in the fork. The proposal, the responses given in the
+  match and an excluded action that follows from them aren't mentioned. After a
+  proposal in the fork, `shortcut` is written in full.
 - `subgame-parent` has a fixed value, the SHA-256 of the literal bytes
   `fineprint-sampled-parent`.
 - `sandbox-injections` has only the commands given in the fork.
@@ -2204,19 +2210,29 @@ the match (REQ-API-004), in these parts.
 The key of a determinized fork, and with it its save, has the same state digest as the
 checkpoint, so it leaves out the same of the stack. It has the answers and the
 commands as before. The digest that the engine compares internally is the full one.
-So two determinized forks that differ only in what isn't told of the stack have the
-same key, also if they go on differently. The save of the earlier one is then replayed
-on the later one, as before this change (#494). It opens the later one; or, if the
-earlier one was edited, the later one with those edits, a consistent game that is
-neither fork; or it is refused as corrupt, if the recorded game state doesn't fit.
+The key also has, each after a tag, what else the checkpoint of the fork depends on:
+- `sampled-for`: the set of the players for whom the fork was sampled, over all levels
+  of a fork of a fork. Always written;
+- `sampled-answers`: when the fork begins with answers of the match. Per sandbox edit
+  that waits and then for the action, a list with an entry per answer: the player asked
+  (optional), absent if the answer is told;
+- `sampled-departures`: who left in the unfinished action, as pairs (question, player).
+So forks with equal keys are for the same players and have equal checkpoints when
+they are made. Two forks for the same players that differ only in what their
+checkpoint doesn't tell of the stack have the same key, also if they go on
+differently. Forks for other players never have the same key. The save of the
+earlier one is then replayed on the later one, as before this change (#494). It
+opens the later one; or, if the earlier one was edited, the later one with those
+edits, a consistent game that is neither fork; or it is refused as corrupt, if the
+recorded game state doesn't fit.
 An answer of the match is told if every viewer of the fork decided it, for
 themselves or for a player whom they controlled then (CR 724.5). There are several
 viewers in a fork of a fork. The map names the player asked, not the one who
-decided. Every answer given in the fork itself is told. So two determinized forks
+decided. Every answer given in the fork itself to a question of an action or to a
+proposal that is still open is told. So two determinized forks
 can have the same checkpoint and still go on differently, after an open or a hidden
-choice, a sandbox command or a trigger on the stack: it is no key. In
-`returned-children` and in the excluded action of `shortcut`, a determinized fork has
-only what its viewer may know. See docs/DECISIONS.md "#421".
+choice, a sandbox command, a shortcut or a trigger on the stack: it is no key. In
+`returned-children`, a determinized fork has only what its viewer may know. See docs/DECISIONS.md "#421".
 
 Why: REQ-NFR-006, REQ-CORE-006 and REQ-API-005. Two matches that differed only in
 one of these parts had equal checkpoints but went on differently: a triggered

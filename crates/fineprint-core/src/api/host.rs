@@ -1888,11 +1888,12 @@ pub(super) fn procedure(tap: Tap) -> Procedure {
         w.play.decision = None;
         w.play.last_decision = None;
         w.play.open = Default::default();
-        w.play.sampled_open = None;
+        w.play.decided = Vec::new();
         let left = w.play.nested_departures.clone();
-        let given = w.play.given.take();
-        if let Some(given) = &given {
-            choices.watch(given.answers.clone());
+        let given = std::mem::take(&mut w.play.given);
+        let sampled = w.play.viewers.is_some();
+        if sampled {
+            choices.watch(given);
         }
         let result = advance(w, choices);
         let checkpoint = w.play.child_checkpoint.take();
@@ -1916,15 +1917,10 @@ pub(super) fn procedure(tap: Tap) -> Procedure {
                     .collect(),
                 edits,
             };
-            if let Some(play::Given { viewers, .. }) = given {
-                pending.play.sampled_open = Some(play::SampledOpen {
-                    viewers: viewers.clone(),
-                    decided: choices.decided_since(from).to_vec(),
-                });
+            if sampled {
+                pending.play.decided = choices.decided_since(from).to_vec();
                 // A run that begins at this question gets the answers that are still to come.
-                let answers = choices.given_left().to_vec();
-                pending.play.given =
-                    (!answers.is_empty()).then_some(play::Given { viewers, answers });
+                pending.play.given = choices.given_left().to_vec();
             }
             write_tap(&tap, Some(pending));
         }

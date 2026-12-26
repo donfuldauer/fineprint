@@ -11,6 +11,7 @@ use super::fork::before_action;
 use super::*;
 use crate::api::test_support::{P1, P2, config, deck_of, defs, engine};
 use crate::choice::{AllowedValues, ChoicePayload, ChoiceTarget, ChoiceValue};
+use crate::fork::UnknownCardPrior;
 use crate::format::TimeoutPolicy;
 use crate::permanent::AttachTarget;
 use crate::sandbox::{PermanentMutation, PlayerMutation, SandboxCommand, SandboxRequest};
@@ -838,6 +839,55 @@ fn req_nfr_006_waiting_triggers_are_covered() {
 }
 
 /// REQ-NFR-006, REQ-API-005, CR 733.2a, 733.2b, 733.2c. The open proposal with its end and the
+/// REQ-NFR-006, CR 603.3b, 603.3d, 726.2. While a triggered ability divides its damage, the later
+/// ones still wait, also the one of the monarch, which has no source. If that one is put on the
+/// stack first, only the ability that asks waits.
+#[test]
+fn req_nfr_006_trigger_without_a_source_waits_for_a_division() {
+    let states = [vec![0, 1], vec![1, 0]].map(|order| {
+        let mut trigger = end_trigger(
+            "t",
+            json!([{"op": "DEAL_DAMAGE", "source": {"ref": "SELF"}, "divided": true,
+                "recipients": {"ref": "TARGET", "slot": 0}, "amount": {"LITERAL": 3}}]),
+        );
+        trigger["targets"] =
+            json!([{"slot": 0, "min": 2, "max": 2, "selector": {"pred": "IS_PLAYER"}}]);
+        let crown = json!([{"op": "SET_DESIGNATION", "kind": "monarch", "value": true}]);
+        let mut t = Table::new(&[spell(SPELL, crown)], &[permanent(json!([trigger]))], 2);
+        t.spawn(UNIT, P1);
+        t.act(P1, SPELL, None);
+        t.resolve(0);
+        let targets = R::SelectTargets {
+            targets: vec![vec![ChoiceTarget::Player(P1), ChoiceTarget::Player(P2)]],
+        };
+        t.play_until(
+            |_, q| q.choice_type == ChoiceType::DivideValue,
+            |q| {
+                if asks(q, &targets) {
+                    targets.clone()
+                } else if q.choice_type == ChoiceType::OrderSimultaneousTriggers {
+                    R::OrderTriggers {
+                        order: order.clone(),
+                    }
+                } else {
+                    usual(q)
+                }
+            },
+        );
+        let waiting = t.live().play.stacked().1;
+        assert_eq!(t.stack().len() + waiting, 2);
+        let state = t.checkpoint();
+        t.pass_until(|t, q| is_priority(q) && !t.stack().is_empty());
+        assert_eq!((t.stack().len(), t.live().play.stacked().1), (2, 0));
+        (waiting, state)
+    });
+    assert_eq!(
+        BTreeSet::from(states.each_ref().map(|s| s.0)),
+        BTreeSet::from([1, 2])
+    );
+    assert_ne!(states[0].1, states[1].1);
+}
+
 /// responses so far, and the action that a shortened one takes from the next player.
 #[test]
 fn req_nfr_006_shortcuts_are_covered() {
@@ -2158,6 +2208,11 @@ fn into_fork(t: &mut Table, salt: u64) {
     t.id = t.e.fork_match(t.id, options).unwrap();
 }
 
+/// Puts `t` into its fork for `viewer`.
+fn into_fork_for(t: &mut Table, viewer: PlayerId) {
+    assert!(try_fork(t, viewer, 3));
+}
+
 /// Puts `t` into the copy that its save restores, and checks that both are the same.
 fn into_restored(t: &mut Table) {
     let both = |t: &Table| (open_part(t), t.session().match_checkpoint());
@@ -3304,6 +3359,409 @@ fn req_api_004_forks_with_the_same_key_share_their_saves() {
     assert_eq!([P1, P2, P3].map(|p| t.life(p)), own);
 }
 
+/// REQ-API-004, CR-098. A determinized fork has the part `open-action-sample` in every unfinished
+/// action, and never the complete part: also in one that begins in the fork, after it was made at
+/// an ordinary decision or inside an earlier action, and in a fork of a fork. There the answers
+/// given in the first fork are told only if every viewer decided them.
+#[test]
+fn req_api_004_every_open_action_of_a_fork_has_the_part_of_a_sample() {
+    let has = |t: &Table, tag: &[u8]| open_part(t).windows(tag.len()).any(|w| w == tag);
+    let marked = |t: &Table| has(t, b"open-action-sample") && !has(t, b"open-action\0");
+    for inside in [false, true] {
+        for viewers in [&[P1][..], &[P1, P2], &[P2, P1]] {
+            let parts = [false, true].map(|yes| {
+                let mut ability = activated("act", gain(1));
+                ability["effect"] = json!([may(gain(3)), may(gain(1)), may(gain(2))]);
+                let mut t = Table::new(
+                    &[spell(SPELL, json!([]))],
+                    &[permanent(json!([ability]))],
+                    2,
+                );
+                t.spawn(UNIT, P2);
+                let ask = |t: &mut Table| {
+                    t.act(P2, UNIT, Some("act"));
+                    t.pass_until(|_, q| asks(q, &R::Yes));
+                };
+                if inside {
+                    ask(&mut t);
+                    t.answer(R::Yes);
+                    assert!(!has(&t, b"open-action-sample"));
+                }
+                into_fork_for(&mut t, viewers[0]);
+                if inside {
+                    assert!(marked(&t));
+                    t.pass_until(|t, q| is_priority(q) && t.stack().is_empty());
+                }
+                assert_eq!(open_part(&t), b"");
+                ask(&mut t);
+                assert!(marked(&t));
+                t.answer(yes_or_no(yes));
+                assert!(marked(&t));
+                into_restored(&mut t);
+                let own = open_part(&t);
+                if let Some(&next) = viewers.get(1) {
+                    into_fork_for(&mut t, next);
+                    assert!(marked(&t));
+                }
+                (own, open_part(&t))
+            });
+            let at = format!("{inside} {viewers:?}");
+            assert_ne!(
+                parts[0].0, parts[1].0,
+                "{at}: an answer in the fork is told"
+            );
+            // Player 2 gave the answer in the first fork. Player 1 is a viewer of both.
+            let told = viewers.len() == 1;
+            assert_eq!(parts[0].1 != parts[1].1, told, "{at}: fork of the fork");
+        }
+    }
+}
+
+/// The key of the determinized fork that `t` is.
+fn fork_key(t: &Table) -> String {
+    t.session().root.as_ref().unwrap().key.clone()
+}
+
+/// The fork of a fork of `t`, for each of `viewers` in turn: its key, its checkpoint and itself.
+fn key_of_fork(t: &mut Table, viewers: &[PlayerId]) -> (String, String, MatchSessionId) {
+    let id = t.id;
+    for &viewer in viewers {
+        // Every unknown card can only be this one.
+        let list = BTreeMap::from([(SPELL.to_owned(), 200)]);
+        let players = t.live().game.turn_order().iter();
+        let options = ForkOptions {
+            determinize_for: Some(viewer),
+            fork_salt: Some(3),
+            unknown_card_prior: UnknownCardPrior {
+                lists: players.map(|&p| (p, list.clone())).collect(),
+            },
+        };
+        t.id = t.e.fork_match(t.id, options).unwrap();
+    }
+    let made = (fork_key(t), t.session().match_checkpoint(), t.id);
+    t.id = id;
+    made
+}
+
+/// REQ-API-004, REQ-API-005. The checkpoint of a fork depends on the players it was sampled for.
+/// So its key names them, also if the samples don't differ, and the save of a fork for player 1
+/// never opens the one for player 2, whose checkpoint tells what player 2 answered.
+#[test]
+fn req_api_004_key_of_a_fork_names_its_viewers() {
+    // With an answer that the viewers are told differently, and with nothing left out for anybody.
+    for asks_first in [true, false] {
+        let mut ability = activated("act", gain(1));
+        ability["effect"] = json!([may(gain(3)), may(gain(1)), may(gain(2))]);
+        let unit = permanent(json!([ability]));
+        let mut t = Table::with(&[spell(SPELL, json!([]))], &[unit], 2, |c| {
+            c.format.deck_lists_open = false;
+        });
+        t.spawn(UNIT, P2);
+        if asks_first {
+            t.act(P2, UNIT, Some("act"));
+            t.pass_until(|_, q| asks(q, &R::Yes));
+            t.answer(R::Yes);
+        }
+        let orders: [&[PlayerId]; 8] = [
+            &[P1],
+            &[P1, P1],
+            &[P2],
+            &[P2, P2],
+            &[P1, P2],
+            &[P2, P1],
+            &[P1, P2, P1],
+            &[P1, P2, P2],
+        ];
+        let mut all = || {
+            orders.map(|viewers| {
+                let made = key_of_fork(&mut t, viewers);
+                (made.0, made.1)
+            })
+        };
+        let made = all();
+        assert_eq!(made, all());
+        let sets = orders.map(|viewers| BTreeSet::from_iter(viewers.iter().copied()));
+        for (a, one) in made.iter().zip(&sets) {
+            for (b, other) in made.iter().zip(&sets) {
+                assert!(one == other || a.0 != b.0, "{one:?} {other:?}: key");
+                assert!(a.0 != b.0 || a.1 == b.1, "{one:?} {other:?}: checkpoint");
+            }
+        }
+        // Player 1 of a fork for player 2, and the other way round: nothing is sampled
+        // differently, and both leave out what either of them isn't told.
+        assert_eq!(made[4], made[5]);
+        // No sample differs here, so only the viewers tell their keys apart.
+        if asks_first {
+            let hashes = [P1, P2].map(|viewer| {
+                let real = t.id;
+                t.id = key_of_fork(&mut t, &[viewer]).2;
+                let hash = t.live().checkpoint_hash();
+                t.id = real;
+                hash
+            });
+            assert_eq!(hashes[0], hashes[1]);
+        }
+        // The save for player 1 opens its own after the one for player 2 was made.
+        let real = t.id;
+        let first = key_of_fork(&mut t, &[P1]);
+        t.id = first.2;
+        let save = t.save(t.id);
+        t.id = real;
+        key_of_fork(&mut t, &[P2]);
+        t.id = t.e.deserialize_state(&save).unwrap();
+        assert_eq!(t.session().match_checkpoint(), first.1);
+    }
+}
+
+/// Four players. Player 3 or 4 leaves at the second or the third question of an unfinished action.
+fn departure(variant: usize) -> Table {
+    let effect = json!([may(gain(1)), may(gain(1)), may(gain(1))]);
+    let mut t = Table::new(&[spell(SPELL, effect)], &[], 4);
+    t.act(P1, SPELL, None);
+    t.pass_until(|_, q| asks(q, &R::Yes));
+    for question in 0..2 {
+        t.answer(R::No);
+        if question == variant % 2 {
+            let player = [P3, PlayerId::new(4)][variant / 2];
+            t.e.concede(t.id, player).unwrap();
+        }
+    }
+    t
+}
+
+/// A delayed trigger of player 2 whose text nobody is told asks player 2 or player 1, and then
+/// player 2. With `edit`, a sandbox edit then asks something itself, and the answer waits behind it.
+fn named(variant: usize, edit: bool) -> Table {
+    let vote = |who: Value| {
+        json!({"op": "VOTE", "voters": who, "store": "v",
+        "choice": {"chooser": who, "kind": "YES_NO"}})
+    };
+    let later = |who| at_end(json!([vote(who), may(gain(1))]));
+    let unit = permanent(json!([activated(
+        "act",
+        either(later(you()), later(foe()))
+    )]));
+    let mut t = Table::new(&[spell(SPELL, json!([]))], &[unit], 2);
+    t.spawn(UNIT, P2);
+    let object = t.live().zones.contents(ZoneId::Battlefield)[0];
+    if edit {
+        let pause = json!({"abilityId": "pause", "kind": "REPLACEMENT", "optional": true,
+        "match": {"event": "ZONE_CHANGE", "affected": {"ref": "SELF"},
+            "filters": {"to": "GRAVEYARD"}},
+        "replaceWith": [{"op": "SKIP"}]});
+        let command = SandboxCommand::InjectReplacementEffect {
+            node: pause,
+            controller: P2,
+            source: Some(object),
+        };
+        t.sandbox(command, false);
+    }
+    use_in_turn_of_p2(&mut t);
+    let other = u32::from(variant == 1);
+    t.play_until(|_, q| asks(q, &R::Yes), choose(other));
+    assert_eq!(t.question().chooser, [P2, P1][variant]);
+    t.answer(R::Yes);
+    assert_eq!(t.question().chooser, P2);
+    if edit {
+        // It asks something itself, and the answers wait behind it.
+        let command = SandboxCommand::MoveObject {
+            object,
+            to: ZoneId::Graveyard(P2),
+            position: Position::Top,
+            bypass_replacements: false,
+            bypass_triggers: false,
+        };
+        t.sandbox(command, false);
+    }
+    t
+}
+
+/// Player 2 agrees to one pass, or shortens two passes to it. Player 3 is asked next.
+fn shortened(variant: usize) -> Table {
+    let mut t = Table::new(&[spell(SPELL, json!([gain(1)]))], &[], 3);
+    let passes = [P1, P2][..=variant].iter().map(|&p| (p, R::PassPriority));
+    t.e.propose_shortcut(t.id, P1, passes.collect()).unwrap();
+    t.answer(if variant == 1 {
+        R::Shorten { at_index: 1 }
+    } else {
+        R::Accept
+    });
+    t
+}
+
+/// REQ-API-004, REQ-API-005. Forks for the same players of matches in which other players left or
+/// were asked: their checkpoints differ, and so do their keys.
+#[test]
+fn req_api_004_forks_with_other_checkpoints_have_other_keys() {
+    let cases: [(&str, usize, &dyn Fn(usize) -> Table); 3] = [
+        ("departure", 4, &departure),
+        ("asked", 2, &|variant| named(variant, false)),
+        ("asked, behind an edit", 2, &|variant| named(variant, true)),
+    ];
+    for (name, count, build) in cases {
+        let made: Vec<_> = (0..count)
+            .map(|variant| key_of_fork(&mut build(variant), &[P1]))
+            .collect();
+        let keys: BTreeSet<_> = made.iter().map(|m| &m.0).collect();
+        let checkpoints: BTreeSet<_> = made.iter().map(|m| &m.1).collect();
+        assert_eq!(checkpoints.len(), count, "{name}: checkpoint");
+        assert_eq!(keys.len(), count, "{name}: key");
+    }
+}
+
+/// REQ-API-004, REQ-NFR-006, CR 733.2b, 733.2c. No view and no event tells player 3 or 4 what was
+/// proposed before they are asked, that player 2 shortened it, or that player 2 must now act
+/// otherwise. So the checkpoint of their fork doesn't either. It tells the responses given in the
+/// fork, and all of a shortcut that is proposed there. The match tells everything.
+#[test]
+fn req_api_004_shortcut_of_the_match_stays_out_of_the_checkpoint_of_a_fork() {
+    let four = PlayerId::new(4);
+    // Player 1 proposes one pass or two. Player 2 agrees to the one or cuts the two to it.
+    let propose = |t: &mut Table, two: bool| {
+        let passes = [P1, P2][..=usize::from(two)].iter();
+        let passes = passes.map(|&p| (p, R::PassPriority)).collect();
+        t.e.propose_shortcut(t.id, P1, passes).unwrap();
+    };
+    let cut = |t: &mut Table, two: bool| {
+        t.answer(if two {
+            R::Shorten { at_index: 1 }
+        } else {
+            R::Accept
+        });
+    };
+    let new = || Table::new(&[spell(SPELL, json!([gain(1)]))], &[], 4);
+    // How many answers were given in the match, and whether the key has the difference. It has the
+    // digest of the request, and the excluded action.
+    for (answers, in_the_key) in [(0, true), (1, false), (2, false), (3, true)] {
+        let (mut real, mut forks) = (BTreeSet::new(), BTreeSet::new());
+        let mut keys = BTreeSet::new();
+        for two in [false, true] {
+            let mut t = new();
+            propose(&mut t, two);
+            for n in 0..answers {
+                if n == 0 {
+                    cut(&mut t, two);
+                } else {
+                    t.answer(R::Accept);
+                }
+            }
+            real.insert(t.session().match_checkpoint());
+            into_fork_for(&mut t, four);
+            keys.insert(fork_key(&t));
+            into_restored(&mut t);
+            let told = t.session().match_checkpoint();
+            // It doesn't tell that something is proposed, either.
+            t.e.session_mut(t.id).unwrap().shortcut = None;
+            assert_eq!(told, t.session().match_checkpoint());
+            forks.insert(told);
+        }
+        assert_eq!((real.len(), forks.len()), (2, 1), "{answers}");
+        assert_eq!(keys.len() == 2, in_the_key, "{answers}: key");
+    }
+    // The responses in the fork.
+    let responded = [None, Some(false), Some(true)].map(|two| {
+        let mut t = new();
+        propose(&mut t, true);
+        into_fork_for(&mut t, four);
+        if let Some(two) = two {
+            cut(&mut t, two);
+        }
+        into_restored(&mut t);
+        t.session().match_checkpoint()
+    });
+    assert_eq!(BTreeSet::from(responded).len(), 3);
+    // Proposals made in the fork.
+    let own = [false, true].map(|two| {
+        let mut t = new();
+        into_fork_for(&mut t, four);
+        propose(&mut t, two);
+        let proposed = t.session().match_checkpoint();
+        cut(&mut t, two);
+        into_restored(&mut t);
+        [proposed, t.session().match_checkpoint()]
+    });
+    assert_eq!(BTreeSet::from_iter(own.concat()).len(), 4);
+}
+
+/// REQ-API-004, REQ-API-005. Over many matches that differ in one thing, and all requests for a
+/// fork that differ in the players, the salt, the prior or the depth: two forks with equal keys
+/// have equal checkpoints, and they are for the same players.
+#[test]
+fn req_api_004_equal_keys_have_equal_checkpoints() {
+    let mut matches: Vec<Table> = (0..4).map(departure).collect();
+    for second in [false, true] {
+        matches.push(named(second.into(), false));
+        matches.push(named(second.into(), true));
+        matches.push(shortened(second.into()));
+        for controls in [None, Some(P1), Some(P3)] {
+            matches.push(mode_under_control(controls, P2, second));
+            for placed in [false, true] {
+                matches.push(trigger_with_mode(controls, second, placed, false));
+            }
+            // The one who decides leaves, before the last answer or after it.
+            if let Some(controller) = controls {
+                let mut t = mode_under_control(controls, P2, false);
+                if second {
+                    t.answer(R::Yes);
+                }
+                t.e.concede(t.id, controller).unwrap();
+                if !second {
+                    t.answer(R::Yes);
+                }
+                matches.push(t);
+            }
+        }
+        let mut t = subgame(may(gain(1)), may(gain(1)));
+        t.act(P1, SPELL, None);
+        t.pass_until(|_, q| asks(q, &R::Yes));
+        t.answer(yes_or_no(second));
+        matches.push(t);
+        matches.push(after_child(P2, second.then_some(1)));
+    }
+    let requests: [&[PlayerId]; 6] = [&[P1], &[P2], &[P1, P1], &[P1, P2], &[P2, P1], &[P2, P2]];
+    let mut seen = BTreeMap::<String, (String, BTreeSet<PlayerId>)>::new();
+    let (mut made, mut again) = (0, 0);
+    for t in &mut matches {
+        let real = t.id;
+        for viewers in requests {
+            for salt in 0..2 {
+                for prior in [vec![], vec![(SPELL, 60)], vec![(SPELL, 60), (UNIT, 60)]] {
+                    let list: BTreeMap<_, _> =
+                        prior.iter().map(|&(n, k)| (n.to_owned(), k)).collect();
+                    t.id = real;
+                    let all = viewers.iter().all(|&viewer| {
+                        let others = [P1, P2, P3].into_iter().filter(|&p| p != viewer);
+                        let lists = others.map(|p| (p, list.clone())).collect();
+                        let options = ForkOptions {
+                            determinize_for: Some(viewer),
+                            fork_salt: Some(salt),
+                            unknown_card_prior: UnknownCardPrior { lists },
+                        };
+                        let fork = t.e.fork_match(t.id, options);
+                        fork.map(|id| t.id = id).is_ok()
+                    });
+                    if !all {
+                        continue;
+                    }
+                    made += 1;
+                    let one = (
+                        t.session().match_checkpoint(),
+                        viewers.iter().copied().collect(),
+                    );
+                    if let Some(other) = seen.get(&fork_key(t)) {
+                        again += 1;
+                        assert_eq!(*other, one);
+                    }
+                    seen.insert(fork_key(t), one);
+                }
+            }
+        }
+        t.id = real;
+    }
+    // Most of these keys come up more than once.
+    assert!(made > again && again > 100, "{made} {again}");
+}
+
 /// REQ-API-004, CR 603.3, 602.2a. Of the abilities on the stack and the waiting triggers of the
 /// match, the checkpoint and the key of a fork tell nothing else than those modes. That holds for the viewer's
 /// own ones too: here the text comes from a sandbox command or from a choice of player 2, or two
@@ -3575,10 +4033,11 @@ fn req_api_004_answers_of_the_match_are_counted_once() {
         decider: PlayerId::new(n as u64),
     };
     let mut world = base;
-    world.play.keep_given(P1, (0..total).map(decided).collect());
+    world.play.begin_sample(P1);
+    world.play.given = (0..total).map(decided).collect();
     let tap: Tap = Default::default();
     ChoiceSession::replay(world, procedure(Arc::clone(&tap)), &answers).unwrap();
-    let left = read_tap(&tap).unwrap().play.given.unwrap().answers;
+    let left = read_tap(&tap).unwrap().play.given;
     let left: Vec<_> = left.iter().map(|d| d.decider.get()).collect();
     assert_eq!(left, [total - 3, total - 2, total - 1].map(|n| n as u64));
     t.answer(R::No);

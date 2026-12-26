@@ -208,8 +208,7 @@ impl Session {
                 mode.execute(&mut anchor, &immediate).map_err(rejected)?;
             }
             // REQ-API-004. Those of a determinized fork that came from the match stay marked.
-            let left = anchor.play.given.as_mut();
-            let given = left.map_or(vec![], |left| std::mem::take(&mut left.answers));
+            let given = std::mem::take(&mut anchor.play.given);
             anchor
                 .play
                 .interventions

@@ -244,9 +244,10 @@ pub trait IRulesEngine {
     /// gives the same bytes.
     ///
     /// The save of a determinized fork refers to the sample in this engine by a key, which has no
-    /// more of the abilities on the stack than the checkpoint (CR-098, REQ-API-004). Two such forks
-    /// can share a key and still go on differently. The engine then opens the later one from the
-    /// saves of both, or refuses a save whose recorded state doesn't fit.
+    /// more of the abilities on the stack than the checkpoint (CR-098, REQ-API-004). It names the
+    /// players for whom the fork was sampled. Two forks for the same players can share a key and
+    /// still go on differently. The engine then opens the later one from the saves of both, or
+    /// refuses a save whose recorded state doesn't fit.
     ///
     /// # Errors
     /// [`ApiError::UnknownSession`], [`ApiError::Internal`].
@@ -1178,7 +1179,15 @@ impl Session {
         // Nothing is open once the match is over or paused.
         let open = self.chunk.is_some();
         let mut bytes = checkpoint_bytes(&self.live, self.parents.last(), open);
-        if open && (self.shortcut.is_some() || self.excluded.is_some()) {
+        // REQ-API-004. No view and no event tells of a proposal, or of how the others responded to
+        // it. So a determinized fork has only what was proposed or answered in the fork itself.
+        let of_match = self.root.is_some() && self.shortcuts.is_empty();
+        if of_match {
+            if open && self.shortcut.is_some() && !self.answers.is_empty() {
+                bytes.extend_from_slice(b"shortcut-sample");
+                self.answers.encode_canonical(&mut bytes);
+            }
+        } else if open && (self.shortcut.is_some() || self.excluded.is_some()) {
             bytes.extend_from_slice(b"shortcut");
             self.shortcut.encode_canonical(&mut bytes);
             self.excluded.encode_canonical(&mut bytes);

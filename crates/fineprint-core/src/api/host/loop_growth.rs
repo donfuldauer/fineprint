@@ -238,7 +238,7 @@ impl World {
             last_decision: _,
             open: _,
             given: _,
-            sampled_open: _,
+            decided: _,
             viewers: _,
             trigger_modes: _,
             child_seed: _,

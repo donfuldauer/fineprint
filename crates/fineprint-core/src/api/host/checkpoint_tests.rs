@@ -832,12 +832,10 @@ fn sampled_part(
     given: Option<PlayerId>,
     answers: &[ChoiceResponse],
 ) -> Vec<u8> {
-    use super::play::{OpenAction, SampledOpen};
+    use super::play::OpenAction;
     let mut w = w.clone();
-    w.play.sampled_open = Some(SampledOpen {
-        viewers: viewers.iter().copied().collect(),
-        decided: vec![given.map(|decider| Decided { chooser, decider }); answers.len()],
-    });
+    w.play.viewers = Some(viewers.iter().copied().collect());
+    w.play.decided = vec![given.map(|decider| Decided { chooser, decider }); answers.len()];
     w.play.open = OpenAction {
         answers: answers.to_vec(),
         ..Default::default()
@@ -920,16 +918,13 @@ fn req_api_004_fork_says_only_who_gave_an_answer_of_another_player() {
 /// weren't given in the match, and how many were. Everything else is written as in a match.
 #[test]
 fn req_api_004_fork_tells_its_own_answers_behind_an_edit() {
-    use super::play::{OpenAction, SampledOpen};
+    use super::play::OpenAction;
     use ChoiceResponse::{No, Yes};
     let (w, _) = world(1, 0);
     // The answers behind the edit, of which the first ones were given in the match by `given`.
     let part = |answers: &[ChoiceResponse], given: &[PlayerId], edit: &dyn Fn(&mut World)| {
         let mut w = w.clone();
-        w.play.sampled_open = Some(SampledOpen {
-            viewers: BTreeSet::from([P1]),
-            decided: vec![],
-        });
+        w.play.viewers = Some(BTreeSet::from([P1]));
         let decided = |&p: &PlayerId| Decided {
             chooser: P2,
             decider: p,
@@ -974,8 +969,7 @@ fn req_api_004_fork_tells_its_own_answers_behind_an_edit() {
         part(behind, &[], &|w| {
             w.play.open.answers = after.to_vec();
             w.play.open.edits[0].of_match = of_match;
-            let sampled = w.play.sampled_open.as_mut().expect("sampled");
-            sampled.decided = vec![None; after.len()];
+            w.play.decided = vec![None; after.len()];
         })
     };
     assert_ne!(split(&[Yes], &[No], false), split(&[No], &[Yes], false));
@@ -997,8 +991,7 @@ fn req_api_004_fork_tells_its_own_answers_behind_an_edit() {
     let popped = of_match(&|w| {
         let edit = w.play.open.edits.pop().expect("edit");
         w.play.open.answers = edit.answers;
-        let sampled = w.play.sampled_open.as_mut().expect("sampled");
-        sampled.decided = edit.given.into_iter().map(Some).collect();
+        w.play.decided = edit.given.into_iter().map(Some).collect();
     });
     assert_eq!(hidden, popped);
     assert!(!all.contains(&hidden));

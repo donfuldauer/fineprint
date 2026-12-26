@@ -90,15 +90,6 @@ impl Intervention {
     }
 }
 
-/// REQ-API-004. In a determinized fork: which answers were given in the match, and the players for
-/// whom the fork was sampled. What anybody else decided there stays out of the checkpoint.
-#[derive(Clone, Debug)]
-pub(in crate::api) struct Given {
-    pub(super) viewers: BTreeSet<PlayerId>,
-    /// The answers of the match with which a run from this world begins.
-    pub(in crate::api) answers: Vec<Decided>,
-}
-
 /// CR-098, REQ-NFR-006. What leads from the recorded world to the question it waits for: the
 /// recorded world is the one before the unfinished action, so nothing else tells two of them
 /// apart. Part of the match checkpoint, never of the state hash or a save.
@@ -134,34 +125,38 @@ impl OpenAction {
     }
 }
 
-/// REQ-API-004. What else the part `open-action` of a determinized fork is written from.
-#[derive(Clone, Debug)]
-pub(super) struct SampledOpen {
-    pub(super) viewers: BTreeSet<PlayerId>,
-    /// Who decided each answer in [`OpenAction::answers`], if it was given in the match.
-    pub(super) decided: Vec<Option<Decided>>,
+/// REQ-API-004. Whether a fork for `viewers` tells an answer of the match: only if every one of
+/// them decided it.
+fn tells(viewers: &BTreeSet<PlayerId>, answer: Decided) -> bool {
+    viewers.iter().all(|&v| v == answer.decider)
 }
 
-impl SampledOpen {
+impl OpenAction {
     /// As [`OpenAction::encode`], but only with what every viewer knows. An answer given in the
     /// match is told only if every viewer gave it, for themselves or for a player whom they
     /// controlled then (CR 724.5). Of the others only their number is told, for each player whom
     /// the questions named, as the events do. That holds for an open question too: its answer can
     /// be in no view and no event before the action ends. An edit made in the match isn't
     /// mentioned, and the answers behind it count like any other.
-    fn encode(&self, open: &OpenAction, out: &mut Vec<u8>) {
-        let waiting = open.edits.iter().flat_map(|edit| {
+    /// `decided` has who decided each of the answers, if it was given in the match.
+    fn encode_sample(
+        &self,
+        viewers: &BTreeSet<PlayerId>,
+        decided: &[Option<Decided>],
+        out: &mut Vec<u8>,
+    ) {
+        let waiting = self.edits.iter().flat_map(|edit| {
             let given = edit.given.iter().copied().map(Some);
             edit.answers
                 .iter()
                 .zip(given.chain(std::iter::repeat(None)))
         });
-        let answers = open.answers.iter().zip(self.decided.iter().copied());
+        let answers = self.answers.iter().zip(decided.iter().copied());
         let mut others = BTreeMap::<PlayerId, u64>::new();
         let mut told = Vec::new();
         for (answer, decided) in waiting.chain(answers) {
             match decided {
-                Some(d) if self.viewers.iter().any(|&v| v != d.decider) => {
+                Some(d) if !tells(viewers, d) => {
                     let count = others.entry(d.chooser).or_default();
                     *count = count.saturating_add(1);
                 }
@@ -171,8 +166,8 @@ impl SampledOpen {
         out.extend_from_slice(b"open-action-sample");
         others.encode_canonical(out);
         told.encode_canonical(out);
-        open.departures.encode_canonical(out);
-        let own = || open.edits.iter().filter(|edit| !edit.of_match);
+        self.departures.encode_canonical(out);
+        let own = || self.edits.iter().filter(|edit| !edit.of_match);
         (own().count() as u64).encode_canonical(out);
         for edit in own() {
             edit.encode_command(out);
@@ -210,10 +205,12 @@ pub(crate) struct Play {
     /// Set on the recorded world only. Covered by the match checkpoint, not by the state hash.
     pub(in crate::api) open: OpenAction,
     pub(crate) child_seed: Option<u64>,
-    /// Set on a world from which a determinized fork runs. Never hashed.
-    pub(in crate::api) given: Option<Given>,
-    /// Set with `open` on the recorded world of a determinized fork. Never in the state hash.
-    pub(super) sampled_open: Option<SampledOpen>,
+    /// Who decided the first answers of a run of a determinized fork from here, those that were
+    /// given in the match. Never in the state hash.
+    pub(in crate::api) given: Vec<Decided>,
+    /// Set with `open` on the recorded world of a determinized fork: who decided each of its
+    /// answers, if it was given in the match. Never in the state hash.
+    pub(super) decided: Vec<Option<Decided>>,
     /// In a determinized fork, the players for whom it was sampled (REQ-API-004). Never hashed.
     pub(in crate::api) viewers: Option<BTreeSet<PlayerId>>,
     /// The modes chosen for the triggered abilities that were put on the stack, with who decided
@@ -357,20 +354,14 @@ impl Play {
 }
 
 impl Play {
-    /// The part `open-action` of the match checkpoint.
+    /// The part `open-action` of the match checkpoint. Every determinized fork has the part
+    /// `open-action-sample` instead, wherever it was made.
     pub(in crate::api) fn encode_open(&self, out: &mut Vec<u8>) {
-        match &self.sampled_open {
-            Some(sampled) if !self.open.is_empty() => sampled.encode(&self.open, out),
-            _ => self.open.encode(out),
+        match &self.viewers {
+            Some(_) if self.open.is_empty() => (),
+            Some(viewers) => self.open.encode_sample(viewers, &self.decided, out),
+            None => self.open.encode(out),
         }
-    }
-
-    /// Marks the first answers of a run from here as those given in the match of which this is a
-    /// fork for `viewer` (REQ-API-004).
-    pub(in crate::api) fn keep_given(&mut self, viewer: PlayerId, answers: Vec<Decided>) {
-        let before = self.given.take().map(|g| g.viewers).unwrap_or_default();
-        let viewers = before.into_iter().chain([viewer]).collect();
-        self.given = Some(Given { viewers, answers });
     }
 
     /// REQ-API-004. This is the world of a determinized fork for `viewer` now. No view and no event
@@ -383,6 +374,31 @@ impl Play {
         self.told_injections = None;
         for edit in &mut self.interventions {
             edit.of_match = true;
+        }
+    }
+
+    /// The part of the key of a determinized fork for what else its checkpoint depends on
+    /// (REQ-API-004, CR-098): the players it was sampled for; per answer of the match that it
+    /// begins with, the player asked if the answer isn't told; and the departures still to come.
+    pub(in crate::api) fn encode_sample(&self, out: &mut Vec<u8>) {
+        let Some(viewers) = &self.viewers else {
+            return;
+        };
+        out.extend_from_slice(b"sampled-for");
+        viewers.encode_canonical(out);
+        let masked = |answers: &[Decided]| -> Vec<Option<PlayerId>> {
+            let asked = |d: &Decided| (!tells(viewers, *d)).then_some(d.chooser);
+            answers.iter().map(asked).collect()
+        };
+        let edits = self.interventions.iter().map(|edit| masked(&edit.given));
+        let answers: Vec<_> = edits.chain([masked(&self.given)]).collect();
+        if answers.iter().any(|a| !a.is_empty()) {
+            out.extend_from_slice(b"sampled-answers");
+            answers.encode_canonical(out);
+        }
+        if !self.nested_departures.is_empty() {
+            out.extend_from_slice(b"sampled-departures");
+            self.nested_departures.encode_canonical(out);
         }
     }
 
