@@ -58,4 +58,13 @@ func count() -> Array:
 	await Cards.settle()
 	# Old music fades out.
 	await wait(30.0)
+	# The mixer lets go of it in real time, late on a busy computer. What stays for good never falls.
+	var least := INF
+	var since := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - since < 3000:
+		await get_tree().process_frame
+		var now := Performance.get_monitor(Performance.OBJECT_RESOURCE_COUNT)
+		if now < least:
+			least = now
+			since = Time.get_ticks_msec()
 	return [Performance.OBJECT_NODE_COUNT, Performance.OBJECT_COUNT, Performance.OBJECT_RESOURCE_COUNT, Performance.OBJECT_ORPHAN_NODE_COUNT, Performance.MEMORY_STATIC].map(func(m: int) -> float: return Performance.get_monitor(m))

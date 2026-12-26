@@ -158,7 +158,9 @@ func _light(light: DirectionalLight3D, color: Color, intensity: float, from: Vec
 func _rgb(color: Color) -> Vector3:
 	return Vector3(color.r, color.g, color.b)
 
-func _use(next: String) -> void:
+## `midway` is for a change during play. It keeps the filter of the shadows, because Godot builds all
+## pipelines anew when that changes, which can stop the picture for seconds.
+func _use(next: String, midway := false) -> void:
 	if not tiers.has(next):
 		push_warning("No quality tier " + next)
 		return
@@ -169,7 +171,7 @@ func _use(next: String) -> void:
 	key.directional_shadow_mode = level.shadow_mode
 	if level.shadow_size > 0:
 		RenderingServer.directional_shadow_atlas_set_size(level.shadow_size, true)
-		RenderingServer.directional_soft_shadow_filter_set_quality(level.shadow_filter)
+		if not midway: RenderingServer.directional_soft_shadow_filter_set_quality(level.shadow_filter)
 	post.bloom = level.bloom
 	post.occlusion = level.occlusion
 	surroundings.environment.volumetric_fog_enabled = level.haze
@@ -207,4 +209,4 @@ func _measure(delta: float) -> void:
 	if _slow > 70 and lower() != "":
 		_slow = 0
 		_frames = 0
-		_use(lower())
+		_use(lower(), true)

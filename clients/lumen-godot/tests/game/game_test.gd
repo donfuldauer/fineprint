@@ -11,6 +11,11 @@ class Watcher extends Logger:
 	func _log_error(function: String, file: String, line: int, code: String, rationale: String, _editor: bool, _type: int, _traces: Array[ScriptBacktrace]) -> void:
 		problems.append("%s:%d %s %s %s" % [file, line, function, code, rationale])
 
+## Messages of a fault in Godot 4.7 without a screen. That renderer keeps meshes, materials and textures
+## in lists without a lock (servers/rendering/dummy/storage), so two loading threads sometimes get the
+## same entry. The real renderer locks its lists.
+const UNLOCKED: Array[String] = ["servers/rendering/dummy/storage/mesh_storage.h", "servers/rendering/dummy/storage/texture_storage.h", "servers/rendering/storage/utilities.h:100 update_end"]
+
 ## Seconds that a wait may take. The engine thinks in real time.
 var patience := 90.0
 
@@ -31,6 +36,7 @@ func run() -> int:
 	await test()
 	await close_game()
 	DirAccess.remove_absolute(SaveFile.path)
+	if DisplayServer.get_name() == "headless": expected.append_array(UNLOCKED)
 	for problem in _watcher.problems:
 		if not expected.any(func(e: String) -> bool: return e in problem): check(false, "nothing in the log, but: " + problem)
 	print(get_script().resource_path.get_file(), ": ", "ok" if failures == 0 else "%d failures" % failures)
