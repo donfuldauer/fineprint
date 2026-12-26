@@ -1201,16 +1201,14 @@ impl World {
                 return true;
             }
             for plan in plans {
-                let board = || {
-                    self.board_with_mana(
-                        req, proposal, total, &purpose, &plan, &selected, &remaining,
-                    )
+                let board = self
+                    .board_with_mana(req, proposal, total, &purpose, &plan, &selected, &remaining);
+                let Some((scratch, request)) = board else {
+                    continue;
                 };
                 // The first picks. A cost without a conflict needs no more.
                 if !doubtful {
-                    let Some((mut scratch, request)) = board() else {
-                        continue;
-                    };
+                    let mut scratch = scratch.clone();
                     if items
                         .iter()
                         .all(|item| scratch.preview_activation_cost(&request, item))
@@ -1219,11 +1217,9 @@ impl World {
                     }
                 }
                 // Other picks, on the board as it is after making the mana.
-                if let Some((scratch, request)) = board() {
-                    let id = request.object;
-                    if casting::payable(&scratch, player, id, id, &items, &mut budget) {
-                        return true;
-                    }
+                let id = request.object;
+                if casting::payable(&scratch, player, id, id, &items, &mut budget) {
+                    return true;
                 }
             }
             for (i, &(m, id)) in substitutions.iter().enumerate().skip(start).rev() {
@@ -3119,7 +3115,11 @@ mod own_symbol_tests {
         extra["effects"][0]["modification"]["amount"] = json!(1);
         let same = {
             let mut ability = plain.clone();
-            ability["effects"][0]["affected"] = json!({"sameAsLayer":"6"});
+            let mut second = ability["effects"][0].clone();
+            second["affected"] = json!({"sameAsLayer":"7b"});
+            ability["effects"][0]["layer"] = json!("7b");
+            ability["effects"][0]["modification"]["op"] = json!("SET_BASE_PT");
+            ability["effects"] = json!([ability["effects"][0], second]);
             ability
         };
         let host = json!({"ref":"EQUIPPED"});
@@ -3173,12 +3173,12 @@ mod own_symbol_tests {
         let boost = json!({"kind":"STATIC","abilityId":"b","effects":[{"type":"CHAR",
             "layer":"7c","affected":{"ref":"SELF"},
             "modification":{"op":"MODIFY_PT","power":1,"toughness":1}}]});
-        for (printed, granted, layer, known) in [
+        for (printed, granted, top, known) in [
             (true, None, Layer::L7c, true),
             (false, None, Layer::L7c, false),
             (true, Some(false), Layer::L7c, true),
             (true, Some(true), Layer::L7c, false),
-            (true, Some(true), Layer::L7d, true),
+            (true, Some(true), Layer::L7b, true),
         ] {
             let (mut w, id) = artifact();
             let card = w.zones.object(id).unwrap().card;
@@ -3199,7 +3199,7 @@ mod own_symbol_tests {
                 source: Some(id),
                 controller: p,
                 timestamp,
-                layer,
+                layer: Layer::L7c,
                 is_cda: false,
                 origin,
                 affected: Affected::Objects([id].into()),
@@ -3209,8 +3209,8 @@ mod own_symbol_tests {
                 },
             };
             w.game.register_effect(effect, link).unwrap();
-            let movers = w.permanents_that_change_others(p, id, Layer::L7c);
-            assert_eq!(movers.is_some(), known, "{printed} {granted:?} {layer:?}");
+            let movers = w.permanents_that_change_others(p, id, top);
+            assert_eq!(movers.is_some(), known, "{printed} {granted:?} {top:?}");
         }
     }
 

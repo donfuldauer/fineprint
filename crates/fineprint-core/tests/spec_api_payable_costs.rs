@@ -811,6 +811,33 @@ fn req_cast_001_a_permanent_that_changes_others() {
     }
 }
 
+/// REQ-CAST-001, CR 118.11, 614.6, 601.2h: a payment that the search takes for impossible goes on
+/// while an effect may keep an object: the one that stayed pays the next item too.
+#[test]
+fn req_cast_001_an_object_that_stays_pays_again() {
+    let gears = permanents(json!([artifact(), creature()]));
+    let stays = json!({"kind":"REPLACEMENT","abilityId":"r",
+        "match":{"event":"ZONE_CHANGE","affected":gears,"filters":{"to":"GRAVEYARD"}},
+        "replaceWith":[{"op":"INSTEAD","instructions":gain()}]});
+    let cost = json!([
+        sacrifice(creatures()),
+        sacrifice(strong()),
+        sacrifice(strong())
+    ]);
+    let mut g = Game::new(vec![
+        card(PROBE, &["Enchantment"], &[], json!([go(&cost)])),
+        card("test.ward", &["Enchantment"], &[], json!([stays])),
+    ]);
+    let id = g.spawn(PROBE);
+    g.spawn("test.ward");
+    let ids = [LARGE, SMALL, FRAME].map(|name| g.spawn(name));
+    g.begin(id);
+    g.answer(pick(&ids[..1]));
+    g.settle();
+    assert_eq!(g.life(), 23, "stayed twice, and resolved");
+    assert_eq!((g.board(FRAME).len(), g.board(SMALL).len()), (1, 1));
+}
+
 /// A board and a cost, and which of the candidates of its first item leave the rest payable.
 struct Switched<'a> {
     label: &'a str,
@@ -867,6 +894,14 @@ fn req_cast_001_effects_that_a_payment_switches() {
             &[1, 2],
         ),
         case(
+            "a number of picks that counts",
+            vec![],
+            &[GEAR, SMALL, OTHER],
+            json!([sacrifice(creatures()),
+                {"cost":"SACRIFICE","selector":artifacts(),"count":count(creatures())}]),
+            &[0, 1],
+        ),
+        case(
             "a printed power that counts",
             vec![star],
             &[LARGE, SMALL, STAR],
@@ -891,7 +926,7 @@ fn req_cast_001_effects_that_a_payment_switches() {
     } in cases
     {
         let mut abilities = vec![go(&cost)];
-        for effect in &prepared {
+        if let Some(effect) = &prepared {
             let life = json!([{"cost":"PAY_LIFE","amount":lit(1)}]);
             abilities.push(json!({"kind":"ACTIVATED","abilityId":"prepare","cost":life,
                 "effect":effect}));
@@ -1392,21 +1427,72 @@ fn req_api_002_extreme_costs_are_harmless() {
     assert!(!offered_with(&json!(many), &names));
 }
 
+/// REQ-CAST-001, CR 107.6, 601.2h, 701.67a: "{Q}, waterbend {1}" with the source as the only
+/// permanent that can be tapped, no mana, and the source tapped: once untapped, it is tapped again.
+#[test]
+fn req_cast_001_an_untapped_source_pays_for_waterbend() {
+    let tapped_source = |cost: &Value| {
+        let source = card(PROBE, &["Artifact"], &[], json!([go(cost)]));
+        let mut g = Game::new(vec![source]);
+        let id = g.spawn(PROBE);
+        g.set_tapped(id, true);
+        (g, id)
+    };
+    for cost in shapes(json!([untap(), waterbend()])) {
+        let (mut g, id) = tapped_source(&cost);
+        g.pay(id);
+        assert!(g.tapped(id), "{cost}");
+    }
+    // It can't pay twice.
+    let (g, id) = tapped_source(&json!([untap(), waterbend(), waterbend()]));
+    assert!(!g.offered(id, "go"));
+}
+
+/// REQ-CAST-001, CR 601.2g, 601.2h: making the mana can put a card where an item looks for it.
+#[test]
+fn req_cast_001_a_mana_source_can_pay_another_item() {
+    const SPRING: &str = "test.spring";
+    let me = json!({"ref":"SELF"});
+    let cards = json!({"zones":["GRAVEYARD"],"pred":"IS_CARD_OR_TOKEN"});
+    let exile = json!({"cost":"EXILE_FROM_ZONE","zone":"GRAVEYARD","selector":cards,
+        "count":lit(1)});
+    let mana_cost = json!({"cost":"PAY_MANA","mana":"{1}"});
+    let cost = json!([mana_cost, exile]);
+    let mut mana = mana_ability();
+    mana["cost"] = json!([sacrifice(me)]);
+    for with_mana in [true, false] {
+        let mut g = Game::new(vec![
+            card(PROBE, &["Enchantment"], &[], json!([go(&cost)])),
+            card(SPRING, &["Enchantment"], &[], json!([mana])),
+        ]);
+        let id = g.spawn(PROBE);
+        if with_mana {
+            g.spawn(SPRING);
+        }
+        assert_eq!(g.offered(id, "go"), with_mana);
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Payments while something resolves.
 
 /// REQ-CAST-001, REQ-DSL-007, CR 118.12, 601.2h: a cost paid while an ability resolves asks and
-/// pays in the same way.
+/// pays in the same way. The source of "sacrifice a creature, a creature with power 3 or more and an
+/// artifact, {T}" is tapped before it is the artifact.
 #[test]
 fn req_cast_001_a_cost_paid_on_resolution_looks_ahead() {
     let costs = json!([sacrifice(creatures()), sacrifice(strong())]);
-    for cost in [costs.clone(), json!([composite(costs)])] {
+    let with_source = json!([
+        sacrifice(creatures()),
+        composite(json!([sacrifice(strong()), sacrifice(artifacts()), tap()]))
+    ]);
+    for cost in [costs.clone(), json!([composite(costs)]), with_source] {
         let ability = json!({"kind":"ACTIVATED","abilityId":"go",
             "cost":[{"cost":"PAY_LIFE","amount":lit(1)}],
             "effect":[{"op":"UNLESS","payer":{"ref":"CONTROLLER"},"cost":cost,
                 "body":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":lit(5)}]}]});
         for names in [[SMALL, LARGE], [LARGE, SMALL]] {
-            let mut g = Game::new(vec![card(PROBE, &["Enchantment"], &[], json!([ability]))]);
+            let mut g = Game::new(vec![card(PROBE, &["Artifact"], &[], json!([ability]))]);
             let id = g.spawn(PROBE);
             for name in names {
                 g.spawn(name);

@@ -161,29 +161,28 @@ impl World {
     }
 
     pub(super) fn preview_activation_cost(&mut self, req: &CastRequest, item: &CostAST) -> bool {
-        if let CastKind::Ability { ability_id } = &req.kind {
-            if let CostAST::TapObjects {
+        if let CastKind::Ability { ability_id } = &req.kind
+            && let CostAST::TapObjects {
                 selector,
                 count: V::X,
             } = item
-                && let Some((key, n)) = self
-                    .activation(req.object, ability_id)
-                    .as_ref()
-                    .and_then(threshold)
-            {
-                let Ok(values) = self.contributors(req.caster, req.object, key, selector) else {
-                    return false;
-                };
-                let tapped: Vec<_> = values
-                    .iter()
-                    .filter_map(|(&id, &power)| (power > 0).then_some(id))
-                    .collect();
-                let power: i128 = tapped.iter().map(|id| i128::from(values[id])).sum();
-                return power >= i128::from(n)
-                    && self
-                        .apply(req.caster, req.object, &CostAction::Tap, &tapped)
-                        .is_ok();
-            }
+            && let Some((key, n)) = self
+                .activation(req.object, ability_id)
+                .as_ref()
+                .and_then(threshold)
+        {
+            let Ok(values) = self.contributors(req.caster, req.object, key, selector) else {
+                return false;
+            };
+            let tapped: Vec<_> = values
+                .iter()
+                .filter_map(|(&id, &power)| (power > 0).then_some(id))
+                .collect();
+            let power: i128 = tapped.iter().map(|id| i128::from(values[id])).sum();
+            return power >= i128::from(n)
+                && self
+                    .apply(req.caster, req.object, &CostAction::Tap, &tapped)
+                    .is_ok();
         }
         match self.pick_rule(req.caster, req.object, req.object, item, &|| 0) {
             PickRule::Met(met) => return met,

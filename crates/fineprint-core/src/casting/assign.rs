@@ -270,6 +270,13 @@ impl ItemsAhead {
         }
     }
 
+    /// The turn of the first item, for a test.
+    #[cfg(test)]
+    pub(super) fn after_first(mut self) -> ItemsAhead {
+        self.next = 1;
+        self
+    }
+
     fn rest(&self) -> &[Leaf] {
         self.plan.leaves.get(self.next..).unwrap_or_default()
     }
@@ -1923,22 +1930,42 @@ impl Symbols {
     }
 }
 
-/// Searches `model` depth first for the first assignment that `accept` takes. `Ok(None)` if there
-/// is none; the flag tells whether `accept` refused one.
+/// The positions picked in each step.
+type Picks = Vec<Vec<usize>>;
+
+/// Whether an assignment that pays everything on the model counts.
+type Accept<'a> = dyn FnMut(&[Vec<usize>], &mut Budget) -> Result<bool, LimitReached> + 'a;
+
+/// What [`search`] found on a model.
+struct Searched {
+    /// The first assignment that `accept` takes.
+    picked: Option<Picks>,
+    /// `accept` refused one before.
+    refused: bool,
+    /// The first picks of every step were right.
+    straight: bool,
+}
+
+/// Searches `model` depth first for the first assignment that `accept` takes.
 fn search(
     model: &Model,
     forced: Option<usize>,
     budget: &mut Budget,
-    accept: &mut dyn FnMut(&[Vec<usize>], &mut Budget) -> Result<bool, LimitReached>,
-) -> Result<(Option<Vec<Vec<usize>>>, bool), LimitReached> {
-    let mut refused = false;
+    accept: &mut Accept<'_>,
+) -> Result<Searched, LimitReached> {
+    let mut result = Searched {
+        picked: None,
+        refused: false,
+        straight: true,
+    };
     let mut failed: BTreeSet<Key> = BTreeSet::new();
-    let mut picked: Vec<Vec<usize>> = Vec::new();
+    let mut picked = Picks::new();
     let mut paid = model.start.clone();
     model.arrive(0, &mut paid);
     if model.steps.is_empty() {
-        let found = accept(&picked, budget)?;
-        return Ok((found.then_some(picked), !found));
+        result.refused = !accept(&picked, budget)?;
+        result.picked = (!result.refused).then_some(picked);
+        return Ok(result);
     }
     let options = model.options(0, &paid, forced);
     let key = model.key(0, &paid);
@@ -1949,6 +1976,7 @@ fn search(
                 failed.insert(key);
             }
             picked.pop();
+            result.straight = false;
             continue;
         };
         let step = picked.len();
@@ -1957,9 +1985,10 @@ fn search(
         let step = step.saturating_add(1);
         if step == model.steps.len() {
             if accept(&picked, budget)? {
-                return Ok((Some(picked), refused));
+                result.picked = Some(picked);
+                return Ok(result);
             }
-            refused = true;
+            result.refused = true;
             picked.pop();
             continue;
         }
@@ -1972,7 +2001,7 @@ fn search(
         let options = model.options(step, &next, None);
         frames.push((next, options, key));
     }
-    Ok((None, refused))
+    Ok(result)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2406,14 +2435,16 @@ impl OnBoards<'_> {
         let found = search(&model, None, budget, &mut |picked, budget| {
             rest.confirm(board, &model.by_leaf(picked, leaves.len()), budget)
         })?;
-        match found {
-            (Some(_), _) => Ok(Ahead::Payable),
-            (None, false) if !model.can_move(movers, false) => Ok(Ahead::Unpayable),
-            (None, refused) => Ok(Ahead::Try {
-                options: board_options(board, self.by, &rest.item(board, 0), own, None),
-                later: refused || model.can_move(movers, true),
-            }),
+        if found.picked.is_some() {
+            return Ok(Ahead::Payable);
         }
+        if !found.refused && !model.can_move(movers, false) {
+            return Ok(Ahead::Unpayable);
+        }
+        Ok(Ahead::Try {
+            options: board_options(board, self.by, &rest.item(board, 0), own, None),
+            later: found.refused || model.can_move(movers, true),
+        })
     }
 }
 
@@ -2477,10 +2508,12 @@ impl<'a, S: CostHost + PayState> Solver<'a, S> {
             });
             match found {
                 Err(LimitReached) => return Assignment::LimitReached,
-                Ok((Some(picked), _)) => return Assignment::Found(model.by_leaf(&picked, n)),
-                Ok((None, false)) => return Assignment::Impossible,
-                // A scratch board refused what the model found: it decides.
-                Ok((None, true)) => {}
+                Ok(found) => match found.picked {
+                    Some(picked) => return Assignment::Found(model.by_leaf(&picked, n)),
+                    None if !found.refused => return Assignment::Impossible,
+                    // A scratch board refused what the model found: it decides.
+                    None => {}
+                },
             }
         }
         match on_boards.search(state, forced, budget) {
@@ -2491,7 +2524,7 @@ impl<'a, S: CostHost + PayState> Solver<'a, S> {
     }
 
     /// Whether there is any assignment, the first or not. True if the search gives up.
-    fn is_payable(self, budget: &mut Budget) -> bool {
+    fn can_pay(self, budget: &mut Budget) -> bool {
         let OnBoards { by, leaves, .. } = self.on_boards;
         // An announced sacrifice belongs to one item of the whole cost.
         let ruled = || {
@@ -2546,7 +2579,7 @@ pub(crate) fn payable<S: CostHost + PayState>(
     }
     let state = board.as_ref().unwrap_or(state);
     let movers = movers(state, player, source, &leaves);
-    Solver::new(state, by, &leaves, &own, None, movers).is_payable(budget)
+    Solver::new(state, by, &leaves, &own, None, movers).can_pay(budget)
 }
 
 /// What making mana can do to the permanents before the items are paid.
@@ -2563,9 +2596,9 @@ pub(crate) enum Mana {
 /// What a look at one board tells about paying some items.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Outlook {
-    /// They may be payable.
+    /// They may be payable, and with the lowest ids.
     Open,
-    /// They are only if a payment changes more than the search models.
+    /// If they are payable, then hardly with the lowest ids.
     Doubtful,
     /// They aren't, whatever mana is made first.
     Hopeless,
@@ -2592,13 +2625,17 @@ pub(crate) fn outlook<S: CostHost + PayState>(
     let own = Symbols::before(state, source, tracked, &leaves);
     // An item that can't be paid whatever is picked leaves no model.
     let model = Model::new(state, by, &leaves, &own, None, true);
-    if let Some(model) = &model
-        && !matches!(
-            search(model, None, budget, &mut |_, _| Ok(true)),
-            Ok((None, _))
-        )
-    {
-        return Outlook::Open;
+    if let Some(model) = &model {
+        match search(model, None, budget, &mut |_, _| Ok(true)) {
+            Err(LimitReached) => return Outlook::Open,
+            Ok(found) if found.picked.is_some() => {
+                return match found.straight {
+                    true => Outlook::Open,
+                    false => Outlook::Doubtful,
+                };
+            }
+            Ok(_) => {}
+        }
     }
     let mana = mana();
     if mana == Mana::None && leaves.len() <= 1 {
@@ -2606,8 +2643,11 @@ pub(crate) fn outlook<S: CostHost + PayState>(
     }
     // The model was right only if nothing changes in another way.
     let reads_moved = |leaf: &Leaf| {
-        let from = zones_of(&leaf.node).0;
-        from.contains(&Zone::Graveyard) || from.contains(&Zone::Exile)
+        // What made the mana may be there now.
+        zones_of(&leaf.node)
+            .0
+            .iter()
+            .any(|zone| *zone != Zone::Battlefield)
     };
     let certain = movers(state, player, source, &leaves).is_some_and(|movers| {
         !model.is_some_and(|model| model.can_move(&movers, false))
