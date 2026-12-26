@@ -15,11 +15,12 @@ use fineprint_dsl::ability::AbilityAST;
 use fineprint_dsl::mana::ManaCostDSL;
 use serde_json::{Value, json};
 
-/// Puts a creature with this power into `zone` of player 1.
+/// Puts a creature with this power and the mana cost {3} into `zone` of player 1.
 fn put(w: &mut World, zone: ZoneKind, power: i64) -> ObjectId {
     let card = w.game.issue_card_id().expect("card");
     let mut d = defs().remove(0);
     d.faces[0].power = Some(json!({"LITERAL":power})).map(|p| serde_json::from_value(p).unwrap());
+    d.faces[0].mana_cost = ManaCostDSL::parse("{3}").ok();
     Arc::make_mut(&mut w.defs).insert(card, d);
     let id = w
         .zones
@@ -42,8 +43,8 @@ fn mana(cost: &str) -> Value {
     json!({"cost":"PAY_MANA","mana":cost})
 }
 
-/// The main phase of player 1, who has `pool` colorless mana, and a creature card with this mana
-/// cost and these abilities in `zone`.
+/// The main phase of player 1, who has `pool` colorless mana, and a card with this mana cost and
+/// these abilities in `zone`: a creature, or a sorcery if it has a spell ability.
 fn setup(cost: &str, abilities: Vec<Value>, zone: ZoneKind, pool: usize) -> (World, ObjectId) {
     let (mut w, source) = world(0, 0);
     let id = put(&mut w, zone, 1);
@@ -58,6 +59,15 @@ fn setup(cost: &str, abilities: Vec<Value>, zone: ZoneKind, pool: usize) -> (Wor
         serde_json::from_value::<AbilityAST>(a).expect("ability")
     });
     face.abilities = abilities.collect();
+    if face
+        .abilities
+        .iter()
+        .any(|a| matches!(a, AbilityAST::Spell(_)))
+    {
+        face.card_types = vec!["Sorcery".into()];
+        face.subtypes.clear();
+        (face.power, face.toughness) = (None, None);
+    }
     w.game.set_active_player(Some(P1)).expect("player");
     w.game.set_turn_number(3);
     w.begin_turn(P1).expect("turn");
@@ -286,6 +296,37 @@ fn req_cast_001_default_names_a_harmonize_creature_if_needed() {
     assert_eq!(try_it(two("{9}", "{1}"), 2), ((1, None), true));
     // Nothing can be paid: the first one, and the cast is reversed as before.
     assert_eq!(try_it(two("{9}", "{8}"), 2), ((0, None), false));
+}
+
+/// REQ-CAST-001; CR 601.2b, 601.2f: the default counts the cost of the mode that was chosen before.
+#[test]
+fn req_cast_001_default_counts_the_costs_of_the_modes() {
+    let gain = json!([{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":1}}]);
+    let mode = |id: &str, cost: &str| json!({"id":id,"cost":[mana(cost)],"effect":gain});
+    let try_it = |cost: &str| {
+        let abilities = vec![
+            json!({"kind":"SPELL","effect":[],
+                "modes":{"min":1,"max":1,"modes":[mode("a", cost)]}}),
+            costs("FLASHBACK", json!([mana("{2}")])),
+            costs("FLASHBACK", json!([mana("{1}")])),
+        ];
+        let (w, id) = setup("{9}", abilities, ZoneKind::Graveyard, 2);
+        cast(&w, id, "FLASHBACK", None)
+    };
+    assert_eq!(try_it("{0}"), (vec![Some((0, None))], true));
+    assert_eq!(try_it("{1}"), (vec![Some((1, None))], true));
+}
+
+/// REQ-CAST-001; CR 601.2b, 601.2f: a cost that a sacrifice reduces enough can be paid.
+#[test]
+fn req_cast_001_default_counts_the_sacrifice_for_emerge() {
+    let all = ["{9}", "{4}", "{1}"].map(|cost| costs("EMERGE", mana(cost)));
+    let (mut w, id) = setup("{9}", all.into(), ZoneKind::Hand, 1);
+    // The other permanent of the test world costs less than {3}.
+    assert_eq!(default(&w, id, "EMERGE"), Some((2, None)));
+    put(&mut w, ZoneKind::Battlefield, 1);
+    w.play.rules = w.live_rules().expect("rules");
+    assert_eq!(default(&w, id, "EMERGE"), Some((1, None)));
 }
 
 /// REQ-CAST-001; CR 118.9b: a cast that lists no alternative cost has the mana cost as its default.

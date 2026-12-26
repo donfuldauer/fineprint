@@ -43,6 +43,10 @@ test("REQ-CAST-001: the cost panel starts from the default answer", async ({ pag
   await ask(page, { configureCosts: start });
   const pressed = (name) => page.getByRole("button", { name, exact: true }).getAttribute("aria-pressed");
   expect([await pressed("Regular cost"), await pressed("First"), await pressed("Second")]).toEqual(["false", "false", "true"]);
+  expect([await pressed("None"), await pressed("OBJ_7"), await pressed("OBJ_8")]).toEqual(["false", "false", "true"]);
+  await expect(page.getByRole("spinbutton")).toHaveValue("3");
+  await expect(page.getByRole("slider")).toHaveValue("3");
+  await expect(page.getByRole("radio", { name: "Blue" })).toHaveAttribute("aria-checked", "true");
   expect(await confirm(page)).toEqual({ configureCosts: start });
 
   // Every part can still be changed, back to the regular cost too.

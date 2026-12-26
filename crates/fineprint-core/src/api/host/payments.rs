@@ -766,16 +766,17 @@ impl World {
         proposal.costs.x = spec.x_range.map(|(low, _)| low);
         let creatures = spec.harmonize_candidates.iter().copied().map(Some);
         let mut probes = MAX_DEFAULT_PROBES;
-        for i in 0..u32::try_from(spec.alternative_costs.len()).unwrap_or(u32::MAX) {
-            for harmonize in std::iter::once(None).chain(creatures.clone()) {
-                proposal.costs.alternative = Some(i);
-                proposal.costs.harmonize = harmonize;
-                if self.payable(req, &stages, &mut proposal, spec, &mut probes) {
-                    return Some((i, harmonize));
-                }
-                if probes == 0 {
-                    return first;
-                }
+        let choices = (0u32..).take(spec.alternative_costs.len()).flat_map(|i| {
+            std::iter::once(None)
+                .chain(creatures.clone())
+                .map(move |h| (i, h))
+        });
+        // Each choice takes at least one probe.
+        for (i, harmonize) in choices.take(MAX_DEFAULT_PROBES) {
+            proposal.costs.alternative = Some(i);
+            proposal.costs.harmonize = harmonize;
+            if self.payable(req, &stages, &mut proposal, spec, &mut probes) {
+                return Some((i, harmonize));
             }
         }
         first

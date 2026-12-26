@@ -243,9 +243,9 @@ test("REQ-CAST-001 · the cost form starts from the default answer", async ({ pa
   await ask({ configureCosts: start });
   expect(await confirm()).toEqual({ configureCosts: start });
   // Every part can still be changed, back to the regular cost too.
-  await page.getByLabel("Cost", { exact: true }).selectOption("Regular cost");
+  await page.locator("select").first().selectOption("Regular cost");
   await page.getByRole("button", { name: "Extra", exact: true }).click();
-  await page.getByLabel("Harmonize").selectOption("None");
+  await page.locator("select").last().selectOption("None");
   expect(await confirm()).toEqual({ configureCosts: { ...start, alternative: null, additional: [], harmonize: null } });
   const regular = { alternative: null, additional: [], x: 1, symbol_options: [0], harmonize: null };
   await ask({ configureCosts: regular });

@@ -255,7 +255,7 @@ function costs(q: Of<"CHOOSE_COSTS_AND_X">, ctx: Context) {
     p.body.append(row);
     if (BigInt(high) - BigInt(low) <= 60n && BigInt(high) > BigInt(low)) {
       const slider = attrs(el("input"), { type: "range", min: String(low), max: String(high), step: 1, "aria-label": "Value of X" });
-      slider.value = String(x);
+      slider.value = String(low);
       slider.oninput = () => s.set(BigInt(slider.value));
       p.body.append(slider);
       p.watch(() => {
