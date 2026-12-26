@@ -11,8 +11,9 @@
 [ext_resource type="PackedScene" path="res://ui/hud.tscn" id="9"]
 [ext_resource type="PackedScene" path="res://ui/menus.tscn" id="10"]
 [ext_resource type="PackedScene" path="res://game/loading/loading.tscn" id="11"]
+[ext_resource type="Script" path="res://game/loading/backstage.gd" id="12"]
 
-[node name="Main" type="Node" node_paths=PackedStringArray("stage", "world", "vfx", "exhibit", "input", "hud", "menus", "loading")]
+[node name="Main" type="Node" node_paths=PackedStringArray("stage", "world", "vfx", "exhibit", "input", "hud", "menus", "loading", "backstage")]
 script = ExtResource("1")
 table_view = ExtResource("2")
 menu_view = ExtResource("3")
@@ -24,6 +25,7 @@ input = NodePath("Interface/TableInput")
 hud = NodePath("Interface/Hud")
 menus = NodePath("Interface/Menus")
 loading = NodePath("Interface/Loading")
+backstage = NodePath("Backstage")
 
 [node name="Stage" parent="." instance=ExtResource("4")]
 
@@ -33,6 +35,9 @@ loading = NodePath("Interface/Loading")
 
 [node name="Exhibit" type="Node3D" parent="."]
 script = ExtResource("7")
+
+[node name="Backstage" type="Node3D" parent="."]
+script = ExtResource("12")
 
 [node name="Interface" type="CanvasLayer" parent="."]
 

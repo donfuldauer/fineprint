@@ -15,13 +15,13 @@ static var always := false
 static var _known := PackedStringArray()
 
 ## Whether this version runs for the first time with this graphics card.
-static func is_first() -> bool: return _matters() and _read()[0] != _key()
+static func is_first() -> bool: return matters() and _read()[0] != _key()
 
-## Whether a match in this place would be the first with this graphics card.
-static func is_new(place: String) -> bool: return _matters() and (is_first() or place not in _read())
+## Whether this never got ready for this graphics card: the menu, or a job of Backstage.
+static func is_new(place: String) -> bool: return matters() and (is_first() or place not in _read())
 
 static func remember(place: String) -> void:
-	if not _matters() or not is_new(place): return
+	if not matters() or not is_new(place): return
 	_known = PackedStringArray([_key()]) if is_first() else _read()
 	_known.append(place)
 	if always: return
@@ -29,7 +29,7 @@ static func remember(place: String) -> void:
 	if file != null: file.store_string("\n".join(_known))
 
 ## Software renderers are too slow for more than needed, and a headless run draws nothing.
-static func _matters() -> bool:
+static func matters() -> bool:
 	return always or not (DisplayServer.get_name() == "headless" or RenderingServer.get_video_adapter_type() == RenderingDevice.DEVICE_TYPE_CPU)
 
 static func _read() -> PackedStringArray:
@@ -43,10 +43,8 @@ static func _key() -> String:
 ## await. Until that many pictures are drawn.
 static func pictures(count: int) -> void: for i in count: await PrintedTexture.drawn()
 
-## await. `at` has to be in the picture. `cover` hides the materials of the interface. `unveil` is there
-## on a first start, when all this takes long.
-func run(vfx: Vfx, pack: CardPack, sleeves: Array[UiChoice], at: Vector3, cover: Control, unveil: Unveil) -> void:
-	position = at
+## await. Draws the materials of the interface behind `cover`.
+static func interface(cover: Control, first: bool) -> void:
 	for file in ResourceLoader.list_directory(MATERIALS):
 		if file.get_extension() != "tres": continue
 		var patch := ColorRect.new()
@@ -54,7 +52,11 @@ func run(vfx: Vfx, pack: CardPack, sleeves: Array[UiChoice], at: Vector3, cover:
 		patch.size = Vector2.ONE * 8.0
 		patch.show_behind_parent = true
 		cover.add_child(patch)
-		if unveil != null: await pictures(1)
+		if first: await pictures(1)
+
+## await. `at` has to be before a camera. `unveil` is there when all this may take long.
+func run(vfx: Vfx, pack: CardPack, sleeves: Array[UiChoice], at: Vector3, unveil: Unveil = null) -> void:
+	global_position = at
 	for sleeve: UiChoice in sleeves: _card().set_sleeve(sleeve.id)
 	var status := CardStatus.new()
 	status.halo = "playable"

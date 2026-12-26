@@ -13,6 +13,7 @@ func test() -> void:
 	if not await play_until(func() -> bool: return kind() == "PRIORITY_ACTION" and lit("LAND") != "", "a land to play"): return
 	await wait(1.0)
 	var land := lit("LAND")
+	_read(land)
 	await click(over(land))
 	await until(func() -> bool: return land not in table().hand, "the land on the table")
 	check(land not in table().hand, "a click on a glowing card plays it")
@@ -35,6 +36,17 @@ func over(id: String) -> Vector2:
 	var y := root_size().y - 12.0
 	for x in range(0, int(root_size().x), 8): if table().fan.hit(table().camera(), table().hand.size(), -1, Vector2(x, y)) == table().hand.find(id): return Vector2(x + 8, y)
 	return Vector2.INF
+## A raised card can be read down to its last line.
+func _read(id: String) -> void:
+	var eye := table().camera()
+	var count := table().hand.size()
+	for i: int in [0, table().hand.find(id), count - 1]:
+		var pose := table().fan.poses(eye, count, i)[i]
+		var low := eye.unproject_position(pose.position + pose.rotation * Vector3(0, -0.7 * pose.scale, 0)).y
+		var high := eye.unproject_position(pose.position + pose.rotation * Vector3(0, 0.7 * pose.scale, 0)).y
+		var right := eye.unproject_position(pose.position + pose.rotation * Vector3(0.5 * pose.scale, 0, 0)).x
+		check(right <= root_size().x * 0.765 and right - (low - high) / 1.4 >= root_size().x * 0.235, "and clear of the panels: until %.0f of %.0f" % [right, root_size().x])
+		check(low <= root_size().y and high > 0.0, "all of the raised card %d is in the window: %.0f to %.0f of %.0f" % [i, high, low, root_size().y])
 func root_size() -> Vector2: return get_tree().root.get_visible_rect().size
 
 func _inspect() -> void:
