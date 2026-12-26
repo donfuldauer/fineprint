@@ -1727,8 +1727,6 @@ impl Model {
             other.push(u64::from(paid.gone.get(source) == Some(&true)));
             other.push(u64::from(self.is_tapped(paid, source)));
             // Its {T} or {Q} changes only its own status, so it is never like the others.
-            let class = self.classes.get(step).and_then(|c| c.get(source));
-            other.push(class.map_or(0, |class| u64::from(*class)));
             let (_, counters) = self.state_of(paid, source);
             other.extend(counters.iter().map(|n| n.cast_unsigned()));
         }
@@ -2708,9 +2706,6 @@ fn plentiful<S: CostHost + PayState>(state: &S, by: Payer, plan: &Plan) -> Vec<b
             out.push(out.get(kind).copied().unwrap_or_default());
             continue;
         }
-        if selector_of(&leaf.node).is_none_or(reads_status) {
-            return Vec::new();
-        }
         let Item::Pick {
             action,
             selector,
@@ -2744,7 +2739,7 @@ fn symbols_ready<S: CostHost>(state: &S, by: Payer, ahead: &ItemsAhead) -> bool 
             && state
                 .own_symbols()
                 .filter(|own| own.is_of(by.source))
-                .is_some_and(|own| !own.over_limit() && own.payable_now(state, by.player))
+                .is_some_and(|own| own.payable_now(state, by.player))
 }
 
 /// The picks for `item`, whose turn it is, out of `all`: what the payer can choose, and the default

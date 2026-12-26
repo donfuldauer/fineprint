@@ -81,7 +81,7 @@ pub(super) struct Sacrifice {
 }
 
 /// The most ways to announce the sacrifices of a spell that an offer looks at.
-const MAX_ANNOUNCEMENTS: u32 = 4096;
+const MAX_ANNOUNCEMENTS: u32 = 512;
 
 impl Sacrifice {
     pub(super) fn object(&self) -> ObjectId {
@@ -732,7 +732,9 @@ impl World {
                     std::iter::once(None).chain(spec.harmonize_candidates.iter().copied().map(Some))
                 {
                     proposal.costs.harmonize = harmonize;
-                    if self.affordable_proposal(req, &stages, &mut proposal)
+                    // CR 702.119a. Emerge is never paid without a sacrifice that takes mana off.
+                    let announced = self.sacrifices_for(req, &proposal.costs);
+                    if announced.is_empty() && self.affordable_proposal(req, &stages, &mut proposal)
                         || self.affordable_sacrifice(req, &stages, &proposal, &spec)
                     {
                         return true;
@@ -953,6 +955,8 @@ impl World {
             .iter()
             .enumerate()
             .filter_map(|(i, key)| (key == "OFFERING").then_some(Some(i as u32)));
+        // CR 118.11. An announced permanent that an effect keeps can pay another item too.
+        let may_stay = self.cost_effects_may_be_replaced();
         let mut left = MAX_ANNOUNCEMENTS;
         for index in emerge.then_some(None).into_iter().chain(offering) {
             let mut probe = proposal.clone();
@@ -969,7 +973,8 @@ impl World {
                 })
                 .collect();
             // CR 601.2b, 601.2f. Each announced permanent takes off its own mana, and it is the
-            // one that its item sacrifices: another item needs another permanent.
+            // one that its item sacrifices: another item, also another announced one, needs
+            // another permanent.
             let mut open: Vec<Vec<ObjectId>> = vec![Vec::new()];
             while let Some(ids) = open.pop() {
                 let Some(rest) = left.checked_sub(1) else {
@@ -994,10 +999,12 @@ impl World {
                     Self::apply_sacrifice_reduction(&mut adjusted, req.caster, pick);
                 }
                 let mut announced = self.clone();
-                announced
-                    .play
-                    .announced_sacrifices
-                    .insert(req.object, picks);
+                if !may_stay {
+                    announced
+                        .play
+                        .announced_sacrifices
+                        .insert(req.object, picks);
+                }
                 if announced.affordable_proposal(req, &adjusted, &mut probe) {
                     return true;
                 }

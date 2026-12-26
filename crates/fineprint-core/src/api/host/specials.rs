@@ -219,15 +219,14 @@ impl World {
         }
         board.play.items_ahead = Some(casting::ItemsAhead::nothing());
         // CR 116.2, 601.2g, 701.67a. As in the payment, the mana comes first, also that for
-        // waterbend, and what made it can still be picked. If it is there, no more is made.
+        // waterbend, and what made it can still be picked. If the pool has it, the only
+        // plan is to make none.
         let waterbend = casting::waterbend_mana(cost.other());
         let mut whole = *m;
         whole.add(&waterbend);
-        let ready = crate::mana::plan_payment(&pool, &whole, &purpose).is_some();
-        let making = || match (ready, sources.iter().any(moves)) {
-            (true, _) => casting::Mana::None,
-            (false, true) => casting::Mana::Moves,
-            (false, false) => casting::Mana::Taps,
+        let making = || match sources.iter().any(moves) {
+            true => casting::Mana::Moves,
+            false => casting::Mana::Taps,
         };
         let mut budget = casting::Budget::new();
         if casting::outlook(&board, p, id, id, &items, making, &mut budget)
@@ -237,16 +236,11 @@ impl World {
         }
         let limit = crate::mana::MAX_SOLUTIONS;
         let tappers = u64::try_from(board.waterbend_tappers(p).len()).unwrap_or(u64::MAX);
-        let most = if ready {
-            0
-        } else {
-            waterbend.generic.min(tappers)
-        };
         let mut cut = false;
-        for taps in 0..=most {
+        for taps in 0..=waterbend.generic.min(tappers) {
             let mut mana = whole;
             mana.generic = mana.generic.saturating_sub(taps);
-            let found = plans(&mana, if ready { 1 } else { limit });
+            let found = plans(&mana, limit);
             cut |= found.len() >= limit;
             for plan in found {
                 let mut board = board.clone();

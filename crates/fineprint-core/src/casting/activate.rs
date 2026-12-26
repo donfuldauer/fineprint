@@ -392,11 +392,6 @@ impl OwnSymbols {
                 .is_none_or(|symbol| symbol_payable(state, player, self.source, symbol))
     }
 
-    /// Whether the cost lists more than [`MAX_EARLY_SYMBOLS`], so that none is paid early.
-    pub(crate) fn over_limit(&self) -> bool {
-        self.over_limit
-    }
-
     /// Whether all symbols are paid and left the source ready for the first of them again, as
     /// "{T}, {Q}" does: the last one was of the other kind.
     fn ready_again(&self) -> bool {
@@ -417,7 +412,8 @@ impl OwnSymbols {
 
     /// The payments due immediately before `action` is performed on `objects`: every unpaid
     /// symbol if that moves the source, which can't be tapped or untapped afterwards. They count
-    /// as paid from now on. Nothing if the cost is [`OwnSymbols::over_limit`].
+    /// as paid from now on. Nothing if the cost lists more than
+    /// [`MAX_EARLY_SYMBOLS`].
     pub(crate) fn pay_early(
         &mut self,
         action: &CostAction,

@@ -3013,12 +3013,19 @@ fn req_cast_001_the_source_is_not_like_another_object() {
 /// a card that changes others too, so the search has to try it.
 #[test]
 fn req_cast_001_a_forage_can_exile_what_changes_others() {
-    let costs = [CostAST::Forage, sacrifice(any_sel(), 1)];
+    let costs = [
+        sacrifice(any_sel(), 1),
+        CostAST::Forage,
+        sacrifice(any_sel(), 1),
+    ];
     let items: Vec<&CostAST> = costs.iter().collect();
-    for movers in [None, Some(vec![]), Some(ids(&[30]))] {
+    // With 13 the search looks at the board after each item.
+    for movers in [None, Some(vec![]), Some(ids(&[30])), Some(ids(&[13, 30]))] {
         let mut fake = Fake::new();
         fake.movers = movers.clone();
         fake.foods.clear();
+        // Three cards, so that it can't be spared.
+        assert_eq!(fake.graveyard, ids(&[30, 31, 32]));
         let source = o(SOURCE);
         let got = payable(&fake, p(1), source, source, &items, &mut Budget::new());
         assert!(got, "{movers:?}");
@@ -3046,6 +3053,7 @@ fn req_cast_001_a_question_does_not_evaluate_every_later_item() {
         if scarce {
             costs.push(sacrifice(status_sel(PredicateAST::IsCreature), 1));
         }
+        costs.push(CostAST::PayLife { amount: lit(1) });
         let items: Vec<&CostAST> = costs.iter().collect();
         let mut fake = Fake::new();
         fake.movers = Some(vec![]);
@@ -3053,7 +3061,7 @@ fn req_cast_001_a_question_does_not_evaluate_every_later_item() {
         fake.creatures = set(&[12]);
         let ahead = ItemsAhead::new(&fake, p(1), o(SOURCE), o(SOURCE), &items);
         fake = fake.looking_ahead(ahead);
-        for (i, item) in costs.iter().enumerate() {
+        for (i, item) in costs.iter().enumerate().take(n + usize::from(scarce)) {
             assign::take_turn(&mut fake, item);
             let all = match (reveal, i < n) {
                 (_, false) => ids(&[12]),
@@ -3076,7 +3084,9 @@ fn req_cast_001_a_question_does_not_evaluate_every_later_item() {
         for reveal in [false, true] {
             for n in [10, 40, 80] {
                 let count = evaluations(n, scarce, reveal);
-                assert!(count <= 4 * n + 4, "{n} {scarce} {reveal}: {count}");
+                // If nothing can run short, no question has anything to look at.
+                let most = if scarce { 4 * n + 4 } else { n };
+                assert!(count <= most, "{n} {scarce} {reveal}: {count}");
             }
         }
     }

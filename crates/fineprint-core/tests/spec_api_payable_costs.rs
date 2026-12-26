@@ -594,6 +594,15 @@ fn additional(cost: &Value) -> Value {
         "kind":"ADDITIONAL_COST_REQUIRE","keyword":"more","optional":false,"cost":cost}]})
 }
 fn spell_board(mana: &str, abilities: &[Value], from: ZoneId, names: &[&str]) -> Game {
+    spell_board_with(mana, abilities, from, names, vec![])
+}
+fn spell_board_with(
+    mana: &str,
+    abilities: &[Value],
+    from: ZoneId,
+    names: &[&str],
+    more: Vec<CardDefinitionDSL>,
+) -> Game {
     let priced = |mut card: CardDefinitionDSL, mana: &str| {
         card.faces[0].mana_cost = Some(ManaCostDSL::parse(mana).unwrap());
         card.seal().unwrap()
@@ -602,13 +611,15 @@ fn spell_board(mana: &str, abilities: &[Value], from: ZoneId, names: &[&str]) ->
     all.extend_from_slice(abilities);
     let mut burst = mana_ability();
     burst["cost"] = json!([sacrifice(json!({"ref":"SELF"}))]);
-    let mut g = Game::new(vec![
+    let mut cards = vec![
         priced(card(SPELL, &["Sorcery"], &[], json!(all)), mana),
         priced(five(card(BIG, &["Creature"], &[], json!([]))), "{5}"),
         priced(card(FREE, &["Creature"], &[], json!([])), "{0}"),
         card(BURST, &["Artifact"], &[], json!([burst])),
         card(ROCK, &["Artifact"], &[], json!([mana_ability()])),
-    ]);
+    ];
+    cards.extend(more);
+    let mut g = Game::new(cards);
     g.put(SPELL, from);
     for name in names {
         g.spawn(name);
@@ -625,6 +636,47 @@ impl Game {
         actions
             .into_iter()
             .find(|a| matches!(a, R::InitiateCast { .. } | R::SpecialAction { .. }))
+    }
+    /// Starts [`SPELL`] with every alternative and additional cost it has, and announces the
+    /// sacrifice of `object`.
+    fn start_and_announce(&mut self, object: ObjectId) {
+        let action = self.start_of_spell().expect("offered");
+        self.answer(action);
+        if let ChoicePayload::ChooseCostsAndX {
+            alternative_costs,
+            additional_costs,
+            ..
+        } = self.request().payload
+        {
+            self.answer(R::ConfigureCosts {
+                alternative: (!alternative_costs.is_empty()).then_some(0),
+                additional: additional_costs.iter().map(|_| 0).collect(),
+                x: None,
+                symbol_options: vec![],
+                harmonize: None,
+            });
+        }
+        let r = self.until_asked();
+        assert!(candidates(&r).contains(&object), "{r:?}");
+        self.answer(pick(&[object]));
+    }
+    /// Pays what is asked for while something resolves, with the default picks.
+    fn accept_payment(&mut self) {
+        for _ in 0..20 {
+            if self.at_main() {
+                return;
+            }
+            let r = self.request();
+            self.answer(match r.payload {
+                ChoicePayload::PayManaAndCosts { .. } => R::PayCosts {
+                    auto_pay: true,
+                    methods: vec![],
+                    mana_abilities: vec![],
+                },
+                _ => scripted_answer(&r),
+            });
+        }
+        panic!("did not settle: {:?}", self.request());
     }
     /// Gives default answers until P1 is asked for objects or for mana.
     fn until_asked(&mut self) -> PendingChoiceRequest {
@@ -680,32 +732,15 @@ fn req_cast_001_an_announced_sacrifice_pays_no_other_item() {
                     let mut g = spell_board(mana, &abilities, ZoneId::Hand(P1), &names);
                     g.put(OTHER, ZoneId::Hand(P1));
                     let context = format!("{word} {extra} {names:?}");
-                    let action = g.start_of_spell();
-                    assert_eq!(action.is_some(), payable, "{context}");
-                    let Some(action) = action else { continue };
-                    g.answer(action);
-                    let mut r = g.request();
-                    if let ChoicePayload::ChooseCostsAndX {
-                        alternative_costs,
-                        additional_costs,
-                        ..
-                    } = &r.payload
-                    {
-                        g.answer(R::ConfigureCosts {
-                            alternative: (!alternative_costs.is_empty()).then_some(0),
-                            additional: additional_costs.iter().map(|_| 0).collect(),
-                            x: None,
-                            symbol_options: vec![],
-                            harmonize: None,
-                        });
+                    assert_eq!(g.start_of_spell().is_some(), payable, "{context}");
+                    if !payable {
+                        continue;
                     }
-                    r = g.until_asked();
                     let big = g.board(BIG)[0];
-                    assert!(candidates(&r).contains(&big), "{context}");
-                    g.answer(pick(&[big]));
+                    g.start_and_announce(big);
                     // Only for the discard is there a choice left.
                     while !g.at_main() {
-                        r = g.request();
+                        let r = g.request();
                         let asked =
                             matches!(r.payload, ChoicePayload::SelectObjectsFromZone { .. });
                         assert!(!asked || r.hidden, "{context}: {r:?}");
@@ -718,6 +753,199 @@ fn req_cast_001_an_announced_sacrifice_pays_no_other_item() {
                 }
             }
         }
+    }
+}
+
+/// REQ-CAST-001, REQ-API-002, CR 601.2b, 601.2h: an announced sacrifice is no candidate for another
+/// item, however many others there are.
+#[test]
+fn req_cast_001_an_announced_sacrifice_is_not_listed_again() {
+    for (mana, word) in announcing() {
+        let more = additional(&json!([sacrifice(creatures())]));
+        for (names, word_first) in orders(&[BIG, LARGE, SMALL])
+            .into_iter()
+            .flat_map(|names| [(names.clone(), true), (names, false)])
+        {
+            let mut abilities = [word.clone(), more.clone()];
+            abilities.sort_by_key(|ability| (*ability == word) != word_first);
+            let mut g = spell_board(mana, &abilities, ZoneId::Hand(P1), &names);
+            let big = g.board(BIG)[0];
+            g.start_and_announce(big);
+            let r = g.until_asked();
+            let mut listed = vec![g.board(LARGE)[0], g.board(SMALL)[0]];
+            listed.sort();
+            assert_eq!(candidates(&r), listed, "{word} {names:?}");
+            g.settle();
+            assert_eq!((g.life(), g.board(BIG).len()), (21, 0), "{word} {names:?}");
+        }
+    }
+}
+
+/// "If a creature would be put into a graveyard, you gain 1 life instead."
+fn keeps_creatures(id: &str) -> CardDefinitionDSL {
+    let stays = json!({"kind":"REPLACEMENT","abilityId":"r",
+        "match":{"event":"ZONE_CHANGE","affected":creatures(),"filters":{"to":"GRAVEYARD"}},
+        "replaceWith":[{"op":"INSTEAD","instructions":gain()}]});
+    card(id, &["Enchantment"], &[], json!([stays]))
+}
+
+/// REQ-CAST-001, REQ-API-002, CR 601.2b, 601.2f, 118.11: emerge {9} and offering announce two
+/// permanents. One that an effect would keep can't be announced for both, so that it alone doesn't
+/// take {10} off.
+#[test]
+fn req_cast_001_two_announced_sacrifices_are_two_permanents() {
+    let emerge = keyword("EMERGE", json!({"cost":mana_part("{9}")}));
+    let mut offering = keyword("OFFERING", json!({"quality":creature()}));
+    offering["abilityId"] = json!("o");
+    let abilities = [emerge, offering];
+    for (names, payable) in [
+        (vec![BIG], false),
+        (vec![BIG, FREE], false),
+        (vec![BIG, BIG], true),
+    ] {
+        for names in orders(&names) {
+            let mut g = spell_board_with(
+                "{20}",
+                &abilities,
+                ZoneId::Hand(P1),
+                &names,
+                vec![keeps_creatures("test.keeper")],
+            );
+            g.spawn("test.keeper");
+            assert_eq!(g.start_of_spell().is_some(), payable, "{names:?}");
+        }
+    }
+}
+
+/// REQ-CAST-001, REQ-API-002, CR 601.2b, 118.11, 614.6: the announced 5/5 pays "tap a creature with
+/// power 3 or more" too if an effect keeps it, so the spell is offered.
+#[test]
+fn req_cast_001_an_announced_sacrifice_that_stays_pays_again() {
+    let tapping = additional(&json!([tap_objects(strong())]));
+    for (mana, word) in announcing() {
+        for (names, kept) in orders(&[BIG, FREE])
+            .into_iter()
+            .flat_map(|names| [(names.clone(), true), (names, false)])
+        {
+            let abilities = [word.clone(), tapping.clone()];
+            let more = vec![keeps_creatures("test.keeper")];
+            let hand = ZoneId::Hand(P1);
+            let mut g = spell_board_with(mana, &abilities, hand, &names, more);
+            if kept {
+                g.spawn("test.keeper");
+            }
+            assert_eq!(g.start_of_spell().is_some(), kept, "{word} {names:?}");
+            if kept {
+                let big = g.board(BIG)[0];
+                g.start_and_announce(big);
+                g.settle();
+                assert!(g.tapped(big), "{word} {names:?}");
+                assert_eq!(g.life(), 22, "resolved, and the creature stayed");
+            }
+        }
+    }
+}
+
+/// REQ-CAST-001, REQ-API-002, CR 601.2f, 601.2g, 702.119a: the sacrifice for emerge {1} takes the
+/// whole {1} off, so no mana is made that would tap a creature for "exile a tapped creature".
+#[test]
+fn req_cast_001_emerge_makes_no_mana_that_its_sacrifice_takes_off() {
+    const DORK: &str = "test.dork";
+    let emerge = keyword("EMERGE", json!({"cost":mana_part("{1}")}));
+    let tapped = permanents(json!([creature(), {"pred":"TAPPED"}]));
+    let abilities = [emerge, additional(&json!([exile_n(tapped, 1)]))];
+    for (names, payable) in [
+        (vec![DORK, DORK], false),
+        // Only the one for {0} leaves the {1} to be paid.
+        (vec![DORK, FREE], true),
+        (vec![FREE, DORK], true),
+    ] {
+        let dork = card(DORK, &["Creature"], &[], json!([haste(), mana_ability()]));
+        let mut g = spell_board_with("{9}", &abilities, ZoneId::Hand(P1), &names, vec![dork]);
+        assert_eq!(g.start_of_spell().is_some(), payable, "{names:?}");
+        if payable {
+            let (free, dork) = (g.board(FREE)[0], g.board(DORK)[0]);
+            g.start_and_announce(free);
+            g.until_asked();
+            g.make_mana(&[dork]);
+            g.settle();
+            assert_eq!((g.life(), g.exiled(DORK)), (21, 1), "{names:?}");
+        }
+    }
+}
+
+/// REQ-CAST-001, REQ-API-002, CR 601.2b, 601.2f: there are 25 times 24 ways to announce two
+/// permanents, and only those with the last two pay. An offer that doesn't look at all of them is
+/// made anyway.
+#[test]
+fn req_cast_001_more_announcements_than_are_looked_at() {
+    let emerge = keyword("EMERGE", json!({"cost":mana_part("{9}")}));
+    let mut offering = keyword("OFFERING", json!({"quality":creature()}));
+    offering["abilityId"] = json!("o");
+    let names = [vec![FREE; 23], vec![BIG; 2]].concat();
+    let g = spell_board("{20}", &[emerge, offering], ZoneId::Hand(P1), &names);
+    assert!(g.start_of_spell().is_some());
+}
+
+/// REQ-CAST-001, REQ-API-002, CR 601.2h: "discard a card, discard an artifact card, reveal an
+/// artifact card": of two artifact cards neither can be spared, though each item alone finds
+/// enough.
+#[test]
+fn req_cast_001_a_discard_leaves_a_card_to_reveal() {
+    let in_hand = json!({"zones":["HAND"],"op":"AND","conditions":[artifact()]});
+    let any = discard(json!({"zones":["HAND"]}));
+    let reveal = json!({"cost":"REVEAL","selector":in_hand});
+    for cost in shapes(json!([any, discard(in_hand.clone()), reveal])) {
+        let (mut g, id) = Game::probe(&cost);
+        assert!(!g.offered(id, "go"), "{cost}");
+        g.put(OTHER, ZoneId::Hand(P1));
+        assert!(!g.offered(id, "go"), "{cost}");
+        g.put(OTHER, ZoneId::Hand(P1));
+        let r = g.begin(id);
+        assert_eq!(candidates(&r).len(), 3, "the creature cards: {cost}");
+        g.settle();
+        assert_eq!((g.life(), g.count("hands", OTHER)), (21, 1), "{cost}");
+    }
+}
+
+/// REQ-CAST-001, CR 116.2, 601.2g, 601.2h: a special action makes no mana that is there already,
+/// so nothing gets tapped for it that an item wants tapped. What makes the mana can put a card
+/// where an item looks for it.
+#[test]
+fn req_cast_001_a_special_action_makes_only_the_mana_it_needs() {
+    let tapped = permanents(json!([artifact(), {"pred":"TAPPED"}]));
+    let cost = json!([mana_part("{1}"), sacrifice(tapped)]);
+    for (rock_first, rock_tapped) in [(true, false), (false, false), (true, true)] {
+        let names = if rock_first {
+            [ROCK, FONT]
+        } else {
+            [FONT, ROCK]
+        };
+        let mut g = spell_board("{9}", &plot(&cost), ZoneId::Hand(P1), &names);
+        assert!(g.start_of_spell().is_some(), "its mana taps the artifact");
+        let (font, rock) = (g.board(FONT)[0], g.board(ROCK)[0]);
+        g.set_tapped(rock, rock_tapped);
+        g.answer(R::Activate {
+            object: font,
+            ability_id: "m".into(),
+        });
+        assert_eq!(g.start_of_spell().is_some(), rock_tapped);
+    }
+    let cards = json!({"zones":["GRAVEYARD"],"pred":"IS_CARD_OR_TOKEN"});
+    let exile = json!({"cost":"EXILE_FROM_ZONE","zone":"GRAVEYARD","selector":cards,
+        "count":lit(1)});
+    let cost = json!([mana_part("{1}"), exile]);
+    for (name, payable) in [(BURST, true), (ROCK, false)] {
+        let mut g = spell_board("{9}", &plot(&cost), ZoneId::Hand(P1), &[name]);
+        let action = g.start_of_spell();
+        assert_eq!(action.is_some(), payable, "{name}");
+        let Some(action) = action else { continue };
+        g.answer(action);
+        g.until_asked();
+        let source = g.board(name)[0];
+        g.make_mana(&[source]);
+        g.settle();
+        assert_eq!((g.exiled(SPELL), g.exiled(name)), (1, 1));
     }
 }
 
@@ -1110,6 +1338,47 @@ fn req_cast_001_a_source_is_tapped_for_mana_that_nothing_needs() {
                 assert_eq!((g.life(), g.tapped(id)), (21, false), "{cost}");
             }
         }
+    }
+}
+
+/// REQ-CAST-001, REQ-API-002, REQ-DSL-007, CR 601.2h: a COMPOSITE that isn't the last item. The
+/// questions for its parts leave what follows it payable, and so do those after it. Its random
+/// discard comes after its other parts, wherever it is listed.
+#[test]
+fn req_api_002_questions_in_and_after_a_composite() {
+    let random = json!({"cost":"DISCARD","selector":{"zones":["HAND"]},"count":lit(1),
+        "random":true});
+    let more = [sacrifice(creatures()), sacrifice(strong())];
+    for first in [
+        json!([sacrifice(creatures()), sacrifice(artifacts())]),
+        json!([random, sacrifice(creatures())]),
+    ] {
+        let cost = json!([composite(first), more[0], more[1]]);
+        for names in orders(&[LARGE, SMALL, SMALL, SMALL]) {
+            let (mut g, id, _) = board(&cost, &names);
+            g.spawn(OTHER);
+            let mut r = g.begin(id);
+            // The default is the first of them.
+            let mut left = g.board(SMALL);
+            for _ in 0..2 {
+                assert_eq!(candidates(&r), left, "{names:?} {cost}");
+                g.answer(pick(&[left.remove(0)]));
+                g.order_cards();
+                r = g.request();
+            }
+            g.settle();
+            assert_eq!((g.life(), g.board(SMALL).len()), (21, 1), "{names:?}");
+        }
+    }
+    // The random discard is listed first of all parts, and paid last.
+    let parts = json!([random, sacrifice(creatures()), sacrifice(strong())]);
+    let cost = json!([composite(parts)]);
+    for names in orders(&[LARGE, SMALL, SMALL]) {
+        let (mut g, id, _) = board(&cost, &names);
+        let r = g.begin(id);
+        assert_eq!(candidates(&r), g.board(SMALL), "{names:?}");
+        g.settle();
+        assert_eq!(g.life(), 21, "{names:?}");
     }
 }
 
@@ -2195,7 +2464,7 @@ fn req_cast_001_composites_paid_on_resolution_have_their_own_symbols() {
     let weak = sacrifice(permanents(json!([creature(), power("LE", 2)])));
     let second = composite(json!([sacrifice(artifacts()), untap()]));
     // The last one needs an enchantment gone that makes creatures bigger.
-    let leaving = composite(json!([sacrifice(flag), tap()]));
+    let leaving = composite(json!([tap(), sacrifice(flag)]));
     for (cost, names) in [
         (json!([composite(json!([tap()])), second]), vec![]),
         (
@@ -2223,20 +2492,7 @@ fn req_cast_001_composites_paid_on_resolution_have_their_own_symbols() {
             g.spawn(name);
         }
         g.begin(id);
-        for _ in 0..12 {
-            if g.at_main() {
-                break;
-            }
-            let r = g.request();
-            g.answer(match r.payload {
-                ChoicePayload::PayManaAndCosts { .. } => R::PayCosts {
-                    auto_pay: true,
-                    methods: vec![],
-                    mana_abilities: vec![],
-                },
-                _ => scripted_answer(&r),
-            });
-        }
+        g.accept_payment();
         assert_eq!(g.life(), 19, "paid: {names:?} {cost}");
         assert!(g.board(PROBE).is_empty(), "{names:?} {cost}");
         let events: Vec<_> = g
@@ -2246,6 +2502,42 @@ fn req_cast_001_composites_paid_on_resolution_have_their_own_symbols() {
             .map(|e| e.0)
             .collect();
         assert_eq!(events, ["tap", "untap", "move"], "{names:?} {cost}");
+    }
+}
+
+/// REQ-CAST-001, CR 118.12, 107.6, 601.2h: "{Q}" twice, each in a COMPOSITE of its own, with "tap an
+/// untapped artifact" between: the tapped source is untapped, tapped for that item and untapped
+/// again, though other artifacts could be tapped too.
+#[test]
+fn req_cast_001_a_source_is_tapped_between_two_composites() {
+    let cost = json!([
+        composite(json!([sacrifice(creatures()), untap()])),
+        tap_objects(artifacts()),
+        sacrifice(strong()),
+        composite(json!([untap()]))
+    ]);
+    let ability = json!({"kind":"ACTIVATED","abilityId":"go",
+        "cost":[{"cost":"PAY_LIFE","amount":lit(1)}],
+        "effect":[{"op":"UNLESS","payer":{"ref":"CONTROLLER"},"cost":cost,
+            "body":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":lit(5)}]}]});
+    for names in [[SMALL, LARGE], [LARGE, SMALL]] {
+        let mut g = Game::new(vec![card(PROBE, &["Artifact"], &[], json!([ability]))]);
+        for _ in 0..4 {
+            g.spawn(OTHER);
+        }
+        for name in names {
+            g.spawn(name);
+        }
+        let id = g.spawn(PROBE);
+        g.set_tapped(id, true);
+        g.begin(id);
+        g.accept_payment();
+        assert_eq!(g.life(), 19, "paid: {names:?}");
+        let own: Vec<_> = g.log.iter().filter(|e| e.1 == id.get()).collect();
+        assert_eq!(
+            own.iter().map(|e| e.0).collect::<Vec<_>>(),
+            ["untap", "tap", "untap"]
+        );
     }
 }
 
