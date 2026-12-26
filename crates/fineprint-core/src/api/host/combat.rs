@@ -512,7 +512,10 @@ impl World {
                     continue;
                 };
                 for r in exp.replacements() {
-                    if r.matcher.event != EventKind::DamageDealt {
+                    // SOLVED hands on the replacement that it was given (CR 702.169b).
+                    if r.matcher.event != EventKind::DamageDealt
+                        || super::replacement::has_limited_uses(r)
+                    {
                         continue;
                     }
                     let [ReplacementOp::Prevent { amount }] = r.replace_with.as_slice() else {
