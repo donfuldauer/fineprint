@@ -13,6 +13,7 @@ extends RefCounted
 ## quality=  not saved                         ratio=     most pixels per point, for slow renderers
 ## steps=n   the clock runs n times as fast    quit=n     closes the window after n seconds, or
 ##                                             quit=end when the match is over
+## warm      looks at every place and companion behind the loading screen, as on a first start
 
 var _values: Dictionary[String, String] = {}
 

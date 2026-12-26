@@ -43,6 +43,9 @@ var _duck_goal := 1.0
 var _duck_until := 0.0
 var _wanted := ""
 var _loading := ""
+## Files that a thread loads. Every one has to be collected, also when another scene is wanted by
+## then: Godot keeps what nobody collects.
+var _asked: Array[String] = []
 var _intensity := 0.2
 var _current: ScenePlayer
 var _bank: SoundScene
@@ -72,7 +75,9 @@ func scene(id: String) -> void:
 		return
 	# The old scene plays on until the new one is there.
 	_loading = SCENES % id
+	if _loading in _asked: return
 	ResourceLoader.load_threaded_request(_loading)
+	_asked.append(_loading)
 
 func intensity(value: float) -> void:
 	var x := clampf(value, 0.0, 1.0) if is_finite(value) else 0.0
@@ -107,7 +112,9 @@ func close() -> void:
 	for lane in _lanes: lane.player.stop()
 
 ## Every threaded load has to be collected before the engine quits.
-func _exit_tree() -> void: if _loading != "": ResourceLoader.load_threaded_get(_loading)
+func _exit_tree() -> void:
+	for file in _asked: ResourceLoader.load_threaded_get(file)
+	_asked.clear()
 
 func _notification(what: int) -> void:
 	match what:
@@ -121,7 +128,7 @@ func _process(delta: float) -> void:
 		pause(hidden)
 	if _paused: return
 	_clock += delta
-	if _loading != "": _poll()
+	for file: String in _asked.duplicate(): _poll(file)
 	for i in range(_later.size() - 1, -1, -1):
 		if _later[i][0] > _clock: continue
 		var due := _later.pop_at(i) as Array
@@ -129,14 +136,14 @@ func _process(delta: float) -> void:
 	_glide_duck(delta)
 	_glide_faders(delta)
 
-func _poll() -> void:
-	match ResourceLoader.load_threaded_get_status(_loading):
-		ResourceLoader.THREAD_LOAD_LOADED:
-			_enter(ResourceLoader.load_threaded_get(_loading) as SoundScene)
-			_loading = ""
-		ResourceLoader.THREAD_LOAD_FAILED, ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
-			push_error("Cannot load " + _loading)
-			_loading = ""
+func _poll(file: String) -> void:
+	if ResourceLoader.load_threaded_get_status(file) == ResourceLoader.THREAD_LOAD_IN_PROGRESS: return
+	_asked.erase(file)
+	var loaded := ResourceLoader.load_threaded_get(file) as SoundScene
+	if loaded == null: push_error("Cannot load " + file)
+	if file != _loading: return
+	_loading = ""
+	if loaded != null: _enter(loaded)
 
 func _enter(next: SoundScene) -> void:
 	_leave()

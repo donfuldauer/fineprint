@@ -13,17 +13,24 @@ const SIZES: Array[Vector2i] = [Vector2i(1280, 720), Vector2i(720, 1280), Vector
 func test() -> void:
 	haste = 8.0
 	await open_game()
-	# Every place and companion once, because fonts, pictures and pools fill up on first use.
-	for i in 4: await one(i)
+	# The same four matches again and again, so that fonts, pictures and pools are full before the count.
+	for i in 12: await one(i % 4)
 	var before := await count()
-	for i in 10: await one(i)
+	for i in 12: await one(i % 4)
 	var after := await count()
 	print("       nodes %d to %d, objects %d to %d, resources %d to %d, orphans %d to %d, memory %.1f to %.1f MB" % [before[0], after[0], before[1], after[1], before[2], after[2], before[3], after[3], before[4] / 1e6, after[4] / 1e6])
-	check(after[0] <= before[0] + 20, "10 more matches leave no nodes behind")
+	check(after[0] <= before[0] + 20, "12 more matches leave no nodes behind")
 	check(after[3] <= before[3], "and none outside the tree")
-	check(after[1] <= before[1] + 300, "no objects")
-	check(after[2] <= before[2] + 60, "no resources")
-	check(after[4] <= before[4] + 8e6, "and no memory")
+	# Godot itself leaves about ten small objects a match, a few for every scene that a thread loads.
+	check(after[1] <= before[1] + 250, "no objects but Godot's own")
+	check(after[2] <= before[2] + 40, "no resources")
+	check(after[4] <= before[4] + 3e6, "and no memory")
+
+	# Scenes that are no longer wanted when they arrive.
+	for id: String in PLACES: Sound.scene(id)
+	Sound.scene("menu")
+	var last := await count()
+	check(last[2] <= after[2] + 40 and last[4] <= after[4] + 3e6, "sounds of a place that was left again are gone")
 
 func one(i: int) -> void:
 	var setup := setup("core-duel", 20 + i, [i % 4, (i + 1) % 4])
@@ -45,6 +52,10 @@ func count() -> Array:
 	get_tree().root.size = SIZES[0]
 	game.stage.set_quality("low")
 	await game.world.enter("ziggurat")
-	await wait(20.0)
+	# Loads take real time, which runs slower than the clock of the game here.
+	while not Sound._asked.is_empty(): await get_tree().process_frame
+	await game.world.settle()
 	await Cards.settle()
+	# Old music fades out.
+	await wait(30.0)
 	return [Performance.OBJECT_NODE_COUNT, Performance.OBJECT_COUNT, Performance.OBJECT_RESOURCE_COUNT, Performance.OBJECT_ORPHAN_NODE_COUNT, Performance.MEMORY_STATIC].map(func(m: int) -> float: return Performance.get_monitor(m))

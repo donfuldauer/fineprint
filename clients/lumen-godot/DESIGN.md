@@ -65,7 +65,8 @@ rules engine (Rust) ── rust/ GDExtension: match host, computer players, reda
 - `_init` of a script in a scene leaves properties alone that a scene sets. The editor saves them
   before the script.
 - A new kind of material on the table or in the interface is drawn once in
-  `game/loading/warm_up.gd`, so that its pipelines are ready before play.
+  `game/loading/warm_up.gd`, so that its pipelines are ready before play. The first start with a
+  graphics card also looks at every place and companion, and at the next lower quality.
 
 ## Budgets
 

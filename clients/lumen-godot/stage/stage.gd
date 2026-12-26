@@ -86,6 +86,9 @@ func _input(event: InputEvent) -> void:
 	var at := motion.position / get_viewport().get_visible_rect().size * 2.0 - Vector2.ONE
 	rig.pointer = Vector2(at.x, -at.y)
 
+## The next tier below, or "" at the lowest.
+func lower() -> String: return ORDER[ORDER.find(tier) - 1] if ORDER.find(tier) > 0 else ""
+
 func set_quality(wanted: String) -> void:
 	adaptive = wanted == "auto"
 	_slow = 0
@@ -201,8 +204,7 @@ func _measure(delta: float) -> void:
 	_frames += 1
 	if _frames < 90: return
 	_slow = _slow + 1 if delta > 1.0 / 38.0 else maxi(0, _slow - 1)
-	var at := ORDER.find(tier)
-	if _slow > 70 and at > 0:
+	if _slow > 70 and lower() != "":
 		_slow = 0
 		_frames = 0
-		_use(ORDER[at - 1])
+		_use(lower())

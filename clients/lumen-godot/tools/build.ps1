@@ -47,7 +47,13 @@ Run cargo @("build", "--locked", "--release", "--manifest-path", "rust/Cargo.tom
 $out = "build/windows/Lumen.exe"
 if (Test-Path build/windows) { Remove-Item -Recurse -Force build/windows }
 New-Item -ItemType Directory -Force build/windows | Out-Null
-Run $godot @("--headless", "--path", ".", "--export-release", "Windows", $out)
+# Godot only bakes the shaders into the app when it has a screen. Without them the app works too, but
+# its first start takes longer.
+$screen = if ($env:CI) { @("--headless") } else { @("--audio-driver", "Dummy") }
+# With a screen Godot also writes project.godot anew, without its comments.
+$kept = [IO.File]::ReadAllBytes("$PWD/project.godot")
+try { Run $godot ($screen + @("--path", ".", "--export-release", "Windows", $out)) }
+finally { [IO.File]::WriteAllBytes("$PWD/project.godot", $kept) }
 # Godot may end with success although the export failed.
 if (-not (Test-Path $out)) { throw "Godot wrote no app." }
 Write-Host "`nBuilt $out"

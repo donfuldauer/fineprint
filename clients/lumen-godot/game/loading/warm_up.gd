@@ -7,6 +7,24 @@ extends Node3D
 ## pipelines before play begins, and no card or effect stops the picture when it is first seen.
 
 const MATERIALS := "res://ui/materials/"
+const DONE := "user://warm.txt"
+
+## Whether this version runs for the first time with this graphics card. Software renderers are too
+## slow to look at everything, and a headless run draws nothing.
+static func is_first() -> bool:
+	if DisplayServer.get_name() == "headless" or RenderingServer.get_video_adapter_type() == RenderingDevice.DEVICE_TYPE_CPU: return false
+	return FileAccess.get_file_as_string(DONE) != _key() if FileAccess.file_exists(DONE) else true
+
+static func remember() -> void:
+	var file := FileAccess.open(DONE, FileAccess.WRITE)
+	if file != null: file.store_string(_key())
+
+static func _key() -> String:
+	return "\n".join([ProjectSettings.get_setting("application/config/version"), Engine.get_version_info().string, RenderingServer.get_video_adapter_name(),
+		RenderingServer.get_video_adapter_api_version(), RenderingServer.get_current_rendering_driver_name()])
+
+## await. Until that many pictures are drawn.
+static func pictures(count: int) -> void: for i in count: await PrintedTexture.drawn()
 
 ## await. `at` has to be in the picture. `cover` hides the materials of the interface.
 func run(vfx: Vfx, pack: CardPack, sleeves: Array[UiChoice], at: Vector3, cover: Control) -> void:

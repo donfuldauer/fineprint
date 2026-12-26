@@ -48,6 +48,9 @@ Install the export templates once, in the editor under *Editor > Manage Export T
 | macOS, Apple and Intel | `tools/build.sh` | `build/macos/Lumen.zip` with `Lumen.app` |
 | Windows x86_64 | `tools\build.ps1` | `build\windows\Lumen.exe`, with its data and the extension beside it |
 
+Run it on a system with a screen: Godot only bakes the shaders into the app when it has a graphics
+card to ask, and without them the first start takes longer. In CI the apps are built without.
+
 Build on the system you target, because the extension is compiled there. The version of all three is
 `config/version` in `project.godot`.
 

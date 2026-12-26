@@ -44,6 +44,7 @@ func _enter_tree() -> void:
 
 func _ready() -> void:
 	get_tree().auto_accept_quit = false
+	_size_window()
 	if options.number("quit", -1.0) >= 0.0: get_tree().create_timer(options.number("quit"), true, false, true).timeout.connect(quit)
 	Engine.time_scale = clampf(options.number("steps", 1.0), 1.0, 20.0)
 	# The clock only runs as fast as physics can follow, and Godot allows it a few steps a picture.
@@ -72,6 +73,15 @@ func _ready() -> void:
 	_boot()
 
 func _notification(what: int) -> void: if what == NOTIFICATION_WM_CLOSE_REQUEST: quit()
+
+## The size in the project counts pixels, of which a dense screen has more. Any other size was asked for.
+func _size_window() -> void:
+	var window := get_window()
+	var usual := Vector2i(ProjectSettings.get_setting("display/window/size/viewport_width"), ProjectSettings.get_setting("display/window/size/viewport_height"))
+	if UiKit.density() <= 1.0 or window.mode != Window.MODE_WINDOWED or window.size != usual: return
+	var screen := DisplayServer.screen_get_usable_rect(window.current_screen)
+	window.size = Vector2i((Vector2(usual) * UiKit.density()).min(Vector2(screen.size) * 0.9))
+	window.position = screen.position + (screen.size - window.size) / 2
 
 ## Closes the program. First everything stops that others still use: the match, and the sounds, which
 ## the mixer lets go of a moment later.
@@ -103,16 +113,47 @@ func _boot() -> void:
 	await world.enter(MenuWriter.home(collection, save))
 	world.invite("mine", save.loadout.companion)
 	loading.tell("Lighting the candles")
-	var warm_up := WarmUp.new()
-	add_child(warm_up)
-	# From both places of the camera, because only what is in the picture gets ready.
-	_fly(table_view.table(_aspect(), true))
-	await warm_up.run(vfx, collection.pack, world.catalog.sleeves, table_view.target, loading)
+	await _warm_up()
 	_fly(menu_view.menu(_aspect()))
 	if options.has("watch"): await start(_watched())
 	else: menus.show_screen("home", _menu_state())
 	loading.leave()
 	started.emit()
+
+## await. Builds the pipelines of the graphics card before anything can wait for them. On the first
+## start with a card that includes the next lower quality, which "auto" may choose during a match.
+func _warm_up() -> void:
+	var first := WarmUp.is_first() or options.has("warm")
+	var adaptive: bool = stage.adaptive
+	var levels: Array[String] = [stage.tier]
+	if first:
+		loading.tell("Lighting the candles. The first time takes longer")
+		if adaptive and stage.lower() != "": levels.push_front(stage.lower())
+	# The clock of "auto" must not run now, because these pictures are slow for another reason.
+	for level in levels:
+		stage.set_quality(level)
+		# From both places of the camera, because only what is in the picture gets ready.
+		_fly(table_view.table(_aspect(), true))
+		var warm_up := WarmUp.new()
+		add_child(warm_up)
+		await warm_up.run(vfx, collection.pack, world.catalog.sleeves, table_view.target, loading)
+		if first: await _see_everything()
+	if adaptive: stage.set_quality("auto")
+	if first: WarmUp.remember()
+
+## await. Every place and companion for a moment.
+func _see_everything() -> void:
+	for place: String in SaveFile.BATTLEFIELDS:
+		if place == "auto": continue
+		await world.enter(place)
+		for view: CameraView in [menu_view.menu(_aspect()), table_view.table(_aspect(), true)]:
+			_fly(view)
+			await WarmUp.pictures(2)
+	for pet: UiChoice in world.catalog.companions:
+		await world.invite("mine", pet.id)
+		await WarmUp.pictures(2)
+	await world.enter(MenuWriter.home(collection, save))
+	await world.invite("mine", save.loadout.companion)
 
 ## A match between computer players from the command line.
 func _watched() -> UiTypes.MatchSetup:
@@ -253,6 +294,8 @@ func start(setup: UiTypes.MatchSetup) -> void:
 	world.invite("theirs", SEATS.rival_companion(setup, decks, save.loadout.companion))
 	await Cards.preload_art(_arts(decks))
 	await world.settle()
+	# The first picture of a new place can take long, so the table waits for it.
+	await WarmUp.pictures(2)
 	if turn != _starts: return
 	_open_table(state, host, first)
 	Sound.scene(place)
