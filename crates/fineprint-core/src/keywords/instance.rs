@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use fineprint_dsl::ability::KeywordInstanceAST;
+use fineprint_dsl::canonical::MAX_DEPTH;
 use serde_json::{Value, json};
 
 use super::{Expansion, KeywordError, KeywordMacro, KeywordRegistry};
@@ -91,6 +92,17 @@ fn long_form(
     Some(("cost", "cost", written(params.get("cost")?)?))
 }
 
+/// Whether more than `levels` arrays and objects are open at some place in `value`. Recurses at
+/// most `levels` deep itself.
+fn deeper_than(value: &Value, levels: usize) -> bool {
+    let inner = |v: &Value| levels == 0 || deeper_than(v, levels - 1);
+    match value {
+        Value::Array(items) => levels == 0 || items.iter().any(inner),
+        Value::Object(map) => levels == 0 || map.values().any(inner),
+        _ => false,
+    }
+}
+
 /// `k` with the short forms of a definition written out as its macro takes them (REQ-DSL-014,
 /// REQ-ING-010a). Only what is expanded or read: a definition keeps the form it is written in, and
 /// with it its hash.
@@ -99,10 +111,17 @@ fn long_form(
 /// - A cost as a compact mana string: ward, equip, and the special actions morph, disguise,
 ///   suspend, plot and foretell (CR 116.2).
 /// - The cost of a special action as one cost or a list, whichever the macro doesn't take.
+///
+/// Cloning a parameter recurses over its nesting. A definition can't be deeper than
+/// [`MAX_DEPTH`] (hash, decoder), but a caller of a public function such as
+/// `support::smoke::plan` can pass a value of its own: such an instance stays as it is.
 pub(crate) fn normalized(k: &KeywordInstanceAST) -> Cow<'_, KeywordInstanceAST> {
     let Some(params) = &k.params else {
         return Cow::Borrowed(k);
     };
+    if params.values().any(|v| deeper_than(v, MAX_DEPTH)) {
+        return Cow::Borrowed(k);
+    }
     let Some((short, long, value)) = long_form(&k.keyword, params) else {
         return Cow::Borrowed(k);
     };

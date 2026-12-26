@@ -9,6 +9,7 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use fineprint_dsl::ability::KeywordInstanceAST;
+use fineprint_dsl::canonical::MAX_DEPTH;
 use serde_json::{Map, Value, json};
 
 use super::instance::EngineKeywords;
@@ -323,8 +324,8 @@ fn req_ing_008_hostile_parameters() {
     let node = json!({"cost": "PAY_MANA", "mana": "{1}"});
     let costs = json!(vec![node; 60_000]);
     let text = "{1}".repeat(60_000);
-    // Built and moved, never passed to `json!` or cloned: both recurse over every level with
-    // large frames and overflow the test thread's stack in an unoptimised build.
+    // Far beyond `MAX_DEPTH`. Built and moved without `json!` or a clone in the test, both of
+    // which recurse over every level and would overflow the test thread's stack.
     let deep = || (0..5_000).fold(json!("{1}"), |v, _| Value::Array(vec![v]));
     for id in [
         "MORPH", "SUSPEND", "PLOT", "DISGUISE", "FORETELL", "EQUIP", "WARD",
@@ -382,5 +383,32 @@ fn req_ing_008_hostile_parameters() {
         let once = normalized(&k).into_owned();
         assert!(matches!(normalized(&once), Cow::Borrowed(_)), "{k:?}");
         assert_eq!(check_instance(&k).is_ok(), ALL_KEYWORDS.expand(&k).is_ok());
+    }
+}
+
+/// REQ-ING-008, R12: cloning a parameter recurses, so an instance with a parameter nested deeper
+/// than a definition may have it is not written out. Every parameter counts, and every level of
+/// arrays and objects.
+#[test]
+fn req_ing_008_too_deep_parameters_are_not_written_out() {
+    let arrays = |levels: usize| (0..levels).fold(json!("{1}"), |v, _| Value::Array(vec![v]));
+    let objects = |levels: usize| {
+        (0..levels).fold(json!("{1}"), |v, _| {
+            Value::Object(Map::from_iter([("k".to_owned(), v)]))
+        })
+    };
+    let written_out = |params: Vec<(&str, Value)>| {
+        let params = params.into_iter().map(|(name, v)| (name.to_owned(), v));
+        let k = kw(CARD, "MORPH", Value::Object(params.collect()));
+        matches!(normalized(&k), Cow::Owned(_))
+    };
+    // A list of one cost is written out as that cost.
+    assert!(written_out(vec![("cost", arrays(MAX_DEPTH))]));
+    assert!(!written_out(vec![("cost", arrays(MAX_DEPTH + 1))]));
+    for nested in [&arrays as &dyn Fn(usize) -> Value, &objects] {
+        // A mana string is written out, unless another parameter is too deep.
+        let beside = |levels| vec![("cost", json!("{1}")), ("extra", nested(levels))];
+        assert!(written_out(beside(MAX_DEPTH)));
+        assert!(!written_out(beside(MAX_DEPTH + 1)));
     }
 }

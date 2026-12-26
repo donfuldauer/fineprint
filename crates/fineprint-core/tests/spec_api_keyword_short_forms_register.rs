@@ -14,7 +14,10 @@ mod support;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use fineprint_core::api::{IRulesEngine, RulesEngine};
-use fineprint_core::support::{CardOverride, Change};
+use fineprint_core::support::smoke::plan;
+use fineprint_core::support::{CardOverride, Change, Selector};
+use fineprint_dsl::ability::AbilityAST;
+use fineprint_dsl::canonical::MAX_DEPTH;
 use fineprint_dsl::card::{CardDefinitionDSL, SupportStatus};
 use serde_json::{Value, json};
 use support::leads::*;
@@ -586,4 +589,142 @@ fn req_ing_008_random_parameters_do_not_panic() {
         accepted >= 10,
         "the sample has valid parameters too: {accepted}"
     );
+}
+
+/// REQ-ING-008, R12, issue #450: a cost nested far beyond what a definition may have is refused
+/// on every route, and the deepest one that a definition may have is registered, all on a small
+/// stack. The deep value is moved, never cloned or passed to `json!`, which would recurse in the
+/// test itself.
+#[test]
+fn req_ing_008_deep_parameters_are_refused_on_a_small_stack() {
+    fn nested(levels: usize) -> Value {
+        (0..levels).fold(json!("{2}"), |v, _| Value::Array(vec![v]))
+    }
+    /// `good` with the cost of its keyword nested `levels` deep.
+    fn deepened(good: &CardDefinitionDSL, levels: usize) -> CardDefinitionDSL {
+        let mut d = good.clone();
+        let AbilityAST::Keyword(k) = &mut d.faces[0].abilities[0] else {
+            panic!("a keyword ability");
+        };
+        let params = k.params.as_mut().expect("parameters");
+        params.insert("cost".to_owned(), nested(levels));
+        d
+    }
+    fn assert_too_deep(reasons: Vec<String>, what: &str) {
+        assert_eq!(reasons.len(), 1, "{what}: {reasons:?}");
+        assert!(
+            reasons[0].contains("nested deeper than"),
+            "{what}: {reasons:?}"
+        );
+    }
+    fn check(word: &str) {
+        let long = table()
+            .into_iter()
+            .find(|(w, ..)| *w == word)
+            .map_or_else(|| costs(list("{2}")), |(_, long, _)| long);
+        let good = holder(word, json!([keyword("k", word, long.clone())]));
+        let levels = 5_000;
+
+        // As a value.
+        let mut engine = RulesEngine::new();
+        let report = engine.register_card_definitions(vec![deepened(&good, levels)]);
+        assert!(report.accepted.is_empty(), "{word}: {report:?}");
+        let reasons = report.rejected.into_iter().map(|r| r.reason).collect();
+        assert_too_deep(reasons, word);
+        assert!(engine.card_definition(PROBE).is_none(), "{word}");
+
+        // As an override of the registered valid definition.
+        let mut engine = engine_with(&good);
+        let written = |engine: &RulesEngine| {
+            let d = engine.card_definition(PROBE).unwrap();
+            let faces = serde_json::to_value(&d.faces).unwrap();
+            (d.definition_hash.clone(), faces)
+        };
+        let before = written(&engine);
+        let ability = deepened(&good, levels).faces.remove(0).abilities.remove(0);
+        for change in [
+            Change::Definition(Box::new(deepened(&good, levels))),
+            Change::Ability(Selector::Id("k".into()), Box::new(ability)),
+        ] {
+            let report = engine.register_card_overrides(vec![CardOverride {
+                source_id: PROBE.into(),
+                rules_text_hash: good.source.rules_text_hash.clone(),
+                override_source: None,
+                change,
+                tests: vec![],
+            }]);
+            let reasons = report.rejected.into_iter().map(|r| r.reason).collect();
+            assert_too_deep(reasons, word);
+            assert_eq!(written(&engine), before, "{word}");
+        }
+
+        // As JSON text.
+        let text = serde_json::to_string(&good).unwrap();
+        let cost = serde_json::to_string(&long["cost"]).unwrap();
+        let at = format!("\"cost\":{cost}");
+        assert!(text.contains(&at), "{word}: {text}");
+        let deep = format!(
+            "\"cost\":{}\"{{2}}\"{}",
+            "[".repeat(levels),
+            "]".repeat(levels)
+        );
+        let error = CardDefinitionDSL::from_json(text.replace(&at, &deep).as_bytes())
+            .expect_err(word)
+            .to_string();
+        assert!(error.contains("recursion limit"), "{word}: {error}");
+
+        // The deepest cost that a definition may have.
+        let deepest = (1..=MAX_DEPTH)
+            .rev()
+            .find_map(|n| deepened(&good, n).seal().ok().map(|d| (n, d)));
+        let (n, d) = deepest.expect("some depth can be sealed");
+        assert!(n > 100, "{word}: {n}");
+        assert!(deepened(&good, n + 1).seal().is_err(), "{word}: {n}");
+        let engine = engine_with(&d);
+        assert_eq!(support_of(&engine).0, SupportStatus::Unsupported, "{word}");
+    }
+    std::thread::Builder::new()
+        .stack_size(1024 * 1024)
+        .spawn(|| {
+            for word in [
+                "MORPH", "SUSPEND", "PLOT", "DISGUISE", "FORETELL", "EQUIP", "WARD",
+            ] {
+                check(word);
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+/// REQ-ING-008, R12, issue #450: `support::smoke::plan` is public and takes a definition without
+/// checking its hash, so a caller's own parameters of any depth reach the expansion. It returns,
+/// on a small stack.
+#[test]
+fn req_ing_008_deep_parameters_do_not_overflow_the_smoke_plan() {
+    fn plan_with(word: &str, params: Value, name: &str) {
+        let mut d = holder(word, json!([keyword("k", word, params)]));
+        let AbilityAST::Keyword(k) = &mut d.faces[0].abilities[0] else {
+            panic!("a keyword ability");
+        };
+        let deep = (0..5_000).fold(json!("{2}"), |v, _| Value::Array(vec![v]));
+        let params = k.params.as_mut().expect("parameters");
+        params.insert(name.to_owned(), deep);
+        let _ = plan(&d);
+    }
+    std::thread::Builder::new()
+        .stack_size(1024 * 1024)
+        .spawn(|| {
+            for word in [
+                "MORPH", "SUSPEND", "PLOT", "DISGUISE", "FORETELL", "EQUIP", "WARD",
+            ] {
+                let params = || with_cost(word, json!("{2}"));
+                plan_with(word, params(), "cost");
+                plan_with(word, params(), "extra");
+            }
+            plan_with("ENCHANT", json!({"what": "CREATURE"}), "extra");
+        })
+        .unwrap()
+        .join()
+        .unwrap();
 }
