@@ -437,3 +437,101 @@ fn req_api_003_the_command_refuses_or_applies() {
         .expect("accepted");
     assert_ne!(e.replay_checkpoint(id).expect("checkpoint"), before);
 }
+
+/// REQ-API-003. A context that was current before the injection is current again after it,
+/// whether the rule is accepted or refused.
+#[test]
+fn req_api_003_the_injection_keeps_the_current_context() {
+    let (mut w, id) = table();
+    let mut outer = context(P4, id);
+    outer.x = Some(3);
+    w.play.hooks.current = Some(outer.clone());
+    let node = |s: Value| rule(RuleKind::LifeRule, json!({"players":s}));
+    inject(&mut w, P1, None, &node(json!({"ref":"CONTROLLER"}))).expect("accepted");
+    assert_eq!(w.play.hooks.current, Some(outer.clone()));
+    refused(&mut w, P1, None, &node(json!({"ref":"OWNER"})), NOBODY);
+    assert_eq!(w.play.hooks.current, Some(outer.clone()));
+    refused(&mut w, P1, None, &node(json!(1)), MALFORMED);
+    assert_eq!(w.play.hooks.current, Some(outer));
+}
+
+/// REQ-API-003, REQ-DSL-010; CR 608.2h. Exactly what the shared binding writes for a parameter
+/// that is a reference: the objects under `bound:`, the players under `boundPlayers:`, and an
+/// empty list of objects only for a source that is attached to nothing.
+#[test]
+fn req_api_003_references_bind_exactly_what_they_name() {
+    use crate::interp::{ChosenValue, Referent};
+    let (mut w, id) = table();
+    let hosts = [P1, P2].map(|p| {
+        w.lend_permanent(p, p);
+        *w.permanents.ids().last().expect("permanent")
+    });
+    let [a, b] = hosts;
+    assert!(a != b && a != id && b != id);
+    let mut ctx = context(P1, id);
+    let (object, player) = (Referent::Object, Referent::Player);
+    ctx.targets = vec![Some(object(a)), Some(object(b)), Some(player(P2)), None];
+    for (name, list) in [
+        ("both", vec![object(a), player(P2), object(b), player(P3)]),
+        ("objects", vec![object(b), object(a)]),
+        ("players", vec![player(P3)]),
+        ("none", vec![]),
+    ] {
+        ctx.bindings.insert(format!("${name}"), list.clone());
+        ctx.linked.insert(name.into(), list);
+    }
+    ctx.chosen.insert("object".into(), ChosenValue::Object(b));
+    ctx.chosen.insert("player".into(), ChosenValue::Player(P2));
+    let ids = |list: &[ObjectId]| json!(list.iter().map(|o| o.get()).collect::<Vec<_>>());
+    let check = |w: &World, reference: Value, objects: Option<Value>, players: Option<Value>| {
+        let mut rule = fineprint_dsl::ability::RuleModification::new(RuleKind::Prohibition);
+        rule.params.insert("k".into(), reference.clone());
+        let mut expected = rule.params.clone();
+        expected.extend(objects.map(|v| ("bound:k".to_owned(), v)));
+        expected.extend(players.map(|v| ("boundPlayers:k".to_owned(), v)));
+        w.bind_rule_references(&ctx, &mut rule);
+        assert_eq!(rule.params, expected, "{reference}");
+    };
+    // The object of the slot asked for. A player, an empty slot and a missing one bind nothing.
+    for (slot, bound) in [(0, Some(a)), (1, Some(b)), (2, None), (3, None), (9, None)] {
+        let bound = bound.map(|o| json!(o.get()));
+        check(&w, json!({"ref":"TARGET","slot":slot}), bound, None);
+    }
+    for (name, objects, players) in [
+        ("both", Some(ids(&[a, b])), Some(json!([2, 3]))),
+        ("objects", Some(ids(&[b, a])), None),
+        ("players", None, Some(json!([3]))),
+        ("none", None, None),
+        // Nothing binds this variable, which is an error of the evaluation.
+        ("missing", None, None),
+    ] {
+        for reference in [
+            json!({"ref":"BOUND","var":format!("${name}")}),
+            json!({"ref":"LINKED","linkId":name}),
+            json!({"ref":"REMEMBERED","key":name}),
+        ] {
+            check(&w, reference, objects.clone(), players.clone());
+        }
+    }
+    let chosen = |key| json!({"ref":"CHOSEN","key":key});
+    check(&w, chosen("object"), Some(ids(&[b])), None);
+    check(&w, chosen("player"), None, Some(json!([2])));
+    check(&w, chosen("missing"), None, None);
+    // The rule keeps its source and controller, so these are read later.
+    check(&w, json!({"ref":"SELF"}), None, None);
+    check(&w, json!({"ref":"CONTROLLER"}), None, None);
+    let attached = ["ENCHANTED", "EQUIPPED", "ATTACHED_TO"];
+    for name in attached {
+        check(&w, json!({"ref":name}), None, Some(json!([3])));
+    }
+    w.permanents.detach(id).expect("detaches");
+    for name in attached {
+        check(&w, json!({"ref":name}), Some(json!([])), None);
+    }
+    w.permanents
+        .attach(id, AttachTarget::Permanent(b))
+        .expect("attaches");
+    for name in attached {
+        check(&w, json!({"ref":name}), Some(ids(&[b])), None);
+    }
+}

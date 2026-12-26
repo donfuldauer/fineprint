@@ -402,9 +402,7 @@ impl World {
                     // limits the players and objects by the range of influence of `controller`.
                     let outer = self.play.hooks.current.replace(ctx.clone());
                     let players = self.injected_rule_players(&ctx, &modification);
-                    if players.is_ok() {
-                        self.bind_rule_references(&ctx, &mut modification);
-                    }
+                    self.bind_rule_references(&ctx, &mut modification);
                     self.play.hooks.current = outer;
                     // A refusal comes before the timestamp, so it changes nothing.
                     let players = players?;
@@ -510,11 +508,8 @@ impl World {
         match self.rule_players(ctx, rule) {
             Err(RulePlayersError::Malformed) => Err(refused("is malformed")),
             Err(RulePlayersError::Unevaluated(_)) => Err(refused("names no player")),
-            Ok(PlayerAffected::Fixed(named))
-                if named.is_empty() && rule.params.contains_key("players") =>
-            {
-                Err(refused("names no player"))
-            }
+            // Without `players` the set always holds the controller.
+            Ok(PlayerAffected::Fixed(named)) if named.is_empty() => Err(refused("names no player")),
             Ok(players) => Ok(players),
         }
     }
