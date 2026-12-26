@@ -1,0 +1,386 @@
+# This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+# If a copy of the MPL was not distributed with this file, You can obtain one at
+# https://mozilla.org/MPL/2.0/.
+class_name Main
+extends Node
+## The game: opens the cards, shows the menus, and starts and ends matches. What happens during a
+## match is in MatchFlow, what lies on the table in Table.
+
+const MATCH: PackedScene = preload("res://game/match/match.tscn")
+const SEATS: MatchSeats = preload("res://game/match/seats.tres")
+
+## Everything has loaded and the menu or the first match is open.
+signal started
+
+@export var table_view: CameraView
+@export var menu_view: CameraView
+@export_group("Parts")
+@export var stage: Stage
+@export var world: World
+@export var vfx: Vfx
+@export var exhibit: Exhibit
+@export var input: TableInput
+@export var hud: Hud
+@export var menus: Menus
+@export var loading: LoadingScreen
+
+var options := LaunchOptions.read()
+var save := SaveFile.restore()
+var collection: Collection
+## The running match, or null.
+var match_flow: MatchFlow
+
+var _showcase: Collection
+## Screen whose preview the scene shows.
+var _screen := ""
+## Counts starts, so that a slow one notices that it is out of date.
+var _starts := 0
+var _quitting := false
+
+func _enter_tree() -> void:
+	# Before the stage gets ready.
+	stage.start_quality = options.text("quality", save.settings.quality)
+	stage.max_pixel_ratio = options.number("ratio", 8.0)
+
+func _ready() -> void:
+	get_tree().auto_accept_quit = false
+	_size_window()
+	if options.number("quit", -1.0) >= 0.0: get_tree().create_timer(options.number("quit"), true, false, true).timeout.connect(quit)
+	Engine.time_scale = clampf(options.number("steps", 1.0), 1.0, 20.0)
+	# The clock only runs as fast as physics can follow, and Godot allows it a few steps a picture.
+	Engine.physics_ticks_per_second = roundi(60.0 / Engine.time_scale)
+	UiKit.portrait = Cards.portrait
+	UiKit.glyph = CardFactory.glyph
+	input.world = world
+	input.hud = hud
+	hud.close_hud()
+	menus.start_requested.connect(_on_start_requested)
+	menus.resume_requested.connect(resume)
+	menus.loadout_changed.connect(_change_loadout)
+	menus.settings_changed.connect(_change_settings)
+	menus.previewed.connect(_preview)
+	menus.import_requested.connect(import)
+	menus.restore_requested.connect(restore)
+	hud.menu_requested.connect(pause_to_menu)
+	hud.auto_pass_requested.connect(_set_auto_pass)
+	hud.emote_requested.connect(_emote)
+	hud.rematch_requested.connect(rematch)
+	hud.leave_requested.connect(leave)
+	stage.quality_changed.connect(_follow_quality)
+	get_viewport().size_changed.connect(_fit)
+	_follow_quality()
+	_apply_settings()
+	_boot()
+
+func _notification(what: int) -> void: if what == NOTIFICATION_WM_CLOSE_REQUEST: quit()
+
+## The size in the project counts pixels, of which a dense screen has more. Any other size was asked for.
+func _size_window() -> void:
+	var window := get_window()
+	var usual := Vector2i(ProjectSettings.get_setting("display/window/size/viewport_width"), ProjectSettings.get_setting("display/window/size/viewport_height"))
+	if UiKit.density() <= 1.0 or window.mode != Window.MODE_WINDOWED or window.size != usual: return
+	var screen := DisplayServer.screen_get_usable_rect(window.current_screen)
+	window.size = Vector2i((Vector2(usual) * UiKit.density()).min(Vector2(screen.size) * 0.9))
+	window.position = screen.position + (screen.size - window.size) / 2
+
+## Closes the program. First everything stops that others still use: the match, and the sounds, which
+## the mixer lets go of a moment later.
+func quit() -> void:
+	if _quitting: return
+	_quitting = true
+	_starts += 1
+	_end_match()
+	Sound.close()
+	var tree := get_tree()
+	tree.create_timer(0.1, true, false, true).timeout.connect(tree.quit)
+
+func _exit_tree() -> void:
+	UiKit.portrait = Callable()
+	UiKit.glyph = Callable()
+
+func _boot() -> void:
+	Sound.scene("menu")
+	loading.tell("Shuffling the showcase decks")
+	# A picture first, because the next step takes a moment.
+	await get_tree().process_frame
+	loading.tell("Waking the rules engine")
+	_showcase = Collection.new()
+	await _showcase.open_showcase(self)
+	if _showcase.problem: return loading.fail("Lumen could not start", _showcase.problem)
+	collection = _showcase
+	loading.tell("Raising the battlefield")
+	_fly(menu_view.menu(_aspect()))
+	await world.enter(MenuWriter.home(collection, save))
+	world.invite("mine", save.loadout.companion)
+	loading.tell("Lighting the candles")
+	await _warm_up()
+	_fly(menu_view.menu(_aspect()))
+	if options.has("watch"): await start(_watched())
+	else: menus.show_screen("home", _menu_state())
+	loading.leave()
+	started.emit()
+
+## await. Builds the pipelines of the graphics card before anything can wait for them: the first start
+## with a card takes longer. Other places and companions get ready when a match with them begins.
+func _warm_up() -> void:
+	var first := WarmUp.is_first() or options.has("warm")
+	if first: loading.tell("Lighting the candles. The first time takes longer")
+	var table := table_view.table(_aspect(), true)
+	var rehearsal := Rehearsal.of(stage, table) if first else null
+	if rehearsal != null: add_child(rehearsal)
+	# From both places of the camera, because only what is in the picture gets ready.
+	_fly(table)
+	var warm_up := WarmUp.new()
+	add_child(warm_up)
+	await warm_up.run(vfx, collection.pack, world.catalog.sleeves, table_view.target, loading)
+	if rehearsal != null: rehearsal.queue_free()
+	if first: WarmUp.remember()
+
+## A match between computer players from the command line.
+func _watched() -> UiTypes.MatchSetup:
+	var setup := UiTypes.MatchSetup.new()
+	setup.format = options.text("format", collection.pack.format_id if collection.pack.format_id else "core-duel")
+	setup.seed = options.whole("seed", 7)
+	setup.battlefield = options.text("place", "auto")
+	if setup.battlefield not in SaveFile.BATTLEFIELDS: setup.battlefield = "auto"
+	for deck in options.text("decks", "0,1").split(","):
+		var seat := UiTypes.SeatSetup.new()
+		seat.deck = deck.to_int()
+		setup.seats.append(seat)
+	return setup
+
+# ------------------------------------------------------------------- collection
+
+## await. Opens card files of the player. The current cards stay if that fails.
+func import(database: String, decks: String) -> void:
+	var next := Collection.new()
+	await next.open_files(self, database, decks)
+	if next.problem == "": _use(next)
+	menus.import_finished(next.problem)
+
+## Back to the cards of the game.
+func restore() -> void: _use(_showcase)
+
+func _use(next: Collection) -> void:
+	if next == collection: return
+	if match_flow: leave()
+	if collection != _showcase: collection.close()
+	collection = next
+	menus.update_state(_menu_state())
+
+# --------------------------------------------------------------------- settings
+
+func _store() -> void:
+	var settings := save.settings
+	if options.has("quality"):
+		# Not the wish of the player.
+		settings = settings.duplicate()
+		settings.quality = "auto"
+	SaveFile.save(save.loadout, settings)
+
+func _change_loadout(next: UiTypes.Loadout) -> void:
+	save.loadout = next
+	_store()
+	menus.update_state(_menu_state())
+
+func _change_settings(next: UiTypes.Settings) -> void:
+	var before := save.settings
+	save.settings = next
+	_apply_settings()
+	if next.quality != before.quality: stage.set_quality(next.quality)
+	_store()
+	menus.update_state(_menu_state())
+
+func _apply_settings() -> void:
+	var s := save.settings
+	Sound.volumes(s.volumes)
+	stage.reduced_motion = s.reduced_motion
+	Cards.halo_patterns = s.pattern_halos
+	UiKit.apply_settings(self, s)
+	var mode := Window.MODE_FULLSCREEN if s.fullscreen else Window.MODE_WINDOWED
+	var window := get_window()
+	# A maximized window stays maximized.
+	if s.fullscreen != (window.mode in [Window.MODE_FULLSCREEN, Window.MODE_EXCLUSIVE_FULLSCREEN]): window.mode = mode
+	if match_flow == null: return
+	match_flow.table.timeline.speed = s.speed
+	match_flow.auto_pass = s.auto_pass
+	collection.host.preferences({"autoPass": s.auto_pass, "autoTap": s.auto_tap})
+
+func _set_auto_pass(on: bool) -> void:
+	var next: UiTypes.Settings = save.settings.duplicate()
+	next.auto_pass = on
+	save.settings = next
+	_apply_settings()
+	_store()
+
+func _follow_quality() -> void: UiKit.set_quality(stage.tier)
+
+# ------------------------------------------------------------------------ menus
+
+func _menu_state() -> UiTypes.MenuState: return MenuWriter.write(collection, save, match_flow != null and not match_flow.state.over)
+
+func _preview(what: Dictionary) -> void:
+	if match_flow and not match_flow.state.over: return
+	if what.get("battlefield"): world.enter(what.battlefield)
+	if "companion" in what: world.invite("mine", what.companion)
+	if what.screen != _screen:
+		_screen = what.screen
+		exhibit.show_card(MenuWriter.cover(collection, save) if _screen == "home" else null)
+	if what.get("card") or what.get("sleeve"): exhibit.show_card(what.get("card"), what.get("sleeve", ""))
+
+# ------------------------------------------------------------------------ match
+
+func _on_start_requested(setup: UiTypes.MatchSetup) -> void:
+	setup.seed = options.whole("seed", setup.seed)
+	start(setup)
+
+## await. Returns when the first card is dealt.
+func start(setup: UiTypes.MatchSetup) -> void:
+	_starts += 1
+	var turn := _starts
+	_end_match()
+	exhibit.show_card(null)
+	_screen = ""
+	var state := MatchState.new()
+	state.setup = setup
+	state.pack = collection.pack
+	state.loadout = save.loadout
+	var host := collection.host
+	var choices := PackedInt32Array()
+	for s in setup.seats: choices.append(s.deck)
+	var reply: LumenReply = await host.wait(host.create({
+		"format": setup.format, "seed": setup.seed, "decks": collection.pack.seat_decks(setup.format, choices),
+		"seats": setup.seats.map(func(s: UiTypes.SeatSetup) -> Dictionary: return {"human": s.human, "difficulty": s.difficulty}),
+		"preferences": {"autoPass": save.settings.auto_pass, "autoTap": save.settings.auto_tap}}))
+	if turn != _starts: return
+	if not reply.ok():
+		if not menus.visible: menus.show_screen("play", _menu_state())
+		return menus.error(reply.error)
+	var first: Dictionary = reply.value
+	var offered: Array[UiTypes.DeckListing] = collection.pack.decks_for(setup.format).decks
+	var decks: Array[UiTypes.DeckListing] = []
+	for i in choices: decks.append(offered[i if i >= 0 and i < offered.size() else 0])
+	var ids: Array[String] = []
+	for p: Dictionary in first.view.players: ids.append(p.playerId)
+	state.seats = SEATS.assign(ids, setup, decks, save.loadout)
+	var home := maxi(0, state.seats.find_custom(func(s: MatchState.Seat) -> bool: return s.human)) if state.people() == 1 else 0
+	if state.people() == 1: state.viewer = state.seats[home].id
+	var place := setup.battlefield if setup.battlefield != "auto" else save.loadout.battlefield if save.loadout.battlefield != "auto" else MenuWriter.home_of(decks[home])
+	menus.hide_menus()
+	world.seat(false)
+	_fly(table_view.table(_aspect(), state.people() > 0), 2.2)
+	# All at the same time.
+	world.enter(place)
+	world.invite("mine", save.loadout.companion)
+	world.invite("theirs", SEATS.rival_companion(setup, decks, save.loadout.companion))
+	await Cards.preload_art(_arts(decks))
+	await world.settle()
+	# The first picture of a new place can take long, so the table waits for it.
+	var rehearsal := Rehearsal.of(stage, table_view.table(_aspect(), state.people() > 0))
+	if rehearsal != null: add_child(rehearsal)
+	await WarmUp.pictures(2)
+	if rehearsal != null: rehearsal.queue_free()
+	if turn != _starts: return
+	_open_table(state, host, first)
+	Sound.scene(place)
+	Sound.sfx("card.shuffle")
+
+func _open_table(state: MatchState, host: LumenHost, first: Dictionary) -> void:
+	var flow: MatchFlow = MATCH.instantiate()
+	match_flow = flow
+	add_child(flow)
+	flow.auto_pass = save.settings.auto_pass
+	flow.table.timeline.speed = save.settings.speed
+	flow.table.tall = TableLayout.is_tall(_aspect())
+	flow.table.fan.touch = OS.has_feature("mobile")
+	flow.announced.connect(world.react)
+	flow.tension_changed.connect(Sound.intensity)
+	flow.finished.connect(_on_finished)
+	if options.has("watch"): flow.reported.connect(func(line: String) -> void: print(line))
+	flow.setup(state, host, hud, vfx, _seat_point)
+	input.match_flow = flow
+	hud.game_over(null)
+	hud.open_hud()
+	flow.play(first, options.whole("skip"))
+
+func _arts(decks: Array[UiTypes.DeckListing]) -> PackedStringArray:
+	var out := PackedStringArray()
+	for d in decks:
+		for c: Dictionary in d.deck.main:
+			var art := collection.pack.printed(c.cardDefId).art
+			if art and art not in out: out.append(art)
+	return out
+
+func _on_finished(result: int) -> void:
+	if options.text("quit") == "end": quit()
+	if match_flow.state.view == null: return leave()
+	vfx.victory(result)
+	Sound.sfx("victory" if result > 0 else "defeat" if result < 0 else "draw.game")
+	world.emote("mine", "lose" if result < 0 else "win")
+
+func _end_match() -> void:
+	if match_flow == null: return
+	input.match_flow = null
+	match_flow.close()
+	match_flow = null
+	hud.game_over(null)
+	hud.handoff("")
+	hud.close_hud()
+
+## Ends the match and opens the menus.
+func leave() -> void:
+	_starts += 1
+	_end_match()
+	world.invite("theirs", "")
+	world.seat(true)
+	_fly(menu_view.menu(_aspect()), 1.8)
+	Sound.scene("menu")
+	Sound.intensity(0)
+	menus.show_screen("home", _menu_state())
+
+func rematch() -> void:
+	if match_flow == null: return
+	var setup := match_flow.state.setup
+	setup.seed += 1
+	start(setup)
+
+func pause_to_menu() -> void:
+	if match_flow == null: return
+	if match_flow.state.over: return leave()
+	match_flow.pause(true)
+	hud.close_hud()
+	_fly(menu_view.menu(_aspect()), 1.4)
+	menus.show_screen("home", _menu_state())
+
+func resume() -> void:
+	if match_flow == null: return
+	menus.hide_menus()
+	hud.open_hud()
+	_fly(_match_view(), 1.2)
+	match_flow.pause(false)
+
+func _emote(kind: String) -> void:
+	world.emote("mine", kind)
+	await get_tree().create_timer(1.1).timeout
+	world.emote("theirs", {"taunt": "gasp", "gasp": "taunt"}.get(kind, "cheer"))
+
+# ----------------------------------------------------------------------- camera
+
+func _aspect() -> float:
+	var room := get_viewport().get_visible_rect().size
+	return room.x / maxf(1.0, room.y)
+func _match_view() -> CameraView: return table_view.table(_aspect(), match_flow.state.people() > 0)
+func _fly(to: CameraView, seconds := 0.0) -> void: stage.fly(to.position, to.target, to.fov, seconds)
+
+func _fit() -> void:
+	if match_flow: match_flow.table.reshape(TableLayout.is_tall(_aspect()))
+	_fly(_match_view() if match_flow and not menus.visible else menu_view.menu(_aspect()))
+
+## World point behind a portrait, so that arrows and numbers can reach it. It stays on the table, so
+## that blows and sparks are in the picture.
+func _seat_point(id: String) -> Vector3:
+	var at := hud.anchor(id)
+	var from := stage.camera.project_ray_origin(at)
+	var way := stage.camera.project_ray_normal(at)
+	var hit: Variant = Plane(Vector3.UP, 0.6).intersects_ray(from, way)
+	return (hit as Vector3).clamp(Vector3(-7.7, 0, -5.3), Vector3(7.7, 1, 5.4)) if hit != null else from + way * 17.0

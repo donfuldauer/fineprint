@@ -1,0 +1,48 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ui/decisions/trigger_row.gd" id="1_trigger_row"]
+[ext_resource type="ShaderMaterial" path="res://ui/materials/glass.tres" id="2_glass"]
+[ext_resource type="Script" path="res://ui/parts/ui_button.gd" id="3_ui_button"]
+
+[node name="Trigger" type="PanelContainer"]
+script = ExtResource("1_trigger_row")
+theme_type_variation = &"GlassNote"
+material = ExtResource("2_glass")
+mouse_default_cursor_shape = 6
+focus_mode = 2
+
+[node name="Row" type="HBoxContainer" parent="."]
+theme_override_constants/separation = 13
+
+[node name="Place" type="Label" parent="Row"]
+unique_name_in_owner = true
+theme_type_variation = &"Number"
+theme_override_colors/font_color = Color(0.894, 0.765, 0.525, 1)
+custom_minimum_size = Vector2(26, 0)
+horizontal_alignment = 1
+
+[node name="Words" type="HBoxContainer" parent="Row"]
+unique_name_in_owner = true
+size_flags_horizontal = 3
+
+[node name="Up" type="Button" parent="Row"]
+unique_name_in_owner = true
+script = ExtResource("3_ui_button")
+theme_type_variation = &"RoundButton"
+symbol_size = 16
+symbol = "up"
+least = Vector2(36, 36)
+size_flags_vertical = 4
+icon_alignment = 1
+grow = 1.06
+
+[node name="Down" type="Button" parent="Row"]
+unique_name_in_owner = true
+script = ExtResource("3_ui_button")
+theme_type_variation = &"RoundButton"
+symbol_size = 16
+symbol = "down"
+least = Vector2(36, 36)
+size_flags_vertical = 4
+icon_alignment = 1
+grow = 1.06

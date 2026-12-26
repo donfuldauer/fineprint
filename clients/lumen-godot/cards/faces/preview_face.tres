@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="CardFace" format=3]
+
+[ext_resource type="Script" path="res://core/card_face.gd" id="1_uiu2q"]
+
+[resource]
+script = ExtResource("1_uiu2q")
+id = "preview"
+name = "Lamplighter of the Quiet Stair"
+cost = "{2}{W}{B}"
+colors = PackedStringArray("W", "B")
+types = PackedStringArray("CREATURE")
+type_line = "Creature — Spirit Guide"
+text = "Flying, lifelink
+When Lamplighter of the Quiet Stair enters, draw a card."
+flavor = "She counts the steps so that you need not."
+has_stats = true
+power = 3
+toughness = 4
+base_power = 3
+base_toughness = 4
+rarity = "rare"

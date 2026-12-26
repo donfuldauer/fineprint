@@ -1,0 +1,17 @@
+[gd_resource type="FontVariation" format=3]
+
+[ext_resource type="FontFile" path="res://ui/fonts/cinzel.woff2" id="1_2rkup"]
+[ext_resource type="FontFile" path="res://ui/fonts/cinzel_ext.woff2" id="2_fe34a"]
+
+[sub_resource type="FontVariation" id="FontVariation_uqk86"]
+base_font = ExtResource("2_fe34a")
+variation_opentype = {
+2003265652: 560
+}
+
+[resource]
+fallbacks = Array[Font]([SubResource("FontVariation_uqk86")])
+base_font = ExtResource("1_2rkup")
+variation_opentype = {
+2003265652: 560
+}

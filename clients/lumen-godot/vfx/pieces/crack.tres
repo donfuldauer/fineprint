@@ -1,0 +1,11 @@
+[gd_resource type="ShaderMaterial" format=3 uid="uid://c6d4be1swr6tw"]
+
+[ext_resource type="Texture2D" path="res://vfx/textures/crack.png" id="crack"]
+[ext_resource type="Texture2D" path="res://vfx/textures/noise.png" id="noise"]
+[ext_resource type="Shader" path="res://vfx/pieces/crack.gdshader" id="shader"]
+
+[resource]
+render_priority = -2
+shader = ExtResource("shader")
+shader_parameter/noise_map = ExtResource("noise")
+shader_parameter/map = ExtResource("crack")

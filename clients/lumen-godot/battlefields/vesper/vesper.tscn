@@ -1,0 +1,275 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://battlefields/vesper/vesper.gd" id="1_rx4j5"]
+[ext_resource type="Resource" path="res://battlefields/vesper/mood.tres" id="2_ujkd3"]
+[ext_resource type="PackedScene" path="res://battlefields/vesper/scenery.tscn" id="3_y86vf"]
+[ext_resource type="PackedScene" path="res://battlefields/vesper/table.tscn" id="4_7lv7p"]
+[ext_resource type="PackedScene" path="res://battlefields/vesper/props/candles.tscn" id="5_wdch8"]
+[ext_resource type="PackedScene" path="res://battlefields/vesper/props/lantern.tscn" id="6_k628k"]
+[ext_resource type="PackedScene" path="res://battlefields/vesper/props/bell.tscn" id="7_bjcef"]
+[ext_resource type="PackedScene" path="res://battlefields/vesper/props/gargoyle.tscn" id="8_a8uel"]
+[ext_resource type="PackedScene" path="res://battlefields/vesper/props/raven.tscn" id="9_60hyk"]
+[ext_resource type="PackedScene" path="res://battlefields/vesper/props/rose_bush.tscn" id="10_jmstq"]
+[ext_resource type="Shader" path="res://battlefields/shared/particles/burst.gdshader" id="11_7740e"]
+[ext_resource type="QuadMesh" path="res://battlefields/shared/particles/bat.tres" id="12_cg6b4"]
+[ext_resource type="Script" path="res://battlefields/shared/burst.gd" id="13_1bva8"]
+[ext_resource type="QuadMesh" path="res://battlefields/shared/particles/petal.tres" id="14_y08ys"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_20tea"]
+shader = ExtResource("11_7740e")
+shader_parameter/direction = Vector3(0.35, 0.1, 0.5)
+shader_parameter/spread = 0.5
+shader_parameter/speed = Vector2(2.6, 6)
+shader_parameter/from = 1.3
+shader_parameter/size = Vector2(0.24, 0.42)
+shader_parameter/life = Vector2(2.4, 3.8)
+shader_parameter/gravity = -0.35
+shader_parameter/drag = 0.05
+shader_parameter/floor_height = 0.3
+shader_parameter/fade_in = 0.25
+shader_parameter/color_a = Color(0.09985284, 0.07016479, 0.13335153, 1)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_uahq7"]
+shader = ExtResource("11_7740e")
+shader_parameter/direction = Vector3(-1, 0.1, 0.5)
+shader_parameter/spread = 0.5
+shader_parameter/speed = Vector2(2.6, 6)
+shader_parameter/from = 1.3
+shader_parameter/size = Vector2(0.24, 0.42)
+shader_parameter/life = Vector2(2.4, 3.8)
+shader_parameter/gravity = -0.35
+shader_parameter/drag = 0.05
+shader_parameter/floor_height = 0.3
+shader_parameter/fade_in = 0.25
+shader_parameter/color_a = Color(0.09985284, 0.07016479, 0.13335153, 1)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_0qyuo"]
+shader = ExtResource("11_7740e")
+shader_parameter/direction = Vector3(-1, -0.1, 0.35)
+shader_parameter/spread = 0.4
+shader_parameter/speed = Vector2(1.5, 4)
+shader_parameter/from = 7.0
+shader_parameter/size = Vector2(0.055, 0.11)
+shader_parameter/life = Vector2(2.5, 4.6)
+shader_parameter/gravity = 0.8
+shader_parameter/drag = 1.8
+shader_parameter/floor_height = 0.02
+shader_parameter/tumbles = true
+shader_parameter/breeze = 0.8
+shader_parameter/color_a = Color(0.80946815, 0.15170372, 0.2716998, 1)
+shader_parameter/color_b = Color(0.58383155, 0.54685426, 0.5657284, 1)
+shader_parameter/color_c = Color(0.6799757, 0.11207495, 0.24780053, 1)
+shader_parameter/color_count = 3
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_cisn6"]
+shader = ExtResource("11_7740e")
+shader_parameter/direction = Vector3(-1, -0.1, 0.35)
+shader_parameter/spread = 0.4
+shader_parameter/speed = Vector2(1.5, 4)
+shader_parameter/from = 7.0
+shader_parameter/size = Vector2(0.055, 0.11)
+shader_parameter/life = Vector2(2.5, 4.6)
+shader_parameter/gravity = 0.8
+shader_parameter/drag = 1.8
+shader_parameter/floor_height = 0.02
+shader_parameter/tumbles = true
+shader_parameter/breeze = 0.8
+shader_parameter/color_a = Color(0.88082504, 0.18974829, 0.3133042, 1)
+shader_parameter/color_b = Color(0.9546871, 0.38109186, 0.43662706, 1)
+shader_parameter/color_count = 2
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_pfd83"]
+shader = ExtResource("11_7740e")
+shader_parameter/direction = Vector3(0, 1, 0)
+shader_parameter/spread = 0.8
+shader_parameter/speed = Vector2(0.6, 1.9)
+shader_parameter/from = 0.05
+shader_parameter/size = Vector2(0.05, 0.09)
+shader_parameter/life = Vector2(1.6, 3)
+shader_parameter/gravity = 1.6
+shader_parameter/drag = 1.8
+shader_parameter/floor_height = 0.02
+shader_parameter/tumbles = true
+shader_parameter/breeze = 0.8
+shader_parameter/color_a = Color(0.5271128, 0.49560964, 0.5370987, 1)
+shader_parameter/color_b = Color(0.6651851, 0.18974829, 0.2716998, 1)
+shader_parameter/color_count = 2
+
+[node name="Vesper" type="Node3D" unique_id=2024873869]
+script = ExtResource("1_rx4j5")
+mood = ExtResource("2_ujkd3")
+
+[node name="Scenery" parent="." unique_id=1635925991 instance=ExtResource("3_y86vf")]
+
+[node name="Table" parent="." unique_id=536774843 instance=ExtResource("4_7lv7p")]
+
+[node name="Candles" parent="." unique_id=2093617590 instance=ExtResource("5_wdch8")]
+
+[node name="LanternLeft" parent="." unique_id=551677884 instance=ExtResource("6_k628k")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -10.13, 1.3, -3.35)
+
+[node name="LanternRight" parent="." unique_id=545323984 instance=ExtResource("6_k628k")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 10.13, 1.3, -0.9)
+phase = 5.0
+
+[node name="Bell" parent="." unique_id=843121402 instance=ExtResource("7_bjcef")]
+
+[node name="Gargoyle" parent="." unique_id=923280441 instance=ExtResource("8_a8uel")]
+
+[node name="Raven" parent="." unique_id=1043673242 instance=ExtResource("9_60hyk")]
+
+[node name="RoseBush" parent="." unique_id=538224548 instance=ExtResource("10_jmstq")]
+
+[node name="BatsSignature" type="GPUParticles3D" parent="." unique_id=1668792153]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -8, 0.6, -7.8)
+cast_shadow = 0
+emitting = false
+amount = 18
+lifetime = 3.8
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-30, -10, -30, 60, 30, 60)
+process_material = SubResource("ShaderMaterial_20tea")
+draw_pass_1 = ExtResource("12_cg6b4")
+script = ExtResource("13_1bva8")
+
+[node name="BatsSweep" type="GPUParticles3D" parent="." unique_id=1018782073]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.6, -8)
+cast_shadow = 0
+emitting = false
+amount = 24
+lifetime = 3.8
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-30, -10, -30, 60, 30, 60)
+process_material = SubResource("ShaderMaterial_20tea")
+draw_pass_1 = ExtResource("12_cg6b4")
+script = ExtResource("13_1bva8")
+
+[node name="BatsVictory" type="GPUParticles3D" parent="." unique_id=1471522832]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.6, -8)
+cast_shadow = 0
+emitting = false
+amount = 12
+lifetime = 3.8
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-30, -10, -30, 60, 30, 60)
+process_material = SubResource("ShaderMaterial_20tea")
+draw_pass_1 = ExtResource("12_cg6b4")
+script = ExtResource("13_1bva8")
+
+[node name="BatsVigil" type="GPUParticles3D" parent="." unique_id=1772051277]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.6, -8)
+cast_shadow = 0
+emitting = false
+amount = 14
+lifetime = 3.8
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-30, -10, -30, 60, 30, 60)
+process_material = SubResource("ShaderMaterial_20tea")
+draw_pass_1 = ExtResource("12_cg6b4")
+script = ExtResource("13_1bva8")
+
+[node name="BatsImpact" type="GPUParticles3D" parent="." unique_id=554569200]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 6, 0.6, -7.8)
+cast_shadow = 0
+emitting = false
+amount = 6
+lifetime = 3.8
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-30, -10, -30, 60, 30, 60)
+process_material = SubResource("ShaderMaterial_uahq7")
+draw_pass_1 = ExtResource("12_cg6b4")
+script = ExtResource("13_1bva8")
+
+[node name="BatsBell" type="GPUParticles3D" parent="." unique_id=2143058141]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9, 0.6, -8)
+cast_shadow = 0
+emitting = false
+amount = 9
+lifetime = 3.8
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-30, -10, -30, 60, 30, 60)
+process_material = SubResource("ShaderMaterial_uahq7")
+draw_pass_1 = ExtResource("12_cg6b4")
+script = ExtResource("13_1bva8")
+
+[node name="PetalsSignature" type="GPUParticles3D" parent="." unique_id=679625252]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3, 4.5, -4)
+cast_shadow = 0
+emitting = false
+amount = 46
+lifetime = 4.6
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-30, -10, -30, 60, 30, 60)
+process_material = SubResource("ShaderMaterial_0qyuo")
+draw_pass_1 = ExtResource("14_y08ys")
+script = ExtResource("13_1bva8")
+
+[node name="PetalsSweep" type="GPUParticles3D" parent="." unique_id=411940818]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3, 4.5, -4)
+cast_shadow = 0
+emitting = false
+amount = 90
+lifetime = 4.6
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-30, -10, -30, 60, 30, 60)
+process_material = SubResource("ShaderMaterial_0qyuo")
+draw_pass_1 = ExtResource("14_y08ys")
+script = ExtResource("13_1bva8")
+
+[node name="PetalsVictory" type="GPUParticles3D" parent="." unique_id=822035641]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3, 4.5, -4)
+cast_shadow = 0
+emitting = false
+amount = 110
+lifetime = 4.6
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-30, -10, -30, 60, 30, 60)
+process_material = SubResource("ShaderMaterial_cisn6")
+draw_pass_1 = ExtResource("14_y08ys")
+script = ExtResource("13_1bva8")
+
+[node name="PetalsDeath" type="GPUParticles3D" parent="." unique_id=1000582402]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.2, 0)
+cast_shadow = 0
+emitting = false
+amount = 9
+lifetime = 3.0
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-30, -10, -30, 60, 30, 60)
+process_material = SubResource("ShaderMaterial_pfd83")
+draw_pass_1 = ExtResource("14_y08ys")
+script = ExtResource("13_1bva8")
+
+[connection signal="cold_changed" from="Candles" to="." method="_on_candles_cold_changed"]
+[connection signal="vigil_begun" from="Candles" to="." method="_on_candles_vigil_begun"]
+[connection signal="rung" from="Bell" to="." method="_on_bell_rung"]

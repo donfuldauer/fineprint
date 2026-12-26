@@ -1,0 +1,92 @@
+# This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+# If a copy of the MPL was not distributed with this file, You can obtain one at
+# https://mozilla.org/MPL/2.0/.
+class_name HudWriter
+extends RefCounted
+## Writes the state of the match down for the interface.
+
+const LETTERS := {"WHITE": "W", "BLUE": "U", "BLACK": "B", "RED": "R", "GREEN": "G", "COLORLESS": "C"}
+
+static func write(state: MatchState, decision: DecisionPanel, auto_pass: bool) -> UiTypes.HudState:
+	var out := UiTypes.HudState.new()
+	var view := state.view
+	var frame := state.frame
+	var chooser := TableView.text(frame, "chooser")
+	var halos := decision.halos() if decision else {}
+	for p: Dictionary in view.players: out.seats.append(_seat(state, p, chooser, halos))
+	out.turn = view.turn.turnNumber
+	out.mine = state.is_mine(TableView.text(view.turn, "activePlayerId"))
+	out.step = step_of(view)
+	for i in (frame.stack as Array).size(): out.stack.append(_entry(state, i))
+	if chooser and frame.mode == "auto" and not state.seat(chooser).human: out.status = state.name_of(chooser) + " is thinking"
+	out.spectating = state.people() == 0 or (state.viewer == "" and frame.mode == "auto")
+	out.hands = state.people() > 0
+	out.paused = state.paused
+	out.can_concede = state.viewer != "" and not state.over
+	out.auto_pass = auto_pass
+	out.log = state.log
+	return out
+
+static func step_of(view: TableView) -> String:
+	var step := TableView.text(view.turn, "step")
+	return step if step else TableView.text(view.turn, "phase")
+
+static func _seat(state: MatchState, p: Dictionary, chooser: String, halos: Dictionary) -> UiTypes.SeatState:
+	var out := UiTypes.SeatState.new()
+	var view := state.view
+	var who := state.seat(p.playerId)
+	out.id = p.playerId
+	out.name = who.name
+	out.avatar = who.avatar
+	out.mine = state.is_mine(p.playerId)
+	out.human = who.human
+	out.life = who.life
+	out.hand = p.handCount
+	out.library = p.libraryCount
+	out.graveyard = (view.graveyards.get(p.playerId, []) as Array).size()
+	out.exile = view.exile_of(p.playerId).size()
+	out.command = view.command_of(p.playerId).size()
+	for m: Dictionary in p.manaPool: out.mana.append({"color": m.color if m.color in CardPack.COLORS else LETTERS.get(m.color.to_upper(), "C"), "amount": m.amount})
+	if p.get("counters"): out.counters = p.counters
+	out.active = p.playerId == TableView.text(view.turn, "activePlayerId")
+	out.priority = p.playerId == (chooser if chooser else TableView.text(view.turn, "priorityPlayerId"))
+	out.lost = not p.inGame
+	out.halo = halos.get(p.playerId, "none")
+	return out
+
+static func _entry(state: MatchState, i: int) -> UiTypes.StackItem:
+	var out := UiTypes.StackItem.new()
+	var entry: Dictionary = state.frame.stack[i]
+	var shown: Dictionary = state.view.stack[i] if i < state.view.stack.size() else {}
+	var source := TableView.text(entry, "object")
+	if source == "": source = TableView.text(entry, "source")
+	if source == "": source = shown.get("objectId", "")
+	var card := shown if shown else state.view.card(source)
+	out.key = shown.get("objectId", source)
+	out.kind = entry.kind
+	out.title = state.label(out.key) if entry.kind == "spell" or card.get("cardDefId") else "%s %s ability" % ["An" if entry.kind == "activated" else "A", entry.kind]
+	out.controller = state.name_of(entry.controller)
+	out.mine = state.is_mine(entry.controller)
+	out.face = state.pack.face_of(card)
+	for target: Variant in entry.targets:
+		if target == null: continue
+		var id: String = target
+		if id.begins_with("STACK_") and id.trim_prefix("STACK_").to_int() < state.view.stack.size(): id = state.view.stack[id.trim_prefix("STACK_").to_int()].objectId
+		out.targets.append(state.label(id))
+	return out
+
+static func game_over(state: MatchState, director: Director, problem := "") -> UiTypes.GameOver:
+	var out := UiTypes.GameOver.new()
+	var end: Dictionary = state.frame.over if state.frame.get("over") else {}
+	var winners := PackedStringArray()
+	for w: Variant in end.get("winners", []): winners.append("PLAYER_%s" % w)
+	if state.viewer and problem == "" and winners: out.result = 1 if state.viewer in winners else -1
+	var names := " & ".join(Array(winners).map(state.name_of))
+	out.title = problem if problem else "Victory" if out.result > 0 else "Defeat" if out.result < 0 else names + " wins" if names else "Draw"
+	out.reason = "This match cannot go on." if problem else CardPack.words(TableView.text(end, "reason"))
+	out.turns = state.view.turn.turnNumber
+	out.hash = TableView.text(state.view.data, "stateHash")
+	out.stats = [["Damage to players", str(director.damage_dealt)], ["Biggest hit", str(director.biggest_hit)],
+		["Spells you cast" if state.viewer else "Spells cast", str(director.spells_cast)], ["Creatures fallen", str(director.creatures_fallen)],
+		["Decisions", str(state.frame.decisions)]]
+	return out

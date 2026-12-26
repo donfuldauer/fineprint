@@ -1,0 +1,73 @@
+[gd_scene format=3 uid="uid://bws3ni8w3ne32"]
+
+[ext_resource type="Script" path="res://vfx/particles/spray.gd" id="layer"]
+[ext_resource type="QuadMesh" path="res://vfx/particles/matter_quad.tres" id="matter"]
+[ext_resource type="Script" path="res://vfx/particles/puff.gd" id="puff"]
+[ext_resource type="Shader" path="res://vfx/particles/spray.gdshader" id="spray"]
+
+[sub_resource type="ShaderMaterial" id="Dust"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 9
+shader_parameter/sprite_b = 10
+shader_parameter/sprite_c = 12
+shader_parameter/color_a = Color(0.7686, 0.7059, 0.6118, 1)
+shader_parameter/color_b = Color(0.6118, 0.5569, 0.4863, 1)
+shader_parameter/alpha = 0.42
+shader_parameter/glows = false
+shader_parameter/size = Vector2(0.175, 0.35)
+shader_parameter/grow = 2.8
+shader_parameter/spin = 0.9
+shader_parameter/life = Vector2(0.6, 1.2)
+shader_parameter/radius = 0.35
+shader_parameter/outward = Vector2(1.4, 3.2)
+shader_parameter/rise = Vector2(0.1, 0.5)
+shader_parameter/drag = 3.2
+
+[sub_resource type="ShaderMaterial" id="Chips"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 21
+shader_parameter/sprite_b = 22
+shader_parameter/mode = 3
+shader_parameter/color_a = Color(0.6588, 0.5843, 0.4863, 1)
+shader_parameter/color_b = Color(0.6588, 0.5843, 0.4863, 1)
+shader_parameter/glows = false
+shader_parameter/size = Vector2(0.025, 0.05625)
+shader_parameter/spin = 14.0
+shader_parameter/life = Vector2(0.5, 0.9)
+shader_parameter/cone = 1.2
+shader_parameter/speed = Vector2(1.5, 3.5)
+shader_parameter/gravity = 11.0
+shader_parameter/floor_mode = 1
+
+[node name="Dust" type="Node3D"]
+script = ExtResource("puff")
+
+[node name="Dust" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 16
+lifetime = 1.2
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Dust")
+draw_pass_1 = ExtResource("matter")
+script = ExtResource("layer")
+
+[node name="Chips" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 8
+lifetime = 0.9
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Chips")
+draw_pass_1 = ExtResource("matter")
+script = ExtResource("layer")

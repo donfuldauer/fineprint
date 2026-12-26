@@ -1,0 +1,9 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://companions/shared/pets1/ground.gdshader" id="1_qw1hr"]
+
+[resource]
+render_priority = 1
+shader = ExtResource("1_qw1hr")
+shader_parameter/glow = Vector3(1, 0.36, 0.08)
+shader_parameter/amount = 0.3

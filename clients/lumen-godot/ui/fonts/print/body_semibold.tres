@@ -1,0 +1,11 @@
+[gd_resource type="FontVariation" format=3]
+
+[ext_resource type="FontFile" path="res://ui/fonts/print/spectral_600.woff2" id="1_ayks7"]
+[ext_resource type="FontFile" path="res://ui/fonts/print/spectral_600_ext.woff2" id="2_bfqp4"]
+
+[sub_resource type="FontVariation" id="FontVariation_yo2y1"]
+base_font = ExtResource("2_bfqp4")
+
+[resource]
+fallbacks = Array[Font]([SubResource("FontVariation_yo2y1")])
+base_font = ExtResource("1_ayks7")

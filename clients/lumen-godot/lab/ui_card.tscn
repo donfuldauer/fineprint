@@ -1,0 +1,99 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://lab/ui_card.gd" id="1_ui_card"]
+[ext_resource type="Theme" path="res://ui/theme.tres" id="2_theme"]
+
+[node name="Card" type="Control"]
+script = ExtResource("1_ui_card")
+theme = ExtResource("2_theme")
+custom_minimum_size = Vector2(200, 280)
+
+[node name="Black" type="ColorRect" parent="."]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.06, 0.05, 0.08, 1)
+
+[node name="Tint" type="ColorRect" parent="."]
+unique_name_in_owner = true
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+offset_left = 3
+offset_top = 3
+offset_right = -3
+offset_bottom = -3
+color = Color(1, 1, 1, 0.8)
+
+[node name="Inner" type="ColorRect" parent="."]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+offset_left = 6
+offset_top = 6
+offset_right = -6
+offset_bottom = -6
+color = Color(0.05, 0.04, 0.07, 0.88)
+
+[node name="Art" type="TextureRect" parent="."]
+unique_name_in_owner = true
+offset_left = 13
+offset_top = 31
+offset_right = 187
+offset_bottom = 153
+expand_mode = 1
+stretch_mode = 6
+
+[node name="Line" type="HBoxContainer" parent="."]
+offset_left = 13
+offset_top = 10
+offset_right = 187
+offset_bottom = 30
+theme_override_constants/separation = 4
+
+[node name="Cost" type="HBoxContainer" parent="Line"]
+unique_name_in_owner = true
+theme_override_constants/separation = 1
+size_flags_vertical = 4
+
+[node name="Name" type="Label" parent="Line"]
+unique_name_in_owner = true
+theme_type_variation = &"Name"
+theme_override_font_sizes/font_size = 11
+size_flags_horizontal = 3
+clip_text = true
+
+[node name="Type" type="Label" parent="."]
+unique_name_in_owner = true
+theme_type_variation = &"Prose"
+theme_override_font_sizes/font_size = 9
+offset_left = 14
+offset_top = 155
+offset_right = 186
+offset_bottom = 169
+
+[node name="Text" type="RichTextLabel" parent="."]
+unique_name_in_owner = true
+theme_type_variation = &"RichProse"
+theme_override_font_sizes/normal_font_size = 10
+offset_left = 18
+offset_top = 180
+offset_right = 182
+offset_bottom = 250
+scroll_active = false
+
+[node name="Stats" type="Label" parent="."]
+unique_name_in_owner = true
+theme_type_variation = &"Name"
+theme_override_font_sizes/font_size = 15
+offset_left = 140
+offset_top = 252
+offset_right = 188
+offset_bottom = 272
+horizontal_alignment = 2

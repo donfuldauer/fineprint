@@ -1,0 +1,484 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://cards/card_factory.gd" id="1_cqc6w"]
+[ext_resource type="PackedScene" path="res://cards/card.tscn" id="2_c3gio"]
+[ext_resource type="Texture2D" path="res://cards/cells/generic.png" id="3_luqj5"]
+[ext_resource type="Script" path="res://cards/faces/print_lane.gd" id="4_q733g"]
+[ext_resource type="PackedScene" path="res://cards/faces/standard.tscn" id="5_l4ou8"]
+[ext_resource type="Script" path="res://cards/faces/print_sheet.gd" id="6_hdo4p"]
+[ext_resource type="Texture2D" path="res://cards/frames/standard_land.png" id="7_nbygf"]
+[ext_resource type="Texture2D" path="res://cards/frames/standard_spell.png" id="8_51v1u"]
+[ext_resource type="Texture2D" path="res://cards/frames/standard_unit.png" id="9_utgyf"]
+[ext_resource type="Texture2D" path="res://cards/frames/standard_land_tint.png" id="10_bpshx"]
+[ext_resource type="Texture2D" path="res://cards/frames/standard_spell_tint.png" id="11_h7jka"]
+[ext_resource type="Texture2D" path="res://cards/frames/standard_unit_tint.png" id="12_bpmaq"]
+[ext_resource type="Resource" path="res://cards/faces/preview_face.tres" id="13_ob2sk"]
+[ext_resource type="PackedScene" path="res://cards/faces/borderless.tscn" id="14_om0lj"]
+[ext_resource type="Texture2D" path="res://cards/frames/borderless_land.png" id="15_f4f26"]
+[ext_resource type="Texture2D" path="res://cards/frames/borderless_spell.png" id="16_768q6"]
+[ext_resource type="Texture2D" path="res://cards/frames/borderless_unit.png" id="17_2hlnr"]
+[ext_resource type="Texture2D" path="res://cards/frames/borderless_land_tint.png" id="18_mqijd"]
+[ext_resource type="Texture2D" path="res://cards/frames/borderless_spell_tint.png" id="19_k8tol"]
+[ext_resource type="Texture2D" path="res://cards/frames/borderless_unit_tint.png" id="20_hvxv7"]
+[ext_resource type="PackedScene" path="res://cards/faces/comic.tscn" id="21_xpq1p"]
+[ext_resource type="Texture2D" path="res://cards/frames/comic_land.png" id="22_dpl37"]
+[ext_resource type="Texture2D" path="res://cards/frames/comic_spell.png" id="23_uv55b"]
+[ext_resource type="Texture2D" path="res://cards/frames/comic_unit.png" id="24_qqn6o"]
+[ext_resource type="Texture2D" path="res://cards/frames/comic_land_tint.png" id="25_ou7gb"]
+[ext_resource type="Texture2D" path="res://cards/frames/comic_spell_tint.png" id="26_rx5py"]
+[ext_resource type="Texture2D" path="res://cards/frames/comic_unit_tint.png" id="27_a0usq"]
+[ext_resource type="PackedScene" path="res://cards/faces/glass.tscn" id="28_7ukev"]
+[ext_resource type="Texture2D" path="res://cards/frames/glass_land.png" id="29_mm5dt"]
+[ext_resource type="Texture2D" path="res://cards/frames/glass_spell.png" id="30_4f42s"]
+[ext_resource type="Texture2D" path="res://cards/frames/glass_unit.png" id="31_0sjk6"]
+[ext_resource type="Texture2D" path="res://cards/frames/glass_land_tint.png" id="32_ygl6i"]
+[ext_resource type="Texture2D" path="res://cards/frames/glass_spell_tint.png" id="33_ycjnp"]
+[ext_resource type="Texture2D" path="res://cards/frames/glass_unit_tint.png" id="34_37lhc"]
+[ext_resource type="PackedScene" path="res://cards/faces/retro.tscn" id="35_me120"]
+[ext_resource type="Texture2D" path="res://cards/frames/retro_land.png" id="36_rvg5t"]
+[ext_resource type="Texture2D" path="res://cards/frames/retro_spell.png" id="37_6wtto"]
+[ext_resource type="Texture2D" path="res://cards/frames/retro_unit.png" id="38_kdwxp"]
+[ext_resource type="Texture2D" path="res://cards/frames/retro_land_tint.png" id="39_k8gpr"]
+[ext_resource type="Texture2D" path="res://cards/frames/retro_spell_tint.png" id="40_efjq2"]
+[ext_resource type="Texture2D" path="res://cards/frames/retro_unit_tint.png" id="41_3t7mt"]
+[ext_resource type="PackedScene" path="res://cards/faces/tile.tscn" id="42_d11kr"]
+[ext_resource type="Script" path="res://cards/faces/tile_sheet.gd" id="43_8lpmm"]
+[ext_resource type="Texture2D" path="res://cards/frames/tile_land.png" id="44_dxlvt"]
+[ext_resource type="Texture2D" path="res://cards/frames/tile_land_token.png" id="45_xov4f"]
+[ext_resource type="Texture2D" path="res://cards/frames/tile_loyalty.png" id="46_a55jm"]
+[ext_resource type="Texture2D" path="res://cards/frames/tile_loyalty_token.png" id="47_8tyfj"]
+[ext_resource type="Texture2D" path="res://cards/frames/tile_spell.png" id="48_wh7on"]
+[ext_resource type="Texture2D" path="res://cards/frames/tile_spell_token.png" id="49_jfkmd"]
+[ext_resource type="Texture2D" path="res://cards/frames/tile_unit.png" id="50_niioe"]
+[ext_resource type="Texture2D" path="res://cards/frames/tile_unit_token.png" id="51_iyajj"]
+[ext_resource type="Texture2D" path="res://cards/frames/tile_land_tint.png" id="52_kvtgr"]
+[ext_resource type="Texture2D" path="res://cards/frames/tile_land_token_tint.png" id="53_aiih6"]
+[ext_resource type="Texture2D" path="res://cards/frames/tile_loyalty_tint.png" id="54_dbikt"]
+[ext_resource type="Texture2D" path="res://cards/frames/tile_loyalty_token_tint.png" id="55_ju8xg"]
+[ext_resource type="Texture2D" path="res://cards/frames/tile_spell_tint.png" id="56_d1k2m"]
+[ext_resource type="Texture2D" path="res://cards/frames/tile_spell_token_tint.png" id="57_u765o"]
+[ext_resource type="Texture2D" path="res://cards/frames/tile_unit_tint.png" id="58_jc8h5"]
+[ext_resource type="Texture2D" path="res://cards/frames/tile_unit_token_tint.png" id="59_67hd8"]
+[ext_resource type="Script" path="res://cards/portrait_lane.gd" id="60_21wf7"]
+[ext_resource type="Material" path="res://cards/materials/flat_standard.tres" id="61_4ui6q"]
+[ext_resource type="Material" path="res://cards/materials/flat_borderless.tres" id="62_ycdn8"]
+[ext_resource type="Material" path="res://cards/materials/flat_comic.tres" id="63_ok0nr"]
+[ext_resource type="Material" path="res://cards/materials/flat_glass.tres" id="64_neg2q"]
+[ext_resource type="Material" path="res://cards/materials/flat_retro.tres" id="65_gh2lt"]
+[ext_resource type="Script" path="res://cards/placeholder_lane.gd" id="66_30hpj"]
+[ext_resource type="Script" path="res://cards/placeholder_canvas.gd" id="67_isewo"]
+[ext_resource type="Shader" path="res://cards/shaders/placeholder_tooth.gdshader" id="68_0cunj"]
+[ext_resource type="Texture2D" path="res://cards/textures/noise.png" id="69_3yxiq"]
+
+[sub_resource type="CanvasItemMaterial" id="CanvasItemMaterial_chl0l"]
+blend_mode = 4
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_kiwyw"]
+shader = ExtResource("68_0cunj")
+shader_parameter/noise_map = ExtResource("69_3yxiq")
+
+[node name="Cards" type="Node" unique_id=1629991188 node_paths=PackedStringArray("ink_lanes", "tile_lanes", "portrait_lane", "painter")]
+script = ExtResource("1_cqc6w")
+card_scene = ExtResource("2_c3gio")
+ink_lanes = [NodePath("InkLane1"), NodePath("InkLane2")]
+tile_lanes = [NodePath("TileLane1"), NodePath("TileLane2")]
+portrait_lane = NodePath("PortraitLane")
+painter = NodePath("Placeholder")
+generic_cells = ExtResource("3_luqj5")
+
+[node name="InkLane1" type="SubViewport" parent="." unique_id=2102323023]
+disable_3d = true
+transparent_bg = true
+gui_disable_input = true
+gui_snap_controls_to_pixels = false
+size = Vector2i(896, 1254)
+size_2d_override = Vector2i(640, 896)
+size_2d_override_stretch = true
+render_target_update_mode = 0
+script = ExtResource("4_q733g")
+
+[node name="Standard" type="Control" parent="InkLane1" unique_id=1207802927 node_paths=PackedStringArray("only_land", "never_land") instance=ExtResource("5_l4ou8")]
+layout_mode = 3
+anchors_preset = 0
+offset_right = 640.0
+offset_bottom = 896.0
+mouse_filter = 2
+script = ExtResource("6_hdo4p")
+frames = Dictionary[String, Texture2D]({
+"land": ExtResource("7_nbygf"),
+"spell": ExtResource("8_51v1u"),
+"unit": ExtResource("9_utgyf")
+})
+tints = Dictionary[String, Texture2D]({
+"land": ExtResource("10_bpshx"),
+"spell": ExtResource("11_h7jka"),
+"unit": ExtResource("12_bpmaq")
+})
+only_land = [NodePath("LandTypeLine"), NodePath("LandGem"), NodePath("LandGlow"), NodePath("LandGlyph")]
+never_land = [NodePath("TypeLine"), NodePath("Gem"), NodePath("Rules"), NodePath("EmptyMarks")]
+preview = ExtResource("13_ob2sk")
+
+[node name="Borderless" type="Control" parent="InkLane1" unique_id=763856085 node_paths=PackedStringArray("only_land", "never_land") instance=ExtResource("14_om0lj")]
+layout_mode = 3
+anchors_preset = 0
+offset_right = 640.0
+offset_bottom = 896.0
+mouse_filter = 2
+script = ExtResource("6_hdo4p")
+frames = Dictionary[String, Texture2D]({
+"land": ExtResource("15_f4f26"),
+"spell": ExtResource("16_768q6"),
+"unit": ExtResource("17_2hlnr")
+})
+tints = Dictionary[String, Texture2D]({
+"land": ExtResource("18_mqijd"),
+"spell": ExtResource("19_k8tol"),
+"unit": ExtResource("20_hvxv7")
+})
+only_land = [NodePath("LandTypeLine"), NodePath("LandGlyph")]
+never_land = [NodePath("TypeLine"), NodePath("Gem"), NodePath("Rules"), NodePath("EmptyMarks")]
+preview = ExtResource("13_ob2sk")
+
+[node name="Comic" type="Control" parent="InkLane1" unique_id=1931142728 node_paths=PackedStringArray("only_land", "never_land") instance=ExtResource("21_xpq1p")]
+layout_mode = 3
+anchors_preset = 0
+offset_right = 640.0
+offset_bottom = 896.0
+mouse_filter = 2
+script = ExtResource("6_hdo4p")
+frames = Dictionary[String, Texture2D]({
+"land": ExtResource("22_dpl37"),
+"spell": ExtResource("23_uv55b"),
+"unit": ExtResource("24_qqn6o")
+})
+tints = Dictionary[String, Texture2D]({
+"land": ExtResource("25_ou7gb"),
+"spell": ExtResource("26_rx5py"),
+"unit": ExtResource("27_a0usq")
+})
+band_r = "mana"
+band_g = "rarity"
+first_b = "mana"
+last_a = "mana"
+only_land = [NodePath("LandTypeLine"), NodePath("LandGlyph")]
+never_land = [NodePath("TypeLine"), NodePath("Rules"), NodePath("EmptyMarks")]
+preview = ExtResource("13_ob2sk")
+
+[node name="Glass" type="Control" parent="InkLane1" unique_id=1030961141 node_paths=PackedStringArray("only_land", "never_land") instance=ExtResource("28_7ukev")]
+layout_mode = 3
+anchors_preset = 0
+offset_right = 640.0
+offset_bottom = 896.0
+mouse_filter = 2
+script = ExtResource("6_hdo4p")
+frames = Dictionary[String, Texture2D]({
+"land": ExtResource("29_mm5dt"),
+"spell": ExtResource("30_4f42s"),
+"unit": ExtResource("31_0sjk6")
+})
+tints = Dictionary[String, Texture2D]({
+"land": ExtResource("32_ygl6i"),
+"spell": ExtResource("33_ycjnp"),
+"unit": ExtResource("34_37lhc")
+})
+band_r = "mana"
+only_land = [NodePath("LandTypeLine"), NodePath("LandGem"), NodePath("LandGlyph")]
+never_land = [NodePath("TypeLine"), NodePath("Gem"), NodePath("Rules"), NodePath("EmptyMarks")]
+preview = ExtResource("13_ob2sk")
+
+[node name="Retro" type="Control" parent="InkLane1" unique_id=1210231919 node_paths=PackedStringArray("only_land", "never_land") instance=ExtResource("35_me120")]
+layout_mode = 3
+anchors_preset = 0
+offset_right = 640.0
+offset_bottom = 896.0
+mouse_filter = 2
+script = ExtResource("6_hdo4p")
+frames = Dictionary[String, Texture2D]({
+"land": ExtResource("36_rvg5t"),
+"spell": ExtResource("37_6wtto"),
+"unit": ExtResource("38_kdwxp")
+})
+tints = Dictionary[String, Texture2D]({
+"land": ExtResource("39_k8gpr"),
+"spell": ExtResource("40_efjq2"),
+"unit": ExtResource("41_3t7mt")
+})
+band_r = "paper"
+band_g = "rarity_retro"
+first_b = "paper_dark"
+last_a = ""
+only_land = [NodePath("LandTypeLine"), NodePath("LandMark")]
+never_land = [NodePath("TypeLine"), NodePath("Rules"), NodePath("EmptyMarks")]
+preview = ExtResource("13_ob2sk")
+
+[node name="InkLane2" type="SubViewport" parent="." unique_id=2080438024]
+disable_3d = true
+transparent_bg = true
+gui_disable_input = true
+gui_snap_controls_to_pixels = false
+size = Vector2i(896, 1254)
+size_2d_override = Vector2i(640, 896)
+size_2d_override_stretch = true
+render_target_update_mode = 0
+script = ExtResource("4_q733g")
+
+[node name="Standard" type="Control" parent="InkLane2" unique_id=216708060 node_paths=PackedStringArray("only_land", "never_land") instance=ExtResource("5_l4ou8")]
+layout_mode = 3
+anchors_preset = 0
+offset_right = 640.0
+offset_bottom = 896.0
+mouse_filter = 2
+script = ExtResource("6_hdo4p")
+frames = Dictionary[String, Texture2D]({
+"land": ExtResource("7_nbygf"),
+"spell": ExtResource("8_51v1u"),
+"unit": ExtResource("9_utgyf")
+})
+tints = Dictionary[String, Texture2D]({
+"land": ExtResource("10_bpshx"),
+"spell": ExtResource("11_h7jka"),
+"unit": ExtResource("12_bpmaq")
+})
+only_land = [NodePath("LandTypeLine"), NodePath("LandGem"), NodePath("LandGlow"), NodePath("LandGlyph")]
+never_land = [NodePath("TypeLine"), NodePath("Gem"), NodePath("Rules"), NodePath("EmptyMarks")]
+preview = ExtResource("13_ob2sk")
+
+[node name="Borderless" type="Control" parent="InkLane2" unique_id=1092128050 node_paths=PackedStringArray("only_land", "never_land") instance=ExtResource("14_om0lj")]
+layout_mode = 3
+anchors_preset = 0
+offset_right = 640.0
+offset_bottom = 896.0
+mouse_filter = 2
+script = ExtResource("6_hdo4p")
+frames = Dictionary[String, Texture2D]({
+"land": ExtResource("15_f4f26"),
+"spell": ExtResource("16_768q6"),
+"unit": ExtResource("17_2hlnr")
+})
+tints = Dictionary[String, Texture2D]({
+"land": ExtResource("18_mqijd"),
+"spell": ExtResource("19_k8tol"),
+"unit": ExtResource("20_hvxv7")
+})
+only_land = [NodePath("LandTypeLine"), NodePath("LandGlyph")]
+never_land = [NodePath("TypeLine"), NodePath("Gem"), NodePath("Rules"), NodePath("EmptyMarks")]
+preview = ExtResource("13_ob2sk")
+
+[node name="Comic" type="Control" parent="InkLane2" unique_id=2054419183 node_paths=PackedStringArray("only_land", "never_land") instance=ExtResource("21_xpq1p")]
+layout_mode = 3
+anchors_preset = 0
+offset_right = 640.0
+offset_bottom = 896.0
+mouse_filter = 2
+script = ExtResource("6_hdo4p")
+frames = Dictionary[String, Texture2D]({
+"land": ExtResource("22_dpl37"),
+"spell": ExtResource("23_uv55b"),
+"unit": ExtResource("24_qqn6o")
+})
+tints = Dictionary[String, Texture2D]({
+"land": ExtResource("25_ou7gb"),
+"spell": ExtResource("26_rx5py"),
+"unit": ExtResource("27_a0usq")
+})
+band_r = "mana"
+band_g = "rarity"
+first_b = "mana"
+last_a = "mana"
+only_land = [NodePath("LandTypeLine"), NodePath("LandGlyph")]
+never_land = [NodePath("TypeLine"), NodePath("Rules"), NodePath("EmptyMarks")]
+preview = ExtResource("13_ob2sk")
+
+[node name="Glass" type="Control" parent="InkLane2" unique_id=904042730 node_paths=PackedStringArray("only_land", "never_land") instance=ExtResource("28_7ukev")]
+layout_mode = 3
+anchors_preset = 0
+offset_right = 640.0
+offset_bottom = 896.0
+mouse_filter = 2
+script = ExtResource("6_hdo4p")
+frames = Dictionary[String, Texture2D]({
+"land": ExtResource("29_mm5dt"),
+"spell": ExtResource("30_4f42s"),
+"unit": ExtResource("31_0sjk6")
+})
+tints = Dictionary[String, Texture2D]({
+"land": ExtResource("32_ygl6i"),
+"spell": ExtResource("33_ycjnp"),
+"unit": ExtResource("34_37lhc")
+})
+band_r = "mana"
+only_land = [NodePath("LandTypeLine"), NodePath("LandGem"), NodePath("LandGlyph")]
+never_land = [NodePath("TypeLine"), NodePath("Gem"), NodePath("Rules"), NodePath("EmptyMarks")]
+preview = ExtResource("13_ob2sk")
+
+[node name="Retro" type="Control" parent="InkLane2" unique_id=1324820737 node_paths=PackedStringArray("only_land", "never_land") instance=ExtResource("35_me120")]
+layout_mode = 3
+anchors_preset = 0
+offset_right = 640.0
+offset_bottom = 896.0
+mouse_filter = 2
+script = ExtResource("6_hdo4p")
+frames = Dictionary[String, Texture2D]({
+"land": ExtResource("36_rvg5t"),
+"spell": ExtResource("37_6wtto"),
+"unit": ExtResource("38_kdwxp")
+})
+tints = Dictionary[String, Texture2D]({
+"land": ExtResource("39_k8gpr"),
+"spell": ExtResource("40_efjq2"),
+"unit": ExtResource("41_3t7mt")
+})
+band_r = "paper"
+band_g = "rarity_retro"
+first_b = "paper_dark"
+last_a = ""
+only_land = [NodePath("LandTypeLine"), NodePath("LandMark")]
+never_land = [NodePath("TypeLine"), NodePath("Rules"), NodePath("EmptyMarks")]
+preview = ExtResource("13_ob2sk")
+
+[node name="TileLane1" type="SubViewport" parent="." unique_id=1728046797]
+disable_3d = true
+transparent_bg = true
+gui_disable_input = true
+gui_snap_controls_to_pixels = false
+size_2d_override = Vector2i(512, 512)
+size_2d_override_stretch = true
+render_target_update_mode = 0
+script = ExtResource("4_q733g")
+
+[node name="Tile" type="Control" parent="TileLane1" unique_id=839561363 node_paths=PackedStringArray("title", "stats", "pips", "counters", "land_gem", "kind_mark") instance=ExtResource("42_d11kr")]
+layout_mode = 3
+anchors_preset = 0
+offset_right = 512.0
+offset_bottom = 512.0
+mouse_filter = 2
+script = ExtResource("43_8lpmm")
+title = NodePath("Title")
+stats = NodePath("Stats")
+pips = [NodePath("Pip1"), NodePath("Pip2"), NodePath("Pip3"), NodePath("Pip4"), NodePath("Pip5")]
+counters = [NodePath("Counter1"), NodePath("Counter2"), NodePath("Counter3")]
+land_gem = NodePath("Land")
+kind_mark = NodePath("Kind")
+frames = Dictionary[String, Texture2D]({
+"land": ExtResource("44_dxlvt"),
+"land_token": ExtResource("45_xov4f"),
+"loyalty": ExtResource("46_a55jm"),
+"loyalty_token": ExtResource("47_8tyfj"),
+"spell": ExtResource("48_wh7on"),
+"spell_token": ExtResource("49_jfkmd"),
+"unit": ExtResource("50_niioe"),
+"unit_token": ExtResource("51_iyajj")
+})
+tints = Dictionary[String, Texture2D]({
+"land": ExtResource("52_kvtgr"),
+"land_token": ExtResource("53_aiih6"),
+"loyalty": ExtResource("54_dbikt"),
+"loyalty_token": ExtResource("55_ju8xg"),
+"spell": ExtResource("56_d1k2m"),
+"spell_token": ExtResource("57_u765o"),
+"unit": ExtResource("58_jc8h5"),
+"unit_token": ExtResource("59_67hd8")
+})
+preview = ExtResource("13_ob2sk")
+
+[node name="TileLane2" type="SubViewport" parent="." unique_id=919999536]
+disable_3d = true
+transparent_bg = true
+gui_disable_input = true
+gui_snap_controls_to_pixels = false
+size_2d_override = Vector2i(512, 512)
+size_2d_override_stretch = true
+render_target_update_mode = 0
+script = ExtResource("4_q733g")
+
+[node name="Tile" type="Control" parent="TileLane2" unique_id=167764443 node_paths=PackedStringArray("title", "stats", "pips", "counters", "land_gem", "kind_mark") instance=ExtResource("42_d11kr")]
+layout_mode = 3
+anchors_preset = 0
+offset_right = 512.0
+offset_bottom = 512.0
+mouse_filter = 2
+script = ExtResource("43_8lpmm")
+title = NodePath("Title")
+stats = NodePath("Stats")
+pips = [NodePath("Pip1"), NodePath("Pip2"), NodePath("Pip3"), NodePath("Pip4"), NodePath("Pip5")]
+counters = [NodePath("Counter1"), NodePath("Counter2"), NodePath("Counter3")]
+land_gem = NodePath("Land")
+kind_mark = NodePath("Kind")
+frames = Dictionary[String, Texture2D]({
+"land": ExtResource("44_dxlvt"),
+"land_token": ExtResource("45_xov4f"),
+"loyalty": ExtResource("46_a55jm"),
+"loyalty_token": ExtResource("47_8tyfj"),
+"spell": ExtResource("48_wh7on"),
+"spell_token": ExtResource("49_jfkmd"),
+"unit": ExtResource("50_niioe"),
+"unit_token": ExtResource("51_iyajj")
+})
+tints = Dictionary[String, Texture2D]({
+"land": ExtResource("52_kvtgr"),
+"land_token": ExtResource("53_aiih6"),
+"loyalty": ExtResource("54_dbikt"),
+"loyalty_token": ExtResource("55_ju8xg"),
+"spell": ExtResource("56_d1k2m"),
+"spell_token": ExtResource("57_u765o"),
+"unit": ExtResource("58_jc8h5"),
+"unit_token": ExtResource("59_67hd8")
+})
+preview = ExtResource("13_ob2sk")
+
+[node name="PortraitLane" type="SubViewport" parent="." unique_id=337448615]
+disable_3d = true
+transparent_bg = true
+gui_disable_input = true
+gui_snap_controls_to_pixels = false
+size = Vector2i(210, 294)
+render_target_update_mode = 0
+script = ExtResource("60_21wf7")
+looks = Dictionary[String, ShaderMaterial]({
+"borderless": ExtResource("62_ycdn8"),
+"comic": ExtResource("63_ok0nr"),
+"glass": ExtResource("64_neg2q"),
+"retro": ExtResource("65_gh2lt"),
+"standard": ExtResource("61_4ui6q")
+})
+
+[node name="Card" type="ColorRect" parent="PortraitLane" unique_id=1266656006]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+
+[node name="Placeholder" type="Node" parent="." unique_id=264174032]
+script = ExtResource("66_30hpj")
+
+[node name="Picture" type="SubViewport" parent="Placeholder" unique_id=1569631695]
+disable_3d = true
+transparent_bg = true
+msaa_2d = 2
+gui_disable_input = true
+gui_snap_controls_to_pixels = false
+size = Vector2i(512, 717)
+render_target_update_mode = 0
+
+[node name="Canvas" type="Node2D" parent="Placeholder/Picture" unique_id=948398401]
+texture_filter = 2
+material = SubResource("CanvasItemMaterial_chl0l")
+script = ExtResource("67_isewo")
+
+[node name="Tooth" type="ColorRect" parent="Placeholder/Picture" unique_id=950398283]
+material = SubResource("ShaderMaterial_kiwyw")
+offset_right = 512.0
+offset_bottom = 717.0
+
+[node name="Depth" type="SubViewport" parent="Placeholder" unique_id=1429113501]
+disable_3d = true
+transparent_bg = true
+gui_disable_input = true
+gui_snap_controls_to_pixels = false
+size = Vector2i(128, 179)
+size_2d_override = Vector2i(512, 717)
+size_2d_override_stretch = true
+render_target_update_mode = 0
+
+[node name="Canvas" type="Node2D" parent="Placeholder/Depth" unique_id=1965209915]
+material = SubResource("CanvasItemMaterial_chl0l")
+script = ExtResource("67_isewo")

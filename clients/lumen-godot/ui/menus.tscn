@@ -1,0 +1,66 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ui/menus.gd" id="1_menus"]
+[ext_resource type="Theme" path="res://ui/theme.tres" id="2_theme"]
+[ext_resource type="Resource" path="res://ui/catalog.tres" id="3_catalog"]
+[ext_resource type="Script" path="res://ui/parts/glass_panel.gd" id="4_glass_panel"]
+[ext_resource type="ShaderMaterial" path="res://ui/materials/glass.tres" id="5_glass"]
+[ext_resource type="Script" path="res://ui/parts/ui_icon.gd" id="6_ui_icon"]
+[ext_resource type="Script" path="res://ui/parts/ui_button.gd" id="7_ui_button"]
+
+[node name="Menus" type="Control"]
+script = ExtResource("1_menus")
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme = ExtResource("2_theme")
+mouse_filter = 2
+catalog = ExtResource("3_catalog")
+
+[node name="Error" type="PanelContainer" parent="."]
+unique_name_in_owner = true
+script = ExtResource("4_glass_panel")
+theme_type_variation = &"GlassNote"
+material = ExtResource("5_glass")
+visible = false
+layout_mode = 1
+anchor_left = 0.5
+anchor_right = 0.5
+offset_top = 16
+grow_horizontal = 2
+z_index = 2
+accessibility_live = 2
+
+[node name="Row" type="HBoxContainer" parent="Error"]
+theme_override_constants/separation = 13
+
+[node name="Icon" type="TextureRect" parent="Error/Row"]
+script = ExtResource("6_ui_icon")
+symbol = "warning"
+pixels = 18
+modulate = Color(1, 0.835, 0.788, 1)
+size_flags_vertical = 4
+
+[node name="Message" type="Label" parent="Error/Row"]
+unique_name_in_owner = true
+theme_type_variation = &"Alert"
+autowrap_mode = 3
+custom_minimum_size = Vector2(400, 0)
+theme_override_colors/font_color = Color(1, 0.835, 0.788, 1)
+size_flags_vertical = 4
+
+[node name="Dismiss" type="Button" parent="Error/Row"]
+unique_name_in_owner = true
+script = ExtResource("7_ui_button")
+theme_type_variation = &"RoundButton"
+symbol = "close"
+symbol_size = 14
+least = Vector2(35, 35)
+icon_alignment = 1
+grow = 1.06
+accessibility_name = "Dismiss"
+tooltip_text = "Dismiss"
+size_flags_vertical = 4
+size_flags_horizontal = 4

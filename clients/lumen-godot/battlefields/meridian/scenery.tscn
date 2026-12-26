@@ -1,0 +1,66 @@
+[gd_scene format=3]
+
+[ext_resource type="Material" path="res://battlefields/meridian/materials/sky.tres" id="1"]
+[ext_resource type="Material" path="res://battlefields/meridian/materials/dark_star.tres" id="2"]
+[ext_resource type="PackedScene" path="res://battlefields/meridian/models/sky.glb" id="3"]
+[ext_resource type="Script" path="res://battlefields/meridian/stars.gd" id="4"]
+[ext_resource type="Script" path="res://battlefields/meridian/ring.gd" id="5"]
+[ext_resource type="Material" path="res://battlefields/meridian/materials/crystal_giants.tres" id="6"]
+[ext_resource type="MultiMesh" path="res://battlefields/meridian/models/giants.multimesh" id="7"]
+[ext_resource type="Material" path="res://battlefields/meridian/materials/crystal_orbit.tres" id="8"]
+[ext_resource type="MultiMesh" path="res://battlefields/meridian/models/orbit.multimesh" id="9"]
+
+[sub_resource type="SphereMesh" id="SphereMesh_1"]
+material = ExtResource("1")
+radius = 250.0
+height = 500.0
+radial_segments = 32
+rings = 20
+
+[sub_resource type="QuadMesh" id="QuadMesh_2"]
+material = ExtResource("2")
+size = Vector2(74, 74)
+
+[node name="Scenery" type="Node3D"]
+
+[node name="Sky" type="MeshInstance3D" parent="."]
+cast_shadow = 0
+mesh = SubResource("SphereMesh_1")
+
+[node name="DarkStar" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 12.5, -92)
+cast_shadow = 0
+extra_cull_margin = 40.0
+mesh = SubResource("QuadMesh_2")
+
+[node name="Lights" parent="." instance=ExtResource("3")]
+
+[node name="Stars" parent="Lights" index="0"]
+cast_shadow = 0
+extra_cull_margin = 2.0
+script = ExtResource("4")
+
+[node name="Aurora" parent="Lights" index="1"]
+cast_shadow = 0
+extra_cull_margin = 4.0
+
+[node name="Constellations" parent="Lights" index="2"]
+cast_shadow = 0
+extra_cull_margin = 4.0
+
+[node name="Ring" type="Node3D" parent="."]
+script = ExtResource("5")
+
+[node name="Giants" type="MultiMeshInstance3D" parent="Ring"]
+material_override = ExtResource("6")
+cast_shadow = 0
+extra_cull_margin = 1.0
+multimesh = ExtResource("7")
+
+[node name="Orbit" type="MultiMeshInstance3D" parent="Ring"]
+material_override = ExtResource("8")
+cast_shadow = 0
+custom_aabb = AABB(-22, -9, -22, 44, 13, 44)
+multimesh = ExtResource("9")
+
+[editable path="Lights"]

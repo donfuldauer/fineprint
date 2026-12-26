@@ -1,0 +1,27 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ui/hud/inspector.gd" id="1_inspector"]
+[ext_resource type="Script" path="res://ui/parts/glass_panel.gd" id="2_glass_panel"]
+[ext_resource type="ShaderMaterial" path="res://ui/materials/glass.tres" id="3_glass"]
+
+[node name="Inspector" type="BoxContainer"]
+script = ExtResource("1_inspector")
+theme_override_constants/separation = 10
+mouse_filter = 2
+
+[node name="Card" type="VBoxContainer" parent="."]
+unique_name_in_owner = true
+mouse_filter = 2
+
+[node name="Glass" type="PanelContainer" parent="."]
+unique_name_in_owner = true
+script = ExtResource("2_glass_panel")
+theme_type_variation = &"GlassNote"
+material = ExtResource("3_glass")
+size_flags_vertical = 0
+mouse_filter = 2
+
+[node name="Side" type="VBoxContainer" parent="Glass"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(176, 0)
+theme_override_constants/separation = 8

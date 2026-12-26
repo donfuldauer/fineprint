@@ -1,0 +1,72 @@
+[gd_scene format=3 uid="uid://b3cohy0uopjdh"]
+
+[ext_resource type="Script" path="res://vfx/particles/spray.gd" id="layer"]
+[ext_resource type="QuadMesh" path="res://vfx/particles/light_quad.tres" id="light"]
+[ext_resource type="QuadMesh" path="res://vfx/particles/matter_quad.tres" id="matter"]
+[ext_resource type="Script" path="res://vfx/particles/puff.gd" id="puff"]
+[ext_resource type="Shader" path="res://vfx/particles/spray.gdshader" id="spray"]
+
+[sub_resource type="ShaderMaterial" id="Shards"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 18
+shader_parameter/sprite_b = 19
+shader_parameter/sprite_c = 20
+shader_parameter/mode = 3
+shader_parameter/color_a = Color(0.7457, 0.9688, 1.122, 1)
+shader_parameter/color_b = Color(0.3098, 0.5255, 0.9255, 1)
+shader_parameter/glows = false
+shader_parameter/size = Vector2(0.06, 0.163)
+shader_parameter/spin = 10.0
+shader_parameter/life = Vector2(0.7, 1.4)
+shader_parameter/delay = Vector2(0.05, 0.45)
+shader_parameter/half_extents = Vector3(0.48, 0.03, 0.6)
+shader_parameter/outward = Vector2(0.5, 2.6)
+shader_parameter/rise = Vector2(1, 3.4)
+shader_parameter/drag = 1.0
+shader_parameter/gravity = 7.0
+shader_parameter/floor_mode = 1
+
+[sub_resource type="ShaderMaterial" id="Bubbles"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 6
+shader_parameter/color_a = Color(0.7914, 1.129, 1.261, 1)
+shader_parameter/color_b = Color(0.7914, 1.129, 1.261, 1)
+shader_parameter/size = Vector2(0.06, 0.15)
+shader_parameter/life = Vector2(0.6, 1.3)
+shader_parameter/delay = Vector2(0.1, 0.6)
+shader_parameter/half_extents = Vector3(0.48, 0.03, 0.6)
+shader_parameter/rise = Vector2(0.6, 1.8)
+shader_parameter/turbulence = 0.2
+
+[node name="DestroyU" type="Node3D"]
+script = ExtResource("puff")
+
+[node name="Shards" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 44
+lifetime = 1.85
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Shards")
+draw_pass_1 = ExtResource("matter")
+script = ExtResource("layer")
+
+[node name="Bubbles" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 24
+lifetime = 1.9
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Bubbles")
+draw_pass_1 = ExtResource("light")
+script = ExtResource("layer")

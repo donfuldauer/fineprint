@@ -1,0 +1,28 @@
+[gd_resource type="Resource" script_class="Mood" format=3]
+
+[ext_resource type="Script" path="res://core/mood.gd" id="1_u8dxg"]
+
+[resource]
+script = ExtResource("1_u8dxg")
+background = Color(0.001517635, 0.001821162, 0.01032982, 1)
+fog_color = Color(0.0060488316, 0.0036765062, 0.029556833, 1)
+fog_near = 34.0
+fog_far = 190.0
+key_color = Color(0.6724432, 0.7758222, 1, 1)
+key_intensity = 2.7
+key_position = Vector3(-7, 15, 2)
+fill_sky = Color(0.21223073, 0.2746773, 0.74540424, 1)
+fill_ground = Color(0.023153365, 0.01032982, 0.102241725, 1)
+fill_intensity = 0.85
+rim_color = Color(1, 0.43415362, 0.21586053, 1)
+rim_intensity = 1.9
+rim_position = Vector3(5, 6, -14)
+exposure = 1.05
+bloom_strength = 0.42
+bloom_radius = 0.62
+lift = Color(0.002, 0.002, 0.01, 1)
+gain = Color(1, 0.99, 1.03, 1)
+saturation = 1.08
+vignette = 0.36
+accent_a = Color(0.56078434, 0.9137255, 1, 1)
+accent_b = Color(0.78039217, 0.60784316, 1, 1)

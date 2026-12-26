@@ -1,0 +1,105 @@
+[gd_scene format=3 uid="uid://c3r8pprmoalsn"]
+
+[ext_resource type="Script" path="res://vfx/particles/spray.gd" id="layer"]
+[ext_resource type="QuadMesh" path="res://vfx/particles/light_quad.tres" id="light"]
+[ext_resource type="QuadMesh" path="res://vfx/particles/matter_quad.tres" id="matter"]
+[ext_resource type="Script" path="res://vfx/particles/puff.gd" id="puff"]
+[ext_resource type="Shader" path="res://vfx/particles/spray.gdshader" id="spray"]
+
+[sub_resource type="ShaderMaterial" id="Embers"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 2
+shader_parameter/color_a = Color(1.702, 1.538, 1.134, 1)
+shader_parameter/color_b = Color(1.612, 0.5898, 0.2055, 1)
+shader_parameter/size = Vector2(0.022, 0.06)
+shader_parameter/life = Vector2(0.6, 1.6)
+shader_parameter/delay = Vector2(0, 0.3)
+shader_parameter/radius = 0.9
+shader_parameter/rise = Vector2(1, 4.2)
+shader_parameter/drag = 1.3
+shader_parameter/turbulence = 0.3
+
+[sub_resource type="ShaderMaterial" id="Flames"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 29
+shader_parameter/sprite_b = 30
+shader_parameter/sprite_c = 10
+shader_parameter/color_a = Color(1.464, 1.018, 0.284, 1)
+shader_parameter/color_b = Color(0.7098, 0.07843, 0.03922, 1)
+shader_parameter/size = Vector2(0.18, 0.36)
+shader_parameter/grow = 0.5
+shader_parameter/life = Vector2(0.25, 0.55)
+shader_parameter/delay = Vector2(0, 0.2)
+shader_parameter/radius = 0.8
+shader_parameter/inner = 1.0
+shader_parameter/rise = Vector2(0.8, 2)
+shader_parameter/drag = 1.0
+
+[sub_resource type="ShaderMaterial" id="Smoke"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 9
+shader_parameter/sprite_b = 11
+shader_parameter/color_a = Color(0.251, 0.1882, 0.1725, 1)
+shader_parameter/color_b = Color(0.251, 0.1882, 0.1725, 1)
+shader_parameter/alpha = 0.4
+shader_parameter/glows = false
+shader_parameter/size = Vector2(0.2, 0.32)
+shader_parameter/grow = 2.0
+shader_parameter/spin = 0.7
+shader_parameter/life = Vector2(0.9, 1.5)
+shader_parameter/delay = Vector2(0.1, 0.3)
+shader_parameter/radius = 0.7
+shader_parameter/rise = Vector2(0.5, 1.1)
+
+[node name="FlourishR" type="Node3D"]
+script = ExtResource("puff")
+
+[node name="Embers" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 60
+lifetime = 1.9
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Embers")
+draw_pass_1 = ExtResource("light")
+script = ExtResource("layer")
+tone_a = 1
+tone_b = 2
+
+[node name="Flames" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 18
+lifetime = 0.75
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Flames")
+draw_pass_1 = ExtResource("light")
+script = ExtResource("layer")
+tone_a = 4
+tone_b = 3
+
+[node name="Smoke" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 6
+lifetime = 1.8
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Smoke")
+draw_pass_1 = ExtResource("matter")
+script = ExtResource("layer")
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.27, 0)

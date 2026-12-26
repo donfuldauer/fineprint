@@ -1,0 +1,70 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://lab/cards_table.gd" id="1_1ooed"]
+[ext_resource type="Shader" path="res://lab/cards_lens.gdshader" id="2_w7q2m"]
+
+[sub_resource type="Environment" id="Environment_ocnp2"]
+background_mode = 1
+background_color = Color(0.06666667, 0.08235294, 0.10980392, 1)
+ambient_light_source = 2
+ambient_light_color = Color(0.5803922, 0.6627451, 0.7921569, 1)
+ambient_light_energy = 0.35
+reflected_light_source = 1
+tonemap_mode = 3
+tonemap_exposure = 0.9259259
+tonemap_white = 16.0
+glow_enabled = true
+glow_intensity = 0.45
+glow_blend_mode = 0
+glow_hdr_scale = 1.0
+glow_hdr_luminance_cap = 40.0
+adjustment_enabled = true
+adjustment_saturation = 1.05
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_6coh7"]
+albedo_color = Color(0.23137255, 0.25490198, 0.3137255, 1)
+roughness = 0.85
+
+[sub_resource type="PlaneMesh" id="PlaneMesh_tqq8f"]
+size = Vector2(60, 60)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_7fcmo"]
+shader = ExtResource("2_w7q2m")
+
+[node name="Table" type="Node3D" unique_id=1223907268]
+script = ExtResource("1_1ooed")
+
+[node name="World" type="WorldEnvironment" parent="." unique_id=1962285527]
+environment = SubResource("Environment_ocnp2")
+
+[node name="Key" type="DirectionalLight3D" parent="." unique_id=2100132509]
+transform = Transform3D(0.6507914, 0.6468432, -0.39757326, 0, 0.5236349, 0.8519428, 0.7592566, -0.55443704, 0.3407771, -7, 15, 6)
+light_color = Color(1, 0.94509804, 0.8627451, 1)
+light_energy = 1.0185916
+shadow_enabled = true
+directional_shadow_max_distance = 40.0
+
+[node name="Rim" type="DirectionalLight3D" parent="." unique_id=180987066]
+transform = Transform3D(-0.8320503, -0.21306626, 0.5121475, 0, 0.92328703, 0.38411066, -0.5547002, 0.3195994, -0.76822126, 8, 6, -12)
+light_color = Color(0.56078434, 0.7058824, 1, 1)
+light_energy = 0.38197187
+
+[node name="Camera" type="Camera3D" parent="." unique_id=549040464]
+transform = Transform3D(1, 0, 0, 0, 0.56405836, 0.8257349, 0, -0.8257349, 0.56405836, 0, 14.2, 10.6)
+fov = 36.0
+near = 0.1
+far = 200.0
+
+[node name="Floor" type="MeshInstance3D" parent="." unique_id=478101408]
+material_override = SubResource("StandardMaterial3D_6coh7")
+mesh = SubResource("PlaneMesh_tqq8f")
+
+[node name="Lens" type="CanvasLayer" parent="." unique_id=1463500184]
+layer = -1
+
+[node name="Grade" type="ColorRect" parent="Lens" unique_id=2085917404]
+material = SubResource("ShaderMaterial_7fcmo")
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 2

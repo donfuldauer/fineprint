@@ -1,0 +1,22 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://battlefields/shared/shaders/surface.gdshader" id="1_leyds"]
+[ext_resource type="Texture2D" path="res://battlefields/ziggurat/textures/canopy.png" id="2_6fvvr"]
+[ext_resource type="Texture2D" path="res://battlefields/ziggurat/textures/environment.exr" id="3_pnhm3"]
+[ext_resource type="Texture2D" path="res://battlefields/ziggurat/textures/grain.png" id="4_4h6by"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_leyds")
+shader_parameter/environment = ExtResource("3_pnhm3")
+shader_parameter/reflection = 0.55
+shader_parameter/grain = ExtResource("4_4h6by")
+shader_parameter/grain_scale = 0.42
+shader_parameter/relief = 1.0
+shader_parameter/roughness = null
+shader_parameter/moss = Color(0.32272613, 0.38857287, 0.16007765, 1)
+shader_parameter/wet = null
+shader_parameter/highlight = null
+shader_parameter/canopy = ExtResource("2_6fvvr")
+shader_parameter/canopy_amount = 0.85
+shader_parameter/canopy_kind = null

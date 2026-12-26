@@ -1,0 +1,220 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://battlefields/ziggurat/props/guardian.gd" id="1_3kr51"]
+[ext_resource type="PackedScene" path="res://battlefields/ziggurat/models/idol.glb" id="2_vh0l5"]
+[ext_resource type="QuadMesh" path="res://battlefields/shared/particles/halo.tres" id="3_wko22"]
+[ext_resource type="Script" path="res://battlefields/shared/halo.gd" id="4_ka37v"]
+[ext_resource type="Shader" path="res://battlefields/shared/particles/burst.gdshader" id="5_gq76m"]
+[ext_resource type="QuadMesh" path="res://battlefields/shared/particles/smoke.tres" id="6_vsbhi"]
+[ext_resource type="Script" path="res://battlefields/shared/burst.gd" id="7_dcq6y"]
+[ext_resource type="QuadMesh" path="res://battlefields/shared/particles/chip.tres" id="8_qyoy2"]
+[ext_resource type="QuadMesh" path="res://battlefields/shared/particles/glow.tres" id="9_oldpb"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_4u3tu"]
+shader = ExtResource("5_gq76m")
+shader_parameter/direction = Vector3(0.3, -0.3, 0.8)
+shader_parameter/spread = 0.8
+shader_parameter/speed = Vector2(0.3, 1)
+shader_parameter/from = null
+shader_parameter/size = Vector2(0.12, 0.3)
+shader_parameter/life = Vector2(0.8, 1.7)
+shader_parameter/grow = 1.2
+shader_parameter/gravity = 0.0
+shader_parameter/drag = 0.8
+shader_parameter/bounce = null
+shader_parameter/floor_height = null
+shader_parameter/fade_in = null
+shader_parameter/tumbles = null
+shader_parameter/breeze = 0.4
+shader_parameter/roll = 0.12
+shader_parameter/streaks = null
+shader_parameter/color_a = Color(1, 0.90910774, 0.7533642, 0.6)
+shader_parameter/color_b = null
+shader_parameter/color_c = null
+shader_parameter/color_d = null
+shader_parameter/color_count = null
+shader_parameter/brightness = 0.36
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_ribo1"]
+shader = ExtResource("5_gq76m")
+shader_parameter/direction = Vector3(0.3, 0.3, 0.8)
+shader_parameter/spread = 0.8
+shader_parameter/speed = Vector2(0.5, 1.8)
+shader_parameter/from = null
+shader_parameter/size = Vector2(0.02, 0.06)
+shader_parameter/life = Vector2(0.9, 1.8)
+shader_parameter/grow = null
+shader_parameter/gravity = 8.0
+shader_parameter/drag = 1.8
+shader_parameter/bounce = 0.4
+shader_parameter/floor_height = -0.3
+shader_parameter/fade_in = null
+shader_parameter/tumbles = true
+shader_parameter/breeze = 0.8
+shader_parameter/roll = null
+shader_parameter/streaks = null
+shader_parameter/color_a = Color(0.91537565, 0.8317741, 0.6885232, 1)
+shader_parameter/color_b = Color(0.7645369, 0.6885232, 0.558959, 1)
+shader_parameter/color_c = Color(1, 0.91537565, 0.7645369, 1)
+shader_parameter/color_d = null
+shader_parameter/color_count = 3
+shader_parameter/brightness = 0.44
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_u6yuf"]
+shader = ExtResource("5_gq76m")
+shader_parameter/direction = Vector3(0.45, 0.35, 0.9)
+shader_parameter/spread = 0.4
+shader_parameter/speed = Vector2(1.2, 3.4)
+shader_parameter/from = null
+shader_parameter/size = Vector2(0.03, 0.07)
+shader_parameter/life = Vector2(1, 2.2)
+shader_parameter/grow = null
+shader_parameter/gravity = -0.2
+shader_parameter/drag = 1.4
+shader_parameter/bounce = null
+shader_parameter/floor_height = null
+shader_parameter/fade_in = null
+shader_parameter/tumbles = null
+shader_parameter/breeze = null
+shader_parameter/roll = null
+shader_parameter/streaks = null
+shader_parameter/color_a = Color(0.5370987, 1, 0.80946815, 1)
+shader_parameter/color_b = null
+shader_parameter/color_c = null
+shader_parameter/color_d = null
+shader_parameter/color_count = null
+shader_parameter/brightness = 2.6
+
+[sub_resource type="ConvexPolygonShape3D" id="ConvexPolygonShape3D_tcnj0"]
+points = PackedVector3Array(0, 1.05, 0, 0, -1.05, 0, 0.525, 0.9093266, 0, 0.4247339, 0.9093266, 0.26450336, 0.16223392, 0.9093266, 0.42797545, -0.16223392, 0.9093266, 0.42797545, -0.4247339, 0.9093266, 0.26450336, -0.525, 0.9093266, 5.510911e-17, -0.4247339, 0.9093266, -0.26450336, -0.16223392, 0.9093266, -0.42797545, 0.16223392, 0.9093266, -0.42797545, 0.4247339, 0.9093266, -0.26450336, 0.9093266, 0.525, 0, 0.73566073, 0.525, 0.45813325, 0.2809974, 0.525, 0.7412752, -0.2809974, 0.525, 0.7412752, -0.73566073, 0.525, 0.45813325, -0.9093266, 0.525, 9.545177e-17, -0.73566073, 0.525, -0.45813325, -0.2809974, 0.525, -0.7412752, 0.2809974, 0.525, -0.7412752, 0.73566073, 0.525, -0.45813325, 1.05, 6.4293956e-17, 0, 0.8494678, 6.4293956e-17, 0.5290067, 0.32446784, 6.4293956e-17, 0.8559509, -0.32446784, 6.4293956e-17, 0.8559509, -0.8494678, 6.4293956e-17, 0.5290067, -1.05, 6.4293956e-17, 1.1021822e-16, -0.8494678, 6.4293956e-17, -0.5290067, -0.32446784, 6.4293956e-17, -0.8559509, 0.32446784, 6.4293956e-17, -0.8559509, 0.8494678, 6.4293956e-17, -0.5290067, 0.9093266, -0.525, 0, 0.73566073, -0.525, 0.45813325, 0.2809974, -0.525, 0.7412752, -0.2809974, -0.525, 0.7412752, -0.73566073, -0.525, 0.45813325, -0.9093266, -0.525, 9.545177e-17, -0.73566073, -0.525, -0.45813325, -0.2809974, -0.525, -0.7412752, 0.2809974, -0.525, -0.7412752, 0.73566073, -0.525, -0.45813325, 0.525, -0.9093266, 0, 0.4247339, -0.9093266, 0.26450336, 0.16223392, -0.9093266, 0.42797545, -0.16223392, -0.9093266, 0.42797545, -0.4247339, -0.9093266, 0.26450336, -0.525, -0.9093266, 5.510911e-17, -0.4247339, -0.9093266, -0.26450336, -0.16223392, -0.9093266, -0.42797545, 0.16223392, -0.9093266, -0.42797545, 0.4247339, -0.9093266, -0.26450336)
+
+[sub_resource type="Animation" id="Animation_sfdvx"]
+length = 14.0
+loop_mode = 1
+tracks/0/type = "value"
+tracks/0/imported = false
+tracks/0/enabled = true
+tracks/0/path = NodePath(".:gaze")
+tracks/0/interp = 1
+tracks/0/loop_wrap = true
+tracks/0/keys = {
+"times": PackedFloat32Array(0, 0.1, 0.2, 0.35, 0.6, 1.4, 1.5, 1.6, 1.75, 2, 2.8, 2.9, 3, 3.15, 3.4, 4.2, 4.3, 4.4, 4.55, 4.8, 5.6, 5.7, 5.8, 5.95, 6.2, 7, 7.1, 7.2, 7.35, 7.6, 8.4, 8.5, 8.6, 8.75, 9, 9.8, 9.9, 10, 10.15, 10.4, 11.2, 11.3, 11.4, 11.55, 11.8, 12.6, 12.7, 12.8, 12.95, 13.2, 14),
+"transitions": PackedFloat32Array(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1),
+"update": 0,
+"values": [-0.3366801249235978, -0.18972054696427695, -0.02267455308219199, 0.09790432303805766, 0.1620821063443499, 0.18051505139192728, 0.2871560149939869, 0.3456818167030768, 0.387927519399186, 0.41041268131551634, 0.4168708001946232, 0.06687034594183933, -0.1252139759902835, -0.2638662783929665, -0.33766359434774285, -0.35885943190356767, -0.31576428023114783, -0.29211315953408684, -0.27504106168629866, -0.26595448341062694, -0.2633446644141278, 0.06821895491405866, 0.25018492730681763, 0.3815334974421495, 0.45144342149327443, 0.4715227343321825, 0.28657905726130184, 0.1850798152627865, 0.11181457709205078, 0.0728193506436287, 0.061619261933629176, -0.190822323658081, -0.32936520326483765, -0.42936966508532165, -0.4825967715809641, -0.4978844969982352, -0.20494203906596803, -0.044171809446755, 0.071877029262679, 0.13364371231098918, 0.1513841485764001, 0.27849999496762823, 0.34826265059907513, 0.39861945602561943, 0.4254217306084321, 0.4331197972770362, 0.08579502984438636, -0.1048208440263034, -0.24241317598148476, -0.3156463255094402, -0.3366801249235978]
+}
+tracks/1/type = "value"
+tracks/1/imported = false
+tracks/1/enabled = true
+tracks/1/path = NodePath(".:blink")
+tracks/1/interp = 0
+tracks/1/loop_wrap = true
+tracks/1/keys = {
+"times": PackedFloat32Array(0, 0.78, 0.96, 4.18, 4.36, 7.58, 7.76, 10.98, 11.16),
+"transitions": PackedFloat32Array(1, 1, 1, 1, 1, 1, 1, 1, 1),
+"update": 1,
+"values": [0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0]
+}
+
+[sub_resource type="AnimationLibrary" id="AnimationLibrary_dsx2o"]
+_data = {
+&"awake": SubResource("Animation_sfdvx")
+}
+
+[node name="Guardian" type="Node3D" unique_id=1847908447]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -11, -0.2, -5.75)
+script = ExtResource("1_3kr51")
+
+[node name="Model" parent="." unique_id=613927408 instance=ExtResource("2_vh0l5")]
+transform = Transform3D(0.85384613, -0.10295621, 0.46983704, -0.21937512, 0.7685585, 0.5670912, -0.4280437, -0.5992645, 0.6465762, 0, 0, 0)
+
+[node name="EyeL" parent="Model/Idol/SocketL/BallL" parent_id_path=PackedInt32Array(613927408, 1517720336) index="0" unique_id=1424693329]
+cast_shadow = 0
+
+[node name="PupilL" parent="Model/Idol/SocketL/BallL" parent_id_path=PackedInt32Array(613927408, 1517720336) index="1" unique_id=330049366]
+cast_shadow = 0
+
+[node name="EyeR" parent="Model/Idol/SocketR/BallR" parent_id_path=PackedInt32Array(613927408, 910390480) index="0" unique_id=1895460426]
+cast_shadow = 0
+
+[node name="PupilR" parent="Model/Idol/SocketR/BallR" parent_id_path=PackedInt32Array(613927408, 910390480) index="1" unique_id=1858157929]
+cast_shadow = 0
+
+[node name="Light" type="OmniLight3D" parent="." unique_id=2021607288]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.1000004, 1.5, 1.0500002)
+visible = false
+light_color = Color(0.27450982, 1, 0.61960787, 1)
+light_energy = 0.0
+omni_range = 9.0
+omni_attenuation = 1.8
+
+[node name="Halo" type="MeshInstance3D" parent="." unique_id=546739711]
+transform = Transform3D(1.3, 0, 0, 0, 1.3, 0, 0, 0, 1.3, 0.39999962, 1.2, 0.6500001)
+visible = false
+cast_shadow = 0
+instance_shader_parameters/tint = Vector4(0.055, 0.22, 0.1364, 1)
+mesh = ExtResource("3_wko22")
+script = ExtResource("4_ka37v")
+color = Color(0.055, 0.22, 0.1364, 0.22)
+size = 1.3
+level = 0.0
+
+[node name="Dust" type="GPUParticles3D" parent="." unique_id=1901020025]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.19999981, 1.4000001, 0.3499999)
+cast_shadow = 0
+emitting = false
+amount = 14
+lifetime = 1.7
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-15, -8, -15, 50, 25, 40)
+process_material = SubResource("ShaderMaterial_4u3tu")
+draw_pass_1 = ExtResource("6_vsbhi")
+script = ExtResource("7_dcq6y")
+
+[node name="Chips" type="GPUParticles3D" parent="." unique_id=1175288765]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.19999981, 1.5, 0.3499999)
+cast_shadow = 0
+emitting = false
+amount = 14
+lifetime = 1.8
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-15, -8, -15, 50, 25, 40)
+process_material = SubResource("ShaderMaterial_ribo1")
+draw_pass_1 = ExtResource("8_qyoy2")
+script = ExtResource("7_dcq6y")
+
+[node name="Moths" type="GPUParticles3D" parent="." unique_id=1108849570]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.25, 0.45, 0.5)
+cast_shadow = 0
+emitting = false
+amount = 26
+lifetime = 2.2
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-15, -8, -15, 50, 25, 40)
+process_material = SubResource("ShaderMaterial_u6yuf")
+draw_pass_1 = ExtResource("9_oldpb")
+script = ExtResource("7_dcq6y")
+
+[node name="Hit" type="StaticBody3D" parent="." unique_id=1123881554]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.05000019, 0.9, -0.099999905)
+collision_layer = 4
+collision_mask = 0
+metadata/label = "Stone guardian"
+
+[node name="Shape" type="CollisionShape3D" parent="Hit" unique_id=2135714004]
+shape = SubResource("ConvexPolygonShape3D_tcnj0")
+
+[node name="Motion" type="AnimationPlayer" parent="." unique_id=1523661444]
+libraries/ = SubResource("AnimationLibrary_dsx2o")
+autoplay = &"awake"
+
+[editable path="Model"]

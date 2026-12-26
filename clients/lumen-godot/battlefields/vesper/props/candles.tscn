@@ -1,0 +1,614 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://battlefields/vesper/props/candles.gd" id="1_parn6"]
+[ext_resource type="ArrayMesh" path="res://battlefields/vesper/models/wax.mesh" id="2_afcym"]
+[ext_resource type="Script" path="res://battlefields/vesper/props/candle_cluster.gd" id="3_3ditj"]
+[ext_resource type="QuadMesh" path="res://battlefields/shared/particles/flame.tres" id="4_nvyma"]
+[ext_resource type="Script" path="res://battlefields/vesper/props/flame.gd" id="5_xagxg"]
+[ext_resource type="QuadMesh" path="res://battlefields/shared/particles/halo.tres" id="6_t0q0b"]
+[ext_resource type="Shader" path="res://battlefields/shared/particles/burst.gdshader" id="7_ugjte"]
+[ext_resource type="QuadMesh" path="res://battlefields/shared/particles/smoke.tres" id="8_8mcec"]
+[ext_resource type="Script" path="res://battlefields/shared/burst.gd" id="9_6n265"]
+[ext_resource type="QuadMesh" path="res://battlefields/shared/particles/glow.tres" id="10_oyek0"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_tlwwm"]
+shader = ExtResource("7_ugjte")
+shader_parameter/direction = Vector3(0.1, 1, 0)
+shader_parameter/spread = 0.18
+shader_parameter/speed = Vector2(0.35, 0.8)
+shader_parameter/from = 0.01
+shader_parameter/size = Vector2(0.04, 0.07)
+shader_parameter/life = Vector2(1.1, 2)
+shader_parameter/grow = 3.2
+shader_parameter/gravity = 0.0
+shader_parameter/drag = 0.5
+shader_parameter/breeze = 0.4
+shader_parameter/roll = 0.12
+shader_parameter/color_a = Color(0.6180314, 0.60124344, 0.64995646, 0.5)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_ox6h6"]
+shader = ExtResource("7_ugjte")
+shader_parameter/direction = Vector3(0, 1, 0)
+shader_parameter/spread = 0.8
+shader_parameter/speed = Vector2(0.3, 1.1)
+shader_parameter/from = 0.05
+shader_parameter/size = Vector2(0.012, 0.028)
+shader_parameter/life = Vector2(0.4, 0.9)
+shader_parameter/gravity = 1.0
+shader_parameter/drag = 0.8
+shader_parameter/color_a = Color(1, 0.735357, 0.44506076, 1)
+shader_parameter/brightness = 3.0
+
+[sub_resource type="ConvexPolygonShape3D" id="ConvexPolygonShape3D_vsgb8"]
+points = PackedVector3Array(0, 0.6, 0, 0, -0.6, 0, 0.25, 0.51961523, 0, 0.20225425, 0.51961523, 0.14694631, 0.07725425, 0.51961523, 0.23776414, -0.07725425, 0.51961523, 0.23776414, -0.20225425, 0.51961523, 0.14694631, -0.25, 0.51961523, 3.061617e-17, -0.20225425, 0.51961523, -0.14694631, -0.07725425, 0.51961523, -0.23776414, 0.07725425, 0.51961523, -0.23776414, 0.20225425, 0.51961523, -0.14694631, 0.4330127, 0.3, 0, 0.35031465, 0.3, 0.25451848, 0.13380828, 0.3, 0.41181955, -0.13380828, 0.3, 0.41181955, -0.35031465, 0.3, 0.25451848, -0.4330127, 0.3, 5.3028762e-17, -0.35031465, 0.3, -0.25451848, -0.13380828, 0.3, -0.41181955, 0.13380828, 0.3, -0.41181955, 0.35031465, 0.3, -0.25451848, 0.5, 3.6739406e-17, 0, 0.4045085, 3.6739406e-17, 0.29389262, 0.1545085, 3.6739406e-17, 0.47552827, -0.1545085, 3.6739406e-17, 0.47552827, -0.4045085, 3.6739406e-17, 0.29389262, -0.5, 3.6739406e-17, 6.123234e-17, -0.4045085, 3.6739406e-17, -0.29389262, -0.1545085, 3.6739406e-17, -0.47552827, 0.1545085, 3.6739406e-17, -0.47552827, 0.4045085, 3.6739406e-17, -0.29389262, 0.4330127, -0.3, 0, 0.35031465, -0.3, 0.25451848, 0.13380828, -0.3, 0.41181955, -0.13380828, -0.3, 0.41181955, -0.35031465, -0.3, 0.25451848, -0.4330127, -0.3, 5.3028762e-17, -0.35031465, -0.3, -0.25451848, -0.13380828, -0.3, -0.41181955, 0.13380828, -0.3, -0.41181955, 0.35031465, -0.3, -0.25451848, 0.25, -0.51961523, 0, 0.20225425, -0.51961523, 0.14694631, 0.07725425, -0.51961523, 0.23776414, -0.07725425, -0.51961523, 0.23776414, -0.20225425, -0.51961523, 0.14694631, -0.25, -0.51961523, 3.061617e-17, -0.20225425, -0.51961523, -0.14694631, -0.07725425, -0.51961523, -0.23776414, 0.07725425, -0.51961523, -0.23776414, 0.20225425, -0.51961523, -0.14694631)
+
+[sub_resource type="ConvexPolygonShape3D" id="ConvexPolygonShape3D_dp2ti"]
+points = PackedVector3Array(0, 0.6, 0, 0, -0.6, 0, 0.25, 0.51961523, 0, 0.20225425, 0.51961523, 0.14694631, 0.07725425, 0.51961523, 0.23776414, -0.07725425, 0.51961523, 0.23776414, -0.20225425, 0.51961523, 0.14694631, -0.25, 0.51961523, 3.061617e-17, -0.20225425, 0.51961523, -0.14694631, -0.07725425, 0.51961523, -0.23776414, 0.07725425, 0.51961523, -0.23776414, 0.20225425, 0.51961523, -0.14694631, 0.4330127, 0.3, 0, 0.35031465, 0.3, 0.25451848, 0.13380828, 0.3, 0.41181955, -0.13380828, 0.3, 0.41181955, -0.35031465, 0.3, 0.25451848, -0.4330127, 0.3, 5.3028762e-17, -0.35031465, 0.3, -0.25451848, -0.13380828, 0.3, -0.41181955, 0.13380828, 0.3, -0.41181955, 0.35031465, 0.3, -0.25451848, 0.5, 3.6739406e-17, 0, 0.4045085, 3.6739406e-17, 0.29389262, 0.1545085, 3.6739406e-17, 0.47552827, -0.1545085, 3.6739406e-17, 0.47552827, -0.4045085, 3.6739406e-17, 0.29389262, -0.5, 3.6739406e-17, 6.123234e-17, -0.4045085, 3.6739406e-17, -0.29389262, -0.1545085, 3.6739406e-17, -0.47552827, 0.1545085, 3.6739406e-17, -0.47552827, 0.4045085, 3.6739406e-17, -0.29389262, 0.4330127, -0.3, 0, 0.35031465, -0.3, 0.25451848, 0.13380828, -0.3, 0.41181955, -0.13380828, -0.3, 0.41181955, -0.35031465, -0.3, 0.25451848, -0.4330127, -0.3, 5.3028762e-17, -0.35031465, -0.3, -0.25451848, -0.13380828, -0.3, -0.41181955, 0.13380828, -0.3, -0.41181955, 0.35031465, -0.3, -0.25451848, 0.25, -0.51961523, 0, 0.20225425, -0.51961523, 0.14694631, 0.07725425, -0.51961523, 0.23776414, -0.07725425, -0.51961523, 0.23776414, -0.20225425, -0.51961523, 0.14694631, -0.25, -0.51961523, 3.061617e-17, -0.20225425, -0.51961523, -0.14694631, -0.07725425, -0.51961523, -0.23776414, 0.07725425, -0.51961523, -0.23776414, 0.20225425, -0.51961523, -0.14694631)
+
+[sub_resource type="ConvexPolygonShape3D" id="ConvexPolygonShape3D_qvdww"]
+points = PackedVector3Array(0, 0.6, 0, 0, -0.6, 0, 0.25, 0.51961523, 0, 0.20225425, 0.51961523, 0.14694631, 0.07725425, 0.51961523, 0.23776414, -0.07725425, 0.51961523, 0.23776414, -0.20225425, 0.51961523, 0.14694631, -0.25, 0.51961523, 3.061617e-17, -0.20225425, 0.51961523, -0.14694631, -0.07725425, 0.51961523, -0.23776414, 0.07725425, 0.51961523, -0.23776414, 0.20225425, 0.51961523, -0.14694631, 0.4330127, 0.3, 0, 0.35031465, 0.3, 0.25451848, 0.13380828, 0.3, 0.41181955, -0.13380828, 0.3, 0.41181955, -0.35031465, 0.3, 0.25451848, -0.4330127, 0.3, 5.3028762e-17, -0.35031465, 0.3, -0.25451848, -0.13380828, 0.3, -0.41181955, 0.13380828, 0.3, -0.41181955, 0.35031465, 0.3, -0.25451848, 0.5, 3.6739406e-17, 0, 0.4045085, 3.6739406e-17, 0.29389262, 0.1545085, 3.6739406e-17, 0.47552827, -0.1545085, 3.6739406e-17, 0.47552827, -0.4045085, 3.6739406e-17, 0.29389262, -0.5, 3.6739406e-17, 6.123234e-17, -0.4045085, 3.6739406e-17, -0.29389262, -0.1545085, 3.6739406e-17, -0.47552827, 0.1545085, 3.6739406e-17, -0.47552827, 0.4045085, 3.6739406e-17, -0.29389262, 0.4330127, -0.3, 0, 0.35031465, -0.3, 0.25451848, 0.13380828, -0.3, 0.41181955, -0.13380828, -0.3, 0.41181955, -0.35031465, -0.3, 0.25451848, -0.4330127, -0.3, 5.3028762e-17, -0.35031465, -0.3, -0.25451848, -0.13380828, -0.3, -0.41181955, 0.13380828, -0.3, -0.41181955, 0.35031465, -0.3, -0.25451848, 0.25, -0.51961523, 0, 0.20225425, -0.51961523, 0.14694631, 0.07725425, -0.51961523, 0.23776414, -0.07725425, -0.51961523, 0.23776414, -0.20225425, -0.51961523, 0.14694631, -0.25, -0.51961523, 3.061617e-17, -0.20225425, -0.51961523, -0.14694631, -0.07725425, -0.51961523, -0.23776414, 0.07725425, -0.51961523, -0.23776414, 0.20225425, -0.51961523, -0.14694631)
+
+[sub_resource type="ConvexPolygonShape3D" id="ConvexPolygonShape3D_exd5j"]
+points = PackedVector3Array(0, 0.6, 0, 0, -0.6, 0, 0.25, 0.51961523, 0, 0.20225425, 0.51961523, 0.14694631, 0.07725425, 0.51961523, 0.23776414, -0.07725425, 0.51961523, 0.23776414, -0.20225425, 0.51961523, 0.14694631, -0.25, 0.51961523, 3.061617e-17, -0.20225425, 0.51961523, -0.14694631, -0.07725425, 0.51961523, -0.23776414, 0.07725425, 0.51961523, -0.23776414, 0.20225425, 0.51961523, -0.14694631, 0.4330127, 0.3, 0, 0.35031465, 0.3, 0.25451848, 0.13380828, 0.3, 0.41181955, -0.13380828, 0.3, 0.41181955, -0.35031465, 0.3, 0.25451848, -0.4330127, 0.3, 5.3028762e-17, -0.35031465, 0.3, -0.25451848, -0.13380828, 0.3, -0.41181955, 0.13380828, 0.3, -0.41181955, 0.35031465, 0.3, -0.25451848, 0.5, 3.6739406e-17, 0, 0.4045085, 3.6739406e-17, 0.29389262, 0.1545085, 3.6739406e-17, 0.47552827, -0.1545085, 3.6739406e-17, 0.47552827, -0.4045085, 3.6739406e-17, 0.29389262, -0.5, 3.6739406e-17, 6.123234e-17, -0.4045085, 3.6739406e-17, -0.29389262, -0.1545085, 3.6739406e-17, -0.47552827, 0.1545085, 3.6739406e-17, -0.47552827, 0.4045085, 3.6739406e-17, -0.29389262, 0.4330127, -0.3, 0, 0.35031465, -0.3, 0.25451848, 0.13380828, -0.3, 0.41181955, -0.13380828, -0.3, 0.41181955, -0.35031465, -0.3, 0.25451848, -0.4330127, -0.3, 5.3028762e-17, -0.35031465, -0.3, -0.25451848, -0.13380828, -0.3, -0.41181955, 0.13380828, -0.3, -0.41181955, 0.35031465, -0.3, -0.25451848, 0.25, -0.51961523, 0, 0.20225425, -0.51961523, 0.14694631, 0.07725425, -0.51961523, 0.23776414, -0.07725425, -0.51961523, 0.23776414, -0.20225425, -0.51961523, 0.14694631, -0.25, -0.51961523, 3.061617e-17, -0.20225425, -0.51961523, -0.14694631, -0.07725425, -0.51961523, -0.23776414, 0.07725425, -0.51961523, -0.23776414, 0.20225425, -0.51961523, -0.14694631)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_wpf6u"]
+shader = ExtResource("7_ugjte")
+shader_parameter/direction = Vector3(0, 1, 0)
+shader_parameter/spread = 0.35
+shader_parameter/speed = Vector2(0.5, 1.8)
+shader_parameter/from = 0.05
+shader_parameter/size = Vector2(0.03, 0.085)
+shader_parameter/life = Vector2(2.2, 4.6)
+shader_parameter/gravity = -0.12
+shader_parameter/drag = 0.5
+shader_parameter/color_a = Color(0.58383155, 0.86504203, 1, 1)
+shader_parameter/brightness = 2.2
+
+[node name="Candles" type="Node3D" unique_id=2093617590]
+script = ExtResource("1_parn6")
+
+[node name="Wax" type="MeshInstance3D" parent="." unique_id=906595684]
+layers = 2
+mesh = ExtResource("2_afcym")
+
+[node name="LeftFar" type="Node3D" parent="." unique_id=628222427]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9.72, -0.06, -1.75)
+script = ExtResource("3_3ditj")
+
+[node name="Flames" type="Node3D" parent="LeftFar" unique_id=896565504]
+
+[node name="Flame0" type="MeshInstance3D" parent="LeftFar/Flames" unique_id=947379255]
+transform = Transform3D(0.0819, 0, 0, 0, 0.0819, 0, 0, 0, 0.0819, 0, 0.7719, 0)
+cast_shadow = 0
+instance_shader_parameters/tint = Vector4(1, 0.86, 0.7, 1)
+mesh = ExtResource("4_nvyma")
+script = ExtResource("5_xagxg")
+color = Color(1, 0.86, 0.7, 1)
+size = 0.0819
+
+[node name="Flame1" type="MeshInstance3D" parent="LeftFar/Flames" unique_id=626342820]
+transform = Transform3D(0.0792, 0, 0, 0, 0.0792, 0, 0, 0, 0.0792, -0.098299995, 0.49539998, 0.0901)
+cast_shadow = 0
+instance_shader_parameters/tint = Vector4(1, 0.86, 0.7, 1)
+mesh = ExtResource("4_nvyma")
+script = ExtResource("5_xagxg")
+rhythm = 0.6057
+color = Color(1, 0.86, 0.7, 1)
+size = 0.0792
+
+[node name="Flame2" type="MeshInstance3D" parent="LeftFar/Flames" unique_id=773926920]
+transform = Transform3D(0.0844, 0, 0, 0, 0.0844, 0, 0, 0, 0.0844, 0.0165, 0.5123, -0.18789999)
+cast_shadow = 0
+instance_shader_parameters/tint = Vector4(1, 0.86, 0.7, 1)
+mesh = ExtResource("4_nvyma")
+script = ExtResource("5_xagxg")
+rhythm = 0.2313
+color = Color(1, 0.86, 0.7, 1)
+size = 0.0844
+
+[node name="Flame3" type="MeshInstance3D" parent="LeftFar/Flames" unique_id=128618597]
+transform = Transform3D(0.0795, 0, 0, 0, 0.0795, 0, 0, 0, 0.0795, 0.1405, 0.3958, 0.18329999)
+cast_shadow = 0
+instance_shader_parameters/tint = Vector4(1, 0.86, 0.7, 1)
+mesh = ExtResource("4_nvyma")
+script = ExtResource("5_xagxg")
+rhythm = 0.8370000000000001
+color = Color(1, 0.86, 0.7, 1)
+size = 0.0795
+
+[node name="Flame4" type="MeshInstance3D" parent="LeftFar/Flames" unique_id=1312277585]
+transform = Transform3D(0.0912, 0, 0, 0, 0.0912, 0, 0, 0, 0.0912, -0.2626, 0.50409997, -0.0464)
+cast_shadow = 0
+instance_shader_parameters/tint = Vector4(1, 0.86, 0.7, 1)
+mesh = ExtResource("4_nvyma")
+script = ExtResource("5_xagxg")
+rhythm = 0.4627
+color = Color(1, 0.86, 0.7, 1)
+size = 0.0912
+
+[node name="Flame5" type="MeshInstance3D" parent="LeftFar/Flames" unique_id=576288197]
+transform = Transform3D(0.0876, 0, 0, 0, 0.0876, 0, 0, 0, 0.0876, 0.2516, 0.3613, -0.16)
+cast_shadow = 0
+instance_shader_parameters/tint = Vector4(1, 0.86, 0.7, 1)
+mesh = ExtResource("4_nvyma")
+script = ExtResource("5_xagxg")
+rhythm = 0.0884
+color = Color(1, 0.86, 0.7, 1)
+size = 0.0876
+
+[node name="Flame6" type="MeshInstance3D" parent="LeftFar/Flames" unique_id=1624387020]
+transform = Transform3D(0.0856, 0, 0, 0, 0.0856, 0, 0, 0, 0.0856, -0.0848, 0.35599998, 0.3154)
+cast_shadow = 0
+instance_shader_parameters/tint = Vector4(1, 0.86, 0.7, 1)
+mesh = ExtResource("4_nvyma")
+script = ExtResource("5_xagxg")
+rhythm = 0.6940000000000001
+color = Color(1, 0.86, 0.7, 1)
+size = 0.08560000000000001
+
+[node name="Halo" type="MeshInstance3D" parent="LeftFar" unique_id=858793241]
+transform = Transform3D(1.25, 0, 0, 0, 1.25, 0, 0, 0, 1.25, 0, 0.75, 0)
+cast_shadow = 0
+instance_shader_parameters/tint = Vector4(0.34, 0.145, 0.04, 1)
+mesh = ExtResource("6_t0q0b")
+script = ExtResource("5_xagxg")
+flicker = 0.16
+rhythm = 0.31970000000000004
+color = Color(0.34, 0.145, 0.04, 1)
+size = 1.25
+
+[node name="Lamp" type="OmniLight3D" parent="LeftFar" unique_id=1474879739]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.2, 0)
+light_color = Color(1, 0.735357, 0.46135613, 1)
+light_energy = 1.445
+light_cull_mask = 2
+omni_range = 6.0
+omni_attenuation = 1.8
+
+[node name="Smoke" type="GPUParticles3D" parent="LeftFar" unique_id=482958461]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.6, 0)
+cast_shadow = 0
+emitting = false
+amount = 4
+lifetime = 2.0
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-30, -10, -30, 60, 30, 60)
+process_material = SubResource("ShaderMaterial_tlwwm")
+draw_pass_1 = ExtResource("8_8mcec")
+script = ExtResource("9_6n265")
+
+[node name="Sparks" type="GPUParticles3D" parent="LeftFar" unique_id=152549483]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.6, 0)
+cast_shadow = 0
+emitting = false
+amount = 5
+lifetime = 0.9
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-30, -10, -30, 60, 30, 60)
+process_material = SubResource("ShaderMaterial_ox6h6")
+draw_pass_1 = ExtResource("10_oyek0")
+script = ExtResource("9_6n265")
+
+[node name="Hit" type="StaticBody3D" parent="LeftFar" unique_id=2133629007]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.35, 0)
+collision_layer = 4
+collision_mask = 0
+metadata/label = "Candles"
+
+[node name="Shape" type="CollisionShape3D" parent="LeftFar/Hit" unique_id=1868773010]
+shape = SubResource("ConvexPolygonShape3D_vsgb8")
+
+[node name="LeftNear" type="Node3D" parent="." unique_id=309416358]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9.66, -0.12, 0.2)
+script = ExtResource("3_3ditj")
+
+[node name="Flames" type="Node3D" parent="LeftNear" unique_id=664255810]
+
+[node name="Flame0" type="MeshInstance3D" parent="LeftNear/Flames" unique_id=2029157916]
+transform = Transform3D(0.0878, 0, 0, 0, 0.0878, 0, 0, 0, 0.0878, 0, 0.77779996, 0)
+cast_shadow = 0
+instance_shader_parameters/tint = Vector4(1, 0.86, 0.7, 1)
+mesh = ExtResource("4_nvyma")
+script = ExtResource("5_xagxg")
+rhythm = 0.9254
+color = Color(1, 0.86, 0.7, 1)
+size = 0.0878
+
+[node name="Flame1" type="MeshInstance3D" parent="LeftNear/Flames" unique_id=1696008781]
+transform = Transform3D(0.094, 0, 0, 0, 0.094, 0, 0, 0, 0.094, -0.118599996, 0.35999998, -0.0314)
+cast_shadow = 0
+instance_shader_parameters/tint = Vector4(1, 0.86, 0.7, 1)
+mesh = ExtResource("4_nvyma")
+script = ExtResource("5_xagxg")
+rhythm = 0.5511
+color = Color(1, 0.86, 0.7, 1)
+size = 0.094
+
+[node name="Flame2" type="MeshInstance3D" parent="LeftNear/Flames" unique_id=1199789305]
+transform = Transform3D(0.095, 0, 0, 0, 0.095, 0, 0, 0, 0.095, 0.1537, 0.5362, -0.0806)
+cast_shadow = 0
+instance_shader_parameters/tint = Vector4(1, 0.86, 0.7, 1)
+mesh = ExtResource("4_nvyma")
+script = ExtResource("5_xagxg")
+rhythm = 0.1767
+color = Color(1, 0.86, 0.7, 1)
+size = 0.095
+
+[node name="Flame3" type="MeshInstance3D" parent="LeftNear/Flames" unique_id=1672775193]
+transform = Transform3D(0.0937, 0, 0, 0, 0.0937, 0, 0, 0, 0.0937, -0.0721, 0.5909, 0.19999999)
+cast_shadow = 0
+instance_shader_parameters/tint = Vector4(1, 0.86, 0.7, 1)
+mesh = ExtResource("4_nvyma")
+script = ExtResource("5_xagxg")
+rhythm = 0.7824
+color = Color(1, 0.86, 0.7, 1)
+size = 0.0937
+
+[node name="Flame4" type="MeshInstance3D" parent="LeftNear/Flames" unique_id=1828947736]
+transform = Transform3D(0.0912, 0, 0, 0, 0.0912, 0, 0, 0, 0.0912, -0.0946, 0.37129998, -0.22649999)
+cast_shadow = 0
+instance_shader_parameters/tint = Vector4(1, 0.86, 0.7, 1)
+mesh = ExtResource("4_nvyma")
+script = ExtResource("5_xagxg")
+rhythm = 0.4081
+color = Color(1, 0.86, 0.7, 1)
+size = 0.0912
+
+[node name="Halo" type="MeshInstance3D" parent="LeftNear" unique_id=2113430785]
+transform = Transform3D(1.25, 0, 0, 0, 1.25, 0, 0, 0, 1.25, 0, 0.75, 0)
+cast_shadow = 0
+instance_shader_parameters/tint = Vector4(0.34, 0.145, 0.04, 1)
+mesh = ExtResource("6_t0q0b")
+script = ExtResource("5_xagxg")
+flicker = 0.16
+rhythm = 0.033800000000000004
+color = Color(0.34, 0.145, 0.04, 1)
+size = 1.25
+
+[node name="Lamp" type="OmniLight3D" parent="LeftNear" unique_id=82472068]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.2, 0)
+light_color = Color(1, 0.735357, 0.46135613, 1)
+light_energy = 1.445
+light_cull_mask = 2
+omni_range = 6.0
+omni_attenuation = 1.8
+
+[node name="Smoke" type="GPUParticles3D" parent="LeftNear" unique_id=1218101774]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.6, 0)
+cast_shadow = 0
+emitting = false
+amount = 4
+lifetime = 2.0
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-30, -10, -30, 60, 30, 60)
+process_material = SubResource("ShaderMaterial_tlwwm")
+draw_pass_1 = ExtResource("8_8mcec")
+script = ExtResource("9_6n265")
+
+[node name="Sparks" type="GPUParticles3D" parent="LeftNear" unique_id=2116486606]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.6, 0)
+cast_shadow = 0
+emitting = false
+amount = 5
+lifetime = 0.9
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-30, -10, -30, 60, 30, 60)
+process_material = SubResource("ShaderMaterial_ox6h6")
+draw_pass_1 = ExtResource("10_oyek0")
+script = ExtResource("9_6n265")
+
+[node name="Hit" type="StaticBody3D" parent="LeftNear" unique_id=1826031346]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.35, 0)
+collision_layer = 4
+collision_mask = 0
+metadata/label = "Candles"
+
+[node name="Shape" type="CollisionShape3D" parent="LeftNear/Hit" unique_id=1075647147]
+shape = SubResource("ConvexPolygonShape3D_dp2ti")
+
+[node name="RightFar" type="Node3D" parent="." unique_id=1284565666]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9.74, -0.06, -1.75)
+script = ExtResource("3_3ditj")
+
+[node name="Flames" type="Node3D" parent="RightFar" unique_id=1443841413]
+
+[node name="Flame0" type="MeshInstance3D" parent="RightFar/Flames" unique_id=2078115793]
+transform = Transform3D(0.0917, 0, 0, 0, 0.0917, 0, 0, 0, 0.0917, 0, 0.78169996, 0)
+cast_shadow = 0
+instance_shader_parameters/tint = Vector4(1, 0.86, 0.7, 1)
+mesh = ExtResource("4_nvyma")
+script = ExtResource("5_xagxg")
+rhythm = 0.6394000000000001
+color = Color(1, 0.86, 0.7, 1)
+size = 0.0917
+
+[node name="Flame1" type="MeshInstance3D" parent="RightFar/Flames" unique_id=249957702]
+transform = Transform3D(0.078, 0, 0, 0, 0.078, 0, 0, 0, 0.078, -0.0387, 0.3498, -0.119799994)
+cast_shadow = 0
+instance_shader_parameters/tint = Vector4(1, 0.86, 0.7, 1)
+mesh = ExtResource("4_nvyma")
+script = ExtResource("5_xagxg")
+rhythm = 0.2651
+color = Color(1, 0.86, 0.7, 1)
+size = 0.078
+
+[node name="Flame2" type="MeshInstance3D" parent="RightFar/Flames" unique_id=295859384]
+transform = Transform3D(0.0885, 0, 0, 0, 0.0885, 0, 0, 0, 0.0885, 0.1548, 0.436, 0.088)
+cast_shadow = 0
+instance_shader_parameters/tint = Vector4(1, 0.86, 0.7, 1)
+mesh = ExtResource("4_nvyma")
+script = ExtResource("5_xagxg")
+rhythm = 0.8708
+color = Color(1, 0.86, 0.7, 1)
+size = 0.08850000000000001
+
+[node name="Flame3" type="MeshInstance3D" parent="RightFar/Flames" unique_id=2006167177]
+transform = Transform3D(0.0786, 0, 0, 0, 0.0786, 0, 0, 0, 0.0786, -0.2126, 0.5693, 0.0486)
+cast_shadow = 0
+instance_shader_parameters/tint = Vector4(1, 0.86, 0.7, 1)
+mesh = ExtResource("4_nvyma")
+script = ExtResource("5_xagxg")
+rhythm = 0.4964
+color = Color(1, 0.86, 0.7, 1)
+size = 0.0786
+
+[node name="Flame4" type="MeshInstance3D" parent="RightFar/Flames" unique_id=1240656758]
+transform = Transform3D(0.0812, 0, 0, 0, 0.0812, 0, 0, 0, 0.0812, 0.1431, 0.3384, -0.20729999)
+cast_shadow = 0
+instance_shader_parameters/tint = Vector4(1, 0.86, 0.7, 1)
+mesh = ExtResource("4_nvyma")
+script = ExtResource("5_xagxg")
+rhythm = 0.1221
+color = Color(1, 0.86, 0.7, 1)
+size = 0.08120000000000001
+
+[node name="Flame5" type="MeshInstance3D" parent="RightFar/Flames" unique_id=51113662]
+transform = Transform3D(0.0767, 0, 0, 0, 0.0767, 0, 0, 0, 0.0767, 0.038599998, 0.5815, 0.27899998)
+cast_shadow = 0
+instance_shader_parameters/tint = Vector4(1, 0.86, 0.7, 1)
+mesh = ExtResource("4_nvyma")
+script = ExtResource("5_xagxg")
+rhythm = 0.7278
+color = Color(1, 0.86, 0.7, 1)
+size = 0.0767
+
+[node name="Flame6" type="MeshInstance3D" parent="RightFar/Flames" unique_id=182139594]
+transform = Transform3D(0.0885, 0, 0, 0, 0.0885, 0, 0, 0, 0.0885, -0.2376, 0.382, -0.1968)
+cast_shadow = 0
+instance_shader_parameters/tint = Vector4(1, 0.86, 0.7, 1)
+mesh = ExtResource("4_nvyma")
+script = ExtResource("5_xagxg")
+rhythm = 0.35350000000000004
+color = Color(1, 0.86, 0.7, 1)
+size = 0.08850000000000001
+
+[node name="Halo" type="MeshInstance3D" parent="RightFar" unique_id=632993941]
+transform = Transform3D(1.25, 0, 0, 0, 1.25, 0, 0, 0, 1.25, 0, 0.75, 0)
+cast_shadow = 0
+instance_shader_parameters/tint = Vector4(0.34, 0.145, 0.04, 1)
+mesh = ExtResource("6_t0q0b")
+script = ExtResource("5_xagxg")
+flicker = 0.16
+rhythm = 0.9591000000000001
+color = Color(0.34, 0.145, 0.04, 1)
+size = 1.25
+
+[node name="Lamp" type="OmniLight3D" parent="RightFar" unique_id=1303140606]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.2, 0)
+light_color = Color(1, 0.735357, 0.46135613, 1)
+light_energy = 1.445
+light_cull_mask = 2
+omni_range = 6.0
+omni_attenuation = 1.8
+
+[node name="Smoke" type="GPUParticles3D" parent="RightFar" unique_id=1425444442]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.6, 0)
+cast_shadow = 0
+emitting = false
+amount = 4
+lifetime = 2.0
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-30, -10, -30, 60, 30, 60)
+process_material = SubResource("ShaderMaterial_tlwwm")
+draw_pass_1 = ExtResource("8_8mcec")
+script = ExtResource("9_6n265")
+
+[node name="Sparks" type="GPUParticles3D" parent="RightFar" unique_id=850070787]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.6, 0)
+cast_shadow = 0
+emitting = false
+amount = 5
+lifetime = 0.9
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-30, -10, -30, 60, 30, 60)
+process_material = SubResource("ShaderMaterial_ox6h6")
+draw_pass_1 = ExtResource("10_oyek0")
+script = ExtResource("9_6n265")
+
+[node name="Hit" type="StaticBody3D" parent="RightFar" unique_id=235408275]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.35, 0)
+collision_layer = 4
+collision_mask = 0
+metadata/label = "Candles"
+
+[node name="Shape" type="CollisionShape3D" parent="RightFar/Hit" unique_id=303229949]
+shape = SubResource("ConvexPolygonShape3D_qvdww")
+
+[node name="RightNear" type="Node3D" parent="." unique_id=1653852711]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9.62, -0.12, 0.95)
+script = ExtResource("3_3ditj")
+
+[node name="Flames" type="Node3D" parent="RightNear" unique_id=102472404]
+
+[node name="Flame0" type="MeshInstance3D" parent="RightNear/Flames" unique_id=59203671]
+transform = Transform3D(0.0807, 0, 0, 0, 0.0807, 0, 0, 0, 0.0807, 0, 0.7707, 0)
+cast_shadow = 0
+instance_shader_parameters/tint = Vector4(1, 0.86, 0.7, 1)
+mesh = ExtResource("4_nvyma")
+script = ExtResource("5_xagxg")
+rhythm = 0.5848
+color = Color(1, 0.86, 0.7, 1)
+size = 0.08070000000000001
+
+[node name="Flame1" type="MeshInstance3D" parent="RightNear/Flames" unique_id=226069626]
+transform = Transform3D(0.0811, 0, 0, 0, 0.0811, 0, 0, 0, 0.0811, 0.072299995, 0.3821, -0.0881)
+cast_shadow = 0
+instance_shader_parameters/tint = Vector4(1, 0.86, 0.7, 1)
+mesh = ExtResource("4_nvyma")
+script = ExtResource("5_xagxg")
+rhythm = 0.21050000000000002
+color = Color(1, 0.86, 0.7, 1)
+size = 0.0811
+
+[node name="Flame2" type="MeshInstance3D" parent="RightNear/Flames" unique_id=322249571]
+transform = Transform3D(0.0904, 0, 0, 0, 0.0904, 0, 0, 0, 0.0904, 0.0087, 0.5017, 0.1609)
+cast_shadow = 0
+instance_shader_parameters/tint = Vector4(1, 0.86, 0.7, 1)
+mesh = ExtResource("4_nvyma")
+script = ExtResource("5_xagxg")
+rhythm = 0.8162
+color = Color(1, 0.86, 0.7, 1)
+size = 0.09040000000000001
+
+[node name="Flame3" type="MeshInstance3D" parent="RightNear/Flames" unique_id=377259275]
+transform = Transform3D(0.082, 0, 0, 0, 0.082, 0, 0, 0, 0.082, -0.141, 0.33319998, -0.1381)
+cast_shadow = 0
+instance_shader_parameters/tint = Vector4(1, 0.86, 0.7, 1)
+mesh = ExtResource("4_nvyma")
+script = ExtResource("5_xagxg")
+rhythm = 0.4418
+color = Color(1, 0.86, 0.7, 1)
+size = 0.082
+
+[node name="Flame4" type="MeshInstance3D" parent="RightNear/Flames" unique_id=1125975372]
+transform = Transform3D(0.0861, 0, 0, 0, 0.0861, 0, 0, 0, 0.0861, 0.2278, 0.359, 0.0075999997)
+cast_shadow = 0
+instance_shader_parameters/tint = Vector4(1, 0.86, 0.7, 1)
+mesh = ExtResource("4_nvyma")
+script = ExtResource("5_xagxg")
+rhythm = 0.0675
+color = Color(1, 0.86, 0.7, 1)
+size = 0.08610000000000001
+
+[node name="Halo" type="MeshInstance3D" parent="RightNear" unique_id=1615463997]
+transform = Transform3D(1.25, 0, 0, 0, 1.25, 0, 0, 0, 1.25, 0, 0.75, 0)
+cast_shadow = 0
+instance_shader_parameters/tint = Vector4(0.34, 0.145, 0.04, 1)
+mesh = ExtResource("6_t0q0b")
+script = ExtResource("5_xagxg")
+flicker = 0.16
+rhythm = 0.6732
+color = Color(0.34, 0.145, 0.04, 1)
+size = 1.25
+
+[node name="Lamp" type="OmniLight3D" parent="RightNear" unique_id=1431092512]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.2, 0)
+light_color = Color(1, 0.735357, 0.46135613, 1)
+light_energy = 1.445
+light_cull_mask = 2
+omni_range = 6.0
+omni_attenuation = 1.8
+
+[node name="Smoke" type="GPUParticles3D" parent="RightNear" unique_id=820838898]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.6, 0)
+cast_shadow = 0
+emitting = false
+amount = 4
+lifetime = 2.0
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-30, -10, -30, 60, 30, 60)
+process_material = SubResource("ShaderMaterial_tlwwm")
+draw_pass_1 = ExtResource("8_8mcec")
+script = ExtResource("9_6n265")
+
+[node name="Sparks" type="GPUParticles3D" parent="RightNear" unique_id=1531064791]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.6, 0)
+cast_shadow = 0
+emitting = false
+amount = 5
+lifetime = 0.9
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-30, -10, -30, 60, 30, 60)
+process_material = SubResource("ShaderMaterial_ox6h6")
+draw_pass_1 = ExtResource("10_oyek0")
+script = ExtResource("9_6n265")
+
+[node name="Hit" type="StaticBody3D" parent="RightNear" unique_id=940565342]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.35, 0)
+collision_layer = 4
+collision_mask = 0
+metadata/label = "Candles"
+
+[node name="Shape" type="CollisionShape3D" parent="RightNear/Hit" unique_id=1839003696]
+shape = SubResource("ConvexPolygonShape3D_exd5j")
+
+[node name="CardsLeft" type="OmniLight3D" parent="." unique_id=1127114766]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9.1, 1.5, -1.1)
+light_color = Color(1, 0.735357, 0.46135613, 1)
+light_energy = 5.1
+light_cull_mask = 1048573
+omni_range = 10.0
+omni_attenuation = 1.7
+
+[node name="CourtLeft" type="OmniLight3D" parent="." unique_id=1361627571]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9.1, 1.5, -1.1)
+light_color = Color(1, 0.735357, 0.46135613, 1)
+light_energy = 2.55
+light_cull_mask = 2
+omni_range = 10.0
+omni_attenuation = 1.7
+
+[node name="CardsRight" type="OmniLight3D" parent="." unique_id=389588673]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9.1, 1.5, -0.6)
+light_color = Color(1, 0.735357, 0.46135613, 1)
+light_energy = 5.1
+light_cull_mask = 1048573
+omni_range = 10.0
+omni_attenuation = 1.7
+
+[node name="CourtRight" type="OmniLight3D" parent="." unique_id=149786110]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9.1, 1.5, -0.6)
+light_color = Color(1, 0.735357, 0.46135613, 1)
+light_energy = 2.55
+light_cull_mask = 2
+omni_range = 10.0
+omni_attenuation = 1.7
+
+[node name="Spirits" type="GPUParticles3D" parent="." unique_id=484170923]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.05, 0)
+cast_shadow = 0
+emitting = false
+amount = 7
+lifetime = 4.6
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-30, -10, -30, 60, 30, 60)
+process_material = SubResource("ShaderMaterial_wpf6u")
+draw_pass_1 = ExtResource("10_oyek0")
+script = ExtResource("9_6n265")

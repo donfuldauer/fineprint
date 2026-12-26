@@ -1,0 +1,8 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://battlefields/meridian/shaders/sky.gdshader" id="1"]
+[ext_resource type="Cubemap" path="res://battlefields/meridian/textures/nebula.webp" id="2"]
+
+[resource]
+shader = ExtResource("1")
+shader_parameter/nebula = ExtResource("2")

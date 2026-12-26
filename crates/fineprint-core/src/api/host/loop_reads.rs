@@ -313,7 +313,10 @@ impl Reads<'_> {
         match ability {
             AbilityAST::Spell(_) | AbilityAST::Activated(_) | AbilityAST::Triggered(_) => false,
             AbilityAST::Static(a) => self.static_ability(a),
-            AbilityAST::Replacement(a) => self.replacement(a),
+            // One with a limited number of uses does nothing in play.
+            AbilityAST::Replacement(a) => {
+                !super::replacement::has_limited_uses(a) && self.replacement(a)
+            }
             AbilityAST::Keyword(a) => {
                 // The abilities it stands for repeat its condition.
                 self.base(&a.base)
@@ -413,9 +416,8 @@ impl Reads<'_> {
             // A player who is asked ends the run.
             optional: _,
             overrides_614_5: _,
-            // The host doesn't count its uses, so the chain may be using it up (docs/DECISIONS.md
-            // "#422").
-            shield,
+            // An ability with one isn't asked about here, and no injected one in play has it.
+            shield: _,
         } = a;
         self.base(base)
             || self.subject(&matcher.affected)
@@ -429,7 +431,6 @@ impl Reads<'_> {
                 // It asks a player or draws a random number, and either ends the run.
                 ReplacementOp::Choose { .. } => true,
             })
-            || shield.is_some()
     }
 
     fn filters(&self, filters: &BTreeMap<String, FilterValue>) -> bool {

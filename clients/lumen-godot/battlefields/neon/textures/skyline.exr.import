@@ -1,0 +1,27 @@
+[remap]
+
+importer="cubemap_texture"
+type="CompressedCubemap"
+uid="uid://ddtiih4gtbvvw"
+path="res://.godot/imported/skyline.exr-51bf63c59e6780e381c3d9865e9ca992.ccube"
+metadata={
+"vram_texture": false
+}
+
+[deps]
+
+source_file="res://battlefields/neon/textures/skyline.exr"
+dest_files=["res://.godot/imported/skyline.exr-51bf63c59e6780e381c3d9865e9ca992.ccube"]
+
+[params]
+
+compress/mode=3
+compress/high_quality=false
+compress/lossy_quality=0.7
+compress/uastc_level=0
+compress/rdo_quality_loss=0.0
+compress/hdr_compression=0
+compress/channel_pack=0
+mipmaps/generate=true
+mipmaps/limit=-1
+slices/arrangement=3

@@ -1,0 +1,78 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://battlefields/shared/burst.gd" id="1"]
+[ext_resource type="Material" path="res://companions/shared/pets2/motes/sign_hello.tres" id="2"]
+[ext_resource type="QuadMesh" path="res://companions/shared/pets2/motes/speck.tres" id="3"]
+[ext_resource type="Material" path="res://companions/shared/pets2/motes/sign_bang.tres" id="4"]
+[ext_resource type="Material" path="res://companions/shared/pets2/motes/sign_query.tres" id="5"]
+[ext_resource type="Material" path="res://companions/shared/pets2/motes/sign_note.tres" id="6"]
+[ext_resource type="Material" path="res://companions/shared/pets2/motes/sign_spiral.tres" id="7"]
+
+[node name="Signs" type="Node3D"]
+
+[node name="hello" type="GPUParticles3D" parent="."]
+script = ExtResource("1")
+emitting = false
+one_shot = true
+explosiveness = 1.0
+amount = 1
+lifetime = 1.37
+visibility_aabb = AABB(-3, -2.5, -3, 6, 6, 6)
+process_material = ExtResource("2")
+draw_pass_1 = ExtResource("3")
+
+[node name="bang" type="GPUParticles3D" parent="."]
+script = ExtResource("1")
+emitting = false
+one_shot = true
+explosiveness = 1.0
+amount = 1
+lifetime = 1.37
+visibility_aabb = AABB(-3, -2.5, -3, 6, 6, 6)
+process_material = ExtResource("4")
+draw_pass_1 = ExtResource("3")
+
+[node name="query" type="GPUParticles3D" parent="."]
+script = ExtResource("1")
+emitting = false
+one_shot = true
+explosiveness = 1.0
+amount = 1
+lifetime = 1.37
+visibility_aabb = AABB(-3, -2.5, -3, 6, 6, 6)
+process_material = ExtResource("5")
+draw_pass_1 = ExtResource("3")
+
+[node name="note" type="GPUParticles3D" parent="."]
+script = ExtResource("1")
+emitting = false
+one_shot = true
+explosiveness = 1.0
+amount = 1
+lifetime = 1.37
+visibility_aabb = AABB(-3, -2.5, -3, 6, 6, 6)
+process_material = ExtResource("6")
+draw_pass_1 = ExtResource("3")
+
+[node name="heart" type="GPUParticles3D" parent="."]
+script = ExtResource("1")
+emitting = false
+one_shot = true
+explosiveness = 1.0
+amount = 1
+lifetime = 1.37
+visibility_aabb = AABB(-3, -2.5, -3, 6, 6, 6)
+process_material = ExtResource("2")
+draw_pass_1 = ExtResource("3")
+
+[node name="spiral" type="GPUParticles3D" parent="."]
+script = ExtResource("1")
+emitting = false
+one_shot = true
+explosiveness = 1.0
+amount = 1
+lifetime = 1.37
+visibility_aabb = AABB(-3, -2.5, -3, 6, 6, 6)
+process_material = ExtResource("7")
+draw_pass_1 = ExtResource("3")
+

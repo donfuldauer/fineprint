@@ -1,0 +1,192 @@
+{
+ "id": "pip",
+ "kind": "companions",
+ "models": {
+  "models/pip": {
+   "nodes": [
+    {
+     "name": "root"
+    },
+    {
+     "name": "body"
+    },
+    {
+     "name": "head"
+    },
+    {
+     "name": "leafL0"
+    },
+    {
+     "name": "leafL1"
+    },
+    {
+     "name": "leafL2"
+    },
+    {
+     "name": "leafR0"
+    },
+    {
+     "name": "leafR1"
+    },
+    {
+     "name": "leafR2"
+    },
+    {
+     "name": "stem0"
+    },
+    {
+     "name": "stem1"
+    },
+    {
+     "name": "bloom"
+    },
+    {
+     "name": "petal0"
+    },
+    {
+     "name": "petal1"
+    },
+    {
+     "name": "petal2"
+    },
+    {
+     "name": "petal3"
+    },
+    {
+     "name": "petal4"
+    },
+    {
+     "name": "petal5"
+    },
+    {
+     "name": "petal6"
+    },
+    {
+     "name": "Eyes",
+     "materials": [
+      "eyes"
+     ],
+     "vertices": 650,
+     "triangles": 1296,
+     "channels": {
+      "pair0": "TEXCOORD_0",
+      "pair1": "TEXCOORD_1",
+      "pair2": "TEXCOORD_2",
+      "pair3": "TEXCOORD_3",
+      "pair4": "TEXCOORD_4",
+      "pair5": "TEXCOORD_5"
+     },
+     "castShadow": false,
+     "receiveShadow": false
+    },
+    {
+     "name": "shoulderL"
+    },
+    {
+     "name": "shoulderR"
+    },
+    {
+     "name": "footL"
+    },
+    {
+     "name": "handL"
+    },
+    {
+     "name": "footR"
+    },
+    {
+     "name": "handR"
+    },
+    {
+     "name": "Body",
+     "materials": [
+      "body"
+     ],
+     "vertices": 9551,
+     "triangles": 18624,
+     "channels": {
+      "pair0": "TEXCOORD_0",
+      "pair1": "TEXCOORD_1",
+      "pair2": "TEXCOORD_2",
+      "pair3": "TEXCOORD_3",
+      "pair4": "TEXCOORD_4",
+      "pair5": "TEXCOORD_5",
+      "color": "COLOR_0, sRGB encoded"
+     },
+     "castShadow": true,
+     "receiveShadow": true
+    }
+   ],
+   "triangles": 19920
+  }
+ },
+ "textures": [
+  {
+   "file": "../shared/pets2/textures/studio",
+   "width": 128,
+   "height": 384,
+   "srgb": false,
+   "levels": 6
+  }
+ ],
+ "shaderMaterials": {
+  "ground": {
+   "uGlow": {
+    "linear": [
+     0.033913010522765054,
+     0.06166001913230009,
+     0.011098803443814016
+    ],
+    "srgb": "#34461b"
+   },
+   "uDark": 0.66,
+   "uCore": 0.3
+  },
+  "eyes": {
+   "uTime": 0.016666666666666666,
+   "uRim": {
+    "linear": [
+     0.22,
+     0.24,
+     0.12
+    ],
+    "srgb": "#818661"
+   },
+   "uTint": 0.8711685571415475,
+   "uPower": 0,
+   "uMouth": [
+    0.35,
+    0
+   ],
+   "uLook": [
+    0.021011851751308295,
+    0.040436820708931065
+   ],
+   "uLids": {
+    "x": 0,
+    "y": 0,
+    "z": 0,
+    "w": 0
+   },
+   "uPupil": 0,
+   "uSink": 0.012
+  },
+  "body": {
+   "uTime": 0.016666666666666666,
+   "uRim": {
+    "linear": [
+     0.22,
+     0.24,
+     0.12
+    ],
+    "srgb": "#818661"
+   },
+   "uTint": 0.8711685571415475,
+   "uPower": 0,
+   "uMouth": [
+    0.35,
+    0
+   ]
+  }
+ }
+}

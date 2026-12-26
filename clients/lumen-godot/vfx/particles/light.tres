@@ -1,0 +1,9 @@
+[gd_resource type="ShaderMaterial" format=3 uid="uid://dka7lrd8uet2r"]
+
+[ext_resource type="Texture2D" path="res://vfx/textures/atlas.png" id="atlas"]
+[ext_resource type="Shader" path="res://vfx/particles/light.gdshader" id="shader"]
+
+[resource]
+render_priority = 40
+shader = ExtResource("shader")
+shader_parameter/atlas = ExtResource("atlas")

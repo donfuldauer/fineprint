@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="StageTier" format=3]
+
+[ext_resource type="Script" path="res://stage/quality/stage_tier.gd" id="1_twcw4"]
+
+[resource]
+script = ExtResource("1_twcw4")
+pixel_ratio = 2.0
+particles = 1.4
+occlusion = true
+haze = true
+shadow_size = 8192
+shadow_mode = 2
+shadow_filter = 4

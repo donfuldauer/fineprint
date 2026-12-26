@@ -1,0 +1,19 @@
+[gd_resource type="FontVariation" format=3]
+
+[ext_resource type="FontFile" path="res://ui/fonts/print/manrope.woff2" id="1_7lw16"]
+[ext_resource type="FontFile" path="res://ui/fonts/print/manrope_ext.woff2" id="2_rof2q"]
+
+[sub_resource type="FontVariation" id="FontVariation_7jeri"]
+base_font = ExtResource("2_rof2q")
+variation_opentype = {
+2003265652: 600
+}
+variation_transform = Transform2D(1, 0.25, 0, 1, 0, 0)
+
+[resource]
+fallbacks = Array[Font]([SubResource("FontVariation_7jeri")])
+base_font = ExtResource("1_7lw16")
+variation_opentype = {
+2003265652: 600
+}
+variation_transform = Transform2D(1, 0.25, 0, 1, 0, 0)

@@ -1,0 +1,38 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://battlefields/meridian/props/black_hole.gd" id="1"]
+[ext_resource type="Material" path="res://battlefields/meridian/materials/black_hole.tres" id="2"]
+[ext_resource type="Material" path="res://battlefields/meridian/materials/crystal_chips.tres" id="3"]
+[ext_resource type="MultiMesh" path="res://battlefields/meridian/models/motes.multimesh" id="4"]
+
+[sub_resource type="QuadMesh" id="QuadMesh_1"]
+size = Vector2(2.6, 2.6)
+
+[sub_resource type="SphereShape3D" id="SphereShape3D_2"]
+radius = 0.72
+
+[node name="BlackHole" type="Node3D"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9.85, 0.35, -1.9)
+script = ExtResource("1")
+
+[node name="Disk" type="MeshInstance3D" parent="."]
+material_override = ExtResource("2")
+cast_shadow = 0
+mesh = SubResource("QuadMesh_1")
+
+[node name="Motes" type="MultiMeshInstance3D" parent="."]
+material_override = ExtResource("3")
+cast_shadow = 0
+custom_aabb = AABB(-2, -2, -2, 4, 4, 4)
+instance_shader_parameters/glow = 0.35
+multimesh = ExtResource("4")
+
+[node name="Hit" type="StaticBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)
+collision_layer = 4
+collision_mask = 0
+metadata/label = "Pocket black hole"
+
+[node name="Shape" type="CollisionShape3D" parent="Hit"]
+shape = SubResource("SphereShape3D_2")
+

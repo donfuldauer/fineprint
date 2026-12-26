@@ -1,0 +1,17 @@
+[gd_scene format=3 uid="uid://us2ljsvc3u3x"]
+
+[ext_resource type="Material" path="res://vfx/pieces/wraith.tres" id="material"]
+[ext_resource type="Script" path="res://vfx/pieces/piece.gd" id="script"]
+
+[sub_resource type="PlaneMesh" id="mesh"]
+size = Vector2(3.4, 2.133)
+subdivide_width = 31
+subdivide_depth = 13
+orientation = 2
+
+[node name="Wraith" type="MeshInstance3D"]
+material_override = ExtResource("material")
+cast_shadow = 0
+custom_aabb = AABB(-4, -4, -4, 8, 8, 8)
+mesh = SubResource("mesh")
+script = ExtResource("script")

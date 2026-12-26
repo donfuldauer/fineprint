@@ -1,0 +1,11 @@
+[gd_resource type="ShaderMaterial" format=3 uid="uid://b82yj6au2qlhw"]
+
+[ext_resource type="Texture2D" path="res://vfx/textures/noise.png" id="noise"]
+[ext_resource type="Shader" path="res://vfx/pieces/sun.gdshader" id="shader"]
+[ext_resource type="Texture2D" path="res://vfx/textures/sun.png" id="sun"]
+
+[resource]
+render_priority = 21
+shader = ExtResource("shader")
+shader_parameter/noise_map = ExtResource("noise")
+shader_parameter/map = ExtResource("sun")

@@ -1,0 +1,49 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://audio/scene_player.gd" id="1_ao48w"]
+
+[sub_resource type="AudioStreamPolyphonic" id="AudioStreamPolyphonic_knv6b"]
+polyphony = 24
+
+[sub_resource type="AudioStreamPolyphonic" id="AudioStreamPolyphonic_lvlhi"]
+polyphony = 8
+
+[sub_resource type="AudioStreamPolyphonic" id="AudioStreamPolyphonic_b0y47"]
+polyphony = 8
+
+[sub_resource type="AudioStreamPolyphonic" id="AudioStreamPolyphonic_ogk3l"]
+polyphony = 8
+
+[sub_resource type="AudioStreamPolyphonic" id="AudioStreamPolyphonic_j374h"]
+polyphony = 8
+
+[node name="ScenePlayer" type="Node" unique_id=1922263772]
+script = ExtResource("1_ao48w")
+
+[node name="Music" type="AudioStreamPlayer" parent="." unique_id=284340812]
+bus = &"Music"
+
+[node name="Bed" type="AudioStreamPlayer" parent="." unique_id=146914536]
+bus = &"Ambience"
+
+[node name="Specks" type="Node" parent="." unique_id=1087777142]
+
+[node name="Centre" type="AudioStreamPlayer" parent="Specks" unique_id=1186302309]
+stream = SubResource("AudioStreamPolyphonic_knv6b")
+bus = &"Ambience"
+
+[node name="L2" type="AudioStreamPlayer" parent="Specks" unique_id=1298253854]
+stream = SubResource("AudioStreamPolyphonic_lvlhi")
+bus = &"Ambience L2"
+
+[node name="L1" type="AudioStreamPlayer" parent="Specks" unique_id=1126899136]
+stream = SubResource("AudioStreamPolyphonic_b0y47")
+bus = &"Ambience L1"
+
+[node name="R1" type="AudioStreamPlayer" parent="Specks" unique_id=200885486]
+stream = SubResource("AudioStreamPolyphonic_ogk3l")
+bus = &"Ambience R1"
+
+[node name="R2" type="AudioStreamPlayer" parent="Specks" unique_id=1625384174]
+stream = SubResource("AudioStreamPolyphonic_j374h")
+bus = &"Ambience R2"

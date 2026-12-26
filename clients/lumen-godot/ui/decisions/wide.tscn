@@ -1,0 +1,141 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ui/decisions/wide_frame.gd" id="1_wide_frame"]
+[ext_resource type="Script" path="res://ui/parts/ui_icon.gd" id="2_ui_icon"]
+[ext_resource type="PackedScene" path="res://ui/parts/primary_button.tscn" id="3_primary_button"]
+[ext_resource type="Script" path="res://ui/parts/ui_button.gd" id="4_ui_button"]
+
+[sub_resource type="Gradient" id="sg"]
+colors = PackedColorArray(0.035, 0.027, 0.051, 0.74, 0.02, 0.016, 0.031, 0.92)
+
+[sub_resource type="GradientTexture2D" id="shade"]
+gradient = SubResource("sg")
+fill = 1
+fill_from = Vector2(0.5, 0.46)
+fill_to = Vector2(1.5, 0.46)
+
+[node name="Wide" type="Control"]
+script = ExtResource("1_wide_frame")
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Shade" type="TextureRect" parent="."]
+unique_name_in_owner = true
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+texture = SubResource("shade")
+expand_mode = 1
+
+[node name="Page" type="MarginContainer" parent="."]
+unique_name_in_owner = true
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme_override_constants/margin_left = 16
+theme_override_constants/margin_top = 22
+theme_override_constants/margin_right = 16
+theme_override_constants/margin_bottom = 18
+
+[node name="Column" type="VBoxContainer" parent="Page"]
+theme_override_constants/separation = 11
+mouse_filter = 2
+
+[node name="Sheet" type="ScrollContainer" parent="Page/Column"]
+unique_name_in_owner = true
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+follow_focus = true
+clip_contents = true
+
+[node name="Center" type="VBoxContainer" parent="Page/Column/Sheet"]
+unique_name_in_owner = true
+size_flags_horizontal = 3
+size_flags_vertical = 3
+alignment = 1
+theme_override_constants/separation = 8
+
+[node name="Head" type="VBoxContainer" parent="Page/Column/Sheet/Center"]
+unique_name_in_owner = true
+theme_override_constants/separation = 5
+
+[node name="Title" type="Label" parent="Page/Column/Sheet/Center/Head"]
+unique_name_in_owner = true
+theme_type_variation = &"SheetTitle"
+horizontal_alignment = 1
+autowrap_mode = 3
+
+[node name="Body" type="VBoxContainer" parent="Page/Column/Sheet/Center"]
+unique_name_in_owner = true
+theme_override_constants/separation = 10
+
+[node name="Warn" type="HBoxContainer" parent="Page/Column/Sheet/Center"]
+unique_name_in_owner = true
+visible = false
+
+[node name="Icon" type="TextureRect" parent="Page/Column/Sheet/Center/Warn"]
+script = ExtResource("2_ui_icon")
+symbol = "warning"
+pixels = 16
+modulate = Color(1, 0.812, 0.541, 1)
+size_flags_vertical = 0
+
+[node name="WarnText" type="Label" parent="Page/Column/Sheet/Center/Warn"]
+unique_name_in_owner = true
+theme_type_variation = &"Warn"
+size_flags_horizontal = 3
+autowrap_mode = 3
+
+[node name="Alert" type="Label" parent="Page/Column/Sheet/Center"]
+unique_name_in_owner = true
+theme_type_variation = &"Alert"
+visible = false
+autowrap_mode = 3
+accessibility_live = 2
+
+[node name="Foot" type="HFlowContainer" parent="Page/Column"]
+unique_name_in_owner = true
+alignment = 1
+theme_override_constants/h_separation = 18
+theme_override_constants/v_separation = 11
+
+[node name="Extras" type="HBoxContainer" parent="Page/Column/Foot"]
+unique_name_in_owner = true
+theme_override_constants/separation = 10
+size_flags_vertical = 4
+
+[node name="Primary" parent="Page/Column/Foot" instance=ExtResource("3_primary_button")]
+unique_name_in_owner = true
+
+[node name="Peek" type="Button" parent="."]
+unique_name_in_owner = true
+script = ExtResource("4_ui_button")
+text = "View table"
+symbol = "eye"
+symbol_size = 16
+least = Vector2(0, 36)
+theme_override_font_sizes/font_size = 13
+toggle_mode = true
+layout_mode = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -144
+offset_top = 16
+offset_right = -16
+offset_bottom = 52
+grow_horizontal = 0
+
+[node name="Live" type="Label" parent="."]
+unique_name_in_owner = true
+self_modulate = Color(1, 1, 1, 0)
+mouse_filter = 2
+top_level = true
+accessibility_live = 1

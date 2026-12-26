@@ -1,0 +1,17 @@
+[gd_resource type="FontVariation" format=3]
+
+[ext_resource type="FontFile" path="res://ui/fonts/print/manrope.woff2" id="1_sddec"]
+[ext_resource type="FontFile" path="res://ui/fonts/print/manrope_ext.woff2" id="2_hg0mg"]
+
+[sub_resource type="FontVariation" id="FontVariation_aj6mc"]
+base_font = ExtResource("2_hg0mg")
+variation_opentype = {
+2003265652: 600
+}
+
+[resource]
+fallbacks = Array[Font]([SubResource("FontVariation_aj6mc")])
+base_font = ExtResource("1_sddec")
+variation_opentype = {
+2003265652: 600
+}

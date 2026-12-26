@@ -1,0 +1,290 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ui/menus/home.gd" id="1_home"]
+[ext_resource type="Theme" path="res://ui/theme.tres" id="2_theme"]
+[ext_resource type="ShaderMaterial" path="res://ui/materials/wordmark.tres" id="3_wordmark"]
+[ext_resource type="ShaderMaterial" path="res://ui/materials/crest.tres" id="4_crest"]
+[ext_resource type="Script" path="res://ui/parts/auto_grid.gd" id="5_auto_grid"]
+[ext_resource type="Script" path="res://ui/parts/ui_button.gd" id="6_ui_button"]
+[ext_resource type="Script" path="res://ui/parts/art_picture.gd" id="7_art_picture"]
+[ext_resource type="ShaderMaterial" path="res://ui/materials/art_picture.tres" id="8_art_picture"]
+
+[sub_resource type="Gradient" id="gside"]
+offsets = PackedFloat32Array(0, 0.3, 0.56, 0.7)
+colors = PackedColorArray(0.0314, 0.0235, 0.0471, 0.9, 0.0314, 0.0235, 0.0471, 0.62, 0.0314, 0.0235, 0.0471, 0.12, 0.0314, 0.0235, 0.0471, 0)
+
+[sub_resource type="GradientTexture2D" id="side"]
+gradient = SubResource("gside")
+width = 512
+height = 4
+fill_from = Vector2(0, 0)
+fill_to = Vector2(1, 0)
+
+[sub_resource type="Gradient" id="glow"]
+offsets = PackedFloat32Array(0, 0.3)
+colors = PackedColorArray(0.0314, 0.0235, 0.0471, 0.5, 0.0314, 0.0235, 0.0471, 0)
+
+[sub_resource type="GradientTexture2D" id="low"]
+gradient = SubResource("glow")
+width = 4
+height = 512
+fill_from = Vector2(0, 1)
+fill_to = Vector2(0, 0)
+
+[sub_resource type="Gradient" id="gnarrow"]
+offsets = PackedFloat32Array(0, 0.34, 0.46, 0.78)
+colors = PackedColorArray(0.0314, 0.0235, 0.0471, 0.72, 0.0314, 0.0235, 0.0471, 0.05, 0.0314, 0.0235, 0.0471, 0.3, 0.0314, 0.0235, 0.0471, 0.92)
+
+[sub_resource type="GradientTexture2D" id="narrow"]
+gradient = SubResource("gnarrow")
+width = 4
+height = 512
+fill_from = Vector2(0, 0)
+fill_to = Vector2(0, 1)
+
+[sub_resource type="Gradient" id="grule1"]
+offsets = PackedFloat32Array(0, 1)
+colors = PackedColorArray(0.8941, 0.7647, 0.5255, 0, 0.8941, 0.7647, 0.5255, 1)
+
+[sub_resource type="GradientTexture2D" id="rule1"]
+gradient = SubResource("grule1")
+width = 128
+height = 4
+fill_from = Vector2(0, 0)
+fill_to = Vector2(1, 0)
+
+[sub_resource type="Gradient" id="grule2"]
+offsets = PackedFloat32Array(0, 1)
+colors = PackedColorArray(0.8941, 0.7647, 0.5255, 1, 0.8941, 0.7647, 0.5255, 0)
+
+[sub_resource type="GradientTexture2D" id="rule2"]
+gradient = SubResource("grule2")
+width = 128
+height = 4
+fill_from = Vector2(0, 0)
+fill_to = Vector2(1, 0)
+
+[node name="Home" type="Control"]
+script = ExtResource("1_home")
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme = ExtResource("2_theme")
+accessibility_name = "Lumen"
+
+[node name="Wide" type="Control" parent="."]
+unique_name_in_owner = true
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="Side" type="TextureRect" parent="Wide"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+texture = SubResource("side")
+expand_mode = 1
+mouse_filter = 2
+
+[node name="Low" type="TextureRect" parent="Wide"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+texture = SubResource("low")
+expand_mode = 1
+mouse_filter = 2
+
+[node name="Narrow" type="TextureRect" parent="."]
+unique_name_in_owner = true
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+texture = SubResource("narrow")
+expand_mode = 1
+mouse_filter = 2
+visible = false
+
+[node name="Scroll" type="ScrollContainer" parent="."]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+horizontal_scroll_mode = 0
+mouse_filter = 1
+follow_focus = true
+
+[node name="Pad" type="MarginContainer" parent="Scroll"]
+unique_name_in_owner = true
+size_flags_horizontal = 3
+size_flags_vertical = 3
+mouse_filter = 2
+
+[node name="Column" type="VBoxContainer" parent="Scroll/Pad"]
+unique_name_in_owner = true
+theme_override_constants/separation = 24
+size_flags_horizontal = 0
+
+[node name="Head" type="HBoxContainer" parent="Scroll/Pad/Column"]
+unique_name_in_owner = true
+
+[node name="Brand" type="VBoxContainer" parent="Scroll/Pad/Column/Head"]
+unique_name_in_owner = true
+theme_override_constants/separation = 11
+
+[node name="Letters" type="HBoxContainer" parent="Scroll/Pad/Column/Head/Brand"]
+unique_name_in_owner = true
+theme_override_constants/separation = 8
+
+[node name="L0" type="Label" parent="Scroll/Pad/Column/Head/Brand/Letters"]
+theme_type_variation = &"Wordmark"
+text = "L"
+material = ExtResource("3_wordmark")
+vertical_alignment = 1
+accessibility_name = ""
+
+[node name="CrestAt" type="Control" parent="Scroll/Pad/Column/Head/Brand/Letters/L0"]
+mouse_filter = 2
+show_behind_parent = true
+
+[node name="Crest" type="ColorRect" parent="Scroll/Pad/Column/Head/Brand/Letters/L0/CrestAt"]
+unique_name_in_owner = true
+mouse_filter = 2
+modulate = Color(1, 1, 1, 0.3)
+offset_left = -90
+offset_top = -215
+offset_right = 454
+offset_bottom = 329
+material = ExtResource("4_crest")
+
+[node name="U1" type="Label" parent="Scroll/Pad/Column/Head/Brand/Letters"]
+theme_type_variation = &"Wordmark"
+text = "U"
+material = ExtResource("3_wordmark")
+vertical_alignment = 1
+accessibility_name = ""
+
+[node name="M2" type="Label" parent="Scroll/Pad/Column/Head/Brand/Letters"]
+theme_type_variation = &"Wordmark"
+text = "M"
+material = ExtResource("3_wordmark")
+vertical_alignment = 1
+accessibility_name = ""
+
+[node name="E3" type="Label" parent="Scroll/Pad/Column/Head/Brand/Letters"]
+theme_type_variation = &"Wordmark"
+text = "E"
+material = ExtResource("3_wordmark")
+vertical_alignment = 1
+accessibility_name = ""
+
+[node name="N4" type="Label" parent="Scroll/Pad/Column/Head/Brand/Letters"]
+theme_type_variation = &"Wordmark"
+text = "N"
+material = ExtResource("3_wordmark")
+vertical_alignment = 1
+accessibility_name = ""
+
+[node name="Motto" type="HBoxContainer" parent="Scroll/Pad/Column/Head/Brand"]
+unique_name_in_owner = true
+theme_override_constants/separation = 11
+
+[node name="Left" type="TextureRect" parent="Scroll/Pad/Column/Head/Brand/Motto"]
+texture = SubResource("rule1")
+expand_mode = 1
+mouse_filter = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+custom_minimum_size = Vector2(0, 1)
+
+[node name="Text" type="Label" parent="Scroll/Pad/Column/Head/Brand/Motto"]
+theme_type_variation = &"Motto"
+text = "A Fine Print table"
+
+[node name="Right" type="TextureRect" parent="Scroll/Pad/Column/Head/Brand/Motto"]
+texture = SubResource("rule2")
+expand_mode = 1
+mouse_filter = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+custom_minimum_size = Vector2(0, 1)
+
+[node name="Over" type="Control" parent="Scroll/Pad/Column"]
+mouse_filter = 2
+size_flags_vertical = 3
+
+[node name="Choices" type="VBoxContainer" parent="Scroll/Pad/Column"]
+theme_override_constants/separation = 0
+accessibility_name = "Main menu"
+
+[node name="First" type="VBoxContainer" parent="Scroll/Pad/Column/Choices"]
+unique_name_in_owner = true
+theme_override_constants/separation = 0
+
+[node name="Rest" type="Container" parent="Scroll/Pad/Column/Choices"]
+unique_name_in_owner = true
+script = ExtResource("5_auto_grid")
+columns = 1
+gap = Vector2(22, 0)
+
+[node name="Under" type="Control" parent="Scroll/Pad/Column"]
+unique_name_in_owner = true
+mouse_filter = 2
+size_flags_vertical = 3
+
+[node name="Who" type="Button" parent="Scroll/Pad/Column"]
+unique_name_in_owner = true
+script = ExtResource("6_ui_button")
+theme_type_variation = &"Flat"
+size_flags_horizontal = 0
+grow = 1.03
+
+[node name="Row" type="HBoxContainer" parent="Scroll/Pad/Column/Who"]
+theme_override_constants/separation = 13
+
+[node name="AvatarBox" type="Control" parent="Scroll/Pad/Column/Who/Row"]
+custom_minimum_size = Vector2(48, 48)
+
+[node name="Avatar" type="Control" parent="Scroll/Pad/Column/Who/Row/AvatarBox"]
+unique_name_in_owner = true
+script = ExtResource("7_art_picture")
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+material = ExtResource("8_art_picture")
+
+[node name="Rim" type="Panel" parent="Scroll/Pad/Column/Who/Row/AvatarBox"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_type_variation = &"RimAvatar"
+mouse_filter = 2
+
+[node name="Words" type="VBoxContainer" parent="Scroll/Pad/Column/Who/Row"]
+theme_override_constants/separation = 0
+size_flags_vertical = 4
+
+[node name="Player" type="Label" parent="Scroll/Pad/Column/Who/Row/Words"]
+unique_name_in_owner = true
+theme_type_variation = &"Strong"
+
+[node name="Collection" type="Label" parent="Scroll/Pad/Column/Who/Row/Words"]
+unique_name_in_owner = true
+theme_type_variation = &"Small"

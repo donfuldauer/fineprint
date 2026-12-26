@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="SoundEffect" format=3]
+
+[ext_resource type="Script" path="res://audio/sound_effect.gd" id="1_rh0of"]
+[ext_resource type="AudioStream" path="res://audio/effects/timer_1.ogg" id="2_k5jj2"]
+[ext_resource type="AudioStream" path="res://audio/effects/timer_2.ogg" id="3_2i345"]
+
+[sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_hk8pm"]
+random_pitch = 1.008702
+random_volume_offset_db = 1.0
+streams_count = 2
+stream_0/stream = ExtResource("2_k5jj2")
+stream_1/stream = ExtResource("3_2i345")
+
+[resource]
+script = ExtResource("1_rh0of")
+takes = SubResource("AudioStreamRandomizer_hk8pm")
+body = 0.3

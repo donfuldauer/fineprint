@@ -1,0 +1,39 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ui/decisions/share_row.gd" id="1_share_row"]
+[ext_resource type="PackedScene" path="res://ui/parts/stepper.tscn" id="2_stepper"]
+
+[node name="Share" type="PanelContainer"]
+script = ExtResource("1_share_row")
+theme_type_variation = &"ShareBox"
+
+[node name="Line" type="HBoxContainer" parent="."]
+unique_name_in_owner = true
+theme_override_constants/separation = 11
+
+[node name="Lead" type="PanelContainer" parent="Line"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(57.6, 64)
+size_flags_vertical = 4
+
+[node name="Words" type="VBoxContainer" parent="Line"]
+size_flags_horizontal = 3
+size_flags_vertical = 4
+theme_override_constants/separation = 4
+
+[node name="Top" type="HFlowContainer" parent="Line/Words"]
+
+[node name="Name" type="Label" parent="Line/Words/Top"]
+unique_name_in_owner = true
+theme_type_variation = &"Strong"
+size_flags_horizontal = 3
+autowrap_mode = 3
+custom_minimum_size = Vector2(70, 0)
+
+[node name="Least" type="Label" parent="Line/Words/Top"]
+unique_name_in_owner = true
+theme_type_variation = &"Caption"
+
+[node name="Stepper" parent="Line/Words" instance=ExtResource("2_stepper")]
+unique_name_in_owner = true
+size_flags_horizontal = 8

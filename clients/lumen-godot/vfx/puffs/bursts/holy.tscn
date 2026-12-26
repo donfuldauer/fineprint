@@ -1,0 +1,97 @@
+[gd_scene format=3 uid="uid://c05q617ihrupv"]
+
+[ext_resource type="Script" path="res://vfx/particles/spray.gd" id="layer"]
+[ext_resource type="QuadMesh" path="res://vfx/particles/light_quad.tres" id="light"]
+[ext_resource type="QuadMesh" path="res://vfx/particles/matter_quad.tres" id="matter"]
+[ext_resource type="Script" path="res://vfx/particles/puff.gd" id="puff"]
+[ext_resource type="Shader" path="res://vfx/particles/spray.gdshader" id="spray"]
+
+[sub_resource type="ShaderMaterial" id="Glints"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 4
+shader_parameter/color_a = Color(1.612, 1.519, 1.222, 1)
+shader_parameter/color_b = Color(1.293, 0.9371, 0.3359, 1)
+shader_parameter/size = Vector2(0.0875, 0.25)
+shader_parameter/life = Vector2(0.6, 1.4)
+shader_parameter/delay = Vector2(0, 0.2)
+shader_parameter/radius = 0.55
+shader_parameter/rise = Vector2(0.6, 2.2)
+shader_parameter/drag = 1.2
+shader_parameter/turbulence = 0.12
+
+[sub_resource type="ShaderMaterial" id="Feathers"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 17
+shader_parameter/mode = 3
+shader_parameter/color_a = Color(1.083, 1.045, 0.969, 1)
+shader_parameter/color_b = Color(1.083, 1.045, 0.969, 1)
+shader_parameter/glows = false
+shader_parameter/size = Vector2(0.15, 0.25)
+shader_parameter/spin = 2.6
+shader_parameter/life = Vector2(1.2, 2)
+shader_parameter/cone = 1.2
+shader_parameter/speed = Vector2(1, 2.4)
+shader_parameter/drag = 2.4
+shader_parameter/gravity = 1.1
+shader_parameter/turbulence = 0.35
+
+[sub_resource type="ShaderMaterial" id="Rays"]
+resource_local_to_scene = true
+shader = ExtResource("spray")
+shader_parameter/sprite_a = 3
+shader_parameter/mode = 1
+shader_parameter/color_a = Color(1.516, 1.352, 0.9612, 1)
+shader_parameter/color_b = Color(1.516, 1.352, 0.9612, 1)
+shader_parameter/size = Vector2(0.0375, 0.0625)
+shader_parameter/stretch = 0.14
+shader_parameter/life = Vector2(0.35, 0.7)
+shader_parameter/radius = 0.5
+shader_parameter/rise = Vector2(2.5, 5)
+shader_parameter/drag = 2.0
+
+[node name="Holy" type="Node3D"]
+script = ExtResource("puff")
+
+[node name="Glints" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 16
+lifetime = 1.6
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Glints")
+draw_pass_1 = ExtResource("light")
+script = ExtResource("layer")
+
+[node name="Feathers" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 7
+lifetime = 2
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Feathers")
+draw_pass_1 = ExtResource("matter")
+script = ExtResource("layer")
+
+[node name="Rays" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+emitting = false
+amount = 12
+lifetime = 0.7
+one_shot = true
+explosiveness = 1.0
+fixed_fps = 0
+interpolate = false
+visibility_aabb = AABB(-40, -20, -40, 80, 60, 80)
+process_material = SubResource("Rays")
+draw_pass_1 = ExtResource("light")
+script = ExtResource("layer")

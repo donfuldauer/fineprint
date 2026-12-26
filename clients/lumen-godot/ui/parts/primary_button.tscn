@@ -1,0 +1,46 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ui/parts/primary_button.gd" id="1_primary_button"]
+[ext_resource type="ShaderMaterial" path="res://ui/materials/sheen.tres" id="2_sheen"]
+
+[node name="Primary" type="Button"]
+script = ExtResource("1_primary_button")
+theme_type_variation = &"PrimaryButton"
+least = Vector2(0, 54.4)
+sfx = "ui.click"
+grow = 1.02
+
+[node name="Box" type="VBoxContainer" parent="."]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/separation = 1
+alignment = 1
+
+[node name="Text" type="Label" parent="Box"]
+unique_name_in_owner = true
+theme_type_variation = &"PrimaryText"
+clip_text = true
+horizontal_alignment = 1
+
+[node name="Hint" type="Label" parent="Box"]
+unique_name_in_owner = true
+theme_type_variation = &"PrimaryHint"
+horizontal_alignment = 1
+text_overrun_behavior = 3
+
+[node name="Sheen" type="ColorRect" parent="."]
+unique_name_in_owner = true
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+offset_left = 2
+offset_top = 2
+offset_right = -2
+offset_bottom = -2
+mouse_filter = 2
+material = ExtResource("2_sheen")

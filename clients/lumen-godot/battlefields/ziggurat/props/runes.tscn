@@ -1,0 +1,52 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://battlefields/ziggurat/props/runes.gd" id="1_w606m"]
+[ext_resource type="PackedScene" path="res://battlefields/ziggurat/models/runes.glb" id="2_0rpo0"]
+[ext_resource type="PackedScene" path="res://battlefields/ziggurat/props/rune.tscn" id="3_jroef"]
+
+[node name="Runes" type="Node3D" unique_id=1022602085]
+script = ExtResource("1_w606m")
+
+[node name="Model" parent="." unique_id=281500064 instance=ExtResource("2_0rpo0")]
+
+[node name="Rune0" parent="." unique_id=202815160 instance=ExtResource("3_jroef")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9.66, 0, -3.15)
+
+[node name="Rune1" parent="." unique_id=1899348040 instance=ExtResource("3_jroef")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9.66, 0, -2.22)
+sign_seed = 9.0
+pitch = 1.12
+
+[node name="Face" parent="Rune1" index="0" unique_id=725754805]
+transform = Transform3D(0.9950042, 0.09983342, 0, -0.09983342, 0.9950042, 0, 0, 0, 1, 0, 0.18733986, 0)
+
+[node name="Rune2" parent="." unique_id=1313653274 instance=ExtResource("3_jroef")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9.66, 0, -1.28)
+sign_seed = 14.0
+pitch = 1.24
+
+[node name="Face" parent="Rune2" index="0" unique_id=725754805]
+transform = Transform3D(0.9950042, 0.09983342, 0, -0.09983342, 0.9950042, 0, 0, 0, 1, 0, 0.116935916, 0)
+
+[node name="Rune3" parent="." unique_id=1215613157 instance=ExtResource("3_jroef")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9.66, 0, -0.34)
+sign_seed = 19.0
+pitch = 1.3599999999999999
+
+[node name="Face" parent="Rune3" index="0" unique_id=725754805]
+transform = Transform3D(0.9950042, 0.09983342, 0, -0.09983342, 0.9950042, 0, 0, 0, 1, 0, 0.16746165, 0)
+
+[node name="Rune4" parent="." unique_id=1138220071 instance=ExtResource("3_jroef")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9.66, 0, 0.6)
+sign_seed = 24.0
+pitch = 1.48
+
+[node name="Face" parent="Rune4" index="0" unique_id=725754805]
+transform = Transform3D(0.9950042, 0.09983342, 0, -0.09983342, 0.9950042, 0, 0, 0, 1, 0, 0.17839669, 0)
+
+[editable path="Model"]
+[editable path="Rune0"]
+[editable path="Rune1"]
+[editable path="Rune2"]
+[editable path="Rune3"]
+[editable path="Rune4"]
