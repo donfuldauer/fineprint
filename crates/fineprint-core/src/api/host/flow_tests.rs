@@ -8,6 +8,7 @@ use super::host_tests::{with_choices, world};
 use super::*;
 use crate::choice::{ChoiceSession, Status};
 use crate::interp::{self, InterpEnv, PlayerStat};
+use crate::layers::PlayerAffected;
 use fineprint_dsl::effect::{DurationAST, Instruction, MemoryStore, RememberSource, TapAction};
 use fineprint_dsl::expr::{PlayerSelectorAST, ReferenceAST, ValueExpressionAST};
 use serde_json::json;
@@ -369,4 +370,62 @@ fn req_dsl_010_rule_effects_capture_resolution_references() {
             assert!(!w.covers(entry, &w.object(id).expect("source")));
         });
     }
+}
+
+/// REQ-DSL-010; CR 608.2h. A printed rule effect whose `players` is malformed names nobody. One
+/// whose `players` can't be evaluated is a definition error: the instruction is left out and
+/// registers nothing.
+#[test]
+fn req_dsl_010_printed_rule_players_that_fail() {
+    let (w, id) = world(3, 0);
+    let effect = |players: serde_json::Value| -> Instruction {
+        serde_json::from_value(json!({"op":"CREATE_CONTINUOUS_EFFECT",
+            "duration":{"kind":"PERMANENT"},
+            "effects":[{"type":"RULE","kind":"LIFE_RULE","players":players}]}))
+        .expect("effect")
+    };
+    let ctx = environment::context(P1, id);
+    with_choices(w, |w, c| {
+        for malformed in [json!(1), json!({"ref":"NO_SUCH_REFERENCE"})] {
+            w.instruction(c, &ctx, &effect(malformed)).expect("resolve");
+            let last = w.play.hooks.flow.post.rule_effects().last();
+            let players = &last.expect("registered").1.players;
+            assert_eq!(*players, PlayerAffected::Fixed(Default::default()));
+        }
+        assert!(super::host_tests::faults(w).is_empty());
+        let unbound = effect(json!({"ref":"BOUND","var":"$p"}));
+        let left_out = super::host_tests::left_out(w, |w| w.instruction(c, &ctx, &unbound));
+        assert!(left_out);
+        assert_eq!(w.play.hooks.flow.post.rule_effects().count(), 2);
+    });
+}
+
+/// REQ-DSL-010; CR 608.2h. A printed rule effect is registered with what its references named.
+#[test]
+fn req_dsl_010_printed_rule_effects_bind_their_references() {
+    use crate::interp::Referent;
+    let (w, id) = world(3, 1);
+    let card = w.zones.contents(ZoneId::Hand(P1))[0];
+    let effect = serde_json::from_value(json!({"op":"CREATE_CONTINUOUS_EFFECT",
+        "duration":{"kind":"PERMANENT"},
+        "effects":[{"type":"RULE","kind":"PROHIBITION","action":"CAST",
+            "objects":{"ref":"TARGET","slot":1},"attackTarget":{"ref":"BOUND","var":"$p"}}]}))
+    .expect("effect");
+    let mut ctx = environment::context(P1, id);
+    ctx.targets = vec![Some(Referent::Object(id)), Some(Referent::Object(card))];
+    ctx.bindings.insert("$p".into(), vec![Referent::Player(P2)]);
+    with_choices(w, |w, c| {
+        w.instruction(c, &ctx, &effect).expect("resolve");
+        let post = &w.play.hooks.flow.post;
+        let params = &post
+            .rule_effects()
+            .next()
+            .expect("rule")
+            .1
+            .modification
+            .params;
+        assert_eq!(params["bound:objects"], json!(card.get()));
+        assert_eq!(params["boundPlayers:attackTarget"], json!([P2.get()]));
+        assert!(!params.contains_key("bound:attackTarget"));
+    });
 }
