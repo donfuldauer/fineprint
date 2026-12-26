@@ -18776,6 +18776,7 @@ A second, independent comparison covered about 17,000 definitions. 172 are newly
 - *What counts as an ability.* As for #447, only an object that the DSL reads as a `REPLACEMENT` ability. A parameter with the same words that the DSL can't read as one is no fault.
 - *Injected replacements aren't filtered.* The list `injected_replacements` never holds one with `shield`, because the sandbox sends those to the event bus. They still count as readers.
 - *Order.* In the walk the check comes after the continuous effects and the costed modes, so no earlier text changes.
+- *Entry replacements* are refused as well, because the decision says "whatever its value". For "this enters with two charge counters" with `uses: 1`, the missing count made no difference before, since a permanent enters only once. Without the member the ability means the same and stays accepted.
 
 **Readers of printed replacements.** There are three, and all of them leave such an ability out:
 
@@ -18790,6 +18791,18 @@ They were found by searching the crate outside its tests for each use of `Abilit
 - The row `r_shield` of `req_loop_001_replacements_that_read` in `loop_reads_tests.rs` no longer reads.
 
 The reason is the same for both: the unrelated ability doesn't function, so nothing can use it up, and the position really repeats apart from the growing number.
+
+**Measured** (throwaway comparison of the registration of 35,896 definitions with `main` at `01dee047`): nothing is newly refused or newly accepted, and no fault text changed. Only 24 of the 38 added controls changed: those with a printed `shield`, which are refused now.
+
+| Source | Definitions | Newly refused |
+| --- | --- | --- |
+| Committed definition files, those of the Lumen client included | 210 | 0 |
+| Lumen pack with recruits and borrowed cards, and demo pack | 216 + 123 | 0 |
+| What the parser makes from the texts in the sources, fully and partly read | 1,595 + 180 | 0 |
+| 1,867 parameter sets for all 192 keyword macros: printed on a creature and on a sorcery, granted by a static ability and by a spell | 7,468 | 0 |
+| Definitions that the test suites of `main` register (not all of the core integration suites) | 26,104 | 0 |
+
+No committed definition, grammar production or keyword macro sets the member. `SOLVED` only hands on what it is given.
 
 **Rationale:** REQ-ING-007, REQ-ING-008, REQ-DSL-009, REQ-LOOP-001. The rules know no use limit for a static ability. Its effect is active as long as the permanent has the ability (CR 604.2). Regeneration from a static ability applies "each time" (CR 701.19b), while the one from a resolving spell or ability applies "the next time" (CR 701.19a). CR 614.3, 615.7 and 615.8 speak of effects that spells and abilities make, and CR 614.5 limits a replacement per event, not per game. So a printed `uses: n` has no defined meaning when the ability is lost and regained, copied or declined. SRS 14.4.4 lists the member without explaining it, and REQ-ING-008 asks for an unsupported definition to be reported and not run silently. The parser never writes `shield`, so no parsed card is affected.
 
