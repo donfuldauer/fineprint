@@ -4,3 +4,11 @@ disallowed-types = [
   { path = "std::collections::HashMap", reason = "REQ-CORE-006: hash iteration order is forbidden; use an ordered container" },
   { path = "std::collections::HashSet", reason = "REQ-CORE-006: hash iteration order is forbidden; use an ordered container" },
 ]
+# REQ-DSL-014: the engine expands keywords through `keywords::ALL_KEYWORDS`, which writes short forms
+# out first. `as_written` exists only in the unit test build of fineprint-core, so the lint covers all
+# code of that crate and nobody else's; elsewhere the paths don't resolve (docs/DEVELOPMENT.md).
+disallowed-methods = [
+  { path = "fineprint_core::keywords::as_written::KeywordRegistry::expand", allow-invalid = true, reason = "expands a keyword as written; use keywords::ALL_KEYWORDS (REQ-DSL-014)" },
+  { path = "fineprint_core::keywords::as_written::KeywordRegistry::expand_all", allow-invalid = true, reason = "expands keywords as written; use keywords::ALL_KEYWORDS (REQ-DSL-014)" },
+  { path = "fineprint_core::keywords::as_written::KeywordArgs::new", allow-invalid = true, reason = "reads a keyword as written; use keywords::ALL_KEYWORDS (REQ-DSL-014)" },
+]

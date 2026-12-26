@@ -71,6 +71,13 @@ crates are base, dsl and core: no floats, no `HashMap`/`HashSet` (REQ-CORE-006, 
 `#![allow(clippy::disallowed_types)]`. Every crate except `fineprint-ffi` has
 `#![forbid(unsafe_code)]`.
 
+Code of `fineprint-core` expands keywords through `keywords::ALL_KEYWORDS`, which writes the short
+forms of their parameters out first (REQ-DSL-014). `clippy.toml` `disallowed-methods` refuses
+`KeywordRegistry::expand`, `KeywordRegistry::expand_all` and `KeywordArgs::new` in this crate. The
+listed paths go through `keywords::as_written`, a module of the unit test build, so only
+`cargo clippy --all-targets` (or `--tests`) checks them, and other crates may use the public
+registry. docs/DECISIONS.md "#450" has the reasons.
+
 ### Naming (REQ-ARCH-003)
 
 | Item | Name |

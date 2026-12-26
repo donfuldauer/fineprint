@@ -378,14 +378,33 @@ pub fn announce<S: CastState>(
     ctx: &mut ChoiceContext<'_>,
     request: &CastRequest,
 ) -> Result<AnnounceOutcome, Interrupt> {
-    announce_with_entwine(state, ctx, request, None)
+    let hints = CostHints {
+        entwine: None,
+        default: None,
+    };
+    announce_with(state, ctx, request, &hints)
 }
 
-pub(crate) fn announce_with_entwine<S: CastState>(
+/// What the live host adds to [`announce`].
+pub(crate) struct CostHints<S> {
+    /// The label of a cost that lets the player choose every mode.
+    pub(crate) entwine: Option<String>,
+    /// The default answer to the question for the costs. Without it, and where it returns `None`,
+    /// the default is the normal cost.
+    pub(crate) default: Option<DefaultCost<S>>,
+}
+
+/// The alternative cost, and the creature tapped for harmonize, that the default answer names. Gets
+/// the state with the spell on the stack, the request, the chosen modes and the costs.
+pub(crate) type DefaultCost<S> =
+    fn(&S, &CastRequest, &[u32], &CostSpec) -> Option<(u32, Option<ObjectId>)>;
+
+/// [`announce`] with the hints of the live host.
+pub(crate) fn announce_with<S: CastState>(
     state: &mut S,
     ctx: &mut ChoiceContext<'_>,
     request: &CastRequest,
-    entwine: Option<String>,
+    hints: &CostHints<S>,
 ) -> Result<AnnounceOutcome, Interrupt> {
     // CR 601.3, 601.3a: the begin check, before step 0 changes anything.
     for entry in action_prohibitions(state.rule_set(), request) {
@@ -398,7 +417,7 @@ pub(crate) fn announce_with_entwine<S: CastState>(
     // CR 734: step 0, the checkpoint.
     let mut txn = Transactions::new(state.clone());
     let id = txn.checkpoint();
-    let result = run(&mut txn, ctx, request, entwine);
+    let result = run(&mut txn, ctx, request, hints);
     match result {
         Ok(Ok((stack_object, proposal))) => {
             txn.commit(id).map_err(txn_error)?;
@@ -446,7 +465,7 @@ fn run<S: CastState>(
     txn: &mut Transactions<S>,
     ctx: &mut ChoiceContext<'_>,
     req: &CastRequest,
-    entwine: Option<String>,
+    hints: &CostHints<S>,
 ) -> Result<Result<(ObjectId, Proposal), Stop>, Interrupt> {
     // CR 601.2a, 602.2a: step 1, the object goes on the stack; no check happens here.
     let stack_object = txn.state_mut().put_on_stack(req);
@@ -454,7 +473,14 @@ fn run<S: CastState>(
 
     // CR 601.2b, 700.2: step 2, the modes.
     let modes = match state.mode_spec(req) {
-        Some(spec) => match ask_modes(state, ctx, req, stack_object, &spec, entwine)? {
+        Some(spec) => match ask_modes(
+            state,
+            ctx,
+            req,
+            stack_object,
+            &spec,
+            hints.entwine.as_deref(),
+        )? {
             Some(modes) => modes,
             None => return Ok(Err((CastStep::Choices, StopReason::NoLegalMode))),
         },
@@ -463,7 +489,7 @@ fn run<S: CastState>(
 
     // CR 601.2b, 118.9: step 2, the costs, X and the symbols of the costs that will be paid.
     let spec = state.cost_spec(req, &modes);
-    let mut costs = choose_costs(state, ctx, req, stack_object, &modes, &spec)?;
+    let mut costs = choose_costs(state, ctx, req, stack_object, &modes, &spec, hints)?;
     costs.x = state.paid_x(req, &modes, &costs).or(costs.x);
 
     txn.state_mut()
@@ -924,7 +950,7 @@ fn ask_modes<S: CastState>(
     req: &CastRequest,
     stack_object: ObjectId,
     spec: &ModeSpec,
-    entwine: Option<String>,
+    entwine: Option<&str>,
 ) -> Result<Option<Vec<u32>>, Interrupt> {
     // CR 700.2a: an illegal mode can't be chosen; the request lists only the legal ones.
     let available: Vec<u32> = (0..spec.labels.len())
@@ -948,10 +974,10 @@ fn ask_modes<S: CastState>(
         && k > max
     {
         let offer = CostSpec {
-            additional_costs: vec![label],
+            additional_costs: vec![label.to_owned()],
             ..CostSpec::default()
         };
-        if !ask_costs(ctx, req, stack_object, &offer)?
+        if !ask_costs(ctx, req, stack_object, &offer, None)?
             .additional
             .is_empty()
         {
@@ -1035,10 +1061,11 @@ fn choose_costs<S: CastState>(
     stack_object: ObjectId,
     modes: &[u32],
     spec: &CostSpec,
+    hints: &CostHints<S>,
 ) -> Result<CostChoice, Interrupt> {
     if spec.alternative_costs.is_empty() && spec.additional_costs.is_empty() {
         return if spec.offers_choice() {
-            ask_costs(ctx, req, stack_object, spec)
+            ask_costs(ctx, req, stack_object, spec, None)
         } else {
             Ok(CostChoice::default())
         };
@@ -1047,14 +1074,17 @@ fn choose_costs<S: CastState>(
         symbol_slots: Vec::new(),
         ..spec.clone()
     };
-    let mut costs = ask_costs(ctx, req, stack_object, &first)?;
+    let default = hints
+        .default
+        .and_then(|choose| choose(state, req, modes, spec));
+    let mut costs = ask_costs(ctx, req, stack_object, &first, default)?;
     let slots = state.symbol_slots(req, modes, &costs);
     if !slots.is_empty() {
         let symbols = CostSpec {
             symbol_slots: slots,
             ..CostSpec::default()
         };
-        costs.symbol_options = ask_costs(ctx, req, stack_object, &symbols)?.symbol_options;
+        costs.symbol_options = ask_costs(ctx, req, stack_object, &symbols, None)?.symbol_options;
     }
     Ok(costs)
 }
@@ -1108,13 +1138,15 @@ fn cost_options(spec: &CostSpec) -> ChoiceOptions {
 
 /// CR 601.2b: asks one `CHOOSE_COSTS_AND_X` for `spec` (the alternative cost, at most one, the
 /// additional costs, X, the symbol options and the harmonize creature, as far as `spec` lists
-/// them) and returns the checked answer; the default is the normal cost, no additional cost, the
-/// low end of X and option 0 of every symbol slot.
+/// them) and returns the checked answer. The default answer has the alternative cost and the
+/// harmonize creature of `default` ([`CostHints::default`]), otherwise the normal cost; no
+/// additional cost, the low end of X and option 0 of every symbol slot.
 fn ask_costs(
     ctx: &mut ChoiceContext<'_>,
     req: &CastRequest,
     stack_object: ObjectId,
     spec: &CostSpec,
+    default: Option<(u32, Option<ObjectId>)>,
 ) -> Result<CostChoice, Interrupt> {
     if let Some((lo, hi)) = spec.x_range
         && lo > hi
@@ -1124,12 +1156,13 @@ fn ask_costs(
     if spec.symbol_slots.iter().any(Vec::is_empty) {
         return Err(DefinitionError::new("a cost-symbol slot has no option").into());
     }
+    let (alternative, harmonize) = default.unzip();
     let default = ChoiceResponse::ConfigureCosts {
-        alternative: None,
+        alternative,
         additional: Vec::new(),
         x: spec.x_range.map(|(lo, _)| lo),
         symbol_options: vec![0; spec.symbol_slots.len()],
-        harmonize: None,
+        harmonize: harmonize.flatten(),
     };
     let r = request(
         ctx,

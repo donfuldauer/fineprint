@@ -219,6 +219,42 @@ test("REQ-NFR-002 · each choice produces its typed response", async ({
   }
 });
 
+// CR 601.2b: a cast for an alternative cost names it, so the form starts from the default answer.
+test("REQ-CAST-001 · the cost form starts from the default answer", async ({ page }) => {
+  await page.addScriptTag({ path: "target/control/choices.js" });
+  const start = { alternative: 1, additional: [1], x: 3, symbol_options: [1], harmonize: 8 };
+  const ask = (defaultOnTimeout) => page.evaluate((defaultOnTimeout) => {
+    const zones = { battlefield: [], stack: [], command: [], exile: [], hands: {}, graveyards: {} };
+    const payload = {
+      alternativeCosts: ["First", "Second"],
+      additionalCosts: ["Boost", "Extra"],
+      xRange: [1, 5],
+      symbolSlots: [["R", "U"]],
+      harmonizeCandidates: [7, 8],
+    };
+    const q = { choiceType: "CHOOSE_COSTS_AND_X", payload, chooser: 1, min: 1, max: 1, reason: { source: null }, defaultOnTimeout };
+    document.body.replaceChildren(Controls.decision(q, { zones }, (a) => { window.answer = a; }));
+  }, defaultOnTimeout);
+  const confirm = async () => {
+    await page.getByRole("button", { name: "Confirm cost" }).click();
+    return JSON.parse(await page.evaluate(() =>
+      JSON.stringify(window.answer, (_, v) => (typeof v === "bigint" ? Number(v) : v))));
+  };
+  await ask({ configureCosts: start });
+  expect(await confirm()).toEqual({ configureCosts: start });
+  // Every part can still be changed, back to the regular cost too.
+  await page.locator("select").first().selectOption("Regular cost");
+  await page.getByRole("button", { name: "Extra", exact: true }).click();
+  await page.locator("select").last().selectOption("None");
+  expect(await confirm()).toEqual({ configureCosts: { ...start, alternative: null, additional: [], harmonize: null } });
+  const regular = { alternative: null, additional: [], x: 1, symbol_options: [0], harmonize: null };
+  await ask({ configureCosts: regular });
+  expect(await confirm()).toEqual({ configureCosts: regular });
+  // A default answer of another form.
+  await ask("passPriority");
+  expect(await confirm()).toEqual({ configureCosts: regular });
+});
+
 // REQ-NET-002, REQ-NET-003. Card identities come only from the current viewer.
 test("REQ-NFR-003 · companion selection uses private labels only for its seat", async ({page}) => {
   await page.addScriptTag({ path: "target/control/choices.js" });

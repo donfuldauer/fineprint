@@ -56,13 +56,22 @@ const MAX_BOARDS: u32 = 512;
 pub(crate) struct Budget {
     states: u32,
     boards: u32,
+    /// Whether a cost counts as payable if the search gives up.
+    if_unknown: bool,
 }
 
 impl Budget {
+    /// For a payment or an offer: a cost counts as payable unless the search shows that it isn't.
     pub(crate) fn new() -> Budget {
+        Budget::answering(true)
+    }
+
+    /// With `if_unknown` as the answer of [`payable`] if the search gives up.
+    pub(crate) fn answering(if_unknown: bool) -> Budget {
         Budget {
             states: MAX_STATES,
             boards: MAX_BOARDS,
+            if_unknown,
         }
     }
 
@@ -2494,7 +2503,7 @@ impl<'a, S: CostHost + PayState> Solver<'a, S> {
         }
     }
 
-    /// Whether there is any assignment, the first or not. True if the search gives up.
+    /// Whether there is any assignment, the first or not. If the search gives up, the budget says.
     fn can_pay(self, budget: &mut Budget) -> bool {
         let OnBoards { by, leaves, .. } = self.on_boards;
         // An announced sacrifice belongs to one item of the whole cost.
@@ -2510,14 +2519,19 @@ impl<'a, S: CostHost + PayState> Solver<'a, S> {
             Some(movers) if !self.steady && !ruled() => self
                 .on_boards
                 .exists(self.state, self.model, movers, budget)
-                .unwrap_or(true),
-            _ => self.solve(None, true, budget) != Assignment::Impossible,
+                .unwrap_or(budget.if_unknown),
+            _ => match self.solve(None, true, budget) {
+                Assignment::Found(_) => true,
+                Assignment::Impossible => false,
+                Assignment::LimitReached => budget.if_unknown,
+            },
         }
     }
 }
 
 /// Whether some assignment of objects pays all of `items`, which are in payment order
-/// (CR 601.2h, 118.3). True if the search gives up: the payment then succeeds or is reversed.
+/// (CR 601.2h, 118.3). If the search gives up, `budget` has the answer: for an offer it is true, and
+/// the payment then succeeds or is reversed.
 pub(crate) fn payable<S: CostHost + PayState>(
     state: &S,
     player: PlayerId,

@@ -87,12 +87,9 @@ pub(crate) fn damage_keywords(
     c: &crate::objects::Characteristics,
 ) -> crate::keywords::KeywordFacts {
     let mut facts = crate::keywords::KeywordFacts::default();
-    let mut registry = None;
     for a in &c.abilities {
         if let fineprint_dsl::ability::AbilityAST::Keyword(k) = a
-            && let Ok(e) = registry
-                .get_or_insert_with(crate::keywords::KeywordRegistry::with_all)
-                .expand(k)
+            && let Ok(e) = crate::keywords::ALL_KEYWORDS.expand(k)
         {
             facts.merge(&e.facts);
         }

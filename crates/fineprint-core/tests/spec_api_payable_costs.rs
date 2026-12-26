@@ -846,6 +846,103 @@ fn req_cast_001_an_announced_sacrifice_that_stays_pays_again() {
     }
 }
 
+/// Starts [`SPELL`] and returns the alternative cost that the default answer names.
+fn default_alternative(g: &mut Game) -> Option<u32> {
+    let action = g.start_of_spell().expect("offered");
+    g.answer(action);
+    let r = g.request();
+    let R::ConfigureCosts {
+        alternative,
+        additional,
+        ..
+    } = &r.default_on_timeout
+    else {
+        panic!("not asked for the costs: {r:?}")
+    };
+    assert_eq!(*additional, Vec::<u32>::new());
+    *alternative
+}
+/// [`keyword`] for each of these costs, with an ability id of its own.
+fn alternatives(word: &str, costs: &[Value]) -> Vec<Value> {
+    let ability = |(i, cost): (usize, &Value)| {
+        let mut ability = keyword(word, json!({"cost":cost}));
+        ability["abilityId"] = json!(format!("k{i}"));
+        ability
+    };
+    costs.iter().enumerate().map(ability).collect()
+}
+
+/// REQ-CAST-001, REQ-API-002, CR 601.2b, 601.2g: "{7}, tap three untapped artifacts" with six
+/// artifacts and three enchantments for mana can't be paid, but there are more ways to make {7}
+/// than a preview looks at. So it is offered, but it isn't the default if another cost can be paid.
+#[test]
+fn req_cast_001_the_default_cost_is_shown_to_be_payable() {
+    let mut three = tap_objects(artifacts());
+    three["count"] = lit(3);
+    let doubtful = json!([mana_part("{7}"), three]);
+    let simple = json!([mana_part("{1}")]);
+    let names = [&[ROCK; 6][..], &[FONT; 3]].concat();
+    let from = || ZoneId::Graveyard(P1);
+    let alone = alternatives("FLASHBACK", std::slice::from_ref(&doubtful));
+    let g = spell_board("{9}", &alone, from(), &names);
+    assert!(g.start_of_spell().is_some(), "undecided");
+    for (costs, expected) in [
+        ([doubtful.clone(), simple.clone()], 1),
+        ([simple, doubtful], 0),
+    ] {
+        let mut g = spell_board("{9}", &alternatives("FLASHBACK", &costs), from(), &names);
+        assert_eq!(default_alternative(&mut g), Some(expected));
+        g.settle();
+        assert_eq!((g.life(), g.exiled(SPELL)), (21, 1), "cast and exiled");
+    }
+}
+
+/// REQ-CAST-001, REQ-API-002, CR 601.2b, 702.48a: the default names no additional cost, so an
+/// alternative that only an offering makes payable isn't the default if another can be paid.
+#[test]
+fn req_cast_001_the_default_cost_needs_no_offering() {
+    let mut offering = keyword("OFFERING", json!({"quality":creature()}));
+    offering["abilityId"] = json!("o");
+    let costs = ["{6}", "{1}"].map(|mana| json!([mana_part(mana)]));
+    let with = |costs: &[Value]| {
+        let mut all = alternatives("FLASHBACK", costs);
+        all.push(offering.clone());
+        spell_board("{9}", &all, ZoneId::Graveyard(P1), &[BIG, FONT])
+    };
+    assert!(with(&costs[..1]).start_of_spell().is_some());
+    let mut g = with(&costs);
+    assert_eq!(default_alternative(&mut g), Some(1));
+    g.settle();
+    assert_eq!((g.life(), g.board(BIG).len()), (21, 1));
+}
+
+/// REQ-CAST-001, REQ-API-002, CR 601.2b, 118.11: emerge {9} or {5} and "tap a creature with power 3
+/// or more" with a 5/5 for {5}, a 2/2 for {0} and five mana. The {9} needs the 5/5 twice. An effect
+/// can keep it, so that is offered, but the default is the {5}, which is paid with both.
+#[test]
+fn req_cast_001_the_default_cost_uses_an_announced_creature_once() {
+    let tapping = additional(&json!([tap_objects(strong())]));
+    for kept in [false, true] {
+        for names in orders(&[BIG, FREE]) {
+            let names = [&names[..], &[FONT; 5]].concat();
+            let with = |costs: &[&str]| {
+                let costs: Vec<Value> = costs.iter().map(|mana| mana_part(mana)).collect();
+                let mut all = alternatives("EMERGE", &costs);
+                all.push(tapping.clone());
+                let more = vec![keeps_creatures("test.keeper")];
+                let mut g = spell_board_with("{20}", &all, ZoneId::Hand(P1), &names, more);
+                if kept {
+                    g.spawn("test.keeper");
+                }
+                g
+            };
+            assert_eq!(with(&["{9}"]).start_of_spell().is_some(), kept);
+            let mut g = with(&["{9}", "{5}"]);
+            assert_eq!(default_alternative(&mut g), Some(1), "{kept} {names:?}");
+        }
+    }
+}
+
 /// REQ-CAST-001, REQ-API-002, CR 601.2f, 601.2g, 702.119a: the sacrifice for emerge {1} takes the
 /// whole {1} off, so no mana is made that would tap a creature for "exile a tapped creature".
 #[test]

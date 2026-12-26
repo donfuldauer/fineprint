@@ -26,6 +26,11 @@ use fineprint_dsl::expr::{
 };
 use fineprint_dsl::mana::{Color, ManaSymbol};
 
+/// The most costs that are tried to find the default answer for the costs of a spell
+/// ([`World::default_cost`]). Definitions are untrusted, and every answer of a cast runs the search
+/// again.
+pub(super) const MAX_DEFAULT_PROBES: usize = 64;
+
 // CR 702.56a-b. The request uses distinct indices. Every repeatable
 // payment therefore has its own slot. Subsequent rounds are interleaved
 // in printed order so the same indices remain valid after mana is spent.
@@ -82,6 +87,29 @@ pub(super) struct Sacrifice {
 
 /// The most ways to announce the sacrifices of a spell that an offer looks at.
 const MAX_ANNOUNCEMENTS: u32 = 512;
+
+/// How many costs a look at a spell may still try, and what it is for.
+struct Probes {
+    left: usize,
+    /// Whether an offer is asked for: it is made unless the cost is shown to be unpayable. The
+    /// default answer names a cost only if it is shown to be payable.
+    offer: bool,
+}
+
+impl Probes {
+    fn offer() -> Self {
+        Probes {
+            left: usize::MAX,
+            offer: true,
+        }
+    }
+    fn default_answer() -> Self {
+        Probes {
+            left: MAX_DEFAULT_PROBES,
+            offer: false,
+        }
+    }
+}
 
 impl Sacrifice {
     pub(super) fn object(&self) -> ObjectId {
@@ -378,7 +406,7 @@ impl World {
                     {
                         continue;
                     }
-                    if let Ok(mut e) = keywords::KeywordRegistry::with_all().expand(k) {
+                    if let Ok(mut e) = keywords::ALL_KEYWORDS.expand(k) {
                         // CR 601.2b. Conditions on the generated ability (such
                         // as surge or spectacle) gate the cost itself.
                         e.abilities.retain(|a| {
@@ -732,11 +760,8 @@ impl World {
                     std::iter::once(None).chain(spec.harmonize_candidates.iter().copied().map(Some))
                 {
                     proposal.costs.harmonize = harmonize;
-                    // CR 702.119a. Emerge is never paid without a sacrifice that takes mana off.
-                    let announced = self.sacrifices_for(req, &proposal.costs);
-                    if announced.is_empty() && self.affordable_proposal(req, &stages, &mut proposal)
-                        || self.affordable_sacrifice(req, &stages, &proposal, &spec)
-                    {
+                    let mut probes = Probes::offer();
+                    if self.payable(req, &stages, &mut proposal, &spec, &mut probes) {
                         return true;
                     }
                 }
@@ -751,6 +776,70 @@ impl World {
         }
         false
     }
+    /// The default answer for the costs of `req`, whose question lists `spec` (REQ-CAST-001). A
+    /// cast mode that lists alternative costs can only be cast for one of them (CR 601.2b,
+    /// 118.9b), so the default names the first that can be paid, with the first harmonize creature
+    /// it needs, if any (CR 702.180a). If none is found, it names the first one.
+    ///
+    /// `self` is the state with the spell on the stack, in which its total cost is determined
+    /// (CR 601.2a, 601.2f): the spell no longer counts in the zone that it left. The state doesn't
+    /// change, and nothing is random.
+    pub(super) fn default_cost(
+        &self,
+        req: &CastRequest,
+        modes: &[u32],
+        spec: &CostSpec,
+    ) -> Option<(u32, Option<ObjectId>)> {
+        let first = (!spec.alternative_costs.is_empty()).then_some((0, None));
+        if spec.alternative_costs.len() < 2 && spec.harmonize_candidates.is_empty() {
+            return first;
+        }
+        first?;
+        let stages = self.spell_stages(req, req.object);
+        let mut proposal = Proposal {
+            modes: modes.to_vec(),
+            ..Proposal::default()
+        };
+        proposal.costs.x = spec.x_range.map(|(low, _)| low);
+        let creatures = spec.harmonize_candidates.iter().copied().map(Some);
+        let mut probes = Probes::default_answer();
+        let choices = (0u32..).take(spec.alternative_costs.len()).flat_map(|i| {
+            std::iter::once(None)
+                .chain(creatures.clone())
+                .map(move |h| (i, h))
+        });
+        // Each choice takes at least one probe.
+        for (i, harmonize) in choices.take(MAX_DEFAULT_PROBES) {
+            proposal.costs.alternative = Some(i);
+            proposal.costs.harmonize = harmonize;
+            if self.payable(req, &stages, &mut proposal, spec, &mut probes) {
+                return Some((i, harmonize));
+            }
+        }
+        first
+    }
+
+    /// Whether the costs of `proposal` can be paid, with a sacrifice that reduces them if they
+    /// need one. Takes one of `probes` for each cost that it looks at and none if none is left. What
+    /// it answers if it can't tell depends on what `probes` are for.
+    fn payable(
+        &self,
+        req: &CastRequest,
+        stages: &CostStages,
+        proposal: &mut Proposal,
+        spec: &CostSpec,
+        probes: &mut Probes,
+    ) -> bool {
+        let Some(left) = probes.left.checked_sub(1) else {
+            return probes.offer;
+        };
+        probes.left = left;
+        // CR 702.119a. Emerge is never paid without a sacrifice that takes mana off.
+        let announced = self.sacrifices_for(req, &proposal.costs);
+        announced.is_empty() && self.affordable_proposal(req, stages, proposal, probes.offer)
+            || self.affordable_sacrifice(req, stages, proposal, spec, probes)
+    }
+
     /// The `{n}` of a cost change stated as `genericAmount`, or as `genericPerOpponent` for each
     /// opponent still in the game, if positive (CR 601.2f, 702.125a, 702.125b).
     fn generic_cost(&self, ctx: &EvalContext, rule: &RuleModification) -> Option<Vec<CostAST>> {
@@ -948,16 +1037,20 @@ impl World {
         stages: &CostStages,
         proposal: &Proposal,
         spec: &CostSpec,
+        probes: &mut Probes,
     ) -> bool {
         let emerge = matches!(&req.kind,CastKind::Spell{cast_mode,..} if cast_mode=="EMERGE");
         let offering = spec
             .additional_costs
             .iter()
             .enumerate()
+            // The default answer names no additional cost.
+            .filter(|_| probes.offer)
             .filter_map(|(i, key)| (key == "OFFERING").then_some(Some(i as u32)));
-        // CR 118.11. An announced permanent that an effect keeps can pay another item too.
-        let may_stay = self.cost_effects_may_be_replaced();
-        let mut left = MAX_ANNOUNCEMENTS;
+        // CR 118.11. An announced permanent that an effect keeps can pay another item too. That is
+        // enough for an offer, but doesn't show that the cost can be paid.
+        let may_stay = probes.offer && self.cost_effects_may_be_replaced();
+        let mut looked_at = 0;
         for index in emerge.then_some(None).into_iter().chain(offering) {
             let mut probe = proposal.clone();
             probe.costs.additional.extend(index);
@@ -977,11 +1070,15 @@ impl World {
             // another permanent.
             let mut open: Vec<Vec<ObjectId>> = vec![Vec::new()];
             while let Some(ids) = open.pop() {
-                let Some(rest) = left.checked_sub(1) else {
-                    // Too many ways to look at: the announcement or the payment decides.
-                    return true;
-                };
-                left = rest;
+                if !ids.is_empty() {
+                    let rest = probes.left.checked_sub(1);
+                    let Some(rest) = rest.filter(|_| looked_at < MAX_ANNOUNCEMENTS) else {
+                        // Too many ways to look at: the announcement or the payment decides.
+                        return probes.offer;
+                    };
+                    probes.left = rest;
+                    looked_at += 1;
+                }
                 if let Some(next) = candidates.get(ids.len()) {
                     let free = next.iter().rev().filter(|id| !ids.contains(id));
                     open.extend(free.map(|&id| [&ids[..], &[id]].concat()));
@@ -1005,7 +1102,7 @@ impl World {
                         .announced_sacrifices
                         .insert(req.object, picks);
                 }
-                if announced.affordable_proposal(req, &adjusted, &mut probe) {
+                if announced.affordable_proposal(req, &adjusted, &mut probe, probes.offer) {
                     return true;
                 }
             }
@@ -1017,6 +1114,7 @@ impl World {
         req: &CastRequest,
         stages: &CostStages,
         proposal: &mut Proposal,
+        offer: bool,
     ) -> bool {
         let mut stages = stages.clone();
         self.apply_harmonize_reduction(&mut stages, req.caster, &proposal.costs);
@@ -1030,7 +1128,7 @@ impl World {
             super::symbols::set_halves(&mut order, &answers[n..]);
             let (base, extra) = self.announced_bases(req, proposal);
             determine_total_cost(&base, &extra, stages, &order)
-                .is_ok_and(|total| self.can_pay_total(req, proposal, &total))
+                .is_ok_and(|total| self.can_pay_total(req, proposal, &total, offer))
         })
     }
 
@@ -1076,7 +1174,10 @@ impl World {
         let player = req.caster;
         let mut scratch = self.previewing(req);
         let mut request = req.clone();
+        // CR 601.2a. The spell itself can't pay. For the default answer it is on the stack already, and
+        // the object that it was is gone.
         if matches!(req.kind, CastKind::Spell { .. })
+            && self.zones.object(req.object).is_some()
             && total.other().iter().any(|item| {
                 matches!(
                     item,
@@ -1123,12 +1224,20 @@ impl World {
         Some((scratch, request))
     }
 
-    /// Whether `total` can be paid, with whatever mana abilities the player activates first.
-    fn can_pay_total(&self, req: &CastRequest, proposal: &Proposal, total: &LockedCost) -> bool {
-        self.can_pay_as_it_is(req, proposal, total)
+    /// Whether `total` can be paid, with whatever mana abilities the player activates first. If the
+    /// search reaches a limit, the answer is `offer`: what may be payable is offered, but only what
+    /// is shown to be payable becomes a default answer.
+    fn can_pay_total(
+        &self,
+        req: &CastRequest,
+        proposal: &Proposal,
+        total: &LockedCost,
+        offer: bool,
+    ) -> bool {
+        self.can_pay_as_it_is(req, proposal, total, offer)
             || self
                 .with_source_tapped_for_mana(req, total)
-                .is_some_and(|board| board.can_pay_as_it_is(req, proposal, total))
+                .is_some_and(|board| board.can_pay_as_it_is(req, proposal, total, offer))
     }
 
     /// CR 107.6, 601.2g: an untapped source that has to pay {Q} can be tapped for mana first, also
@@ -1159,7 +1268,13 @@ impl World {
     }
 
     /// [`World::can_pay_total`] with only the mana abilities that make mana the cost needs.
-    fn can_pay_as_it_is(&self, req: &CastRequest, proposal: &Proposal, total: &LockedCost) -> bool {
+    fn can_pay_as_it_is(
+        &self,
+        req: &CastRequest,
+        proposal: &Proposal,
+        total: &LockedCost,
+        offer: bool,
+    ) -> bool {
         let ManaPart::Payable(cost) = total.mana() else {
             return false;
         };
@@ -1181,7 +1296,7 @@ impl World {
         }
         let mut sources = None;
         let items = payment_order(self, player, total.other());
-        let mut budget = Budget::new();
+        let mut budget = Budget::answering(offer);
         let waterbend = waterbend_mana(total.other());
         // A cost that no objects can pay, whatever makes the mana, needs no scratch board.
         let mut doubtful = false;
@@ -1323,7 +1438,7 @@ impl World {
             }
         }
         // CR 601.2g. The others may leave what the items need: the payment decides.
-        cut.get()
+        offer && cut.get()
     }
     pub(super) fn facts(
         &self,

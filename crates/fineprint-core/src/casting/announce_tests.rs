@@ -1296,6 +1296,72 @@ fn req_net_003_costs_request_and_validation() {
     );
 }
 
+/// REQ-CAST-001, REQ-NET-003; CR 601.2b, 118.9b: the hint of the host changes only the alternative
+/// cost and the harmonize creature of the default answer. The player can still answer otherwise,
+/// and the questions for entwine and for the symbols of a cost name no alternative.
+#[test]
+fn req_cast_001_default_of_the_costs_follows_the_hint_of_the_host() {
+    let mut toy = Toy::new();
+    toy.costs = CostSpec {
+        alternative_costs: strs(&["alt0", "alt1"]),
+        additional_costs: strs(&["add0"]),
+        x_range: Some((1, 4)),
+        symbol_slots: vec![strs(&["s.mana", "s.life"])],
+        harmonize_candidates: vec![o(10)],
+    };
+    let plain = pending(&toy, &spell(), &[]);
+    assert_eq!(plain.default_on_timeout, costs(None, vec![], Some(1)));
+
+    let asked =
+        |toy: &Toy, answers: &[ChoiceResponse], default: super::announce::DefaultCost<Toy>| {
+            let run = |s: &mut Toy, ctx: &mut ChoiceContext<'_>| {
+                let hints = CostHints {
+                    entwine: Some("all".into()),
+                    default: Some(default),
+                };
+                announce_with(s, ctx, &spell(), &hints)
+            };
+            let session = ChoiceSession::replay(toy.clone(), run, answers).expect("session");
+            match session.status() {
+                Status::Pending(r) => r.clone(),
+                Status::Done { output, .. } => panic!("unexpected done {output:?}"),
+            }
+        };
+    let second = |s: &Toy, req: &CastRequest, modes: &[u32], spec: &CostSpec| {
+        // CR 601.2a: the spell is on the stack already.
+        assert!(!s.stack.is_empty());
+        assert_eq!(req, &spell());
+        assert!(modes.is_empty());
+        assert_eq!(spec.symbol_slots.len(), 1);
+        Some((1, Some(o(10))))
+    };
+    let hinted = asked(&toy, &[], second);
+    let default = ChoiceResponse::ConfigureCosts {
+        alternative: Some(1),
+        additional: vec![],
+        x: Some(1),
+        symbol_options: vec![],
+        harmonize: Some(o(10)),
+    };
+    assert_eq!(hinted.default_on_timeout, default);
+    let same = PendingChoiceRequest {
+        default_on_timeout: plain.default_on_timeout.clone(),
+        ..hinted
+    };
+    assert_eq!(same, plain);
+    assert_eq!(asked(&toy, &[], |_, _, _, _| None), plain);
+
+    // The normal cost can still be chosen. Its symbols are asked next.
+    let normal = costs(None, vec![], Some(1));
+    let symbols = asked(&toy, std::slice::from_ref(&normal), second);
+    assert_eq!(symbols, pending(&toy, &spell(), &[normal]));
+
+    let mut toy = modal(1, 1, false);
+    toy.costs.alternative_costs = strs(&["alt0", "alt1"]);
+    let entwine = asked(&toy, &[], second);
+    assert_eq!(entwine.default_on_timeout, costs(None, vec![], None));
+}
+
 /// REQ-NET-003: a huge X range uses a validator; an additional cost brings its target slot
 /// (CR 601.2c).
 #[test]

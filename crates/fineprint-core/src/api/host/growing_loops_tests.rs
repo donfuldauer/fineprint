@@ -1166,11 +1166,11 @@ fn req_core_004_no_hidden_card_changes_a_verdict() {
         ),
     ];
     use Hidden::{Bare, Cloaked, Component, FaceDownIn, In, Permanent};
-    // Ward counts as reading, on every cloaked permanent alike. A move that gives a face-down permanent no characteristics leaves it with those of its card,
+    // The ward of a cloaked permanent reads no number (CR 702.21a). A move that gives a face-down permanent no characteristics leaves it with those of its card,
     // and a replacement ability of a face-down card in a graveyard functions. There both pause.
     let places = [
         (Permanent, "BATTLEFIELD", End::Draw),
-        (Cloaked, "BATTLEFIELD", End::Pause),
+        (Cloaked, "BATTLEFIELD", End::Draw),
         (Component, "BATTLEFIELD", End::Draw),
         (Bare, "BATTLEFIELD", End::Pause),
         (In(ZoneKind::Hand), "HAND", End::Draw),

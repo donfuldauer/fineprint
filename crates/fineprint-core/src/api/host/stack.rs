@@ -769,27 +769,17 @@ impl World {
             if !k.keyword.eq_ignore_ascii_case("ENCHANT") {
                 continue;
             }
-            let params = k.params.as_ref()?;
-            let selector = if let Some(v) = params.get("object") {
-                if v.get("player").is_some() {
-                    ObjectSelectorAST::Filter(SelectorFilter {
-                        predicate: Some(Box::new(PredicateAST::IsPlayer)),
-                        zones: None,
-                        count: None,
-                        ordering: None,
-                    })
-                } else {
-                    serde_json::from_value(v.clone()).ok()?
-                }
-            } else if params.get("what")?.as_str() == Some("CREATURE") {
+            let k = crate::keywords::normalized(k);
+            let v = k.params.as_ref()?.get("object")?;
+            let selector = if v.get("player").is_some() {
                 ObjectSelectorAST::Filter(SelectorFilter {
-                    predicate: Some(Box::new(PredicateAST::IsCreature)),
-                    zones: Some(vec![Zone::Battlefield]),
+                    predicate: Some(Box::new(PredicateAST::IsPlayer)),
+                    zones: None,
                     count: None,
                     ordering: None,
                 })
             } else {
-                return None;
+                serde_json::from_value(v.clone()).ok()?
             };
             slots.push(TargetSlotAST {
                 slot: 0,

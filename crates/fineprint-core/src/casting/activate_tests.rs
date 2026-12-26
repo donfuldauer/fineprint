@@ -2928,6 +2928,55 @@ fn req_core_006_some_hundred_scratch_boards_are_looked_at() {
     }
 }
 
+/// REQ-CORE-006, REQ-CAST-001, CR 601.2h: a cost that the search can't decide counts as payable for
+/// an offer and as not payable for a default answer. A cost that it decides is the same for both.
+#[test]
+fn req_core_006_an_undecided_cost_is_no_proof() {
+    let source = o(SOURCE);
+    let has = |kind: &str| {
+        let selector = ObjectSelectorAST::Filter(SelectorFilter {
+            zones: None,
+            count: None,
+            ordering: None,
+            predicate: Some(Box::new(PredicateAST::HasCounter {
+                kind: kind.to_owned(),
+                compare: None,
+            })),
+        });
+        sacrifice(selector, 1)
+    };
+    // On scratch boards, and in the model: twelve items with their own sets of objects.
+    let all = vec![sacrifice(any_sel(), 1); 4];
+    let own: Vec<CostAST> = (0..12).map(|i| has(&format!("k{i}"))).collect();
+    for (mut costs, known) in [(all, false), (own, true)] {
+        costs.push(sacrifice(creature_sel(), 2));
+        for (creatures, both) in [(&[13][..], false), (&[13, 14], true)] {
+            let mut fake = Fake::new();
+            fake.battlefield = (11..25).map(o).collect();
+            fake.creatures = set(creatures);
+            fake.movers = known.then(Vec::new);
+            for (i, k) in (11..25).flat_map(|i| (0..12).map(move |k| (i, k))) {
+                if i != 11 + k {
+                    fake.counters.insert((o(i), format!("k{k}")), 1);
+                }
+            }
+            let answer = |costs: &[CostAST], if_unknown| {
+                let items: Vec<&CostAST> = costs.iter().collect();
+                let mut budget = Budget::answering(if_unknown);
+                payable(&fake, p(1), source, source, &items, &mut budget)
+            };
+            if both {
+                assert!(answer(&costs, true) && answer(&costs, false), "{known}");
+            } else {
+                assert!(answer(&costs, true), "undecided: {known}");
+                assert!(!answer(&costs, false), "undecided: {known}");
+            }
+            let short = &costs[costs.len() - 1..];
+            assert_eq!((answer(short, true), answer(short, false)), (both, both));
+        }
+    }
+}
+
 /// REQ-CAST-001, CR 601.2b, 601.2h: an object announced for a later item is not listed for this one,
 /// although the later one's selector finds enough others.
 #[test]
