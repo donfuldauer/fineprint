@@ -67,6 +67,10 @@ rules engine (Rust) ── rust/ GDExtension: match host, computer players, reda
 - A new kind of material on the table or in the interface is drawn once in
   `game/loading/warm_up.gd`, so that its pipelines are ready before play. `game/loading/rehearsal.gd`
   does the same for the next lower quality. A place gets ready when its first match begins.
+- The renderer builds the pipelines of everything new before it draws the next picture. The first time
+  on a graphics card, `core/unveil.gd` therefore shows a place, the cards and the effects a few pieces at
+  a time, and the loading screen counts them. It comes back before the first match in a place that was
+  never played on that card. What was played is in `user://warm.txt`.
 
 ## Budgets
 
