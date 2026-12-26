@@ -35,4 +35,4 @@ func mana(_from: Vector3, _to: Vector3, _color: String) -> void: pass
 func victory(_result: int) -> void: pass
 ## await. Draws one of everything for a moment behind the loading screen, so that no shader compiles
 ## when an effect is first seen. `at` has to be in the picture.
-func warm_up(_at: Vector3) -> void: pass
+func warm_up(_at: Vector3, _unveil: Unveil = null) -> void: pass

@@ -18786,3 +18786,13 @@ A second, independent comparison covered about 17,000 definitions. 172 are newly
 **Alternatives:** refusing every `players` other than the controller (the printed path can already evaluate them); fixing groups at injection too (a player who joins the group later would be missed, against CR 611.2c); accepting a reference that names nobody (the rule would silently do nothing); a second evaluation in the sandbox (the two could drift apart).
 
 **Not covered:** an injection has a controller and perhaps a source, and nothing else. It has no targets, no X, no chosen values, no bound variables and no "that player". The links of the source aren't installed either, so `LINKED` and `CHOSEN` name nobody even if the source has such a link, while `REMEMBERED` finds a player that the source remembers as a choice. Such a reference in `players` is refused. In another parameter it is accepted and names nothing, as in a printed effect whose reference is empty. `PLAYER` and `CHAR` parts are unchanged: their players and objects are fixed at injection, and a `PLAYER` part that names nobody is accepted. Some procedures never ask who a rule applies to, whether it is printed or injected: `EVASION`, `DAMAGE_ASSIGNMENT`, `SBA_RULE`, the `PROHIBITION` of transforming, and the prohibitions among the `TARGETING_RULE`s (#491). No procedure reads the entries of `UNTAP_RULE` at all (#490).
+
+## Lumen in Godot — The first start counts, and a new place gets ready behind the loading screen
+
+**Decision:** the first time a graphics card draws a place, its pieces come into the picture a few at a time (`core/unveil.gd`), as many as the computer has processors or more. The loading screen shows the share that is done. Before the first match in a place that was never played on that card, the loading screen comes back until the place is complete. A preview of such a place in the menu builds up in the open.
+
+**Rationale:** Godot builds the pipelines of everything new before it draws the next picture. A whole place at once was one picture of up to a minute on a software renderer, in which nothing moved. It can't be asked how far it is, so only smaller portions can show progress.
+
+**Measured** on a software renderer without a shader cache, first start until the menu: 110 s at once, 161 s one piece at a time, 116 s with as many pieces as processors. The longest picture went from 60 s to 13 s. That last one prints the faces of the cards.
+
+**Alternatives:** an animation from another thread (Godot has none for the interface); a percentage from the clock (a guess that would be wrong on other computers); preparing all four places at the first start (much longer for places that may never be played).

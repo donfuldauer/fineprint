@@ -5,19 +5,34 @@ class_name LoadingScreen
 extends ColorRect
 ## Covers the window until the game is ready, or tells why it cannot start.
 
+## Seconds until it covers everything.
+const ARRIVAL := 0.25
+
 @onready var _step: Label = %Step
 @onready var _title: Label = %Title
 
-func _ready() -> void: _fit()
+func _ready() -> void:
+	($Middle/Column/Title/Halo as Control).resized.connect(_fit)
+	_fit()
 
 func _notification(what: int) -> void: if what == NOTIFICATION_RESIZED and is_node_ready(): _fit()
 
 func _fit() -> void:
 	(material as ShaderMaterial).set_shader_parameter(&"room", size)
+	var halo: Control = $Middle/Column/Title/Halo
+	(halo.material as ShaderMaterial).set_shader_parameter(&"room", halo.size)
 	var failed := not (%Ring as Control).visible
 	_title.add_theme_font_size_override(&"font_size", roundi(clampf(size.x * (0.05 if failed else 0.08), 24.0 if failed else 35.2, 41.6 if failed else 73.6)))
 
 func tell(step: String) -> void: _step.text = step
+
+func tell_part(part: float, step: String) -> void: tell("%s: %d %%" % [step, roundi(100.0 * part)])
+
+## Comes back over the game. It lets go again with `leave`.
+func arrive() -> void:
+	modulate.a = 0.0
+	# In real time, whatever the speed of the game.
+	create_tween().set_ignore_time_scale().tween_property(self, ^"modulate:a", 1.0, ARRIVAL)
 
 func fail(title: String, detail: String) -> void:
 	(%Ring as Control).hide()
