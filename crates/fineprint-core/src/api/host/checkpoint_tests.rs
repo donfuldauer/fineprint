@@ -7,7 +7,7 @@
 use super::super::test_support::{P1, P2};
 use super::host_tests::world;
 use super::*;
-use crate::choice::{ChoiceSession, ChoiceType, Status};
+use crate::choice::{ChoiceSession, ChoiceType, Decided, Status};
 use crate::effects::ContinuousHost;
 use crate::interp::{ChosenValue, EvalContext, Referent};
 use crate::layers::{EffectOrigin, PlayerAffected, PlayerPassEffect, RuleEffect};
@@ -786,7 +786,8 @@ fn req_nfr_006_open_action_is_written_apart_from_the_state() {
             movement: command,
             settle,
             answers,
-            given: 0,
+            given: vec![],
+            of_match: false,
         }
     };
     let open = |answers: &[ChoiceResponse], departures: &[(u64, PlayerId)], edits| OpenAction {
@@ -823,19 +824,19 @@ fn req_nfr_006_open_action_is_written_apart_from_the_state() {
 }
 
 /// REQ-API-004, REQ-CORE-004. The part of a determinized fork for `viewers` with these answers of
-/// player 2 or another `chooser`, `given` in the match or in the fork itself.
+/// player 2 or another `chooser`: `given` by that player in the match, or in the fork itself.
 fn sampled_part(
     w: &World,
     viewers: &[PlayerId],
     chooser: PlayerId,
-    given: bool,
+    given: Option<PlayerId>,
     answers: &[ChoiceResponse],
 ) -> Vec<u8> {
     use super::play::{OpenAction, SampledOpen};
     let mut w = w.clone();
     w.play.sampled_open = Some(SampledOpen {
         viewers: viewers.iter().copied().collect(),
-        asked: vec![crate::choice::Asked { chooser, given }; answers.len()],
+        decided: vec![given.map(|decider| Decided { chooser, decider }); answers.len()],
     });
     w.play.open = OpenAction {
         answers: answers.to_vec(),
@@ -846,16 +847,13 @@ fn sampled_part(
     out
 }
 
-/// REQ-API-004, REQ-CORE-004, CR 724.4. Of whatever player 2 answered in the match, a fork for
-/// player 1 says only that they gave an answer. Their answers in the fork, and those of the viewer
-/// or of a player whom the viewer controls, are told.
+/// REQ-API-004, REQ-CORE-004, CR 724.5. Of whatever player 2 was asked in the match, a fork says
+/// only that there was an answer, unless each of its viewers decided it. The answers in the fork
+/// are told.
 #[test]
 fn req_api_004_fork_says_only_who_gave_an_answer_of_another_player() {
     use ChoiceResponse as R;
     let (w, _) = world(1, 0);
-    let mut control = w.clone();
-    control.play.control.add_control_effect(P2, P1);
-    control.play.control.begin_turn(P2);
     let [a, b] = [ObjectId::new(501), ObjectId::new(502)];
     let pick = |objects: &[ObjectId]| R::SubmitObjectSelection {
         objects: objects.to_vec(),
@@ -890,24 +888,31 @@ fn req_api_004_fork_says_only_who_gave_an_answer_of_another_player() {
     let p3 = PlayerId::new(3);
     for (first, other) in &table {
         let at = format!("{first:?} {other:?}");
-        let equal = |w: &World, viewers: &[PlayerId], given| {
-            let part = |a: &R| sampled_part(w, viewers, P2, given, std::slice::from_ref(a));
+        // The answer of player 2, given by `given`.
+        let equal = |viewers: &[PlayerId], given| {
+            let part = |a: &R| sampled_part(&w, viewers, P2, given, std::slice::from_ref(a));
             part(first) == part(other)
         };
-        assert!(equal(&w, &[P1], true), "{at}");
-        assert!(!equal(&w, &[P1], false), "{at}: given in the fork");
-        assert!(!equal(&w, &[P2], true), "{at}: the viewer's own");
-        assert!(equal(&w, &[P1, P2], true), "{at}: one of two viewers");
-        assert!(equal(&w, &[P2, p3], true), "{at}: one of two viewers");
-        assert!(!equal(&control, &[P1], true), "{at}: controlled");
-        // Who gave it, and that it was given.
+        assert!(equal(&[P1], Some(P2)), "{at}");
+        for viewers in [&[P1][..], &[P2], &[P1, P2]] {
+            assert!(!equal(viewers, None), "{at}: given in the fork");
+        }
+        assert!(!equal(&[P2], Some(P2)), "{at}: the viewer's own");
+        assert!(equal(&[P1, P2], Some(P2)), "{at}: one of two viewers");
+        assert!(equal(&[P2, p3], Some(P2)), "{at}: one of two viewers");
+        assert!(!equal(&[P1], Some(P1)), "{at}: the viewer decided");
+        assert!(equal(&[P2], Some(P1)), "{at}: another player decided");
+        assert!(equal(&[p3], Some(P1)), "{at}: a third player");
+        assert!(equal(&[P1, P2], Some(P1)), "{at}: one of two viewers");
+        // Whom the question named, and that it was answered. Who decided for them isn't said.
         let one = std::slice::from_ref(first);
-        let part = sampled_part(&w, &[P1], P2, true, one);
-        assert_ne!(part, sampled_part(&w, &[P1], p3, true, one), "{at}");
+        let part = sampled_part(&w, &[P1], P2, Some(P2), one);
+        assert_ne!(part, sampled_part(&w, &[P1], p3, Some(p3), one), "{at}");
+        assert_eq!(part, sampled_part(&w, &[P1], P2, Some(p3), one), "{at}");
         // Not to be taken for the complete part of a match.
         assert!(part.starts_with(b"open-action-sample"), "{at}");
         let twice = [first.clone(), first.clone()];
-        assert_ne!(part, sampled_part(&w, &[P1], P2, true, &twice), "{at}");
+        assert_ne!(part, sampled_part(&w, &[P1], P2, Some(P2), &twice), "{at}");
     }
 }
 
@@ -917,38 +922,71 @@ fn req_api_004_fork_says_only_who_gave_an_answer_of_another_player() {
 fn req_api_004_fork_tells_its_own_answers_behind_an_edit() {
     use super::play::{OpenAction, SampledOpen};
     use ChoiceResponse::{No, Yes};
-    let (mut w, _) = world(1, 0);
-    let mut part =
-        |answers: &[ChoiceResponse], given, settle, back: bool, left: &[(u64, PlayerId)]| {
-            let movement = back.then_some(SandboxCommand::RewindToSnapshot { ticks: 1 });
-            w.play.sampled_open = Some(SampledOpen {
-                viewers: BTreeSet::from([P1]),
-                asked: vec![],
-            });
-            w.play.open = OpenAction {
-                answers: vec![],
-                departures: left.to_vec(),
-                edits: vec![Intervention {
-                    movement,
-                    settle,
-                    answers: answers.to_vec(),
-                    given,
-                }],
-            };
-            let mut out = Vec::new();
-            w.play.encode_open(&mut out);
-            out
+    let (w, _) = world(1, 0);
+    // The answers behind the edit, of which the first ones were given in the match by `given`.
+    let part = |answers: &[ChoiceResponse], given: &[PlayerId], edit: &dyn Fn(&mut World)| {
+        let mut w = w.clone();
+        w.play.sampled_open = Some(SampledOpen {
+            viewers: BTreeSet::from([P1]),
+            decided: vec![],
+        });
+        let decided = |&p: &PlayerId| Decided {
+            chooser: P2,
+            decider: p,
         };
-    let first = part(&[Yes, Yes], 1, true, false, &[]);
-    assert_eq!(first, part(&[No, Yes], 1, true, false, &[]));
+        w.play.open = OpenAction {
+            answers: vec![],
+            departures: vec![],
+            edits: vec![Intervention {
+                movement: None,
+                settle: true,
+                answers: answers.to_vec(),
+                given: given.iter().map(decided).collect(),
+                of_match: false,
+            }],
+        };
+        edit(&mut w);
+        let mut out = Vec::new();
+        w.play.encode_open(&mut out);
+        out
+    };
+    let nothing = |_: &mut World| ();
+    let first = part(&[Yes, Yes], &[P2], &nothing);
+    assert_eq!(first, part(&[No, Yes], &[P2], &nothing));
+    let rewind = |w: &mut World| {
+        w.play.open.edits[0].movement = Some(SandboxCommand::RewindToSnapshot { ticks: 1 });
+    };
     let others = [
-        part(&[Yes, No], 1, true, false, &[]),
-        part(&[Yes], 1, true, false, &[]),
-        part(&[Yes, Yes], 2, true, false, &[]),
-        part(&[Yes, Yes], 1, false, false, &[]),
-        part(&[Yes, Yes], 1, true, true, &[]),
-        part(&[Yes, Yes], 1, true, false, &[(1, P2)]),
+        part(&[Yes, No], &[P2], &nothing),
+        part(&[Yes], &[P2], &nothing),
+        part(&[Yes, Yes], &[P2, P2], &nothing),
+        // The viewer decided for player 2.
+        part(&[Yes, Yes], &[P1], &nothing),
+        part(&[No, Yes], &[P1], &nothing),
+        part(&[Yes, Yes], &[P2], &|w| w.play.open.edits[0].settle = false),
+        part(&[Yes, Yes], &[P2], &rewind),
+        part(&[Yes, Yes], &[P2], &|w| {
+            w.play.open.departures = vec![(1, P2)]
+        }),
     ];
     let all: BTreeSet<_> = others.iter().chain([&first]).collect();
-    assert_eq!(all.len(), 7);
+    assert_eq!(all.len(), 9);
+    // An edit of the match isn't mentioned, and the answers behind it are like any other.
+    let of_match = |change: &dyn Fn(&mut World)| {
+        part(&[Yes, Yes], &[P2, P1], &|w| {
+            w.play.open.edits[0].of_match = true;
+            change(w);
+        })
+    };
+    let hidden = of_match(&nothing);
+    assert_eq!(hidden, of_match(&rewind));
+    assert_eq!(hidden, of_match(&|w| w.play.open.edits[0].settle = false));
+    let popped = of_match(&|w| {
+        let edit = w.play.open.edits.pop().expect("edit");
+        w.play.open.answers = edit.answers;
+        let sampled = w.play.sampled_open.as_mut().expect("sampled");
+        sampled.decided = edit.given.into_iter().map(Some).collect();
+    });
+    assert_eq!(hidden, popped);
+    assert!(!all.contains(&hidden));
 }

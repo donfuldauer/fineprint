@@ -21,7 +21,7 @@ use fineprint_base::prng::ALGORITHM_ID;
 use fineprint_dsl::card::{CardDefinitionDSL, DSL_VERSION, SupportStatus, check_dsl_version};
 
 use super::domain::Reported;
-use super::host::{Procedure, Tap, World, procedure, read_tap, take_tap, write_tap};
+use super::host::{Procedure, Tap, World, decided, procedure, read_tap, take_tap, write_tap};
 use super::types::{
     ApiError, CardDatabaseArtifact, CoverageReport, EngineInfo, GameOverReason, MatchConfig,
     MatchSessionId, ParityLevel, ParityReport, PlayerAction, PriorityYieldConfig,
@@ -94,9 +94,10 @@ pub trait IRulesEngine {
     /// Trusted V1 match checkpoint for replay verification (REQ-API-005).
     /// Never send this digest to a player. Engines without V1 support return None.
     ///
-    /// It is no key for an unfinished action of a determinized fork. Such a checkpoint says of an
-    /// answer that another player than the viewer gave in the match only who gave it (CR-098,
-    /// REQ-API-004), so two forks can have equal checkpoints and still go on differently.
+    /// It is no key for a determinized fork (CR-098, REQ-API-004). Such a checkpoint tells an
+    /// answer of the match only if the viewer decided it. Of the others it says how many there
+    /// were for each player asked. It doesn't mention the sandbox commands of the match. So two
+    /// forks can have equal checkpoints and still go on differently.
     ///
     /// # Errors
     /// An implementation with checkpoint support rejects unknown sessions.

@@ -249,12 +249,27 @@ impl World {
             }
         }
         if let Some(injection) = host.injected().first() {
+            let before = self.play.injected_layers.len() as u64;
             self.inject(injection)?;
             // Distinguish engine-local roots with different ad hoc rule scripts.
-            let mut bytes = Vec::new();
-            self.play.injections.encode_canonical(&mut bytes);
-            serde_json::to_writer(&mut bytes, command).map_err(reject)?;
-            self.play.injections = Some(sha256(&bytes));
+            let mut command = serde_json::to_vec(command).map_err(reject)?;
+            let chain = |last: Option<Digest>, added: &[u8]| {
+                let mut bytes = Vec::new();
+                last.encode_canonical(&mut bytes);
+                bytes.extend_from_slice(added);
+                Some(sha256(&bytes))
+            };
+            self.play.injections = chain(self.play.injections, &command);
+            // CR-098, CR 608.2h. The command doesn't say whom its references named. The layers
+            // and the replacement effects have their own parts in the state hash.
+            let layers = &self.play.injected_layers;
+            for entry in layers.rule_effects().filter(|(id, _)| id.get() >= before) {
+                entry.encode_canonical(&mut command);
+            }
+            for entry in layers.player_effects().filter(|(id, _)| id.get() >= before) {
+                entry.encode_canonical(&mut command);
+            }
+            self.play.told_injections = chain(self.play.told_injections, &command);
         }
         Ok(applied)
     }

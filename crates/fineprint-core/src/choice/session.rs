@@ -80,7 +80,8 @@ pub struct ChoiceContext<'a> {
     digests: &'a [Digest],
     /// Previously accepted choices inside an action interrupted by a sandbox
     /// edit. Revalidate them without consuming new replies or request ids.
-    interrupted: std::collections::VecDeque<(ChoiceResponse, bool)>,
+    /// In a determinized fork, with who decided it if it was given in the match.
+    interrupted: std::collections::VecDeque<(ChoiceResponse, Option<Decided>)>,
     /// Already validated local asks, excluded from the new answer list.
     resumed: usize,
     /// New answers consumed so far in this run.
@@ -88,10 +89,11 @@ pub struct ChoiceContext<'a> {
     /// Every answer consumed so far in this run, resumed ones included. The answer to the
     /// question with id `n` is at index `n`.
     consumed: Vec<ChoiceResponse>,
-    /// In a determinized fork, how many of the new answers were given in the match (REQ-API-004).
-    given: Option<usize>,
-    /// In a determinized fork, who gave each consumed answer.
-    asked: Vec<Asked>,
+    /// In a determinized fork, who decided each of the first new answers, those that were given
+    /// in the match (REQ-API-004).
+    given: Option<Vec<Decided>>,
+    /// In a determinized fork, who decided each consumed answer if it was given in the match.
+    decided: Vec<Option<Decided>>,
     /// The digest of the request this run suspended on, once it has.
     suspended: Option<Digest>,
     /// A protocol misuse seen in this run (reported even if the procedure swallows it).
@@ -153,7 +155,7 @@ impl<'a> ChoiceContext<'a> {
             position: 0,
             consumed: Vec::new(),
             given: None,
-            asked: Vec::new(),
+            decided: Vec::new(),
             departures: Departures::default(),
             suspended: None,
             misuse: None,
@@ -208,12 +210,12 @@ impl ChoiceContext<'_> {
         (result, self.capture.pop().unwrap_or_default())
     }
 
-    /// Gives these answers again. The first `given` were given in the match of which this is a
-    /// determinized fork.
-    pub(crate) fn resume_interrupted(&mut self, answers: Vec<ChoiceResponse>, given: usize) {
-        let answers = answers.into_iter().enumerate();
-        self.interrupted
-            .extend(answers.map(|(n, answer)| (answer, n < given)));
+    /// Gives these answers again. The first ones were given in the match of which this is a
+    /// determinized fork, as `given` says.
+    pub(crate) fn resume_interrupted(&mut self, answers: Vec<ChoiceResponse>, given: &[Decided]) {
+        let given = given.iter().copied().map(Some);
+        let given = given.chain(std::iter::repeat(None));
+        self.interrupted.extend(answers.into_iter().zip(given));
     }
 
     /// The id the next [`ChoiceContext::ask`] must carry: the 0-based position of that ask in
@@ -236,30 +238,30 @@ impl ChoiceContext<'_> {
             .unwrap_or_default()
     }
 
-    /// Records from now on what is asked. The first `given` new answers were given in the match
-    /// of which this is a determinized fork (REQ-API-004).
-    pub(crate) fn watch(&mut self, given: usize) {
+    /// Records from now on where the answers come from. The first new ones were given in the match
+    /// of which this is a determinized fork, as `given` says (REQ-API-004).
+    pub(crate) fn watch(&mut self, given: Vec<Decided>) {
         self.given = Some(given);
     }
 
-    /// How many answers given in the match are still to come, without the resumed ones.
-    pub(crate) fn given_left(&self) -> usize {
-        self.given.unwrap_or(0).saturating_sub(self.position)
+    /// Who decided the answers of the match that are still to come, without the resumed ones.
+    pub(crate) fn given_left(&self) -> &[Decided] {
+        let given = self.given.as_deref().unwrap_or_default();
+        given.get(self.position..).unwrap_or_default()
     }
 
-    fn consume(&mut self, request: &PendingChoiceRequest, answer: &ChoiceResponse, given: bool) {
+    fn consume(&mut self, answer: &ChoiceResponse, given: Option<Decided>) {
         self.consumed.push(answer.clone());
         if self.given.is_some() {
-            let chooser = request.chooser;
-            self.asked.push(Asked { chooser, given });
+            self.decided.push(given);
         }
     }
 
-    /// Who gave the [`Self::answers_since`], in a determinized fork.
-    pub(crate) fn asked_since(&self, from: u64) -> &[Asked] {
+    /// Who decided the [`Self::answers_since`] in the match, in a determinized fork.
+    pub(crate) fn decided_since(&self, from: u64) -> &[Option<Decided>] {
         usize::try_from(from)
             .ok()
-            .and_then(|from| self.asked.get(from..))
+            .and_then(|from| self.decided.get(from..))
             .unwrap_or_default()
     }
 
@@ -447,7 +449,7 @@ impl ChoiceContext<'_> {
         if let Some((answer, given)) = self.interrupted.pop_front() {
             request.validate(&answer).map_err(ChoiceError::Procedure)?;
             self.resumed += 1;
-            self.consume(&request, &answer, given);
+            self.consume(&answer, given);
             return Ok(answer);
         }
         let index = self.position;
@@ -458,9 +460,12 @@ impl ChoiceContext<'_> {
                     self.misuse.get_or_insert_with(|| e.clone());
                     return Err(Interrupt::Error(e));
                 }
-                let given = self.given.is_some_and(|given| index < given);
+                let given = self
+                    .given
+                    .as_ref()
+                    .and_then(|given| given.get(index).copied());
                 self.position += 1;
-                self.consume(&request, answer, given);
+                self.consume(answer, given);
                 Ok(answer.clone())
             }
             #[cfg(feature = "simulation")]
@@ -482,12 +487,14 @@ impl ChoiceContext<'_> {
     }
 }
 
-/// Who gave an answer, and where (REQ-API-004, CR-098).
+/// Whose answer of the match it is that a determinized fork gives again (REQ-API-004, CR-098).
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Asked {
+pub(crate) struct Decided {
+    /// The player whom the question names.
     pub(crate) chooser: PlayerId,
-    /// Whether it was given in the match, and not in the determinized fork itself.
-    pub(crate) given: bool,
+    /// The player who gave it then: the chooser, or who controlled that player (CR 724.5). Kept
+    /// with the answer, because control can end inside an action (CR 800.4a).
+    pub(crate) decider: PlayerId,
 }
 
 /// The request well-formedness checked by [`ChoiceContext::ask`] before it publishes or replays

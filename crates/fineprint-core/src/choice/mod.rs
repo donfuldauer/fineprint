@@ -73,8 +73,8 @@ pub use request::{
     PendingChoiceRequest, TargetSlot, ValidatorContract, ValidatorRule,
 };
 pub use response::{ChoiceResponse, ChoiceValue};
-pub(crate) use session::{Asked, ChoiceTrace};
 pub use session::{ChoiceContext, ChoiceSession, Interrupt, Status};
+pub(crate) use session::{ChoiceTrace, Decided};
 
 /// The option-count threshold of SRS 15.3 (REQ-NET-003): a request whose number of distinct
 /// valid answers is below this lists them as [`ChoiceOptions::Enumerated`]; at or above it the

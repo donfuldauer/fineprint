@@ -12,7 +12,8 @@ use super::*;
 use crate::api::test_support::{P1, P2, config, deck_of, defs, engine};
 use crate::choice::{AllowedValues, ChoicePayload, ChoiceTarget, ChoiceValue};
 use crate::format::TimeoutPolicy;
-use crate::sandbox::{PlayerMutation, SandboxCommand, SandboxRequest};
+use crate::permanent::AttachTarget;
+use crate::sandbox::{PermanentMutation, PlayerMutation, SandboxCommand, SandboxRequest};
 use crate::zones::ZoneId;
 use fineprint_base::ids::ObjectId;
 use fineprint_dsl::mana::ManaCostDSL;
@@ -2711,5 +2712,373 @@ fn req_api_004_fork_after_a_discard_has_the_card_of_the_graveyard() {
             copies.extend(yard);
         }
         assert_eq!(copies.len(), row.runs.len(), "{by_spell}");
+    }
+}
+
+/// Activates the unit as soon as it is offered in the turn of player 2.
+fn use_in_turn_of_p2(t: &mut Table) {
+    let offered = |q: &Q| match &q.payload {
+        ChoicePayload::PriorityAction { actions, .. } => {
+            let own = |a: &&R| matches!(a, R::Activate { ability_id, .. } if ability_id == "act");
+            actions.iter().find(own).cloned()
+        }
+        _ => None,
+    };
+    t.pass_until(|t, q| t.live().game.turn().active_player() == Some(P2) && offered(q).is_some());
+    let action = offered(&t.question()).unwrap();
+    t.answer(action);
+}
+
+/// Three players. In the turn of player 2, player 2 or player 3 (`asked`) activates an ability
+/// that has them choose one of two modes and then asks them twice whether they gain life. Player
+/// `controls` decides for player 2 in that turn (CR 724.5). The match waits after the mode.
+fn mode_under_control(controls: Option<PlayerId>, asked: PlayerId, second: bool) -> Table {
+    let control = native("native.turn.control_player", json!({"player": 2}));
+    let mind = card(OTHER, "Artifact", json!([activated("control", control)]));
+    let mut asks_all = activated("act", either(gain(1), gain(5)));
+    let effect = asks_all["effect"].as_array_mut().unwrap();
+    effect.extend([may(gain(1)), may(gain(2))]);
+    let unit = permanent(json!([asks_all]));
+    let mut t = Table::new(&[spell(SPELL, json!([]))], &[mind, unit], 3);
+    t.spawn(UNIT, asked);
+    if let Some(controller) = controls {
+        t.spawn(OTHER, controller);
+        t.act(controller, OTHER, Some("control"));
+        t.resolve(0);
+    }
+    // The one who decides is asked.
+    let decides = controls.filter(|_| asked == P2).unwrap_or(asked);
+    use_in_turn_of_p2(&mut t);
+    let mode = R::SelectModes {
+        modes: vec![second.into()],
+    };
+    t.pass_until(|_, q| asks(q, &mode));
+    assert_eq!(t.question().chooser, decides);
+    t.answer(mode);
+    assert!(asks(&t.question(), &R::Yes));
+    t
+}
+
+/// REQ-API-004, CR 724.4, 724.5. A fork tells an answer of the match only if its viewer decided
+/// it. A viewer for whom another player decided isn't told, nor is a third player; the one who
+/// decided is. The same holds for every viewer of a fork of a fork.
+#[test]
+fn req_api_004_fork_tells_what_the_viewer_decided_under_control() {
+    for (controls, asked, viewers, told) in [
+        (Some(P1), P2, &[P2][..], false),
+        (Some(P1), P2, &[P1], true),
+        (Some(P1), P2, &[P3], false),
+        (Some(P3), P2, &[P3], true),
+        (Some(P3), P2, &[P1], false),
+        // The control of player 2 changes nothing for the answers of player 3.
+        (Some(P3), P3, &[P3], true),
+        (Some(P1), P3, &[P3], true),
+        (Some(P1), P3, &[P1], false),
+        (None, P2, &[P2], true),
+        (None, P2, &[P1], false),
+        (Some(P1), P2, &[P1, P1], true),
+        (Some(P1), P2, &[P1, P2], false),
+        (Some(P1), P2, &[P2, P1], false),
+        (Some(P1), P2, &[P2, P2], false),
+        (Some(P1), P2, &[P1, P3], false),
+    ] {
+        let at = format!("{controls:?} for {asked:?}, seen by {viewers:?}");
+        let mut real = BTreeSet::new();
+        let mut parts = BTreeSet::new();
+        for second in [false, true] {
+            let mut t = mode_under_control(controls, asked, second);
+            real.insert(open_part(&t));
+            for &viewer in viewers {
+                assert!(try_fork(&mut t, viewer, 3), "{at}");
+            }
+            into_restored(&mut t);
+            parts.insert(open_part(&t));
+            gain_life(&mut t, true);
+            into_restored(&mut t);
+        }
+        assert_eq!(real.len(), 2, "{at}");
+        assert_eq!(parts.len() == 2, told, "{at}");
+    }
+}
+
+/// REQ-API-004, CR 724.5. An answer given in the first fork counts as given in the match for the
+/// second one: only its viewer's own decision is told there.
+#[test]
+fn req_api_004_fork_of_a_fork_asks_who_decided_in_the_first() {
+    for (viewers, told) in [([P1, P1], true), ([P1, P2], false), ([P2, P2], false)] {
+        let mut parts = BTreeSet::new();
+        for yes in [false, true] {
+            let mut t = mode_under_control(Some(P1), P2, false);
+            assert!(try_fork(&mut t, viewers[0], 3));
+            t.answer(yes_or_no(yes));
+            assert!(try_fork(&mut t, viewers[1], 3));
+            into_restored(&mut t);
+            parts.insert(open_part(&t));
+        }
+        assert_eq!(parts.len() == 2, told, "{viewers:?}");
+    }
+}
+
+/// REQ-API-004, CR 724.5, 800.4a. Control of a player ends inside an action when the one who
+/// controls them leaves the game. Who decided stays with each answer: the earlier ones were the
+/// other player's, the later ones are the viewer's own.
+#[test]
+fn req_api_004_control_that_ends_inside_an_action_keeps_who_decided() {
+    let run = |viewer: PlayerId, second: bool, yes: bool| {
+        let mut t = mode_under_control(Some(P3), P2, second);
+        t.e.concede(t.id, P3).unwrap();
+        assert!(asks(&t.question(), &R::Yes));
+        assert!(!t.live().play.control.is_controlled(P2));
+        t.answer(yes_or_no(yes));
+        assert!(asks(&t.question(), &R::Yes));
+        assert!(try_fork(&mut t, viewer, 3));
+        into_restored(&mut t);
+        open_part(&t)
+    };
+    let first = run(P2, false, false);
+    assert_eq!(first, run(P2, true, false), "decided by player 3");
+    assert_ne!(first, run(P2, false, true), "decided by the viewer");
+    let other = run(P1, false, false);
+    assert_eq!(other, run(P1, true, false));
+    assert_eq!(other, run(P1, false, true));
+}
+
+/// REQ-API-004, CR 724.5, 800.4a. The same when the effect itself makes the controlling
+/// player lose: triggers that it caused still ask before the next ordinary decision.
+#[test]
+fn req_api_004_control_that_ends_with_a_resolution_keeps_who_decided() {
+    let run = |second: bool| {
+        let control = native("native.turn.control_player", json!({"player": 2}));
+        let mind = card(OTHER, "Artifact", json!([activated("control", control)]));
+        let mut kills = activated("act", either(gain(1), gain(1)));
+        let effect = kills["effect"].as_array_mut().unwrap();
+        effect.push(json!({"op": "LOSE_LIFE", "player": foe(), "amount": {"LITERAL": 20}}));
+        let trigger = json!({"kind": "TRIGGERED", "abilityId": "t",
+            "trigger": {"mode": "EVENT", "event": {"kind": "LIFE_GAINED", "subject": you()}},
+            "targets": [{"slot": 0, "min": 1, "max": 1, "selector": {"pred": "IS_PLAYER"}}],
+            "effect": [{"op": "GAIN_LIFE", "player": {"ref": "TARGET", "slot": 0},
+                "amount": {"LITERAL": 1}}]});
+        let unit = permanent(json!([kills, trigger]));
+        let mut t = Table::new(&[spell(SPELL, json!([]))], &[mind, unit], 3);
+        let life = SandboxCommand::MutatePlayer {
+            player: P1,
+            mutations: vec![PlayerMutation::SetLife(60)],
+        };
+        t.sandbox(life, false);
+        t.spawn(UNIT, P2);
+        t.spawn(OTHER, P3);
+        t.act(P3, OTHER, Some("control"));
+        t.resolve(0);
+        use_in_turn_of_p2(&mut t);
+        let mode = R::SelectModes {
+            modes: vec![second.into()],
+        };
+        t.pass_until(|_, q| asks(q, &mode));
+        assert_eq!(t.question().chooser, P3);
+        assert_eq!(t.live().play.control.controller_of(P2), P3);
+        t.answer(mode);
+        t
+    };
+    let mut parts = BTreeSet::new();
+    let mut real = BTreeSet::new();
+    for second in [false, true] {
+        let mut t = run(second);
+        assert_eq!(t.question().choice_type, ChoiceType::ChooseTargets);
+        assert!(!t.live().play.control.is_controlled(P2));
+        real.insert(open_part(&t));
+        assert!(try_fork(&mut t, P2, 3));
+        into_restored(&mut t);
+        parts.insert(open_part(&t));
+    }
+    assert_eq!(real.len(), 2);
+    assert_eq!(parts.len(), 1);
+}
+
+/// Player 1 has two units and an aura on the battlefield. The aura is attached to player 1 or the
+/// first unit, or to the `other` player or unit, while `node` is injected with it as the source.
+/// Afterwards it is attached to the first one in either case.
+fn injected_while_attached(node: &Value, to_player: bool, other: bool) -> Table {
+    const AURA: &str = "test.live_aura";
+    let object = if to_player {
+        json!({"player": true})
+    } else {
+        json!({"zones": ["BATTLEFIELD"], "pred": "HAS_CARD_TYPE", "value": {"name": "Creature"}})
+    };
+    let mut aura = card(
+        AURA,
+        "Enchantment",
+        json!([{"kind": "KEYWORD", "abilityId": "enchant", "keyword": "ENCHANT",
+            "params": {"object": object}}]),
+    );
+    aura.faces[0].subtypes = vec!["Aura".into()];
+    let mut unit = card(UNIT, "Creature", json!([]));
+    let stat = || Some(fineprint_dsl::expr::ValueExpressionAST::Literal(2));
+    (unit.faces[0].power, unit.faces[0].toughness) = (stat(), stat());
+    let others = [aura.seal().unwrap(), unit.seal().unwrap()];
+    let gain = json!([{"op": "GAIN_LIFE", "player": {"players": "ALL_PLAYERS"},
+        "amount": {"LITERAL": 1}}]);
+    let mut t = Table::new(&[spell(SPELL, gain)], &others, 2);
+    for name in [UNIT, UNIT, AURA] {
+        t.spawn(name, P1);
+    }
+    let on_board = t.live().zones.contents(ZoneId::Battlefield);
+    let named = |name: &str| {
+        let w = t.live();
+        let is = |id: &&ObjectId| w.defs[&w.zones.object(**id).unwrap().card].card_def_id == name;
+        on_board.iter().filter(is).copied().collect::<Vec<_>>()
+    };
+    let (units, aura) = (named(UNIT), named(AURA)[0]);
+    let host = |other: bool| match (to_player, other) {
+        (true, false) => AttachTarget::Player(P1),
+        (true, true) => AttachTarget::Player(P2),
+        (false, _) => AttachTarget::Permanent(units[usize::from(other)]),
+    };
+    let edit = |mutation| SandboxCommand::MutatePermanent {
+        object: aura,
+        mutations: vec![mutation],
+    };
+    t.sandbox(edit(PermanentMutation::Attach(host(other))), false);
+    let command = SandboxCommand::InjectContinuousEffect {
+        node: node.clone(),
+        controller: P1,
+        source: Some(aura),
+    };
+    t.sandbox(command, false);
+    t.sandbox(edit(PermanentMutation::Detach), false);
+    t.sandbox(edit(PermanentMutation::Attach(host(false))), false);
+    t
+}
+
+/// REQ-NFR-006, REQ-API-003, CR 608.2h. The references of an injected effect are fixed when it is
+/// injected. The same command that named another player or object then is another effect, also
+/// when nothing else tells the matches apart any more.
+#[test]
+fn req_nfr_006_references_of_an_injected_effect_are_covered() {
+    let on = |r: &str| json!({"ref": r});
+    let no_gain = json!({"type": "RULE", "kind": "LIFE_RULE", "action": "CANT_GAIN_LIFE",
+        "players": on("ENCHANTED")});
+    assert_covered(|other| {
+        let mut t = injected_while_attached(&no_gain, true, other);
+        let state = t.checkpoint();
+        t.verify_replay();
+        t.act(P1, SPELL, None);
+        t.resolve(0);
+        (state, [t.life(P1), t.life(P2)])
+    });
+    let no_attack = json!({"type": "RULE", "kind": "ATTACK_RESTRICTION",
+        "attackers": on("ATTACHED_TO")});
+    assert_covered(|other| {
+        let mut t = injected_while_attached(&no_attack, false, other);
+        let state = t.checkpoint();
+        t.pass_until(|_, q| q.choice_type == ChoiceType::DeclareAttackers);
+        (state, format!("{:?}", t.question().payload))
+    });
+    // Nothing reads the player effect, and the layers cover the other one.
+    let mark = json!({"type": "PLAYER", "affected": on("ENCHANTED"),
+        "modification": {"op": "TEST_PLAYER_OP"}});
+    let pump = json!({"type": "CHAR", "layer": "7c", "affected": on("ATTACHED_TO"),
+        "modification": {"op": "MODIFY_PT", "power": 1, "toughness": 1}});
+    for (node, to_player) in [(mark, true), (pump, false)] {
+        let state = |other| injected_while_attached(&node, to_player, other).checkpoint();
+        assert_eq!(state(false), state(false), "{node}");
+        assert_ne!(state(false), state(true), "{node}");
+    }
+}
+
+/// REQ-API-004. No view and no event tells a player of the sandbox commands of the match, or what
+/// an injected effect was fixed to. So the checkpoint of a fork doesn't either, after an edit
+/// that is over and during one that asks something. The commands given in the fork are told.
+#[test]
+fn req_api_004_sandbox_commands_of_the_match_stay_out_of_a_fork() {
+    let no_gain = json!({"type": "RULE", "kind": "LIFE_RULE", "action": "CANT_GAIN_LIFE",
+        "players": {"ref": "ENCHANTED"}});
+    let inject = |id: &str, source, n| SandboxCommand::InjectTrigger {
+        node: end_trigger(id, json!([gain(n)])),
+        controller: P2,
+        source,
+    };
+    let hidden = |t: &Table, n: usize| t.live().zones.contents(ZoneId::Hand(P2))[n];
+    let hold = |ask: bool| {
+        let effect = json!([may(gain(1)), may(gain(2))]);
+        let mut t = Table::with(&[spell(SPELL, effect), permanent(json!([]))], &[], 2, |c| {
+            c.format.starting_hand_size = 6;
+        });
+        t.act(P1, SPELL, None);
+        if ask {
+            t.pass_until(|_, q| asks(q, &R::Yes));
+            t.answer(R::No);
+        }
+        t
+    };
+    let source = |ask: bool, n: usize| {
+        let mut t = hold(ask);
+        let command = inject("t", Some(hidden(&t, n)), 1);
+        t.sandbox(command, false);
+        t
+    };
+    let amount = |ask: bool, n: usize| {
+        let mut t = hold(ask);
+        t.sandbox(inject("t", None, n as i64 + 1), false);
+        t
+    };
+    // Two cards of player 2 can stay where they are, and one is moved.
+    let asking = |n: usize| {
+        let mut t = hold(true);
+        for n in 0..2 {
+            let inject = SandboxCommand::InjectReplacementEffect {
+                node: json!({"abilityId": "pause", "kind": "REPLACEMENT", "optional": true,
+                    "match": {"event": "ZONE_CHANGE", "affected": {"ref": "SELF"},
+                        "filters": {"to": "GRAVEYARD"}},
+                    "replaceWith": [{"op": "SKIP"}]}),
+                controller: P2,
+                source: Some(hidden(&t, n)),
+            };
+            t.sandbox(inject, false);
+        }
+        let command = SandboxCommand::MoveObject {
+            object: hidden(&t, n),
+            to: ZoneId::Graveyard(P2),
+            position: Position::Top,
+            bypass_replacements: false,
+            bypass_triggers: false,
+        };
+        t.sandbox(command, false);
+        assert_eq!(t.question().chooser, P2);
+        t
+    };
+    let cases: [(&str, &dyn Fn(usize) -> Table); 6] = [
+        ("fixed reference", &|n| {
+            injected_while_attached(&no_gain, true, n == 1)
+        }),
+        ("hidden source", &|n| source(false, n)),
+        ("hidden source, open action", &|n| source(true, n)),
+        ("amount", &|n| amount(false, n)),
+        ("amount, open action", &|n| amount(true, n)),
+        ("edit that asks", &asking),
+    ];
+    for (name, build) in cases {
+        let (mut real, mut forks, mut own) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
+        for n in [0, 1] {
+            let mut t = build(n);
+            real.insert(t.session().match_checkpoint());
+            into_fork(&mut t, 3);
+            into_restored(&mut t);
+            forks.insert(t.session().match_checkpoint());
+            for amount in [2, 3] {
+                let fork = t.id;
+                t.id = t.e.deserialize_state(&t.save(fork)).unwrap();
+                t.sandbox(inject("own", None, amount), false);
+                into_restored(&mut t);
+                own.insert(t.session().match_checkpoint());
+                // For a fork of the fork it is a command of the match.
+                into_fork(&mut t, 4);
+                own.insert(t.session().match_checkpoint());
+                t.id = fork;
+            }
+        }
+        assert_eq!(real.len(), 2, "{name}");
+        assert_eq!(forks.len(), 1, "{name}");
+        // Two with the fork's own command, and one of the forks of both.
+        assert_eq!(own.len(), 3, "{name}");
     }
 }

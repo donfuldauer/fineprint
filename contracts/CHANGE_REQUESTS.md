@@ -2136,8 +2136,11 @@ after the parts of CR-096, in this order:
 - `returned-children`: written while a child game has ended in a resolution that
   still asks something. Count, then per ended child in order the set of cards that
   don't return to their libraries (CR 730.5).
-- `sandbox-injections`: the 32-byte digest of the commands that injected an
-  effect, when there is one.
+- `sandbox-injections`: a 32-byte digest, when a command injected an effect. For
+  each such command in order, the SHA-256 of the digest before it (optional), the
+  command (JSON bytes) and, for a rule or player effect, its entry in the registry
+  (id and effect, in the layer encoding). The entry has the players and objects
+  that the references named at the injection (CR 608.2h).
 - `stack-triggers`: count, then per triggered ability on the stack, bottom first,
   the stack object, the origin, the ability id, the bindings, the stored ability
   (may be absent), the instructions chosen for it (DSL value) and its target slots
@@ -2180,22 +2183,25 @@ Tags: the origin is 0 for an event, 1 state, 2 delayed, 3 reflexive, 4 sourceles
 (the ability id tells those apart). An item of a proposal is 0 for a step (player,
 choice), 1 for a repetition (count, items), 2 for a conditional action (text).
 
-Determinized forks: their match checkpoint leaves out what other players answered
-in the match during the unfinished action (REQ-API-004), in two parts.
+Determinized forks: their match checkpoint leaves out what the viewer isn't told of
+the match (REQ-API-004), in three parts.
 - `open-action-sample` in place of `open-action`, written under the same condition.
-  Count of the answers, then per answer a bool: true for one that another player
-  gave in the match, open or hidden, followed by that player only; false for any
-  other, followed by the answer. Then the departures as in `open-action`, and the
-  count of the edits, then per edit the command and whether it settles as in
-  `open-action`, how many of the interrupted answers were given in the match, and
-  the other interrupted answers.
+  A map from each player who was asked to the number of answers of the match that
+  aren't told, whether the question was open or hidden. Then the list of the told
+  answers. Both include the answers that a sandbox edit interrupted, which come
+  first. Then the departures as in `open-action`, and the count of the edits made
+  in the fork, then per edit the command and whether it settles as in
+  `open-action`, and the number of the interrupted answers. An edit made in the
+  match isn't mentioned.
 - `subgame-parent` has a fixed value, the SHA-256 of the literal bytes
   `fineprint-sampled-parent`.
-Another player is one who is neither a viewer of the fork nor controlled by that
-viewer. With several viewers (a fork of a fork) one of them is enough. Every answer
-given in the fork itself is written in full. So two determinized forks can have the
-same checkpoint and still go on differently, after an open or a hidden choice: it is
-no key for an unfinished action. In `returned-children` and in the excluded action of
+- `sandbox-injections` has only the commands given in the fork.
+An answer of the match is told if every viewer of the fork decided it, for
+themselves or for a player whom they controlled then (CR 724.5). There are several
+viewers in a fork of a fork. The map names the player asked, not the one who
+decided. Every answer given in the fork itself is told. So two determinized forks
+can have the same checkpoint and still go on differently, after an open or a hidden
+choice or after a sandbox command: it is no key. In `returned-children` and in the excluded action of
 `shortcut`, a determinized fork has only what its viewer may know. See
 docs/DECISIONS.md "#421".
 

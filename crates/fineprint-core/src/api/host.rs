@@ -1719,7 +1719,7 @@ pub(super) fn advance(w: &mut World, choices: &mut ChoiceContext<'_>) -> Result<
         if w.game_over.is_some() {
             return Ok(());
         }
-        choices.resume_interrupted(edit.answers, edit.given);
+        choices.resume_interrupted(edit.answers, &edit.given);
         w.play.open.edits.pop();
     }
     if w.game_over.is_some() {
@@ -1826,6 +1826,14 @@ pub(super) fn read_tap(tap: &Tap) -> Option<World> {
     tap.lock().unwrap_or_else(PoisonError::into_inner).clone()
 }
 
+/// Who decides at the question for `chooser` whose world the tap holds (CR 724.5).
+pub(super) fn decided(tap: &Tap, chooser: PlayerId) -> crate::choice::Decided {
+    let world = tap.lock().unwrap_or_else(PoisonError::into_inner);
+    let control = world.as_ref().map(|w| &w.play.control);
+    let decider = control.map_or(chooser, |control| control.controller_of(chooser));
+    crate::choice::Decided { chooser, decider }
+}
+
 /// Empties the tap.
 pub(super) fn take_tap(tap: &Tap) -> Option<World> {
     tap.lock().unwrap_or_else(PoisonError::into_inner).take()
@@ -1866,7 +1874,7 @@ pub(super) fn procedure(tap: Tap) -> Procedure {
         let left = w.play.nested_departures.clone();
         let given = w.play.given.take();
         if let Some(given) = &given {
-            choices.watch(given.answers);
+            choices.watch(given.answers.clone());
         }
         let result = advance(w, choices);
         let checkpoint = w.play.child_checkpoint.take();
@@ -1893,11 +1901,12 @@ pub(super) fn procedure(tap: Tap) -> Procedure {
             if let Some(play::Given { viewers, .. }) = given {
                 pending.play.sampled_open = Some(play::SampledOpen {
                     viewers: viewers.clone(),
-                    asked: choices.asked_since(from).to_vec(),
+                    decided: choices.decided_since(from).to_vec(),
                 });
                 // A run that begins at this question gets the answers that are still to come.
-                let answers = choices.given_left();
-                pending.play.given = (answers > 0).then_some(play::Given { viewers, answers });
+                let answers = choices.given_left().to_vec();
+                pending.play.given =
+                    (!answers.is_empty()).then_some(play::Given { viewers, answers });
             }
             write_tap(&tap, Some(pending));
         }

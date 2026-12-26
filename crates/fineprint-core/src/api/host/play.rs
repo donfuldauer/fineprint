@@ -3,7 +3,8 @@
 // https://mozilla.org/MPL/2.0/.
 
 //! Match-local action bookkeeping and the priority action adapter.
-use std::collections::BTreeSet;
+use crate::choice::Decided;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
 use crate::actions::{
@@ -72,8 +73,11 @@ pub(crate) struct Intervention {
     pub(crate) movement: Option<crate::sandbox::SandboxCommand>,
     pub(crate) settle: bool,
     pub(crate) answers: Vec<ChoiceResponse>,
-    /// How many of these were given in the match of which this is a determinized fork.
-    pub(crate) given: usize,
+    /// Who decided the first of these, those that were given in the match of which this is a
+    /// determinized fork.
+    pub(crate) given: Vec<Decided>,
+    /// In a determinized fork, whether the edit was made in the match (REQ-API-004).
+    pub(crate) of_match: bool,
 }
 
 impl Intervention {
@@ -87,12 +91,12 @@ impl Intervention {
 }
 
 /// REQ-API-004. In a determinized fork: which answers were given in the match, and the players for
-/// whom the fork was sampled. What others than these answered there stays out of the checkpoint.
+/// whom the fork was sampled. What anybody else decided there stays out of the checkpoint.
 #[derive(Clone, Debug)]
 pub(in crate::api) struct Given {
     pub(super) viewers: BTreeSet<PlayerId>,
-    /// How many answers of a run that begins at this world were given in the match.
-    pub(in crate::api) answers: usize,
+    /// The answers of the match with which a run from this world begins.
+    pub(in crate::api) answers: Vec<Decided>,
 }
 
 /// CR-098, REQ-NFR-006. What leads from the recorded world to the question it waits for: the
@@ -134,37 +138,45 @@ impl OpenAction {
 #[derive(Clone, Debug)]
 pub(super) struct SampledOpen {
     pub(super) viewers: BTreeSet<PlayerId>,
-    /// Who gave each answer in [`OpenAction::answers`].
-    pub(super) asked: Vec<crate::choice::Asked>,
+    /// Who decided each answer in [`OpenAction::answers`], if it was given in the match.
+    pub(super) decided: Vec<Option<Decided>>,
 }
 
 impl SampledOpen {
-    /// As [`OpenAction::encode`], but an answer that another player than a viewer gave in the
-    /// match only says that it was given, and by whom. That holds for an open question too: its
-    /// answer can be in no view and no event before the action ends. The answers of a player whom
-    /// a viewer controls count as the viewer's own (CR 724.4).
-    fn encode(&self, open: &OpenAction, control: &crate::turn::PlayerControl, out: &mut Vec<u8>) {
-        let viewers = self.viewers.iter();
-        let subjects: Vec<_> = viewers.map(|&v| control.viewing_players(v)).collect();
-        out.extend_from_slice(b"open-action-sample");
-        (open.answers.len() as u64).encode_canonical(out);
-        for (answer, asked) in open.answers.iter().zip(&self.asked) {
-            let masked = asked.given && subjects.iter().any(|s| !s.contains(&asked.chooser));
-            masked.encode_canonical(out);
-            if masked {
-                asked.chooser.encode_canonical(out);
-            } else {
-                answer.encode_canonical(out);
+    /// As [`OpenAction::encode`], but only with what every viewer knows. An answer given in the
+    /// match is told only if every viewer gave it, for themselves or for a player whom they
+    /// controlled then (CR 724.5). Of the others only their number is told, for each player whom
+    /// the questions named, as the events do. That holds for an open question too: its answer can
+    /// be in no view and no event before the action ends. An edit made in the match isn't
+    /// mentioned, and the answers behind it count like any other.
+    fn encode(&self, open: &OpenAction, out: &mut Vec<u8>) {
+        let waiting = open.edits.iter().flat_map(|edit| {
+            let given = edit.given.iter().copied().map(Some);
+            edit.answers
+                .iter()
+                .zip(given.chain(std::iter::repeat(None)))
+        });
+        let answers = open.answers.iter().zip(self.decided.iter().copied());
+        let mut others = BTreeMap::<PlayerId, u64>::new();
+        let mut told = Vec::new();
+        for (answer, decided) in waiting.chain(answers) {
+            match decided {
+                Some(d) if self.viewers.iter().any(|&v| v != d.decider) => {
+                    let count = others.entry(d.chooser).or_default();
+                    *count = count.saturating_add(1);
+                }
+                _ => told.push(answer.clone()),
             }
         }
+        out.extend_from_slice(b"open-action-sample");
+        others.encode_canonical(out);
+        told.encode_canonical(out);
         open.departures.encode_canonical(out);
-        (open.edits.len() as u64).encode_canonical(out);
-        for edit in &open.edits {
+        let own = || open.edits.iter().filter(|edit| !edit.of_match);
+        (own().count() as u64).encode_canonical(out);
+        for edit in own() {
             edit.encode_command(out);
-            // Their questions come again only after this edit.
-            let (given, own) = edit.answers.split_at(edit.given.min(edit.answers.len()));
-            (given.len() as u64).encode_canonical(out);
-            own.encode_canonical(out);
+            (edit.answers.len() as u64).encode_canonical(out);
         }
     }
 }
@@ -271,7 +283,11 @@ pub(crate) struct Play {
     pub(super) injected_layers: crate::layers::PostLayerEffects,
     pub(super) injected: Vec<crate::triggers::TriggerRegistration>,
     pub(super) suppress_triggers: bool,
+    /// The injection commands of the sandbox, each hashed onto those before it.
     pub(crate) injections: Option<Digest>,
+    /// CR-098. The same with what the references of a rule or player effect named when it was
+    /// injected, for the match checkpoint. A determinized fork begins without it.
+    pub(crate) told_injections: Option<Digest>,
     pub(crate) interventions: Vec<Intervention>,
     pub(crate) checkpoints: BTreeMap<u64, Arc<World>>,
     pub(crate) resume: Option<Arc<(World, Vec<ChoiceResponse>)>>,
@@ -338,22 +354,26 @@ impl Play {
     /// The part `open-action` of the match checkpoint.
     pub(in crate::api) fn encode_open(&self, out: &mut Vec<u8>) {
         match &self.sampled_open {
-            Some(sampled) if !self.open.is_empty() => {
-                sampled.encode(&self.open, &self.control, out)
-            }
+            Some(sampled) if !self.open.is_empty() => sampled.encode(&self.open, out),
             _ => self.open.encode(out),
         }
     }
 
-    /// Marks the first `answers` of a run from here, and those that wait behind the sandbox
-    /// edits, as given in the match of which this is a fork for `viewer` (REQ-API-004).
-    pub(in crate::api) fn keep_given(&mut self, viewer: PlayerId, answers: usize) {
-        for edit in &mut self.interventions {
-            edit.given = edit.answers.len();
-        }
+    /// Marks the first answers of a run from here as those given in the match of which this is a
+    /// fork for `viewer` (REQ-API-004).
+    pub(in crate::api) fn keep_given(&mut self, viewer: PlayerId, answers: Vec<Decided>) {
         let before = self.given.take().map(|g| g.viewers).unwrap_or_default();
         let viewers = before.into_iter().chain([viewer]).collect();
         self.given = Some(Given { viewers, answers });
+    }
+
+    /// REQ-API-004. This is the world of a determinized fork now. No view and no event tells of
+    /// the sandbox commands of the match, so its checkpoint doesn't either.
+    pub(in crate::api) fn hide_edits(&mut self) {
+        self.told_injections = None;
+        for edit in &mut self.interventions {
+            edit.of_match = true;
+        }
     }
 
     #[cfg(test)]
@@ -541,7 +561,7 @@ impl Play {
                 excluded.encode_canonical(out);
             }
         }
-        if let Some(injections) = &self.injections {
+        if let Some(injections) = &self.told_injections {
             out.extend_from_slice(b"sandbox-injections");
             injections.encode_canonical(out);
         }

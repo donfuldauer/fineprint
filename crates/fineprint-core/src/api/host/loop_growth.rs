@@ -251,6 +251,7 @@ impl World {
             opening: _,
             suspended: _,
             injections: _,
+            told_injections: _,
             interventions: _,
             checkpoints: _,
             resume: _,
