@@ -56,6 +56,8 @@ const MAX_BOARDS: u32 = 512;
 pub(crate) struct Budget {
     states: u32,
     boards: u32,
+    /// The states set aside for [`Budget::aside`].
+    aside: u32,
     /// Whether a cost counts as payable if the search gives up.
     if_unknown: bool,
 }
@@ -71,8 +73,18 @@ impl Budget {
         Budget {
             states: MAX_STATES,
             boards: MAX_BOARDS,
+            aside: MAX_STATES,
             if_unknown,
         }
+    }
+
+    /// Runs a search on a model that only saves a search on scratch boards. It spends the states set
+    /// aside, so that giving up leaves the boards what they would have had without it.
+    fn aside<T>(&mut self, search: impl FnOnce(&mut Budget) -> T) -> T {
+        std::mem::swap(&mut self.states, &mut self.aside);
+        let found = search(self);
+        std::mem::swap(&mut self.states, &mut self.aside);
+        found
     }
 
     fn state(&mut self) -> Result<(), LimitReached> {
@@ -2257,11 +2269,14 @@ impl OnBoards<'_> {
         Ok(true)
     }
 
-    /// The first assignment that pays everything, found by paying each item in every way.
+    /// The first assignment that pays everything, found by paying each item in every way. With
+    /// `trusting`, a model decides the rest as soon as it knows everything about it: when no item
+    /// before the last can move a mover any more.
     fn search<S: CostHost + PayState>(
         &self,
         state: &S,
         forced: Option<ObjectId>,
+        trusting: bool,
         budget: &mut Budget,
     ) -> Result<Option<Vec<Vec<ObjectId>>>, LimitReached> {
         let (board, mut own) = self.start(state);
@@ -2290,6 +2305,26 @@ impl OnBoards<'_> {
             }
             let at = at.saturating_add(1);
             self.arrive(at, &mut next_own);
+            let leaves = self.leaves.get(at..).unwrap_or_default();
+            let symbols = self.rest(&next_own, at);
+            // Whether a source that has moved pays its own symbols is left to the boards.
+            if trusting && !symbols.any(leaves) {
+                let movers = movers(&next, self.by.player, leaves);
+                let rest = Solver::new(&next, self.by, leaves, &symbols, None, movers);
+                if rest.steady {
+                    match budget.aside(|budget| rest.solve(None, false, budget)) {
+                        Assignment::Found(rest) => {
+                            picked.extend(rest);
+                            return Ok(Some(picked));
+                        }
+                        Assignment::Impossible => {
+                            picked.pop();
+                            continue;
+                        }
+                        Assignment::LimitReached => {}
+                    }
+                }
+            }
             let item = self.item(&next, at);
             let options = board_options(&next, self.by, &item, &next_own, None);
             frames.push((next, next_own, options));
@@ -2496,7 +2531,9 @@ impl<'a, S: CostHost + PayState> Solver<'a, S> {
                 },
             }
         }
-        match on_boards.search(state, forced, budget) {
+        // CR 118.11: a model doesn't know what an effect keeps.
+        let trusting = !confirm && !state.payments_are_replaced();
+        match on_boards.search(state, forced, trusting, budget) {
             Err(LimitReached) => Assignment::LimitReached,
             Ok(Some(picked)) => Assignment::Found(picked),
             Ok(None) => Assignment::Impossible,
@@ -2786,7 +2823,7 @@ fn usable_in<S: CostHost + PayState>(
 ) -> Assigned {
     let (leaves, own) = under_way(state, by, ahead);
     let mut budget = Budget::new();
-    let solver = Solver::new(
+    let mut solver = Solver::new(
         state,
         by,
         &leaves,
@@ -2814,6 +2851,14 @@ fn usable_in<S: CostHost + PayState>(
         let listed = all.to_vec();
         return Assigned::Usable(Usable { listed, first });
     }
+    // Where only scratch boards tell, the model still knows every assignment that keeps the movers
+    // up to the last leaf. For an object that it finds one for, no search on boards is needed.
+    let mut keeping = solver.model.take_if(|_| !solver.steady);
+    let movers = ahead.plan.movers.as_deref().unwrap_or_default();
+    if let Some(model) = &mut keeping {
+        model.bar(movers);
+    }
+    let mut kept: BTreeMap<_, bool> = BTreeMap::new();
     // One search for each group, if the groups are certain.
     let mut groups: BTreeMap<_, bool> = BTreeMap::new();
     let mut listed = Vec::new();
@@ -2831,7 +2876,20 @@ fn usable_in<S: CostHost + PayState>(
             Some(model) => model.group(id),
             None => Err(id),
         };
-        let known = groups.get(&group).copied();
+        let mut known = groups.get(&group).copied();
+        if known.is_none()
+            && !movers.contains(&id)
+            && let Some(model) = &keeping
+            && let Ok(at) = model.objects.binary_search(&id)
+        {
+            let found = *kept.entry(model.group(id)).or_insert_with(|| {
+                let found = |b: &mut Budget| search(model, Some(at), b, &mut |_, _| Ok(true));
+                budget
+                    .aside(found)
+                    .is_ok_and(|found| found.picked.is_some())
+            });
+            known = found.then_some(true);
+        }
         let usable = match known {
             Some(usable) => usable,
             None => match solver.solve(Some(id), false, &mut budget) {

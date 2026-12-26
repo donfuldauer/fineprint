@@ -1034,6 +1034,52 @@ fn req_cast_001_every_pair_of_ten_announcements_is_looked_at() {
     }
 }
 
+/// REQ-CAST-001, REQ-API-002, CR 601.2h: "sacrifice an artifact, sacrifice a creature, sacrifice a
+/// creature with power 3 or more" with a 2/2, a 2/2 artifact, two other artifacts and a creature that
+/// gives the others +1/+1, which has to stay to the end. So both 2/2s are needed for the others.
+#[test]
+fn req_api_002_what_changes_others_is_kept_for_the_last_item() {
+    let cost = json!([
+        sacrifice(artifacts()),
+        sacrifice(creatures()),
+        sacrifice(strong())
+    ]);
+    // The others, not itself.
+    let mut leader = boost("test.banner", &["Creature"]);
+    leader.faces[0].abilities = serde_json::from_value(json!([{"kind":"STATIC","abilityId":"b",
+        "effects":[{"type":"CHAR","layer":"7c",
+            "affected":permanents(json!([creature(),
+                {"op":"NOT","condition":{"pred":"SAME_AS","ref":"SELF"}}])),
+            "modification":{"op":"MODIFY_PT","power":1,"toughness":1}}]}]))
+    .unwrap();
+    let leader = leader.seal().unwrap();
+    for names in orders(&[GEAR, OTHER, OTHER, SMALL, "test.banner"]) {
+        for (cost, names, usable) in [
+            (cost.clone(), names.clone(), vec![OTHER]),
+            // Two items: everything but the creature that changes the others.
+            (
+                json!([sacrifice(creatures()), sacrifice(strong())]),
+                names.clone(),
+                vec![GEAR, SMALL],
+            ),
+        ] {
+            let source = card(PROBE, &["Enchantment"], &[], json!([go(&cost)]));
+            let mut g = Game::new(vec![source, leader.clone()]);
+            let id = g.spawn(PROBE);
+            for name in &names {
+                g.spawn(name);
+            }
+            let r = g.begin(id);
+            let mut expected: Vec<ObjectId> =
+                usable.iter().flat_map(|name| g.board(name)).collect();
+            expected.sort();
+            assert_eq!(candidates(&r), expected, "{names:?} {cost}");
+            g.settle();
+            assert_eq!(g.life(), 21, "{names:?} {cost}");
+        }
+    }
+}
+
 /// REQ-CAST-001, REQ-API-002, CR 601.2h: "return a creature, tap an untapped creature, return a
 /// tapped creature": the second item has creatures enough, but the third needs the one it taps.
 #[test]

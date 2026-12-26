@@ -2928,6 +2928,27 @@ fn req_core_006_some_hundred_scratch_boards_are_looked_at() {
     }
 }
 
+/// REQ-CAST-001, REQ-API-002, CR 601.2h: with one object that changes others, a question about a
+/// hundred objects looks at a few scratch boards, not at some for each object.
+#[test]
+fn req_cast_001_a_question_looks_at_few_scratch_boards() {
+    let mut fake = Fake::new();
+    fake.battlefield.extend((200..300).map(o));
+    fake.creatures = (290..300).map(o).collect();
+    fake.movers = Some(ids(&[12]));
+    let costs = [sacrifice(any_sel(), 1), sacrifice(creature_sel(), 1)];
+    let items: Vec<&CostAST> = costs.iter().collect();
+    let ahead = ItemsAhead::new(&fake, p(1), o(SOURCE), o(SOURCE), &items).after_first();
+    let asked = fake.clone().looking_ahead(ahead);
+    let all: Vec<ObjectId> = (11..15).chain(200..300).map(o).collect();
+    let before = fake.scratches.0.load(Ordering::Relaxed);
+    let got = usable(&asked, p(1), &costs[0], all.clone(), all[..1].to_vec());
+    let boards = fake.scratches.0.load(Ordering::Relaxed) - before;
+    let first = all[..1].to_vec();
+    assert_eq!(got, Some(Usable { listed: all, first }));
+    assert!((1..=4).contains(&boards), "{boards}");
+}
+
 /// REQ-CORE-006, REQ-CAST-001, CR 601.2h: a cost that the search can't decide counts as payable for
 /// an offer and as not payable for a default answer. A cost that it decides is the same for both.
 #[test]
