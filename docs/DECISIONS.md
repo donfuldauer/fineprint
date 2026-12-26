@@ -18839,6 +18839,16 @@ No committed definition, grammar production or keyword macro sets the member. `S
 
 **Alternatives:** counting the uses for each object and ability (new match state, a change of the save format and the checkpoints, and answers of our own for copies and declined uses, for a shape that no parsed card has); registering a real shield when the permanent enters (the effect would no longer follow the ability, CR 611.3a); supporting only `COUNTER_BACKED` now (its likely use is preventing damage, which the live host doesn't read from printed abilities; #406 can lift the refusal); rejecting the member in the DSL (breaks sandbox injections and needs an SRS edit); only a fault at registration (under `Warn` the endless chain and the exception of #422 would remain).
 
+## Lumen in Godot — The first start counts, and a new place gets ready behind the loading screen
+
+**Decision:** the first time a graphics card draws a place, its pieces come into the picture a few at a time (`core/unveil.gd`), as many as the computer has processors or more. The loading screen shows the share that is done. Before the first match in a place that was never played on that card, the loading screen comes back until the place is complete. A preview of such a place in the menu builds up in the open.
+
+**Rationale:** Godot builds the pipelines of everything new before it draws the next picture. A whole place at once was one picture of up to a minute on a software renderer, in which nothing moved. It can't be asked how far it is, so only smaller portions can show progress.
+
+**Measured** on a software renderer without a shader cache, first start until the menu: 110 s at once, 161 s one piece at a time, 116 s with as many pieces as processors. The longest picture went from 60 s to 13 s. That last one prints the faces of the cards.
+
+**Alternatives:** an animation from another thread (Godot has none for the interface); a percentage from the clock (a guess that would be wrong on other computers); preparing all four places at the first start (much longer for places that may never be played).
+
 ## #450 — Keywords are written out before the engine expands them
 
 **Decision:** the engine expands a keyword only through `keywords::ALL_KEYWORDS`. It writes the short forms of the parameters out first (`normalized` in `keywords/instance.rs`) and then asks the macro. Registration, the trial and play share it.
