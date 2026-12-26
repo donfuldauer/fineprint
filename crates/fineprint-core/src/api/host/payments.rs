@@ -1991,16 +1991,12 @@ impl World {
                         | ReferenceAST::AttachedTo
                 ),
                 Affected::Selector(selector) => {
-                    casting::reads(selector).is_some() && !casting::reads_payments(selector)
+                    casting::reads(selector).is_some() && !casting::reads_status(selector)
                 }
                 Affected::SameAsLayer(_) => false,
             };
-            affected
-                && effect.is_cda != Some(true)
-                && matches!(m.op.as_str(), "MODIFY_PT" | "SET_BASE_PT")
-                && m.params.is_empty()
-                && fixed(&m.power)
-                && fixed(&m.toughness)
+            // Other changes than of power and toughness don't have both.
+            affected && m.params.is_empty() && fixed(&m.power) && fixed(&m.toughness)
         };
         let board = Board::of(self);
         let zones = self.zones.players().into_iter().map(ZoneId::Graveyard);
@@ -3088,6 +3084,154 @@ mod own_symbol_tests {
         )
         .expect("no question")
         .expect("paid")
+    }
+
+    /// REQ-CAST-001, REQ-CORE-001, CR 613.1, 601.2h: which static abilities let the search for
+    /// payable picks work on one look at the board: those that change others by a fixed amount for
+    /// as long as their source stays. With any other the answer is that anything may change.
+    #[test]
+    fn req_cast_001_static_abilities_that_only_end_when_their_source_leaves() {
+        let p = PlayerId::new(1);
+        let creatures = json!({"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"});
+        let count = json!({"COUNT":creatures});
+        let boost = |affected: &Value, power: &Value, toughness: &Value| {
+            json!({"kind":"STATIC","abilityId":"b","effects":[{"type":"CHAR","layer":"7c",
+                "affected":affected,
+                "modification":{"op":"MODIFY_PT","power":power,"toughness":toughness}}]})
+        };
+        let (one, me) = (json!(1), json!({"ref":"SELF"}));
+        let plain = boost(&creatures, &one, &one);
+        let with = |key: &str, value: Value| {
+            let mut ability = plain.clone();
+            ability[key] = value;
+            ability
+        };
+        let truth = json!({"pred":"COMPARE","cmp":"GE","lhs":{"LITERAL":1},"rhs":{"LITERAL":1}});
+        let flying = json!({"kind":"KEYWORD","abilityId":"k","keyword":"FLYING"});
+        let mut sometimes = flying.clone();
+        sometimes["condition"] = truth.clone();
+        let mut gives = plain.clone();
+        gives["effects"][0]["layer"] = json!("6");
+        gives["effects"][0]["modification"] = json!({"op":"ADD_KEYWORD","keyword":"FLYING"});
+        let untapped = json!({"zones":["BATTLEFIELD"],"pred":"UNTAPPED"});
+        let large = json!({"zones":["BATTLEFIELD"],"pred":"POWER","cmp":"GE","value":count});
+        let mut extra = plain.clone();
+        extra["effects"][0]["modification"]["amount"] = json!(1);
+        let same = {
+            let mut ability = plain.clone();
+            ability["effects"][0]["affected"] = json!({"sameAsLayer":"6"});
+            ability
+        };
+        let host = json!({"ref":"EQUIPPED"});
+        let other = json!({"ref":"CONTROLLER"});
+        // The ability, and whether its source is a mover up to the last layer; `None`: anything
+        // may change.
+        for (ability, want) in [
+            (plain.clone(), Some(true)),
+            (boost(&me, &one, &one), Some(true)),
+            (boost(&host, &json!({"LITERAL":2}), &one), Some(true)),
+            (with("functionsIn", json!(["BATTLEFIELD"])), Some(true)),
+            (flying, Some(false)),
+            (with("functionsIn", json!(["GRAVEYARD"])), None),
+            (
+                with("functionsIn", json!(["BATTLEFIELD", "GRAVEYARD"])),
+                None,
+            ),
+            (with("condition", truth), None),
+            (sometimes, None),
+            (gives, None),
+            (same, None),
+            (extra, None),
+            (boost(&other, &one, &one), None),
+            (boost(&untapped, &one, &one), None),
+            (boost(&large, &one, &one), None),
+            (boost(&creatures, &count, &one), None),
+            (boost(&creatures, &one, &count), None),
+        ] {
+            let (mut w, id) = artifact();
+            let card = w.zones.object(id).unwrap().card;
+            let face = &mut Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0];
+            face.abilities = vec![serde_json::from_value(ability.clone()).unwrap()];
+            let got = w.permanents_that_change_others(p, id, Layer::L7d);
+            let mover = got.as_ref().map(|ids| ids.contains(&id));
+            assert_eq!(mover, want, "{ability}");
+            // Which types an object has is decided before.
+            if want == Some(true) {
+                let early = w.permanents_that_change_others(p, id, Layer::L4);
+                assert_eq!(early.map(|ids| ids.contains(&id)), Some(false), "{ability}");
+            }
+        }
+    }
+
+    /// REQ-CAST-001, REQ-LAYER-001, CR 613.7a, 601.2h: of the effects in force, one of a resolved
+    /// spell stays whoever leaves. One of a static ability is known only if it is printed on a
+    /// permanent that the search takes for a mover.
+    #[test]
+    fn req_cast_001_effects_in_force_during_a_payment() {
+        use crate::layers::{Affected, ContinuousEffect, EffectOrigin, LayerModification};
+        let p = PlayerId::new(1);
+        let boost = json!({"kind":"STATIC","abilityId":"b","effects":[{"type":"CHAR",
+            "layer":"7c","affected":{"ref":"SELF"},
+            "modification":{"op":"MODIFY_PT","power":1,"toughness":1}}]});
+        for (printed, granted, layer, known) in [
+            (true, None, Layer::L7c, true),
+            (false, None, Layer::L7c, false),
+            (true, Some(false), Layer::L7c, true),
+            (true, Some(true), Layer::L7c, false),
+            (true, Some(true), Layer::L7d, true),
+        ] {
+            let (mut w, id) = artifact();
+            let card = w.zones.object(id).unwrap().card;
+            let ability: AbilityAST = serde_json::from_value(boost.clone()).unwrap();
+            let face = &mut Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0];
+            face.abilities = printed.then(|| ability.clone()).into_iter().collect();
+            let timestamp = w.game.issue_timestamp().unwrap();
+            let origin = match granted {
+                None => EffectOrigin::Static { granted_at: None },
+                Some(false) => EffectOrigin::Resolved,
+                Some(true) => EffectOrigin::Static {
+                    granted_at: Some(timestamp),
+                },
+            };
+            let link = (origin != EffectOrigin::Resolved)
+                .then(|| crate::state::GeneratingAbility::new(id, ability));
+            let effect = ContinuousEffect {
+                source: Some(id),
+                controller: p,
+                timestamp,
+                layer,
+                is_cda: false,
+                origin,
+                affected: Affected::Objects([id].into()),
+                modification: LayerModification::ModifyPt {
+                    power: 1,
+                    toughness: 1,
+                },
+            };
+            w.game.register_effect(effect, link).unwrap();
+            let movers = w.permanents_that_change_others(p, id, Layer::L7c);
+            assert_eq!(movers.is_some(), known, "{printed} {granted:?} {layer:?}");
+        }
+    }
+
+    /// REQ-CAST-001, CR 118.11, 614.6: an effect registered for a move, a tap or an untap may keep
+    /// what a cost moves or changes; one for another event doesn't.
+    #[test]
+    fn req_cast_001_registered_replacements_of_a_payment() {
+        for (kind, want) in [
+            (BusEventKind::ZoneChange, true),
+            (BusEventKind::Tap, true),
+            (BusEventKind::Untap, true),
+            (BusEventKind::Draw, false),
+        ] {
+            let (mut w, _) = artifact();
+            assert!(!w.cost_effects_may_be_replaced());
+            let instead = Action::Instead(vec![]);
+            let matcher = EventMatcher::new(kind);
+            let effect = ReplacementEffect::new(EffectId::new(900), matcher, instead);
+            w.replacements.add(effect).unwrap();
+            assert_eq!(w.cost_effects_may_be_replaced(), want, "{kind:?}");
+        }
     }
 
     /// REQ-DSL-007, REQ-DSL-014, CR 702.184a: only a permanent tapped for the cost is remembered

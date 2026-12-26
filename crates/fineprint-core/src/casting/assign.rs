@@ -414,12 +414,8 @@ fn mentions(selector: &ObjectSelectorAST, test: &dyn Fn(&PredicateAST) -> bool) 
     }
 }
 
-/// Whether `selector` tells objects apart that a cost taps or takes counters from.
-pub(crate) fn reads_payments(selector: &ObjectSelectorAST) -> bool {
-    reads_status(selector) || mentions(selector, &|p| matches!(p, PredicateAST::HasCounter { .. }))
-}
-
-fn reads_status(selector: &ObjectSelectorAST) -> bool {
+/// Whether `selector` tells tapped objects from untapped ones.
+pub(crate) fn reads_status(selector: &ObjectSelectorAST) -> bool {
     mentions(selector, &|p| {
         matches!(p, PredicateAST::Tapped | PredicateAST::Untapped)
     })
@@ -1305,29 +1301,31 @@ impl Model {
             else {
                 continue;
             };
-            let set = lists.iter().position(|Listed { ask, .. }| {
-                ask.action == Some(action) && ask.selector == *selector && ask.rule == Some(rule)
-            });
-            let Some(set) = set.and_then(|n| sets.get_mut(n)) else {
-                continue;
-            };
-            match (goal, rule) {
-                (Goal::Total(_), _) => {
-                    for ((weight, bits), id) in set.weights.iter_mut().zip(&set.fits).zip(&objects)
-                    {
-                        if *bits != 0 {
-                            *weight = i128::from(board.mana_value(*id));
+            // The candidates that a question gave are a list of their own.
+            for (list, set) in lists.iter().zip(&mut sets) {
+                let ask = &list.ask;
+                if ask.action != Some(action) || ask.selector != *selector || ask.rule != Some(rule)
+                {
+                    continue;
+                }
+                match (goal, rule) {
+                    (Goal::Total(_), _) => {
+                        let weights = set.weights.iter_mut().zip(&set.fits).zip(&objects);
+                        for ((weight, bits), id) in weights {
+                            if *bits != 0 {
+                                *weight = i128::from(board.mana_value(*id));
+                            }
                         }
                     }
-                }
-                (Goal::Power(_), PickRule::Total { values, .. }) => {
-                    for (id, power) in values {
-                        if let Some(weight) = at(id).and_then(|i| set.weights.get_mut(i)) {
-                            *weight = i128::from(*power);
+                    (Goal::Power(_), PickRule::Total { values, .. }) => {
+                        for (id, power) in values {
+                            if let Some(weight) = at(id).and_then(|i| set.weights.get_mut(i)) {
+                                *weight = i128::from(*power);
+                            }
                         }
                     }
+                    _ => {}
                 }
-                _ => {}
             }
         }
 

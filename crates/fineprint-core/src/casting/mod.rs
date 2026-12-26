@@ -129,7 +129,7 @@ pub use announce::{
     Proposal, RolledBack, StopReason, TargetSlotSpec, announce,
 };
 pub(crate) use assign::{
-    Budget, Mana, Outlook, Usable, outlook, payable, reads, reads_payments, usable,
+    Budget, Mana, Outlook, Usable, outlook, payable, reads, reads_status, usable,
 };
 pub use assign::{ItemsAhead, PickRule};
 pub use copies::{

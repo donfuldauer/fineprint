@@ -811,6 +811,172 @@ fn req_cast_001_a_permanent_that_changes_others() {
     }
 }
 
+/// A board and a cost, and which of the candidates of its first item leave the rest payable.
+struct Switched<'a> {
+    label: &'a str,
+    cards: Vec<CardDefinitionDSL>,
+    names: &'a [&'a str],
+    /// Whether an ability of the source is activated first.
+    prepared: Option<Value>,
+    cost: Value,
+    usable: &'a [usize],
+}
+
+/// REQ-CAST-001, REQ-API-002, CR 601.2h, 118.3, 613.1: an effect that ends, or changes, when a cost
+/// taps or moves an object that isn't its source. The question for the first item knows it.
+#[test]
+fn req_cast_001_effects_that_a_payment_switches() {
+    const AURA: &str = "test.aura";
+    const STAR: &str = "test.star";
+    let count = |selector: Value| json!({ "COUNT": selector });
+    let at_least =
+        |n: i64| json!({"pred":"COMPARE","cmp":"GE","lhs":count(creatures()),"rhs":lit(n)});
+    let boost = |affected: Value, power: Value, toughness: Value| {
+        json!({"type":"CHAR","layer":"7c","affected":affected,
+            "modification":{"op":"MODIFY_PT","power":power,"toughness":toughness}})
+    };
+    let fixed = |effect: Value| json!({"kind":"STATIC","abilityId":"b","effects":[effect]});
+    let aura = |abilities: Value| card(AURA, &["Enchantment"], &[], abilities);
+    let all = || boost(creatures(), json!(1), json!(1));
+    let until = |duration: Value, effect: Value| json!([{"op":"CREATE_CONTINUOUS_EFFECT","duration":duration,"effects":[effect]}]);
+    let two = |second: Value| json!([sacrifice(creatures()), sacrifice(second)]);
+    let four = &[LARGE, SMALL, SMALL, SMALL];
+    let mut star = card(STAR, &["Creature"], &[], json!([]));
+    star.faces[0].power = serde_json::from_value(count(creatures())).unwrap();
+    star.faces[0].toughness = star.faces[0].power.clone();
+    let star = star.seal().unwrap();
+    let case = |label, cards, names, cost, usable| Switched {
+        label,
+        cards,
+        names,
+        prepared: None,
+        cost,
+        usable,
+    };
+    let small = &[1usize, 2, 3];
+    let cases = [
+        case(
+            "an amount that counts",
+            vec![aura(json!([fixed(boost(
+                creatures(),
+                count(artifacts()),
+                json!(0)
+            ))]))],
+            &[GEAR, SMALL, SMALL],
+            two(strong()),
+            &[1, 2],
+        ),
+        case(
+            "a printed power that counts",
+            vec![star],
+            &[LARGE, SMALL, STAR],
+            two(strong()),
+            &[1, 2],
+        ),
+        Switched {
+            prepared: Some(until(
+                json!({"kind":"FOR_AS_LONG_AS","predicate":at_least(4)}),
+                all(),
+            )),
+            ..case("a duration", vec![], four, two(strong()), small)
+        },
+    ];
+    for Switched {
+        label,
+        mut cards,
+        names,
+        prepared,
+        cost,
+        usable,
+    } in cases
+    {
+        let mut abilities = vec![go(&cost)];
+        for effect in &prepared {
+            let life = json!([{"cost":"PAY_LIFE","amount":lit(1)}]);
+            abilities.push(json!({"kind":"ACTIVATED","abilityId":"prepare","cost":life,
+                "effect":effect}));
+        }
+        let has_aura = cards.iter().any(|c| c.card_def_id == AURA);
+        cards.push(card(PROBE, &["Enchantment"], &[], json!(abilities)));
+        let start = || {
+            let mut g = Game::new(cards.clone());
+            let id = g.spawn(PROBE);
+            if has_aura {
+                g.spawn(AURA);
+            }
+            let ids: Vec<_> = names.iter().map(|name| g.spawn(name)).collect();
+            if prepared.is_some() {
+                g.answer(R::Activate {
+                    object: id,
+                    ability_id: "prepare".into(),
+                });
+                g.settle();
+            }
+            (g, id, ids)
+        };
+        let (mut g, id, ids) = start();
+        assert_eq!(g.offered(id, "go"), !usable.is_empty(), "{label}");
+        if usable.is_empty() {
+            continue;
+        }
+        let r = g.begin(id);
+        let listed = candidates(&r);
+        let want: Vec<_> = usable.iter().map(|&i| ids[i]).collect();
+        assert_eq!(listed, want, "{label}");
+        for choice in listed {
+            let (mut g, id, _) = start();
+            let life = g.life();
+            g.begin(id);
+            g.answer(pick(&[choice]));
+            g.settle();
+            assert_eq!(g.life(), life + 1, "{label} {choice:?}");
+        }
+    }
+}
+
+/// REQ-API-002, REQ-CAST-001, CR 118.11, 614.6, 601.2h: while an effect can keep an object that a
+/// cost moves or taps, the question lists every candidate: the picked one may stay.
+#[test]
+fn req_api_002_replaced_payments_list_every_candidate() {
+    const WARD: &str = "test.ward";
+    let instead = json!([{"op":"INSTEAD","instructions":gain()}]);
+    let stays = json!({"kind":"REPLACEMENT","abilityId":"r",
+        "match":{"event":"ZONE_CHANGE","affected":creatures(),"filters":{"to":"GRAVEYARD"}},
+        "replaceWith":instead});
+    let elsewhere = {
+        let mut other = stays.clone();
+        other["replaceWith"] = json!([{"op":"MODIFY_EVENT","set":{"to":"EXILE"}}]);
+        other
+    };
+    let untapped = json!({"kind":"REPLACEMENT","abilityId":"r",
+        "match":{"event":"TAPPED","affected":creatures()},"replaceWith":instead});
+    let tap_strong = json!([tap_objects(creatures()), tap_objects(strong())]);
+    let two = json!([sacrifice(creatures()), sacrifice(strong())]);
+    for (label, ward, cost, all) in [
+        ("moves", &stays, &two, true),
+        ("goes elsewhere", &elsewhere, &two, false),
+        ("taps", &untapped, &tap_strong, true),
+        ("another event", &untapped, &two, true),
+    ] {
+        let cards = vec![
+            card(PROBE, &["Enchantment"], &[], json!([go(cost)])),
+            card(WARD, &["Enchantment"], &[], json!([ward])),
+        ];
+        let mut g = Game::new(cards);
+        let id = g.spawn(PROBE);
+        g.spawn(WARD);
+        let ids = [LARGE, SMALL, GEAR].map(|name| g.spawn(name));
+        assert!(g.offered(id, "go"), "{label}");
+        let r = g.begin(id);
+        assert!(!g.at_main(), "{label}");
+        let from = usize::from(!all);
+        assert_eq!(candidates(&r), ids[from..], "{label}");
+        assert_eq!(r.default_on_timeout, pick(&ids[1..2]), "{label}");
+        g.settle();
+        assert!(g.life() > 20, "{label}");
+    }
+}
+
 /// REQ-CAST-001, CR 601.2h: a card that one item puts into the graveyard can be exiled for the
 /// next, and it can matter which.
 #[test]
