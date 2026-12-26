@@ -9,7 +9,7 @@ What still differs is listed here with its reason. The architecture is in [DESIG
 | Difference | Reason |
 |---|---|
 | Formats, player counts and gallery filters wrap into rows | The web version lets them run out of the window or scroll sideways, which hides choices |
-| Settings has a Full screen switch | A browser has its own |
+| Settings has display modes and resolutions, and the menu has Exit | A browser has its own |
 | Scroll bars are visible | They show that a page goes on, and a mouse can drag them |
 | Some texts are up to 3 % wider or narrower | The theme stores font sizes as whole numbers |
 | Headings can break at other words | Godot has no balanced line breaks |

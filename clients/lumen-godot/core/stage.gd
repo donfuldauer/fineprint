@@ -10,6 +10,8 @@ signal quality_changed
 
 ## low, medium, high, ultra.
 var tier := "high"
+## Pixels of the 3D picture from top to bottom. 0 leaves it to the quality, -1 takes all there are.
+var picture_height := 0: set = _set_picture_height
 ## Multiplier for every particle count, 0.25 to 1.5.
 var particles := 1.0
 ## Honor this everywhere: no shake, no strobing, shorter travel.
@@ -32,3 +34,4 @@ func shake(_trauma: float) -> void: pass
 func flash(_amount: float, _color := Color.WHITE) -> void: pass
 ## Glides the camera. Zero seconds jumps.
 func fly(_position: Vector3, _target: Vector3, _fov: float, _seconds := 0.0) -> void: pass
+func _set_picture_height(v: int) -> void: picture_height = v

@@ -7,6 +7,8 @@ extends Node3D
 
 ## Colors, light and grade. The stage applies it.
 @export var mood: Mood
+## Only gets ready, far away from the game. Then it leaves alone what all places share.
+var backstage := false
 
 ## The match announced something.
 func react(_event: StageEvent) -> void: pass

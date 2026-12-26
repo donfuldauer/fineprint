@@ -136,3 +136,13 @@ symbol_size = 20
 text = "Concede"
 alignment = 0
 least = Vector2(0, 43.2)
+
+[node name="Exit" type="Button" parent="Scroll/Center/Box/Column"]
+unique_name_in_owner = true
+script = ExtResource("5_ui_button")
+theme_type_variation = &"MenuItem"
+symbol = "close"
+symbol_size = 20
+text = "Exit game"
+alignment = 0
+least = Vector2(0, 43.2)

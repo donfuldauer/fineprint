@@ -78,7 +78,7 @@ func _enter_tree() -> void:
 	main = self
 
 func _exit_tree() -> void:
-	for file in _asked: ResourceLoader.load_threaded_get(file)
+	for file in _asked: BackgroundLoader.take(file)
 	_asked.clear()
 	for card in _pool: card.free()
 	_pool.clear()
@@ -159,8 +159,8 @@ func _load(slug: String) -> CardArt:
 	var made := CardArt.new()
 	var files: Array[Texture2D] = []
 	for file: String in [slug + ".webp", slug + ".d.webp"]:
-		while ResourceLoader.load_threaded_get_status(ART + file) == ResourceLoader.THREAD_LOAD_IN_PROGRESS: await get_tree().process_frame
-		files.append(ResourceLoader.load_threaded_get(ART + file))
+		while BackgroundLoader.is_busy(ART + file): await get_tree().process_frame
+		files.append(BackgroundLoader.take(ART + file))
 		_asked.erase(ART + file)
 	made.picture = PrintedTexture.copy(files[0], true)
 	made.depth = PrintedTexture.copy(files[1])
@@ -176,7 +176,7 @@ func _load(slug: String) -> CardArt:
 func _request_files(slug: String) -> void:
 	for file: String in [slug + ".webp", slug + ".d.webp"]:
 		if ART + file in _asked: continue
-		ResourceLoader.load_threaded_request(ART + file)
+		BackgroundLoader.request(ART + file)
 		_asked[ART + file] = true
 
 func _art_key(face: CardFace) -> Variant:

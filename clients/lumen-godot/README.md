@@ -49,7 +49,8 @@ Install the export templates once, in the editor under *Editor > Manage Export T
 | Windows x86_64 | `tools\build.ps1` | `build\windows\Lumen.exe`, with its data and the extension beside it |
 
 Run it on a system with a screen: Godot only bakes the shaders into the app when it has a graphics
-card to ask, and without them the first start takes longer. In CI the apps are built without.
+card to ask, and without them the first start takes longer. The last line of the script tells how many
+it baked. CI has virtual graphics and builds without them where those are not enough.
 
 The app needs macOS 13 on Apple processors: for older systems Godot bakes shaders that Metal refuses,
 and the table is missing from the match.
