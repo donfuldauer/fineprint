@@ -303,8 +303,8 @@ fn limited_uses(map: &Map<String, Value>) -> Option<String> {
 }
 
 /// Why play would leave out the continuous effects, the modification, a mode of the triggered
-/// ability or the replacement ability `map`, if it can never carry them out, or if they would make a match impossible to save
-/// (REQ-ING-008).
+/// ability or the replacement ability `map`, if it can never carry them out, or if they would make a
+/// match impossible to save (REQ-ING-008).
 fn refused(map: &Map<String, Value>, installed: bool) -> Option<String> {
     let why = refused_effects(map, installed)
         .or_else(|| costed_mode(map))
