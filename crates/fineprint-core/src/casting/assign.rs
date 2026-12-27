@@ -95,8 +95,16 @@ impl Budget {
     fn board(&mut self) -> Result<(), LimitReached> {
         self.state()?;
         self.boards = self.boards.checked_sub(1).ok_or(LimitReached)?;
+        #[cfg(test)]
+        BOARDS.with(|boards| boards.set(boards.get().saturating_add(1)));
         Ok(())
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The scratch boards that searches on this thread paid on, for tests of the work.
+    pub(crate) static BOARDS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 /// The search gave up.
@@ -2800,7 +2808,7 @@ pub(crate) fn usable<S: CostHost + PayState>(
     first: Vec<ObjectId>,
 ) -> Option<Usable> {
     if let Need::Search(by, ahead) = need(state, player, item) {
-        match usable_in(state, by, ahead, &all) {
+        match usable_in(state, by, ahead, &all, &mut Budget::new()) {
             Assigned::Usable(usable) => return Some(usable),
             Assigned::Unpayable => return None,
             Assigned::Unknown => {}
@@ -2820,9 +2828,9 @@ fn usable_in<S: CostHost + PayState>(
     by: Payer,
     ahead: &ItemsAhead,
     all: &[ObjectId],
+    budget: &mut Budget,
 ) -> Assigned {
     let (leaves, own) = under_way(state, by, ahead);
-    let mut budget = Budget::new();
     let mut solver = Solver::new(
         state,
         by,
@@ -2831,7 +2839,7 @@ fn usable_in<S: CostHost + PayState>(
         Some(all),
         ahead.plan.movers.clone(),
     );
-    let first = match solver.solve(None, false, &mut budget) {
+    let first = match solver.solve(None, false, budget) {
         Assignment::LimitReached => return Assigned::Unknown,
         // CR 118.11: something may stay that the search takes for gone.
         Assignment::Impossible if state.payments_are_replaced() => return Assigned::Unknown,
@@ -2892,7 +2900,7 @@ fn usable_in<S: CostHost + PayState>(
         }
         let usable = match known {
             Some(usable) => usable,
-            None => match solver.solve(Some(id), false, &mut budget) {
+            None => match solver.solve(Some(id), false, budget) {
                 Assignment::LimitReached => return Assigned::Unknown,
                 Assignment::Impossible => false,
                 Assignment::Found(_) => true,

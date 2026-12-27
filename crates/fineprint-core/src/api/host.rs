@@ -1960,6 +1960,8 @@ mod casting_leads_tests;
 #[cfg(test)]
 mod cost_default_tests;
 #[cfg(test)]
+mod cost_work_tests;
+#[cfg(test)]
 mod definition_tests;
 #[cfg(test)]
 mod growing_loops_tests;

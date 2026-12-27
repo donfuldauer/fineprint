@@ -575,3 +575,103 @@ fn req_cast_001_the_search_agrees_with_scratch_boards() {
         "{found} {impossible} {unknown}"
     );
 }
+
+/// Costs of `n` items that each sacrifice any one of five permanents, 11 to 15, of which 12
+/// changes others.
+fn with_a_mover(n: usize) -> (Fake, Vec<CostAST>) {
+    let any = ObjectSelectorAST::Filter(SelectorFilter {
+        zones: None,
+        count: None,
+        ordering: None,
+        predicate: None,
+    });
+    let item = CostAST::Sacrifice {
+        selector: any,
+        count: ValueExpressionAST::Literal(1),
+    };
+    let mut fake = Fake::new().with_movers(Some(vec![ObjectId::new(12)]));
+    fake.battlefield.insert(ObjectId::new(15));
+    (fake, vec![item; n])
+}
+
+/// REQ-CORE-006, REQ-CAST-001, CR 601.2h: a model that decides what is left after the last mover
+/// spends states set aside for it. When these run out, the search on scratch boards goes on as if
+/// there was no model, and finds the same.
+#[test]
+fn req_core_006_models_take_no_states_from_the_search_on_boards() {
+    let (fake, costs) = with_a_mover(3);
+    let by = Payer {
+        player: PAYER,
+        id: SOURCE,
+        source: SOURCE,
+    };
+    let items: Vec<&CostAST> = costs.iter().collect();
+    let leaves = flatten(items.iter().copied(), SOURCE, false);
+    let own = Symbols::before(&fake, SOURCE, false, &leaves);
+    let mover = ObjectId::new(12);
+    let solver = Solver::new(&fake, by, &leaves, &own, None, Some(vec![mover]));
+    let solve = |forced, aside| {
+        let mut budget = Budget::new();
+        budget.aside = aside;
+        let found = solver.solve(forced, false, &mut budget);
+        let spent = MAX_STATES - budget.states;
+        (
+            found,
+            spent,
+            MAX_BOARDS - budget.boards,
+            aside - budget.aside,
+        )
+    };
+    for forced in [Some(mover), None] {
+        let (found, states, boards, aside) = solve(forced, MAX_STATES);
+        assert!(matches!(found, Assignment::Found(_)));
+        assert!(aside > 0, "{forced:?}: the model decided something");
+        // Each board costs a state too, and a step to its picks.
+        assert!(states >= 2 * boards, "{forced:?}: {states} {boards}");
+        let (without, more_states, more_boards, none) = solve(forced, 0);
+        assert_eq!((without, none), (found, 0), "{forced:?}");
+        assert!(more_boards > boards && more_states > states, "{forced:?}");
+    }
+
+    // The question for the first item: the model finds an assignment for every object but 12.
+    let ahead = ItemsAhead::new(&fake, PAYER, SOURCE, SOURCE, &items).after_first();
+    let all: Vec<ObjectId> = (11..=15).map(ObjectId::new).collect();
+    let ask = |all: &[ObjectId], aside| {
+        let mut budget = Budget::new();
+        budget.aside = aside;
+        let Assigned::Usable(usable) = usable_in(&fake, by, &ahead, all, &mut budget) else {
+            panic!("usable");
+        };
+        assert_eq!(usable.listed, all);
+        (MAX_STATES - budget.states, aside - budget.aside)
+    };
+    let (_, default_states, _, default_aside) = solve(None, MAX_STATES);
+    let (_, mover_states, _, _) = solve(Some(mover), MAX_STATES);
+    // Only the default and 12 take states from the search on boards.
+    let (states, _) = ask(&all, MAX_STATES);
+    assert_eq!(states, default_states + mover_states);
+    assert!(ask(&all, 0).0 > states);
+    // An object that the default takes is not looked at again.
+    assert_eq!(ask(&all[..1], MAX_STATES), (default_states, default_aside));
+}
+
+/// REQ-CAST-001, CR 118.11, 601.2h: where an effect can keep what is paid, no model decides what is
+/// left, because only paying tells which objects are taken.
+#[test]
+fn req_cast_001_boards_decide_what_is_left_where_an_effect_replaces_payments() {
+    let (mut fake, costs) = with_a_mover(3);
+    fake.replaced = true;
+    fake.refused.insert(ObjectId::new(11));
+    let by = Payer {
+        player: PAYER,
+        id: SOURCE,
+        source: SOURCE,
+    };
+    let leaves = flatten(costs.iter(), SOURCE, false);
+    let own = Symbols::before(&fake, SOURCE, false, &leaves);
+    let mover = ObjectId::new(12);
+    let solver = Solver::new(&fake, by, &leaves, &own, None, Some(vec![mover]));
+    let found = solver.solve(Some(mover), false, &mut Budget::new());
+    let picks = [12, 13, 14].map(|id| vec![ObjectId::new(id)]).to_vec();
+    assert_eq!(found, Assignment::Found(picks));
+}

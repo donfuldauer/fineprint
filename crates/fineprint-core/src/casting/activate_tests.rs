@@ -217,7 +217,7 @@ pub(super) struct Fake {
     slots: Vec<TargetSlotSpec>,
     stack: Vec<ObjectId>,
     next_object: u64,
-    battlefield: BTreeSet<ObjectId>,
+    pub(super) battlefield: BTreeSet<ObjectId>,
     tapped: BTreeSet<ObjectId>,
     creatures: BTreeSet<ObjectId>,
     tappers: BTreeSet<ObjectId>,
@@ -236,7 +236,9 @@ pub(super) struct Fake {
     prng: Pcg64Dxsm,
     fail_apply: bool,
     /// Actions on these objects fail, although they are listed.
-    refused: BTreeSet<ObjectId>,
+    pub(super) refused: BTreeSet<ObjectId>,
+    /// Whether an effect may keep what a payment moves.
+    pub(super) replaced: bool,
     /// Paying a cost item fails with this error.
     fault: Option<ChoiceError>,
     noted: Vec<ChoiceError>,
@@ -300,6 +302,7 @@ impl Fake {
             prng: Pcg64Dxsm::from_u64_seed(5),
             fail_apply: false,
             refused: BTreeSet::new(),
+            replaced: false,
             fault: None,
             noted: Vec::new(),
             random_repeat: false,
@@ -633,6 +636,10 @@ impl PayState for Fake {
 }
 
 impl CostHost for Fake {
+    fn payments_are_replaced(&self) -> bool {
+        self.replaced
+    }
+
     fn own_symbols(&self) -> Option<&OwnSymbols> {
         self.symbols.as_ref()
     }
