@@ -1034,6 +1034,63 @@ fn req_cast_001_every_pair_of_ten_announcements_is_looked_at() {
     }
 }
 
+/// A 2/2 that gives the other creatures +1/+1.
+fn leader(id: &str) -> CardDefinitionDSL {
+    let others = permanents(json!([creature(),
+        {"op":"NOT","condition":{"pred":"SAME_AS","ref":"SELF"}}]));
+    let boost = json!({"type":"CHAR","layer":"7c","affected":others,
+        "modification":{"op":"MODIFY_PT","power":1,"toughness":1}});
+    let ability = json!({"kind":"STATIC","abilityId":"b","effects":[boost]});
+    card(id, &["Creature"], &[], json!([ability]))
+}
+
+/// REQ-CAST-001, REQ-API-002, CR 601.2b, 601.2h, 702.119a: the creature that gives the others power
+/// is announced for emerge or for offering. What was announced for one item is not looked for in
+/// another once that creature has left, so the rest of the cost is paid.
+#[test]
+fn req_cast_001_a_booster_can_be_an_announced_sacrifice() {
+    let having = |n: i64| permanents(json!([creature(), power("GE", n)]));
+    let mut offering = keyword("OFFERING", json!({"quality":creature()}));
+    offering["abilityId"] = json!("o");
+    let extras = [
+        sacrifice(having(3)),
+        sacrifice(having(2)),
+        sacrifice(creatures()),
+        tap_objects(having(2)),
+    ];
+    for (extra, both) in extras.iter().flat_map(|e| [(e, true), (e, false)]) {
+        // Two creatures take {2} off each, one takes {2} off.
+        let emerge = keyword(
+            "EMERGE",
+            json!({"cost":mana_part(if both { "{4}" } else { "{2}" })}),
+        );
+        let mut abilities = vec![emerge, additional(&json!([extra]))];
+        abilities.extend(both.then(|| offering.clone()));
+        for first in [true, false] {
+            let hand = ZoneId::Hand(P1);
+            let mut g = spell_board_with("{30}", &abilities, hand, &[], vec![leader("test.lead")]);
+            let lead = g.spawn("test.lead");
+            g.spawn(SMALL);
+            let large = g.spawn(LARGE);
+            g.spawn(LARGE);
+            let announced = if first { [lead, large] } else { [large, lead] };
+            g.start_and_announce(announced[0]);
+            if both {
+                let r = g.until_asked();
+                assert!(candidates(&r).contains(&announced[1]), "{r:?}");
+                g.answer(pick(&[announced[1]]));
+            }
+            let life = g.life();
+            g.accept_payment();
+            assert_eq!(
+                g.life(),
+                life + 1,
+                "{extra} {both} {first}: paid and resolved"
+            );
+        }
+    }
+}
+
 /// REQ-CAST-001, REQ-API-002, CR 601.2h: "sacrifice an artifact, sacrifice a creature, sacrifice a
 /// creature with power 3 or more" with a 2/2, a 2/2 artifact, two other artifacts and a creature that
 /// gives the others +1/+1, which has to stay to the end. So both 2/2s are needed for the others.
@@ -1044,15 +1101,7 @@ fn req_api_002_what_changes_others_is_kept_for_the_last_item() {
         sacrifice(creatures()),
         sacrifice(strong())
     ]);
-    // The others, not itself.
-    let mut leader = boost("test.banner", &["Creature"]);
-    leader.faces[0].abilities = serde_json::from_value(json!([{"kind":"STATIC","abilityId":"b",
-        "effects":[{"type":"CHAR","layer":"7c",
-            "affected":permanents(json!([creature(),
-                {"op":"NOT","condition":{"pred":"SAME_AS","ref":"SELF"}}])),
-            "modification":{"op":"MODIFY_PT","power":1,"toughness":1}}]}]))
-    .unwrap();
-    let leader = leader.seal().unwrap();
+    let leader = leader("test.banner");
     for names in orders(&[GEAR, OTHER, OTHER, SMALL, "test.banner"]) {
         for (cost, names, usable) in [
             (cost.clone(), names.clone(), vec![OTHER]),
@@ -2730,6 +2779,26 @@ fn req_cast_001_a_cost_paid_on_resolution_looks_ahead() {
             }
             assert_eq!(g.life(), 19, "paid: {names:?} {cost}");
             assert!(g.board(SMALL).is_empty() && g.board(LARGE).is_empty());
+        }
+    }
+}
+
+/// REQ-CAST-001, REQ-DSL-007, CR 107.5, 118.3, 601.2h: "sacrifice this, {T}" in either order taps the
+/// source before it leaves. A tapped source can't pay {T}, also not from the graveyard.
+#[test]
+fn req_cast_001_a_source_does_not_tap_in_the_graveyard() {
+    let this = sacrifice(json!({"ref":"SELF"}));
+    for cost in [json!([this, tap()]), json!([tap(), this])] {
+        for tapped in [false, true] {
+            let (mut g, id) = Game::probe(&cost);
+            g.spawn(SMALL);
+            g.set_tapped(id, tapped);
+            assert_eq!(g.offered(id, "go"), !tapped, "{cost}");
+            if !tapped {
+                g.pay(id);
+                assert_eq!(g.count("graveyards", PROBE), 1, "{cost}");
+                assert_eq!(g.life(), 21, "{cost}");
+            }
         }
     }
 }

@@ -2277,6 +2277,16 @@ impl OnBoards<'_> {
         Ok(true)
     }
 
+    /// Whether the host has a rule for the picks of one of `leaves` (CR 601.2b). An announced
+    /// sacrifice belongs to one item of the whole cost, counted from its first, so that only the
+    /// list of all items not paid by the host tells which.
+    fn ruled<S: CostHost>(&self, state: &S, leaves: &[Leaf]) -> bool {
+        let Payer { player, id, source } = self.by;
+        leaves
+            .iter()
+            .any(|leaf| state.pick_rule(player, id, source, &leaf.node, &|| 0) != PickRule::Any)
+    }
+
     /// The first assignment that pays everything, found by paying each item in every way. With
     /// `trusting`, a model decides the rest as soon as it knows everything about it: when no item
     /// before the last can move a mover any more.
@@ -2315,8 +2325,9 @@ impl OnBoards<'_> {
             self.arrive(at, &mut next_own);
             let leaves = self.leaves.get(at..).unwrap_or_default();
             let symbols = self.rest(&next_own, at);
-            // Whether a source that has moved pays its own symbols is left to the boards.
-            if trusting && !symbols.any(leaves) {
+            // Whether a source that has moved pays its own symbols is left to the boards, and so
+            // are announced picks.
+            if trusting && !symbols.any(leaves) && !self.ruled(&next, leaves) {
                 let movers = movers(&next, self.by.player, leaves);
                 let rest = Solver::new(&next, self.by, leaves, &symbols, None, movers);
                 if rest.steady {
@@ -2550,16 +2561,7 @@ impl<'a, S: CostHost + PayState> Solver<'a, S> {
 
     /// Whether there is any assignment, the first or not. If the search gives up, the budget says.
     fn can_pay(self, budget: &mut Budget) -> bool {
-        let OnBoards { by, leaves, .. } = self.on_boards;
-        // An announced sacrifice belongs to one item of the whole cost.
-        let ruled = || {
-            leaves.iter().any(|leaf| {
-                let rule = self
-                    .state
-                    .pick_rule(by.player, by.id, by.source, &leaf.node, &|| 0);
-                rule != PickRule::Any
-            })
-        };
+        let ruled = || self.on_boards.ruled(self.state, self.on_boards.leaves);
         match &self.movers {
             Some(movers) if !self.steady && !ruled() => self
                 .on_boards
