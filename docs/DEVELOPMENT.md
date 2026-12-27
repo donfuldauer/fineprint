@@ -381,7 +381,9 @@ their items (`casting/assign.rs`; `docs/DECISIONS.md`, "#448 — A cost is payab
 if some choice of objects pays all of it"). A known limit is the order of the
 items: with "sacrifice a creature" listed before "tap an untapped creature" on a
 printed ability and only one creature, the cost stays unpayable unless that
-creature is the source (#385).
+creature is the source (#385). Another is time: a cost of several
+items takes seconds on boards of about 100 permanents if an earlier item can move
+a permanent that changes others.
 
 The two-seat sessions in `tests/spec_api_live_matrix.rs` exercise the following
 operations through the public API.
