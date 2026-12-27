@@ -356,6 +356,11 @@ impl Play {
     pub(in crate::api) fn open_answers(&self) -> &[ChoiceResponse] {
         &self.open.answers
     }
+
+    /// Whether nothing is there that is kept only while a cost is paid or looked at.
+    pub(in crate::api) fn no_cost_is_being_paid(&self) -> bool {
+        self.items_ahead.is_none() && self.previewed.is_none()
+    }
 }
 
 impl Play {
