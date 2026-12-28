@@ -560,10 +560,10 @@ fn req_ing_008_mana_ability_with_another_cost_is_a_fault() {
     let counters = json!({"cost": "REMOVE_COUNTERS", "from": itself(), "kind": "charge",
         "amount": lit(1)});
     let costs = [
-        (json!([pay_life()]), "PAY_LIFE"),
+        (json!([pay_life(), pay_life()]), "PAY_LIFE"),
         (json!([tap(), pay_life(), pay_life()]), "PAY_LIFE"),
         (json!([pay_life(), tap()]), "PAY_LIFE"),
-        (json!([mana("{1}")]), "PAY_MANA"),
+        (json!([mana("{X}")]), "PAY_MANA"),
         (json!([mana("{X}"), tap()]), "PAY_MANA"),
         (json!([tap(), mana("{0}")]), "PAY_MANA"),
         (
@@ -1134,7 +1134,7 @@ fn req_ing_008_play_a_mode_leaves_only_the_native_out() {
 #[test]
 fn req_ing_008_play_refused_mana_abilities_are_not_offered() {
     let bad = [
-        mana_ability(OWN, json!([pay_life()]), json!([add("{G}")])),
+        mana_ability(OWN, json!([pay_life(), pay_life()]), json!([add("{G}")])),
         mana_ability(OWN, json!([mana("{0}"), tap()]), json!([add("{G}")])),
         makes(json!([add("{G}"), gain(1)])),
         makes(json!([nope()])),

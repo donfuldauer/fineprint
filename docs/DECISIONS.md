@@ -19031,8 +19031,8 @@ The first two are accepted because the game state doesn't say which mode, text o
 
 A grammar match may use a fixed mana operation when the live adapter supports the
 cost and output. Keep the native requirement in the report and preserve registration
-and scenario checks. Extend coverage for tap plus a fixed input or positive life
-payment. An input must already be in the pool, and the preview evaluates it with
+and scenario checks. Support fixed mana, one selected sacrifice or discard, and positive life
+payment, including reusable sources. An input must already be in the pool, and the preview evaluates it with
 the same spending restrictions as activation. A source cannot pay with its own
 future output. The former negative cases for these combinations become live
 payment tests. Variable and unpayable combinations remain negative controls.

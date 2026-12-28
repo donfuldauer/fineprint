@@ -1154,7 +1154,16 @@ impl World {
                         self.activation(item.source, &item.ability_id)
                             .is_none_or(|ability| {
                                 !ability.cost.iter().any(|c| {
-                                    matches!(c, CostAST::PayMana { .. } | CostAST::PayLife { .. })
+                                    matches!(
+                                        c,
+                                        CostAST::PayMana { .. }
+                                            | CostAST::PayLife { .. }
+                                            | CostAST::Discard { .. }
+                                            | CostAST::Sacrifice {
+                                                selector: ObjectSelectorAST::Filter(_),
+                                                ..
+                                            }
+                                    )
                                 })
                             })
                     })
@@ -2174,9 +2183,16 @@ impl CostHost for World {
 
 impl World {
     pub(super) fn fixed_input(mana: &fineprint_dsl::mana::ManaCostDSL) -> Option<ManaComponent> {
+        if mana
+            .symbols()
+            .iter()
+            .any(|symbol| matches!(symbol, fineprint_dsl::mana::ManaSymbol::Variable(_)))
+        {
+            return None;
+        }
         let cost = CostBasis::from_mana_cost(Some(mana), None, &[], vec![]).ok()?;
         match cost.mana {
-            ManaPart::Payable(input) => Some(input),
+            ManaPart::Payable(input) => (!input.is_zero()).then_some(input),
             ManaPart::Unpayable => None,
         }
     }

@@ -66,6 +66,12 @@ fn config() -> MatchConfig {
 /// CR 605.3b, REQ-API-002. Use the actions the client is offered, and stop
 /// before passing priority after activation so the mana remains in the pool.
 fn activate(engine: &mut RulesEngine) -> fineprint_core::api::MatchSessionId {
+    activate_once(engine, false)
+}
+fn activate_once(
+    engine: &mut RulesEngine,
+    repeatable: bool,
+) -> fineprint_core::api::MatchSessionId {
     let cfg = config();
     let validation = engine.validate_deck(&cfg.decks[0], &cfg.format);
     assert!(
@@ -81,8 +87,9 @@ fn activate(engine: &mut RulesEngine) -> fineprint_core::api::MatchSessionId {
             ChoicePayload::MulliganDecision { .. } => ChoiceResponse::KeepHand { bottom: vec![] },
             ChoicePayload::PriorityAction { actions, .. } if activated => {
                 assert_eq!(req.chooser, FIRST);
-                assert!(
-                    !actions
+                assert_eq!(
+                    repeatable,
+                    actions
                         .iter()
                         .any(|a| matches!(a, ChoiceResponse::Activate { .. }))
                 );
@@ -219,15 +226,17 @@ fn tampering_with_imported_output_fails_registration() {
 /// spend the floating unit as well as tap. It cannot pay for itself.
 #[test]
 fn a_filter_spends_its_input_before_producing_both_outputs() {
-    try_filter("{1}", true);
-    try_filter("{2}", false);
-    try_filter("{R}", false);
+    try_filter("{1}", true, true);
+    try_filter("{1}", true, false);
+    try_filter("{2}", false, true);
+    try_filter("{R}", false, true);
 }
 
-fn try_filter(cost: &str, payable: bool) {
+fn try_filter(cost: &str, payable: bool, tap: bool) {
     const FILTER: &str = "00000000-0000-0000-0000-000000000912";
     let source = import("{T}: Add {C}.").definitions.remove(ID).unwrap();
-    let filter = import_land(FILTER, &format!("{cost}, {{T}}: Add {{U}}{{G}}."))
+    let suffix = if tap { ", {T}" } else { "" };
+    let filter = import_land(FILTER, &format!("{cost}{suffix}: Add {{U}}{{G}}."))
         .definitions
         .remove(FILTER)
         .unwrap();
@@ -280,7 +289,14 @@ fn try_filter(cost: &str, payable: bool) {
         .unwrap();
     let view = engine.get_player_view(s, Viewer::Player(FIRST)).unwrap();
     assert_eq!(view.zones.battlefield.len(), 2);
-    assert!(view.zones.battlefield.iter().all(|o| o.status.tapped));
+    assert_eq!(
+        view.zones
+            .battlefield
+            .iter()
+            .filter(|o| o.status.tapped)
+            .count(),
+        if tap { 2 } else { 1 }
+    );
     assert!(view.zones.stack.is_empty());
     let pool: Vec<_> = view.players[0]
         .mana_pool
@@ -350,4 +366,32 @@ fn mana_paid_by_a_selected_hand_card() {
     assert!(view.zones.graveyards["PLAYER_2"].is_empty());
     assert_eq!(view.players[0].mana_pool[0].amount, 1);
     assert_eq!(view.players[0].mana_pool[0].color, "G");
+}
+
+/// REQ-ING-008. Reusable sources consume resources even without tapping.
+#[test]
+fn repeatable_costs_consume_exactly_one_payment() {
+    for (text, life, discarded) in [
+        ("Pay 3 life: Add {R}.", 3, 0),
+        ("Discard a card: Add {B}.", 0, 1),
+    ] {
+        let built = import(text);
+        let land = &built.definitions[ID];
+        assert_eq!(land.support_status, SupportStatus::AutoParsed);
+        let mut engine = RulesEngine::new();
+        assert!(
+            engine
+                .register_card_definitions(vec![land.clone()])
+                .rejected
+                .is_empty()
+        );
+        let session = activate_once(&mut engine, true);
+        let view = engine
+            .get_player_view(session, Viewer::Player(FIRST))
+            .unwrap();
+        assert!(!view.zones.battlefield[0].status.tapped);
+        assert_eq!(view.players[0].life, config().format.starting_life - life);
+        assert_eq!(view.zones.graveyards["PLAYER_1"].len(), discarded);
+        assert_eq!(view.players[0].mana_pool[0].amount, 1);
+    }
 }

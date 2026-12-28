@@ -1088,7 +1088,13 @@ impl World {
             matches!(cost, CostAST::Sacrifice { .. }) && (itself(cost) || selected(cost))
         };
         match a.cost.as_slice() {
-            [cost] if sacrifice(cost) => {}
+            [cost] if itself(cost) || selected(cost) => {}
+            [CostAST::PayMana { mana }] if Self::fixed_input(mana).is_some() => {}
+            [
+                CostAST::PayLife {
+                    amount: fineprint_dsl::expr::ValueExpressionAST::Literal(n),
+                },
+            ] if *n > 0 => {}
             [CostAST::TapSource, cost] if selected(cost) => {}
             [cost, last]
                 if matches!(cost, CostAST::Discard { .. }) && selected(cost) && itself(last) => {}
@@ -1105,7 +1111,7 @@ impl World {
                     amount: fineprint_dsl::expr::ValueExpressionAST::Literal(n),
                 },
             ] if *n > 0 => {}
-            [cost] | [CostAST::TapSource, cost] | [cost, CostAST::TapSource] if itself(cost) => {}
+            [CostAST::TapSource, cost] | [cost, CostAST::TapSource] if itself(cost) => {}
             costs => {
                 let payable = |cost: &CostAST| *cost == CostAST::TapSource || itself(cost);
                 return Err(NoMana::Cost(costs.iter().find(|cost| !payable(cost))));

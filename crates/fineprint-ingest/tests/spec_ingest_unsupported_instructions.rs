@@ -105,6 +105,9 @@ fn each<T>(texts: &[(&str, T)], check: impl Fn(&Read, &T) -> Result<(), String>)
 fn req_ing_008_mana_abilities_with_a_supported_cost_have_no_fault() {
     for (cost, names) in [
         ("{T}", vec!["TAP_SOURCE"]),
+        ("Pay 1 life", vec!["PAY_LIFE"]),
+        ("Discard a card", vec!["DISCARD"]),
+        ("{1}", vec!["PAY_MANA"]),
         ("{1}, {T}", vec!["PAY_MANA", "TAP_SOURCE"]),
         ("{T}, Pay 1 life", vec!["TAP_SOURCE", "PAY_LIFE"]),
         (
@@ -135,15 +138,15 @@ fn req_ing_008_mana_abilities_with_a_supported_cost_have_no_fault() {
 #[test]
 fn req_ing_008_mana_abilities_with_another_cost_are_unsupported() {
     let texts = [
-        ("Pay 1 life: Add {C}.", "PAY_LIFE"),
+        ("Pay 0 life: Add {C}.", "PAY_LIFE"),
         ("{T}, Pay 0 life: Add {C}.", "PAY_LIFE"),
         ("{X}, {T}: Add {C}.", "PAY_MANA"),
-        ("{1}: Add {G}.", "PAY_MANA"),
+        ("{X}: Add {G}.", "PAY_MANA"),
         (
             "{T}, Sacrifice a creature, Sacrifice a creature: Add {G}.",
             "SACRIFICE",
         ),
-        ("Discard a card: Add {R}.", "DISCARD"),
+        ("Discard a card, Discard a card: Add {R}.", "DISCARD"),
     ];
     each(&texts, |r, item| {
         assert!(mana_costs(r).iter().any(|c| c == item), "{r:?}");
@@ -164,7 +167,7 @@ fn req_ing_008_mana_abilities_with_another_cost_are_unsupported() {
 #[test]
 fn req_ing_008_unread_mana_abilities_are_not_accepted_as_complete() {
     let texts = [
-        "Pay 1 life: Add {C}.",
+        "Pay 0 life: Add {C}.",
         "{X}, {T}: Add {C}.",
         "{W/U}, {T}: Add {G}{G}.",
         "Sacrifice two creatures: Add {C}{C}.",
