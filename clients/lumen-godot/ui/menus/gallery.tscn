@@ -195,9 +195,33 @@ horizontal_alignment = 1
 custom_minimum_size = Vector2(0, 124)
 vertical_alignment = 1
 
+[node name="Pages" type="HBoxContainer" parent="Frame/Scroll/Pad/Body"]
+unique_name_in_owner = true
+alignment = 1
+visible = false
+
+[node name="Prev" type="Button" parent="Frame/Scroll/Pad/Body/Pages"]
+unique_name_in_owner = true
+script = ExtResource("3_ui_button")
+text = "Previous"
+
+[node name="Range" type="Label" parent="Frame/Scroll/Pad/Body/Pages"]
+unique_name_in_owner = true
+theme_type_variation = &"Hint"
+
+[node name="Next" type="Button" parent="Frame/Scroll/Pad/Body/Pages"]
+unique_name_in_owner = true
+script = ExtResource("3_ui_button")
+text = "Next"
+
 [node name="Wall" type="Container" parent="Frame/Scroll/Pad/Body"]
 unique_name_in_owner = true
 script = ExtResource("6_auto_grid")
 gap = Vector2(17.6, 20)
 fill = true
 least_width = 169.6
+
+[node name="BuildDeck" type="Button" parent="Frame/Bar/Row"]
+unique_name_in_owner = true
+script = ExtResource("3_ui_button")
+text = "Build deck"

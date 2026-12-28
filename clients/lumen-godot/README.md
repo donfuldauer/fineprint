@@ -28,6 +28,21 @@ The first command builds the card database, copies it and the pictures from the 
 `shared/`, builds the extension and imports all assets. Run it again after a change to the engine,
 the extension or the cards. [Play](../lumen/README.md#play) lists the controls.
 
+## Build or import a deck
+
+Open **Deck builder** from Home, or **Build deck** from Play or the Gallery. Choose a format
+and a starting deck, or start a new one. Supplied decks open as copies. Search by name, type or
+rules text, click a card to inspect it, then use **+** to add it to the selected section. Choosing
+a commander also includes it in the main deck. Removing the designation leaves that card in main.
+On narrow screens, switch between **Collection** and **Draft**. Tab moves through controls,
+Enter activates a focused button and Escape cancels the draft with a prompt for unsaved changes.
+
+**Import list** accepts pasted text or a local file up to 2 MiB, including plain text, CSV, TSV,
+JSON, DEK and Cockatrice XML. Review the matched cards and warnings before replacing a draft.
+Import uses only the open collection. Fix any errors reported by the engine and give the deck a
+name to enable **Save deck**. Saving selects it in Play. Local decks are stored per database and
+format in the Godot user data directory, separate from the original collection and active match.
+
 ## Open it in the editor
 
 ```bash

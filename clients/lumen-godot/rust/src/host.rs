@@ -71,6 +71,7 @@ pub struct MatchRequest {
 pub enum Request {
     Load(Vec<u8>),
     Valid { format: String, decks: Vec<Value> },
+    InspectDeck { format: String, deck: Value },
     Create(MatchRequest),
     Next,
     Answer(Value),
@@ -246,6 +247,13 @@ impl MatchHost {
         match request {
             Request::Load(bytes) => self.load(&bytes).map(Reply::Data),
             Request::Valid { format, decks } => self.valid(&format, &decks).map(Reply::Flag),
+            Request::InspectDeck { format, deck } => {
+                let preset = self
+                    .preset(&format)?
+                    .ok_or_else(|| format!("Unknown format {format}"))?;
+                self.call("validateDeck", json!([deck, preset]))
+                    .map(Reply::Data)
+            }
             Request::Create(request) => self.create(request).map(frame),
             Request::Next => self.next().map(frame),
             Request::Answer(response) => self.answer(response).map(frame),

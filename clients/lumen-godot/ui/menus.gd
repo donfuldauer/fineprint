@@ -17,7 +17,7 @@ signal import_requested(database: String, decks: String)
 signal restore_requested
 signal exit_requested
 
-const PAGES: Dictionary[String, PackedScene] = {"home": preload("res://ui/menus/home.tscn"), "play": preload("res://ui/menus/play.tscn"), "gallery": preload("res://ui/menus/gallery.tscn"),
+const PAGES: Dictionary[String, PackedScene] = {"builder": preload("res://ui/menus/builder.tscn"), "home": preload("res://ui/menus/home.tscn"), "play": preload("res://ui/menus/play.tscn"), "gallery": preload("res://ui/menus/gallery.tscn"),
 	"cosmetics": preload("res://ui/menus/cosmetics.tscn"), "settings": preload("res://ui/menus/settings.tscn"), "help": preload("res://ui/menus/help.tscn")}
 
 ## Choices on the play screen survive a visit to another screen.
@@ -39,6 +39,9 @@ class Filter:
 var state: UiTypes.MenuState
 var screen := "home"
 var plan: Plan
+var previous := "home"
+var saved_format := ""
+var saved_index := -1
 var filter := Filter.new()
 
 var _page: MenuPage
@@ -52,7 +55,7 @@ func _ready() -> void:
 	# Not while the containers are being resized.
 	resized.connect(_change_room, CONNECT_DEFERRED)
 
-func _change_room() -> void: if visible and _page and _room != _kind_of_room(): render(screen)
+func _change_room() -> void: if visible and screen != "builder" and _page and _room != _kind_of_room(): render(screen)
 
 func show_screen(next: String, new_state: UiTypes.MenuState) -> void:
 	state = new_state
@@ -95,6 +98,7 @@ func render(next: String) -> void:
 	if _page:
 		remove_child(_page)
 		_page.queue_free()
+	previous = screen
 	screen = next
 	_shape = _outline()
 	_room = _kind_of_room()
@@ -138,6 +142,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not visible or _page == null: return
 	if event.is_action_pressed(&"ui_cancel"):
 		if (%Error as Control).visible: (%Error as Control).hide()
+		elif screen == "builder": _page.call("cancel")
 		elif screen != "home": go("home")
 		else: return
 		return accept_event()

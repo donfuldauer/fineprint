@@ -9,17 +9,18 @@ const RARITIES: Array[String] = ["common", "uncommon", "rare", "mythic"]
 const PIPS: Array[String] = ["#a9a6b2", "#8ed0e8", "#f0c257", "#ff7440"]
 const COLORS: Array[String] = ["W", "U", "B", "R", "G", "C"]
 
+const PAGE := 96
+var _offset := 0
 var _cells: Dictionary[String, WallCell] = {}
 var _shown: Array[CardFace] = []
 var _filter: Menus.Filter
 
 func build() -> void:
+	(%BuildDeck as UiButton).visible = not state.formats.is_empty() and state.store_deck.is_valid()
+	(%BuildDeck as UiButton).pressed.connect(menus.go.bind("builder"))
 	_filter = menus.filter
-	for f in state.cards:
-		var cell := WallCell.new().fill(f)
-		cell.pressed.connect(open.bind(f.id))
-		_cells[f.id] = cell
-		%Wall.add_child(cell)
+	%Prev.pressed.connect(_page.bind(-PAGE))
+	%Next.pressed.connect(_page.bind(PAGE))
 	(%Search as SearchField).setup("Search cards", "Name, type or rules text").typed.connect(func(text: String) -> void:
 		_filter.text = text
 		_sift())
@@ -73,14 +74,28 @@ func _matches(f: CardFace) -> bool:
 	return q == "" or f.name.to_lower().contains(q) or f.type_line.to_lower().contains(q) or f.text.to_lower().contains(q)
 
 func _sift() -> void:
-	_shown.clear()
-	for cell: WallCell in _cells.values():
-		cell.visible = _matches(cell.face)
-		if cell.visible: _shown.append(cell.face)
+	_shown = state.cards.filter(_matches)
+	_offset = 0
+	_page(0)
 	var all := UiKit.plural(state.cards.size(), "card")
 	(%Total as Label).text = all if _shown.size() == state.cards.size() else "%d of %s" % [_shown.size(), all]
 	(%None as Control).visible = _shown.is_empty()
 	(%Reset as Control).visible = _filter.colors or _filter.type or _filter.rarity or _filter.text
+
+func _page(step: int) -> void:
+	_offset += step
+	_cells.clear()
+	UiKit.clear(%Wall)
+	%Scroll.scroll_vertical = 0
+	%Pages.visible = _shown.size() > PAGE
+	%Prev.disabled = _offset == 0
+	%Next.disabled = _offset + PAGE >= _shown.size()
+	%Range.text = "%d–%d of %d" % [_offset + 1, mini(_offset + PAGE, _shown.size()), _shown.size()]
+	for f in _shown.slice(_offset, _offset + PAGE):
+		var cell := WallCell.new().fill(f)
+		cell.pressed.connect(open.bind(f.id))
+		_cells[f.id] = cell
+		%Wall.add_child(cell)
 
 func _wake() -> void:
 	if not is_inside_tree(): return
@@ -88,13 +103,13 @@ func _wake() -> void:
 	for cell: WallCell in _cells.values(): if cell.visible and cell.size.x > 0 and view.intersects(cell.get_global_rect()): cell.wake()
 
 func open(id: String) -> void:
-	if id not in _cells: return
 	var at := _shown.find_custom(func(f: CardFace) -> bool: return f.id == id)
-	menus.preview({"card": _cells[id].face})
-	var sheet := DetailSheet.show_card(menus, _cells[id].face, [], _shown, maxi(at, 0), true)
+	if at == -1: return
+	menus.preview({"card": _shown[at]})
+	var sheet := DetailSheet.show_card(menus, _shown[at], [], _shown, maxi(at, 0), true)
 	sheet.browsed.connect(func(face: CardFace) -> void: menus.preview({"card": face}))
 	sheet.customized.connect(func(face: CardFace, style: String, foil: bool) -> void:
-		_cells[face.id].show_card(face)
+		if face.id in _cells: _cells[face.id].show_card(face)
 		var i := _shown.find_custom(func(f: CardFace) -> bool: return f.id == face.id)
 		if i >= 0: _shown[i] = face
 		var styles := state.loadout.styles.duplicate()
@@ -112,6 +127,7 @@ func sync() -> void:
 func fit() -> void:
 	super()
 	var narrow := UiKit.narrow(self)
+	%Total.visible = not narrow
 	var wall := %Wall as AutoGrid
 	wall.columns = 2 if narrow else 0
 	wall.least_width = minf(169.6, size.x * 0.28)
