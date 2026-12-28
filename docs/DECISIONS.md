@@ -19051,3 +19051,10 @@ the command zone. For bonuses conditional on controlling a matching permanent,
 the layer adapter evaluates the control and type predicate against the existing
 count pass before installing the layer 6 or 7c effects. The source is checked
 again even when its condition was false on the prior pass.
+
+For CR 111 and 114, keep token and emblem layout labels separate from
+characteristics. Preserve the normalized source words, then join the compound
+creature subtype at definition construction. CR 605.1a excludes loyalty
+abilities from immediate mana resolution. Their mana instruction runs on the
+stack. As-entry color and card-name choices use the public choice protocol
+and store typed values on the new object.

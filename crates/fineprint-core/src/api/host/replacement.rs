@@ -313,7 +313,7 @@ pub(super) struct Entry {
     copy: Option<(ObjectId, crate::layers::CopiableValues)>,
     /// It enters with its back face up.
     transformed: bool,
-    values: Vec<(String, String)>,
+    values: Vec<(String, crate::memory::ChoiceValue)>,
     counters: Vec<(String, i64)>,
     counts: BTreeMap<String, i64>,
     /// It enters tapped (CR 110.5b, 614.1d).
@@ -1721,7 +1721,57 @@ impl World {
                                     .map(str::to_owned)
                                     .collect(),
                             )?;
-                            plan.values.push((store.clone(), value));
+                            plan.values.push((
+                                store.clone(),
+                                crate::memory::ChoiceValue::CreatureType(value),
+                            ));
+                        }
+                        ReplacementOp::Choose { choice, store }
+                            if **choice
+                                == fineprint_dsl::choice::ChoiceSpec::new(
+                                    fineprint_dsl::expr::PlayerSelectorAST::Ref(
+                                        ReferenceAST::Controller,
+                                    ),
+                                    fineprint_dsl::choice::ChoiceKind::Color,
+                                ) =>
+                        {
+                            let colors = fineprint_dsl::mana::Color::ALL
+                                .into_iter()
+                                .map(|color| color.letter().to_string())
+                                .collect();
+                            let value = text(c, controller, rule.source, "COLOR", colors)?;
+                            plan.values
+                                .push((store.clone(), crate::memory::ChoiceValue::Color(value)));
+                        }
+                        ReplacementOp::Choose { choice, store }
+                            if **choice
+                                == fineprint_dsl::choice::ChoiceSpec::new(
+                                    fineprint_dsl::expr::PlayerSelectorAST::Ref(
+                                        ReferenceAST::Controller,
+                                    ),
+                                    fineprint_dsl::choice::ChoiceKind::CardName,
+                                ) =>
+                        {
+                            let names = self.agenda_names();
+                            let name = names
+                                .first()
+                                .cloned()
+                                .ok_or_else(|| unsupported("no registered names"))?;
+                            let response = ask(
+                                c,
+                                controller,
+                                rule.source,
+                                ChoicePayload::ChooseCardName,
+                                ChoiceResponse::SubmitCardName { name },
+                            )?;
+                            let ChoiceResponse::SubmitCardName { name } = response else {
+                                return Err(failure("expected a card name".into()));
+                            };
+                            if !names.contains(&name) {
+                                return Err(super::refused(c, "expected a registered card name"));
+                            }
+                            plan.values
+                                .push((store.clone(), crate::memory::ChoiceValue::CardName(name)));
                         }
                         _ => return Err(unsupported("unsupported entry replacement")),
                     }
@@ -1963,9 +2013,7 @@ impl World {
             }
         }
         for (key, value) in plan.values {
-            self.memories
-                .get_mut_or_default(id)
-                .set_choice(&key, crate::memory::ChoiceValue::CreatureType(value));
+            self.memories.get_mut_or_default(id).set_choice(&key, value);
         }
         for (key, n) in plan.counts {
             // CR 702.136a. Each instance that declined a counter grants haste.

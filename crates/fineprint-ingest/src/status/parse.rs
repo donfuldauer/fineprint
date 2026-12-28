@@ -3,6 +3,7 @@
 // https://mozilla.org/MPL/2.0/.
 
 use super::*;
+use crate::layout::TokenKind;
 use crate::{
     layout::{LayoutOutcome, map_layout},
     tokenize::AbilityKind,
@@ -115,10 +116,12 @@ pub(super) fn candidate(
             abilities.extend_from_slice(&output.ast);
             // CR 901.7, 902.5, 904.8. Supplementary cards function from
             // the command zone instead of the ordinary permanent default.
-            if matches!(
-                mapping.behavior,
-                LayoutBehavior::Planar | LayoutBehavior::Persona | LayoutBehavior::Scheme
-            ) {
+            if mapping.token_kind == Some(TokenKind::Emblem)
+                || matches!(
+                    mapping.behavior,
+                    LayoutBehavior::Planar | LayoutBehavior::Persona | LayoutBehavior::Scheme
+                )
+            {
                 use fineprint_dsl::{card::AbilityAST, expr::Zone};
                 for ability in &mut abilities[first..] {
                     if let AbilityAST::Triggered(trigger) = ability
@@ -147,14 +150,37 @@ pub(super) fn candidate(
                     .ok()
             })
         };
+        // CR 111.1. Token is a layout label, not a card type. Preserve
+        // actual types and the original source fingerprint independently.
+        let mut card_types = face.card_types.clone();
+        if mapping.token_kind == Some(TokenKind::Token) {
+            card_types.retain(|ty| ty != "Token");
+        }
+        // CR 205.3m. The tokenizer retains individual words, while
+        // characteristics and the leader rules expect this two-word subtype.
+        let mut subtypes = Vec::new();
+        let mut words = face.subtypes.iter().peekable();
+        while let Some(word) = words.next() {
+            if word == "Time"
+                && words.peek().is_some_and(|next| *next == "Keeper")
+                && card_types
+                    .iter()
+                    .any(|ty| matches!(ty.as_str(), "Creature" | "Kindred"))
+            {
+                words.next();
+                subtypes.push("Time Keeper".into());
+            } else {
+                subtypes.push(word.clone());
+            }
+        }
         faces.push(CardFaceDSL {
             face_kind,
             name: face.name.clone(),
             mana_cost: face.mana_cost.clone(),
             color_indicator: face.color_indicator,
             supertypes: face.supertypes.clone(),
-            card_types: face.card_types.clone(),
-            subtypes: face.subtypes.clone(),
+            card_types,
+            subtypes,
             power: number(&face.power, "power").map(ValueExpressionAST::Literal),
             toughness: number(&face.toughness, "toughness").map(ValueExpressionAST::Literal),
             loyalty: number(&face.loyalty, "loyalty"),

@@ -324,3 +324,61 @@ fn supplementary_triggers_do_not_require_the_battlefield() {
         built.issues
     );
 }
+
+/// REQ-ING-003, REQ-ING-010. Layout labels stay outside the type vocabulary.
+#[test]
+fn token_and_command_layouts_survive_registration_and_replay() {
+    for (layout, line, rules) in [
+        ("token", "Token Creature — Bird", "Flying"),
+        (
+            "emblem",
+            "Emblem",
+            "Whenever you draw a card, you gain 1 life.",
+        ),
+    ] {
+        let mut raw = json!({"oracle_id":ID,"layout":layout,"name":"Synthetic marker","type_line":line,"oracle_text":rules});
+        if layout == "token" {
+            raw["power"] = json!("1");
+            raw["toughness"] = json!("1");
+            raw["keywords"] = json!(["Flying"]);
+        }
+        let built = initial(&normalize_card(&raw).unwrap());
+        let def = &built.definitions[ID];
+        assert_eq!(
+            def.support_status,
+            SupportStatus::AutoParsed,
+            "{layout}: {:?} {:?}",
+            built.issues,
+            def.known_gaps
+        );
+        crate::tests::run_smoke(def).unwrap();
+    }
+    let mut input = record("");
+    input.faces[0].subtypes = vec!["Time".into(), "Keeper".into()];
+    let built = initial(&input);
+    assert_eq!(built.definitions[ID].faces[0].subtypes, ["Time Keeper"]);
+    assert_eq!(
+        built.definitions[ID].support_status,
+        SupportStatus::AutoParsed
+    );
+}
+
+/// REQ-ING-008, CR 605.1a. Loyalty production uses the stack.
+#[test]
+fn loyalty_output_is_not_a_mana_ability() {
+    let input=normalize_card(&json!({"oracle_id":ID,"name":"Synthetic Luminary","layout":"normal","type_line":"Luminary","loyalty":"3","mana_cost":"{2}","oracle_text":"+1: Add {R}{R}.","color_identity":["R"]})).unwrap();
+    let built = initial(&input);
+    let def = &built.definitions[ID];
+    assert_eq!(
+        def.support_status,
+        SupportStatus::AutoParsed,
+        "{:?} {:?}",
+        built.issues,
+        def.known_gaps
+    );
+    assert_eq!(
+        def.faces[0].abilities[0].base().is_mana_ability,
+        Some(false)
+    );
+    crate::tests::run_smoke(def).unwrap();
+}

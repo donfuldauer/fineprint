@@ -98,6 +98,11 @@ impl ParsedAbility {
                 .iter()
                 .all(|id| id == "native.mana.add")
                 && self.ast.iter().all(|node| match node {
+                    // CR 605.1a. Loyalty abilities use the stack. Their mana
+                    // instruction resolves like the same instruction on a spell.
+                    AbilityAST::Activated(a) if a.is_loyalty == Some(true) => {
+                        a.base.is_mana_ability == Some(false)
+                    }
                     AbilityAST::Activated(a) => fineprint_core::api::supports_fixed_mana(a),
                     AbilityAST::Spell(_) => true,
                     _ => false,

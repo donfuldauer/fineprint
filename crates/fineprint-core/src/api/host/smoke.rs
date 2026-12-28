@@ -601,6 +601,49 @@ mod tests {
         ));
     }
 
+    /// REQ-ING-010a. Color and card name choices keep distinct memory types.
+    #[test]
+    fn trial_entry_stores_color_and_registered_card_name() {
+        for kind in ["COLOR", "CARD_NAME"] {
+            let mut trial = trial(false, "IS_CREATURE");
+            let spell = trial.zones.contents(ZoneId::Stack)[0];
+            let card = trial.zones.object(spell).unwrap().card;
+            let mut def = CardDefinitionDSL::from_json(include_bytes!(
+                "../../../../../tests/fixtures/cards/replacement/choose_entry.json"
+            ))
+            .unwrap();
+            let mut ability = serde_json::json!(def.faces[0].abilities[0]);
+            ability["replaceWith"][0]["choice"]["kind"] = serde_json::json!(kind);
+            def.faces[0].abilities[0] = serde_json::from_value(ability).unwrap();
+            Arc::make_mut(&mut trial.defs).insert(card, def.seal().unwrap());
+            let result = trial.resolve(false).unwrap();
+            let object = result.zones.object_of_card(card).unwrap();
+            let selected = result
+                .memories
+                .get(object)
+                .and_then(|m| m.choice("chosenType"))
+                .unwrap();
+            use crate::memory::ChoiceValue;
+            match selected {
+                ChoiceValue::Color(value) => {
+                    assert_eq!(kind, "COLOR");
+                    assert_eq!(value, "W");
+                }
+                ChoiceValue::CardName(value) => {
+                    assert_eq!(kind, "CARD_NAME");
+                    assert!(
+                        result
+                            .defs
+                            .values()
+                            .flat_map(|def| &def.faces)
+                            .any(|face| face.name == *value)
+                    );
+                }
+                _ => panic!("unexpected entry choice"),
+            }
+        }
+    }
+
     /// CR 601.2c. The trial budget bounds the number of fixtures.
     /// REQ-ING-010a, REQ-TEST-001. Allow distinct targets up to the drain limit.
     #[test]

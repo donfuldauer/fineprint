@@ -133,6 +133,17 @@ pub(crate) fn characteristics(
         if zone != initial || !valid {
             return Err("invalid placement or face set".into());
         }
+        // CR 114.3. The Emblem label identifies the command-zone
+        // layout. It and the printed creator are not types or subtypes.
+        if d.layout == LayoutBehavior::Token
+            && initial == ZoneKind::Command
+            && d.faces[0].card_types == ["Emblem"]
+        {
+            let mut face = d.faces[0].clone();
+            face.card_types.clear();
+            face.subtypes.clear();
+            return Characteristics::from_face(&face, vocab).map_err(|e| e.to_string());
+        }
         return Characteristics::from_face(&d.faces[0], vocab).map_err(|e| e.to_string());
     }
     let mut q = LayoutQuery::new(zone);
