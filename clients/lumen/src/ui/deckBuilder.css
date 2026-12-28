@@ -46,10 +46,11 @@
 .db-report[data-state=valid] { color: var(--lx-good); }
 .db-report p { margin: .25rem 0; color: var(--lx-ink); }
 .lx-builder .lx-primary, .lx-builder-popup .lx-primary { flex: 1; min-width: 0; padding: .6rem !important; font-weight: 800; }
+.lx-builder .lx-primary:enabled, .lx-builder-popup .lx-primary:enabled { color: #2b1704; }
 .lx-builder-popup section { padding: 1.5rem; width: min(100%, 36rem); min-width: 0; display: grid; gap: .8rem; overflow-wrap: anywhere; }
 .lx-builder-popup .actions { justify-content: end; }
 .lx-builder-popup textarea { user-select: text; -webkit-user-select: text; resize: vertical; }
-.db-preview { max-height: 24vh; white-space: pre-wrap; user-select: text; }
+.db-preview { max-height: 24vh; scrollbar-color: var(--lx-gold) transparent; white-space: pre-wrap; user-select: text; }
 .db-preview h3, .db-preview .warning { color: var(--lx-gold); margin-top: .5rem; }
 
 @media (max-width: 64rem) {

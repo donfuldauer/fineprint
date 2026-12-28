@@ -59,7 +59,7 @@ filter by color or type, and select a card picture to inspect it. **Add** puts a
 active **Main** or **Sideboard** tab. In Leader formats, use the crown on a main-deck card to
 put it in the command zone. It still counts toward the main total.
 
-**Import list** accepts pasted lists or files up to 2 MiB. Use UTF-8 or UTF-16 with a byte
+**Import list** accepts [pasted lists](../decklist/README.md) or files up to 2 MiB. Use UTF-8 or UTF-16 with a byte
 order mark for local files. Lumen detects the list format and matches
 names or IDs against the loaded collection. Check the preview and any printing or sideboard
 warnings before replacing a draft. A missing or ambiguous card needs a matching collection or

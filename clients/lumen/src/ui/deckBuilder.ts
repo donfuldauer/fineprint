@@ -306,7 +306,9 @@ function importSheet(host: HTMLElement, parse: NonNullable<MenuState["editor"]>[
         ...result.warnings.map((w) => el("p", "warning", w)));
       for (const [title, rows] of [["Command zone", result.deck.commandZone?.map((cardDefId) => ({ cardDefId, count: 1 }))],
         ["Main", result.deck.main], ["Sideboard", result.deck.sideboard]] as const) {
-        if (rows?.length) preview.append(el("h3", "", title), ...rows.map((row) => el("p", "", row.count + " × " + label(row.cardDefId))));
+        if (rows?.length) preview.append(el("h3", "", title), ...Array.from(rows)
+          .sort((a, b) => label(a.cardDefId).localeCompare(label(b.cardDefId)))
+          .map((row) => el("p", "", row.count + " × " + label(row.cardDefId))));
       }
       accept.disabled = false;
       accept.onclick = () => { sheet.close(); apply(result.name, result.deck); };
@@ -336,7 +338,7 @@ function importSheet(host: HTMLElement, parse: NonNullable<MenuState["editor"]>[
   };
   reset();
   sheet.append(el("section", "lx-glass", el("h2", "", "Import deck list"),
-    el("p", "lx-hint", "Paste a list or open a file. Lumen detects the list format and matches cards in this collection."), file, text,
+    el("p", "lx-hint", "Paste a list or open a text, CSV, JSON or XML file, including .dek. Lumen matches cards in this collection."), file, text,
     check, preview, el("div", "actions", button("lx-button", () => sheet.close(), "Cancel"), accept)));
   sheet.showModal();
   text.focus();
