@@ -55,8 +55,22 @@ impl WasmEngine {
     }
 }
 
+/// Read an interchange file locally, outside engine state.
+#[wasm_bindgen]
+pub fn parse_deck_list(text: &str, catalog: &str) -> Result<String, String> {
+    lumen_decklist::parse(text, catalog).map(|v| v.to_string())
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn deck_list_uses_local_ids() {
+        let parsed = super::parse_deck_list("2 Example", r#"{"a":{"name":"Example"}}"#).unwrap();
+        let data: serde_json::Value = serde_json::from_str(&parsed).unwrap();
+        assert_eq!(data["deck"]["main"][0]["cardDefId"], "a");
+        assert!(super::parse_deck_list("2 Unknown", "{}").is_err());
+    }
+
     use super::*;
     #[test]
     fn req_nfr_002_dispatch_and_reject_corruption() {

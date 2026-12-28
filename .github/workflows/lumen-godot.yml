@@ -11,6 +11,7 @@ on:
   push:
     branches: [main]
     paths: &paths
+      - "clients/decklist/**"
       - "clients/lumen-godot/**"
       - "clients/lumen/cards/**"
       - "clients/lumen/public/**"

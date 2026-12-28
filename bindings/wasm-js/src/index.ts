@@ -602,3 +602,6 @@ export class RulesEngine {
 
 /** Public engine contract for clients that accept an existing engine instance. */
 export type IRulesEngine = Omit<RulesEngine, "free">;
+
+/** Import a local deck file using card identifiers from this collection only. */
+export { parse_deck_list as parseDeckListJson } from "../dist/fineprint.js";
