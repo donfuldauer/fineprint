@@ -82,6 +82,20 @@ fn may_fill_graveyard(ability: &AbilityAST) -> bool {
     let AbilityAST::Spell(spell) = ability else {
         return false;
     };
+    // Choosing one mode may leave the other mode's trial card behind.
+    use fineprint_dsl::expr::{ObjectSelectorAST, Zone};
+    if spell
+        .modes
+        .iter()
+        .flat_map(|set| &set.modes)
+        .flat_map(|mode| mode.targets.iter().flatten())
+        .any(|slot| {
+            matches!(&slot.selector, ObjectSelectorAST::Filter(filter)
+            if filter.zones.as_ref().is_some_and(|zones| zones.contains(&Zone::Graveyard)))
+        })
+    {
+        return true;
+    }
     spell
         .effect
         .iter()
@@ -160,6 +174,15 @@ fn generate(
             .is_some_and(|n| n <= 0);
     let exiled = plan.destination == ZoneKind::Graveyard
         && plan.result.abilities.iter().any(|a| matches!(a, AbilityAST::Keyword(k) if matches!(k.keyword.as_str(), "REBOUND" | "PARADIGM")));
+    use fineprint_dsl::{
+        effect::Instruction,
+        expr::{ObjectSelectorAST, ReferenceAST, Zone},
+    };
+    let returned = plan.destination == ZoneKind::Graveyard && plan.result.abilities.iter().any(|ability| {
+        matches!(ability, AbilityAST::Spell(spell) if spell.effect.iter().any(|op| matches!(op,
+            Instruction::Move { objects: ObjectSelectorAST::Ref(ReferenceAST::SelfRef), to_zone: Zone::Hand, .. }
+        )))
+    });
     let observed = if dies {
         &definition.faces[0].abilities
     } else {
@@ -182,7 +205,9 @@ fn generate(
             step("p2", "PASS_PRIORITY"),
         ]
     };
-    let destination = if exiled {
+    let destination = if returned {
+        json!({"kind":"zone","zone":"hand","owner":"p1","contents":["subject"]})
+    } else if exiled {
         json!({"kind":"zone","zone":"exile","owner":"p1","contents":["subject"]})
     } else if dies {
         json!({"kind":"zone","zone":"graveyard","owner":"p1","contents":["subject"]})
@@ -199,7 +224,9 @@ fn generate(
             change("HAND", "STACK"),
             change(
                 "STACK",
-                if exiled {
+                if returned {
+                    "HAND"
+                } else if exiled {
                     "EXILE"
                 } else if plan.destination == ZoneKind::Graveyard {
                     "GRAVEYARD"
@@ -249,7 +276,7 @@ fn generate(
             doc["battlefield"] = json!([{"id":"subject","card":id,"owner":"p1"}]);
         }
     }
-    if shares_graveyard && !exiled {
+    if shares_graveyard && !exiled && !returned {
         doc["assertions"]
             .as_array_mut()
             .ok_or("missing assertions")?

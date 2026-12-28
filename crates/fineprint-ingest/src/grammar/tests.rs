@@ -677,6 +677,8 @@ fn compiled_effects_pass_the_registered_and_standalone_trials() {
     let grammar = Grammar::new(RulesVocabulary::bundled().unwrap(), &config);
     let mut errors = vec![];
     for text in [
+        "Return Synthetic Probe to its owner's hand.",
+        "Choose one or both —\n• Return target creature card from your graveyard to your hand.\n• Return target artifact card from your graveyard to your hand.",
         "Counter target spell.",
         "Counter target instant or sorcery spell.",
         "Counter target noncreature spell unless its controller pays {4}.",
@@ -755,4 +757,27 @@ fn standalone_library_actions() {
         assert_eq!(ast["kind"], "SPELL");
         assert_eq!(ast["effect"][0]["op"], "REMEMBER");
     }
+}
+
+/// REQ-ING-010. The Aura and the target must remain on the battlefield for
+/// the exported attachment check, even with a negative toughness modifier.
+#[test]
+fn trial_creature_survives_aura() {
+    let input = normalize_card(&json!({
+        "oracle_id":"00000000-0000-0000-0000-000000000092", "name":"Synthetic Negative",
+        "layout":"normal","type_line":"Enchantment — Aura","mana_cost":"{1}",
+        "oracle_text":"Enchant creature\nEnchanted creature gets -3/-3.",
+        "keywords":["Enchant"]
+    }))
+    .unwrap();
+    let config = TokenizerConfig::default();
+    let grammar = Grammar::new(RulesVocabulary::bundled().unwrap(), &config);
+    let built =
+        crate::status::build(&[input], &grammar, &Default::default(), &Default::default()).unwrap();
+    let card = built.definitions.values().next().unwrap();
+    assert_eq!(
+        card.support_status,
+        fineprint_dsl::card::SupportStatus::AutoParsed
+    );
+    crate::tests::run_smoke(card).unwrap();
 }

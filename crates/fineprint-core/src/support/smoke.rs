@@ -379,7 +379,40 @@ fn plan_face(d: &CardDefinitionDSL, index: u32) -> Result<Plan, String> {
     } else {
         opponent
     };
-    let target = permanent_helper(d, &wanted)?;
+    let mut target = permanent_helper(d, &wanted)?;
+    // CR 704.5f, 704.5m. A negative modifier can kill the 1/1 helper and
+    // immediately put the Aura in the graveyard. Give the fixture enough
+    // toughness to observe attachment after the first state-based actions.
+    if c.subtypes.contains("Aura")
+        && let Some(helper) = &mut target
+        && helper.faces[0].toughness.is_some()
+    {
+        use fineprint_dsl::ability::{Affected, PtValue, StaticEffect};
+        use fineprint_dsl::expr::ReferenceAST;
+        let mut toughness = 1_i64;
+        for ability in &c.abilities {
+            let AbilityAST::Static(a) = ability else {
+                continue;
+            };
+            for effect in &a.effects {
+                if let StaticEffect::Char(change) = effect
+                    && change.affected
+                        == Affected::Selector(ObjectSelectorAST::Ref(ReferenceAST::Enchanted))
+                    && change.modification.op == "MODIFY_PT"
+                    && let Some(PtValue::Int(delta)) = change.modification.toughness
+                    && delta < 0
+                {
+                    toughness = toughness
+                        .checked_sub(delta)
+                        .ok_or("invalid trial toughness")?;
+                }
+            }
+        }
+        if toughness > 1 {
+            helper.faces[0].toughness = Some(ValueExpressionAST::Literal(toughness));
+            *helper = helper.clone().seal().map_err(|e| e.to_string())?;
+        }
+    }
     let mut result = chars(destination)?;
     crate::layers::intrinsic_mana(&mut result);
     if destination == ZoneKind::Battlefield {
