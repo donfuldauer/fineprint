@@ -331,3 +331,23 @@ fn mana_paid_by_a_selected_permanent() {
     assert!(view.zones.battlefield.is_empty());
     assert_eq!(view.players[0].mana_pool[0].amount, 2);
 }
+
+/// REQ-ING-008. A discard cost must take exactly one of the activating player's cards.
+#[test]
+fn mana_paid_by_a_selected_hand_card() {
+    let built = import("{T}, Discard a card: Add {G}.");
+    let land = &built.definitions[ID];
+    assert_eq!(land.support_status, SupportStatus::AutoParsed);
+    let mut engine = RulesEngine::new();
+    let report = engine.register_card_definitions(vec![land.clone()]);
+    assert!(report.rejected.is_empty(), "{report:?}");
+    let session = activate(&mut engine);
+    let view = engine
+        .get_player_view(session, Viewer::Player(FIRST))
+        .unwrap();
+    assert!(view.zones.battlefield[0].status.tapped);
+    assert_eq!(view.zones.graveyards["PLAYER_1"].len(), 1);
+    assert!(view.zones.graveyards["PLAYER_2"].is_empty());
+    assert_eq!(view.players[0].mana_pool[0].amount, 1);
+    assert_eq!(view.players[0].mana_pool[0].color, "G");
+}

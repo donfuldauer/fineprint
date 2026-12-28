@@ -766,10 +766,10 @@ fn req_ing_008_control_mana_abilities_that_work() {
         }
         let mut l = open(&[holder(&printed)]);
         let it = field(&mut l.t, THING);
-        assert!(ability_offered(&l.t, it, OWN));
         if cost.to_string().contains("PAY_MANA") {
             pool(&mut l.t, units(1, &["ability"]));
         }
+        assert!(ability_offered(&l.t, it, OWN));
         l.activate(it, OWN);
         assert_eq!(mana_left(&l.t), n);
         let left = l.t.objects("battlefield", THING);
