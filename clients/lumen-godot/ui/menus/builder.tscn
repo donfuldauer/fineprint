@@ -93,12 +93,14 @@ unique_name_in_owner = true
 
 [node name="Browse" type="Button" parent="Gutter/Frame/Pages"]
 unique_name_in_owner = true
+clip_text = true
 size_flags_horizontal = 3
 script = ExtResource("3_ui_button")
 text = "Collection"
 
 [node name="Draft" type="Button" parent="Gutter/Frame/Pages"]
 unique_name_in_owner = true
+clip_text = true
 size_flags_horizontal = 3
 script = ExtResource("3_ui_button")
 text = "Draft"
@@ -195,18 +197,21 @@ unique_name_in_owner = true
 
 [node name="Main" type="Button" parent="Gutter/Frame/Body/Panel/Editor/Zones"]
 unique_name_in_owner = true
+clip_text = true
 size_flags_horizontal = 3
 script = ExtResource("3_ui_button")
 text = "Main"
 
 [node name="Sideboard" type="Button" parent="Gutter/Frame/Body/Panel/Editor/Zones"]
 unique_name_in_owner = true
+clip_text = true
 size_flags_horizontal = 3
 script = ExtResource("3_ui_button")
 text = "Sideboard"
 
 [node name="Command" type="Button" parent="Gutter/Frame/Body/Panel/Editor/Zones"]
 unique_name_in_owner = true
+clip_text = true
 size_flags_horizontal = 3
 script = ExtResource("3_ui_button")
 text = "Command"

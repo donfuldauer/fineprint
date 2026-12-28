@@ -82,8 +82,8 @@ func fit() -> void:
 	%Pages.visible = small
 	%Catalog.visible = not small or not _show_draft
 	%Panel.visible = not small or _show_draft
-	%Browse.theme_type_variation = &"Button" if _show_draft else &"PrimaryButton"
-	%Draft.theme_type_variation = &"PrimaryButton" if _show_draft else &"Button"
+	%Browse.modulate.a = 0.7 if _show_draft else 1.0
+	%Draft.modulate.a = 1.0 if _show_draft else 0.7
 	%Title.visible = size.x >= 560
 	%Import.text = "Import" if size.x < 440 else "Import list"
 	%Save.text = "Save" if size.x < 440 else "Save deck"
@@ -306,7 +306,8 @@ func _refresh() -> void:
 	%Draft.text = "Draft · " + %Zones.get_child(_zone).text
 	for i in ZONES.size():
 		var button := %Zones.get_child(i) as Button
-		button.theme_type_variation = &"PrimaryButton" if i == _zone else &"Button"
+		button.theme_type_variation = &"PrimaryButton" if i == _zone and size.x >= 480 else &"Button"
+		button.modulate.a = 1.0 if i == _zone else 0.75
 		button.tooltip_text = ["Main deck", "Sideboard", "Command zone"][i]
 	var focus := get_viewport().gui_get_focus_owner()
 	var resume := focus != null and %Rows.is_ancestor_of(focus)
