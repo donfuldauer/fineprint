@@ -28,8 +28,8 @@ export class Ahead {
     if (value && typeof value === "object" && "mode" in value && value.mode === "auto") this.stop = this.later(() => this.play());
   }
   private run(method: keyof HostApi, args: unknown[]): unknown {
-    // These two change nothing in the match.
-    if (method !== "legal" && method !== "preferences") {
+    // These calls change nothing in the match.
+    if (method !== "legal" && method !== "preferences" && method !== "checkDeck" && method !== "valid") {
       // This call moves the match itself. A moment planned before it would repeat an old one.
       this.stop?.();
       this.stop = null;

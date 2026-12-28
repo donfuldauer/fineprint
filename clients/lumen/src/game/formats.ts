@@ -36,6 +36,7 @@ const same = (a: DeckListing, b: DeckListing) => a.name === b.name && JSON.strin
 export function decksFor(pack: Pack, format: string) {
   const listings = pack.byFormat?.[format] ?? pack.decks;
   const decks = listings.filter((d, i) => listings.findIndex((x) => same(x, d)) === i);
+  decks.push(...pack.saved?.get(format) ?? []);
   return { decks, defaults: listings.map((d) => decks.findIndex((x) => same(x, d))) };
 }
 /** Decks as the engine wants them. The first raid seat always holds the schemes. */

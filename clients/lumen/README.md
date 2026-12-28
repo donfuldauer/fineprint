@@ -51,6 +51,26 @@ Every decision is also a panel that works with the keyboard and a screen reader.
 `public/data/lumen.json`. Files stay on the device. Only `decks` is required. Cards without
 presentation data get a generated picture and no invented text.
 
+### Deck builder
+
+Open **Deck builder** from the main menu, **Play** or **Gallery**. Choose a format, then start
+from a copy of a preset, a saved deck or **New deck**. Search names, card types and rules text,
+filter by color or type, and select a card picture to inspect it. **Add** puts a copy on the
+active **Main** or **Sideboard** tab. In Leader formats, use the crown on a main-deck card to
+put it in the command zone. It still counts toward the main total.
+
+**Import list** accepts pasted lists or files up to 2 MiB. Use UTF-8 or UTF-16 with a byte
+order mark for local files. Lumen detects the list format and matches
+names or IDs against the loaded collection. Check the preview and any printing or sideboard
+warnings before replacing a draft. A missing or ambiguous card needs a matching collection or
+a specific ID. Use **Settings** to load a different collection.
+
+The engine checks edits for the chosen format. Resolve errors before saving. Warnings can
+indicate partial rules support. **Save deck** selects the deck for play and stores it in this
+browser for this database and format. Reload the same database to see its saved decks. Saving
+requires local storage and a secure context such as localhost or HTTPS. **Cancel** or Escape
+leaves the original deck untouched.
+
 ## Layout
 
 | Path | Contents |

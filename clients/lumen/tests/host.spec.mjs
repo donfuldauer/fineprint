@@ -216,3 +216,33 @@ test("REQ-NFR-003: a tall window gets a narrow table with large cards", async ()
   for (const { pose } of slots) expect(Math.abs(pose.position.x) + pose.scale / 2).toBeLessThanOrEqual(4.6);
   for (const seat of ["a", "b"]) for (const zone of ["library", "graveyard", "exile"]) expect(Math.abs(pile(seat, seats, zone).position.x)).toBeLessThan(4.6);
 });
+
+test("REQ-FMT-001: validating drafts never changes the active match", async () => {
+  const { host, frame } = match([true, false]);
+  const draft = structuredClone(pack.decks[0].deck);
+  expect(host.checkDeck("core-duel", draft)).toMatchObject({ valid: true, errors: [] });
+  draft.main[0].count--;
+  const report = host.checkDeck("core-duel", draft);
+  expect(report.valid).toBe(false);
+  expect(report.errors[0]).toBeTruthy();
+  expect(() => host.checkDeck("unknown", draft)).toThrow(/format/);
+  expect(open(settle(host, frame), "PLAYER_1")).toBe(7);
+});
+
+test("REQ-NFR-003: imported metadata cannot populate local decks or trust invalid fields", async () => {
+  const { readPack, printed } = await server.ssrLoadModule("/src/game/pack.ts");
+  const cards = {
+    "test.first": { name: "<script>", description: {}, types: [{}, "land"], mtgoId: 42,
+      collectorNumber: "13a", colors: ["X", "W"], art: "/../asset", arenaId: -2, rarity: "bad" },
+    "test.second": null,
+  };
+  const collection = readPack({ cards, decks: pack.decks, saved: { fake: true } });
+  expect(collection.saved).toBeUndefined();
+  expect(collection.cards["test.first"]).toMatchObject({ mtgoId: 42, collectorNumber: "13a", arenaId: undefined });
+  expect(printed("test.first", collection)).toMatchObject({
+    name: "<script>", text: "", types: ["LAND"], colors: ["W"], art: "asset", rarity: "common",
+  });
+  expect(printed("test.second", collection).name).toBe("Second");
+  const bad = { ...pack.decks[0].deck, commandZone: [{}] };
+  expect(() => readPack({ decks: [{ name: "Invalid command", deck: bad }] })).toThrow(/deck/);
+});

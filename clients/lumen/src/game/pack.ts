@@ -25,12 +25,18 @@ export interface CardMeta {
   token?: boolean;
   land?: ManaColor | null;
   set?: string;
+  mtgoId?: number;
+  collectorNumber?: string;
+  scryfallId?: string;
+  arenaId?: number;
 }
 export interface Pack {
   formatId?: string;
   decks: DeckListing[];
   byFormat?: Record<string, DeckListing[]>;
   cards?: Record<string, CardMeta>;
+  /** Device-local additions, never populated from a pack file. */
+  saved?: Map<string, DeckListing[]>;
 }
 export interface Collection { label: string; database: Uint8Array; pack: Pack; showcase: boolean }
 
@@ -43,7 +49,23 @@ function deck(value: unknown): value is Deck {
   const list = (v: unknown) => Array.isArray(v) && v.length <= 1000 &&
     v.every((e) => typeof e?.cardDefId === "string" && Number.isSafeInteger(e?.count) && e.count > 0);
   return !!d && list(d.main) && list(d.sideboard ?? []) &&
-    (d.commandZone === undefined || (Array.isArray(d.commandZone) && d.commandZone.every((c) => typeof c === "string")));
+    (d.commandZone === undefined || (Array.isArray(d.commandZone) && d.commandZone.length <= 1000 && d.commandZone.every((c) => typeof c === "string")));
+}
+function metadata(source: unknown): CardMeta {
+  const m = (source ?? {}) as CardMeta & { mtgo_id?: number };
+  const strings = (value: unknown) => Array.isArray(value) ? value.slice(0, 64).map((t) => short(t, 80)).filter(Boolean) : [];
+  const identifier = (n?: number) => typeof n === "number" && Number.isSafeInteger(n) && n > 0 ? n : undefined;
+  return {
+    name: short(m.name, 256), description: short(m.description, 4000), flavor: short(m.flavor, 512),
+    cost: short(m.cost, 128), types: strings(m.types), typeLine: short(m.typeLine, 256),
+    power: Number.isSafeInteger(m.power) ? m.power : null, toughness: Number.isSafeInteger(m.toughness) ? m.toughness : null,
+    keywords: strings(m.keywords), colors: Array.isArray(m.colors) ? COLORS.filter((c) => m.colors!.includes(c)) : undefined,
+    rarity: m.rarity && ["common", "uncommon", "rare", "mythic"].includes(m.rarity) ? m.rarity : "common",
+    art: short(m.art, 60).replace(/[^a-z0-9_]/g, ""), signature: short(m.signature, 64) || null, sweep: short(m.sweep, 64) || null,
+    token: m.token === true, land: m.land && COLORS.includes(m.land) ? m.land : null,
+    set: short(m.set, 32), mtgoId: identifier(m.mtgoId ?? m.mtgo_id), arenaId: identifier(m.arenaId),
+    collectorNumber: short(m.collectorNumber, 40), scryfallId: short(m.scryfallId, 64),
+  };
 }
 /** Imported files are untrusted: check the shape, keep only what is understood. */
 export function readPack(value: unknown): Pack {
@@ -65,7 +87,9 @@ export function readPack(value: unknown): Pack {
     formatId: typeof data.formatId === "string" ? data.formatId : undefined,
     decks: listings(data.decks),
     byFormat: Object.fromEntries(Object.entries(data.byFormat ?? {}).map(([k, v]) => [k, listings(v)])),
-    cards: typeof data.cards === "object" && data.cards ? data.cards : {},
+    cards: data.cards && typeof data.cards === "object" && !Array.isArray(data.cards)
+      ? Object.fromEntries(Object.entries(data.cards).map(([id, m]) => [id, metadata(m)]))
+      : {},
   };
 }
 

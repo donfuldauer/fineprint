@@ -28,7 +28,7 @@ export function connect(): Remote & { close(): void } {
       worker.postMessage({ id: last, method, args } as Call);
     });
   const methods: (keyof HostApi)[] = [
-    "load", "valid", "create", "next", "answer", "cancel", "reveal", "concede", "legal", "preferences", "replay",
+    "load", "valid", "checkDeck", "create", "next", "answer", "cancel", "reveal", "concede", "legal", "preferences", "replay",
   ];
   const remote = Object.fromEntries(methods.map((m) => [m, (...args: unknown[]) => call(m, args)]));
   return Object.assign(remote as unknown as Remote, { close: () => worker.terminate() });
