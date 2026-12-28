@@ -76,6 +76,14 @@ impl SpellTrial {
         })
     }
 
+    /// Read a newly entered permanent after applying its continuous effects and counters,
+    /// before the scenario host performs state-based actions.
+    pub(crate) fn entrant(self, card: CardId) -> Result<crate::interp::ObjectView, String> {
+        let object = self.zones.object_of_card(card).ok_or("missing entrant")?;
+        crate::interp::InterpEnv::object(&self.world(card)?, object)
+            .ok_or_else(|| "cannot evaluate entrant".into())
+    }
+
     /// The live world of this trial of `card`.
     fn world(self, card: CardId) -> Result<World, String> {
         let subject = self.defs.get(&card).ok_or("missing trial subject")?;
@@ -358,29 +366,27 @@ impl World {
                 let ObjectSelectorAST::Filter(f) = &s.selector else {
                     continue;
                 };
-                if !f
-                    .zones
-                    .as_ref()
-                    .is_some_and(|z| z.contains(&fineprint_dsl::expr::Zone::Stack))
-                {
+                use fineprint_dsl::expr::Zone;
+                let Some(zones) = &f.zones else { continue };
+                let graveyard = !zones.contains(&Zone::Stack) && zones.contains(&Zone::Graveyard);
+                if !graveyard && !zones.contains(&Zone::Stack) {
                     continue;
                 }
-                // CR 305.9. A land is never a spell.
                 let wanted = Wanted::of(&s.selector);
                 let own = wanted.as_ref().is_some_and(|w| w.controlled || w.owned);
                 let types = wanted
                     .map(|w| w.types)
-                    .filter(|t| !t.is_empty() && !t.contains(&"Land"))
+                    .filter(|t| !t.is_empty() && (graveyard || !t.contains(&"Land")))
                     .unwrap_or(vec!["Instant"]);
                 // Different slots can share candidates. Within one slot all
                 // targets must be distinct, so use the largest minimum.
-                let count = responses.entry((types, own)).or_insert(0u32);
+                let count = responses.entry((types, own, graveyard)).or_insert(0u32);
                 *count = (*count).max(s.min);
             }
             if responses.values().copied().map(u64::from).sum::<u64>() > 64 {
                 return Err("trial stack budget exhausted".into());
             }
-            for ((types, own), count) in responses {
+            for ((types, own, graveyard), count) in responses {
                 let opponent = self
                     .game
                     .turn_order()
@@ -392,7 +398,20 @@ impl World {
                 let target = crate::support::smoke::target_of(subject, &types)?;
                 let caster = if own { p } else { opponent };
                 for _ in 0..count {
-                    self.trial_response_target(caster, target.clone())?;
+                    if graveyard {
+                        let card = self.game.issue_card_id().map_err(|e| e.to_string())?;
+                        self.zones
+                            .create_object(
+                                &mut self.ids,
+                                card,
+                                caster,
+                                MoveRequest::new(ZoneKind::Graveyard),
+                            )
+                            .map_err(|e| e.to_string())?;
+                        Arc::make_mut(&mut self.defs).insert(card, target.clone());
+                    } else {
+                        self.trial_response_target(caster, target.clone())?;
+                    }
                 }
             }
         }
@@ -526,6 +545,33 @@ mod tests {
             lki: Default::default(),
             events: Default::default(),
             replacements: Default::default(),
+        }
+    }
+
+    // REQ-ING-010a. A graveyard target must be a real, owned card of the requested type.
+    #[test]
+    fn req_ing_010a_trial_returns_owned_graveyard_target() {
+        for kind in ["Creature", "Land", "Sorcery", "Instant"] {
+            let mut t = trial(true, "IS_CREATURE");
+            let spell = t.zones.contents(ZoneId::Stack)[0];
+            let card = t.zones.object(spell).unwrap().card;
+            let mut d = t.defs[&card].clone();
+            d.faces[0].abilities =
+                vec![serde_json::from_value(json!({
+                "kind":"SPELL","abilityId":"take",
+                "targets":[{"slot":0,"min":1,"max":1,"selector":{"zones":["GRAVEYARD"],
+                    "op":"AND","conditions":[{"pred":"OWNED_BY","player":{"ref":"CONTROLLER"}},
+                    {"pred":"HAS_CARD_TYPE","value":{"name":kind}}]}}],
+                "effect":[{"op":"MOVE","objects":{"ref":"TARGET","slot":0},"toZone":"HAND"}]
+            })).unwrap()];
+            Arc::make_mut(&mut t.defs).insert(card, d.seal().unwrap());
+            let result = t.resolve(false).unwrap();
+            let hand = result.zones.contents(ZoneId::Hand(CASTER));
+            assert_eq!(hand.len(), 1);
+            let helper = result.zones.object(hand[0]).unwrap();
+            assert_eq!(result.defs[&helper.card].faces[0].card_types, [kind]);
+            assert_eq!(result.zones.contents(ZoneId::Graveyard(CASTER)).len(), 1);
+            assert!(result.zones.is_empty(ZoneId::Graveyard(OTHER)));
         }
     }
 

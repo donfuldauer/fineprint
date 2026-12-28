@@ -1147,7 +1147,19 @@ impl World {
                     )
                 })
                 .peekable();
-            if !other && plans.peek().is_some() {
+            // Simulate filters and life costs. Their output alone overstates available resources.
+            if !other
+                && plans.peek().is_some_and(|plan| {
+                    plan.activations.iter().all(|item| {
+                        self.activation(item.source, &item.ability_id)
+                            .is_none_or(|ability| {
+                                !ability.cost.iter().any(|c| {
+                                    matches!(c, CostAST::PayMana { .. } | CostAST::PayLife { .. })
+                                })
+                            })
+                    })
+                })
+            {
                 return true;
             }
             for plan in plans {
@@ -2146,6 +2158,41 @@ impl CostHost for World {
 }
 
 impl World {
+    pub(super) fn fixed_input(mana: &fineprint_dsl::mana::ManaCostDSL) -> Option<ManaComponent> {
+        let cost = CostBasis::from_mana_cost(Some(mana), None, &[], vec![]).ok()?;
+        match cost.mana {
+            ManaPart::Payable(input) => Some(input),
+            ManaPart::Unpayable => None,
+        }
+    }
+
+    fn mana_input_plan(
+        &self,
+        p: PlayerId,
+        mana: &fineprint_dsl::mana::ManaCostDSL,
+    ) -> Option<crate::mana::PaymentPlan> {
+        crate::mana::plan_payment(
+            self.mana_pool(p),
+            &Self::fixed_input(mana)?,
+            &SpendPurpose::new(["ability"]),
+        )
+    }
+
+    // A filter may consume already floating mana, never its own future output.
+    pub(super) fn mana_input_available(&self, p: PlayerId, costs: &[CostAST]) -> bool {
+        costs.iter().all(|item| match item {
+            CostAST::PayMana { mana } => self.mana_input_plan(p, mana).is_some(),
+            CostAST::PayLife {
+                amount: ValueExpressionAST::Literal(n),
+            } => {
+                *n > 0
+                    && !self.life_prohibited(p, -*n)
+                    && self.game.player(p).is_some_and(|s| s.life() >= *n)
+            }
+            _ => true,
+        })
+    }
+
     /// Whether this mana ability taps or uses up its source while that is chosen to be tapped
     /// for the waterbend, harmonize or teamwork cost being paid (CR 601.2g, 701.67a, 701.26a).
     /// Intrinsic abilities tap.
@@ -2353,6 +2400,13 @@ impl World {
         // CR 118.12. The mana ability's own cost is not the payment it is activated for.
         let on_resolution = std::mem::replace(&mut self.play.paying_on_resolution, false);
         for item in &costs {
+            if let CostAST::PayMana { mana } = item {
+                let Some(plan) = self.mana_input_plan(p, mana) else {
+                    return Ok(Err(PayError::Unpayable));
+                };
+                crate::mana::spend(self.mana_pool_mut(p), &plan);
+                continue;
+            }
             if let Err(error) = self.pay_cost_item_with_choices(ctx, p, id, item)? {
                 return Ok(Err(error));
             }

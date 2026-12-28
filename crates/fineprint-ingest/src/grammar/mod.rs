@@ -35,7 +35,7 @@ mod tests;
 mod trigger;
 
 /// Bump when changing accepted syntax or semantic actions. Embedded in parserVersion.
-pub const GRAMMAR_VERSION: &str = "8";
+pub const GRAMMAR_VERSION: &str = "9";
 
 /// Stage 5 output. Each entry in `abilities[face]` corresponds to one tokenized line
 /// (including structured abilities with several physical lines).
@@ -66,7 +66,7 @@ impl ParsedCard {
                     && lines.iter().all(|a| {
                         a.residue.is_empty()
                             && !a.ast.is_empty()
-                            && a.required_native.is_empty()
+                            && a.supports_native()
                             && a.mode_costs.is_empty()
                     })
             })
@@ -87,6 +87,18 @@ pub struct ParsedAbility {
     pub confidence: u8,
     /// Uncompiled source text. Empty only for complete matches.
     pub residue: String,
+}
+
+impl ParsedAbility {
+    // Keep reporting native dependencies even when the built-in host supports them.
+    pub(crate) fn supports_native(&self) -> bool {
+        self.required_native.is_empty() || (self.required_native.iter().all(|id| id == "native.mana.add")
+            && self.ast.iter().all(|node| match node {
+                AbilityAST::Activated(a) => fineprint_core::api::supports_fixed_mana(a),
+                AbilityAST::Spell(_) => true,
+                _ => false,
+            }))
+    }
 }
 
 /// A reusable parser tied to a particular vocabulary and reminder configuration.
@@ -216,6 +228,12 @@ impl<'a> Grammar<'a> {
         if matches!(line.kind, AbilityKind::Modal { .. }) {
             return modal::compile(self.vocab, line, id, span, mode_costs);
         }
+        // A keyword action in instruction position must execute as an effect.
+        // It is not a keyword ability to grant to the resolving object.
+        if matches!(fragments, [Fragment {binding: Binding::Action(k), ..}] if matches!(k.keyword.as_str(), "SCRY" | "SURVEIL")) {
+            let text = render_tokens(&line.body.tokens, "~").to_ascii_lowercase();
+            return semantic::compile(self.vocab, id, span, line.anchor.as_deref(), &text).map(|a| vec![a]);
+        }
         if !fragments.is_empty()
             && fragments
                 .iter()
@@ -246,6 +264,12 @@ impl<'a> Grammar<'a> {
             return None;
         }
         let text = render_tokens(&line.body.tokens, "~").to_ascii_lowercase();
+        if line.anchor.is_none() && let Some(outputs) = activated::tap_outputs(&text) {
+            return outputs.into_iter().map(|symbol| {
+                let action = format!("{id}.mana.{}", &symbol[1..2]);
+                semantic::compile(self.vocab, &action, span, None, &format!("{{t}}: add {symbol}."))
+            }).collect();
+        }
         semantic::compile(self.vocab, id, span, line.anchor.as_deref(), &text).map(|a| vec![a])
     }
 }

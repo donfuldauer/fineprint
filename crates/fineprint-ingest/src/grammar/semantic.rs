@@ -57,16 +57,23 @@ impl Targets {
         if rule == Rule::prevent_turn {
             return super::replacement::shield(pair, self);
         }
+        let change_offset = pair.as_span().start();
+        let source = pair.as_str();
         let mut parts = pair.into_inner().peekable();
         Some(match rule {
-            Rule::draw | Rule::life => {
+            Rule::draw | Rule::life | Rule::mill | Rule::discard_cards => {
                 let player = if parts.peek()?.as_rule() == Rule::player {
                     self.reference(parts.next()?.as_str())?
                 } else {
                     json!({"ref":"CONTROLLER"})
                 };
-                if rule == Rule::draw {
-                    json!({"op":"DRAW","player":player,"count":literal(parts.next()?)?})
+                if rule != Rule::life {
+                    let op = match rule {
+                        Rule::mill => "MILL",
+                        Rule::discard_cards => "DISCARD",
+                        _ => "DRAW",
+                    };
+                    json!({"op":op,"player":player,"count":literal(parts.next()?)?})
                 } else {
                     let op = if parts.next()?.as_rule() == Rule::gain {
                         "GAIN_LIFE"
@@ -81,13 +88,59 @@ impl Targets {
                 let recipients = self.reference(parts.next()?.as_str())?;
                 json!({"op":"DEAL_DAMAGE","source":{"ref":"SELF"},"recipients":recipients,"amount":amount})
             }
-            Rule::exile | Rule::destroy => {
+            Rule::destroy => {
                 let objects = self.reference(parts.next()?.as_str())?;
-                if rule == Rule::exile {
-                    json!({"op":"MOVE","objects":objects,"toZone":"EXILE"})
-                } else {
-                    json!({"op":"DESTROY","objects":objects})
+                let mut op = json!({"op":"DESTROY","objects":objects});
+                if parts.next().is_some() {
+                    op["noRegeneration"] = json!(true);
                 }
+                op
+            }
+            Rule::exile | Rule::bounce | Rule::recover => {
+                let objects = self.reference(parts.next()?.as_str())?;
+                let zone = if rule == Rule::exile { "EXILE" } else { "HAND" };
+                json!({"op":"MOVE","objects":objects,"toZone":zone})
+            }
+            Rule::reanimate => {
+                let kind = parts.next()?.as_str();
+                let objects = self.reference(&format!("target {kind} card"))?;
+                json!({"op":"MOVE","objects":objects,"toZone":"BATTLEFIELD","underControlOf":{"ref":"CONTROLLER"}})
+            }
+            Rule::counter_spell => {
+                let objects = self.reference(parts.next()?.as_str())?;
+                let mut op = json!({"op":"COUNTER_SPELL","objects":objects});
+                if let Some(cost) = parts.next() {
+                    op["unless"] = json!([super::activated::cost(cost)?]);
+                }
+                op
+            }
+            Rule::tap_object => {
+                let objects = self.reference(parts.next()?.as_str())?;
+                let action = if source.starts_with("untap ") {
+                    "UNTAP"
+                } else {
+                    "TAP"
+                };
+                json!({"op":"TAP_OR_UNTAP","objects":objects,"action":action})
+            }
+            Rule::regenerate => {
+                json!({"op":"REGENERATE","objects":self.reference(parts.next()?.as_str())?})
+            }
+            Rule::sacrifice_effect => {
+                let player = if parts.peek().is_some_and(|p| p.as_rule() == Rule::player) {
+                    self.reference(parts.next()?.as_str())?
+                } else {
+                    json!({"ref":"CONTROLLER"})
+                };
+                let selector = if let Some(article) = parts.next() {
+                    super::selection::filter(
+                        parts.next()?.as_str(),
+                        article.as_str() == "another ",
+                    )?
+                } else {
+                    json!({"ref":"SELF"})
+                };
+                json!({"op":"SACRIFICE","player":player,"selector":selector,"count":{"LITERAL":1}})
             }
             Rule::put | Rule::remove => {
                 let op = if rule == Rule::put {
@@ -102,11 +155,31 @@ impl Targets {
             }
             Rule::pump => {
                 let affected = self.reference(parts.next()?.as_str())?;
-                let power = parts.next()?.as_str().parse::<i32>().ok()?;
-                let toughness = parts.next()?.as_str().parse::<i32>().ok()?;
-                json!({"op":"CREATE_CONTINUOUS_EFFECT","duration":super::modal::duration(parts.next()?)?,
-                    "effects":[{"type":"CHAR","layer":"7c","affected":affected,
-                        "modification":{"op":"MODIFY_PT","power":power,"toughness":toughness}}]})
+                let mut changes = vec![];
+                let mut duration = None;
+                for change in parts {
+                    match change.as_rule() {
+                        Rule::stats => {
+                            let mut values = change.into_inner();
+                            let power = values.next()?.as_str().parse::<i32>().ok()?;
+                            let toughness = values.next()?.as_str().parse::<i32>().ok()?;
+                            changes.push(json!({"type":"CHAR","layer":"7c","affected":affected,
+                                "modification":{"op":"MODIFY_PT","power":power,"toughness":toughness}}));
+                        }
+                        Rule::grants => {
+                            for word in change.into_inner() {
+                                let keyword = word.as_str().replace(' ', "_").to_ascii_uppercase();
+                                changes.push(json!({"type":"CHAR","layer":"6","affected":affected,
+                                    "modification":{"op":"ADD_ABILITY","ability":{
+                                    "abilityId":format!("grant.{}.{}",change_offset,changes.len()),
+                                    "kind":"KEYWORD","keyword":keyword}}}));
+                            }
+                        }
+                        Rule::duration => duration = super::modal::duration(change),
+                        _ => return None,
+                    }
+                }
+                json!({"op":"CREATE_CONTINUOUS_EFFECT","duration":duration?,"effects":changes})
             }
             Rule::token => {
                 let count = literal(parts.next()?)?;
@@ -154,6 +227,13 @@ fn inline(vocab: &RulesVocabulary, token: Pair<'_, Rule>) -> Option<Value> {
 /// None leaves the line as residue: no condition states whether every member of a group can
 /// be acted on.
 fn possible(action: &Value) -> Option<Option<Value>> {
+    // Paying a discard or sacrifice for a payoff needs a feasibility check first.
+    if matches!(
+        action["op"].as_str()?,
+        "DISCARD" | "SACRIFICE" | "TAP_OR_UNTAP"
+    ) {
+        return None;
+    }
     let Some(objects) = action.get("objects") else {
         return Some(None);
     };
@@ -173,13 +253,34 @@ pub(super) fn compile(
     anchor: Option<&str>,
     text: &str,
 ) -> Option<AbilityAST> {
+    // Resolve only an immediate pronoun with an unambiguous source subject.
+    // Another actor, a condition, or any intervening action keeps the original text.
+    let resolved;
+    let text = if let Some((subject, body)) = text.split_once(", it ")
+        && let Some(event) = subject
+            .strip_prefix("when ~ ")
+            .or_else(|| subject.strip_prefix("whenever ~ "))
+        && matches!(
+            event,
+            "enters"
+                | "enters the battlefield"
+                | "attacks"
+                | "blocks"
+                | "dies"
+                | "leaves the battlefield"
+        ) {
+        resolved = format!("{subject}, ~ {body}");
+        &resolved
+    } else {
+        text
+    };
     let line = Core::parse(Rule::ability, text).ok()?.next()?;
     let mut envelope = json!({"abilityId":id,"kind":"SPELL","textSpan":span});
     if let Some(word) = anchor {
         envelope["abilityWord"] = json!(word);
     }
     let mut targets = Targets::default();
-    let mut effect = Vec::new();
+
     let mut fields = line.into_inner();
     let first = fields.next()?;
     let body = match first.as_rule() {
@@ -192,20 +293,10 @@ pub(super) fn compile(
                 "version":1,"params":choice}]);
             return serde_json::from_value(envelope).ok();
         }
-        Rule::optional_pair => {
-            let actions = first
-                .into_inner()
-                .map(|p| targets.instruction(vocab, p))
-                .collect::<Option<Vec<_>>>()?;
-            if !targets.0.is_empty() {
-                return None;
-            }
-            let possible = possible(actions.first()?)?;
-            let mut effect = json!({"op":"MAY","player":{"ref":"CONTROLLER"},"body":actions});
-            if let Some(cond) = possible {
-                effect = json!({"op":"IF","cond":cond,"then":[effect]});
-            }
-            envelope["effect"] = json!([effect]);
+        Rule::add_mana => {
+            let mana = first.as_str().strip_prefix("add ")?.to_ascii_uppercase();
+            envelope["effect"] = json!([{"op":"NATIVE_EFFECT","id":"native.mana.add","version":1,
+                "params":{"mana":mana,"player":{"ref":"CONTROLLER"},"amount":1}}]);
             return serde_json::from_value(envelope).ok();
         }
         Rule::replacement => {
@@ -226,25 +317,77 @@ pub(super) fn compile(
     if body.as_rule() == Rule::add_mana {
         return serde_json::from_value(envelope).ok();
     }
-    for pair in body.into_inner() {
-        match pair.as_rule() {
-            Rule::delayed => {
-                let mut nested = Targets::default();
-                let body = nested.instruction(vocab, pair.into_inner().next()?)?;
-                // Targets chosen at trigger time cannot be hoisted onto this spell.
-                if !nested.0.is_empty() {
-                    return None;
-                }
-                effect.push(json!({"op":"CREATE_DELAYED_TRIGGER","oneShot":true,
-                    "trigger":{"mode":"PHASE_STEP","step":"END","whose":{"players":"ALL_PLAYERS"}},
-                    "effect":[body]}));
-            }
-            _ => effect.push(targets.instruction(vocab, pair)?),
-        }
-    }
+    let effect = targets.sequence(vocab, body)?;
     if !targets.0.is_empty() {
         envelope["targets"] = Value::Array(targets.0);
     }
     envelope["effect"] = Value::Array(effect);
     serde_json::from_value(envelope).ok()
+}
+
+impl Targets {
+    /// Compile one complete instruction sequence, including optional and modal bodies.
+    pub(super) fn sequence(
+        &mut self,
+        vocab: &RulesVocabulary,
+        body: Pair<'_, Rule>,
+    ) -> Option<Vec<Value>> {
+        let mut effect = Vec::new();
+        for pair in body.into_inner() {
+            match pair.as_rule() {
+                Rule::optional | Rule::optional_pair => {
+                    let paired = pair.as_rule() == Rule::optional_pair;
+                    let before = self.0.len();
+                    let actions = pair
+                        .into_inner()
+                        .map(|p| self.instruction(vocab, p))
+                        .collect::<Option<Vec<_>>>()?;
+                    let mut op = json!({"op":"MAY","player":{"ref":"CONTROLLER"},"body":actions});
+                    if paired {
+                        if self.0.len() != before {
+                            return None;
+                        }
+                        if let Some(cond) = possible(actions.first()?)? {
+                            op = json!({"op":"IF","cond":cond,"then":[op]});
+                        }
+                    }
+                    effect.push(op);
+                }
+                Rule::search => {
+                    let (zone, selector) = if let Some(kind) = pair.into_inner().next() {
+                        let mut selector = super::selection::permanent(kind.as_str())?;
+                        selector["zones"] = json!(["LIBRARY"]);
+                        ("BATTLEFIELD", selector)
+                    } else {
+                        ("HAND", json!({"zones":["LIBRARY"]}))
+                    };
+                    effect.push(json!({"op":"SEARCH_LIBRARY","selector":selector,"player":{"ref":"CONTROLLER"},"count":{"LITERAL":1},"toZone":zone}));
+                    effect.push(json!({"op":"SHUFFLE","player":{"ref":"CONTROLLER"}}));
+                }
+                Rule::library_action => {
+                    let (action, n) = pair.as_str().split_once(' ')?;
+                    let instance =
+                        serde_json::from_value(json!({"kind":"KEYWORD","abilityId":"action",
+                    "keyword":action.to_ascii_uppercase(),"params":{"n":quantity(n)?}}))
+                        .ok()?;
+                    for op in fineprint_core::keywords::expand_action(&instance).ok()? {
+                        effect.push(serde_json::to_value(op).ok()?);
+                    }
+                }
+                Rule::delayed => {
+                    let mut nested = Targets::default();
+                    let body = nested.instruction(vocab, pair.into_inner().next()?)?;
+                    // Targets chosen at trigger time cannot be hoisted onto this spell.
+                    if !nested.0.is_empty() {
+                        return None;
+                    }
+                    effect.push(json!({"op":"CREATE_DELAYED_TRIGGER","oneShot":true,
+                    "trigger":{"mode":"PHASE_STEP","step":"END","whose":{"players":"ALL_PLAYERS"}},
+                    "effect":[body]}));
+                }
+                _ => effect.push(self.instruction(vocab, pair)?),
+            }
+        }
+        Some(effect)
+    }
 }

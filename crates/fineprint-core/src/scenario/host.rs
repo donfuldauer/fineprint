@@ -1002,19 +1002,26 @@ impl StateHost {
                 || !setup.stack.is_empty()
                 || setup.turn.active_player != player.id
                 || setup.priority.as_ref() != Some(&player.id)
-                || setup.turn.phase != PhaseName::PrecombatMain
                 || setup.rules_baseline != crate::format::RULES_BASELINE
             {
                 return Err("invalid smoke setup".into());
             }
             let def = self.cards.get(card.card()).ok_or("missing smoke subject")?;
             let plan = smoke::plan(def)?;
-            if plan.placement
-                || setup.battlefield.len() != usize::from(plan.target.is_some())
+            let valid_step = if plan.in_combat() {
+                setup.turn.phase == PhaseName::Combat
+                    && setup.turn.step == StepName::DeclareBlockers
+            } else {
+                setup.turn.phase == PhaseName::PrecombatMain
+            };
+            if !valid_step
+                || plan.placement
+                || setup.battlefield.len()
+                    != usize::from(plan.target.is_some()) + usize::from(plan.needs_attacker())
                 || plan
                     .target
                     .as_ref()
-                    .is_some_and(|t| setup.battlefield[0].card != t.card_def_id)
+                    .is_some_and(|t| setup.battlefield.iter().any(|o| o.card != t.card_def_id))
             {
                 return Err("invalid smoke target".into());
             }
@@ -1259,6 +1266,11 @@ impl StateHost {
         }
         let smoke_action = if let Some((name, plan)) = &trial {
             let object = *by_name.get(*name).ok_or("missing subject")?;
+            if plan.in_combat() {
+                let target = by_name[&setup.battlefield[0].id];
+                let attacker = setup.battlefield.get(1).map(|o| by_name[&o.id]);
+                plan.combat_setup(&mut permanents, target, attacker)?;
+            }
             Some(if plan.land {
                 ChoiceResponse::PlayLand {
                     object,
@@ -1394,7 +1406,9 @@ impl StateHost {
                 setup.battlefield[index].timestamp.unwrap_or(index as u64),
             );
         }
-        statics::refresh_with_rules(&mut world, live.is_none())?;
+        // A placement smoke has no priority action. Its non-characteristic rules are
+        // inspected as abilities only, just like its triggers and replacements.
+        statics::refresh_with_rules(&mut world, live.is_none() && !placement)?;
         if let Some(p) = &setup.priority
             && *p != setup.turn.active_player
         {

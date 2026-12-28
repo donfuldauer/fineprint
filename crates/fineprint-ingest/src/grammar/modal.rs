@@ -69,12 +69,13 @@ pub(super) fn compile(
         (1, modes.len())
     } else {
         Core::parse(Rule::mode_header, &header).ok()?;
-        let count = if header.starts_with("choose two ") {
-            2
-        } else {
-            1
-        };
-        (count, count)
+        match header.as_str() {
+            "choose one or both —" if modes.len() == 2 => (1, 2),
+            "choose one —" => (1, 1),
+            "choose two —" => (2, 2),
+            "choose three —" => (3, 3),
+            _ => return None,
+        }
     };
     if modes.len() < 2 || modes.len() < max {
         return None;
@@ -102,10 +103,7 @@ pub(super) fn compile(
             return None;
         }
         let start = targets.0.len();
-        let effect = body
-            .into_inner()
-            .map(|p| targets.instruction(vocab, p))
-            .collect::<Option<Vec<_>>>()?;
+        let effect = targets.sequence(vocab, body)?;
         let mut node = json!({"id":mode_id,"effect":effect});
         if start < targets.0.len() {
             node["targets"] = json!(targets.0[start..]);

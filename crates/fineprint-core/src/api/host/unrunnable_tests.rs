@@ -214,8 +214,14 @@ fn req_ing_008_mana_abilities_that_the_adapter_cannot_run_are_faults() {
     let pay = json!({"cost":"PAY_MANA","mana":"{1}"});
     for (cost, name) in [
         (json!([cost_of_life()]), "cost PAY_LIFE"),
-        (json!([tap(), cost_of_life()]), "cost PAY_LIFE"),
-        (json!([pay, tap()]), "cost PAY_MANA"),
+        (
+            json!([tap(), {"cost":"PAY_LIFE","amount":{"LITERAL":0}}]),
+            "cost PAY_LIFE",
+        ),
+        (
+            json!([{"cost":"PAY_MANA","mana":"{X}"}, tap()]),
+            "cost PAY_MANA",
+        ),
         (json!([tap(), sacrifice(itself(), 1), pay]), "cost PAY_MANA"),
         (json!([{"cost":"UNTAP_SOURCE"}]), "cost UNTAP_SOURCE"),
         (json!([tap(), sacrifice(itself(), 2)]), "cost SACRIFICE"),

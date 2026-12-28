@@ -31,34 +31,73 @@ pub struct Plan {
     pub land: bool,
     /// Expected destination after resolution.
     pub destination: ZoneKind,
-    /// Printed characteristics expected in that zone.
+    /// Characteristics expected in that zone, including any changes on entry.
     pub result: Characteristics,
     /// A synthetic permanent for a required battlefield target.
     pub target: Option<CardDefinitionDSL>,
-    /// Whether the player who casts the spell has to control that permanent.
-    controls_target: bool,
-    /// Whether the player who casts the spell has to own that permanent.
-    owns_target: bool,
+    target_seats: (PlayerId, PlayerId),
+    tapped_target: bool,
+    combat: Option<CombatRole>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CombatRole {
+    Attacker,
+    Blocker,
 }
 
 impl Plan {
+    /// Whether the generated play needs a combat step.
+    #[must_use]
+    pub fn in_combat(&self) -> bool {
+        self.combat.is_some()
+    }
+
+    /// A blocking target needs another creature to attack.
+    #[must_use]
+    pub fn needs_attacker(&self) -> bool {
+        self.combat == Some(CombatRole::Blocker)
+    }
+
+    /// Install the combat assignments in both the registration and exported trials.
+    pub(crate) fn combat_setup(
+        &self,
+        permanents: &mut crate::permanent::Permanents,
+        target: fineprint_base::ids::ObjectId,
+        extra: Option<fineprint_base::ids::ObjectId>,
+    ) -> Result<(), String> {
+        use crate::permanent::{AttackState, AttackTarget};
+        if !self.in_combat() {
+            return Ok(());
+        }
+        let attacker = extra.unwrap_or(target);
+        let defender = AttackTarget::Player(PlayerId::new(2));
+        permanents
+            .set_attack(attacker, AttackState::Attacking(Some(defender)))
+            .map_err(|e| e.to_string())?;
+        if self.needs_attacker() {
+            permanents
+                .set_blocking(target, &[attacker])
+                .map_err(|e| e.to_string())?;
+            permanents
+                .set_blocked(attacker, true)
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    /// Whether the helper must start tapped to be a legal target.
+    #[must_use]
+    pub fn target_tapped(&self) -> bool {
+        self.tapped_target
+    }
+
     /// The owner and the controller of [`Plan::target`], for a spell that player 1 casts. The
     /// helper of an instant or sorcery is the opponent's as far as the target allows, which keeps
     /// the caster's graveyard independent of what the spell does to it.
     #[must_use]
     pub fn target_seats(&self) -> (PlayerId, PlayerId) {
-        let caster = PlayerId::new(1);
-        let seat = |own: bool| {
-            if own || self.destination != ZoneKind::Graveyard {
-                caster
-            } else {
-                PlayerId::new(2)
-            }
-        };
-        (
-            seat(self.owns_target),
-            seat(self.controls_target || self.owns_target),
-        )
+        self.target_seats
     }
 }
 
@@ -171,7 +210,26 @@ pub(super) fn run(d: &CardDefinitionDSL) -> Result<(), String> {
 /// # Errors
 /// Unsupported layouts, zones, keyword parameters and impossible plays.
 pub fn plan(d: &CardDefinitionDSL) -> Result<Plan, String> {
-    plan_face(d, 0)
+    let mut plan = plan_face(d, 0)?;
+    // Use the registration trial for dynamic entry values. Its isolated resolver does not
+    // run the scenario heartbeat, so a zero-toughness entrant is still observable here.
+    if plan.destination == ZoneKind::Battlefield
+        && !plan.placement
+        && !plan.land
+        && (plan
+            .result
+            .toughness
+            .as_ref()
+            .and_then(crate::layers::literal_of)
+            .is_some_and(|n| n <= 0)
+            || plan.result.abilities.iter().any(|a| {
+                matches!(a, AbilityAST::Static(_))
+                    || matches!(a, AbilityAST::Keyword(k) if k.keyword == "RIOT")
+            }))
+    {
+        check_face(d, 0, &mut plan, true)?;
+    }
+    Ok(plan)
 }
 
 /// CR 712.6b, 712.8a, 305.9. Whether `a` is an ability of the spell that casting the nonmodal
@@ -260,8 +318,9 @@ fn plan_face(d: &CardDefinitionDSL, index: u32) -> Result<Plan, String> {
             destination,
             result,
             target: None,
-            controls_target: false,
-            owns_target: false,
+            target_seats: (PlayerId::new(1), PlayerId::new(1)),
+            tapped_target: false,
+            combat: None,
         });
     }
     let land = if d.layout == LayoutBehavior::DfcModal {
@@ -296,28 +355,31 @@ fn plan_face(d: &CardDefinitionDSL, index: u32) -> Result<Plan, String> {
         }
         k.params.as_ref()?.get("object")
     });
-    let (mut controls_target, mut owns_target) = (false, false);
-    let target = if c.subtypes.contains("Aura") && enchant.and_then(|s| s.get("player")).is_none() {
-        let what = enchant
+    let wanted = if c.subtypes.contains("Aura") && enchant.and_then(|s| s.get("player")).is_none() {
+        let mut what = enchant
             .and_then(|s| serde_json::from_value::<ObjectSelectorAST>(s.clone()).ok())
             .and_then(|s| Wanted::of(&s))
-            .filter(|w| !w.types.is_empty());
-        let types = what.as_ref().map_or(vec!["Creature"], |w| w.types.clone());
-        Some(target_of(d, &types)?)
-    } else {
-        let wanted = required_permanents(&c.abilities);
-        controls_target = wanted.iter().any(|w| w.controlled);
-        owns_target = wanted.iter().any(|w| w.owned);
-        let types: std::collections::BTreeSet<_> = wanted
-            .iter()
-            .flat_map(|w| w.types.iter().copied())
-            .collect();
-        if types.is_empty() {
-            None
-        } else {
-            Some(target_of(d, &types.into_iter().collect::<Vec<_>>())?)
+            .unwrap_or_default();
+        if what.types.is_empty() {
+            what.types.push("Creature");
         }
+        vec![what]
+    } else {
+        required_permanents(&c.abilities)
     };
+    let caster = PlayerId::new(1);
+    let opponent = PlayerId::new(2);
+    let own = wanted.iter().any(|w| w.owned) || destination != ZoneKind::Graveyard;
+    let combat = wanted.iter().find_map(|w| w.combat);
+    let owner = if own { caster } else { opponent };
+    let controller = if wanted.iter().any(|w| w.opposing) {
+        opponent
+    } else if own || combat == Some(CombatRole::Attacker) || wanted.iter().any(|w| w.controlled) {
+        caster
+    } else {
+        opponent
+    };
+    let target = permanent_helper(d, &wanted)?;
     let mut result = chars(destination)?;
     crate::layers::intrinsic_mana(&mut result);
     if destination == ZoneKind::Battlefield {
@@ -329,14 +391,61 @@ fn plan_face(d: &CardDefinitionDSL, index: u32) -> Result<Plan, String> {
         destination,
         result,
         target,
-        controls_target,
-        owns_target,
+        target_seats: (owner, controller),
+        combat,
+        tapped_target: wanted.iter().any(|w| w.tapped),
     })
 }
 
-/// What a target slot asks of an object: its card types and whose it is.
+fn permanent_helper(
+    d: &CardDefinitionDSL,
+    wanted: &[Wanted],
+) -> Result<Option<CardDefinitionDSL>, String> {
+    use std::collections::BTreeSet;
+    let types: BTreeSet<_> = wanted
+        .iter()
+        .flat_map(|w| w.types.iter().copied())
+        .collect();
+    if types.is_empty() {
+        return Ok(None);
+    }
+    let mut helper = target_of(d, &types.into_iter().collect::<Vec<_>>())?;
+    let keywords: BTreeSet<_> = wanted.iter().flat_map(|w| &w.keywords).collect();
+    for keyword in keywords {
+        let a = crate::layers::keyword_counter_ability(keyword);
+        if let AbilityAST::Keyword(k) = &a {
+            ALL_KEYWORDS.expand(k).map_err(|e| e.to_string())?;
+        }
+        helper.faces[0].abilities.push(a);
+    }
+    helper.faces[0].supertypes = wanted
+        .iter()
+        .flat_map(|w| &w.supertypes)
+        .cloned()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    helper.faces[0].subtypes = wanted
+        .iter()
+        .flat_map(|w| &w.subtypes)
+        .cloned()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    Ok(Some(helper.seal().map_err(|e| e.to_string())?))
+}
+
+/// A helper candidate, always subject to the ordinary target legality check.
+#[derive(Default)]
 pub(crate) struct Wanted {
-    /// The card types it needs all of. Empty if the selector names none.
+    tapped: bool,
+    permanent: bool,
+    opposing: bool,
+    subtypes: Vec<String>,
+    keywords: Vec<String>,
+    supertypes: Vec<String>,
+    combat: Option<CombatRole>,
+    /// The card types to put on the helper. Empty if the selector names none.
     pub(crate) types: Vec<&'static str>,
     /// Whether the player who chooses it has to control it.
     pub(crate) controlled: bool,
@@ -345,17 +454,16 @@ pub(crate) struct Wanted {
 }
 
 impl Wanted {
-    /// The requirements that every object the filter `selector` admits meets.
+    /// Choose a positive branch of a type disjunction and satisfy the other constraints.
     pub(crate) fn of(selector: &ObjectSelectorAST) -> Option<Self> {
         let ObjectSelectorAST::Filter(filter) = selector else {
             return None;
         };
-        let mut out = Wanted {
-            types: vec![],
-            controlled: false,
-            owned: false,
-        };
+        let mut out = Wanted::default();
         out.add(filter.predicate.as_deref()?);
+        if out.permanent && out.types.is_empty() {
+            out.types.push("Artifact");
+        }
         Some(out)
     }
 
@@ -366,7 +474,50 @@ impl Wanted {
                 all.iter().for_each(|p| self.add(p));
                 return;
             }
+            PredicateAST::Or(options)
+                if options.iter().all(|p| {
+                    matches!(
+                        p,
+                        PredicateAST::IsCreature
+                            | PredicateAST::IsLand
+                            | PredicateAST::HasSubtype { .. }
+                            | PredicateAST::HasCardType { .. }
+                    )
+                }) =>
+            {
+                if let Some(first) = options.first() {
+                    self.add(first);
+                }
+                return;
+            }
+            PredicateAST::Attacking | PredicateAST::Blocking => {
+                self.combat = Some(if *predicate == PredicateAST::Attacking {
+                    CombatRole::Attacker
+                } else {
+                    CombatRole::Blocker
+                });
+                return;
+            }
+            PredicateAST::HasSupertype {
+                value: WordRef::Name(name),
+            } => {
+                self.supertypes.push(name.clone());
+                return;
+            }
+            PredicateAST::Tapped => {
+                self.tapped = true;
+                return;
+            }
+            PredicateAST::IsPermanent => {
+                self.permanent = true;
+                return;
+            }
+            PredicateAST::HasKeyword { keyword } => {
+                self.keywords.push(keyword.clone());
+                return;
+            }
             PredicateAST::ControlledBy { player } => {
+                self.opposing |= *player == PlayerSelectorAST::Ref(ReferenceAST::EachOpponent);
                 self.controlled |= *player == PlayerSelectorAST::Ref(ReferenceAST::Controller);
                 return;
             }
@@ -376,6 +527,22 @@ impl Wanted {
             }
             PredicateAST::IsCreature => "Creature",
             PredicateAST::IsLand => "Land",
+            PredicateAST::HasSubtype {
+                value: WordRef::Name(name),
+            } => {
+                let Some(kind) = RulesVocabulary::bundled().ok().and_then(|v| {
+                    v.subtype_groups
+                        .iter()
+                        .find(|g| g.subtypes.contains(name))?
+                        .card_types
+                        .iter()
+                        .find(|k| HELPER_TYPES.contains(&k.as_str()))
+                }) else {
+                    return;
+                };
+                self.subtypes.push(name.clone());
+                kind
+            }
             PredicateAST::HasCardType {
                 value: WordRef::Name(name),
             } => name,
@@ -389,41 +556,58 @@ impl Wanted {
     }
 }
 
-/// The permanent types a synthetic helper can have.
-const HELPER_TYPES: [&str; 6] = [
+/// Types of synthetic targets in any zone.
+const HELPER_TYPES: [&str; 8] = [
     "Artifact",
     "Battle",
     "Creature",
     "Enchantment",
     "Land",
     "Luminary",
+    "Instant",
+    "Sorcery",
 ];
 
 // Supply the ordinary cast's required permanents even if an alternate cost
 // would remove targeting. Stack targets are provided by SpellTrial itself.
 fn required_permanents(abilities: &[AbilityAST]) -> Vec<Wanted> {
-    abilities
-        .iter()
-        .filter_map(|a| match a {
-            AbilityAST::Spell(spell) => spell.targets.as_ref(),
-            _ => None,
-        })
-        .flatten()
-        .filter(|slot| {
-            slot.min > 0
-                && matches!(&slot.selector, ObjectSelectorAST::Filter(f)
+    fn helper(slot: &fineprint_dsl::ability::TargetSlotAST) -> Option<Wanted> {
+        if slot.min == 0
+            || !matches!(&slot.selector, ObjectSelectorAST::Filter(f)
                     if f.zones.as_ref().is_none_or(|z| z.contains(&Zone::Battlefield)))
+        {
+            return None;
+        }
+        Wanted::of(&slot.selector).filter(|w| {
+            !w.types.is_empty() && !w.types.iter().any(|k| matches!(*k, "Instant" | "Sorcery"))
         })
-        .filter_map(|slot| Wanted::of(&slot.selector))
-        .filter(|w| !w.types.is_empty())
-        .collect()
+    }
+    let mut required = vec![];
+    for a in abilities {
+        let AbilityAST::Spell(spell) = a else {
+            continue;
+        };
+        required.extend(spell.targets.iter().flatten().filter_map(helper));
+        if let Some(set) = &spell.modes {
+            // Prefer modes with no battlefield dependency, then satisfy the minimum
+            // with the earliest remaining modes. Normal announcement still decides.
+            let mut groups: Vec<Vec<_>> = set
+                .modes
+                .iter()
+                .map(|m| m.targets.iter().flatten().filter_map(helper).collect())
+                .collect();
+            groups.sort_by_key(|group| !group.is_empty());
+            required.extend(groups.into_iter().take(set.min as usize).flatten());
+        }
+    }
+    required
 }
 
 fn check(d: &CardDefinitionDSL) -> Result<(), String> {
     crate::api::check_chosen_x(d)?;
     crate::api::check_event_subjects(d)?;
     let modal = d.layout == LayoutBehavior::DfcModal;
-    let plan = plan_face(d, 0)?;
+    let mut plan = plan_face(d, 0)?;
     // REQ-ING-010a. The trial resolves only the spell, so the tokens and the granted keywords of
     // every other ability are built here. A fault that planning either face finds is reported first.
     if let Err(why) = crate::api::check_inline_tokens(d) {
@@ -432,22 +616,21 @@ fn check(d: &CardDefinitionDSL) -> Result<(), String> {
         }
         return Err(why);
     }
-    check_face(d, 0, plan)?;
+    check_face(d, 0, &mut plan, false)?;
     if modal {
-        check_face(d, 1, plan_face(d, 1)?)?;
+        check_face(d, 1, &mut plan_face(d, 1)?, false)?;
     }
     Ok(())
 }
 
-fn check_face(d: &CardDefinitionDSL, face_index: u32, plan: Plan) -> Result<(), String> {
+fn check_face(
+    d: &CardDefinitionDSL,
+    face_index: u32,
+    plan: &mut Plan,
+    preview: bool,
+) -> Result<(), String> {
     let (target_owner, target_controller) = plan.target_seats();
-    let Plan {
-        placement,
-        land,
-        destination: expected,
-        target,
-        ..
-    } = plan;
+    let expected = plan.destination;
     let player = PlayerId::new(1);
     let mut game = GameState::new(1, 2, 20).map_err(|e| e.to_string())?;
     game.set_active_player(Some(player))
@@ -456,7 +639,7 @@ fn check_face(d: &CardDefinitionDSL, face_index: u32, plan: Plan) -> Result<(), 
     let mut ids = IdGenerator::new();
     let mut defs = BTreeMap::new();
     let card = game.issue_card_id().map_err(|e| e.to_string())?;
-    if placement {
+    if plan.placement {
         zones
             .create_object(&mut ids, card, player, MoveRequest::new(expected))
             .map_err(|e| e.to_string())?;
@@ -465,7 +648,7 @@ fn check_face(d: &CardDefinitionDSL, face_index: u32, plan: Plan) -> Result<(), 
     let object = zones
         .create_object(&mut ids, card, player, MoveRequest::new(ZoneKind::Hand))
         .map_err(|e| e.to_string())?;
-    if land {
+    if plan.land {
         defs.insert(card, d.clone());
         return SpellTrial {
             game,
@@ -500,7 +683,7 @@ fn check_face(d: &CardDefinitionDSL, face_index: u32, plan: Plan) -> Result<(), 
         }
     }
     let mut permanents = crate::permanent::Permanents::default();
-    if let Some(target) = target {
+    if let Some(target) = &plan.target {
         let other = game.issue_card_id().map_err(|e| e.to_string())?;
         let o = zones
             .create_object(
@@ -516,7 +699,29 @@ fn check_face(d: &CardDefinitionDSL, face_index: u32, plan: Plan) -> Result<(), 
         permanents
             .enter(o, target_controller, 0)
             .map_err(|e| e.to_string())?;
-        defs.insert(other, target);
+        if plan.tapped_target {
+            permanents.set_tapped(o, true).map_err(|e| e.to_string())?;
+        }
+        defs.insert(other, target.clone());
+        let attacker = if plan.needs_attacker() {
+            let attacker = game.issue_card_id().map_err(|e| e.to_string())?;
+            let object = zones
+                .create_object(
+                    &mut ids,
+                    attacker,
+                    player,
+                    MoveRequest::new(ZoneKind::Battlefield),
+                )
+                .map_err(|e| e.to_string())?;
+            permanents
+                .enter(object, player, 0)
+                .map_err(|e| e.to_string())?;
+            defs.insert(attacker, target.clone());
+            Some(object)
+        } else {
+            None
+        };
+        plan.combat_setup(&mut permanents, o, attacker)?;
     }
     defs.insert(card, d.clone());
     let trial = SpellTrial {
@@ -545,6 +750,11 @@ fn check_face(d: &CardDefinitionDSL, face_index: u32, plan: Plan) -> Result<(), 
     };
     if !arrived {
         return Err("unexpected spell destination".into());
+    }
+    if preview {
+        let view = trial.entrant(card)?;
+        plan.result = view.characteristics;
+        plan.result.toughness = view.toughness.map(ValueExpressionAST::Literal);
     }
 
     Ok(())

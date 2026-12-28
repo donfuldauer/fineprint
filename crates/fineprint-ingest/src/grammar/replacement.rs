@@ -27,6 +27,7 @@ pub(super) fn apply(
     let mut matcher = json!({"event":"ENTERS","affected":{"ref":"SELF"}});
     let op = match replacement.as_rule() {
         Rule::as_enters => choice(replacement.into_inner().next()?.as_str())?,
+        Rule::enters_tapped => json!({"op":"MODIFY_EVENT","set":{"tapped":true}}),
         Rule::enters_with => {
             let mut parts = replacement.into_inner();
             let n = quantity(parts.next()?.as_str())?;

@@ -117,6 +117,72 @@ fn quality(vocab: &RulesVocabulary, text: &str) -> Option<Value> {
     Some(json!({"pred":"HAS_SUBTYPE","value":{"name":subtype}}))
 }
 
+// Enchant uses an object selector, except for the dedicated player form.
+// Scope adjectives, alternatives and controller restrictions to the same host.
+fn enchant(vocab: &RulesVocabulary, text: &str) -> Option<Value> {
+    match text {
+        "player" => return Some(json!({"player":true})),
+        "opponent" => return Some(json!({"player":{"ref":"EACH_OPPONENT"}})),
+        _ => {}
+    }
+    if let Some(single) = quality(vocab, text) {
+        return Some(single);
+    }
+    let (text, controller) = if let Some(host) = text.strip_suffix(" you control") {
+        (host, Some("CONTROLLER"))
+    } else if let Some(host) = text.strip_suffix(" an opponent controls") {
+        (host, Some("EACH_OPPONENT"))
+    } else {
+        (text, None)
+    };
+    let mut parts = vec![];
+    let host = match text {
+        "permanent" => json!({"pred":"IS_PERMANENT"}),
+        "nonland permanent" | "noncreature permanent" => {
+            let excluded = text.strip_prefix("non")?.strip_suffix(" permanent")?;
+            parts.push(json!({"op":"NOT","condition":quality(vocab,excluded)?}));
+            json!({"pred":"IS_PERMANENT"})
+        }
+        "tapped creature" | "untapped creature" => {
+            let (state, kind) = text.split_once(' ')?;
+            parts.push(json!({"pred":state.to_ascii_uppercase()}));
+            quality(vocab, kind)?
+        }
+        "basic land" | "artifact creature" | "legendary creature" => {
+            let (first, second) = text.split_once(' ')?;
+            parts.push(quality(vocab, first)?);
+            quality(vocab, second)?
+        }
+        "creature with flying" | "creature without flying" => {
+            let flying = json!({"pred":"HAS_KEYWORD","keyword":"FLYING"});
+            parts.push(if text.contains(" without ") {
+                json!({"op":"NOT","condition":flying})
+            } else {
+                flying
+            });
+            quality(vocab, "creature")?
+        }
+        _ => {
+            if let Some((left, right)) = text.split_once(" or ") {
+                json!({"op":"OR","conditions":[quality(vocab,left)?,quality(vocab,right)?]})
+            } else {
+                quality(vocab, text)?
+            }
+        }
+    };
+    parts.insert(0, host);
+    if let Some(who) = controller {
+        parts.push(json!({"pred":"CONTROLLED_BY","player":{"ref":who}}));
+    }
+    let mut selector = if parts.len() == 1 {
+        parts.pop()?
+    } else {
+        json!({"op":"AND","conditions":parts})
+    };
+    selector["zones"] = json!(["BATTLEFIELD"]);
+    Some(selector)
+}
+
 fn qualities(vocab: &RulesVocabulary, text: &str, protection: bool) -> Option<Vec<Value>> {
     Parameters::parse(Rule::qualities, text)
         .ok()?
@@ -240,8 +306,7 @@ pub(super) fn params(
             json!({"ability":{"kind":"ACTIVATED","abilityId":format!("{instance}.body"),"cost":costs(c.trim())?,"effect":effect(body.trim())?}})
         }
         "PROTECTION" | "HEXPROOF" => json!({"from":qualities(vocab,text,id=="PROTECTION")?}),
-        "ENCHANT" if text == "player" => json!({"object":{"player":true}}),
-        "ENCHANT" => json!({"object":quality(vocab,text)?}),
+        "ENCHANT" => json!({"object":enchant(vocab,text)?}),
         "AFFINITY" => json!({"quality":quality(vocab,text.strip_prefix("for ")?)?}),
         "CHAMPION" | "OFFERING" | "BEHOLD" => json!({"quality":quality(vocab,text)?}),
         "LANDWALK" => {

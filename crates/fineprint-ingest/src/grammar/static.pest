@@ -4,7 +4,7 @@
 
 static_ability = { gate? ~ (restriction_rule | permission | cost_change | grant | bonus) }
 gate = { "as long as " ~ condition ~ ", " }
-affected = { "~" | "other "? ~ permanent ~ "s" ~ controller? }
+affected = { "enchanted creature" | "equipped creature" | "~" | "other "? ~ permanent ~ "s" ~ controller? }
 restriction_rule = { affected ~ " can't " ~ (attack | block) }
 attack = { "attack" }
 block = { "block" }
@@ -14,4 +14,4 @@ cost_change = { spells ~ " you cast"? ~ (" costs {" | " cost {") ~ integer ~ "} 
 direction = { "more" | "less" }
 grant = { affected ~ (" have " | " has ") ~ granted }
 granted = { "flying" | "haste" | "vigilance" | "reach" | "trample" | "deathtouch" | "lifelink" | "first strike" | "double strike" | "defender" | "indestructible" }
-bonus = { affected ~ (" get " | " gets ") ~ signed ~ "/" ~ signed }
+bonus = { affected ~ (" get " | " gets ") ~ signed ~ "/" ~ signed ~ ((" and has " | " and have ") ~ granted)? }

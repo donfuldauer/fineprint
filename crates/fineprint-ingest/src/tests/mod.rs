@@ -65,6 +65,36 @@ fn seat(player: PlayerId) -> String {
     format!("p{}", player.get())
 }
 
+// A spell can put other cards in the same graveyard before it finishes resolving.
+// In that case assert the subject's move, not the entire contents of the zone.
+fn may_fill_graveyard(ability: &AbilityAST) -> bool {
+    use fineprint_dsl::effect::Instruction;
+    fn moves(op: &Instruction) -> bool {
+        match op {
+            Instruction::Discard { .. } | Instruction::Mill { .. } => true,
+            Instruction::May { body, .. } => body.iter().any(moves),
+            Instruction::If {
+                then, otherwise, ..
+            } => then.iter().chain(otherwise.iter().flatten()).any(moves),
+            _ => false,
+        }
+    }
+    let AbilityAST::Spell(spell) = ability else {
+        return false;
+    };
+    spell
+        .effect
+        .iter()
+        .chain(
+            spell
+                .modes
+                .iter()
+                .flat_map(|set| &set.modes)
+                .flat_map(|mode| &mode.effect),
+        )
+        .any(moves)
+}
+
 // A draft must see the same sealed spellbook entries when its exported
 // scenario is loaded in a fresh host. Include them as real library cards.
 fn generate(
@@ -93,23 +123,49 @@ fn generate(
     let (owner, controller) = plan.target_seats();
     // The caster's own helper can end up in the graveyard with the subject. The events then show
     // where the subject goes.
-    let shares_graveyard = plan.target.is_some()
-        && plan.destination == ZoneKind::Graveyard
-        && owner == PlayerId::new(1);
+    let shares_graveyard = plan.destination == ZoneKind::Graveyard
+        && ((plan.target.is_some() && owner == PlayerId::new(1))
+            || plan.result.abilities.iter().any(may_fill_graveyard));
+    let tapped = plan.target_tapped();
+    let combat = plan.in_combat();
+    let needs_attacker = plan.needs_attacker();
     if let Some(aux) = plan.target {
         let mut helper = json!({"id":"target","card":aux.card_def_id,"owner":seat(owner)});
+        if tapped {
+            helper["tapped"] = json!(true);
+        }
         if controller != owner {
             helper["controller"] = json!(seat(controller));
         }
         battlefield.push(helper);
+        if needs_attacker {
+            battlefield
+                .push(json!({"id":"attacker","card":aux.card_def_id,"owner":"p1","tapped":true}));
+        }
         hashes.insert(aux.card_def_id, aux.definition_hash);
         if plan.destination == ZoneKind::Battlefield {
             result.push("target");
         }
     }
-    let abilities = plan
-        .result
-        .abilities
+    // Registration observes the entrant before the first state-based actions. The
+    // exported scenario also observes its subsequent move to the graveyard.
+    let dies = !plan.placement
+        && plan.destination == ZoneKind::Battlefield
+        && plan.result.card_types.contains("Creature")
+        && plan
+            .result
+            .toughness
+            .as_ref()
+            .and_then(fineprint_core::layers::literal_of)
+            .is_some_and(|n| n <= 0);
+    let exiled = plan.destination == ZoneKind::Graveyard
+        && plan.result.abilities.iter().any(|a| matches!(a, AbilityAST::Keyword(k) if matches!(k.keyword.as_str(), "REBOUND" | "PARADIGM")));
+    let observed = if dies {
+        &definition.faces[0].abilities
+    } else {
+        &plan.result.abilities
+    };
+    let abilities = observed
         .iter()
         .map(|a| match a {
             AbilityAST::Keyword(k) => fineprint_core::layers::keyword_id(&k.keyword),
@@ -126,7 +182,11 @@ fn generate(
             step("p2", "PASS_PRIORITY"),
         ]
     };
-    let destination = if plan.destination == ZoneKind::Graveyard {
+    let destination = if exiled {
+        json!({"kind":"zone","zone":"exile","owner":"p1","contents":["subject"]})
+    } else if dies {
+        json!({"kind":"zone","zone":"graveyard","owner":"p1","contents":["subject"]})
+    } else if plan.destination == ZoneKind::Graveyard {
         json!({"kind":"zone","zone":"graveyard","owner":"p1","contents":result})
     } else {
         json!({"kind":"zone","zone":"battlefield","order":"any","contents":result})
@@ -139,7 +199,9 @@ fn generate(
             change("HAND", "STACK"),
             change(
                 "STACK",
-                if plan.destination == ZoneKind::Graveyard {
+                if exiled {
+                    "EXILE"
+                } else if plan.destination == ZoneKind::Graveyard {
                     "GRAVEYARD"
                 } else {
                     "BATTLEFIELD"
@@ -147,6 +209,9 @@ fn generate(
             ),
         ]
     };
+    if dies {
+        events.push(change("BATTLEFIELD", "GRAVEYARD"));
+    }
     if !battlefield.is_empty() && plan.result.subtypes.contains("Aura") {
         events.push(json!({"type":"ATTACH","fields":{"attachment":"subject","target":"target"}}));
     }
@@ -164,6 +229,10 @@ fn generate(
             {"kind":"characteristics","object":"subject","expect":{"types":plan.result.card_types,"abilities":abilities}}
         ]
     });
+    if combat {
+        doc["turn"]["phase"] = json!("COMBAT");
+        doc["turn"]["step"] = json!("DECLARE_BLOCKERS");
+    }
     if plan.placement {
         doc["players"] = json!([{"id":"p1","life":20},{"id":"p2","life":20}]);
         doc["priority"] = Value::Null;
@@ -180,7 +249,7 @@ fn generate(
             doc["battlefield"] = json!([{"id":"subject","card":id,"owner":"p1"}]);
         }
     }
-    if shares_graveyard {
+    if shares_graveyard && !exiled {
         doc["assertions"]
             .as_array_mut()
             .ok_or("missing assertions")?

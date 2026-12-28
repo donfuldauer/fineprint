@@ -279,7 +279,7 @@ fn activated_snapshots() {
     );
     assert_eq!(loyalty["isLoyalty"], true);
     let mana = parse("{T}: Add {G}.");
-    assert!(!mana.fully_parsed());
+    assert!(mana.fully_parsed());
     let parsed = &mana.abilities[0][0];
     assert!(parsed.residue.is_empty());
     assert_eq!(parsed.required_native, ["native.mana.add"]);
@@ -439,4 +439,320 @@ fn modal_snapshots() {
         "Target creature gets +1/+1 until it folds.",
         "Choose a dubious type.",
     ]);
+}
+
+/// REQ-ING-006. A replacement changes the entry event, not the permanent afterwards.
+#[test]
+fn entry_and_attachment_effects() {
+    for text in [
+        "This land enters tapped.",
+        "This artifact enters the battlefield tapped.",
+    ] {
+        let node = snapshot(text);
+        assert_eq!(
+            node["match"],
+            json!({"event":"ENTERS","affected":{"ref":"SELF"}})
+        );
+        assert_eq!(
+            node["replaceWith"],
+            json!([{"op":"MODIFY_EVENT","set":{"tapped":true}}])
+        );
+    }
+    let aura = snapshot("Enchanted creature gets -2/-3.");
+    assert_eq!(aura["effects"][0]["affected"]["ref"], "ENCHANTED");
+    assert_eq!(aura["effects"][0]["modification"]["toughness"], -3);
+    let equipment = snapshot("Equipped creature gets +1/+3 and has flying.");
+    for index in 0..2 {
+        assert_eq!(equipment["effects"][index]["affected"]["ref"], "EQUIPPED");
+    }
+    assert_eq!(
+        equipment["effects"][1]["modification"]["ability"]["keyword"],
+        "FLYING"
+    );
+    reject(&[
+        "This land enters tapped unless you control a creature.",
+        "Equipped creature gets +1/+1 and has unknown.",
+    ]);
+}
+
+/// REQ-ING-006. Effects shared by triggers, activations and optional spell instructions.
+#[test]
+fn ordered_effects_preserve_choices_and_target_slots() {
+    let ability = snapshot("When this creature enters, draw three cards, then discard two cards.");
+    assert_eq!(ability["kind"], "TRIGGERED");
+    assert_eq!(
+        ability["effect"],
+        json!([
+            {"op":"DRAW","count":{"LITERAL":3},"player":{"ref":"CONTROLLER"}},
+            {"op":"DISCARD","count":{"LITERAL":2},"player":{"ref":"CONTROLLER"}}
+        ])
+    );
+    let optional =
+        snapshot("At the beginning of your upkeep, you may tap target artifact or enchantment.");
+    assert_eq!(optional["effect"][0]["op"], "MAY");
+    assert_eq!(
+        optional["effect"][0]["body"][0],
+        json!({"op":"TAP_OR_UNTAP","action":"TAP","objects":{"ref":"TARGET","slot":0}})
+    );
+    assert_eq!(optional["targets"][0]["selector"]["op"], "OR");
+    let untap = snapshot("{2}, {T}: Untap target creature with flying.");
+    assert_eq!(untap["effect"][0]["action"], "UNTAP");
+    assert_eq!(
+        untap["targets"][0]["selector"]["conditions"][1],
+        json!({"pred":"HAS_KEYWORD","keyword":"FLYING"})
+    );
+    let mill = snapshot("Target opponent mills six cards.");
+    assert_eq!(mill["effect"][0]["op"], "MILL");
+    assert_eq!(
+        mill["targets"][0]["selector"]["conditions"][1],
+        json!({"pred":"SAME_AS","ref":"EACH_OPPONENT"})
+    );
+    let scry = snapshot("When this creature enters, scry 3, then draw a card.");
+    assert_eq!(scry["effect"][0]["op"], "REMEMBER");
+    assert_eq!(scry["effect"][3]["op"], "DRAW");
+    assert_eq!(
+        snapshot("Surveil 2. Draw a card.")["effect"][4]["op"],
+        "DRAW"
+    );
+    let modal = snapshot("Choose one or both —\n• You may discard a card.\n• Tap target creature.");
+    assert_eq!(modal["modes"]["max"], 2);
+    assert_eq!(modal["modes"]["min"], 1);
+    assert_eq!(modal["modes"]["modes"][0]["effect"][0]["op"], "MAY");
+    reject(&[
+        "Draw a card, then fold a card.",
+        "Draw a card, then discard two cards at random.",
+        "You may sacrifice a creature. If you do, draw two cards.",
+        "Tap or untap target creature.",
+        "Tap target creature without an ability.",
+        "Choose one or both —\n• Draw a card.\n• Draw two cards.\n• Draw three cards.",
+    ]);
+}
+
+/// REQ-ING-006. Explicit zone, owner, restrictions and optional counters.
+#[test]
+fn movement_and_countering_snapshots() {
+    let counter = snapshot("Counter target spell unless its controller pays {3}.");
+    assert_eq!(
+        counter["effect"][0],
+        json!({"op":"COUNTER_SPELL","objects":{"ref":"TARGET","slot":0},"unless":[{"cost":"PAY_MANA","mana":"{3}"}]})
+    );
+    assert_eq!(
+        counter["targets"][0]["selector"],
+        json!({"zones":["STACK"],"pred":"IS_CARD_OR_TOKEN"})
+    );
+    assert_eq!(
+        snapshot("Counter target instant or sorcery spell.")["targets"][0]["selector"]["op"],
+        "OR"
+    );
+    assert_eq!(
+        snapshot("Counter target noncreature spell.")["targets"][0]["selector"]["op"],
+        "NOT"
+    );
+    let bounce = snapshot("Return target tapped creature to its owner's hand.");
+    assert_eq!(
+        bounce["targets"][0]["selector"]["zones"],
+        json!(["BATTLEFIELD"])
+    );
+    assert_eq!(bounce["effect"][0]["toZone"], "HAND");
+    let recover = snapshot("Return target creature card from your graveyard to your hand.");
+    assert_eq!(
+        recover["targets"][0]["selector"],
+        json!({"zones":["GRAVEYARD"],"op":"AND","conditions":[
+        {"pred":"OWNED_BY","player":{"ref":"CONTROLLER"}},{"pred":"IS_CREATURE"}]})
+    );
+    let wipe = snapshot("Destroy all artifacts. They can't be regenerated.");
+    assert_eq!(wipe["effect"][0]["noRegeneration"], true);
+    assert_eq!(
+        snapshot("{2}: Regenerate this creature.")["effect"][0],
+        json!({"op":"REGENERATE","objects":{"ref":"SELF"}})
+    );
+    let sacrifice = snapshot("Each player sacrifices an artifact.");
+    assert_eq!(sacrifice["effect"][0]["op"], "SACRIFICE");
+    assert_eq!(sacrifice["effect"][0]["player"]["players"], "ALL_PLAYERS");
+    assert_eq!(
+        snapshot("Sacrifice this creature.")["effect"][0]["selector"]["ref"],
+        "SELF"
+    );
+    let mana = snapshot("Add {R}{G}{G}.");
+    assert_eq!(mana["effect"][0]["params"]["mana"], "{R}{G}{G}");
+    assert_eq!(mana["kind"], "SPELL");
+    assert_eq!(snapshot("{T}: Add {C}{C}.")["isManaAbility"], true);
+    reject(&[
+        "Counter target land spell.",
+        "Counter target spell unless its controller pays {QW}.",
+        "Return target card from an opponent's graveyard to your hand.",
+        "Add {W}{S}.",
+        "Add {U}. Spend this mana only on instants.",
+    ]);
+}
+
+/// REQ-ING-006. Compound buffs use one target and retain duration and grant layers.
+#[test]
+fn layered_temporaries_and_event_subjects() {
+    let ability =
+        snapshot("Target creature gets +3/+2 and gains haste and trample until end of turn.");
+    assert_eq!(ability["targets"].as_array().unwrap().len(), 1);
+    let changes = ability["effect"][0]["effects"].as_array().unwrap();
+    assert_eq!(changes.len(), 3);
+    assert!(
+        changes
+            .iter()
+            .all(|change| change["affected"] == json!({"ref":"TARGET","slot":0}))
+    );
+    assert_eq!(changes[1]["modification"]["ability"]["keyword"], "HASTE");
+    assert_ne!(
+        changes[1]["modification"]["ability"]["abilityId"],
+        changes[2]["modification"]["ability"]["abilityId"]
+    );
+    let group = snapshot("Other creatures you control gain first strike until end of turn.");
+    assert_eq!(
+        group["effect"][0]["effects"][0]["affected"]["conditions"][2]["op"],
+        "NOT"
+    );
+    let event = |text: &str| snapshot(text)["trigger"]["event"].clone();
+    assert_eq!(
+        event("Whenever you gain life, draw two cards."),
+        json!({"kind":"LIFE_GAINED","subject":{"ref":"CONTROLLER"}})
+    );
+    assert_eq!(
+        event("Whenever an opponent casts a noncreature spell, you gain 2 life.")["subject"]["conditions"]
+            [1],
+        json!({"pred":"CONTROLLED_BY","player":{"ref":"EACH_OPPONENT"}})
+    );
+    assert_eq!(
+        event("Whenever this creature deals combat damage to a player, draw two cards.")["filters"],
+        json!({"combat":true,"recipient":{"pred":"IS_PLAYER"}})
+    );
+    assert_eq!(
+        event("Whenever a land enters under your control, you gain 3 life.")["subject"]["conditions"]
+            [1]["player"]["ref"],
+        "CONTROLLER"
+    );
+    assert_eq!(
+        snapshot("When you cast this spell, draw a card.")["functionsIn"],
+        json!(["STACK"])
+    );
+    assert_eq!(
+        snapshot("At the beginning of combat on your turn, you may draw two cards.")["trigger"]["step"],
+        "BEGINNING_OF_COMBAT"
+    );
+    reject(&[
+        "Target creature gains haste and something else until end of turn.",
+        "Whenever an opponent casts this spell, draw a card.",
+    ]);
+}
+
+/// REQ-ING-006. Every permitted output uses the same tap cost, excluding the others.
+#[test]
+fn tap_for_a_choice_of_mana() {
+    for (line, expected) in [
+        ("{T}: Add {U} or {R}.", vec!["{U}", "{R}"]),
+        ("{T}: Add {C}, {G}, or {R}.", vec!["{C}", "{G}", "{R}"]),
+        (
+            "{T}: Add one mana of any color.",
+            vec!["{W}", "{U}", "{B}", "{R}", "{G}"],
+        ),
+    ] {
+        let p = parse(line);
+        assert!(p.fully_parsed());
+        let abilities = json!(p.abilities[0][0].ast);
+        let list = abilities.as_array().unwrap();
+        assert_eq!(list.len(), expected.len());
+        for (node, mana) in list.iter().zip(expected) {
+            assert_eq!(node["cost"], json!([{"cost":"TAP_SOURCE"}]));
+            assert_eq!(node["effect"][0]["params"]["mana"], mana);
+        }
+    }
+    reject(&[
+        "{T}: Add {R} or {R}.",
+        "{T}: Add {U} or {G}. Activate only once each turn.",
+        "{T}: Add {G} or {Z}.",
+    ]);
+}
+
+/// REQ-ING-006, REQ-ING-010. The fixture builder and the exported scenario agree.
+#[test]
+fn compiled_effects_pass_the_registered_and_standalone_trials() {
+    let config = TokenizerConfig::default();
+    let grammar = Grammar::new(RulesVocabulary::bundled().unwrap(), &config);
+    let mut errors = vec![];
+    for text in [
+        "Counter target spell.",
+        "Counter target instant or sorcery spell.",
+        "Counter target noncreature spell unless its controller pays {4}.",
+        "Return target creature card from your graveyard to your hand.",
+        "Return target card from your graveyard to your hand.",
+        "Tap target creature with flying.",
+        "Untap target tapped artifact.",
+        "Destroy target artifact or enchantment.",
+        "Target opponent mills four cards.",
+        "Target opponent discards three cards.",
+        "Surveil 2. Draw a card.",
+        "Scry 2, then draw a card.",
+        "Draw two cards, then discard a card.",
+        "Target creature gets +2/+3 and gains flying until end of turn.",
+        "You may tap target creature.",
+        "Add {B}{R}{R}.",
+    ] {
+        let built = crate::status::build(
+            &[record(text)],
+            &grammar,
+            &Default::default(),
+            &Default::default(),
+        )
+        .unwrap();
+        let card = built.definitions.values().next().unwrap();
+        if card.support_status != fineprint_dsl::card::SupportStatus::AutoParsed {
+            errors.push(format!("{text}: {:?}, {:?}", built.issues, card.known_gaps));
+        } else if let Err(message) = crate::tests::run_smoke(card) {
+            errors.push(format!("{text}: {message}"));
+        }
+    }
+    assert!(errors.is_empty(), "{}", errors.join("\n"));
+}
+
+/// REQ-ING-006. Keep pronouns local to an unambiguous self trigger and preserve the search destination.
+#[test]
+fn trigger_anaphora_and_library_movements() {
+    let entry = snapshot("When this creature enters, it deals 6 damage to any target.");
+    assert_eq!(entry["effect"][0]["source"], json!({"ref":"SELF"}));
+    let attack = snapshot("Whenever this creature attacks, it gets +4/+3 until end of turn.");
+    assert_eq!(
+        attack["effect"][0]["effects"][0]["affected"],
+        json!({"ref":"SELF"})
+    );
+    let search = snapshot("Search your library for a card, put it into your hand, then shuffle.");
+    assert_eq!(
+        search["effect"][0]["selector"],
+        json!({"zones":["LIBRARY"]})
+    );
+    assert_eq!(search["effect"][0]["toZone"], "HAND");
+    assert_eq!(search["effect"][1]["op"], "SHUFFLE");
+    let fetch = snapshot(
+        "Search your library for an artifact card, put it onto the battlefield, then shuffle.",
+    );
+    assert_eq!(fetch["effect"][0]["selector"]["value"]["name"], "Artifact");
+    assert_eq!(fetch["effect"][0]["toZone"], "BATTLEFIELD");
+    let revive = snapshot("Return target artifact card from your graveyard to the battlefield.");
+    assert_eq!(revive["effect"][0]["toZone"], "BATTLEFIELD");
+    assert_eq!(
+        revive["targets"][0]["selector"]["zones"],
+        json!(["GRAVEYARD"])
+    );
+    reject(&[
+        "When another creature enters, it deals 6 damage to any target.",
+        "When this creature attacks, if you control an artifact, it gets +1/+0 until end of turn.",
+        "Search your library for an artifact card, put it onto the battlefield tapped, then shuffle.",
+        "Return target instant card from your graveyard to the battlefield.",
+    ]);
+}
+
+/// REQ-ING-006. Standalone actions also execute when the spell resolves.
+#[test]
+fn standalone_library_actions() {
+    for line in ["Scry 2.", "Surveil 1."] {
+        let ast = snapshot(line);
+        assert_eq!(ast["kind"], "SPELL");
+        assert_eq!(ast["effect"][0]["op"], "REMEMBER");
+    }
 }

@@ -3,9 +3,23 @@
 // https://mozilla.org/MPL/2.0/.
 
 // Core rules. Explicit spaces keep token boundaries significant.
-ability = { SOI ~ (activated | trigger? ~ instructions | static_ability | replacement | optional_pair | choose_word) ~ "."? ~ EOI }
-instructions = { (delayed | effect) ~ (". " ~ (delayed | effect))* }
-effect = _{ draw | life | damage | destroy | exile | put | remove | token | pump | prevent_turn }
+ability = { SOI ~ (activated | add_mana | trigger? ~ instructions | static_ability | replacement | choose_word) ~ "."? ~ EOI }
+instructions = { optional_pair | optional | step_effect ~ ((". then, " | ". " | ", then ") ~ step_effect)* }
+step_effect = _{ delayed | effect | library_action | search }
+search = { "search your library for " ~ ("a card, put it into your hand" | ("a " | "an ") ~ permanent_card ~ " card, put it onto the battlefield") ~ ", then shuffle" ~ " your library"? }
+optional = { "you may " ~ effect }
+library_action = { ("scry " | "surveil ") ~ integer }
+effect = _{ draw | life | discard_cards | mill | damage | destroy | exile | put | remove | token | pump | prevent_turn | tap_object | regenerate | bounce | recover | reanimate | counter_spell | sacrifice_effect }
+discard_cards = { (player ~ " discards " | "discard ") ~ quantity ~ " card" ~ "s"? }
+mill = { (player ~ " mills " | "mill ") ~ quantity ~ " card" ~ "s"? }
+tap_object = { ("tap " | "untap ") ~ subject }
+regenerate = { "regenerate " ~ subject }
+bounce = { "return " ~ subject ~ " to its owner's hand" }
+recover = { "return " ~ yard_target ~ " from your graveyard to your hand" }
+reanimate = { "return target " ~ permanent_card ~ " card from your graveyard to the battlefield" }
+permanent_card = { "creature" | "land" | "artifact" | "enchantment" | "battle" | "luminary" }
+counter_spell = { "counter " ~ spell_target ~ (" unless its controller pays " ~ mana)? }
+sacrifice_effect = { (player ~ " sacrifices " | "sacrifice ") ~ ("~" | article ~ permanent) }
 integer = @{ ASCII_DIGIT+ }
 number = @{ "x" | ASCII_DIGIT+ | "one" | "two" | "three" | "four" | "five" | "six" | "seven" | "eight" | "nine" | "ten" }
 quantity = @{ "an" | "a" | number }
@@ -14,14 +28,18 @@ life = { (player ~ " " | "you ")? ~ (gain | lose) ~ " " ~ number ~ " life" }
 gain = { "gain" ~ "s"? }
 lose = { "lose" ~ "s"? }
 damage = { ("~ deals " | "deal ") ~ number ~ " damage to " ~ recipient }
-destroy = { "destroy " ~ object }
+destroy = { "destroy " ~ object ~ no_regen? }
+no_regen = { ". " ~ ("it" | "they") ~ " can't be regenerated" }
 exile = { "exile " ~ object }
 kind = @{ "+1/+1" | "-1/-1" | "first strike" | "double strike" | ASCII_ALPHA+ }
 counter = _{ quantity ~ " " ~ kind ~ " counter" ~ "s"? }
 put = { "put " ~ counter ~ " on " ~ subject }
 remove = { "remove " ~ counter ~ " from " ~ subject }
 signed = @{ ("+" | "-") ~ ASCII_DIGIT+ }
-pump = { (creature | self_ref) ~ (" gets " | " get ") ~ signed ~ "/" ~ signed ~ " " ~ duration }
+pump = { (creature | self_ref | creature_group) ~ (stats ~ (" and " ~ grants)? | " " ~ grants) ~ " " ~ duration }
+stats = { (" gets " | " get ") ~ signed ~ "/" ~ signed }
+grants = { ("gains " | "gain ") ~ granted ~ (" and " ~ granted)? }
+creature_group = { "other "? ~ "creatures" ~ controller? }
 self_ref = { "~" }
 word = @{ (ASCII_ALPHA | "-" | "'")+ }
 color = { "white" | "blue" | "black" | "red" | "green" | "colorless" }

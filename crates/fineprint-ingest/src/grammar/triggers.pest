@@ -2,14 +2,19 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
-trigger = { (event | phase) ~ ", " ~ intervening? }
+trigger = { (event | player_event | phase) ~ ", " ~ intervening? }
 event = { ("when " | "whenever ") ~ event_subject ~ " " ~ event_verb }
-event_subject = { "~" | (article | batch) ~ permanent ~ "s"? ~ controller? }
+event_subject = { "~" | (article | batch) ~ (qualified | permanent) ~ "s"? ~ controller? }
 article = { "a " | "an " | "another " }
 batch = { "one or more " ~ "other "? }
-event_verb = { ("enter" ~ "s"? ~ " the battlefield"?) | "dies" | "die" | ("attack" ~ "s"?) | ("block" ~ "s"?) | ("leave" ~ "s"? ~ " the battlefield") }
-phase = { "at the beginning of " ~ whose ~ step }
-whose = { "your " | "each " | "each opponent's " }
+event_verb = { ("enter" ~ "s"? ~ " the battlefield"? ~ entry_controller?) | "dies" | "die" | ("attack" ~ "s"? ~ " alone"?) | ("block" ~ "s"?) | ("leave" ~ "s"? ~ " the battlefield") | ("deal" ~ "s"? ~ " combat damage to a player") | ("become" ~ "s"? ~ (" tapped" | " untapped" | " blocked")) }
+entry_controller = { " under your control" | " under an opponent's control" }
+player_event = { ("when " | "whenever ") ~ actor ~ " " ~ player_action }
+actor = { "you" | "an opponent" | "a player" }
+player_action = { ("gain" ~ "s"? ~ " life") | ("lose" ~ "s"? ~ " life") | ("draw" ~ "s"? ~ " a card") | ("discard" ~ "s"? ~ " a card") | ("cast" ~ "s"? ~ " " ~ ("~" | ("a " | "an ") ~ (spell_kind ~ " ")? ~ "spell")) }
+phase = { "at the beginning of " ~ (combat_turn | whose ~ step) }
+combat_turn = { "combat on " ~ ("your turn" | "each turn" | "each opponent's turn") }
+whose = { "your " | "each opponent's " | "each " }
 step = { "upkeep" | "draw step" | "end step" | "combat" }
 intervening = { "if " ~ condition ~ ", " }
 condition = { "you control " ~ article ~ permanent }

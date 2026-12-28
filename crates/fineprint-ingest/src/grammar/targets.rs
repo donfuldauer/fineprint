@@ -32,6 +32,13 @@ pub(super) fn controlled(by: &str) -> Value {
 }
 
 pub(super) fn filter(text: &str, another: bool) -> Option<Value> {
+    let (text, quality) = if let Some((t, word)) = text.split_once(" with ") {
+        (t, Some((word, false)))
+    } else if let Some((t, word)) = text.split_once(" without ") {
+        (t, Some((word, true)))
+    } else {
+        (text, None)
+    };
     let (text, controller) = if let Some(t) = text.strip_suffix(" you control") {
         (t, Some("CONTROLLER"))
     } else if let Some(t) = text
@@ -42,8 +49,25 @@ pub(super) fn filter(text: &str, another: bool) -> Option<Value> {
     } else {
         (text, None)
     };
-    let (qualifier, kind) = text.split_once(' ').unwrap_or(("", text));
-    let mut conditions = vec![permanent(kind)?];
+    let (qualifier, predicate) = if let Some((left, right)) = text.split_once(" or ") {
+        (
+            "",
+            json!({"op":"OR","conditions":[permanent(left)?,permanent(right)?]}),
+        )
+    } else {
+        let (qualifier, kind) = text.split_once(' ').unwrap_or(("", text));
+        (qualifier, permanent(kind)?)
+    };
+    let mut conditions = vec![predicate];
+    if let Some((word, negate)) = quality {
+        let predicate =
+            json!({"pred":"HAS_KEYWORD","keyword":word.replace(' ', "_").to_ascii_uppercase()});
+        conditions.push(if negate {
+            json!({"op":"NOT","condition":predicate})
+        } else {
+            predicate
+        });
+    }
     if !qualifier.is_empty() {
         conditions.push(match qualifier {
             "nonland" | "noncreature" => {
@@ -71,6 +95,28 @@ pub(super) fn filter(text: &str, another: bool) -> Option<Value> {
     Some(selector)
 }
 
+// Card types on the stack and in a graveyard don't denote battlefield permanents.
+fn typed_card(text: &str) -> Option<Value> {
+    Some(match text {
+        "" => json!({"pred":"IS_CARD_OR_TOKEN"}),
+        "instant" => card_type("Instant"),
+        "sorcery" => card_type("Sorcery"),
+        word => permanent(word)?,
+    })
+}
+
+pub(super) fn spell_filter(text: &str) -> Option<Value> {
+    let mut selector = if let Some((left, right)) = text.split_once(" or ") {
+        json!({"op":"OR","conditions":[typed_card(left)?,typed_card(right)?]})
+    } else if let Some(kind) = text.strip_prefix("non") {
+        json!({"op":"NOT","condition":typed_card(kind)?})
+    } else {
+        typed_card(text)?
+    };
+    selector["zones"] = json!(["STACK"]);
+    Some(selector)
+}
+
 impl Targets {
     // CR 115.2, 115.4, 109.2. A player is not in a zone. Restrict just the
     // object arm of the mixed selector to permanents.
@@ -79,6 +125,15 @@ impl Targets {
         let selector = match target {
             "~" => return Some(json!({"ref":"SELF"})),
             "target player" => json!({"pred":"IS_PLAYER"}),
+            "target opponent" => json!({"op":"AND","conditions":[
+                {"pred":"IS_PLAYER"},{"pred":"SAME_AS","ref":"EACH_OPPONENT"}
+            ]}),
+            "creatures" | "creatures you control" | "creatures your opponents control" => {
+                return filter(target, false);
+            }
+            group if group.starts_with("other creatures") => {
+                return filter(group.strip_prefix("other ")?, true);
+            }
             "each player" => return Some(json!({"players":"ALL_PLAYERS"})),
             "each opponent" => return Some(json!({"ref":"EACH_OPPONENT"})),
             "any target" => json!({"op":"OR", "conditions":[
@@ -105,7 +160,16 @@ impl Targets {
                 } else {
                     (false, target)
                 };
-                filter(rest.strip_prefix("target ")?, another)?
+                let kind = rest.strip_prefix("target ")?;
+                if let Some(spell) = kind.strip_suffix("spell") {
+                    spell_filter(spell.trim_end())?
+                } else if let Some(card) = kind.strip_suffix("card") {
+                    json!({"zones":["GRAVEYARD"],"op":"AND","conditions":[
+                        {"pred":"OWNED_BY","player":{"ref":"CONTROLLER"}},typed_card(card.trim_end())?
+                    ]})
+                } else {
+                    filter(kind, another)?
+                }
             }
         };
         let slot = self.0.len();

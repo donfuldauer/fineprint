@@ -383,3 +383,63 @@ fn source_variant_names() {
         assert_eq!(report.unsupported, BTreeSet::from([name.to_owned()]));
     }
 }
+
+/// REQ-ING-005. Keep player restrictions distinct from a permanent's controller.
+#[test]
+fn enchant_host_restrictions() {
+    let b = binder();
+    let registry = KeywordRegistry::with_all();
+    let host = |s: &str| {
+        let Binding::Ability(k) = b.bind(s, "a") else {
+            panic!("{s}")
+        };
+        registry.expand(&k).unwrap();
+        k.params.unwrap()["object"].clone()
+    };
+    let ours = host("Enchant creature you control");
+    assert!(ours.get("player").is_none());
+    assert_eq!(
+        ours["conditions"][1],
+        json!({"pred":"CONTROLLED_BY","player":{"ref":"CONTROLLER"}})
+    );
+    let theirs = host("Enchant artifact or land an opponent controls");
+    assert_eq!(theirs["conditions"][0]["op"], "OR");
+    assert_eq!(theirs["conditions"][1]["player"]["ref"], "EACH_OPPONENT");
+    assert_eq!(host("Enchant opponent")["player"]["ref"], "EACH_OPPONENT");
+    assert_eq!(host("Enchant permanent")["pred"], "IS_PERMANENT");
+    assert_eq!(
+        host("Enchant nonland permanent")["conditions"][1]["op"],
+        "NOT"
+    );
+    assert_eq!(
+        host("Enchant basic land")["conditions"][1]["pred"],
+        "HAS_SUPERTYPE"
+    );
+    assert_eq!(
+        host("Enchant tapped creature")["conditions"][1]["pred"],
+        "TAPPED"
+    );
+    assert_eq!(
+        host("Enchant creature without flying")["conditions"][1]["op"],
+        "NOT"
+    );
+    assert_eq!(
+        host("Enchant creature with flying")["conditions"][1]["keyword"],
+        "FLYING"
+    );
+    assert!(matches!(
+        b.bind("Enchant creature or unknown thing", "a"),
+        Binding::InvalidParameters(_)
+    ));
+}
+
+/// REQ-ING-005. Source tags must agree with the actual ability or token text.
+#[test]
+fn corroborated_annotations_are_not_unknown_abilities() {
+    let b = binder();
+    let tags = ["Treasure".to_owned(), "Synthetic".to_owned()];
+    let present = b.card(&[face("Synthetic — Create a Treasure token.")], &tags);
+    assert!(present.unsupported.is_empty(), "{present:?}");
+    let absent = b.card(&[face("Draw a card.")], &tags);
+    assert_eq!(absent.unsupported,BTreeSet::from(tags));
+}

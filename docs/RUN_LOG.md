@@ -1291,3 +1291,12 @@ merges get their own rows. Fable uses carry the classifier's evidence in Notes.
 | — | #421 | work-verifier | T1 | 7 | fail | fail @ eb62929a: 226562 comparisons without a difference to main, suite 12143 and all coverage floors pass, 12 mutations caught; doc tests, full-recompute, differential, scenarios and golden replays left for the final commit | Forks for two players could share a key, and the save of one then showed the other's answer in the checkpoint (24 of 24, 0 on main) |
 | — | #421 | Fixer | T2 | 11 | done | 226562 comparisons with main: none differs only on the branch, none only on main; 90 mutations caught; 257 library and 128 black-box tests pass | The key of a fork names all that its checkpoint depends on, viewers included. Three more collisions found and closed. Filed: #511 |
 | — | #421 | work-verifier | T1 | 8 | pass | pass @ b94e5072 and @ c5797393 (merge with #450): all gates and coverage floors pass, suite 12153, full-recompute 12166, 270 scenarios, golden replays ×10, differential; 25 mutations caught | 226562 comparisons with main and 38684 on the merge without a one-sided difference; a random hunt over 202513 forks found no key with two checkpoints. On the merge a targeted check, not every gate |
+
+## User request — improve parsing and live execution of card instructions
+
+P4 T2, Codex. Compared an offline client build to its recorded diagnostics.
+Separated incomplete grammar, host capability, and scenario setup. Used generated
+synthetic checks for costs, ordered actions, targets, entry and replay. Replaced
+obsolete refusal expectations for newly payable tap costs with positive live
+tests and negative controls for unpayable inputs (P2 R10). No bulk records or
+compiled databases enter source control. See the pull request for validation.

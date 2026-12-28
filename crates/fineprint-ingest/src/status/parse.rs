@@ -108,7 +108,7 @@ pub(super) fn candidate(
                 }
                 gaps.push(gap);
             }
-            if !output.required_native.is_empty() || !output.mode_costs.is_empty() {
+            if !output.supports_native() || !output.mode_costs.is_empty() {
                 gaps.push(format!("f{i}a{a}: unsupported operations"));
             }
             abilities.extend_from_slice(&output.ast);

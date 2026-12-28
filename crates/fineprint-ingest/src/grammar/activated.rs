@@ -93,3 +93,25 @@ pub(super) fn activation<'a>(pair: Pair<'a, Rule>, envelope: &mut Value) -> Opti
     }
     Some(body)
 }
+
+/// A printed choice of output is a set of mutually exclusive actions on the same
+/// source. Only expand simple tap abilities. Limits, conditional output and
+/// spending restrictions need shared state and must keep their residue.
+pub(super) fn tap_outputs(text: &str) -> Option<Vec<&str>> {
+    const COLORS: [&str; 5] = ["{w}", "{u}", "{b}", "{r}", "{g}"];
+    let output = text.strip_suffix('.').unwrap_or(text).strip_prefix("{t}: add ")?;
+    if output == "one mana of any color" {
+        return Some(COLORS.to_vec());
+    }
+    let (head, last) = output.rsplit_once(" or ")?;
+    let mut choices = if let Some(list) = head.strip_suffix(',') {
+        let list = list.split(", ").collect::<Vec<_>>();
+        if list.len() < 2 { return None; }
+        list
+    } else {
+        vec![head]
+    };
+    choices.push(last);
+    let mut seen = std::collections::BTreeSet::new();
+    choices.iter().all(|s| (*s == "{c}" || COLORS.contains(s)) && seen.insert(*s)).then_some(choices)
+}

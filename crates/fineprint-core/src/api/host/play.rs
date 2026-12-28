@@ -34,7 +34,7 @@ const MAX_MANA_UNITS: usize = 4096;
 /// Why the live host can't run an activated ability as a mana ability
 /// ([`World::fixed_production`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum NoMana<'a> {
+pub(in crate::api) enum NoMana<'a> {
     /// It isn't declared as one.
     NotMana,
     Loyalty,
@@ -1057,7 +1057,9 @@ impl World {
     /// The mana that the activated mana ability `a` makes, one unit per symbol. This is the only
     /// judge of such an ability, here and at registration (REQ-ING-008). It is asked very often, so
     /// the reason is only described by [`NoMana::describe`].
-    pub(super) fn fixed_production(a: &ActivatedAbilityAST) -> Result<Vec<ManaType>, NoMana<'_>> {
+    pub(in crate::api) fn fixed_production(
+        a: &ActivatedAbilityAST,
+    ) -> Result<Vec<ManaType>, NoMana<'_>> {
         if a.base.is_mana_ability != Some(true) {
             return Err(NoMana::NotMana);
         }
@@ -1075,6 +1077,14 @@ impl World {
         };
         match a.cost.as_slice() {
             [CostAST::TapSource] => {}
+            [CostAST::PayMana { mana }, CostAST::TapSource]
+                if Self::fixed_input(mana).is_some() => {}
+            [
+                CostAST::TapSource,
+                CostAST::PayLife {
+                    amount: fineprint_dsl::expr::ValueExpressionAST::Literal(n),
+                },
+            ] if *n > 0 => {}
             [cost] | [CostAST::TapSource, cost] | [cost, CostAST::TapSource] if itself(cost) => {}
             costs => {
                 let payable = |cost: &CostAST| *cost == CostAST::TapSource || itself(cost);
@@ -1193,6 +1203,7 @@ impl World {
                 let name = &a.base.ability_id;
                 if (!perm.status().tapped || !a.cost.contains(&CostAST::TapSource))
                     && Self::fixed_production(&a).is_ok()
+                    && self.mana_input_available(p, &a.cost)
                     && casting::check_activation(
                         &CastRequest {
                             caster: p,

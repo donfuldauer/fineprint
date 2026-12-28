@@ -353,6 +353,25 @@ impl<'a> Binder<'a> {
     pub fn card(&self, faces: &[TokenizedFace], keywords: &[String]) -> Report {
         let mut report = Report::default();
         let mut source = BTreeSet::new();
+        // Source metadata also labels ability words and predefined tokens.
+        // Only classify these as annotations when the text corroborates them.
+        // The grammar still has to account for the entire instruction.
+        let mut annotations = BTreeSet::new();
+        for ability in faces.iter().flat_map(|face| &face.abilities) {
+            if let Some(anchor) = &ability.anchor {
+                annotations.insert(anchor.to_ascii_lowercase());
+            }
+            let line = render_tokens(&ability.body.tokens, SELF_REF_PLACEHOLDER).to_ascii_lowercase();
+            let words = line.split(|c: char| !c.is_alphabetic()).filter(|word| !word.is_empty());
+            let mut previous = "";
+            for word in words {
+                if matches!(word, "token" | "tokens")
+                    && self.vocab.predefined_tokens.iter().any(|token| token.name.eq_ignore_ascii_case(previous)) {
+                    annotations.insert(previous.to_owned());
+                }
+                previous = word;
+            }
+        }
         for name in keywords {
             let key = name.trim().to_ascii_lowercase();
             let id = self
@@ -361,6 +380,9 @@ impl<'a> Binder<'a> {
                 .copied()
                 .or_else(|| self.variant(&key))
                 .unwrap_or(name);
+            if !self.kinds.contains_key(id) && annotations.contains(&key) {
+                continue;
+            }
             if matches!(self.kinds.get(id), None | Some(Kind::Missing)) {
                 report.unsupported.insert(id.to_owned());
             }

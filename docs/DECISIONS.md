@@ -19026,3 +19026,19 @@ The first two are accepted because the game state doesn't say which mode, text o
 - *Sampling the pairs of child and parent cards.* A child game numbers the library cards from top to bottom, so in a fork inside it the real pairs tell the hidden order of the library around it, in the save and the checkpoint. `main` has this leak too. Pairing the cards in the order of the sampled library removes it. But where a public card had gone to a graveyard before the child game, it made the checkpoint of the fork differ in 16 comparisons in which `main` had equal ones, because the sampled library then follows the graveyard. This change must not add such a difference. Left to #494.
 - *The full digest in the key and the save of a determinized fork*, with an exception for modes: then two forks that go on differently have different keys. This was built first. But it also told apart forks that differ in the cards which a delayed trigger captured in another player's hand, in a text that depended on that hand, and in the order of two activated abilities, where `main` doesn't.
 - *Setting `hidden` on requests like a search:* the flag means that the choice itself is secret, its size included, and views, events and clients read it. The fork doesn't need it any more.
+
+## Card ingestion and live mana costs (REQ-ING-006, REQ-ING-008)
+
+A grammar match may use a fixed mana operation when the live adapter supports the
+cost and output. Keep the native requirement in the report and preserve registration
+and scenario checks. Extend coverage for tap plus a fixed input or positive life
+payment. An input must already be in the pool, and the preview evaluates it with
+the same spending restrictions as activation. A source cannot pay with its own
+future output. The former negative cases for these combinations become live
+payment tests. Variable and unpayable combinations remain negative controls.
+
+Only plain tap choices can expand to separate output actions. The shared tap
+cost makes the alternatives exclusive. Text with restrictions or shared limits
+requires a richer representation and stays unresolved. Predefined token tags
+and ability-word metadata require corroborating text. Other unknown keywords
+still prevent promotion. All test data in the repository remains synthetic.
