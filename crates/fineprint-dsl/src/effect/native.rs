@@ -175,7 +175,17 @@ impl ManaProduction {
         {
             return None;
         }
-        let symbols = ManaCostDSL::parse(param("mana")?.as_str()?).ok()?;
+        // CR 903.4. A color chosen for "any color" isn't a printed mana
+        // symbol. Keep the alternatives separate from printed production.
+        let symbols = match (param("mana"), param("chosenColor")) {
+            (Some(mana), None) => ManaCostDSL::parse(mana.as_str()?).ok()?,
+            (None, Some(value)) if id == "native.mana.add" && param("amount").is_none() => {
+                let letter = value.as_str()?.parse::<char>().ok()?;
+                let color = crate::mana::Color::from_letter(letter)?;
+                ManaCostDSL::new(vec![ManaSymbol::Colored(color)]).ok()?
+            }
+            _ => return None,
+        };
         if symbols.symbols().is_empty()
             || !symbols
                 .symbols()
@@ -205,4 +215,20 @@ impl NativeEffectAST {
     pub fn mana_production(&self) -> Option<ManaProduction> {
         ManaProduction::parse(&self.id, self.version.into(), |key| self.params.get(key))
     }
+}
+
+/// REQ-DSL-015, CR 903.4. A chosen color does not carry a printed symbol.
+#[test]
+fn chosen_color_is_one_unambiguous_color() {
+    let mut n = NativeEffectAST::new("native.mana.add", 1);
+    for value in ["", "R", "C", "g", "GU", "{G}"] {
+        n.params.insert("chosenColor".into(), value.into());
+        assert_eq!(n.mana_production().is_some(), value == "R");
+    }
+    n.params.insert("chosenColor".into(), "G".into());
+    n.params.insert("mana".into(), "{U}".into());
+    assert!(n.mana_production().is_none());
+    n.params.remove("mana");
+    n.params.insert("amount".into(), 2.into());
+    assert!(n.mana_production().is_none());
 }

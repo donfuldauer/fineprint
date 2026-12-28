@@ -277,13 +277,30 @@ impl<'a> Grammar<'a> {
                 .into_iter()
                 .map(|symbol| {
                     let action = format!("{id}.mana.{}", &symbol[1..2]);
-                    semantic::compile(
+                    let mut node = semantic::compile(
                         self.vocab,
                         &action,
                         span,
                         None,
                         &format!("{{t}}: add {symbol}."),
-                    )
+                    )?;
+                    if text.contains("one mana of any color") {
+                        let AbilityAST::Activated(ability) = &mut node else {
+                            return None;
+                        };
+                        let [fineprint_dsl::effect::Instruction::NativeEffect(effect)] =
+                            ability.effect.as_mut_slice()
+                        else {
+                            return None;
+                        };
+                        effect.params.remove("mana")?;
+                        effect.params.remove("amount");
+                        effect.params.insert(
+                            "chosenColor".into(),
+                            symbol[1..2].to_ascii_uppercase().into(),
+                        );
+                    }
+                    Some(node)
                 })
                 .collect();
         }

@@ -111,7 +111,23 @@ pub(super) fn candidate(
             if !output.supports_native() || !output.mode_costs.is_empty() {
                 gaps.push(format!("f{i}a{a}: unsupported operations"));
             }
+            let first = abilities.len();
             abilities.extend_from_slice(&output.ast);
+            // CR 901.7, 902.5, 904.8. Supplementary cards function from
+            // the command zone instead of the ordinary permanent default.
+            if matches!(
+                mapping.behavior,
+                LayoutBehavior::Planar | LayoutBehavior::Persona | LayoutBehavior::Scheme
+            ) {
+                use fineprint_dsl::{card::AbilityAST, expr::Zone};
+                for ability in &mut abilities[first..] {
+                    if let AbilityAST::Triggered(trigger) = ability
+                        && trigger.base.functions_in.as_deref() == Some(&[Zone::Battlefield])
+                    {
+                        trigger.base.functions_in = Some(vec![Zone::Command]);
+                    }
+                }
+            }
         }
         // CR 313.6, 313.7: every persona has both modifiers, so a missing one is lost data.
         if mapping.behavior == LayoutBehavior::Persona {

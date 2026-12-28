@@ -660,7 +660,13 @@ fn tap_for_a_choice_of_mana() {
         assert_eq!(list.len(), expected.len());
         for (node, mana) in list.iter().zip(expected) {
             assert_eq!(node["cost"], json!([{"cost":"TAP_SOURCE"}]));
-            assert_eq!(node["effect"][0]["params"]["mana"], mana);
+            let params = &node["effect"][0]["params"];
+            if line.contains("any color") {
+                assert_eq!(params["chosenColor"], &mana[1..2]);
+                assert!(params.get("mana").is_none());
+            } else {
+                assert_eq!(params["mana"], mana);
+            }
         }
     }
     reject(&[

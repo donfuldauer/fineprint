@@ -771,17 +771,56 @@ fn has_zone_effect(a: &StaticAbilityAST, zone: Zone) -> bool {
 /// Each was left out alone.
 pub(crate) type Skipped = BTreeMap<(ObjectId, String), String>;
 
+// CR 613.1. Control and type are known before ability grants and P/T
+// bonuses. Restrict this pass to predicates that cannot read those bonuses.
+fn controlled_selector(a: &StaticAbilityAST) -> Option<&ObjectSelectorAST> {
+    let PredicateAST::Controls {
+        selector: selected,
+        player: None,
+    } = a.base.condition.as_ref()?
+    else {
+        return None;
+    };
+    if !a.effects.iter().all(|e| {
+        matches!(e, StaticEffect::Char(c)
+        if matches!(c.layer, Layer::L6 | Layer::L7c))
+    }) {
+        return None;
+    }
+    match selected.as_ref() {
+        ObjectSelectorAST::Filter(f)
+            if f.count.is_none()
+                && f.ordering.is_none()
+                && f.zones.as_deref().unwrap_or(&[Zone::Battlefield]) == [Zone::Battlefield]
+                && f.predicate.as_deref().is_none_or(supported) =>
+        {
+            Some(selected)
+        }
+        _ => None,
+    }
+}
+
+// A currently false condition has no installed generator. Check the source
+// too, so changes of control and type can turn an inactive bonus on.
+fn needs_values(board: &Board<'_>, game: &GameState) -> bool {
+    game.effect_generators()
+        .values()
+        .any(|link| counts_objects(&link.ability))
+        || board.permanents.ids().into_iter().any(|id| {
+            board.world.base(id).is_some_and(|base| {
+                base.characteristics.abilities.iter().any(|ability|
+                matches!(ability, AbilityAST::Static(a) if controlled_selector(a).is_some()))
+            })
+        })
+}
+
 // CR 611.3, 613.6, 613.7a: install each ability as a group with its source's final stamp.
 // Rebuild after SBA batches so departed sources, text changes and counts never go stale.
 // With `strict` the first ability that can't be carried out is the error. Otherwise only a
 // broken invariant is one, and such abilities are left out one by one.
 pub(crate) fn rebuild(board: &Board<'_>, strict: bool) -> Result<(GameState, Skipped), String> {
     let (game, mut skipped) = install(board, strict, None)?;
-    if !game
-        .effect_generators()
-        .values()
-        .any(|link| counts_objects(&link.ability))
-    {
+    if !needs_values(board, &game) {
         return Ok((game, skipped));
     }
     // CR 613.1, 613.4: a count applied in layer 7 reads its objects after layers 1-6 with every
@@ -814,12 +853,7 @@ fn counts_objects(ability: &AbilityAST) -> bool {
 /// counter change without a zone change left an installed count out of date; `None` if every
 /// installed effect is still correct (the state, its ids included, then stays as it is).
 pub(crate) fn recount(board: &Board<'_>) -> Result<(Option<GameState>, Skipped), String> {
-    if !board
-        .game
-        .effect_generators()
-        .values()
-        .any(|link| counts_objects(&link.ability))
-    {
+    if !needs_values(board, board.game) {
         return Ok((None, Skipped::new()));
     }
     reinstall(board)
@@ -938,7 +972,9 @@ fn install(
                     skipped.insert((source, a.base.ability_id.clone()), why);
                     Ok(())
                 };
-                if a.base.condition.is_some()
+                let gate = controlled_selector(a);
+                if (a.base.condition.is_some()
+                    && (gate.is_none() || source_zone != Zone::Battlefield))
                     || a.base
                         .functions_in
                         .as_deref()
@@ -959,6 +995,25 @@ fn install(
                         .characteristics
                         .rules_text
                 };
+                if let Some(selected) = gate {
+                    let Some(values) = values else { continue };
+                    let cond = PredicateAST::Controls {
+                        selector: Box::new(selector(selected, Zone::Battlefield, &text)?),
+                        player: None,
+                    };
+                    let env = StaticEnv {
+                        board,
+                        values: Some(values),
+                    };
+                    let Some(subject) = env.object(source) else {
+                        continue;
+                    };
+                    if !eval_predicate_object(&env, &ctx, &cond, &subject)
+                        .map_err(|e| unsupported(format!("STATIC control condition: {e}")))?
+                    {
+                        continue;
+                    }
+                }
                 let timestamp = game
                     .timestamps()
                     .object_timestamp(source)

@@ -395,3 +395,112 @@ fn repeatable_costs_consume_exactly_one_payment() {
         assert_eq!(view.players[0].mana_pool[0].amount, 1);
     }
 }
+
+/// REQ-ING-002, CR 903.4. The symbols of the individual actions are not printed on the land.
+#[test]
+fn any_color_production_retains_colorless_identity() {
+    let built = import("{T}: Add one mana of any color.");
+    let land = &built.definitions[ID];
+    assert_eq!(land.color_identity.bits(), 0);
+    assert_eq!(
+        land.support_status,
+        SupportStatus::AutoParsed,
+        "{:?}",
+        built.issues
+    );
+    let mut engine = RulesEngine::new();
+    assert!(
+        engine
+            .register_card_definitions(vec![land.clone()])
+            .rejected
+            .is_empty()
+    );
+    let session = activate(&mut engine);
+    let view = engine
+        .get_player_view(session, Viewer::Player(FIRST))
+        .unwrap();
+    assert_eq!(view.players[0].mana_pool[0].amount, 1);
+    assert!(view.zones.battlefield[0].status.tapped);
+}
+
+/// REQ-LAYER-003. A control condition must track the live battlefield.
+#[test]
+fn control_bonus_appears_and_expires() {
+    const TEST: &str = "00000000-0000-0000-0000-000000000917";
+    const ART: &str = "00000000-0000-0000-0000-000000000918";
+    let raw = [
+        json!({"oracle_id":ID,"name":"Synthetic Source","layout":"normal","type_line":"Land","mana_cost":"","oracle_text":"{T}: Add {C}."}),
+        json!({"oracle_id":TEST,"name":"Synthetic Conditional","layout":"normal","type_line":"Creature","mana_cost":"{2}","power":"2","toughness":"2","oracle_text":"As long as you control an artifact, this creature gets +1/+0 and has flying."}),
+        json!({"oracle_id":ART,"name":"Synthetic Material","layout":"normal","type_line":"Artifact","mana_cost":"{1}","oracle_text":""}),
+    ];
+    let records = raw.map(|r| normalize_card(&r).unwrap());
+    let config = TokenizerConfig::default();
+    let grammar = Grammar::new(RulesVocabulary::bundled().unwrap(), &config);
+    let built = build(&records, &grammar, &Overrides::default(), &BTreeMap::new()).unwrap();
+    assert_eq!(
+        built.definitions[TEST].support_status,
+        SupportStatus::AutoParsed,
+        "{:?}",
+        built.issues
+    );
+    let mut engine = RulesEngine::new();
+    assert!(
+        engine
+            .register_card_definitions(built.definitions.into_values().collect())
+            .rejected
+            .is_empty()
+    );
+    let session = activate(&mut engine);
+    let change = |engine: &mut RulesEngine, command: SandboxCommand, expected: i64| {
+        engine
+            .execute_sandbox_command(
+                session,
+                &SandboxRequest {
+                    command,
+                    run_sba_and_triggers_after: true,
+                },
+            )
+            .unwrap();
+        let view = engine
+            .get_player_view(session, Viewer::Player(FIRST))
+            .unwrap();
+        let object = view
+            .zones
+            .battlefield
+            .iter()
+            .find(|o| o.card_def_id.as_deref() == Some(TEST))
+            .unwrap();
+        assert_eq!(
+            object.evaluated_characteristics.as_ref().unwrap().power,
+            Some(expected)
+        );
+        view
+    };
+    let spawn = |id: &str| SandboxCommand::SpawnCard {
+        card_def_id: id.into(),
+        zone: ZoneId::Battlefield,
+        position: Position::Top,
+        owner: FIRST,
+        controller: FIRST,
+        face_down: false,
+    };
+    change(&mut engine, spawn(TEST), 2);
+    let view = change(&mut engine, spawn(ART), 3);
+    let art = view
+        .zones
+        .battlefield
+        .iter()
+        .find(|o| o.card_def_id.as_deref() == Some(ART))
+        .unwrap();
+    change(
+        &mut engine,
+        SandboxCommand::MoveObject {
+            object: fineprint_base::ids::ObjectId::new(art.object_id[4..].parse().unwrap()),
+            to: ZoneId::Graveyard(FIRST),
+            position: Position::Top,
+            bypass_replacements: false,
+            bypass_triggers: false,
+        },
+        2,
+    );
+}

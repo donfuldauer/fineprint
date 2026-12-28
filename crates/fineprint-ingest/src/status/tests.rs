@@ -302,3 +302,25 @@ fn keys_and_selectors_are_unambiguous() {
     let grammar = Grammar::new(RulesVocabulary::bundled().unwrap(), &config);
     assert!(build(&[r.clone(), r], &grammar, &archive, &BTreeMap::new()).is_err());
 }
+
+/// REQ-ING-003. A planar trigger operates in command.
+#[test]
+fn supplementary_triggers_do_not_require_the_battlefield() {
+    let card = normalize_card(&json!({
+        "oracle_id":ID, "name":"Synthetic Plane", "layout":"planar",
+        "type_line":"Plane", "oracle_text":"At the beginning of your upkeep, mill two cards."
+    }))
+    .unwrap();
+    let built = initial(&card);
+    let def = &built.definitions[ID];
+    assert_eq!(
+        json!(def.faces[0].abilities[0])["functionsIn"],
+        json!(["COMMAND"])
+    );
+    assert_ne!(
+        def.support_status,
+        SupportStatus::Unsupported,
+        "{:?}",
+        built.issues
+    );
+}

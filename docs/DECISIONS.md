@@ -19042,3 +19042,12 @@ cost makes the alternatives exclusive. Text with restrictions or shared limits
 requires a richer representation and stays unresolved. Predefined token tags
 and ability-word metadata require corroborating text. Other unknown keywords
 still prevent promotion. All test data in the repository remains synthetic.
+
+Under CR 903.4 the color selected for a generic choice is distinct from a
+printed mana symbol. The native producer accepts one uppercase chosenColor
+as an alternative to mana. Mixed, repeated or invalid choices fail validation.
+This keeps printed-symbol identity checks intact. Supplementary triggers use
+the command zone. For bonuses conditional on controlling a matching permanent,
+the layer adapter evaluates the control and type predicate against the existing
+count pass before installing the layer 6 or 7c effects. The source is checked
+again even when its condition was false on the prior pass.
