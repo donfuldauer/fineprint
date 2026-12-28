@@ -8,8 +8,12 @@ use pest::iterators::Pair;
 use serde_json::{Value, json};
 
 fn affected(text: &str) -> Option<Value> {
-    if text == "enchanted creature" { return Some(json!({"ref":"ENCHANTED"})); }
-    if text == "equipped creature" { return Some(json!({"ref":"EQUIPPED"})); }
+    if text == "enchanted creature" {
+        return Some(json!({"ref":"ENCHANTED"}));
+    }
+    if text == "equipped creature" {
+        return Some(json!({"ref":"EQUIPPED"}));
+    }
     if text == "~" {
         return Some(json!({"ref":"SELF"}));
     }
@@ -108,11 +112,15 @@ pub(super) fn apply(pair: Pair<'_, Rule>, id: &str, envelope: &mut Value) -> Opt
     }
     envelope["kind"] = json!("STATIC");
     let mut effects = vec![modification(rule.clone(), id)?];
-    if rule.as_rule() == Rule::bonus && let Some(keyword) = rule.into_inner().nth(3) {
+    if rule.as_rule() == Rule::bonus
+        && let Some(keyword) = rule.into_inner().nth(3)
+    {
         let keyword = keyword.as_str().replace(' ', "_").to_ascii_uppercase();
-        effects.push(json!({"type":"CHAR","layer":"6","affected":effects[0]["affected"],
+        effects.push(
+            json!({"type":"CHAR","layer":"6","affected":effects[0]["affected"],
             "modification":{"op":"ADD_ABILITY","ability":{"abilityId":format!("{id}.grant"),
-            "kind":"KEYWORD","keyword":keyword}}}));
+            "kind":"KEYWORD","keyword":keyword}}}),
+        );
     }
     envelope["effects"] = Value::Array(effects);
     Some(())

@@ -361,12 +361,20 @@ impl<'a> Binder<'a> {
             if let Some(anchor) = &ability.anchor {
                 annotations.insert(anchor.to_ascii_lowercase());
             }
-            let line = render_tokens(&ability.body.tokens, SELF_REF_PLACEHOLDER).to_ascii_lowercase();
-            let words = line.split(|c: char| !c.is_alphabetic()).filter(|word| !word.is_empty());
+            let line =
+                render_tokens(&ability.body.tokens, SELF_REF_PLACEHOLDER).to_ascii_lowercase();
+            let words = line
+                .split(|c: char| !c.is_alphabetic())
+                .filter(|word| !word.is_empty());
             let mut previous = "";
             for word in words {
                 if matches!(word, "token" | "tokens")
-                    && self.vocab.predefined_tokens.iter().any(|token| token.name.eq_ignore_ascii_case(previous)) {
+                    && self
+                        .vocab
+                        .predefined_tokens
+                        .iter()
+                        .any(|token| token.name.eq_ignore_ascii_case(previous))
+                {
                     annotations.insert(previous.to_owned());
                 }
                 previous = word;

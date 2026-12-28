@@ -105,8 +105,8 @@ fn each<T>(texts: &[(&str, T)], check: impl Fn(&Read, &T) -> Result<(), String>)
 fn req_ing_008_mana_abilities_with_a_supported_cost_have_no_fault() {
     for (cost, names) in [
         ("{T}", vec!["TAP_SOURCE"]),
-        ("{1}, {T}", vec!["PAY_MANA","TAP_SOURCE"]),
-        ("{T}, Pay 1 life", vec!["TAP_SOURCE","PAY_LIFE"]),
+        ("{1}, {T}", vec!["PAY_MANA", "TAP_SOURCE"]),
+        ("{T}, Pay 1 life", vec!["TAP_SOURCE", "PAY_LIFE"]),
         (
             "{T}, Sacrifice Synthetic Offer",
             vec!["TAP_SOURCE", "SACRIFICE"],
@@ -139,7 +139,10 @@ fn req_ing_008_mana_abilities_with_another_cost_are_unsupported() {
         ("{T}, Pay 0 life: Add {C}.", "PAY_LIFE"),
         ("{X}, {T}: Add {C}.", "PAY_MANA"),
         ("{1}: Add {G}.", "PAY_MANA"),
-        ("{T}, Sacrifice a creature: Add {G}.", "SACRIFICE"),
+        (
+            "{T}, Sacrifice a creature, Sacrifice a creature: Add {G}.",
+            "SACRIFICE",
+        ),
         ("Discard a card: Add {R}.", "DISCARD"),
     ];
     each(&texts, |r, item| {
@@ -164,7 +167,7 @@ fn req_ing_008_unread_mana_abilities_are_not_accepted_as_complete() {
         "Pay 1 life: Add {C}.",
         "{X}, {T}: Add {C}.",
         "{W/U}, {T}: Add {G}{G}.",
-        "Sacrifice a creature: Add {C}{C}.",
+        "Sacrifice two creatures: Add {C}{C}.",
         "Remove a charge counter from Synthetic Offer: Add {G}.",
         "{T}: Add {G}. You gain 1 life.",
         "{T}: Target player adds {G}.",

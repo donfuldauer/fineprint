@@ -1519,6 +1519,21 @@ impl PayState for World {
             .available_mana_abilities(p)
             .into_iter()
             .filter_map(|(id, name)| {
+                // Never let automatic payment decide which other card to spend.
+                if self.activation(id, &name).is_some_and(|a| {
+                    a.cost.iter().any(|c| {
+                        matches!(
+                            c,
+                            CostAST::Discard { .. }
+                                | CostAST::Sacrifice {
+                                    selector: ObjectSelectorAST::Filter(_),
+                                    ..
+                                }
+                        )
+                    })
+                }) {
+                    return None;
+                }
                 let units = self.production(id, &name)?;
                 let mut output = ManaOutput::new(&units);
                 if let Some(r) = self.output_restriction(id, &name) {
@@ -2179,8 +2194,25 @@ impl World {
     }
 
     // A filter may consume already floating mana, never its own future output.
-    pub(super) fn mana_input_available(&self, p: PlayerId, costs: &[CostAST]) -> bool {
+    pub(super) fn mana_input_available(
+        &self,
+        p: PlayerId,
+        source: ObjectId,
+        costs: &[CostAST],
+    ) -> bool {
         costs.iter().all(|item| match item {
+            CostAST::Sacrifice {
+                selector: selector @ ObjectSelectorAST::Filter(_),
+                ..
+            } => !cost_candidates(self, p, source, &CostAction::Sacrifice, selector).is_empty(),
+            CostAST::Discard { selector, .. } => !cost_candidates(
+                self,
+                p,
+                source,
+                &CostAction::Discard { random: false },
+                selector,
+            )
+            .is_empty(),
             CostAST::PayMana { mana } => self.mana_input_plan(p, mana).is_some(),
             CostAST::PayLife {
                 amount: ValueExpressionAST::Literal(n),

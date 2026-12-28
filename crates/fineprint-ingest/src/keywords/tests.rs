@@ -441,5 +441,5 @@ fn corroborated_annotations_are_not_unknown_abilities() {
     let present = b.card(&[face("Synthetic — Create a Treasure token.")], &tags);
     assert!(present.unsupported.is_empty(), "{present:?}");
     let absent = b.card(&[face("Draw a card.")], &tags);
-    assert_eq!(absent.unsupported,BTreeSet::from(tags));
+    assert_eq!(absent.unsupported, BTreeSet::from(tags));
 }

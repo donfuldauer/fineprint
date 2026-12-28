@@ -310,3 +310,24 @@ fn tap_and_pay_life_is_not_a_free_activation() {
     assert_eq!(pool.len(), 1);
     assert_eq!((pool[0].color.as_str(), pool[0].amount), ("R", 2));
 }
+
+/// REQ-ING-008. The activation must move the material, not just make mana.
+#[test]
+fn mana_paid_by_a_selected_permanent() {
+    let built = import("Sacrifice a land: Add {C}{C}.");
+    let land = &built.definitions[ID];
+    assert_eq!(land.support_status, SupportStatus::AutoParsed);
+    let mut engine = RulesEngine::new();
+    assert!(
+        engine
+            .register_card_definitions(vec![land.clone()])
+            .rejected
+            .is_empty()
+    );
+    let session = activate(&mut engine);
+    let view = engine
+        .get_player_view(session, Viewer::Player(FIRST))
+        .unwrap();
+    assert!(view.zones.battlefield.is_empty());
+    assert_eq!(view.players[0].mana_pool[0].amount, 2);
+}

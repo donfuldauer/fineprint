@@ -1075,7 +1075,27 @@ impl World {
                 }
             )
         };
+        // One selected object can be paid through the normal cost picker.
+        // Keep composite, randomized, variable and unbounded payments out.
+        let selected = |cost: &CostAST| {
+            matches!(cost,
+            CostAST::Sacrifice { selector:ObjectSelectorAST::Filter(filter), count:fineprint_dsl::expr::ValueExpressionAST::Literal(1) }
+                if filter.predicate.is_some() && filter.zones.as_deref() == Some(&[Zone::Battlefield]))
+                || matches!(cost, CostAST::Discard {selector:ObjectSelectorAST::Filter(filter), count:fineprint_dsl::expr::ValueExpressionAST::Literal(1),random:None|Some(false)}
+                if filter.zones.as_deref()==Some(&[Zone::Hand]))
+        };
+        let sacrifice = |cost: &CostAST| {
+            matches!(cost, CostAST::Sacrifice { .. }) && (itself(cost) || selected(cost))
+        };
         match a.cost.as_slice() {
+            [cost] if sacrifice(cost) => {}
+            [CostAST::TapSource, cost] if selected(cost) => {}
+            [cost, last]
+                if matches!(cost, CostAST::Discard { .. }) && selected(cost) && itself(last) => {}
+            [CostAST::PayMana { mana }, cost]
+                if Self::fixed_input(mana).is_some() && sacrifice(cost) => {}
+            [CostAST::PayMana { mana }, CostAST::TapSource, cost]
+                if Self::fixed_input(mana).is_some() && (itself(cost) || selected(cost)) => {}
             [CostAST::TapSource] => {}
             [CostAST::PayMana { mana }, CostAST::TapSource]
                 if Self::fixed_input(mana).is_some() => {}
@@ -1203,7 +1223,7 @@ impl World {
                 let name = &a.base.ability_id;
                 if (!perm.status().tapped || !a.cost.contains(&CostAST::TapSource))
                     && Self::fixed_production(&a).is_ok()
-                    && self.mana_input_available(p, &a.cost)
+                    && self.mana_input_available(p, id, &a.cost)
                     && casting::check_activation(
                         &CastRequest {
                             caster: p,
