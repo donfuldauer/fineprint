@@ -22,6 +22,7 @@ use std::sync::Arc;
 
 #[path = "ability_trials.rs"]
 mod ability_trials;
+pub(crate) use ability_trials::Setup;
 
 /// An isolated two-player, single-subject scenario with costs already paid.
 pub const FORMAT: &str = "fineprint-smoke-v1";
@@ -1589,8 +1590,13 @@ fn check_face_with(
         .map(|a| {
             let other = game.issue_card_id().map_err(|e| e.to_string())?;
             defs.insert(other, a.definition.clone());
+            // The trial moves an object that belongs on the stack there after its announcement.
+            let zone = match a.zone {
+                ZoneKind::Stack => ZoneKind::Hand,
+                zone => zone,
+            };
             let id = zones
-                .create_object(&mut ids, other, player, MoveRequest::new(a.zone))
+                .create_object(&mut ids, other, player, MoveRequest::new(zone))
                 .map_err(|e| e.to_string())?;
             game.stamp_object(id, crate::layers::StampReason::EntersZone)
                 .map_err(|e| e.to_string())?;
@@ -1611,9 +1617,10 @@ fn check_face_with(
         events,
         replacements: Default::default(),
     };
-    if let Some(source) = source {
+    if let Some((source, ability)) = source.zip(ability) {
         let helpers = objects.into_iter().zip(plan.helpers());
-        return Ok(trial.resolve_ability(source, catalog, helpers));
+        let subject = (source, ability.zone, &ability.setup);
+        return Ok(trial.resolve_ability(subject, catalog, helpers));
     }
     let trial = trial.resolve_face(
         false,
