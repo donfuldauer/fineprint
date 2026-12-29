@@ -33,7 +33,7 @@ mod activated_keywords;
 mod announced;
 pub(crate) use activated_keywords::names_activated_keyword;
 pub(crate) use inline_tokens::check_inline_tokens;
-pub(crate) use keyword_grants::unplayable_keyword;
+pub(crate) use keyword_grants::{conditional_ability, unplayable_keyword};
 pub(crate) use silent_shapes::check_mode_counts;
 mod awaken;
 mod carnival;

@@ -499,7 +499,13 @@ impl DesignationHost for World {
             self.play.error = Some(failure(format!("{e:?}")));
         } else if matches!(
             key,
-            "Monstrous" | "Renowned" | "Suspected" | "solved" | "class.level.2" | "class.level.3"
+            "Monstrous"
+                | "Renowned"
+                | "Suspected"
+                | "solved"
+                | "Harnessed"
+                | "class.level.2"
+                | "class.level.3"
         ) && let Err(e) = self.refresh_counts()
         {
             self.play.error = Some(e);

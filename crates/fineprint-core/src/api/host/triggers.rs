@@ -145,8 +145,10 @@ impl TriggerScan {
         let mut out = Vec::new();
         // CR 603.6b. Layer evaluation already includes printed, copied and
         // granted abilities, with removals and multiplicity applied.
-        let live = evaluated
-            .filter(|_| world.permanents.get(id).is_some() && !world.game.effects().is_empty());
+        let live = evaluated.filter(|_| {
+            (world.permanents.get(id).is_some() || world.has_graveyard_grant(id))
+                && !world.game.effects().is_empty()
+        });
         let printed = if live.is_none() {
             world.active_faces_with(id, |player| {
                 self.graveyard_suppressed(player, || world.live_rules())
@@ -475,7 +477,8 @@ impl Views<'_> {
                 if o.face_down {
                     continue;
                 }
-                for ability in scan.combat_triggers(w, source, None) {
+                let granted = w.graveyard_view(source);
+                for ability in scan.combat_triggers(w, source, granted.as_ref()) {
                     let active = ability.base.functions_in.as_ref().map_or_else(
                         || {
                             w.play.variants.is_active(source)
@@ -900,7 +903,13 @@ impl World {
         }
         let mut scan = TriggerScan::default();
         let ability = scan
-            .combat_triggers(self, id, self.combat_object(id).as_ref())
+            .combat_triggers(
+                self,
+                id,
+                self.combat_object(id)
+                    .or_else(|| self.graveyard_view(id))
+                    .as_ref(),
+            )
             .into_iter()
             .find(|a| a.base.ability_id == name)
             .or_else(|| {
@@ -1683,6 +1692,26 @@ impl World {
                 self.play.hooks.skipped_statics.insert(key);
             }
         }
+    }
+
+    /// Whether an effect of its own gives the card `id` in a graveyard an ability there
+    /// (CR 113.6b, 702.178b).
+    fn has_graveyard_grant(&self, id: ObjectId) -> bool {
+        use crate::layers::{Affected, LayerModification};
+        let zone = self.zones.object(id).map(|o| o.zone);
+        matches!(zone, Some(ZoneId::Graveyard(_)))
+            && self.game.effects().iter().any(|(_, e)| {
+                e.source == Some(id)
+                    && matches!(&e.affected, Affected::Objects(ids) if ids.contains(&id))
+                    && matches!(e.modification, LayerModification::AddAbility(_))
+            })
+    }
+
+    /// The card `id` in a graveyard after the layers, if [`World::has_graveyard_grant`].
+    fn graveyard_view(&self, id: ObjectId) -> Option<crate::layers::Evaluated> {
+        self.has_graveyard_grant(id)
+            .then(|| Board::of(self).live_value(id))
+            .flatten()
     }
 
     /// Forgets the skipped static abilities of objects that no longer exist.

@@ -15,11 +15,9 @@ mod hand;
 use hand::*;
 
 /// The keywords the engine cannot play: id, inline token spelling.
-const UNPLAYABLE: [(&str, &str); 3] = [
-    ("POWER_UP", "power up"),
-    ("MAX_SPEED", "max speed"),
-    ("INFINITY", "infinity"),
-];
+const UNPLAYABLE: [(&str, &str); 1] = [("POWER_UP", "power up")];
+/// The keywords that grant an ability under a condition: id, inline token spelling.
+const CONDITIONAL: [(&str, &str); 2] = [("MAX_SPEED", "max speed"), ("INFINITY", "infinity")];
 /// A comparable keyword that is supported.
 const CONTROL: (&str, &str) = ("FLYING", "flying");
 
@@ -131,6 +129,44 @@ fn req_ing_016_aura_swap_instances_are_playable() {
         let (status, faults) = registered(creature(json!([ability])));
         assert_ne!(status, SupportStatus::Unsupported, "{faults:?}");
         assert!(faults.is_empty(), "{faults:?}");
+    }
+}
+
+/// REQ-DSL-014, REQ-ING-016, CR 702.178a, 702.186b (#386). The keywords that grant an ability while
+/// a condition is true are playable, printed or granted. A phrase of an inline token can't say
+/// which ability, and an ability that is granted where the condition can't be followed is
+/// UNSUPPORTED.
+#[test]
+fn req_ing_016_conditional_keywords_are_playable_with_their_ability() {
+    for (id, spelling) in CONDITIONAL {
+        for ability in [
+            instance(id),
+            static_grant(add_keyword(id)),
+            static_grant(add_ability(id)),
+        ] {
+            let (status, faults) = registered(creature(json!([ability])));
+            assert_ne!(status, SupportStatus::Unsupported, "{ability}: {faults:?}");
+            assert!(faults.is_empty(), "{ability}: {faults:?}");
+        }
+        let solved = json!({"kind": "KEYWORD", "abilityId": "kw", "keyword": "SOLVED",
+            "params": {"ability": instance(id)}});
+        let mut in_hand = instance(id);
+        in_hand["params"]["ability"]["functionsIn"] = json!(["HAND"]);
+        let mut nowhere = instance(id);
+        nowhere.as_object_mut().unwrap().remove("params");
+        for d in [
+            spell(token(spelling)),
+            creature(json!([solved])),
+            creature(json!([in_hand])),
+            creature(json!([static_grant(
+                json!({"op": "ADD_KEYWORD", "keyword": id})
+            )])),
+            creature(json!([nowhere])),
+        ] {
+            let (status, faults) = registered(d);
+            assert_eq!(status, SupportStatus::Unsupported, "{id}: {faults:?}");
+            assert!(faults[0].contains(id), "{id}: {faults:?}");
+        }
     }
 }
 
@@ -256,7 +292,7 @@ fn req_ing_016_has_keyword_predicate_is_not_a_grant() {
         })
         .collect();
     assert!(!playable.is_empty(), "control: no shape is supported");
-    for (id, _) in UNPLAYABLE {
+    for (id, _) in UNPLAYABLE.into_iter().chain(CONDITIONAL) {
         for (shape, d) in askers(id) {
             if playable.contains(&shape) {
                 let (status, faults) = registered(d);
