@@ -63,22 +63,42 @@ pub struct TokenSpec {
     pub back: Option<TokenFaceSpec>,
 }
 
+/// How the tokens of one instruction enter (CR 110.5b, 122.6a, 614.1c), before any replacement
+/// of their entry.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TokenEntry {
+    /// They enter tapped.
+    pub tapped: bool,
+    /// The counters each of them enters with, kind to amount (amounts at least 1).
+    pub counters: BTreeMap<String, i64>,
+}
+
+impl TokenEntry {
+    /// Whether the instruction says nothing about how its tokens enter.
+    #[must_use]
+    pub fn is_plain(&self) -> bool {
+        !self.tapped && self.counters.is_empty()
+    }
+}
+
 /// The game as the counter and token instructions see and change it (REQ-DSL-010,
 /// REQ-SUB-001, REQ-SUB-002): an [`EffectHost`] plus the token and counter reads and the
 /// characteristic bookkeeping a token needs. The integration unit implements it on the real
 /// state.
 pub trait TokenHost: EffectHost {
-    /// CR 603.2e, 614.12. If the host plans entry replacements, seed
-    /// their projection with the requested orientation. Returning None
-    /// without changing state selects the existing separate tap batch.
+    /// CR 122.6a, 603.2e, 603.6d, 614.12. If the host plans entries, create the tokens of
+    /// `events` entering as `entry` says: tapped status and counters are there before anything
+    /// observes the entry. Returning None without changing state makes the counters and the
+    /// tapping follow in batches of their own.
     ///
     /// # Errors
     /// An interrupted choice or invalid token entry.
-    fn emit_tapped_tokens(
+    fn emit_entering_tokens(
         &mut self,
         _choices: &mut ChoiceContext<'_>,
         _events: &[GameEvent],
         _attachment: Option<ObjectId>,
+        _entry: &TokenEntry,
     ) -> Result<Option<crate::replacement::BusReport>, Interrupt> {
         Ok(None)
     }
@@ -338,10 +358,8 @@ struct Extras {
     attacking: Option<Attack>,
     /// The tokens attack the player this reference names this turn if able (CR 508.1d).
     must_attack: Option<Value>,
-    /// The tokens are tapped after they are created.
-    tapped: bool,
-    /// The counters the tokens get, kind to amount (amounts at least 1).
-    counters: BTreeMap<String, i64>,
+    /// How the tokens enter.
+    entry: TokenEntry,
 }
 
 /// A malformed value of `key` in `what`.
@@ -591,9 +609,9 @@ fn modifiers_of(map: Option<&BTreeMap<String, Value>>) -> Result<Extras, Interru
                 extras.attached_to = Some(reference);
             }
             "rememberAs" => extras.remember = Some(memory_key(WHAT, key, v)?),
-            "tapped" => extras.tapped = bool_of(WHAT, key, v)?,
+            "tapped" => extras.entry.tapped = bool_of(WHAT, key, v)?,
             "attacking" => extras.attacking = attack_of(WHAT, key, v)?,
-            "counters" => extras.counters = counters_of(WHAT, key, v)?,
+            "counters" => extras.entry.counters = counters_of(WHAT, key, v)?,
             other => return Err(unsupported(&format!("{WHAT} key `{other}`"))),
         }
     }
@@ -713,7 +731,7 @@ fn exceptions_of(
                 continue;
             }
             "tapped" => {
-                extras.tapped = bool_of(WHAT, key, v)?;
+                extras.entry.tapped = bool_of(WHAT, key, v)?;
                 continue;
             }
             "attacking" => {
@@ -729,7 +747,7 @@ fn exceptions_of(
                 continue;
             }
             "counters" => {
-                extras.counters = counters_of(WHAT, key, v)?;
+                extras.entry.counters = counters_of(WHAT, key, v)?;
                 continue;
             }
             other => return Err(unsupported(&format!("{WHAT} key `{other}`"))),
@@ -819,10 +837,11 @@ fn token_creators<H: TokenHost>(
 
 /// Creates one token per card in one batch (CR 701.7a, CR 111.2).
 /// Tokens enter under `controller`, `None` meaning the owner. Return created objects in event
-/// order; a token a replacement stopped is not created (CR 111.5). Then the `counters` extras
-/// (one batch, token order, kinds ascending) and any unplanned `tapped` extra (one batch) follow, the
-/// `attacking` extra is applied, and the counter-backed effects of every kind a token received
-/// are registered.
+/// order; a token a replacement stopped is not created (CR 111.5). The tokens enter tapped and
+/// with the counters of `extras` (CR 603.6d, 614.1c). For a host that does not plan entries the
+/// counters (one batch, token order, kinds ascending) and the tapping (one batch) follow. Then
+/// the `attacking` extra is applied, and the counter-backed effects of every kind a token
+/// received are registered.
 fn create_cards<H: TokenHost>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
@@ -839,8 +858,8 @@ fn create_cards<H: TokenHost>(
             controller,
         })
         .collect();
-    let entry = if extras.tapped && !events.is_empty() {
-        host.emit_tapped_tokens(choices, &events, extras.attachment)?
+    let entry = if !extras.entry.is_plain() && !events.is_empty() {
+        host.emit_entering_tokens(choices, &events, extras.attachment, &extras.entry)?
     } else {
         None
     };
@@ -863,26 +882,25 @@ fn create_cards<H: TokenHost>(
             _ => None,
         })
         .collect();
-    // CR 614.1c, CR 122.6a: the counters a token enters with. The event layer has no
-    // "enters with counters" field, so they follow in a separate batch (docs/DECISIONS.md,
-    // "#60 FP-058 - Token counters arrive right after the token enters").
     let present: Vec<ObjectId> = created
         .iter()
         .copied()
         .filter(|o| host.zones().object(*o).map(|r| r.zone) == Some(ZoneId::Battlefield))
         .collect();
-    let mut counter_events = Vec::new();
-    for o in &present {
-        for (kind, n) in &extras.counters {
-            counter_events.push(GameEvent::AddCounters {
-                target: CounterTarget::Object(*o),
-                kind: kind.clone(),
-                amount: *n,
-            });
+    if !planned {
+        let mut counter_events = Vec::new();
+        for o in &present {
+            for (kind, n) in &extras.entry.counters {
+                counter_events.push(GameEvent::AddCounters {
+                    target: CounterTarget::Object(*o),
+                    kind: kind.clone(),
+                    amount: *n,
+                });
+            }
         }
+        emit_events(host, choices, counter_events)?;
     }
-    emit_events(host, choices, counter_events)?;
-    if extras.tapped && !planned {
+    if extras.entry.tapped && !planned {
         let taps = present
             .iter()
             .copied()
@@ -903,7 +921,7 @@ fn create_cards<H: TokenHost>(
             continue;
         }
         let held = host.object_counters(*o);
-        for kind in extras.counters.keys() {
+        for kind in extras.entry.counters.keys() {
             if held.get(kind).copied().unwrap_or(0) > 0 {
                 ensure_counter_rules(host, *o, kind)?;
             }
@@ -1311,7 +1329,7 @@ fn incubate<H: TokenHost>(
     let spec = predefined(host, "Incubator")?;
     let mut extras = Extras::default();
     if n > 0 {
-        extras.counters.insert("+1/+1".to_owned(), n);
+        extras.entry.counters.insert("+1/+1".to_owned(), n);
     }
     create_from_spec(host, choices, ctx, None, &spec, 1, &extras)?;
     Ok(())

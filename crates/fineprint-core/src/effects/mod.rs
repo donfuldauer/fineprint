@@ -98,7 +98,8 @@ pub use state::{DoubleFaced, KeywordAction, StateHost, execute_state_instruction
 #[cfg(test)]
 pub(crate) use tokens::inline_spec;
 pub use tokens::{
-    TokenFaceSpec, TokenHost, TokenSpec, execute_token_instruction, token_spec_from_vocabulary,
+    TokenEntry, TokenFaceSpec, TokenHost, TokenSpec, execute_token_instruction,
+    token_spec_from_vocabulary,
 };
 pub(crate) use tokens::{check_modifiers, copy_exceptions, inline_template};
 pub(crate) use zones::choose_evidence;

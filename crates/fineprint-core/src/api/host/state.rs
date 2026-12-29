@@ -144,6 +144,39 @@ impl World {
         Ok(())
     }
 
+    /// CR 708.2, 708.2a. A permanent that `report` put onto the battlefield face down has the
+    /// characteristics of a face-down permanent before anything observes it. Whoever moved it can
+    /// then give it others.
+    pub(super) fn hide_entrants(
+        &mut self,
+        report: &crate::replacement::BusReport,
+    ) -> Result<(), Interrupt> {
+        let entered: Vec<_> = report
+            .executed
+            .iter()
+            .flat_map(|b| &b.events)
+            .filter_map(|e| match e.outcome {
+                crate::events::Outcome::ZoneChange(m)
+                    if m.to == ZoneId::Battlefield && m.old != m.new =>
+                {
+                    Some(m.new)
+                }
+                _ => None,
+            })
+            .collect();
+        for id in entered {
+            let down = self
+                .permanents
+                .get(id)
+                .is_some_and(|p| p.status().face_down);
+            if down && !self.play.face_down_effects.contains_key(&id) {
+                self.set_face_down_profile(id, "DEFAULT")
+                    .map_err(Interrupt::Error)?;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn expire_face_down(&mut self) -> Result<(), Interrupt> {
         let expired = self
             .play

@@ -6,7 +6,7 @@
 //! executor assigns fresh objects and submits creation and modifier batches.
 use super::*;
 use crate::choice::DefinitionError;
-use crate::effects::{TokenFaceSpec, TokenHost, TokenSpec};
+use crate::effects::{TokenEntry, TokenFaceSpec, TokenHost, TokenSpec};
 use crate::layers::{CopiableValues, CopyException, EffectOrigin, copiable_values};
 use fineprint_dsl::ability::{AbilityAST, AbilityBase, KeywordInstanceAST};
 use fineprint_dsl::canonical::CanonicalError;
@@ -375,11 +375,12 @@ pub(super) fn check_copy(exceptions: &[CopyException]) -> Result<(), ChoiceError
 }
 
 impl TokenHost for World {
-    fn emit_tapped_tokens(
+    fn emit_entering_tokens(
         &mut self,
         choices: &mut ChoiceContext<'_>,
         events: &[GameEvent],
         attachment: Option<ObjectId>,
+        entry: &TokenEntry,
     ) -> Result<Option<crate::replacement::BusReport>, Interrupt> {
         let mut fixed = BTreeMap::new();
         if let Some(target) = attachment {
@@ -396,7 +397,7 @@ impl TokenHost for World {
                 EventBatch::from_events(events.to_vec()),
                 &fixed,
                 false,
-                true,
+                entry,
             )
         })
         .map(Some)
