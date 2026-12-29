@@ -3220,6 +3220,7 @@ impl World {
                             plan.values.push((
                                 store.clone(),
                                 crate::memory::ChoiceValue::CreatureType(value),
+                                None,
                             ));
                         }
                         ReplacementOp::Choose { choice, store }

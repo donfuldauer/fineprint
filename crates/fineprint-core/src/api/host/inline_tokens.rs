@@ -412,6 +412,7 @@ fn unrunnable(v: &Value) -> Option<String> {
                 && let Some(why) = a.replace_with.iter().find_map(|op| match op {
                     ReplacementOp::Choose { choice, store }
                         if choice.kind == ChoiceKind::CreatureType
+                            && super::event_clauses::land_type_domain(choice).is_none()
                             && !matches!(
                                 store.as_str(),
                                 "amplify.revealed" | "devour.devoured"
