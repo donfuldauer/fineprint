@@ -862,7 +862,7 @@ pub(super) fn activation<'a>(pair: Pair<'a, Rule>, envelope: &mut Value) -> Opti
                 if !matches!(
                     previous["cost"].as_str(),
                     Some("REMOVE_COUNTERS" | "REMOVE_SELECTED_COUNTERS")
-                ) || previous["from"]["ref"] != "SELF"
+                ) || part.as_str().ends_with(" it") && previous["from"]["ref"] != "SELF"
                 {
                     return None;
                 }
@@ -1706,6 +1706,14 @@ pub(super) fn spending_groups(text: &str) -> Option<Value> {
             }
             (_, "outlaw" | "outlaws") => "outlaw".into(),
             ("ability", "colorless") => "colorless".into(),
+            // Both qualities belong to the one spell or source.
+            _ if noun.starts_with("colorless ") => {
+                let kind = spending_type(noun.strip_prefix("colorless ")?)?;
+                if !kind.starts_with("subtype:") {
+                    return None;
+                }
+                format!("colorless:{kind}")
+            }
             _ => spending_type(noun)?,
         };
         let tag = format!("{purpose}:{kind}");
@@ -2147,17 +2155,23 @@ pub(super) fn mana_branches(
             return None;
         }
         let check = trigger::resolution_condition(predicate, false, |_| None)?;
-        let supported = match check["pred"].as_str() {
-            Some("CONTROLS") => {
-                check["selector"]["zones"] == json!(["BATTLEFIELD"])
-                    && check.get("player").is_none()
-            }
-            Some("COMPARE") => {
-                check["lhs"]["COUNT"]["zones"] == json!(["BATTLEFIELD"])
-                    && check["rhs"]["LITERAL"].as_u64().is_some()
-            }
-            _ => false,
+        let controls = |check: &Value| {
+            check["pred"] == "CONTROLS"
+                && check["selector"]["zones"] == json!(["BATTLEFIELD"])
+                && check.get("player").is_none()
         };
+        // CR 607.2a. The cards exiled with the source are public like the battlefield.
+        let supported = controls(&check)
+            || check["op"] == "AND"
+                && check["conditions"]
+                    .as_array()
+                    .is_some_and(|parts| parts.iter().all(controls))
+            || check["pred"] == "COMPARE"
+                && check["rhs"]["LITERAL"].as_u64().is_some()
+                && (check["lhs"]["COUNT"]["zones"] == json!(["BATTLEFIELD"])
+                    || check["lhs"]["COUNT"]["conditions"][0]["ref"] == "LINKED"
+                    || check["lhs"]["ATTR"]["ref"] == "SELF"
+                        && check["lhs"]["ATTR"]["attr"]["COUNTERS"].is_string());
         if !supported {
             return None;
         }
@@ -3165,6 +3179,8 @@ pub(super) fn keyword_action(
             "pred":"OWNED_BY","player":{"ref":"CONTROLLER"}}}))
         }
         "goad" => Some(json!({"op":"GOAD","objects":targets.reference(tail)?})),
+        // CR 701.64a.
+        "harness" if tail == "~" => action("HARNESS", json!({"objects":{"ref":"SELF"}})),
         "exert" | "suspect" | "detain" | "airbend" | "heal" => {
             action(&keyword, json!({"objects":targets.reference(tail)?}))
         }

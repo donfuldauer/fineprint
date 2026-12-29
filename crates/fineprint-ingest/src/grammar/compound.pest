@@ -1,0 +1,95 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+// Whole-clause shapes of triggered and activated abilities, chapters included. Like the rules of
+// clauses.pest, each one covers its complete text up to a sentence boundary.
+compound_effect = _{ stored_choice | offered_form | lasting_quote | priced_search | linked_entry | linked_forms | linked_yard | linked_hand | hand_imprint | discard_burst | yard_pick | basic_type_search | source_copy | discard_unless | milestone_trigger | created_trigger | fetched_land | other_counter | exact_sweep | yard_cast_grant | gaze_exile | surveil_recall | gain_energy | paired_counters | discard_tally | mirrored_form | color_gate | search_cast | spell_choice | typed_entry | owned_return | timed_discount | sorted_impulse | opponent_toll | type_spread | tribe_grant | counter_strike | history_return | colored_recall | half_library | joint_return | burn_them | bottom_exile | entry_form | counter_tokens | yard_choice | land_trade | bounce_bonus | random_impulse | postponed_theft | attack_wave | colored_yards | bounded_purge | repeated_entry | sized_lock }
+
+a_an = _{ "an " | "a " }
+literal_price = @{ "{" ~ ASCII_DIGIT+ ~ "}" }
+rest_of_line = @{ (!EOI ~ ANY)+ }
+
+// CR 113.10. No duration is printed, so the ability stays.
+lasting_quote = { "~ gains " ~ quoted_grant ~ clause_end }
+
+// CR 202.1. The mana cost itself, not the mana value.
+priced_search = { "search your library for " ~ a_an ~ spell_kind ~ " card with mana cost " ~ literal_price ~ (" or " ~ literal_price){0,3} ~ (", put it onto the battlefield" | ", reveal it, put it into your hand") ~ ", then shuffle" ~ clause_end }
+
+// CR 607.2a. The cards that the one exiling ability of the same object has exiled.
+linked_tail = @{ " onto the battlefield" ~ " under your control"? ~ (" with " ~ (!(" on it" | ".") ~ ANY)+ ~ " on it")? ~ (". it gains " ~ (ASCII_ALPHA | " ")+)? ~ ". sacrifice it at the beginning of the next end step"? }
+linked_entry = { "put " ~ a_an ~ spell_kind ~ " card exiled with ~" ~ linked_tail ~ clause_end }
+linked_forms = { "put each " ~ spell_kind ~ " card exiled with ~ onto the battlefield under your control with a " ~ kind ~ " counter on it. each of them is a " ~ token_copy_stats ~ " " ~ word ~ " in addition to its other types" ~ clause_end }
+linked_yard = { "put each card exiled with ~ into its owner's graveyard, then " ~ token ~ " for each card put into a graveyard this way" ~ clause_end }
+linked_hand = { "return the exiled card to its owner's hand" ~ clause_end }
+hand_imprint = { "you may exile a " ~ color ~ " card with mana value " ~ number ~ " or greater from your hand" ~ clause_end }
+
+// CR 603.12. The second ability triggers on what the first instruction really did.
+discard_burst = { "discard " ~ quantity ~ " card" ~ "s"? ~ ". when you discard one or more " ~ spell_kind ~ " cards this way, tap up to that many target " ~ permanent ~ "s and put a " ~ kind ~ " counter on each of them" ~ clause_end }
+milestone_trigger = { "put " ~ counter ~ " on ~. when you do, if it has " ~ number ~ " or more " ~ kind ~ " counters on it, " ~ rest_of_line }
+created_trigger = { token ~ ". when you do, if " ~ condition ~ ", " ~ rest_of_line }
+counter_strike = { "you may remove a counter from " ~ ("~" | "it" | "him" | "her") ~ ". when you do, " ~ rest_of_line }
+
+yard_pick = { "you may return " ~ a_an ~ spell_kind ~ " card or " ~ a_an ~ spell_kind ~ " card from your graveyard to your hand" ~ clause_end }
+basic_type_search = { "that player may search their library for a land card with a basic land type, put it onto the battlefield" ~ " tapped"? ~ ", then shuffle" ~ clause_end }
+// CR 607.2d. The choice of an ability that other abilities of the object read.
+stored_choice = { choose_word ~ &("."? ~ EOI) }
+offered_form = { "you may pay " ~ (!". " ~ ANY)+ ~ ". when you do, put " ~ (!". " ~ ANY)+ ~ offered_type ~ clause_end }
+offered_type = { ". it becomes " ~ a_an ~ word ~ " in addition to its other types" }
+source_copy = { "copy ~" ~ new_targets? ~ clause_end }
+discard_unless = { "discard " ~ quantity ~ " cards unless you discard " ~ a_an ~ spell_kind ~ " card or " ~ a_an ~ spell_kind ~ " card with " ~ static_keyword ~ clause_end }
+
+// The land is the one that this search put onto the battlefield.
+fetched_land = { fetched_search ~ ". " ~ (fetched_behold | "then "? ~ "if " ~ condition ~ ", untap that land") ~ clause_end }
+fetched_search = { "search your library for " ~ a_an ~ ("basic "? ~ "land") ~ " card, put it onto the battlefield tapped, then shuffle" }
+fetched_behold = { "you may behold " ~ a_an ~ word ~ ". if you do, untap that land" }
+
+other_counter = { "put " ~ counter ~ " on target " ~ permanent ~ " you control other than that " ~ permanent ~ clause_end }
+exact_sweep = { "~ explores" ~ (". then " | ", then " | ". ") ~ "destroy all other creatures if its power is exactly " ~ number ~ clause_end }
+yard_cast_grant = { spell_kind ~ " cards in your graveyard gain \"you may cast " ~ ("~" | "this card") ~ " from your graveyard\" until end of turn" ~ clause_end }
+yard_choice = { "choose target " ~ spell_kind ~ " card in your graveyard. you may cast that card this turn" ~ clause_end }
+gaze_exile = { "look at target opponent's hand. you may choose a " ~ spell_kind ~ " card from it. if you do, that player exiles that card" ~ (", then draws " ~ quantity ~ " card" ~ "s"?)? ~ clause_end }
+surveil_recall = { "surveil " ~ integer ~ ". if you put a card with mana value less than or equal to the amount of life you gained this turn into your graveyard this way, put that card into your hand" ~ clause_end }
+gain_energy = { "you gain " ~ number ~ " life and get " ~ energy_gain ~ clause_end }
+
+// CR 122.1. Two kinds of counter on one recipient.
+paired_recipient = { "~" | ("up to one "? ~ "other "? ~ "target " ~ (!(" and " | "." | ", then ") ~ ANY)+) }
+paired_counters = { "put " ~ quantity ~ " " ~ kind ~ " counter" ~ "s"? ~ " and " ~ quantity ~ " " ~ kind ~ " counter" ~ "s"? ~ " on " ~ paired_recipient ~ clause_end }
+discard_tally = { "discard " ~ quantity ~ " card" ~ "s"? ~ ", then draw " ~ quantity ~ " card" ~ "s"? ~ ". for each " ~ spell_kind ~ " card discarded this way, " ~ token ~ clause_end }
+mirrored_form = { duration ~ ", " ~ mirrored_subject ~ " becomes an artifact creature with power and toughness each equal to its mana value" ~ clause_end }
+mirrored_subject = { "up to one "? ~ "target " ~ ("noncreature "? ~ "artifact") }
+color_gate = { "exile " ~ "up to one "? ~ "target " ~ permanent ~ " that's one or more colors" ~ clause_end }
+search_cast = { "search your library for any number of " ~ (color ~ " ")? ~ spell_kind ~ " cards, exile them, then shuffle. until end of turn, you may cast those cards without paying their mana costs" ~ clause_end }
+spell_choice = { "choose " ~ "up to one "? ~ "target " ~ stack_sort ~ " spell or " ~ stack_sort ~ " spell. its owner puts it on their choice of the top or bottom of their library" ~ clause_end }
+typed_entry = { "you may put " ~ a_an ~ spell_kind ~ " card from your hand onto the battlefield. if you put " ~ a_an ~ word ~ " onto the battlefield this way, you gain " ~ number ~ " life" ~ clause_end }
+owned_return = { "exile " ~ paired_recipient ~ ". at the beginning of the next end step, return that card to the battlefield under its owner's control. if it entered under your control, put " ~ counter ~ " on ~" ~ clause_end }
+timed_discount = { "until your next turn, " ~ spell_kind ~ " spells you cast cost " ~ literal_price ~ " less to cast" ~ clause_end }
+sorted_impulse = { "exile the top " ~ number ~ " cards of your library. you may cast " ~ spell_kind ~ " spells from among them this turn without paying their mana costs" ~ clause_end }
+opponent_toll = { "target opponent sacrifices " ~ a_an ~ (types | qualified) ~ " of their choice, discards " ~ quantity ~ " card" ~ "s"? ~ ", and loses " ~ number ~ " life" ~ clause_end }
+type_spread = { "reveal the top " ~ number ~ " cards of your library. for each card type, you may put a card of that type from among the revealed cards into your hand. put the rest on the bottom of your library in a random order" ~ clause_end }
+tribe_grant = { word ~ " and " ~ word ~ " you control gain " ~ static_keyword ~ " until end of turn" ~ clause_end }
+history_return = { "return up to one target " ~ spell_kind ~ " card with mana value x or less from your graveyard to the battlefield, where x is the amount of life you gained this turn" ~ clause_end }
+colored_recall = { "return target " ~ spell_kind ~ " card from your graveyard to your hand. if it's " ~ a_an ~ color ~ " card, add one mana of any color" ~ clause_end }
+half_library = { "draw cards equal to half the number of cards in your library, rounded " ~ ("up" | "down") ~ clause_end }
+joint_return = { "return ~ and target " ~ spell_kind ~ " card from your graveyard to the battlefield" ~ " tapped"? ~ clause_end }
+burn_them = { ("~ deals " ~ number ~ " damage to them" | "~ deal " ~ number ~ " damage to " ~ ("them" | "that player")) ~ clause_end }
+bottom_exile = { "each player exiles all but the bottom " ~ number ~ " cards of their library face down" ~ clause_end }
+entry_form = { "return it to the battlefield under its owner's control. it's " ~ a_an ~ ("enchantment" | "artifact") ~ clause_end }
+counter_tokens = { "create a " ~ predefined ~ " token for each " ~ kind ~ " counter on it" ~ clause_end }
+land_trade = { "sacrifice any number of lands you control, then search your library for up to that many land cards, put them onto the battlefield tapped, then shuffle" ~ clause_end }
+bounce_bonus = { "return " ~ paired_recipient ~ ". if a permanent was returned this way, put " ~ counter ~ " on ~" ~ clause_end }
+random_impulse = { "exile a card at random from your graveyard. you may play that card this turn" ~ clause_end }
+postponed_theft = { "~ deals " ~ number ~ " damage to target creature an opponent controls. at the beginning of the next combat this turn, gain control of that creature until end of turn. untap it. it gains haste until end of turn" ~ clause_end }
+attack_wave = { "whenever you attack this turn, " ~ token ~ ". sacrifice them at the beginning of the next end step" ~ clause_end }
+colored_yards = { "exile all cards that are " ~ color ~ (" or " ~ color){1,3} ~ " from all graveyards" ~ clause_end }
+bounded_purge = { "choose a card name. search target opponent's graveyard, hand, and library for up to " ~ number ~ " cards with that name and exile them. that player shuffles, then draws a card for each card exiled from their hand this way" ~ clause_end }
+repeated_entry = { "you may put " ~ a_an ~ spell_kind ~ " card from your hand onto the battlefield" ~ " tapped"? ~ ". if you do, draw a card and repeat this process" ~ clause_end }
+sized_lock = { "exile all " ~ permanent ~ "s and " ~ permanent ~ "s with mana value " ~ number ~ " or less until ~ leaves the battlefield" ~ clause_end }
+
+compound_condition = _{ linked_test | another_spell_test | both_life_test | subtype_pair_test | low_life_test }
+linked_test = { "a card is exiled with ~" }
+another_spell_test = { "you've cast another spell this turn" }
+both_life_test = { "you gained and lost life this turn" }
+subtype_pair_test = { "you control " ~ a_an ~ word ~ " " ~ word ~ " and " ~ a_an ~ word ~ " " ~ word }
+low_life_test = { "your life total is " ~ number ~ " or less" }
+thrifty_test = { "the amount of mana spent to cast it was less than its mana value" }

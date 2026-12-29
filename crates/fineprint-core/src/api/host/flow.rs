@@ -1084,6 +1084,11 @@ impl ContinuousHost for World {
     }
     fn action_occurrences_since(&self, mark: u64, instructions: &[Instruction]) -> u32 {
         // CR 603.12. Count only the described events, after replacements.
+        // A record of what the instructions before it did is no event of its own: the condition
+        // around the trigger has already found that it happened, once.
+        if matches!(instructions, [Instruction::Remember { .. }]) {
+            return 1;
+        }
         let mut count = 0u32;
         for batch in self.events.log().batches_since(mark) {
             for entry in &batch.events {

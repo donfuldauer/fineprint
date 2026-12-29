@@ -147,6 +147,14 @@ fn whole_word(text: &str, start: usize, end: usize) -> bool {
     first_ok && last_ok
 }
 
+/// CR 201.5c. The short name of a pair ("A & B") takes a plural verb: "A & B deal damage".
+fn joint_reference(name: &str, before: &str, after: &str) -> bool {
+    let Some((verb, rest)) = after.strip_prefix(' ').and_then(|s| s.split_once(' ')) else {
+        return false;
+    };
+    name.contains(" & ") && short_reference(before, &format!(" {verb}s {rest}"))
+}
+
 /// An inferred prefix cannot substitute for part of a longer card name,
 /// a token definition, a quoted ability or a noun in a type restriction.
 fn short_reference(before: &str, after: &str) -> bool {
@@ -380,7 +388,9 @@ fn name_marks(text: &str, names: &[NamePattern]) -> Vec<(usize, usize, Mark)> {
                 }
             }
             if whole_word(text, i, end)
-                && (!p.inferred || short_reference(&text[..i], &text[end..]))
+                && (!p.inferred
+                    || short_reference(&text[..i], &text[end..])
+                    || joint_reference(&p.text, &text[..i], &text[end..]))
             {
                 let mark = p.other.clone().map_or(Mark::SelfRef, Mark::Other);
                 all.push((i, end, mark));

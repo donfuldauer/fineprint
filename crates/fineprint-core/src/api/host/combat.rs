@@ -6283,7 +6283,7 @@ mod tests {
         fn req_layer_005_designation_is_independent_of_counter_count() {
             use crate::designations::DesignationHost;
             use crate::state::DesignationValue;
-            for mark in ["Monstrous", "Renowned", "Suspected"] {
+            for mark in ["Monstrous", "Renowned", "Suspected", "Harnessed"] {
                 let (mut w, id, _) = board(&[], &[]);
                 let mut cache = LayerCache::new();
                 define(

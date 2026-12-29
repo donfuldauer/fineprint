@@ -384,12 +384,13 @@ fn populate(board: &Board<'_>, subject: &mut ObjectView) {
         .and_then(|m| m.spell_history())
         .is_some();
     if let Some(p) = board.permanents.get(id) {
-        // CR 701.37b, 702.112b. These designations do not depend
+        // CR 701.37b, 701.64b, 702.112b. These designations do not depend
         // on retaining the counters that accompanied them.
         for key in [
             "Monstrous",
             "Renowned",
             "Suspected",
+            "Harnessed",
             "solved",
             "class.level.2",
             "class.level.3",
@@ -1893,6 +1894,7 @@ fn gate_selector(sel: &ObjectSelectorAST) -> bool {
                     "Monstrous"
                         | "Renowned"
                         | "Suspected"
+                        | "Harnessed"
                         | "solved"
                         | "class.level.2"
                         | "class.level.3"
@@ -2065,6 +2067,7 @@ fn gate_predicate(p: &PredicateAST) -> bool {
                     | "Monstrous"
                     | "Renowned"
                     | "Suspected"
+                    | "Harnessed"
                     | "solved"
                     | "class.level.2"
                     | "class.level.3"

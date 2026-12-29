@@ -413,7 +413,7 @@ fn dispatch<H: FlowHost>(
 // CR 105.4, 201.4, 205.3. A name is one registered string, including
 // punctuation. The generic name validator checks syntax only, so also
 // validate membership in the same public catalog used for the default.
-fn choose_word<H: FlowHost>(
+pub(crate) fn choose_word<H: FlowHost>(
     host: &H,
     choices: &mut ChoiceContext<'_>,
     ctx: &EvalContext,

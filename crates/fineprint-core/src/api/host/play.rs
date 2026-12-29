@@ -1442,13 +1442,38 @@ impl World {
     pub(super) fn mana_guard(test: &fineprint_dsl::expr::PredicateAST) -> bool {
         use fineprint_dsl::expr::{PredicateAST as P, ValueExpressionAST as V};
         let public = |s: &ObjectSelectorAST| matches!(s,ObjectSelectorAST::Filter(filter) if filter.zones.as_deref()==Some(&[Zone::Battlefield]));
+        // CR 607.2a. The cards that the source itself has exiled.
+        let exiled = |s: &ObjectSelectorAST| {
+            use fineprint_dsl::expr::ReferenceAST::Linked;
+            let linked = |p: &P| {
+                matches!(
+                    p,
+                    P::SameAs {
+                        reference: Linked { .. }
+                    }
+                )
+            };
+            matches!(s, ObjectSelectorAST::Filter(filter)
+                if filter.zones.as_deref() == Some(&[Zone::Exile])
+                    && filter.predicate.as_deref().is_some_and(|p| linked(p)
+                        || matches!(p, P::And(terms) if terms.iter().any(linked))))
+        };
+        let counters = |v: &V| {
+            matches!(
+                v,
+                V::Attr {
+                    reference: fineprint_dsl::expr::ReferenceAST::SelfRef,
+                    attr: fineprint_dsl::expr::ObjectAttr::Counters(_),
+                }
+            )
+        };
         let atom = |test: &P| match test {
             P::Controls {
                 selector,
                 player: None,
             } => public(selector),
             P::Compare { lhs, rhs, .. } => {
-                matches!(lhs.as_ref(),V::Count(s) if public(s))
+                (counters(lhs) || matches!(lhs.as_ref(),V::Count(s) if public(s) || exiled(s)))
                     && matches!(rhs.as_ref(), V::Literal(0..))
             }
             _ => false,

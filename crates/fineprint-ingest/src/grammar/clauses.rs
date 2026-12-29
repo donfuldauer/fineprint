@@ -18,15 +18,15 @@ use serde_json::{Value, json};
 /// The link between a printed optional additional cost and the clause that reads its payment.
 const PRINTED: &str = "printed";
 
-fn me() -> Value {
+pub(super) fn me() -> Value {
     json!({"ref":"CONTROLLER"})
 }
 
-fn target(slot: usize) -> Value {
+pub(super) fn target(slot: usize) -> Value {
     json!({"ref":"TARGET","slot":slot})
 }
 
-fn number(text: &str) -> Option<Value> {
+pub(super) fn number(text: &str) -> Option<Value> {
     Some(if text == "x" {
         json!("X")
     } else {
@@ -34,11 +34,11 @@ fn number(text: &str) -> Option<Value> {
     })
 }
 
-fn math(op: &str, lhs: &Value, rhs: &Value) -> Value {
+pub(super) fn math(op: &str, lhs: &Value, rhs: &Value) -> Value {
     json!({"MATH":{"op":op,"lhs":lhs,"rhs":rhs}})
 }
 
-fn either(mut parts: Vec<Value>) -> Option<Value> {
+pub(super) fn either(mut parts: Vec<Value>) -> Option<Value> {
     match parts.len() {
         0 => None,
         1 => parts.pop(),
@@ -46,11 +46,11 @@ fn either(mut parts: Vec<Value>) -> Option<Value> {
     }
 }
 
-fn card_type(name: &str) -> Value {
+pub(super) fn card_type(name: &str) -> Value {
     json!({"pred":"HAS_CARD_TYPE","value":{"name":name}})
 }
 
-fn color(name: &str) -> Value {
+pub(super) fn color(name: &str) -> Value {
     if name == "colorless" {
         json!({"pred":"IS_COLORLESS"})
     } else {
@@ -58,19 +58,19 @@ fn color(name: &str) -> Value {
     }
 }
 
-fn owned_in(zone: &str, player: &Value) -> Value {
+pub(super) fn owned_in(zone: &str, player: &Value) -> Value {
     json!({"zones":[zone],"pred":"OWNED_BY","player":player})
 }
 
 /// Adds predicates to a selector without changing its zones.
-fn narrowed(mut selector: Value, more: Vec<Value>) -> Option<Value> {
+pub(super) fn narrowed(mut selector: Value, more: Vec<Value>) -> Option<Value> {
     let zones = selector.as_object_mut()?.remove("zones")?;
     let mut conditions = vec![selector];
     conditions.extend(more);
     Some(json!({"zones":zones,"op":"AND","conditions":conditions}))
 }
 
-fn remember(key: &str, value: &Value) -> Value {
+pub(super) fn remember(key: &str, value: &Value) -> Value {
     json!({"op":"REMEMBER","key":key,"into":"MEMORY","value":value})
 }
 
@@ -80,7 +80,7 @@ fn until_end_of_turn(effects: &[Value]) -> Value {
 }
 
 /// Every descendant with this rule, in printed order.
-fn texts<'i>(pair: &Pair<'i, Rule>, rule: Rule) -> Vec<&'i str> {
+pub(super) fn texts<'i>(pair: &Pair<'i, Rule>, rule: Rule) -> Vec<&'i str> {
     pair.clone()
         .into_inner()
         .filter(|p| p.as_rule() == rule)
@@ -88,7 +88,7 @@ fn texts<'i>(pair: &Pair<'i, Rule>, rule: Rule) -> Vec<&'i str> {
         .collect()
 }
 
-fn child<'i>(pair: &Pair<'i, Rule>, rule: Rule) -> Option<Pair<'i, Rule>> {
+pub(super) fn child<'i>(pair: &Pair<'i, Rule>, rule: Rule) -> Option<Pair<'i, Rule>> {
     pair.clone().into_inner().find(|p| p.as_rule() == rule)
 }
 
@@ -104,39 +104,40 @@ fn any_of(kinds: &[&str]) -> Option<Value> {
 
 /// Whether `rule` is one of the whole-clause instructions of clauses.pest.
 pub(super) fn is_effect(rule: Rule) -> bool {
-    matches!(
-        rule,
-        Rule::counter_mixed
-            | Rule::tiered_removal
-            | Rule::rescaled_damage
-            | Rule::exile_marked
-            | Rule::energy_sweep
-            | Rule::energy_burn
-            | Rule::graded_look
-            | Rule::three_ways
-            | Rule::hand_exchange
-            | Rule::hand_bottom
-            | Rule::field_and_yard
-            | Rule::name_purge
-            | Rule::name_search
-            | Rule::total_return
-            | Rule::color_priced
-            | Rule::strip_destroy
-            | Rule::land_exchange
-            | Rule::shield_spells
-            | Rule::shared_ward
-            | Rule::colored_target
-            | Rule::small_target
-            | Rule::return_either
-            | Rule::gain_draw_discard
-            | Rule::spare_airbend
-            | Rule::hand_only_casting
-            | Rule::attacker_exile
-            | Rule::power_draw
-            | Rule::target_yards
-            | Rule::colored_sacrifice
-            | Rule::burn_opposition
-    )
+    super::compound::is_effect(rule)
+        || matches!(
+            rule,
+            Rule::counter_mixed
+                | Rule::tiered_removal
+                | Rule::rescaled_damage
+                | Rule::exile_marked
+                | Rule::energy_sweep
+                | Rule::energy_burn
+                | Rule::graded_look
+                | Rule::three_ways
+                | Rule::hand_exchange
+                | Rule::hand_bottom
+                | Rule::field_and_yard
+                | Rule::name_purge
+                | Rule::name_search
+                | Rule::total_return
+                | Rule::color_priced
+                | Rule::strip_destroy
+                | Rule::land_exchange
+                | Rule::shield_spells
+                | Rule::shared_ward
+                | Rule::colored_target
+                | Rule::small_target
+                | Rule::return_either
+                | Rule::gain_draw_discard
+                | Rule::spare_airbend
+                | Rule::hand_only_casting
+                | Rule::attacker_exile
+                | Rule::power_draw
+                | Rule::target_yards
+                | Rule::colored_sacrifice
+                | Rule::burn_opposition
+        )
 }
 
 /// A second paragraph that replaces the limit of the first (CR 608.2c).
@@ -158,7 +159,7 @@ pub(super) fn is_continuation(first: &str, second: &str) -> bool {
 
 impl Targets {
     /// Compiles a complete instruction list written with the general rules.
-    fn piece(&mut self, vocab: &RulesVocabulary, text: &str) -> Option<Vec<Value>> {
+    pub(super) fn piece(&mut self, vocab: &RulesVocabulary, text: &str) -> Option<Vec<Value>> {
         let body = Core::parse(Rule::instructions, text).ok()?.next()?;
         if body.as_str() != text {
             return None;
@@ -166,12 +167,12 @@ impl Targets {
         self.sequence(vocab, body)
     }
 
-    fn single(&mut self, vocab: &RulesVocabulary, text: &str) -> Option<Value> {
+    pub(super) fn single(&mut self, vocab: &RulesVocabulary, text: &str) -> Option<Value> {
         let mut steps = self.piece(vocab, text)?;
         (steps.len() == 1).then(|| steps.remove(0))
     }
 
-    fn checked(&mut self, test: Pair<'_, Rule>) -> Option<Value> {
+    pub(super) fn checked(&mut self, test: Pair<'_, Rule>) -> Option<Value> {
         let before = self.slots.len();
         let cond = trigger::resolution_condition(test, false, |name| self.reference(name))?;
         (self.slots.len() == before).then_some(cond)
@@ -200,6 +201,9 @@ impl Targets {
         vocab: &RulesVocabulary,
         pair: Pair<'_, Rule>,
     ) -> Option<Vec<Value>> {
+        if super::compound::is_effect(pair.as_rule()) {
+            return self.compound(vocab, &pair);
+        }
         let text = pair.as_str();
         Some(match pair.as_rule() {
             Rule::counter_mixed => vec![self.counter_mixed(&pair)?],
@@ -753,13 +757,14 @@ fn total_return(kind: &Value, limit: &Value) -> Option<Value> {
 
 /// Whether `rule` is one of the condition atoms of clauses.pest.
 pub(super) fn is_condition(rule: Rule) -> bool {
-    matches!(
-        rule,
-        Rule::printed_cost_test
-            | Rule::yard_pair_test
-            | Rule::opponent_color_test
-            | Rule::other_origin_test
-    )
+    super::compound::is_condition(rule)
+        || matches!(
+            rule,
+            Rule::printed_cost_test
+                | Rule::yard_pair_test
+                | Rule::opponent_color_test
+                | Rule::other_origin_test
+        )
 }
 
 /// A condition atom of clauses.pest.
@@ -793,7 +798,7 @@ pub(super) fn condition(test: &Pair<'_, Rule>) -> Option<Value> {
         // A copy was not cast at all, so it was not cast from a hand either.
         Rule::other_origin_test => Some(json!({"op":"NOT","condition":
             trigger::compare(json!({"MEMORY":"source.castFromHand"}), "1")?})),
-        _ => None,
+        _ => super::compound::condition(test),
     }
 }
 
@@ -1047,7 +1052,7 @@ fn rewrite(node: &mut Value, edit: &mut impl FnMut(&mut serde_json::Map<String, 
     }
 }
 
-fn mentions(ast: &[AbilityAST], word: &str) -> bool {
+pub(super) fn mentions(ast: &[AbilityAST], word: &str) -> bool {
     ast.iter().any(|ability| {
         serde_json::to_string(ability).is_ok_and(|text| text.contains(&format!("\"{word}\"")))
     })
@@ -1058,11 +1063,12 @@ fn mentions(ast: &[AbilityAST], word: &str) -> bool {
 /// reference without exactly one provider is retained as residue.
 pub(super) fn bind_face(
     name: &str,
-    sources: &[super::TokenizedAbility],
+    face: &crate::tokenize::TokenizedFace,
     lines: &mut [super::ParsedAbility],
 ) {
     let paid = format!("costPaid.{PRINTED}");
-    let mut dropped = Vec::new();
+    let sources = &face.abilities;
+    let mut dropped = super::compound::bind_shared_exile(face, lines);
     if lines.iter().any(|line| mentions(&line.ast, &paid)) {
         let link = printed_link(lines);
         for (at, line) in lines.iter_mut().enumerate() {
@@ -1124,7 +1130,7 @@ pub(super) fn bind_face(
     }
 }
 
-fn edit_line(
+pub(super) fn edit_line(
     line: &mut super::ParsedAbility,
     mut edit: impl FnMut(&mut serde_json::Map<String, Value>),
 ) -> Option<()> {
@@ -1134,6 +1140,24 @@ fn edit_line(
         .map(|ability| {
             let mut node = serde_json::to_value(ability).ok()?;
             rewrite(&mut node, &mut edit);
+            serde_json::from_value(node).ok()
+        })
+        .collect::<Option<Vec<_>>>()?;
+    line.ast = changed;
+    Some(())
+}
+
+/// Declares `link` on the abilities of a line that refer to it (CR 607.2).
+pub(super) fn add_ability_link(line: &mut super::ParsedAbility, link: &str) -> Option<()> {
+    let changed = line
+        .ast
+        .iter()
+        .map(|ability| {
+            let mut node = serde_json::to_value(ability).ok()?;
+            if node.get("linkIds").is_some() {
+                return None;
+            }
+            node["linkIds"] = json!([link]);
             serde_json::from_value(node).ok()
         })
         .collect::<Option<Vec<_>>>()?;

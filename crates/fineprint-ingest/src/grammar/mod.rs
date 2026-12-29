@@ -27,6 +27,7 @@ pub(crate) use activated::{equipment_terms, keyword_payments};
 mod actors;
 mod amounts;
 mod clauses;
+mod compound;
 mod counters;
 mod digital;
 mod flow;
@@ -49,6 +50,8 @@ pub(crate) use statics::defined_stats;
 mod tests;
 #[cfg(test)]
 mod tests_event_a;
+#[cfg(test)]
+mod tests_event_b;
 mod tokens;
 #[path = "triggers.rs"]
 mod trigger;
@@ -149,6 +152,12 @@ impl ParsedAbility {
                     | "native.digital"
             )
         }) || (self
+            .required_native
+            .iter()
+            .all(|id| id == "native.choice.store")
+            // CR 607.2d. Only an ability of a permanent has a place to keep its choice.
+            && self.ast.iter().all(|node| matches!(node, AbilityAST::Triggered(_))))
+            || (self
             .required_native
             .iter()
             .all(|id| id == "native.mana.add")
@@ -389,7 +398,7 @@ impl<'a> Grammar<'a> {
                 });
             }
             if let Some(printed) = record.faces.get(f) {
-                clauses::bind_face(&printed.name, &face.abilities, &mut lines);
+                clauses::bind_face(&printed.name, face, &mut lines);
             }
             // A malformed payment in a structured section invalidates
             // that section before it is lowered into granted abilities.
@@ -501,6 +510,15 @@ impl<'a> Grammar<'a> {
                 keywords
                     .unsupported
                     .retain(|k| !k.eq_ignore_ascii_case("visit"));
+            }
+            // CR 702.186a. The symbol is a keyword only together with its ability.
+            if lines.iter().all(|line| line.residue.is_empty())
+                && lines
+                    .iter()
+                    .flat_map(|line| &line.ast)
+                    .any(compound::is_infinity)
+            {
+                keywords.unsupported.remove("INFINITY");
             }
             abilities.push(lines);
         }
@@ -720,6 +738,10 @@ impl<'a> Grammar<'a> {
         if matches!(line.kind, AbilityKind::Chapter { .. }) {
             return modal::chapters(self.vocab, line, id, span);
         }
+        if let Some(text) = render_tokens(&line.body.tokens, "~").strip_prefix("∞ — ") {
+            let text = text.to_ascii_lowercase();
+            return compound::infinity(self.vocab, id, span, &text, printed).map(|a| vec![a]);
+        }
         if matches!(line.kind, AbilityKind::Modal { .. }) {
             return modal::compile(self.vocab, line, id, span, mode_costs);
         }
@@ -807,12 +829,20 @@ impl<'a> Grammar<'a> {
         }
         // A recognized keyword anchor with invalid arguments must not be
         // discarded as a flavor word when its suffix happens to be a spell.
+        // CR 207.2c. An ability word has no arguments: a keyword action that it introduces
+        // ("double the power of ...") is read by the instruction grammar instead.
+        let action = |id: &str| {
+            let name = id.replace('_', " ");
+            self.vocab
+                .keyword_actions
+                .iter()
+                .any(|k| k.name.eq_ignore_ascii_case(&name))
+        };
         if line.anchor.is_some()
-            && fragments.iter().any(|p| {
-                matches!(
-                    p.binding,
-                    Binding::InvalidParameters(_) | Binding::Unsupported(_)
-                )
+            && fragments.iter().any(|p| match &p.binding {
+                Binding::InvalidParameters(id) => !action(id),
+                Binding::Unsupported(_) => true,
+                _ => false,
             })
         {
             return None;
