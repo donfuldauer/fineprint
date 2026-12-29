@@ -50,6 +50,7 @@ export function restore(): Saved {
       reducedMotion: flag(s.reducedMotion, matchMedia("(prefers-reduced-motion: reduce)").matches),
       textScale: num(s.textScale, 0.9, 1.4, 1),
       autoPass: flag(s.autoPass, true), autoTap: flag(s.autoTap, true),
+      orderGraveyard: flag(s.orderGraveyard, false), stopOwnSpell: flag(s.stopOwnSpell, false), stopEndStep: flag(s.stopEndStep, false),
       speed: num(s.speed, 0.6, 1.6, 1), patternHalos: flag(s.patternHalos, false),
     },
   };

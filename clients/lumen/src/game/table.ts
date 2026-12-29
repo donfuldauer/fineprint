@@ -102,7 +102,7 @@ export class Table implements Updatable {
   private colors(c: CardView | undefined): ManaColor[] {
     const f = c && this.dress(c);
     if (!f) return [];
-    return f.colors.length ? f.colors : f.landColor ? [f.landColor] : [];
+    return f.colors.length ? f.colors : (f.landColors ?? []).filter((x) => x !== "C");
   }
   private sfx(name: Parameters<Sound["sfx"]>[0], at?: Vector3, gain = 1, delay = 0) {
     this.deps.sound.sfx(name, { pan: at ? Math.max(-0.8, Math.min(0.8, at.x / 9)) : 0, gain, delay });
@@ -365,7 +365,8 @@ export class Table implements Updatable {
       ...ownHand.map((c) => ({ c, zone: "hand" })),
     ];
     for (const p of view.players) {
-      const grave = view.zones.graveyards[p.playerId]?.at(-1);
+      // Graveyards come top card first.
+      const grave = view.zones.graveyards[p.playerId]?.[0];
       if (grave) this.lay(grave, "graveyard", p.playerId, present);
       const exile = view.zones.exile.filter((c) => c.ownerId === p.playerId).at(-1);
       if (exile) this.lay(exile, "exile", p.playerId, present);
@@ -586,7 +587,7 @@ export class Table implements Updatable {
       const actor = this.actor(sleeve);
       actor.card.setFace(null);
       actor.card.setMode("card", true);
-      actor.card.setStatus({ halo: "none", keywords: [], damage: 0, counters: {}, tapped: false, summoningSick: false, badge: 0, faceDown: true });
+      actor.card.setStatus({ halo: "none", keywords: [], damage: 0, counters: {}, tapped: false, summoningSick: false, badge: 0, faceDown: true, flipped: false, phasedOut: false });
       actor.setHome({ ...from, rotation: HIDDEN }, true);
       if (!jump) this.sfx("card.draw", from.position, 0.5, list.length * 0.05);
       list.push(actor);
@@ -623,6 +624,7 @@ export class Table implements Updatable {
         tapped: onTable && c.status.tapped, summoningSick: onTable && c.summoningSick && isType(c, "CREATURE"),
         damage: c.markedDamage, counters: c.counters, keywords: onTable ? keywordsOf(c) : [], halo,
         badge: badges?.get(id) ?? 0, faceDown: c.status.faceDown,
+        flipped: onTable && c.status.flipped, phasedOut: onTable && c.status.phasedOut,
       });
     }
     this.arrowsNow();

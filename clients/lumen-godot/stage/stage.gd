@@ -176,6 +176,7 @@ func _use(next: String, midway := false) -> void:
 	post.occlusion = level.occlusion
 	surroundings.environment.volumetric_fog_enabled = level.haze
 	get_viewport().msaa_3d = level.msaa
+	get_viewport().screen_space_aa = level.smoothing
 	_fit()
 	quality_changed.emit()
 

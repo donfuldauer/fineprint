@@ -32,6 +32,7 @@ The [desktop app](desktop/README.md) wraps the same build for Linux, Windows and
 | Click a glowing card, or drag it onto the table | Play it, or choose it |
 | Right click, or hold on a touch screen | Full card with notes on its keywords |
 | Click a portrait | Choose that player, or look through a graveyard |
+| Click a library | See the cards in it that you know |
 | Space or Enter | Confirm the suggested answer |
 | Escape | Take back the spell you are announcing, or open the match menu |
 | Click the scenery and the companions | Try it |
@@ -41,7 +42,14 @@ Every decision is also a panel that works with the keyboard and a screen reader.
 - **Shared device:** give several seats to people. Each hand stays covered until its owner confirms.
 - **Watch:** give every seat to the computer.
 - **Automatic passing** stops for your main phases, for spells of opponents, for attacks on you and
-  at the end of an opponent's turn. Turn it off in the settings or beside the table.
+  at the end of an opponent's turn. It never passes while you have mana left. The settings can add
+  stops on your own spells and at every end step. Turn it off there or beside the table.
+- **Graveyard order** is only asked for when you turn it on in the settings.
+- **Paying:** when the engine has no safe plan, the panel shows which lands would pay the cost and
+  taps them with one click.
+- **Save replay** after a match writes `lumen-match.fpreplay`. It is not offered earlier, because the
+  file holds the whole match, hidden cards included.
+- **When the engine fails,** try the call again or go back to the menu. The cards load into a fresh engine.
 - **Quality** follows the graphics hardware and steps down when frames are slow. Reduced motion,
   text size, halo patterns and four volume controls are in the settings.
 
@@ -56,8 +64,9 @@ presentation data get a generated picture and no invented text.
 Open **Deck builder** from the main menu, **Play** or **Gallery**. Choose a format, then start
 from a copy of a preset, a saved deck or **New deck**. Search names, card types and rules text,
 filter by color or type, and select a card picture to inspect it. **Add** puts a copy on the
-active **Main** or **Sideboard** tab. In Leader formats, use the crown on a main-deck card to
-put it in the command zone. It still counts toward the main total.
+active **Main**, **Sideboard** or **Command zone** tab. In Leader formats, the crown on a main-deck
+card puts it in the command zone too. It still counts toward the main total. Scheme, plane and
+venue decks live in the command zone alone and may repeat cards.
 
 **Import list** accepts [pasted lists](../decklist/README.md) or files up to 2 MiB. Use UTF-8 or UTF-16 with a byte
 order mark for local files. Lumen detects the list format and matches
@@ -65,8 +74,9 @@ names or IDs against the loaded collection. Check the preview and any printing o
 warnings before replacing a draft. A missing or ambiguous card needs a matching collection or
 a specific ID. Use **Settings** to load a different collection.
 
-The engine checks edits for the chosen format. Resolve errors before saving. Warnings can
-indicate partial rules support. **Save deck** selects the deck for play and stores it in this
+The engine checks edits for the chosen format. Every finding stands on its card with the rule
+behind it and with what the engine cannot do yet. Resolve errors before saving. The ban list is not
+checked. A format that no supplied deck fits starts with an empty deck. **Save deck** selects the deck for play and stores it in this
 browser for this database and format. Reload the same database to see its saved decks. Saving
 requires local storage and a secure context such as localhost or HTTPS. **Cancel** or Escape
 leaves the original deck untouched.

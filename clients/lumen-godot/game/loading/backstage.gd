@@ -16,6 +16,8 @@ signal _finished(job: String)
 const AWAY := Vector3(4000, 0, 0)
 ## Cards and effects, which every match needs. Everything else is named by its id.
 const CARDS := "cards"
+## Milliseconds without a move, a held button or a key, after which the player counts as at rest.
+const CALM := 500
 
 var stage: Stage
 var world: World
@@ -29,6 +31,8 @@ var _jobs: Array[String] = []
 var _wanted: Array[String] = []
 var _done: Array[String] = []
 var _busy := false
+## When the player last did something, in milliseconds.
+var _stirred := 0
 ## Number of jobs of the last `hurry`.
 var _total := 1
 ## Keeps what was built. The renderer throws it away with the last user of a shader.
@@ -39,6 +43,14 @@ func _ready() -> void:
 	PrintedTexture.drawn().connect(_draw_next)
 
 func _draw_next() -> void: _drew.emit()
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventMouse or event is InputEventKey or event is InputEventScreenTouch or event is InputEventScreenDrag or event is InputEventJoypadButton: _stirred = Time.get_ticks_msec()
+
+## await. Until the player rests. Whoever waits for something ends this at once, and so does a match:
+## what has begun by then should not stay half done.
+func _calm() -> void:
+	while _wanted.is_empty() and not paused and (Input.get_mouse_button_mask() != 0 or Time.get_ticks_msec() - _stirred < CALM): await _drew
 
 ## Starts with these. Later calls add what is missing.
 func begin(first: Array[String]) -> void:
@@ -72,6 +84,7 @@ func _work() -> void:
 		# Not in the first moments of the menu, and not during a match.
 		if _wanted.is_empty(): await _rest(20)
 		while paused and _wanted.is_empty(): await _drew
+		await _calm()
 		var job: String = _wanted[0] if _wanted else _jobs[0]
 		await _prepare(job)
 		_jobs.erase(job)
@@ -87,6 +100,7 @@ func _prepare(job: String) -> void:
 	var unveil := Unveil.new()
 	add_child(unveil)
 	unveil.hurried = func() -> bool: return not _wanted.is_empty()
+	unveil.yielded = _calm
 	unveil.advanced.connect(func(part: float) -> void: if job in _wanted: advanced.emit((_total - _wanted.size() + part) / _total))
 	if job == CARDS:
 		unveil.ends = [0.7, 1.0]

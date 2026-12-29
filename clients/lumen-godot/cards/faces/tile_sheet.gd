@@ -20,6 +20,11 @@ const TINT: Dictionary[String, Color] = {
 @export var land_gem: Control
 @export var kind_mark: TextureRect
 
+## States that no number tells, written over everything else.
+var _states: Control
+var _state_words := PackedStringArray()
+var _state_left := 0.0
+
 func show_face(face: CardFace, status := CardStatus.new()) -> void:
 	var hues := CardPalette.bands(face)
 	var land := "LAND" in face.types
@@ -46,6 +51,17 @@ func show_face(face: CardFace, status := CardStatus.new()) -> void:
 		kind_mark.texture = CardGlyphs.mark(kind)
 		kind_mark.modulate = CardPalette.shared().metal[hues[-1]].lerp(Color.WHITE, 0.3)
 
+	_state_words.clear()
+	_state_left = inset
+	if status.flipped: _state_words.append("Flipped")
+	if status.phased_out: _state_words.append("Phased out")
+	if _states == null and _state_words:
+		_states = Control.new()
+		_states.mouse_filter = MOUSE_FILTER_IGNORE
+		_states.draw.connect(_draw_states)
+		add_child(_states)
+	if _states: _states.queue_redraw()
+
 	# Keyword pips climb the left edge from the bottom, counters hang from the upper right.
 	var words := PackedStringArray()
 	for word in status.keywords: if word in TINT and word not in words and words.size() < 5: words.append(word)
@@ -61,6 +77,17 @@ func show_face(face: CardFace, status := CardStatus.new()) -> void:
 		if counters[i].visible:
 			counters[i].show_counter(names[i], status.counters[names[i]])
 			counters[i].position = Vector2(428 if face.token else 442, 132 + i * 74)
+
+func _draw_states() -> void:
+	for i in _state_words.size():
+		var width := PrintText.width(title.font, _state_words[i]) * 32.0
+		var pill := StyleBoxFlat.new()
+		pill.bg_color = Color(0.035, 0.035, 0.063, 0.9)
+		pill.border_color = Color("#cfd8ff")
+		pill.set_border_width_all(3)
+		pill.set_corner_radius_all(22)
+		_states.draw_style_box(pill, Rect2(_state_left, 104 + i * 50, width + 32, 44))
+		PrintText.draw(_states, title.font, Vector2(_state_left + 16, 137 + i * 50), _state_words[i], 32.0, Color("#eef1ff"))
 
 func _plain(uniform: StringName, hue: String) -> void:
 	var c := CardPalette.shared().metal[hue]

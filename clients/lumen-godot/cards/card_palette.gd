@@ -29,7 +29,7 @@ static func shared() -> CardPalette:
 
 ## Colors that identify a card, in a fixed order. Never empty.
 static func hues(face: CardFace) -> PackedStringArray:
-	var from := face.colors if not face.colors.is_empty() else PackedStringArray([face.land_color])
+	var from := face.colors if not face.colors.is_empty() else face.land_colors
 	var found := PackedStringArray()
 	for letter in ORDER: if letter in from: found.append(letter)
 	return found if not found.is_empty() else PackedStringArray(["C"])
@@ -38,6 +38,10 @@ static func hues(face: CardFace) -> PackedStringArray:
 static func bands(face: CardFace) -> PackedStringArray:
 	var found := hues(face)
 	return found if found.size() <= 3 else PackedStringArray(["M"])
+
+## Symbols of the gem: a land shows all mana it makes, and none if it makes none.
+static func symbols(face: CardFace) -> PackedStringArray:
+	return face.land_colors if "LAND" in face.types else hues(face).slice(0, 1)
 
 ## "W" as the letter of a mana glyph.
 static func glyph_letter(hue: String) -> String:

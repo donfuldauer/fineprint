@@ -27,6 +27,12 @@ class Settings extends Resource:
 	@export var text_scale := 1.0
 	@export var auto_pass := true
 	@export var auto_tap := true
+	## Asks for the order of cards that go to a graveyard together.
+	@export var order_graveyard := false
+	## Stops while the player's own spell or ability is on top of the stack.
+	@export var stop_own_spell := false
+	## Stops in every end step.
+	@export var stop_end_step := false
 	@export var speed := 1.0
 	@export var pattern_halos := false
 	## borderless, exclusive or window.
@@ -91,9 +97,11 @@ class SeatState:
 	var graveyard := 0
 	var exile := 0
 	var command := 0
-	## [{ color, amount }]
+	## [{ color, amount, restricted }]. Restricted mana pays for certain things only.
 	var mana: Array[Dictionary] = []
 	var counters := {}
+	## What else the table should show, for example "Lands 1/1" or "No hand limit".
+	var marks := PackedStringArray()
 	var active := false
 	var priority := false
 	var lost := false
@@ -107,6 +115,8 @@ class StackItem:
 	var controller := ""
 	var mine := false
 	var face: CardFace
+	## The words of the ability. Empty for a spell, or when they are not known.
+	var text := ""
 	var targets := PackedStringArray()
 
 class HudState:
@@ -114,6 +124,8 @@ class HudState:
 	var turn := 0
 	var mine := false
 	var step := ""
+	## DAY, NIGHT or "".
+	var day_night := ""
 	var stack: Array[StackItem] = []
 	var status := ""
 	var spectating := false
@@ -134,6 +146,21 @@ class GameOver:
 	## [[label, value]]
 	var stats: Array[PackedStringArray] = []
 
+## A waiting trigger in words.
+class TriggerInfo:
+	## Card or player it comes from.
+	var name := ""
+	## Its printed line, or "".
+	var text := ""
+	var face: CardFace
+	## What tells it apart from an equal one, by name.
+	var about := PackedStringArray()
+	## All of it in one line.
+	func line() -> String:
+		var parts := PackedStringArray([name, text, differs()])
+		return ": ".join(Array(parts).filter(func(s: String) -> bool: return s != ""))
+	func differs() -> String: return ", ".join(Array(about).map(func(n: String) -> String: return "for " + n))
+
 ## What a decision panel may ask the game. Callables, so that a panel can run without a match.
 class DecisionContext:
 	## (id: String) -> String. Never invents names of hidden cards.
@@ -144,8 +171,19 @@ class DecisionContext:
 	var face: Callable
 	## (object: String, ability_id: String) -> String.
 	var ability: Callable
-	## (answer: Variant) -> bool. await it: a dry run in the engine.
+	## (label: String) -> TriggerInfo, or null when the text is something else.
+	var trigger: Callable
+	## (label: String) -> PackedStringArray of the name and the words of a replacement effect.
+	var effect: Callable
+	## (object: String, labels: Array, at: int) -> String. The words of a mode.
+	var mode: Callable
+	## () -> PackedStringArray. The names of the loaded cards.
+	var card_names: Callable
+	## (answer: Variant) -> Dictionary: { legal, failures, redacted, invalidChoice }. await it: a dry run
+	## in the engine.
 	var legal: Callable
+	## Taps that would pay the cost, { answer, sources }, or empty.
+	var preview := {}
 	var can_mulligan := false
 	var casting := ""
 	## Valid while an announced spell can still be taken back.

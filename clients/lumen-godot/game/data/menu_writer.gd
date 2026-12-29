@@ -36,7 +36,7 @@ static func _ranked(collection: Collection) -> Array[String]:
 		var m := pack.meta(id)
 		var rarity := CardPack.RARITIES.find(m.get("rarity") if m.get("rarity") is String else "common")
 		# The number of the card keeps equals in order.
-		ranks.append([(0 if id in lead else 10) + (5 if m.get("land") else 4 if m.get("token") else 3 - rarity), ranks.size(), id])
+		ranks.append([(0 if id in lead else 10) + (5 if m.get("land") or "Land" in (m.types if m.get("types") is Array else []) else 4 if m.get("token") else 3 - rarity), ranks.size(), id])
 	ranks.sort()
 	var out: Array[String] = []
 	for r in ranks: out.append(r[2])

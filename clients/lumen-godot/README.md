@@ -43,6 +43,17 @@ Import uses only the open collection. Fix any errors reported by the engine and 
 name to enable **Save deck**. Saving selects it in Play. Local decks are stored per database and
 format in the Godot user data directory, separate from the original collection and active match.
 
+The builder lists every finding on its card, with the deck rule and with what the engine can't do yet
+for that card. It names the rules preset, and says that the ban list is not checked. A format that no
+supplied deck fits starts with a new, empty deck.
+
+## Settings of a match
+
+*Settings > Play* has automatic pass and automatic payment, and three more stops that are off at first:
+the order of cards that go to a graveyard together, your own spells, and the end step. A pass is never
+automatic while you have mana in your pool. When a match is over, **Save replay** writes its log to a
+file. That file holds every hidden card, so it is not offered during a match.
+
 ## Open it in the editor
 
 ```bash
@@ -72,6 +83,14 @@ and the table is missing from the match.
 
 Build on the system you target, because the extension is compiled there. The version of all three is
 `config/version` in `project.godot`.
+
+On macOS the app shows its logo in a small window of the system as soon as the extension is loaded
+(`rust/src/splash.rs`), because Godot opens its own window later. It goes away with the first picture of
+the loading screen, and after 30 seconds in any case. The editor and headless runs never show it.
+
+The first start of an app also prints that a cached shader can't be read. It is Godot's own volumetric fog
+shader, which the export bakes in a form that Godot 4.7.2 can't read back. Godot then compiles it itself
+in about a second, once, so nothing has to be done.
 
 The apps have no certificate. macOS apps carry an ad-hoc signature, so macOS stops a downloaded one
 until its user allows it under *Privacy & Security*, and Windows shows a warning. To distribute an app,

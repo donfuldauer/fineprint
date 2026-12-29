@@ -306,7 +306,7 @@ func _show_halo(delta: float) -> void:
 		var one := Vector3.ONE
 		var two := Vector3.ONE
 		if halo == "playable":
-			var hues := CardPalette.hues(face) if face != null else PackedStringArray(["C"])
+			var hues := CardPalette.bands(face) if face != null else PackedStringArray(["C"])
 			one = _level(hues[0], 1)
 			two = _level(hues[-1], 1)
 		else:

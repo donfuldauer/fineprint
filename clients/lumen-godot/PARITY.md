@@ -25,6 +25,7 @@ What still differs is listed here with its reason. The architecture is in [DESIG
 
 | Difference | Reason |
 |---|---|
+| Medium quality smooths edges with SMAA, the web version with FXAA | Godot has it built in |
 | Sparks, petals, splinters, rain, lightning, blinks and idle gestures differ from run to run | Each version has its own random numbers. Amounts, sizes, colors and timing follow the same rules |
 | Companions react to clicks on their body only | The web version also counts the glow around them, which covers things behind |
 | Shadows of cards and companions have slightly harder edges | Another shadow filter |

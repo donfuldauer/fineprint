@@ -216,18 +216,36 @@ size_flags_horizontal = 3
 script = ExtResource("3_ui_button")
 text = "Command"
 
+[node name="Preset" type="Label" parent="Gutter/Frame/Body/Panel/Editor"]
+unique_name_in_owner = true
+theme_type_variation = &"Hint"
+autowrap_mode = 3
+
+[node name="Makeup" type="Label" parent="Gutter/Frame/Body/Panel/Editor"]
+unique_name_in_owner = true
+theme_type_variation = &"Hint"
+clip_text = true
+
 [node name="Validation" type="ScrollContainer" parent="Gutter/Frame/Body/Panel/Editor"]
 unique_name_in_owner = true
 horizontal_scroll_mode = 0
 follow_focus = true
 custom_minimum_size = Vector2(0, 58)
 
-[node name="Report" type="Label" parent="Gutter/Frame/Body/Panel/Editor/Validation"]
+[node name="Checked" type="VBoxContainer" parent="Gutter/Frame/Body/Panel/Editor/Validation"]
+size_flags_horizontal = 3
+
+[node name="Report" type="Label" parent="Gutter/Frame/Body/Panel/Editor/Validation/Checked"]
 unique_name_in_owner = true
 theme_type_variation = &"Hint"
 size_flags_horizontal = 3
 autowrap_mode = 3
 accessibility_live = 1
+
+[node name="Findings" type="VBoxContainer" parent="Gutter/Frame/Body/Panel/Editor/Validation/Checked"]
+unique_name_in_owner = true
+size_flags_horizontal = 3
+visible = false
 
 [node name="List" type="ScrollContainer" parent="Gutter/Frame/Body/Panel/Editor"]
 unique_name_in_owner = true

@@ -4,11 +4,12 @@
 
 import type { Answer, Integer, PendingChoice, Target } from "@fineprint/wasm";
 import type { Halo } from "../contracts";
-import type { Decision, DecisionContext } from "./contract";
+import type { Decision, DecisionContext, TriggerInfo } from "./contract";
 import { attrs, button, el, picture, plural, rich, segmented, words } from "./dom";
 import { sortable, stepper } from "./fields";
 import { icon } from "./icons";
 import { objectKey, Panel, playerKey, range, Selection, targetKey, type Context, type Link } from "./panel";
+import { costText, happening, verdictText } from "./reasons";
 import { passLabel } from "./words";
 
 type Of<K extends PendingChoice["choiceType"]> = Extract<PendingChoice, { choiceType: K }>;
@@ -16,8 +17,10 @@ const record = (v: unknown): v is Record<string, unknown> => typeof v === "objec
 const integer = (v: unknown): v is Integer => typeof v === "bigint" || Number.isSafeInteger(v);
 const count = (n: number) => BigInt(n);
 
-/** Several parts of a cost read as one line: symbols stay, engine words become plain ones. */
-const costText = (cost: string) => cost.replace(/\b[A-Z]{2,}(_[A-Z]+)*\b/g, (w) => words(w).toLowerCase());
+/** Ids inside a text of the engine become names. */
+const named = (text: string, ctx: Context) => text
+  .replace(/\b(?:OBJ_|object )(\d+)\b/g, (_, n: string) => ctx.label("OBJ_" + n))
+  .replace(/\b(?:PLAYER_|player )(\d+)\b/g, (_, n: string) => ctx.label("PLAYER_" + n));
 
 export function createDecision(q: PendingChoice, context: DecisionContext): Decision {
   const ctx = context as Context;
@@ -114,7 +117,7 @@ function priority(q: Of<"PRIORITY_ACTION">, ctx: Context) {
     if ("playLand" in a) return ["Play " + name, a.playLand.face_index ? "Side " + (a.playLand.face_index + 1) : "Land for the turn"];
     if ("initiateCast" in a) {
       const c = a.initiateCast;
-      return ["Cast " + name, [c.face_index ? "Side " + (c.face_index + 1) : "", c.cast_mode === "normal" ? "" : words(c.cast_mode)].filter(Boolean).join(" · ")];
+      return ["Cast " + name, [c.face_index ? "Side " + (c.face_index + 1) : "", c.cast_mode.toLowerCase() === "normal" ? "" : words(c.cast_mode)].filter(Boolean).join(" · ")];
     }
     if ("activate" in a) return [name, ctx.ability(objectKey(a.activate.object), a.activate.ability_id)];
     if ("specialAction" in a) return [words(a.specialAction.kind), name];
@@ -463,6 +466,13 @@ function pay(q: Of<"PAY_MANA_AND_COSTS">, ctx: Context) {
     p.watch(() => { clear.hidden = !mana.chosen.length; });
   }
   const picked = () => mana.chosen.length + chosen.reduce((n, s) => n + s.chosen.length, 0);
+  const { preview } = ctx;
+  if (preview) {
+    const known = p.names(preview.sources);
+    const say = p.note("Taps " + preview.sources.map((k) => known.get(k)).join(", ") + ".");
+    const go = p.extra("Tap these lands and pay", () => p.send(preview.answer));
+    p.watch(() => { say.hidden = go.hidden = picked() > 0; });
+  }
   const auto = (): Answer => ({ payCosts: { auto_pay: true, methods: [], mana_abilities: [] } });
   const manual = (): Answer => ({
     payCosts: {
@@ -503,6 +513,7 @@ function pay(q: Of<"PAY_MANA_AND_COSTS">, ctx: Context) {
   p.readHalos = () => {
     const map = new Map<string, Halo>();
     manaKeys.forEach((k, i) => { if (mana.order(i)) map.set(k, "selected"); else if (!map.has(k)) map.set(k, "playable"); });
+    if (!picked()) for (const k of preview?.sources ?? []) map.set(k, "target");
     methods.forEach(([, ids], m) => ids.forEach((id, i) => { const k = objectKey(id); if (chosen[m].order(i)) map.set(k, "selected"); else if (!map.has(k)) map.set(k, "playable"); }));
     return map;
   };
@@ -687,23 +698,32 @@ function mover(p: Panel, label: string, name: "left" | "right" | "up" | "down", 
 
 function triggers(q: Of<"ORDER_SIMULTANEOUS_TRIGGERS">, ctx: Context) {
   const p = new Panel(q, ctx, "wide", "Order your triggers");
-  p.note("The first goes on the stack first. The last one resolves first.");
-  const texts = q.payload.triggers, box = p.list("Triggers", "order");
-  const items = texts.map((_, i) => i);
-  const nodes = texts.map((text, i) => {
-    const up = mover(p, "Move up: " + text, "up", () => sort.step(i, -1)), down = mover(p, "Move down: " + text, "down", () => sort.step(i, 1));
-    const n = attrs(el("div", "lx-trigger lx-glass", el("i", "place"), el("span", "text", rich(text, ctx.manaGlyph, 16)), up, down), { tabindex: 0, role: "group", "aria-label": text });
-    return { n, up, down };
+  p.note("They resolve from top to bottom. Drag a row, or use the arrows.");
+  const box = p.list("Triggers", "order");
+  const infos = q.payload.triggers.map((label): TriggerInfo => ctx.trigger(label) ?? { name: label, text: "", face: null, about: [] });
+  // The engine puts the first of its order on the stack first, so its last one resolves first.
+  // The rows show the resolving order, which is the other way round.
+  const items = infos.map((_, i) => i).reverse();
+  const nodes = infos.map(({ name, text, face, about }, i) => {
+    const differs = about.map((n) => "for " + n).join(", ");
+    const full = [name, text, differs].filter(Boolean).join(": ");
+    const first = el("span", "tag", "Resolves first");
+    const up = mover(p, "Move up: " + full, "up", () => sort.step(i, -1)), down = mover(p, "Move down: " + full, "down", () => sort.step(i, 1));
+    const n = attrs(el("div", "lx-trigger lx-glass", el("i", "place"), face && el("span", "thumb", picture(ctx.portrait, face, 90)),
+      el("span", "text", el("b", "", rich(name, ctx.manaGlyph, 16), differs && el("em", "", " " + differs)), text && el("small", "", rich(text, ctx.manaGlyph, 14))),
+      first, up, down), { tabindex: 0, role: "group", "aria-label": full });
+    return { n, up, down, first };
   });
   const lanes = [{ box, items }];
   const sort = sortable(lanes, (i) => nodes[i].n, true, () => { ctx.sound.sfx("ui.toggle"); p.changed(); });
   p.watch(() => items.forEach((id, at) => {
-    const { n, up, down } = nodes[id];
+    const { n, up, down, first } = nodes[id];
     n.querySelector(".place")!.textContent = String(at + 1);
+    first.hidden = at > 0;
     up.disabled = at === 0;
     down.disabled = at === items.length - 1;
   }));
-  p.main(() => ({ text: "Confirm order", ready: true }), () => p.send({ orderTriggers: { order: [...items] } }));
+  p.main(() => ({ text: "Confirm order", ready: true }), () => p.send({ orderTriggers: { order: [...items].reverse() } }));
   return p;
 }
 
@@ -751,7 +771,8 @@ function orderCards(q: Of<"ORDER_CARDS">, ctx: Context) {
 function optional(q: Of<"CHOOSE_OPTIONAL_TRIGGER">, ctx: Context) {
   const p = new Panel(q, ctx, "dock", "Use this ability?");
   origin(p);
-  p.note(q.payload.description, "prose");
+  const info = ctx.trigger(q.payload.description);
+  p.note(info ? [info.name, info.text, ...info.about.map((n) => "for " + n)].filter(Boolean).join(": ") : named(q.payload.description, ctx), "prose");
   const menu = q.options?.enumerated, yes = !Array.isArray(menu) || menu.includes("yes");
   if (yes) p.extra("No", () => p.send("no"), "back");
   p.main(() => ({ text: yes ? "Yes" : "No", hint: yes ? "" : "It cannot be used now", ready: true }), () => p.send(yes ? "yes" : "no"));
@@ -761,10 +782,17 @@ function optional(q: Of<"CHOOSE_OPTIONAL_TRIGGER">, ctx: Context) {
 function replacement(q: Of<"CHOOSE_REPLACEMENT_EFFECT">, ctx: Context) {
   const p = new Panel(q, ctx, "dock", "Which applies first?");
   origin(p);
-  p.note(q.payload.event, "prose");
-  const box = p.list("Effects");
-  q.payload.effects.forEach((text, index) =>
-    box.append(p.row({ label: text, node: rich(text, ctx.manaGlyph, 15), icon: icon("spell"), instant: true, press: () => p.send({ selectReplacement: { index } }) })));
+  const { event, effects } = q.payload;
+  p.note(/^[A-Z_]+$/.test(event) ? happening(event) : named(event, ctx), "prose");
+  const box = p.list("Effects"), infos = effects.map((label) => ctx.effect(label));
+  infos.forEach(({ name, text }, index) => {
+    const twins = infos.filter((o) => o.name === name && o.text === text).length;
+    const title = twins > 1 ? name + " · " + (index + 1) : name;
+    box.append(p.row({
+      label: title, node: rich(title, ctx.manaGlyph, 15), sub: text && rich(text, ctx.manaGlyph, 13), icon: icon("spell"), instant: true,
+      press: () => p.send({ selectReplacement: { index } }),
+    }));
+  });
   p.noMain();
   return p;
 }
@@ -815,10 +843,24 @@ function value(q: Of<"CHOOSE_OPTION_OR_VALUE">, ctx: Context) {
 function cardName(q: Of<"CHOOSE_CARD_NAME">, ctx: Context) {
   const p = new Panel(q, ctx, "dock", "Name a card");
   origin(p);
-  const input = attrs(el("input"), { type: "text", placeholder: "Exact card name", "aria-label": "Card name", autocomplete: "off", spellcheck: "false" });
-  input.oninput = () => p.changed();
+  const input = attrs(el("input"), { type: "text", placeholder: "Search, or type any name", "aria-label": "Card name", autocomplete: "off", spellcheck: "false" });
+  input.oninput = () => { sift(); p.changed(); };
   input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); p.confirm(); } });
   p.body.append(el("label", "lx-input", icon("search"), input));
+  const all = [...new Set(ctx.cardNames())].sort((a, b) => a.localeCompare(b)), box = p.list("Matching cards");
+  const SHOWN = 40;
+  /** Names that begin with the text come first. A name outside the list stays allowed. */
+  function sift() {
+    const want = input.value.trim().toLowerCase();
+    const fits = want ? all.filter((n) => n.toLowerCase().includes(want)) : all;
+    fits.sort((a, b) => Number(b.toLowerCase().startsWith(want)) - Number(a.toLowerCase().startsWith(want)));
+    box.replaceChildren(...fits.slice(0, SHOWN).map((label) => p.row({
+      label, icon: icon("library"), instant: true, press: () => { input.value = label; sift(); p.changed(); input.focus(); },
+    })));
+    if (fits.length > SHOWN) box.append(el("p", "lx-hint", "And " + (fits.length - SHOWN) + " more. Type more letters."));
+    else if (!fits.length) box.append(el("p", "lx-hint", "No loaded card has this name. You can still name it."));
+  }
+  sift();
   p.main(() => ({ text: "Name it", hint: input.value.trim() || "Type a name first", ready: input.value.trim() !== "" }), () => p.send({ submitCardName: { name: input.value.trim() } }));
   return p;
 }
@@ -832,7 +874,10 @@ function shortcut(q: Of<"SHORTCUT_RESPONSE">, ctx: Context) {
   // CR 733.2b. Positions refer to the original sequence, so a filtered list keeps its numbers.
   q.payload.sequence.forEach((text, at) => {
     if (menu !== undefined && !allowed.has(count(at))) return;
-    box.append(p.row({ label: "Stop at " + text, sub: "Step " + (at + 1), icon: icon("flag"), instant: true, press: () => p.send({ shorten: { at_index: at } }) }));
+    // A step reads "player:choice" in the engine's own words.
+    const m = /^\D*(\d+)\D*:(.+)$/.exec(text);
+    const label = m ? ctx.label("PLAYER_" + m[1]) + ": " + named(/^\w+$/.test(m[2]) ? words(m[2]) : m[2], ctx) : named(text, ctx);
+    box.append(p.row({ label: "Stop at " + label, sub: "Step " + (at + 1), icon: icon("flag"), instant: true, press: () => p.send({ shorten: { at_index: at } }) }));
   });
   p.foldable(box.children.length);
   p.main(() => ({ text: "Accept", hint: plural(q.payload.sequence.length, "step"), ready: true }), () => p.send("accept"));
@@ -889,8 +934,8 @@ function select(q: Of<"SELECT_OBJECTS_FROM_ZONE">, ctx: Context) {
     if (!rule) return p.send(answer());
     // The engine decides. The displayed total alone never authorizes the choice.
     const draft = answer();
-    const refuse = () => p.fail("Total power must be at least " + rule.minimum + ".");
-    ctx.legal(draft).then((ok) => (ok ? p.send(draft) : refuse()), refuse);
+    const refuse = (why = "") => p.fail(why || "Total power must be at least " + rule.minimum + ".");
+    ctx.legal(draft).then((v) => (v.legal ? p.send(draft) : refuse(v.failures.length || v.redacted ? verdictText(v) : "")), () => refuse());
   });
   return p;
 }

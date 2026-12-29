@@ -90,9 +90,11 @@ symbol_size = 15
 least = Vector2(20, 25.6)
 visible = false
 
-[node name="Marks" type="HBoxContainer" parent="Side/Column"]
+[node name="Marks" type="HFlowContainer" parent="Side/Column"]
 unique_name_in_owner = true
-theme_override_constants/separation = 5
+theme_override_constants/h_separation = 5
+theme_override_constants/v_separation = 3
+mouse_filter = 2
 visible = false
 
 [node name="Mana" type="HBoxContainer" parent="."]

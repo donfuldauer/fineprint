@@ -83,7 +83,7 @@ const FACES: CardFace[] = [
   })),
   ...LANDS.map(([id, name, c, type]): CardFace => ({
     id: "lumen." + id, name, cost: "", colors: [], types: ["LAND"], typeLine: "Land — " + type, text: `{T}: Add {${c}}.`,
-    power: null, toughness: null, rarity: "common", art: id, style: "borderless", foil: false, landColor: c,
+    power: null, toughness: null, rarity: "common", art: id, style: "borderless", foil: false, landColors: [c],
   })),
 ];
 const face = (id: string) => FACES.find((f) => f.art === id)!;
@@ -97,7 +97,7 @@ function paintArt(slug: string, w: number, h: number) {
   c.width = w; c.height = h;
   let s = seedOf(slug);
   const r = () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296);
-  const cols = f ? (f.colors.length ? f.colors : f.landColor ? [f.landColor] : ["C"]) : ["C"];
+  const cols = f ? (f.colors.length ? f.colors : f.landColors?.length ? f.landColors : ["C"]) : ["C"];
   const a = HUES[cols[0]], b = HUES[cols[1] ?? cols[0]];
   const g = p.createLinearGradient(0, 0, w * 0.3, h);
   g.addColorStop(0, "#141026"); g.addColorStop(0.35, b); g.addColorStop(0.6, a); g.addColorStop(1, "#0d0a14");
@@ -127,7 +127,7 @@ function mockPortrait(f: CardFace, width: number): Promise<HTMLCanvasElement> {
   const c = document.createElement("canvas"), p = c.getContext("2d")!, u = width / 200;
   c.width = width; c.height = Math.round(width * 1.4);
   p.scale(u, u);
-  const tint = hue(f.colors.length ? f.colors : f.landColor ? [f.landColor] : []), full = f.style !== "standard";
+  const tint = hue(f.colors.length ? f.colors : f.landColors ?? []), full = f.style !== "standard";
   p.fillStyle = "#100d14"; p.beginPath(); p.roundRect(0, 0, 200, 280, 9); p.fill();
   p.fillStyle = tint; p.globalAlpha = 0.55; p.beginPath(); p.roundRect(6, 6, 188, 268, 6); p.fill(); p.globalAlpha = 1;
   p.save(); p.beginPath(); if (full) p.roundRect(4, 4, 192, 272, 8); else p.rect(13, 31, 174, 122); p.clip();
@@ -175,11 +175,13 @@ const players = ["", "Wren", "Countess", "Kaida", "Oracle", "Tamsin", "Bram", "I
 const heroes = ["", "ixaru", "countess_orsolya", "kaida_nine", "nyxaltis", "sunspire_lancer", "chrome_ronin", "meridian_oracle", "belfry_keeper"];
 const labelOf = (id: string) => (id.startsWith("PLAYER_") ? players[Number(id.slice(7))] ?? "Player" : face(OBJECTS[Number(id.slice(4))])?.name ?? "Card");
 
+const verdict = (legal: boolean) => ({ legal, failures: [], redacted: false, invalidChoice: false });
 function context(deps: UiDeps, send: (a: Answer) => void, change: Partial<DecisionContext> = {}): DecisionContext {
   return {
     label: labelOf, face: (id) => face(OBJECTS[Number(id.replace("OBJ_", ""))]) ?? null, portrait: deps.portrait, manaGlyph: deps.manaGlyph, sound: deps.sound,
-    ability: (object) => (face(OBJECTS[Number(object.slice(4))])?.landColor ? "Add {" + face(OBJECTS[Number(object.slice(4))]).landColor + "}" : "Tap: add one mana"),
-    legal: async () => true, canMulligan: true, casting: null, stack: 0, step: "PRECOMBAT_MAIN", mine: true, send, ...change,
+    ability: (object) => (face(OBJECTS[Number(object.slice(4))])?.landColors?.length ? "Add {" + face(OBJECTS[Number(object.slice(4))]).landColors![0] + "}" : "Tap: add one mana"),
+    trigger: () => null, effect: (name) => ({ name, text: "" }), cardNames: () => FACES.map((f) => f.name),
+    legal: async () => verdict(true), canMulligan: true, casting: null, stack: 0, step: "PRECOMBAT_MAIN", mine: true, send, ...change,
   };
 }
 type Kind = PendingChoice["choiceType"];
@@ -227,8 +229,8 @@ const seat = (n: number, change: Partial<SeatState> = {}): SeatState => ({
   mana: [], counters: {}, active: n === 1, priority: n === 1, lost: false, halo: "none", ...change,
 });
 const table = (foes: number, change: Partial<HudState> = {}): HudState => ({
-  seats: [seat(1, { mana: [{ color: "G", amount: 2 }, { color: "W", amount: 1 }], exile: 1 }), ...Array.from({ length: foes }, (_, i) => seat(i + 2, i === 1 ? { life: 4, counters: { POISON: 3 } } : i === 4 ? { lost: true, life: 0 } : {}))],
-  turn: 7, mine: true, step: "PRECOMBAT_MAIN", stack: [], status: "", spectating: false, hands: true, paused: false, canConcede: true, autoPass: true,
+  seats: [seat(1, { mana: [{ color: "G", amount: 2 }, { color: "W", amount: 1, restricted: true }], exile: 1, marks: ["Lands 1/1", "No hand limit"] }), ...Array.from({ length: foes }, (_, i) => seat(i + 2, i === 1 ? { life: 4, counters: { POISON: 3 } } : i === 4 ? { lost: true, life: 0 } : {}))],
+  turn: 7, mine: true, step: "PRECOMBAT_MAIN", dayNight: "NIGHT", stack: [], status: "", spectating: false, hands: true, paused: false, canConcede: true, autoPass: true,
   log: [
     { id: 1, text: "The match begins. Wren takes the first turn.", tone: "system" }, { id: 2, text: "Wren plays Greenhollow.", tone: "mine" }, { id: 3, text: "Wren casts Bramblehide Cub for {G}.", tone: "mine" },
     { id: 4, text: "Countess casts Sanguine Courtier for {2}{B}.", tone: "theirs" }, { id: 5, text: "Sanguine Courtier attacks Wren. Wren loses 3 life.", tone: "theirs" }, { id: 6, text: "Wren casts Gilded Antlerking for {2}{G}{W}.", tone: "mine" },
@@ -237,7 +239,7 @@ const table = (foes: number, change: Partial<HudState> = {}): HudState => ({
 const STACK: HudState["stack"] = [
   { key: "a", title: "Null Route", kind: "spell", controller: "Countess", mine: false, face: face("null_route"), targets: ["Overvolt"] },
   { key: "b", title: "Overvolt", kind: "spell", controller: "Wren", mine: true, face: face("overvolt"), targets: ["Sanguine Courtier"] },
-  { key: "c", title: "Umbral Refractor", kind: "triggered", controller: "Countess", mine: false, face: face("umbral_refractor"), targets: [] },
+  { key: "c", title: "Umbral Refractor", kind: "triggered", controller: "Countess", mine: false, face: face("umbral_refractor"), text: face("umbral_refractor")!.text, targets: [] },
 ];
 
 /* ------------------------------------------------------------------- lab */
@@ -270,7 +272,7 @@ export async function run(lab: Lab) {
     decks, decksFor: () => ({ decks, defaults: [0, 1, 2, 3, 0, 1, 2, 3] }), cards: FACES, collection: "Showcase set", resumable: params.has("resume"),
     formats: [{ id: "core-duel", name: "Duel", blurb: "Two players, 20 life, 60 cards.", min: 2, max: 2 }, { id: "core-free-for-all", name: "Free for all", blurb: "Everyone against everyone.", min: 3, max: 8 }],
     loadout: { name: "Wren", battlefield: "auto", companion: "ember", avatar: "ixaru", sleeve: "gilded", styles: {}, foils: {}, deck: 0 },
-    settings: { volumes: { master: 0.8, music: 0.6, effects: 0.8, ambience: 0.5 }, quality: "auto", reducedMotion: false, textScale: Number(params.get("scale") ?? 1), autoPass: true, autoTap: true, speed: 1, patternHalos: false },
+    settings: { volumes: { master: 0.8, music: 0.6, effects: 0.8, ambience: 0.5 }, quality: "auto", reducedMotion: false, textScale: Number(params.get("scale") ?? 1), autoPass: true, autoTap: true, orderGraveyard: false, stopOwnSpell: false, stopEndStep: false, speed: 1, patternHalos: false },
   };
   if (["home", "play", "gallery", "cosmetics", "settings", "help", "error"].includes(id)) {
     const menus = createMenus(ui, deps, { start: (s) => console.log("start", s), resume() {}, loadout: (l) => menus.update({ ...state, loadout: l, cards: FACES.map((f) => ({ ...f, style: l.styles[f.id] ?? f.style, foil: l.foils[f.id] ?? f.foil })) }), settings: (s) => menus.update({ ...state, settings: s }), preview() {}, importCollection: async () => { throw new Error("That file is not a card database."); }, restoreCollection: async () => {} });
@@ -288,7 +290,7 @@ export async function run(lab: Lab) {
 
   const nothing = () => {};
   let now = table(id === "hud4" ? 3 : id === "hud7" ? 7 : id === "hud2" ? 2 : 1);
-  const hud: Hud = createHud(ui, deps, { menu: nothing, concede: nothing, pause: nothing, autoPass: nothing, player: nothing, zone: nothing, stackHover: nothing, emote: nothing, reveal: nothing, rematch: nothing, leave: nothing });
+  const hud: Hud = createHud(ui, deps, { menu: nothing, concede: nothing, pause: nothing, autoPass: nothing, player: nothing, zone: nothing, stackHover: nothing, emote: nothing, reveal: nothing, rematch: nothing, leave: nothing, saveReplay: nothing });
   hud.show();
   hud.update(now);
   const press = (label: string) => ui.querySelector<HTMLButtonElement>(`[aria-label^="${label}"]`)?.click();
@@ -409,8 +411,8 @@ async function selftest(ui: HTMLElement, deps: UiDeps) {
     t = make("DECLARE_BLOCKERS"); check("block no pair", [t.d.pick(O(2)), t.d.pick(O(23)), t.d.links().length], [true, true, 0]); t.d.confirm(); check("block empty", t.sent, [{ submitBlockers: { blocks: [] } }]);
   });
   await test("order", () => {
-    let t = make("ORDER_SIMULTANEOUS_TRIGGERS"); t.press("Move down: Mossveil"); t.main(); check("triggers", t.sent, [{ orderTriggers: { order: [1, 0, 2] } }]);
-    t = make("ORDER_SIMULTANEOUS_TRIGGERS"); t.d.element.querySelectorAll<HTMLElement>(".lx-trigger")[2].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true })); t.main(); check("triggers by key", t.sent, [{ orderTriggers: { order: [0, 2, 1] } }]);
+    let t = make("ORDER_SIMULTANEOUS_TRIGGERS"); t.press("Move up: Mossveil"); t.main(); check("triggers", t.sent, [{ orderTriggers: { order: [1, 0, 2] } }]);
+    t = make("ORDER_SIMULTANEOUS_TRIGGERS"); t.d.element.querySelectorAll<HTMLElement>(".lx-trigger")[1].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true })); t.main(); check("triggers by key", t.sent, [{ orderTriggers: { order: [0, 2, 1] } }]);
     t = make("ORDER_CARDS"); t.press("Move later: Verdant"); t.press("Put Gilded Antlerking in: Bottom"); t.main(); check("cards", t.sent, [{ submitOrdering: { top: [7, 6, 5], bottom: [8], graveyard: [] } }]);
     t = make("ORDER_CARDS", { payload: { cards: [6, 7], destinations: ["Graveyard", "Top"] } }); t.press("Put Verdant Surge in: Top"); t.main(); check("cards to top", t.sent, [{ submitOrdering: { top: [6], bottom: [], graveyard: [7] } }]);
   });
@@ -426,7 +428,7 @@ async function selftest(ui: HTMLElement, deps: UiDeps) {
   });
   await test("objects", async () => {
     let t = make("SELECT_OBJECTS_FROM_ZONE"); t.d.pick(O(8)); t.press("Bramblehide"); t.press("Ziggurat"); check("select limit", t.d.halos().get("OBJ_42"), "target"); t.main(); check("select", t.sent, [{ submitObjectSelection: { objects: [8, 3] } }]);
-    let ok = false; const power = { ...VARIANTS["SELECT_OBJECTS_FROM_ZONE:power"], ctx: { legal: async () => ok } };
+    let ok = false; const power = { ...VARIANTS["SELECT_OBJECTS_FROM_ZONE:power"], ctx: { legal: async () => verdict(ok) } };
     t = make("SELECT_OBJECTS_FROM_ZONE", power); t.d.pick(O(8)); t.d.pick(O(2)); t.main(); await settle(); check("power refused", t.sent, []); check("power says why", t.d.element.querySelector("[role=alert]")!.textContent, "Total power must be at least 5."); ok = true; t.main(); await settle(); check("power accepted", t.sent, [{ submitObjectSelection: { objects: [8, 2] } }]);
     t = make("SELECT_OBJECTS_FROM_ZONE", { ...power, options: { validator: { rule: { totalPower: { minimum: 1, powers: [[2, 1]] } } } } }); check("power malformed", [t.d.confirm(), t.d.pick(O(2))], [false, false]);
     t = make("CHOOSE_UNTAP_SET", { min: 0, max: 3 }); t.d.pick(O(9)); t.main(); check("untap", t.sent, [{ submitSet: { objects: [5, 2] } }]);

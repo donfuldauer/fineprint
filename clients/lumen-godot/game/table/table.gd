@@ -104,10 +104,11 @@ func _place(next: TableView) -> Array[Array]:
 	if state.viewer: for c: Dictionary in next.own_hand(state.viewer): present.append([c, "hand"])
 	for p: Dictionary in next.players:
 		# Only the top of a pile is a card of its own.
-		for pair: Array in [[next.graveyards.get(p.playerId, []), "graveyard"], [next.exile_of(p.playerId), "exile"]]:
-			if (pair[0] as Array).is_empty(): continue
-			present.append([pair[0][-1], pair[1]])
-			slots[pair[0][-1].objectId] = TableLayout.Slot.new(layout.pile(p.playerId, pair[1]), "card")
+		for pair: Array in [[TableView.top_of(next.graveyards.get(p.playerId, [])), "graveyard"], [TableView.newest_of(next.exile_of(p.playerId)), "exile"]]:
+			var top: Dictionary = pair[0]
+			if top.is_empty(): continue
+			present.append([top, pair[1]])
+			slots[top.objectId] = TableLayout.Slot.new(layout.pile(p.playerId, pair[1]), "card")
 		var command := next.command_of(p.playerId).slice(0, 4)
 		for i in command.size():
 			var pose := layout.pile(p.playerId, "command")
@@ -273,6 +274,8 @@ func show_status() -> void:
 		if here: status.keywords = TableView.keywords(c)
 		status.badge = badges.get(id, 0)
 		status.face_down = TableView.is_face_down(c)
+		status.flipped = here and TableView.has_state(c, "flipped")
+		status.phased_out = here and TableView.has_state(c, "phasedOut")
 		actor.card.set_status(status)
 	_show_links()
 

@@ -117,6 +117,13 @@ title = "Play again"
 custom_minimum_size = Vector2(240, 54.4)
 least = Vector2(240, 54.4)
 
+[node name="Replay" type="Button" parent="Scroll/Center/Column/Row"]
+unique_name_in_owner = true
+script = ExtResource("7_ui_button")
+text = "Save replay"
+least = Vector2(0, 36)
+size_flags_vertical = 4
+
 [node name="Leave" type="Button" parent="Scroll/Center/Column/Row"]
 unique_name_in_owner = true
 script = ExtResource("7_ui_button")

@@ -294,11 +294,16 @@ func _key(control: Control, action: StringName) -> void:
 
 func _order() -> void:
 	var t := _make("ORDER_SIMULTANEOUS_TRIGGERS")
-	t.press("Move down: Mossveil")
+	# REQ-EVENT-002. The rows stand in resolving order, and the engine's last one resolves first.
+	_check("untouched order is reversed", _places(t), ["Signal Thief", "Umbral Refractor", "Mossveil Caller"])
+	t.press("Move up: Mossveil")
 	t.main()
 	_check("triggers", t.sent, [{"orderTriggers": {"order": [1, 0, 2]}}])
 	t = _make("ORDER_SIMULTANEOUS_TRIGGERS")
-	_key(t.d.find_children("*", "TriggerRow", true, false)[2], &"ui_up")
+	t.main()
+	_check("confirming alone changes nothing", t.sent, [{"orderTriggers": {"order": [0, 1, 2]}}])
+	t = _make("ORDER_SIMULTANEOUS_TRIGGERS")
+	_key(t.d.find_children("*", "TriggerRow", true, false)[1], &"ui_up")
 	t.main()
 	_check("triggers by key", t.sent, [{"orderTriggers": {"order": [0, 2, 1]}}])
 	t = _make("ORDER_CARDS")
@@ -310,6 +315,11 @@ func _order() -> void:
 	t.press("Put Verdant Surge in: Top")
 	t.main()
 	_check("cards to top", t.sent, [{"submitOrdering": {"top": [6], "bottom": [], "graveyard": [7]}}])
+
+func _places(t: Trial) -> Array:
+	var rows := t.d.find_children("*", "TriggerRow", true, false)
+	_check("only the first row resolves first", rows.map(func(r: Node) -> bool: return (r.get_node(^"%First") as Control).visible), [true, false, false])
+	return rows.map(func(r: Node) -> String: return (r as Control).accessibility_name.get_slice(":", 0))
 
 func _short() -> void:
 	var t := _make("CHOOSE_OPTIONAL_TRIGGER")
@@ -361,7 +371,7 @@ func _objects() -> void:
 	t.main()
 	_check("select", t.sent, [{"submitObjectSelection": {"objects": [8, 3]}}])
 	var ok := [false]
-	var power := _variant("SELECT_OBJECTS_FROM_ZONE:power").merged({"ctx": {"legal": func(_a: Variant) -> bool: return ok[0]}})
+	var power := _variant("SELECT_OBJECTS_FROM_ZONE:power").merged({"ctx": {"legal": func(_a: Variant) -> Dictionary: return {"legal": ok[0], "failures": [], "redacted": false, "invalidChoice": not ok[0]}}})
 	t = _make("SELECT_OBJECTS_FROM_ZONE", power)
 	t.d.pick(_o(8))
 	t.d.pick(_o(2))

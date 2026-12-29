@@ -153,6 +153,8 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
     // With four decks or fewer each gets a tall picture. A long list becomes a scrolling shelf.
     const shelf = attrs(el("div", "shelf"), { role: "radiogroup", "aria-label": "Your deck" });
     decks.forEach((d, i) => shelf.append(deckCard(d, i)));
+    if (!decks.length) shelf.append(el("div", "bare lx-glass", el("p", "prose", "None of the supplied decks fits " + format.name + ". Build one to play."),
+      state.editor && button("lx-button", editDeck, icon("library"), "Build a deck")));
     shelf.style.setProperty("--n", String(Math.max(1, decks.length)));
     arrows(shelf);
     lead.append(divider("Your deck"), shelf);
@@ -163,6 +165,7 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
       const prev = button("lx-round small", () => pick(-1), icon("left")), next = button("lx-round small", () => pick(1), icon("right"));
       prev.setAttribute("aria-label", "Previous deck for " + name);
       next.setAttribute("aria-label", "Next deck for " + name);
+      prev.disabled = next.disabled = decks.length < 2;
       const cover = d?.hero ? artwork(deps.artUrl(d.hero), "cover", d.colors) : el("span", "lx-art cover");
       const row = el("div", "seat", cover, el("div", "text", el("small", "", name), attrs(el("b", "", d?.name ?? "No deck"), { "aria-live": "polite" })), el("div", "switch", prev, next),
         segmented(name + " is played by", [{ value: false, text: "Bot", node: icon("bot") }, { value: true, text: "Person", node: icon("person") }], s.human, (v) => { s.human = v; paint(); }, "kind"),
@@ -251,8 +254,8 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
       if (filter.type && !f.types.includes(filter.type)) return false;
       if (filter.rarity && f.rarity !== filter.rarity) return false;
       if (filter.colors.size) {
-        const own = f.colors.length ? f.colors : f.landColor ? [f.landColor] : ["C"];
-        if (![...filter.colors].every((c) => (own as string[]).includes(c))) return false;
+        const own: string[] = f.colors.length ? f.colors : f.landColors?.length ? f.landColors : ["C"];
+        if (![...filter.colors].every((c) => own.includes(c))) return false;
       }
       const q = filter.text.trim().toLowerCase();
       return !q || [f.name, f.typeLine, f.text].some((t) => t.toLowerCase().includes(q));
@@ -363,7 +366,7 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
     name.onchange = () => saveLoadout({ name: name.value.trim() });
     const seen = new Set<string>();
     const heroes = [...state.decks.filter((d) => d.hero).map((d) => ({ value: d.hero!, name: state.cards.find((c) => c.art === d.hero)?.name ?? d.name })),
-      ...state.cards.filter((c) => !c.landColor && (c.rarity === "mythic" || c.rarity === "rare") && c.types.includes("CREATURE")).map((c) => ({ value: c.art, name: c.name }))]
+      ...state.cards.filter((c) => !c.types.includes("LAND") && (c.rarity === "mythic" || c.rarity === "rare") && c.types.includes("CREATURE")).map((c) => ({ value: c.art, name: c.name }))]
       .filter((h) => !seen.has(h.value) && seen.add(h.value)).map((h) => ({ ...h, name: h.name.split(",")[0], node: artwork(deps.artUrl(h.value), "avatar") }));
     return {
       node: shell("cosmetics", "Atelier", el("label", "lx-input name", icon("person"), name), [
@@ -423,7 +426,10 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
         el("section", "card lx-glass", el("h2", "", "Play"),
           slider("Speed", 0.6, 1.6, 0.1, s.speed, (v) => v.toFixed(1) + "×", (v) => saveSettings({ speed: v })),
           toggle("Automatic pass", s.autoPass, (v) => saveSettings({ autoPass: v }), "Skips stops where you can do nothing"),
-          toggle("Automatic payment", s.autoTap, (v) => saveSettings({ autoTap: v }), "Taps lands for you when the choice is safe")),
+          toggle("Automatic payment", s.autoTap, (v) => saveSettings({ autoTap: v }), "Taps lands for you when the choice is safe"),
+          toggle("Choose graveyard order when several cards go there together", s.orderGraveyard, (v) => saveSettings({ orderGraveyard: v }), "Otherwise the engine picks an order"),
+          toggle("Stop on my own spells", s.stopOwnSpell, (v) => saveSettings({ stopOwnSpell: v }), "Lets you answer your own spell or ability"),
+          toggle("Stop at end step", s.stopEndStep, (v) => saveSettings({ stopEndStep: v }), "A last chance to act in every turn")),
         el("section", "card lx-glass", el("h2", "", "Collection"), el("p", "lx-hint", "In use: " + state.collection),
           el("p", "lx-hint", "Import a card database that you built yourself. It stays on this device and is not signed, so use only files you trust."),
           db.node, list.node, el("div", "row", bring, restore), problem))]),
@@ -488,6 +494,10 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
       node.append(iconButton("close", "Dismiss", () => node.remove(), "small"));
       host.append(node);
       deps.sound.sfx("ui.error");
+    },
+    busy(on) {
+      host.querySelector(".lx-busy")?.remove();
+      if (on) host.append(attrs(el("div", "lx-busy lx-glass", icon("hourglass"), el("p", "", "Thinking…")), { role: "status" }));
     },
   };
 }

@@ -38,6 +38,9 @@ pixel for pixel, or sounds. Mana is drawn as Lumen's own glyphs: W sunburst, U w
 moon, R flame, G leaf, colorless diamond, generic number in a round gem. No generative-model or
 downloaded assets: everything is made by code in this repository. Fonts come from npm (OFL).
 
+A land shows one glyph for every kind of mana it makes, on its tile and on its frame. Two or three
+colors blend in the frame and the halo, more become gold. A land that makes no mana is neutral.
+
 ## Space
 
 Right-handed, Y up. The table is the plane y = 0, 1 unit = 1 card width (a card is 1.0 x 1.4).
@@ -59,7 +62,8 @@ looking down at about 53°. The hand hangs in front of the camera along the bott
 calls and ~600k triangles in the whole scene. Merge static geometry, instance repeats, share
 materials, at most 2 extra real lights per battlefield and none that cast shadows. Particles are
 GPU instanced or `Points`, pooled, never allocated per frame. `low` must run without shadows,
-bloom or AO and still look good. Dispose everything you create. No `Math.random()` in
+bloom or AO and still look good. `low` and `medium` have no multisampling, so a last pass smooths
+edges in the finished picture. Dispose everything you create. No `Math.random()` in
 `load()` paths: use a small seeded generator so a scene is the same every time. Shaders must
 compile on ANGLE/D3D11, Metal and Mesa: GLSL ES 3.00 via Three, constant loop bounds, no
 derivatives in branches, `highp` where it matters.

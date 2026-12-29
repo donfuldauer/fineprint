@@ -14,7 +14,7 @@ var battlefield: Array
 var stack: Array
 var command: Array
 var exile: Array
-## Player id to list of cards, the newest last.
+## Player id to list of cards, the top one first.
 var graveyards: Dictionary
 ## Player id to list of cards. Hidden ones have no "objectId".
 var hands: Dictionary
@@ -50,6 +50,11 @@ func own_hand(seat: String) -> Array: return (hands.get(seat, []) as Array).filt
 func exile_of(seat: String) -> Array: return exile.filter(func(c: Dictionary) -> bool: return c.ownerId == seat)
 func command_of(seat: String) -> Array: return command.filter(func(c: Dictionary) -> bool: return c.ownerId == seat)
 
+## Top card of a graveyard, or {}. The engine lists it first.
+static func top_of(graveyard: Array) -> Dictionary: return graveyard[0] if graveyard else {}
+## The newest of the exiled cards, or {}. The engine lists it last.
+static func newest_of(exiled: Array) -> Dictionary: return exiled[-1] if exiled else {}
+
 ## The same card keeps this through every zone, unlike its object id.
 static func key_of(c: Dictionary) -> String: return c.cardId if c.get("cardId") else c.get("objectId", "")
 static func is_type(c: Dictionary, type: String) -> bool: return type in traits(c).get("cardTypes", [])
@@ -57,7 +62,9 @@ static func is_type(c: Dictionary, type: String) -> bool: return type in traits(
 static func traits(c: Dictionary) -> Dictionary: return c.evaluatedCharacteristics if c.get("evaluatedCharacteristics") else {}
 static func power(c: Dictionary) -> int: return traits(c).power if traits(c).get("power") != null else 0
 static func is_face_down(c: Dictionary) -> bool: return c.has("status") and c.status.get("faceDown") == true
-static func is_tapped(c: Dictionary) -> bool: return c.has("status") and c.status.get("tapped") == true
+static func is_tapped(c: Dictionary) -> bool: return has_state(c, "tapped")
+## tapped, flipped, faceDown or phasedOut.
+static func has_state(c: Dictionary, name: String) -> bool: return c.has("status") and c.status.get(name) == true
 ## What a creature attacks, or "".
 static func attacking(c: Dictionary) -> String:
 	return c.combatState.attacking if c.get("combatState") and c.combatState.get("attacking") else ""

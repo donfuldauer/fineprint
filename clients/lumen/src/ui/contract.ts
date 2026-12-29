@@ -11,6 +11,7 @@
  * and imports its own CSS and fonts.
  */
 import type { Answer, Deck, PendingChoice } from "@fineprint/wasm";
+import type { DeckCheck, PaymentPreview, Verdict } from "../host/protocol";
 import type {
   BattlefieldId, BattlefieldInfo, CardFace, CardStyle, CompanionId, CompanionInfo, Halo, ManaColor,
   QualityTier, SleeveId, Sound, Volumes,
@@ -56,6 +57,12 @@ export interface Settings {
   autoPass: boolean;
   /** Pays for spells automatically when the engine has a safe plan. */
   autoTap: boolean;
+  /** Asks for the order of cards that go to a graveyard together. */
+  orderGraveyard: boolean;
+  /** Stops while the player's own spell or ability is on top of the stack. */
+  stopOwnSpell: boolean;
+  /** Stops in every end step. */
+  stopEndStep: boolean;
   /** 0.6 slow .. 1.6 fast */
   speed: number;
   /** Colour-blind friendly halos with shapes as well as hues. */
@@ -78,7 +85,7 @@ export interface UiDeps {
 /* ------------------------------------------------------------------- menus */
 
 export interface DeckEditor {
-  check(format: string, deck: Deck): Promise<{ valid: boolean; errors: string[]; warnings: string[] }>;
+  check(format: string, deck: Deck): Promise<DeckCheck>;
   parse(text: string): Promise<{ name: string; deck: Deck; warnings: string[] }>;
   save(format: string, listing: DeckListing, previous?: string): number;
   remove(format: string, id: string): void;
@@ -117,6 +124,8 @@ export interface Menus {
   hide(): void;
   readonly visible: boolean;
   error(message: string): void;
+  /** Says that the engine is still at work on a new match. */
+  busy(on: boolean): void;
 }
 
 /* --------------------------------------------------------------------- hud */
@@ -134,8 +143,11 @@ export interface SeatState {
   graveyard: number;
   exile: number;
   command: number;
-  mana: { color: ManaColor | "C"; amount: number }[];
+  /** `restricted` mana can pay for certain things only. */
+  mana: { color: ManaColor | "C"; amount: number; restricted?: boolean }[];
   counters: Record<string, number>;
+  /** What else the table should show, for example "Lands 1/1" or "No hand limit". */
+  marks?: string[];
   active: boolean;
   priority: boolean;
   lost: boolean;
@@ -149,6 +161,8 @@ export interface StackItem {
   controller: string;
   mine: boolean;
   face: CardFace | null;
+  /** The ability's own words. Empty for a spell, or when they are not known. */
+  text?: string;
   /** Readable names. */
   targets: string[];
 }
@@ -158,6 +172,7 @@ export interface HudState {
   mine: boolean;
   /** Engine step or phase id, for example "UPKEEP", "PRECOMBAT_MAIN", "DECLARE_BLOCKERS". */
   step: string;
+  dayNight?: "DAY" | "NIGHT" | null;
   stack: StackItem[];
   /** Short status such as "Player 2 is thinking". */
   status: string;
@@ -186,6 +201,8 @@ export interface HudHandlers {
   reveal(): void;
   rematch(): void;
   leave(): void;
+  /** Saves the match so far as a file. */
+  saveReplay(): void;
 }
 export interface Hud {
   show(): void;
@@ -201,9 +218,12 @@ export interface Hud {
   inspect(face: CardFace | null, anchor?: { x: number; y: number }, notes?: string[]): void;
   /** Full-screen card with rules help for its keywords. */
   detail(face: CardFace, notes: string[]): void;
-  zone(title: string, faces: CardFace[]): void;
+  /** `captions` say where each card lies, one per face. */
+  zone(title: string, faces: CardFace[], captions?: string[]): void;
   /** Covers everything private until the player confirms. */
   handoff(name: string | null): void;
+  /** A call to the engine failed. The player tries again, if that can help, or goes back to the menu. Null closes it. */
+  trouble(what: { reason: string; retry?(): void; leave(): void } | null): void;
   gameOver(result: { won: boolean | null; title: string; reason: string; turns: number; hash: string; stats: [string, string][] } | null): void;
   /** Screen position of a player's portrait centre in CSS pixels, for arrows and numbers. */
   anchor(player: string): { x: number; y: number };
@@ -213,6 +233,16 @@ export interface Hud {
 
 /* --------------------------------------------------------------- decisions */
 
+/** A waiting trigger in words. */
+export interface TriggerInfo {
+  /** Card or player it comes from. */
+  name: string;
+  /** Its printed line, or nothing when that is not known. */
+  text: string;
+  face: CardFace | null;
+  /** What tells it apart from an equal one, by name. */
+  about: string[];
+}
 export type Pick = { object: string } | { player: string };
 export interface DecisionContext {
   /** Visible name of "OBJ_n" or "PLAYER_n". Never invents names of hidden cards. */
@@ -226,8 +256,16 @@ export interface DecisionContext {
   sound: Sound;
   /** Ability text for an activated ability when known. */
   ability(object: string, abilityId: string): string;
-  /** Dry run in the engine. */
-  legal(answer: Answer): Promise<boolean>;
+  /** Reads the engine's label of a trigger. Null when the text is something else. */
+  trigger(label: string): TriggerInfo | null;
+  /** Reads the engine's label of a replacement effect. */
+  effect(label: string): { name: string; text: string };
+  /** Names of the loaded cards, to choose from. */
+  cardNames(): string[];
+  /** Dry run in the engine, with its reasons. */
+  legal(answer: Answer): Promise<Verdict>;
+  /** Taps that would pay the cost. */
+  preview?: PaymentPreview;
   canMulligan: boolean;
   /** Name of the spell being cast, if any. */
   casting: string | null;

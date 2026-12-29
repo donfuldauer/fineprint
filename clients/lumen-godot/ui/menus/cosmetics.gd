@@ -46,7 +46,7 @@ func _portraits() -> void:
 		if d.hero == "" or d.hero in names: continue
 		var at := state.cards.find_custom(func(c: CardFace) -> bool: return c.art == d.hero)
 		names[d.hero] = state.cards[at].name if at >= 0 else d.name
-	for c in state.cards: if c.land_color == "" and c.rarity in ["mythic", "rare"] and "CREATURE" in c.types and c.art not in names: names[c.art] = c.name
+	for c in state.cards: if "LAND" not in c.types and c.rarity in ["mythic", "rare"] and "CREATURE" in c.types and c.art not in names: names[c.art] = c.name
 	var wares: Array[Ware] = []
 	for slug: String in names: wares.append(_ware(names[slug].get_slice(",", 0)).shaped(1.0, 80.0, true).with_art(slug))
 	_group(%Portraits, wares, names.keys(), "avatar", func(_v: Variant) -> void: pass)

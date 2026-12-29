@@ -17,3 +17,5 @@ var halo := "none"
 ## Order badge for selections and block pairing. 0 hides it.
 var badge := 0
 var face_down := false
+var flipped := false
+var phased_out := false

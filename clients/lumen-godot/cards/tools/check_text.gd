@@ -55,7 +55,7 @@ func _face(id: String, card: Dictionary) -> CardFace:
 	if card.loyalty != null: face.loyalty = int(card.loyalty)
 	face.rarity = card.rarity
 	face.token = card.token
-	if card.land != null: face.land_color = str(card.land)
+	if card.land != null: face.land_colors = [str(card.land)]
 	return face
 
 ## Long cards that no set of ours has, but that a deck of the player may have.

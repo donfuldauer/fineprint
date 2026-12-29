@@ -14,6 +14,8 @@ const KEYWORDS := "(?i)\\b(flying|deathtouch|lifelink|indestructible|hexproof|sh
 
 ## Texts that would leave the box at `smallest` go down to this size.
 const TINY := 9.0
+## Characters that a card prints at most. The detail view shows all of them.
+const MOST := 1600
 
 @export var font: Font
 @export var font_strong: Font
@@ -91,7 +93,7 @@ func _parse(text: String, flavor: bool) -> Array:
 	var paragraphs := []
 	var strong := RegEx.create_from_string(KEYWORDS)
 	var parts := RegEx.create_from_string("\\{[^{}\\s]{1,6}\\}|[^\\s{]+|\\{")
-	for paragraph in text.left(1600).split("\n", false):
+	for paragraph in (text if text.length() <= MOST else text.left(MOST).strip_edges() + "…").split("\n", false):
 		if paragraph.strip_edges().is_empty(): continue
 		var bold := strong.search_all(paragraph)
 		var words: Array[Word] = []
@@ -207,7 +209,26 @@ func arrange(text: String, flavor: String, notched: bool) -> Setting:
 			s.size -= 1
 		if not use or s.size >= maxf(smallest, largest * 0.7): break
 	s.size = maxf(s.size, TINY)
+	_cut(s)
 	return s
+
+## What is still too tall at the smallest size ends with "…", so that nothing leaves the frame.
+func _cut(s: Setting) -> void:
+	if s.height <= size.y or s.rules.is_empty(): return
+	s.flavor.clear()
+	while s.rules.size() > 1 and _tall(s.rules, s.size) > size.y: s.rules.pop_back()
+	s.height = _tall(s.rules, s.size)
+	var last := s.rules[-1]
+	var dots := Word.new()
+	dots.text = "…"
+	dots.font = font
+	dots.glue = true
+	dots.width = PrintText.width(font, dots.text)
+	while last.words.size() > 1 and last.width + dots.width * s.size > (notch_width if _notched else size.x):
+		var gone: Word = last.words.pop_back()
+		last.width -= (gone.width + gone.space) * s.size
+	last.words.append(dots)
+	last.width += dots.width * s.size
 
 func _lone(lines: Array[Line]) -> bool:
 	return lines.size() > 1 and lines[-1].words.size() == 1 and lines[-1].gap == 0

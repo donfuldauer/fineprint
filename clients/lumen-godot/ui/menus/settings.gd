@@ -27,7 +27,10 @@ func build() -> void:
 	bar.drag_ended.connect(func(moved: bool) -> void: if moved: menus.save_settings({"text_scale": bar.value}))
 	(%TextSize as SlideRow).changed.connect(func(v: float) -> void: if UiKit.by_keyboard: menus.save_settings({"text_scale": v}))
 	for row: Array in [[%Motion, "Less motion", "No shaking, flashes or long flights", "reduced_motion"], [%Patterns, "Patterned highlights", "Shapes as well as colors around cards", "pattern_halos"],
-		[%AutoPass, "Automatic pass", "Skips stops where you can do nothing", "auto_pass"], [%AutoTap, "Automatic payment", "Taps lands for you when the choice is safe", "auto_tap"]]:
+		[%AutoPass, "Automatic pass", "Skips stops where you can do nothing", "auto_pass"], [%AutoTap, "Automatic payment", "Taps lands for you when the choice is safe", "auto_tap"],
+		[%OrderGraveyard, "Choose graveyard order when several cards go there together", "Otherwise the engine picks an order", "order_graveyard"],
+		[%StopOwnSpell, "Stop on my own spells", "Lets you answer your own spell or ability", "stop_own_spell"],
+		[%StopEndStep, "Stop at end step", "A last chance to act in every turn", "stop_end_step"]]:
 		(row[0] as ToggleRow).setup(row[1], row[2], s.get(row[3]), func(on: bool) -> void: menus.save_settings({row[3]: on}))
 	(%Speed as SlideRow).setup(0.6, 1.6, 0.1, s.speed, func(v: float) -> String: return "%.1f×" % v).changed.connect(func(v: float) -> void: menus.save_settings({"speed": v}))
 	(%InUse as Label).text = "In use: " + state.collection

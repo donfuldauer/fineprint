@@ -53,7 +53,7 @@ export function sample(slug: string, style: CardStyle = "standard", foil = false
     id: "lumen." + art, name, cost, typeLine, power, toughness, basePower: power, baseToughness: toughness, rarity, text, flavor, art, style, foil, token,
     colors: token ? TOKENS[art] : (["W", "U", "B", "R", "G"] as ManaColor[]).filter((c) => cost.includes(c)),
     types: typeLine.split(" — ")[0].toUpperCase().split(" ").filter((t) => !["LEGENDARY", "BASIC", "TOKEN"].includes(t)),
-    landColor: LANDS[art] ?? null,
+    landColors: LANDS[art] ? [LANDS[art]] : [],
   };
 }
 

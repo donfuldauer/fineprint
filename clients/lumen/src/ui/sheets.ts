@@ -97,7 +97,7 @@ export function showDetail(host: HTMLElement, deps: UiDeps, first: CardFace, opt
   return sheet;
 }
 
-export function showZone(host: HTMLElement, deps: UiDeps, title: string, faces: CardFace[]) {
+export function showZone(host: HTMLElement, deps: UiDeps, title: string, faces: CardFace[], captions: string[] = []) {
   const sheet = modal(host, "lx-zone", title);
   sounds(sheet, deps.sound);
   const grid = el("div", "grid");
@@ -105,8 +105,8 @@ export function showZone(host: HTMLElement, deps: UiDeps, title: string, faces: 
     const b = button("lx-pickcard", () => {
       let at = i;
       showDetail(host, deps, face, { browse: (by) => faces[(at = (at + by + faces.length) % faces.length)] });
-    }, picture(deps.portrait, face, 210));
-    b.setAttribute("aria-label", face.name);
+    }, picture(deps.portrait, face, 210), captions[i] && el("small", "caption", captions[i]));
+    b.setAttribute("aria-label", [face.name, captions[i]].filter(Boolean).join(", "));
     b.style.setProperty("--i", String(Math.min(i, 16)));
     grid.append(tilt(b, 8));
   });

@@ -4,7 +4,7 @@
 
 import type { CardFace, CardStyle, Rarity } from "../contracts";
 import { BODY, TITLE, UI } from "./fonts";
-import { drawGlyph, drawMark, SYMBOLS } from "./glyphs";
+import { drawGlyph, drawGlyphs, drawMark, SYMBOLS } from "./glyphs";
 import { alpha, canvas, GLASS, hues, MANA, METAL, mix, seeded, type Hue } from "./palette";
 import { drawFit, drawRules } from "./text";
 
@@ -265,7 +265,7 @@ function standard(s: Sheet, face: CardFace, layout: Layout) {
     if (c) {
       c.save();
       shadowed(c, 26, alpha(MANA[set0], 0.9), 0);
-      drawGlyph(c, `{${set0 === "M" ? "C" : set0}}`, 320, 858, 20);
+      drawGlyphs(c, face.landColors ?? [], 320, 858, 20);
       c.restore();
     }
   }
@@ -342,11 +342,11 @@ function borderless(s: Sheet, face: CardFace, layout: Layout) {
     c.fillStyle = "#ffffff";
     drawFit(c, face.name, left, 76, 606 - left, 44, 20, (px) => `700 ${px}px ${TITLE}`);
     c.fillStyle = "#f3ecdd";
-    drawFit(c, face.typeLine, 36, y + 34, 520, 27, 15, (px) => `600 ${px}px ${BODY}`);
+    drawFit(c, face.typeLine, 36, y + 34, layout === "land" ? 550 - (face.landColors?.length ?? 0) * 48 : 520, 27, 15, (px) => `600 ${px}px ${BODY}`);
     if (layout !== "land") drawRules(c, face.text, face.flavor, { family: BODY, color: "#ffffff", strong: mix(METAL[set[0]], "#ffffff", 0.45), weight: 600 },
       { x: 44, y: y + 68, w: 552, h: 240 }, 38, 18, "center", (y) => ornament(c, y, light), layout === "unit" ? { w: 380, y: 796 } : undefined);
     c.restore();
-    if (layout === "land") drawGlyph(c, `{${set[0] === "M" ? "C" : set[0]}}`, 578, y + 24, 22);
+    if (layout === "land") drawGlyphs(c, face.landColors ?? [], 578, y + 24, 22, "right");
     if (layout === "unit") {
       c.save();
       shadowed(c, 20, "rgba(0,0,0,1)", 3);
@@ -439,7 +439,7 @@ function comic(s: Sheet, face: CardFace, layout: Layout) {
     return d + "Z";
   };
   box(star(land ? 560 : 556, type + 22, 21, 5, 0.46), RARITY[face.rarity], 4);
-  if (land) drawGlyph(c, `{${set[0] === "M" ? "C" : set[0]}}`, 90, 158, 34);
+  if (land) drawGlyphs(c, face.landColors ?? [], 90, 158, 34, "left");
   if (layout === "unit") {
     box(star(524, 822, 78, 13, 0.76, 0.24), loud, 7);
     drawStats(c, face, 524, 822, 68, 150, 0, { even: "#fffdf4", up: "#b8ffb0", down: "#ff9a86" }, "#120d14", UI);
@@ -545,7 +545,7 @@ function glass(s: Sheet, face: CardFace, layout: Layout) {
     drawFit(c, face.typeLine, 48, foot + 33, 480, 25, 14, (px) => `600 ${px}px ${BODY}`);
     if (!land) drawRules(c, face.text, face.flavor, { family: BODY, color: "#241a20", strong: mix(MANA[set[0]], "#1c0c18", set[0] === "C" || set[0] === "W" ? 0.76 : 0.62), weight: 600 },
       { x: 58, y: 630, w: 524, h: 226 }, 38, 17, "center", (y) => ornament(c, y, "#4a3b45"), layout === "unit" ? { w: 372, y: 796 } : undefined);
-    else drawGlyph(c, `{${set[0] === "M" ? "C" : set[0]}}`, 320, 857, 19);
+    else drawGlyphs(c, face.landColors ?? [], 320, 857, 19);
   }
   gemstone(s, 588, foot + 24, 13, face.rarity);
   if (layout === "unit") plaque(s, face, 440, 802, 178, 80, lead, set);
@@ -626,7 +626,8 @@ function retro(s: Sheet, face: CardFace, layout: Layout) {
   c.stroke(gem);
   if (land) {
     c.globalAlpha = 0.85;
-    drawMark(c, SYMBOLS[set[0] === "M" ? "C" : set[0]], 320, 836, 26, ink);
+    const made = face.landColors ?? [];
+    made.forEach((m, i) => drawMark(c, SYMBOLS[m], 320 + (i - (made.length - 1) / 2) * 62, 836, 26, ink));
     c.globalAlpha = 1;
     return;
   }

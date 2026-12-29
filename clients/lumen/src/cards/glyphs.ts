@@ -119,6 +119,13 @@ export function drawGlyph(ctx: CanvasRenderingContext2D, symbol: string, x: numb
   ctx.restore();
 }
 
+/** Several gems in a row, placed by the row's centre, left or right end. */
+export function drawGlyphs(ctx: CanvasRenderingContext2D, symbols: readonly string[], x: number, y: number, r: number, align: "center" | "left" | "right" = "center") {
+  const step = r * 2.2, wide = (symbols.length - 1) * step;
+  const from = align === "left" ? x : align === "right" ? x - wide : x - wide / 2;
+  symbols.forEach((s, i) => drawGlyph(ctx, `{${s}}`, from + i * step, y, r));
+}
+
 const NS = "http://www.w3.org/2000/svg";
 let serial = 0;
 const node = (name: string, attributes: Record<string, string | number>, ...children: Element[]) => {

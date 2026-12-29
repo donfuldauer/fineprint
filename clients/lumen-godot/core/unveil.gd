@@ -12,6 +12,9 @@ signal advanced(part: float)
 
 ## A picture that takes longer, in milliseconds, was slow because of what was new in it.
 const SLOW := 60
+## Without someone waiting, a picture that takes longer earns a rest of `REST` times its length.
+const SMOOTH := 25
+const REST := 6
 
 ## Where each call of `reveal` ends, when there are several.
 var ends: Array[float] = [1.0]
@@ -19,6 +22,8 @@ var _from := 0.0
 ## Returns whether someone waits for it. Nobody does while the player is in the menu: then it goes
 ## slowly, so that everything else keeps moving.
 var hurried := func() -> bool: return true
+## await. Called before the next piece when nobody waits, so that the player is not disturbed.
+var yielded := func() -> void: pass
 ## Its own, so that nothing is left waiting when it is gone.
 signal _drew
 
@@ -48,16 +53,25 @@ func reveal() -> void:
 	# More can be taken meanwhile.
 	while done < _waiting.size():
 		var gentle: bool = not hurried.call()
-		if gentle: step = 1
+		if gentle:
+			step = 1
+			await yielded.call()
 		for i in range(done, mini(done + step, _waiting.size())): _give_back(i)
 		done = mini(done + step, _waiting.size())
 		advanced.emit(lerpf(_from, end, float(done) / _waiting.size()))
 		var before := Time.get_ticks_msec()
 		await _drew
-		if gentle: for i in 3: await _drew
-		step = least if Time.get_ticks_msec() - before > SLOW else mini(step * 2, 32)
+		var took := Time.get_ticks_msec() - before
+		if gentle: await _breathe(took)
+		step = least if took > SLOW else mini(step * 2, 32)
 	_from = end
 	_forget()
+
+## Rests for a few pictures, and after a slow one for several times as long as it took.
+func _breathe(took: int) -> void:
+	for i in 3: await _drew
+	var until := Time.get_ticks_msec() + (mini(took * REST, 3000) if took > SMOOTH else 0)
+	while Time.get_ticks_msec() < until and not hurried.call(): await _drew
 
 ## Whoever goes early leaves nothing hidden.
 func _exit_tree() -> void:

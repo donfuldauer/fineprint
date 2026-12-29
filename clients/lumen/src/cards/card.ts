@@ -26,7 +26,7 @@ const v = new Vector3(), white = new Color(1, 1, 1);
 let serial = 0;
 
 const quiet: CardStatus = {
-  tapped: false, summoningSick: false, damage: 0, counters: {}, keywords: [], halo: "none", badge: 0, faceDown: false,
+  tapped: false, summoningSick: false, damage: 0, counters: {}, keywords: [], halo: "none", badge: 0, faceDown: false, flipped: false, phasedOut: false,
 };
 
 export class Card implements CardObject {
@@ -135,8 +135,8 @@ export class Card implements CardObject {
         u.uReady.value.x = 1;
       }
       if (this.mode === "tile" || this.morph > 0.02) {
-        const { damage, keywords, counters } = this.status;
-        const { key, texture } = kit.tile(face, { damage, keywords, counters });
+        const { damage, keywords, counters, flipped, phasedOut } = this.status;
+        const { key, texture } = kit.tile(face, { damage, keywords, counters, flipped, phasedOut });
         if (keys.tile) kit.giveTile(keys.tile);
         keys.tile = key;
         u.uTile.value = texture;
@@ -173,7 +173,7 @@ export class Card implements CardObject {
   setStatus(change: Partial<CardStatus>) {
     const before = this.status, next = { ...before, ...change };
     this.status = next;
-    const same = before.damage === next.damage && String(before.keywords) === String(next.keywords)
+    const same = before.damage === next.damage && before.flipped === next.flipped && before.phasedOut === next.phasedOut && String(before.keywords) === String(next.keywords)
       && JSON.stringify(before.counters) === JSON.stringify(next.counters);
     if (!same && this.face) this.print();
     if (before.badge !== next.badge) this.number(next.badge);

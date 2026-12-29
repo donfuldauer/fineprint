@@ -15,10 +15,18 @@ func _build() -> void:
 	# Positions refer to the original sequence, so a filtered list keeps its numbers.
 	for at: int in payload.sequence.size():
 		if menu != null and at not in allowed: continue
-		var o := option("Stop at " + payload.sequence[at], submit.bind({"shorten": {"at_index": at}}), "", "flag")
+		var o := option("Stop at " + _words(payload.sequence[at]), submit.bind({"shorten": {"at_index": at}}), "", "flag")
 		o.sub = "Step %d" % (at + 1)
 		box.add_child(row(o))
 	foldable(box.get_child_count())
+
+## A step reads "player:choice" in the engine's own words.
+func _words(text: String) -> String:
+	var found := RegEx.create_from_string("^\\D*(\\d+)\\D*:(.+)$").search(text)
+	if found == null: return CardReading.named(text, ctx.label)
+	var what := found.get_string(2)
+	if RegEx.create_from_string("^\\w+$").search(what): what = UiKit.words(what)
+	return "%s: %s" % [ctx.label.call(player_key(found.get_string(1).to_int())), CardReading.named(what, ctx.label)]
 
 func _main() -> Dictionary: return {"text": "Accept", "hint": UiKit.plural(payload.sequence.size(), "step"), "ready": true}
 func _submit() -> void: submit("accept")

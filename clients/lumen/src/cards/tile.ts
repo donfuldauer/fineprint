@@ -5,12 +5,12 @@
 import type { CardFace } from "../contracts";
 import { TITLE, UI } from "./fonts";
 import { drawStats } from "./frame";
-import { drawGlyph, drawMark, MARKS } from "./glyphs";
+import { drawGlyphs, drawMark, MARKS } from "./glyphs";
 import { alpha, canvas, GLASS, hues, MANA, METAL, mix } from "./palette";
 import { drawFit } from "./text";
 
 /** The parts of a live status that are printed on the tile. */
-export interface TilePrint { damage: number; keywords: string[]; counters: Record<string, number> }
+export interface TilePrint { damage: number; keywords: string[]; counters: Record<string, number>; flipped?: boolean; phasedOut?: boolean }
 
 const TINT: Record<string, string> = {
   DEATHTOUCH: "#8dff6a", LIFELINK: "#ffd978", INDESTRUCTIBLE: "#ffe9b0", HEXPROOF: "#8fd4ff", SHROUD: "#b9c8ff",
@@ -19,8 +19,8 @@ const TINT: Record<string, string> = {
 };
 
 export function tileKey(face: CardFace, s: TilePrint): string {
-  return JSON.stringify([face.name, face.colors, face.landColor, face.types, face.power, face.toughness, face.basePower, face.baseToughness,
-    face.loyalty, face.token, face.style, s.damage, s.keywords, s.counters]);
+  return JSON.stringify([face.name, face.colors, face.landColors, face.types, face.power, face.toughness, face.basePower, face.baseToughness,
+    face.loyalty, face.token, face.style, s.damage, s.keywords, s.counters, s.flipped, s.phasedOut]);
 }
 
 /** Name ribbon, numbers, counters and keyword pips. Painted on a 512 sheet over the square tile. */
@@ -61,6 +61,23 @@ export function paintTile(face: CardFace, s: TilePrint, width: number): HTMLCanv
   c.font = `700 41px ${TITLE}`;
   drawFit(c, face.name, 256, 24 + tall / 2 + 14, 512 - inset * 2 - 30, 41, 29, (px) => `700 ${px}px ${TITLE}`);
   c.textAlign = "left";
+
+  // States that no number tells.
+  const states = [s.flipped && "Flipped", s.phasedOut && "Phased out"].filter((t) => typeof t === "string");
+  states.forEach((text, i) => {
+    const y = 104 + i * 50;
+    c.font = `800 32px ${UI}`;
+    const w = c.measureText(text).width + 32;
+    const pill = new Path2D();
+    pill.roundRect(inset, y, w, 44, 22);
+    c.fillStyle = "rgba(9,9,16,.9)";
+    c.fill(pill);
+    c.strokeStyle = "#cfd8ff";
+    c.lineWidth = 3;
+    c.stroke(pill);
+    c.fillStyle = "#eef1ff";
+    c.fillText(text, inset + 16, y + 33);
+  });
 
   // Keyword marks climb the left edge from the bottom.
   const marks = [...new Set(s.keywords)].filter((k) => MARKS[k] && k in TINT).slice(0, 5);
@@ -135,11 +152,12 @@ export function paintTile(face: CardFace, s: TilePrint, width: number): HTMLCanv
     c.stroke(plaque);
     drawStats(c, face, x + w / 2 + 6, y + h / 2 - (loyal ? 14 : 0), 112, w - 46, s.damage);
   } else if (land) {
-    const h = face.landColor ?? set[0];
+    // One symbol for each kind of mana. A land that makes none shows none.
+    const made = face.landColors ?? [];
     c.save();
-    c.shadowColor = alpha(MANA[h], 0.9);
+    c.shadowColor = alpha(MANA[set[0]], 0.9);
     c.shadowBlur = 34;
-    drawGlyph(c, `{${h}}`, 256, 430, 48);
+    drawGlyphs(c, made, 256, 430, [48, 48, 48, 48, 42, 38, 33][made.length] ?? 33);
     c.restore();
   } else {
     const kind = ["ARTIFACT", "ENCHANTMENT", "LUMINARY"].find((t) => face.types.includes(t)) ?? "ENCHANTMENT";

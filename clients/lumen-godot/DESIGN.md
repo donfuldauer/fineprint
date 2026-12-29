@@ -37,6 +37,10 @@ rules engine (Rust) ── rust/ GDExtension: match host, computer players, reda
 
 - **Engine code decides rules, GDScript presents.** GDScript never works out what is legal.
 - **Hidden information stays in Rust** (REQ-CORE-004). A frame holds only what the viewer may see.
+  `revealed` holds the library cards that an open question shows to the one who answers it. They have
+  names in the panel, and never in the log, which outlives a handoff.
+- **Ids never reach the screen.** `MatchState` turns the engine's labels into names and card text, and
+  what nobody may know is "a card you can't see".
 - **Assets before code.** A thing that an artist or designer would want to change is a scene, a
   resource or an exported property: a mesh is a `.glb` or `.res`, a look is a `.gdshader` with a
   `.tres` material, a particle effect is a `GPUParticles3D` scene, movement that repeats is an
@@ -71,7 +75,8 @@ rules engine (Rust) ── rust/ GDExtension: match host, computer players, reda
   `core/unveil.gd` shows new things a few at a time. On the first start with a graphics card the
   loading screen prepares only the menu. `game/loading/backstage.gd` prepares cards, effects, places
   and companions behind it, far away from the game and before a camera of its own. A match that starts
-  earlier waits for what it needs. What is ready is in `user://warm.txt`.
+  earlier waits for what it needs. While nobody waits, it rests longer after a slow picture and stops
+  while the player moves the mouse, holds a button or presses a key. What is ready is in `user://warm.txt`.
 - A place that is only prepared has `backstage` set. It must not change what all places share, such as
   global shader parameters.
 - A shader that moves the vertices of `draw_mesh` gets them as they are in the mesh. The transform of

@@ -8,7 +8,17 @@ extends RefCounted
 ## tells which card an ability belongs to. It only ever uses what the viewer has seen.
 
 var _seen := {}
+## Object id of an ability on the stack to the stable id of the ability.
+var _abilities := {}
+## The last ability this viewer started, until it is on the stack: its source and its id.
+var _started := PackedStringArray()
 static var _trigger := RegEx.create_from_string("(?i)\\b(when|whenever|at)\\b")
+
+## A card that was seen face up, also after it left, or {}.
+func card(id: String) -> Dictionary: return _seen.get(id, {})
+## Stable id of the ability behind an entry of the stack, or "" when the viewer was not told.
+func ability(entry: String) -> String: return _abilities.get(entry, "")
+func start(source: String, id: String) -> void: _started = [source, id]
 
 ## Damage to a permanent that died arrives without an id, because the permanent has none any more.
 ## The last public view tells which one it was.
@@ -33,6 +43,11 @@ static func _foes(c: Dictionary, view: TableView) -> Array:
 func attribute(frame: Dictionary, view: TableView, before: TableView, pack: CardPack) -> void:
 	for list: Array in [view.battlefield, view.command, view.exile, view.stack] + view.graveyards.values():
 		for c: Dictionary in list: if c.get("cardDefId") and not TableView.is_face_down(c): _seen[c.objectId] = c
+	for e: Dictionary in frame.events:
+		if e.type == "TriggerPutOnStackEvent" and e.get("stackObjectId") and e.get("abilityId"): _abilities[e.stackObjectId] = str(e.abilityId)
+	if _started and frame.stack and view.stack and frame.stack[0].kind == "activated" and frame.stack[0].get("source") == _started[0]:
+		_abilities[view.stack[0].objectId] = _started[1]
+		_started.clear()
 	for i in mini(frame.stack.size(), view.stack.size()):
 		var entry: Dictionary = frame.stack[i]
 		var own: Dictionary = view.stack[i]

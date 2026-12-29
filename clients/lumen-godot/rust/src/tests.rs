@@ -8,7 +8,7 @@
 use crate::{
     ahead::{Ahead, Durable, Host},
     bot::Difficulty,
-    host::{Frame, MatchHost, MatchRequest, Mode, Preferences, Reply, Request, Seat, list},
+    host::{Frame, MatchHost, MatchRequest, Mode, Preferences, Reply, Request, Seat, list, mana},
 };
 use serde_json::{Value, json};
 use std::{
@@ -40,10 +40,7 @@ fn duel(humans: [bool; 2]) -> MatchRequest {
         seed: 11,
         decks: vec![deck(&pack, 0), deck(&pack, 1)],
         seats: humans.map(seat).to_vec(),
-        preferences: Preferences {
-            auto_pass: true,
-            auto_tap: true,
-        },
+        preferences: Preferences::default(),
     }
 }
 fn seat(human: bool) -> Seat {
@@ -124,7 +121,9 @@ fn a_shared_device_hides_every_hand_until_its_owner_confirms() {
     };
     let (mut host, pass) = start(duel([true, true]));
     closed(&pass);
-    assert!(!host.legal(keep()).unwrap());
+    let nothing =
+        json!({ "legal": false, "failures": [], "redacted": false, "invalidChoice": false });
+    assert_eq!(host.legal(keep()).unwrap(), nothing);
     assert!(host.answer(keep()).is_err());
     let shown = host.reveal().unwrap();
     assert_eq!(shown.mode, Mode::Human);
@@ -135,7 +134,7 @@ fn a_shared_device_hides_every_hand_until_its_owner_confirms() {
         "PLAYER_1"
     };
     assert_eq!((open(&shown, &own), open(&shown, other)), (7, 0));
-    assert!(host.legal(keep()).unwrap());
+    assert_eq!(host.legal(keep()).unwrap()["legal"], true);
     let next = host.answer(keep()).unwrap();
     closed(&settle(&mut host, next));
 }
@@ -293,7 +292,23 @@ fn never_leaks(request: MatchRequest) {
         // The value that is turned into dictionaries, member for member.
         let mode = now.mode;
         let pending = now.pending.clone();
-        let frame = now.into_value();
+        let mut frame = now.into_value();
+        // Cards that somebody searches are open to them alone, and only while they choose.
+        if let Some(cards) = frame.as_object_mut().unwrap().remove("revealed") {
+            assert_eq!(mode, Mode::Human);
+            let asked: BTreeSet<_> = ["candidates", "cards"]
+                .into_iter()
+                .flat_map(|key| list(&pending["payload"][key]))
+                .map(|id| format!("OBJ_{id}"))
+                .collect();
+            assert!(
+                cards
+                    .as_object()
+                    .unwrap()
+                    .keys()
+                    .all(|id| asked.contains(id))
+            );
+        }
         let mut shown = BTreeSet::new();
         texts(&frame, &mut shown);
         let leaked: Vec<_> = shown
@@ -333,6 +348,425 @@ fn no_hidden_card_reaches_a_frame_of_a_shared_table() {
 #[test]
 fn no_hidden_card_reaches_a_spectator() {
     never_leaks(duel([false, false]));
+}
+
+/// Turns an instant of the first deck into a synthetic one that looks for a creature.
+fn teach_search(host: &mut MatchHost, hash: &str) -> Value {
+    let effect = json!({
+        "op": "SEARCH_LIBRARY", "player": { "ref": "CONTROLLER" }, "count": { "LITERAL": 1 },
+        "toZone": "HAND", "selector": { "zones": ["LIBRARY"], "pred": "IS_CREATURE" },
+    });
+    let ability =
+        json!({ "kind": "SPELL", "abilityId": "a0", "textSpan": [0, 0], "effect": effect });
+    let id = host_card();
+    let change = json!({
+        "sourceId": id, "rulesTextHash": hash.repeat(64), "overrideSource": null, "tests": [],
+        "change": { "ability": [{ "id": "a0" }, ability] },
+    });
+    host.call("registerCardOverrides", json!([[change]]))
+        .unwrap()
+}
+/// The cheapest instant of the first deck.
+fn host_card() -> String {
+    let pack = pack();
+    let entries = pack["decks"][0]["deck"]["main"].clone();
+    list(&entries)
+        .iter()
+        .filter_map(|e| e["cardDefId"].as_str())
+        .find(|id| pack["cards"][*id]["types"] == json!(["Instant"]))
+        .unwrap()
+        .to_owned()
+}
+
+/// REQ-CORE-004: a search shows its candidates to the person who searches, and nothing else.
+#[test]
+fn a_search_shows_real_cards_to_the_searcher_alone() {
+    let mut host = host();
+    let report = teach_search(&mut host, "0");
+    assert_eq!(list(&report["accepted"]).len(), 1, "{report}");
+    let mut now = host.create(duel([true, false])).unwrap();
+    for _ in 0..400 {
+        now = settle(&mut host, now);
+        assert_eq!(now.mode, Mode::Human, "the match ended without a search");
+        let q = now.pending.clone();
+        if q["choiceType"] == "SELECT_OBJECTS_FROM_ZONE" && !now.revealed.is_empty() {
+            let secret = host
+                .call("getOmniscientState", json!([host.session]))
+                .unwrap();
+            let library = list(&secret["zones"]["libraries"]["PLAYER_1"]);
+            let asked: BTreeSet<_> = list(&q["payload"]["candidates"])
+                .iter()
+                .map(|n| format!("OBJ_{n}"))
+                .collect();
+            assert_eq!(now.revealed.len(), asked.len());
+            for (id, card) in &now.revealed {
+                assert!(asked.contains(id) && card["cardDefId"].is_string());
+                assert!(library.contains(card), "{card}");
+            }
+            assert!(now.into_value()["revealed"].is_object());
+            // The next frame has moved on.
+            let next = host.answer(simple(&q)).unwrap();
+            assert!(next.into_value().get("revealed").is_none());
+            return;
+        }
+        assert!(now.revealed.is_empty());
+        let tried = host.answer(eager(&q));
+        now = tried.or_else(|_| host.answer(simple(&q))).unwrap();
+    }
+    panic!("Nobody searched.");
+}
+
+/// REQ-CORE-004: computer players search too, and no frame says what they saw.
+#[test]
+fn spectators_see_nothing_of_a_search() {
+    let mut host = host();
+    teach_search(&mut host, "0");
+    let mut now = host.create(duel([false, false])).unwrap();
+    for _ in 0..120 {
+        if now.mode == Mode::Over {
+            break;
+        }
+        assert!(now.into_value().get("revealed").is_none());
+        now = host.next().unwrap();
+    }
+}
+
+fn object_number(card: &Value) -> Value {
+    let id = card["objectId"].as_str().unwrap();
+    json!(id.trim_start_matches("OBJ_").parse::<u64>().unwrap())
+}
+
+/// REQ-CORE-004: whatever a request names, only unseen library cards are filled in.
+#[test]
+fn only_asked_library_cards_are_revealed() {
+    let (mut host, now) = start(duel([true, false]));
+    let secret = host
+        .call("getOmniscientState", json!([host.session]))
+        .unwrap();
+    let zone = |zone: &str, seat: &str| list(&secret["zones"][zone][seat]).to_vec();
+    let library = zone("libraries", "PLAYER_1");
+    let numbers: Vec<_> = [
+        &library[0],
+        &library[1],
+        &zone("hands", "PLAYER_1")[0],
+        &zone("hands", "PLAYER_2")[0],
+    ]
+    .map(object_number)
+    .to_vec();
+    let q = |kind: &str, key: &str, ids: &[Value]| json!({ "choiceType": kind, "payload": { key: ids } });
+    let search = q("SELECT_OBJECTS_FROM_ZONE", "candidates", &numbers);
+    let shown = host.revealed(&search, &now.view).unwrap();
+    let ids: BTreeSet<_> = shown.keys().map(String::as_str).collect();
+    let first = library[0]["objectId"].as_str().unwrap();
+    let second = library[1]["objectId"].as_str().unwrap();
+    assert_eq!(ids, BTreeSet::from([first, second]));
+    assert_eq!(shown[first], library[0]);
+    // Other requests and odd shapes reveal nothing.
+    for odd in [
+        q("CHOOSE_TARGETS", "candidates", &numbers),
+        q("SELECT_OBJECTS_FROM_ZONE", "cards", &numbers),
+        q(
+            "SELECT_OBJECTS_FROM_ZONE",
+            "candidates",
+            &[json!("x"), json!({}), json!(-1)],
+        ),
+        json!({ "choiceType": "ORDER_CARDS" }),
+        Value::Null,
+    ] {
+        assert!(host.revealed(&odd, &now.view).unwrap().is_empty());
+    }
+    // An order needs cards that the viewer knows, and one known copy covers one card.
+    let twice = |card: &Value| -> Vec<Value> {
+        let same = library
+            .iter()
+            .filter(|c| c["cardDefId"] == card["cardDefId"]);
+        same.take(2).map(object_number).collect()
+    };
+    let (card, same) = library
+        .iter()
+        .map(|c| (c, twice(c)))
+        .find(|(_, same)| same.len() == 2)
+        .unwrap();
+    let order = q("ORDER_CARDS", "cards", &same);
+    let mut known = now.view.clone();
+    known["zones"]["libraries"]["PLAYER_1"]["knownContents"] = json!([]);
+    assert!(host.revealed(&order, &known).unwrap().is_empty());
+    known["zones"]["libraries"]["PLAYER_1"]["knownContents"] = json!([card["cardDefId"]]);
+    let shown = host.revealed(&order, &known).unwrap();
+    assert_eq!(
+        shown.keys().collect::<Vec<_>>(),
+        [&format!("OBJ_{}", same[0])]
+    );
+}
+
+/// REQ-CORE-004: a shared screen between two people shows nothing of a search.
+#[test]
+fn a_handoff_reveals_no_cards() {
+    let (mut host, now) = start(duel([true, true]));
+    assert_eq!(now.mode, Mode::Handoff);
+    let secret = host
+        .call("getOmniscientState", json!([host.session]))
+        .unwrap();
+    let ids: Vec<_> = list(&secret["zones"]["libraries"]["PLAYER_1"])
+        .iter()
+        .map(object_number)
+        .collect();
+    host.pending = json!({
+        "chooser": 1, "requestId": 1, "choiceType": "SELECT_OBJECTS_FROM_ZONE",
+        "payload": { "candidates": ids },
+    });
+    let frame = host.frame().unwrap();
+    assert_eq!(frame.mode, Mode::Handoff);
+    let frame = frame.into_value();
+    assert!(frame.get("revealed").is_none() && frame.get("paymentPreview").is_none());
+}
+
+/// REQ-CAST-001: optional members are absent, never null.
+#[test]
+fn ordinary_frames_have_no_optional_members() {
+    let (_, now) = start(duel([true, false]));
+    let frame = now.into_value();
+    for key in ["revealed", "paymentPreview", "notCancelled"] {
+        assert!(frame.get(key).is_none(), "{key}");
+    }
+}
+
+#[test]
+fn cards_for_a_graveyard_are_ordered_by_themselves_unless_asked_for() {
+    let mut host = host();
+    let order = |to: &[&str]| {
+        json!({
+            "choiceType": "ORDER_CARDS", "chooser": 1,
+            "payload": { "cards": [4, 5], "destinations": to },
+            "defaultOnTimeout": { "submitOrdering": { "top": [], "bottom": [], "graveyard": [4, 5] } },
+        })
+    };
+    let yard = order(&["Graveyard"]);
+    let mut prefs = Preferences {
+        auto_pass: false,
+        ..Preferences::default()
+    };
+    host.run(Request::Preferences(prefs)).unwrap();
+    assert_eq!(
+        host.obvious(&yard).unwrap(),
+        Some(yard["defaultOnTimeout"].clone())
+    );
+    // A choice between places is a real one.
+    assert_eq!(host.obvious(&order(&["Top", "Graveyard"])).unwrap(), None);
+    prefs.order_graveyard = true;
+    host.run(Request::Preferences(prefs)).unwrap();
+    assert_eq!(host.obvious(&yard).unwrap(), None);
+}
+
+/// Passing with mana in the pool would lose it.
+#[test]
+fn nothing_passes_while_there_is_own_mana() {
+    let (mut host, mut now) = start(duel([true, false]));
+    for _ in 0..200 {
+        let actions = list(&now.pending["payload"]["actions"]);
+        let find = |key: &str| actions.iter().find(|a| a.get(key).is_some()).cloned();
+        if let (None, Some(tap)) = (find("playLand"), find("activate")) {
+            now = host.answer(tap).unwrap();
+            let mana = &now.view["players"][0]["manaPool"];
+            assert!(!list(mana).is_empty(), "{mana}");
+            assert_eq!(now.mode, Mode::Human);
+            assert_eq!(now.pending["choiceType"], "PRIORITY_ACTION");
+            return;
+        }
+        let answer = find("playLand").unwrap_or_else(|| simple(&now.pending));
+        now = host.answer(answer).unwrap();
+        now = settle(&mut host, now);
+    }
+    panic!("No land could be tapped.");
+}
+
+#[test]
+fn stops_are_only_made_when_wanted() {
+    // Does a match ever wait for the player on their own spell, and in their own end step?
+    let stops = |preferences: Preferences| {
+        let mut request = duel([true, false]);
+        request.preferences = preferences;
+        let (mut host, mut now) = start(request);
+        let mut found = (false, false);
+        for _ in 0..60 {
+            if now.mode != Mode::Human {
+                break;
+            }
+            if now.pending["choiceType"] == "PRIORITY_ACTION" {
+                let top = &now.view["zones"]["stack"][0];
+                let turn = &now.view["turnInfo"];
+                found.0 |= top["controllerId"] == "PLAYER_1";
+                found.1 |= turn["step"] == "END" && turn["activePlayerId"] == "PLAYER_1";
+            }
+            let tried = host.answer(eager(&now.pending));
+            now = tried
+                .or_else(|_| host.answer(simple(&now.pending)))
+                .unwrap();
+            now = settle(&mut host, now);
+        }
+        found
+    };
+    assert_eq!(stops(Preferences::default()), (false, false));
+    let both = Preferences {
+        stop_own_spell: true,
+        stop_end_step: true,
+        ..Preferences::default()
+    };
+    assert_eq!(stops(both), (true, true));
+}
+
+/// Plays until a spell waits at its cost, with payment by hand.
+fn at_a_payment() -> (MatchHost, Frame) {
+    let mut request = duel([true, false]);
+    request.preferences.auto_tap = false;
+    let (mut host, mut now) = start(request);
+    for _ in 0..400 {
+        if now.pending["choiceType"] == "PAY_MANA_AND_COSTS" {
+            return (host, now);
+        }
+        now = host.answer(eager(&now.pending)).unwrap();
+        now = settle(&mut host, now);
+    }
+    panic!("No spell could be cast.");
+}
+
+/// REQ-CAST-001: a take-back that did not work says so and keeps what happened.
+#[test]
+fn a_failed_take_back_is_admitted() {
+    let (mut host, now) = at_a_payment();
+    assert!(now.can_cancel);
+    // As if a card had left the hand on the way.
+    host.casting.as_mut().unwrap().before.hand += 1;
+    let after = host.cancel().unwrap();
+    assert!(after.not_cancelled);
+    assert_eq!(after.into_value()["notCancelled"], true);
+    // The next frame is an ordinary one.
+    assert!(
+        host.frame()
+            .unwrap()
+            .into_value()
+            .get("notCancelled")
+            .is_none()
+    );
+
+    let (mut host, _) = at_a_payment();
+    let after = host.cancel().unwrap();
+    assert!(!after.not_cancelled && after.casting.is_none());
+}
+
+/// REQ-CAST-001: the engine accepts what a preview offers.
+#[test]
+fn a_payment_preview_is_legal() {
+    let (mut host, now) = at_a_payment();
+    // The engine has a suggestion here, so the frame needs no preview.
+    assert!(!now.advice["payment"].is_null() && now.payment_preview.is_none());
+    assert_eq!(host.payment_preview(&now.pending, &now.advice), None);
+    let none = json!({ "payment": null });
+    let preview = host.payment_preview(&now.pending, &none).unwrap();
+    let paid = &preview["answer"]["payCosts"];
+    assert_eq!(paid["auto_pay"], now.pending["payload"]["autoPay"]);
+    assert_eq!(paid["methods"], json!([]));
+    let taps = list(&paid["mana_abilities"]);
+    let sources = list(&preview["sources"]);
+    assert!(!taps.is_empty() && !sources.is_empty() && sources.len() <= taps.len());
+    assert_eq!(sources[0], format!("OBJ_{}", taps[0][0]));
+    assert_eq!(
+        host.legal(preview["answer"].clone()).unwrap()["legal"],
+        true
+    );
+    // Without mana in the cost there is nothing to tap.
+    let mut free = now.pending.clone();
+    free["payload"]["lockedTotal"] = json!("TAP_SOURCE");
+    assert_eq!(host.payment_preview(&free, &none), None);
+}
+
+#[test]
+fn costs_are_read_strictly() {
+    assert_eq!(
+        mana("{2}{W}{W}{C}{S}, TAP_SOURCE"),
+        Some(json!({ "generic": 2, "white": 2, "colorless": 1, "snow": 1 }))
+    );
+    assert_eq!(
+        mana("{U}{B}{R}{G}"),
+        Some(json!({ "blue": 1, "black": 1, "red": 1, "green": 1 }))
+    );
+    for none in [
+        "",
+        "TAP_SOURCE",
+        "{0}",
+        "{X}{R}",
+        "{W/U}",
+        "{}",
+        "{-1}",
+        "{1",
+        "{99999999999999999999}",
+    ] {
+        assert_eq!(mana(none), None, "{none}");
+    }
+}
+
+#[test]
+fn legality_reports_have_one_shape() {
+    let (mut host, _) = start(duel([true, false]));
+    let keys = ["failures", "invalidChoice", "legal", "redacted"];
+    for answer in [keep(), json!("passPriority"), json!("nonsense")] {
+        let Ok(report) = host.legal(answer) else {
+            continue;
+        };
+        let report = report.as_object().unwrap();
+        let mut names: Vec<_> = report.keys().map(String::as_str).collect();
+        names.sort_unstable();
+        assert_eq!(names, keys);
+        assert!(report["failures"].is_array() && report["legal"].is_boolean());
+    }
+}
+
+/// REQ-FMT-001: a deck check names what is missing from a card.
+#[test]
+fn deck_checks_tell_every_issue_and_gap() {
+    let mut host = host();
+    let deck = duel([true, false]).decks[0].clone();
+    let good = host.inspect_deck("core-duel", &deck).unwrap();
+    assert_eq!(
+        good,
+        json!({ "valid": true, "errors": [], "warnings": good["warnings"], "gaps": {} })
+    );
+    let mut bad = deck.clone();
+    bad["sideboard"] = json!([{ "cardDefId": "test.nobody", "count": 1 }]);
+    let bad = host.inspect_deck("core-duel", &bad).unwrap();
+    assert_eq!(bad["valid"], false);
+    let issue = list(&bad["errors"])
+        .iter()
+        .find(|e| e["cardDefId"] == "test.nobody")
+        .unwrap();
+    assert!(issue["code"].is_string() && issue["message"].is_string());
+    // Written for another text, so the engine only knows it in part.
+    let mut host = self::host();
+    let report = teach_search(&mut host, "1");
+    assert_eq!(list(&report["accepted"]).len(), 1, "{report}");
+    let partial = host.inspect_deck("core-duel", &deck).unwrap();
+    let gap = &partial["gaps"][host_card()];
+    assert_eq!(gap["status"], "PARTIAL");
+    for key in ["knownGaps", "residue", "faults"] {
+        assert!(gap[key].is_array(), "{key}");
+    }
+}
+
+/// Saving a replay changes nothing in the match.
+#[test]
+fn a_replay_keeps_the_planned_moment() {
+    let mut ahead = Ahead::new(Durable::new(Arc::default()));
+    ahead.handle(Request::Load(read("fpdb"))).unwrap();
+    ahead.handle(Request::Create(duel([false, false]))).unwrap();
+    ahead.play();
+    let Reply::Bytes(log) = ahead.handle(Request::Replay).unwrap() else {
+        panic!("no log");
+    };
+    assert!(!log.is_empty());
+    let Reply::Frame(next) = ahead.handle(Request::Next).unwrap() else {
+        panic!("no frame");
+    };
+    assert_eq!(next.seq, 2);
 }
 
 #[test]
@@ -618,7 +1052,8 @@ fn the_same_game_as_the_web_version() {
                     json!({ "digests": digests, "state": state, "mode": mode })
                 }
                 Ok(Reply::Bytes(bytes)) => json!({ "digest": digest(&json!(bytes)) }),
-                Ok(Reply::Flag(yes)) => json!(yes),
+                // Legality reports are recorded as they are.
+                Ok(Reply::Data(report)) => report,
                 Ok(other) => panic!("{other:?}"),
                 Err(e) => json!({ "error": e }),
             };

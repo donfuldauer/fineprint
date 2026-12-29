@@ -30,6 +30,11 @@ extends Resource
 @export var art := ""
 @export_enum("standard", "borderless", "comic", "glass", "retro") var style := "standard"
 @export var foil := false
-## Color that a land stands for, or "".
-@export var land_color := ""
+## Every color of mana that a land makes, in the order of the color wheel, with "C" for colorless last.
+## Empty for a land that makes none.
+@export var land_colors := PackedStringArray()
 @export var token := false
+
+## What a filter by color goes by: the card's own colors, else the mana it makes, else colorless.
+func shown_colors() -> PackedStringArray:
+	return colors if colors else land_colors if land_colors else PackedStringArray(["C"])

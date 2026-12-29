@@ -9,7 +9,10 @@ extends RefCounted
 const COLORS: PackedStringArray = ["W", "U", "B", "R", "G"]
 const BASICS := {"Plains": "W", "Island": "U", "Swamp": "B", "Mountain": "R", "Forest": "G"}
 const RARITIES: PackedStringArray = ["common", "uncommon", "rare", "mythic"]
-const COLOR_WORDS := {"W": "white", "U": "blue", "B": "black", "R": "red", "G": "green"}
+const COLOR_WORDS := {"W": "white", "U": "blue", "B": "black", "R": "red", "G": "green", "C": "colorless"}
+const SUPERTYPES: PackedStringArray = ["Basic", "Legendary", "Snow", "World", "Ongoing", "Host", "Token"]
+const LONGEST_NAME := 256
+const LONGEST_TEXT := 4000
 const MOST_DECKS := 100
 const MOST_ENTRIES := UiTypes.MOST_ENTRIES
 const MOST_BYTES := 32 * 1024 * 1024
@@ -20,6 +23,8 @@ var format_id := ""
 var decks: Array[UiTypes.DeckListing] = []
 ## Format id to Array[UiTypes.DeckListing].
 var by_format := {}
+## Format id to the supplied decks that the engine accepts, for formats that don't take them as they are.
+var fit := {}
 var local_path := ""
 var _saved := {}
 var _read_only := false
@@ -27,6 +32,12 @@ var _read_only := false
 var cards := {}
 
 static var _slug := RegEx.create_from_string("[^a-z0-9_]")
+## The part of a sentence that says which mana is added.
+static var _adds := RegEx.create_from_string("(?i)\\badds?\\b([^.\\n]*)")
+static var _symbol := RegEx.create_from_string("\\{([^{}]{1,8})\\}")
+static var _any := RegEx.create_from_string("(?i)\\bany (one |single )?(color|type)\\b|\\bany combination of colors\\b|\\bof each color\\b")
+## "red or green mana" in words.
+static var _named := RegEx.create_from_string("\\b(?:white|blue|black|red|green|colorless)\\b(?:(?:,| or| and)+ (?:white|blue|black|red|green|colorless)\\b)* mana\\b")
 
 static func parse(text: String) -> CardPack:
 	var pack := CardPack.new()
@@ -85,7 +96,7 @@ static func _colors(value: Variant) -> PackedStringArray:
 # ------------------------------------------------------------------------ faces
 
 func meta(id: Variant) -> Dictionary: return cards.get(id, {})
-func description(id: Variant) -> String: return _text(meta(id).get("description"), 4000)
+func description(id: Variant) -> String: return _text(meta(id).get("description"), LONGEST_TEXT)
 func is_token(id: Variant) -> bool: return meta(id).get("token") == true
 ## Name of the entrance or the board sweep of a card, or "".
 func signature(id: Variant) -> String: return _text(meta(id).get("signature"), 40)
@@ -96,13 +107,13 @@ func printed(id: String, loadout: UiTypes.Loadout = null) -> CardFace:
 	var m := meta(id)
 	var face := CardFace.new()
 	face.id = id
-	face.name = _text(m.get("name"), 60)
+	face.name = _text(m.get("name"), LONGEST_NAME)
 	if face.name == "": face.name = words(id)
 	face.cost = _text(m.get("cost"), 60)
 	if m.get("types") is Array: for t: Variant in m.types: face.types.append(str(t).to_upper().left(30))
 	if m.get("colors") is Array: face.colors = _colors(m.colors)
 	else: for c in COLORS: if c in face.cost: face.colors.append(c)
-	face.text = _text(m.get("description"), 600)
+	face.text = _text(m.get("description"), LONGEST_TEXT)
 	face.flavor = _text(m.get("flavor"), 300)
 	face.type_line = _text(m.get("typeLine"), 80)
 	if face.type_line == "": face.type_line = _title_case(face.types)
@@ -120,10 +131,23 @@ func printed(id: String, loadout: UiTypes.Loadout = null) -> CardFace:
 		face.style = loadout.styles.get(id, face.style)
 		face.foil = loadout.foils.get(id, face.foil)
 	face.token = m.get("token") == true
-	face.land_color = _text(m.get("land"), 8)
-	if face.land_color not in COLORS: face.land_color = ""
-	if face.land_color == "" and "LAND" in face.types: for c in COLORS: if face.land_color == "" and face.text.containsn(COLOR_WORDS[c]): face.land_color = c
+	if "LAND" in face.types: face.land_colors = land_colors(face.type_line.split(" ", false), face.text)
+	# A pack may name the color of a land that comes without text.
+	if face.land_colors.is_empty() and face.text == "" and m.get("land") in COLORS: face.land_colors = [m.land]
 	return face
+
+## All mana that a land makes, in the order of the color wheel, colorless last. Empty when it makes none.
+static func land_colors(subtypes: PackedStringArray, text: String) -> PackedStringArray:
+	var found := {}
+	for s in subtypes: if s in BASICS: found[BASICS[s]] = true
+	for clause in _adds.search_all(text):
+		var words_ := clause.get_string(1).to_lower()
+		if _any.search(words_): for c in COLORS: found[c] = true
+		for symbol in _symbol.search_all(words_): for part in symbol.get_string(1).to_upper().split("/"): found[part] = true
+		for run in _named.search_all(words_): for c: String in COLOR_WORDS: if COLOR_WORDS[c] in run.get_string().replace(",", "").split(" "): found[c] = true
+	var out := PackedStringArray()
+	for c: String in COLOR_WORDS: if c in found: out.append(c)
+	return out
 
 ## Current face of a visible object of a view. Null while its identity is hidden.
 func face_of(card: Dictionary, loadout: UiTypes.Loadout = null) -> CardFace:
@@ -136,7 +160,7 @@ func face_of(card: Dictionary, loadout: UiTypes.Loadout = null) -> CardFace:
 	if face.cost == "" and now.manaCost: face.cost = now.manaCost
 	face.colors = _colors(now.colors)
 	if types: face.types = types
-	if face.type_line == "": face.type_line = " — ".join([_title_case(types), " ".join(subtypes)].filter(func(s: String) -> bool: return s != ""))
+	if types: face.type_line = _type_line(face.type_line, types, subtypes)
 	face.has_stats = now.power != null and now.toughness != null
 	face.power = _number(now.power)
 	face.toughness = _number(now.toughness)
@@ -144,9 +168,20 @@ func face_of(card: Dictionary, loadout: UiTypes.Loadout = null) -> CardFace:
 	face.base_toughness = _number(now.get("baseToughness"), face.base_toughness)
 	var counters: Dictionary = card.counters
 	face.loyalty = counters.get("loyalty", counters.get("LOYALTY", -1))
-	if face.land_color == "" and "LAND" in types:
-		for s in subtypes: if s in BASICS and face.land_color == "": face.land_color = BASICS[s]
+	if "LAND" in types:
+		# A land that lost its printed abilities makes only what its present types give.
+		var keeps: bool = not now.get("abilities") is Array or (now.abilities as Array).any(func(a: Variant) -> bool: return a is Dictionary and a.get("textSpan") != null)
+		var made := land_colors(subtypes, face.text if keeps else "")
+		if made or face.text: face.land_colors = made
+	else: face.land_colors = PackedStringArray()
 	return face
+
+## The present types and subtypes. The engine doesn't report supertypes, so the printed ones stay.
+static func _type_line(printed_line: String, types: PackedStringArray, subtypes: PackedStringArray) -> String:
+	var left := PackedStringArray()
+	for word in printed_line.get_slice("—", 0).split(" ", false): if word in SUPERTYPES: left.append(word)
+	left.append(_title_case(types))
+	return " ".join(left) + (" — " + " ".join(subtypes) if subtypes else "")
 
 static func _title_case(types: PackedStringArray) -> String:
 	return " ".join(Array(types).map(func(t: String) -> String: return t.left(1) + t.substr(1).to_lower()))
@@ -160,10 +195,10 @@ static func words(id: String) -> String:
 
 # ------------------------------------------------------------------------ decks
 
-func _listed(format: String) -> Array[UiTypes.DeckListing]: return by_format.get(format, decks)
+func _listed(format: String) -> Array[UiTypes.DeckListing]: return fit.get(format, by_format.get(format, decks))
 
 ## Decks of a format without repeats, and which one each seat starts with:
-## { decks: Array[UiTypes.DeckListing], defaults: PackedInt32Array }.
+## { decks: Array[UiTypes.DeckListing], defaults: PackedInt32Array }. Both can be empty.
 func decks_for(format: String) -> Dictionary:
 	var unique: Array[UiTypes.DeckListing] = []
 	var defaults := PackedInt32Array()
@@ -180,7 +215,7 @@ func decks_for(format: String) -> Dictionary:
 func seat_decks(format: String, choices: PackedInt32Array) -> Array[Dictionary]:
 	var unique: Array[UiTypes.DeckListing] = decks_for(format).decks
 	var out: Array[Dictionary] = []
-	for i in choices: out.append(unique[i if i >= 0 and i < unique.size() else 0].deck)
+	for i in choices: out.append(unique[i if i >= 0 and i < unique.size() else 0].deck if unique else {"main": [], "sideboard": []})
 	if format != "raid-boss": return out
 	var at := unique.find_custom(func(d: UiTypes.DeckListing) -> bool: return d.deck.get("commandZone", []) != [])
 	for i in out.size():

@@ -8,6 +8,8 @@ extends Resource
 ## Largest ratio of rendered pixels to layout points on a high-density screen.
 @export var pixel_ratio := 1.75
 @export var msaa := Viewport.MSAA_4X
+## Smooths the edges of the finished picture. Cheap, for tiers without MSAA.
+@export var smoothing := Viewport.SCREEN_SPACE_AA_DISABLED
 ## Multiplier for every particle count.
 @export var particles := 1.0
 @export var bloom := true

@@ -12,6 +12,7 @@ mod ahead;
 mod bot;
 mod convert;
 mod host;
+mod splash;
 #[cfg(test)]
 mod tests;
 
@@ -36,7 +37,20 @@ use std::{
 struct Lumen;
 
 #[gdextension]
-unsafe impl ExtensionLibrary for Lumen {}
+unsafe impl ExtensionLibrary for Lumen {
+    /// Long before Godot opens its window.
+    fn min_level() -> InitLevel {
+        InitLevel::Core
+    }
+    fn on_stage_init(stage: InitStage) {
+        if stage == InitStage::Core {
+            splash::show();
+        }
+    }
+    fn on_stage_deinit(_stage: InitStage) {
+        splash::hide();
+    }
+}
 
 /// The engine recurses through nested card text, so it gets more room than threads usually do.
 const STACK: usize = 32 << 20;
@@ -207,6 +221,12 @@ impl LumenHost {
         Signal::from_object_signal(&reply, "done")
     }
 
+    /// The game draws its own picture now, so the splash window of the system can go.
+    #[func]
+    fn hide_splash() {
+        splash::hide();
+    }
+
     /// Reads a compiled card database. Answers `{ formats: [{ id, min, max }] }`.
     #[func]
     fn load_database(&mut self, bytes: PackedByteArray) -> i64 {
@@ -222,7 +242,9 @@ impl LumenHost {
         }
     }
 
-    /// Full validation report for one draft, including per-card issues.
+    /// Full validation report for one draft: `{ valid, errors, warnings, gaps }`. Every issue has
+    /// `code`, `severity`, `cardDefId` and `message`. `gaps` tells by card id what the engine doesn't
+    /// know yet: `{ status, knownGaps, residue, faults }`.
     #[func]
     fn inspect_deck(&mut self, format: GString, deck: AnyDictionary) -> i64 {
         self.send(
@@ -243,7 +265,7 @@ impl LumenHost {
     }
 
     /// Starts a match with `{ format, seed, decks, seats: [{ human, difficulty }],
-    /// preferences: { autoPass, autoTap } }`. Answers the first frame.
+    /// preferences }`, see [`preferences`](Self::preferences). Answers the first frame.
     #[func]
     fn create(&mut self, request: AnyDictionary) -> i64 {
         self.send(
@@ -265,7 +287,8 @@ impl LumenHost {
         self.send(from_godot(&response).map(Request::Answer))
     }
 
-    /// Takes back the spell that is being announced. Answers a frame.
+    /// Takes back the spell that is being announced. Answers a frame, with `notCancelled` if that
+    /// was not possible any more.
     #[func]
     fn cancel(&mut self) -> i64 {
         self.send(Ok(Request::Cancel))
@@ -283,13 +306,15 @@ impl LumenHost {
         self.send(Ok(Request::Concede))
     }
 
-    /// Dry run of an answer. Answers a bool.
+    /// Dry run of an answer. Answers `{ legal, failures, redacted, invalidChoice }`, with the failures
+    /// as the engine words them.
     #[func]
     fn legal(&mut self, response: Variant) -> i64 {
         self.send(from_godot(&response).map(Request::Legal))
     }
 
-    /// Changes `{ autoPass, autoTap }` from the next decision on. Answers null.
+    /// Changes `{ autoPass, autoTap, orderGraveyard, stopOwnSpell, stopEndStep }` from the next
+    /// decision on. Answers null.
     #[func]
     fn preferences(&mut self, preferences: AnyDictionary) -> i64 {
         self.send(

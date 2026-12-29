@@ -42,7 +42,11 @@ func build() -> void:
 	menus.saved_format = ""
 	menus.saved_index = -1
 	for s in _plan.seats: s.deck = _safe(s.deck)
-	_shelf()
+	(%ShelfScroll as Control).visible = not _decks.is_empty()
+	if _decks: _shelf()
+	else:
+		(%NoFormat as Label).text = "None of the supplied decks fits %s. Build one to play." % format.name
+		(%NoFormat as Control).show()
 	_format(format)
 	_places()
 	(%Watch as ToggleRow).setup("Let a bot play my deck", "Sit back and watch the match", not _plan.seats[0].human, func(on: bool) -> void:

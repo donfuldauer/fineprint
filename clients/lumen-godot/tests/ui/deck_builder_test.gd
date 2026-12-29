@@ -45,6 +45,8 @@ func _initialize() -> void:
 	_press("New")
 	await _ready_report()
 	_check(page.get_node("%Save").disabled and page.get_node("%Report").text != "", "Empty deck reports issues")
+	_check(page.get_node("%Findings").visible and page.get_node("%Findings").get_child_count() > 0, "Every finding has a line")
+	_check(page.get_node("%Preset").text.begins_with("Rules preset: ") and page.get_node("%Preset").text.ends_with("Ban list: not checked"), "Names the preset")
 	var preset := collection.pack.decks[0].deck
 	var first := collection.pack.printed(preset.main[0].cardDefId)
 	var search := page.get_node("%Search") as LineEdit

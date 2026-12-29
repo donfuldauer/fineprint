@@ -124,11 +124,15 @@ fn seed(value: &Value) -> Result<u64, String> {
         .ok_or_else(|| "The seed must be a 64-bit integer.".into())
 }
 
-/// `{ autoPass, autoTap }`. Both are on unless they are turned off.
+/// `{ autoPass, autoTap, orderGraveyard, stopOwnSpell, stopEndStep }`. The first two are on unless
+/// they are turned off, the others are off unless they are turned on.
 pub fn preferences(value: &Value) -> Preferences {
     Preferences {
         auto_pass: value["autoPass"] != false,
         auto_tap: value["autoTap"] != false,
+        order_graveyard: value["orderGraveyard"] == true,
+        stop_own_spell: value["stopOwnSpell"] == true,
+        stop_end_step: value["stopEndStep"] == true,
     }
 }
 
@@ -202,6 +206,13 @@ mod tests {
         assert!(request.seats[0].human && !request.seats[1].human);
         assert_eq!(request.seats[1].difficulty, Difficulty::Archmage);
         assert!(request.preferences.auto_pass && !request.preferences.auto_tap);
+        // Settings that were saved before these existed leave them off.
+        assert_eq!(preferences(&json!({})), Preferences::default());
+        let all = preferences(&json!({
+            "orderGraveyard": true, "stopOwnSpell": true, "stopEndStep": true,
+        }));
+        assert!(all.order_graveyard && all.stop_own_spell && all.stop_end_step);
+        assert!(!preferences(&json!({ "stopEndStep": 1 })).stop_end_step);
         let mut wrong = value;
         wrong["seats"][1]["difficulty"] = json!("godlike");
         assert!(match_request(&wrong).is_err());

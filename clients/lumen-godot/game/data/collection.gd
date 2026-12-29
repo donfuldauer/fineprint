@@ -3,8 +3,7 @@
 # https://mozilla.org/MPL/2.0/.
 class_name Collection
 extends RefCounted
-## A card database with its decks, ready to play: the engine that loaded it and the formats that
-## accept the decks.
+## A card database with its decks, ready to play: the engine that loaded it and its formats.
 
 const DATABASE := "res://shared/data/lumen.fpdb"
 const PACK := "res://shared/data/lumen.json"
@@ -63,27 +62,49 @@ func inspect_deck(format: String, deck: Dictionary) -> Dictionary:
 func import_list(text: String) -> Dictionary:
 	return host.parse_deck_list(text, JSON.stringify(pack.cards))
 
-## Asks for all formats at once and collects the answers.
+## Lists every format, those that take the supplied decks first. The others keep only the decks that
+## fit, and may start without any.
 func _find_formats(offered: Array) -> void:
-	var asked: Dictionary[int, UiTypes.FormatInfo] = {}
+	var asked: Array[UiTypes.FormatInfo] = []
+	var lists: Array = []
 	for f: Dictionary in offered:
 		# A computer match in this mode runs for thousands of decisions with the showcase decks.
 		if showcase and f.id == "subgame": continue
-		var lists := pack.decks_for(f.id)
+		var found := pack.decks_for(f.id)
 		var seats := PackedInt32Array()
-		for i: int in f.min: seats.append(lists.defaults[i] if i < lists.defaults.size() else i % (lists.decks as Array).size())
-		asked[host.valid(f.id, pack.seat_decks(f.id, seats))] = FORMATS.describe(f.id, f.min, f.max)
-	var playable: Array[UiTypes.FormatInfo] = []
-	var last := 0
-	var accepted := {}
-	var note := func(id: int, value: Variant, error: String) -> void: accepted[id] = error == "" and value == true
+		for i: int in f.min: seats.append(found.defaults[i] if i < found.defaults.size() else i % (found.decks as Array).size())
+		asked.append(FORMATS.describe(f.id, f.min, f.max))
+		lists.append([f.id, pack.seat_decks(f.id, seats)])
+	var accepted := await _accepts(lists)
+	var ready: Array[UiTypes.FormatInfo] = []
+	var others: Array[UiTypes.FormatInfo] = []
+	var single: Array = []
+	var origin: Array = []
+	for i in asked.size():
+		var id := asked[i].id
+		if not accepted[i]:
+			others.append(asked[i])
+			for d: UiTypes.DeckListing in pack.decks_for(id).decks:
+				single.append([id, [d.deck]])
+				origin.append(d)
+		elif id == pack.format_id: ready.push_front(asked[i])
+		else: ready.append(asked[i])
+	accepted = await _accepts(single)
+	for f in others: pack.fit[f.id] = [] as Array[UiTypes.DeckListing]
+	for i in single.size(): if accepted[i]: pack.fit[single[i][0]].append(origin[i])
+	formats = ready
+	formats.append_array(others)
+	if formats.is_empty(): problem = "This card database offers no format."
+
+## await. Asks for all [format, decks] pairs at once and collects the answers.
+func _accepts(pairs: Array) -> Array[bool]:
+	var answers := {}
+	var note := func(id: int, value: Variant, error: String) -> void: answers[id] = error == "" and value == true
 	host.replied.connect(note)
-	for id in asked: last = id
-	if last: await host.wait(last)
+	var ids: Array[int] = []
+	for pair: Array in pairs: ids.append(host.valid(pair[0], pair[1]))
+	if ids: await host.wait(ids[-1])
 	host.replied.disconnect(note)
-	for id in asked:
-		if not accepted.get(id, false): continue
-		if asked[id].id == pack.format_id: playable.push_front(asked[id])
-		else: playable.append(asked[id])
-	formats = playable
-	if formats.is_empty(): problem = "No format accepts these decks."
+	var out: Array[bool] = []
+	for id in ids: out.append(answers.get(id, false))
+	return out

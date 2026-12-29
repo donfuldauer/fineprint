@@ -7,16 +7,20 @@ extends GlassPanel
 
 func _init() -> void: super()
 
-func fill(text: String) -> TriggerRow:
+func fill(info: UiTypes.TriggerInfo) -> TriggerRow:
+	var text := info.line()
 	theme_type_variation = &"GlassNote"
 	accessibility_name = text
-	(%Words as Control).add_child(UiKit.rich(text, &"RichProse", 16))
+	OptionRow.lead(%Art, info.face, "triggered")
+	(%Words as Control).add_child(UiKit.rich(" ".join([info.name, info.differs()]).strip_edges(), &"RichProse", 16))
+	if info.text: (%Words as Control).add_child(UiKit.rich(info.text, &"RichHint", 13))
 	(%Up as UiButton).named("Move up: " + text)
 	(%Down as UiButton).named("Move down: " + text)
 	return self
 
 func place(at: int, count: int) -> void:
 	(%Place as Label).text = str(at + 1)
-	accessibility_description = "Position %d of %d" % [at + 1, count]
+	(%First as Control).visible = at == 0
+	accessibility_description = "Resolves %s of %d" % ["first" if at == 0 else "as number %d" % (at + 1), count]
 	(%Up as UiButton).disabled = at == 0
 	(%Down as UiButton).disabled = at == count - 1

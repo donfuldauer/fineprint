@@ -41,7 +41,7 @@
 .db-label:hover { color: var(--lx-gold-hi); text-decoration: underline; }
 .db-leaders { max-height: 15%; color: var(--lx-gold); }
 .db-leaders span { display: flex; gap: .5rem; align-items: center; }
-.db-report { max-height: 20%; color: var(--lx-gold); overflow-wrap: anywhere; }
+.db-report { max-height: 34%; color: var(--lx-gold); overflow-wrap: anywhere; }
 .db-report[data-state=error] { color: var(--lx-bad); }
 .db-report[data-state=valid] { color: var(--lx-good); }
 .db-report p { margin: .25rem 0; color: var(--lx-ink); }
@@ -74,3 +74,11 @@
 .db-makeup { display: flex; justify-content: space-around; gap: .4rem; font-size: .8rem; color: var(--lx-dim); }
 .db-makeup b { color: var(--lx-gold-hi); font-variant-numeric: tabular-nums; }
 .db-row .lx-round[aria-pressed=true] { background: var(--lx-gold); color: #171120; }
+
+.db-preset { text-align: center; }
+.db-finding { padding: .35rem .6rem; margin-top: .4rem; border-left: 3px solid var(--lx-gold); background: #ffffff08; }
+.db-finding.bad { border-left-color: var(--lx-bad); }
+.lx .db-finding .db-label { flex: none; min-height: 0; width: 100%; font-weight: 700; text-align: left; }
+.db-finding .gap { color: var(--lx-dim); font-size: .85rem; }
+.db-row .flag { margin-left: .4rem; color: var(--lx-gold); } .db-row[data-state=error] .flag { color: var(--lx-bad); }
+.db-tabs button { min-width: 0; padding-inline: .3rem; font-size: .85rem; }

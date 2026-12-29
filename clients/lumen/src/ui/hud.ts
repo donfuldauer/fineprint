@@ -75,11 +75,14 @@ class Plate {
       if (key === "command" || key === "exile") node.hidden = n === 0 && (key === "command" || !s.mine);
     }
     this.mana.replaceChildren(...s.mana.filter((m) => m.amount > 0).map((m) => {
-      const gem = el("span", "gem", this.deps.manaGlyph(m.color, 20), m.amount > 1 && el("b", "", String(m.amount)));
+      const gem = el("span", "gem", this.deps.manaGlyph(m.color, 20), m.amount > 1 && el("b", "", String(m.amount)), m.restricted && el("small", "", "restricted"));
       gem.style.setProperty("--hue", hue([m.color]));
-      return attrs(gem, { role: "img", "aria-label": m.amount + " mana " + m.color });
+      if (m.restricted) gem.title = "Pays for certain things only";
+      return attrs(gem, { role: "img", "aria-label": m.amount + " mana " + m.color + (m.restricted ? ", restricted" : "") });
     }));
-    this.marks.replaceChildren(...Object.entries(s.counters).filter(([, n]) => n > 0).map(([kind, n]) => el("span", "tag", words(kind) + " ", el("b", "", String(n)))));
+    this.marks.replaceChildren(
+      ...Object.entries(s.counters).filter(([, n]) => n > 0).map(([kind, n]) => el("span", "tag", words(kind) + " ", el("b", "", String(n)))),
+      ...(s.marks ?? []).map((text) => el("span", "tag plain", text)));
     this.setLife(s.life);
   }
 
@@ -113,7 +116,7 @@ export function createHud(root: HTMLElement, deps: UiDeps, on: HudHandlers): Hud
   const mine = el("div", "lx-me");
 
   /* ---- turn and phases */
-  const turn = el("span", "turn"), now = el("b", "now");
+  const turn = el("span", "turn"), now = el("b", "now"), sky = attrs(el("span", "sky"), { hidden: true });
   const track = attrs(el("ol", "track"), { "aria-hidden": "true" });
   const PHASE_ICONS: IconName[] = ["sun", "diamond", "swords", "diamond", "moon"];
   const beats = PHASES.map((phase, i) => {
@@ -123,13 +126,15 @@ export function createHud(root: HTMLElement, deps: UiDeps, on: HudHandlers): Hud
     track.append(li);
     return { li, pips };
   });
-  const phases = el("div", "lx-phases", el("div", "line", turn, now), track);
+  const phases = el("div", "lx-phases", el("div", "line", turn, sky, now), track);
   const announce = attrs(el("p", "lx-sr"), { "aria-live": "polite" });
 
   /* ---- the stack */
   const stackList = el("ol", "items");
   const stack = attrs(el("section", "lx-stack", el("h2", "", "Stack"), stackList), { "aria-label": "Stack" });
   const entries = new Map<string, HTMLElement>();
+  /** The newest words for each entry. They can grow while it waits. */
+  const waits = new Map<string, StackItem>();
 
   /* ---- decision dock */
   const waiting = el("div", "lx-waiting", el("span", "dots", el("i"), el("i"), el("i")), el("b"));
@@ -178,7 +183,7 @@ export function createHud(root: HTMLElement, deps: UiDeps, on: HudHandlers): Hud
   sounds(hud, deps.sound);
 
   let state: HudState | null = null;
-  let bannerTimer = 0, tickerTimer = 0, inspected: CardFace | null = null, cover: HTMLDialogElement | null = null, over: HTMLDialogElement | null = null;
+  let bannerTimer = 0, tickerTimer = 0, inspected: CardFace | null = null, cover: HTMLDialogElement | null = null, over: HTMLDialogElement | null = null, broken: HTMLDialogElement | null = null;
 
   hud.addEventListener("keydown", (e) => {
     if ((e.key === "Enter" || e.key === " ") && (e.target as Element).closest("button, input")) e.stopPropagation();
@@ -230,6 +235,8 @@ export function createHud(root: HTMLElement, deps: UiDeps, on: HudHandlers): Hud
 
   function paintStack(items: StackItem[]) {
     const seen = new Set(items.map((i) => i.key));
+    waits.clear();
+    for (const i of items) waits.set(i.key, i);
     for (const [key, node] of entries) {
       if (seen.has(key)) continue;
       entries.delete(key);
@@ -241,8 +248,10 @@ export function createHud(root: HTMLElement, deps: UiDeps, on: HudHandlers): Hud
       let node = entries.get(item.key);
       if (!node) {
         const art = el("span", "art", item.face ? picture(deps.portrait, item.face, 120) : icon(item.kind));
-        const b = button("entry", () => { if (item.face) showDetail(hud, deps, item.face, { notes: [item.controller + " controls this", ...(item.targets.length ? ["Targets " + item.targets.join(", ")] : [])] }); },
-          art, el("span", "text", el("small", "", icon(item.kind), el("span")), el("b", "", item.title), el("span", "to")));
+        const b = button("entry", () => {
+          const it = waits.get(item.key) ?? item;
+          if (it.face) showDetail(hud, deps, it.face, { notes: [...(it.text ? ["This ability: " + it.text] : []), it.controller + " controls this", ...(it.targets.length ? ["Targets " + it.targets.join(", ")] : [])] });
+        }, art, el("span", "text", el("small", "", icon(item.kind), el("span")), el("b"), el("span", "say"), el("span", "to")));
         node = el("li", item.mine ? "mine" : "theirs", b);
         node.style.setProperty("--hue", hue(item.face?.colors ?? []));
         const enter = () => on.stackHover(item.key), leave = () => on.stackHover(null);
@@ -254,7 +263,11 @@ export function createHud(root: HTMLElement, deps: UiDeps, on: HudHandlers): Hud
       }
       node.style.setProperty("--i", String(i));
       node.classList.toggle("next", i === 0);
-      const [small, , to] = node.querySelector(".text")!.children as unknown as HTMLElement[];
+      const [small, title, say, to] = node.querySelector(".text")!.children as unknown as HTMLElement[];
+      title.textContent = item.title;
+      say.replaceChildren(rich(item.text ?? "", deps.manaGlyph, 13));
+      say.hidden = !item.text;
+      say.title = item.text ?? "";
       small.lastElementChild!.textContent = (i === 0 ? "Next · " : "") + item.controller;
       to.textContent = item.targets.length ? item.targets.join(", ") : "";
       to.hidden = !item.targets.length;
@@ -312,6 +325,9 @@ export function createHud(root: HTMLElement, deps: UiDeps, on: HudHandlers): Hud
 
     turn.textContent = next.turn > 0 ? "Turn " + next.turn : "Before turn 1";
     now.textContent = stepName(next.step);
+    sky.hidden = !next.dayNight;
+    if (next.dayNight && before?.dayNight !== next.dayNight)
+      sky.replaceChildren(icon(next.dayNight === "DAY" ? "sun" : "moon"), next.dayNight === "DAY" ? "Day" : "Night");
     phases.classList.toggle("mine", next.mine);
     const at = phaseIndex(next.step);
     beats.forEach(({ li, pips }, i) => {
@@ -396,7 +412,7 @@ export function createHud(root: HTMLElement, deps: UiDeps, on: HudHandlers): Hud
     },
     inspect,
     detail(face, notes) { inspect(null); showDetail(hud, deps, face, { notes }); },
-    zone(title, faces) { inspect(null); showZone(hud, deps, title, faces); },
+    zone(title, faces, captions) { inspect(null); showZone(hud, deps, title, faces, captions); },
     handoff(name) {
       dismiss(cover);
       cover = null;
@@ -408,6 +424,20 @@ export function createHud(root: HTMLElement, deps: UiDeps, on: HudHandlers): Hud
       sounds(sheet, deps.sound);
       const ready = button("lx-primary", () => { dismiss(sheet); if (cover === sheet) cover = null; on.reveal(); }, el("b", "", "Show my cards"), el("small", "", "Only " + name + " should be looking"));
       sheet.append(el("div", "box", el("span", "seal", icon("lens")), el("p", "", "Pass the device to"), el("h2", "", name), ready));
+      sheet.showModal();
+    },
+    trouble(what) {
+      dismiss(broken);
+      broken = null;
+      if (!what) return;
+      inspect(null);
+      broken = modal(hud, "lx-ask", "The rules engine did not answer");
+      broken.dataset.sticky = "true";
+      const sheet = broken;
+      sounds(sheet, deps.sound);
+      const close = (run: () => void) => () => { dismiss(sheet); if (broken === sheet) broken = null; run(); };
+      sheet.append(el("div", "box lx-glass", el("h2", "", "The rules engine did not answer"), el("p", "prose", what.reason),
+        el("div", "row", button("lx-button", close(what.leave), "Back to menu"), what.retry && button("lx-button", close(what.retry), "Try again"))));
       sheet.showModal();
     },
     gameOver(result) {
@@ -426,7 +456,7 @@ export function createHud(root: HTMLElement, deps: UiDeps, on: HudHandlers): Hud
         el("span", "seal", icon(result.won ? "trophy" : result.won === null ? "table" : "moon")),
         el("h2", "", result.title), el("p", "prose", result.reason),
         el("dl", "figures", ...([["Turns", String(result.turns)], ...result.stats] as [string, string][]).map(([k, v]) => el("div", "", el("dd", "", v), el("dt", "", k)))),
-        el("div", "row", button("lx-primary", leave(() => on.rematch()), el("b", "", "Play again")), button("lx-button", leave(() => on.leave()), "Main menu")),
+        el("div", "row", button("lx-primary", leave(() => on.rematch()), el("b", "", "Play again")), button("lx-button", () => on.saveReplay(), "Save replay"), button("lx-button", leave(() => on.leave()), "Main menu")),
         hash));
       sheet.showModal();
     },
