@@ -539,6 +539,8 @@ pub(super) struct Entry {
     /// CR 723.3a. It enters with its prepare spell available.
     prepared: bool,
     begin_day: bool,
+    /// CR 603.12. The card it copied is exiled by a reflexive trigger.
+    exile_copied: bool,
     grants: Vec<String>,
     /// It is a created token: only a card type among its copiable values gives it intrinsic
     /// counters. For a card, the evaluated types decide alone.
@@ -556,6 +558,7 @@ impl Entry {
             && !self.tapped
             && !self.prepared
             && !self.begin_day
+            && !self.exile_copied
             && self.grants.is_empty()
             && self.values.is_empty()
             && self.counters.is_empty()
@@ -1327,6 +1330,20 @@ impl World {
                 .rules_for(EventKind::Drawn)
                 .iter()
                 .any(|r| r.matches_player(self, p))
+    }
+
+    /// CR 121.2, 614.11. How many cards `player` draws when an instruction says `count`: each
+    /// replacement of "one or more cards" applies once to the instruction, before its first
+    /// draw. The draws themselves stay individual and individually replaceable.
+    pub(super) fn whole_draw(&self, player: PlayerId, count: usize) -> usize {
+        if count == 0 {
+            return 0;
+        }
+        self.rules_for(EventKind::Drawn)
+            .iter()
+            .filter(|rule| rule.matches_player(self, player) && self.rule_condition_holds(rule))
+            .filter_map(|rule| super::event_clauses::draw_addition(&rule.ability.replace_with))
+            .fold(count, usize::saturating_add)
     }
 
     // CR 121.2, 121.6, 504.1. A skipped draw is not a drawn card.
@@ -2812,6 +2829,9 @@ impl World {
                             let Some(&source) = picked.first() else {
                                 continue;
                             };
+                            // CR 603.12. "When you do" needs the copy to have been chosen.
+                            plan.exile_copied =
+                                matches!(rule.filter("exileCopied"), Some(Field::Bool(true)));
                             let world = base.as_deref().unwrap_or(self);
                             let board = Board::of(world);
                             let env = GameEnvironment::new(&world.game, &board);
@@ -3089,6 +3109,16 @@ impl World {
                                         )
                                         .map_err(|e| failure(e.to_string()))?
                                     }
+                                    Some(Field::Name(key)) if key == "SPELLS_CAST_THIS_TURN" => {
+                                        let Some(Field::Predicate(filter)) =
+                                            set.get("counterFilter")
+                                        else {
+                                            return Err(unsupported(
+                                                "missing entry counter filter",
+                                            ));
+                                        };
+                                        self.spells_cast_matching(controller, object, filter)?
+                                    }
                                     Some(Field::Name(key)) if key == "CREATURES_DIED" => {
                                         crate::interp::InterpEnv::creatures_died_this_turn(self)
                                             .len() as i64
@@ -3180,6 +3210,17 @@ impl World {
                                     plan.counters.push((kind.clone(), placed));
                                 }
                             }
+                        }
+                        ReplacementOp::Choose { choice, store }
+                            if super::event_clauses::land_type_domain(choice).is_some()
+                                && choice.kind
+                                    == fineprint_dsl::choice::ChoiceKind::CreatureType =>
+                        {
+                            let value = Self::entry_land_type(c, controller, rule.source, choice)?;
+                            plan.values.push((
+                                store.clone(),
+                                crate::memory::ChoiceValue::CreatureType(value),
+                            ));
                         }
                         ReplacementOp::Choose { choice, store }
                             if choice.kind == fineprint_dsl::choice::ChoiceKind::CreatureType =>
@@ -3538,6 +3579,9 @@ impl World {
             // CR 707.2. The original can have left in the same batch; its values stay.
             if self.zones.object(copied).is_some() {
                 self.execute_one(GameEvent::BecomeCopy { object: id, copied })?;
+            }
+            if plan.exile_copied {
+                self.exile_copied_card(id, copied)?;
             }
         }
         // CR 614.12, 732.1. Commit the designation only if the

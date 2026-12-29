@@ -927,7 +927,7 @@ pub(super) fn encode_expiry(expiry: &crate::effects::ExpiryHook, out: &mut Vec<u
 /// The cast mode of a `CAST_FROM` that casts a card "transformed" or "converted" (CR 712.8a).
 pub(super) const TRANSFORMED: &str = "TRANSFORMED";
 
-const BASIC_LAND_TYPES: [&str; 5] = ["Plains", "Island", "Swamp", "Mountain", "Forest"];
+pub(super) const BASIC_LAND_TYPES: [&str; 5] = ["Plains", "Island", "Swamp", "Mountain", "Forest"];
 
 /// The zone whose alternative costs a permission to cast from `zone` allows besides the unbound
 /// ones. Those bound to the graveyard or to exile are permissions of their own.
@@ -3649,6 +3649,13 @@ impl ActionHost for World {
         spell: Option<(u32, &str)>,
     ) -> bool {
         use crate::interp::InterpEnv;
+        // CR 307.5, 601.3. "Only any time they could cast a sorcery" prohibits casting at every
+        // other time. A malformed value prohibits nothing (R12).
+        if let Some(window) = entry.modification.params.get("exceptTiming")
+            && (window != "SORCERY" || self.timing(player).sorcery_timing())
+        {
+            return false;
+        }
         if !crate::actions::describes_objects(entry) {
             return true;
         }

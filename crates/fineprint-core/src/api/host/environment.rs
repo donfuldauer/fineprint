@@ -184,6 +184,10 @@ impl InterpEnv for World {
             "controller.startedGame" => {
                 crate::layers::statics::StaticFacts::started_game(self, player)
             }
+            // CR 500.1. Turns this player has begun, the current one included.
+            "controller.turnsTaken" => {
+                i64::try_from(self.play.turns.get(&player).copied().unwrap_or_default()).ok()
+            }
             "controller.startingLife" => Some(crate::layers::statics::StaticFacts::starting_life(
                 self, player,
             )),

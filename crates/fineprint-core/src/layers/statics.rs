@@ -2895,6 +2895,29 @@ fn group_parts<'a>(
                 return Err(invalid());
             }
             current = &bound;
+        } else if m.params.contains_key("chosenLandType") {
+            // CR 305.7, 607.2d, 613.1d. Setting the land's type to the one chosen as it entered.
+            // Without a choice the ability does nothing.
+            if m.op != "SET_TYPES"
+                || c.layer != Layer::L4
+                || c.is_cda == Some(true)
+                || how.text_pass.is_none()
+                || m.params.len() != 1
+                || m.params["chosenLandType"] != true
+            {
+                return Err(unsupported("STATIC chosen land type"));
+            }
+            bound = c.clone();
+            let subtypes = match known.entry_choice("chosenLandType") {
+                Some(crate::memory::ChoiceValue::CreatureType(name)) => vec![name],
+                _ => {
+                    affected = Affected::Objects(BTreeSet::new());
+                    vec![]
+                }
+            };
+            bound.modification.params =
+                [("subtypes".to_owned(), serde_json::json!(subtypes))].into();
+            current = &bound;
         } else if m.params.contains_key("ofChoice") || m.params.contains_key("chosenSubtype") {
             use crate::memory::ChoiceValue;
             use fineprint_dsl::expr::WordRef;
@@ -2918,7 +2941,11 @@ fn group_parts<'a>(
                     ("chosenColor", Some(ChoiceValue::Color(c))) => Some(PredicateAST::HasColor {
                         value: WordRef::Name(c.clone()),
                     }),
-                    ("chosenType" | "chosenColor", _) => None,
+                    // CR 201.4. "With the chosen name", the name chosen as the source entered.
+                    ("chosenName", Some(ChoiceValue::CardName(n))) => Some(PredicateAST::HasName {
+                        value: WordRef::Name(n.clone()),
+                    }),
+                    ("chosenType" | "chosenColor" | "chosenName", _) => None,
                     _ => return Err(invalid()),
                 };
                 if let Some(test) = test {

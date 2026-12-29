@@ -807,22 +807,13 @@ impl World {
         ctx: &EvalContext,
         slot: &TargetSlotAST,
     ) -> Vec<ChoiceTarget> {
-        if let Some(scope) = slot.stack_kind {
+        let mixed = super::event_clauses::mixed_scope(&slot.selector);
+        if let Some(scope) = slot.stack_kind.or(mixed) {
             // CR 113.9, 115.5, 405.4. These are stack identities, not
             // the permanents that generated the abilities.
             use fineprint_dsl::ability::StackTargetKind as K;
             let ObjectSelectorAST::Filter(f) = &slot.selector else {
                 return vec![];
-            };
-            let controllers = match f.predicate.as_deref() {
-                None => None,
-                Some(PredicateAST::ControlledBy { player }) => {
-                    match interp::resolve_players(self, ctx, player) {
-                        Ok(r) => Some(r.items),
-                        Err(_) => return vec![],
-                    }
-                }
-                Some(_) => return vec![],
             };
             let mut entries: Vec<_> = self
                 .play
@@ -830,9 +821,7 @@ impl World {
                 .iter()
                 .filter(|entry| {
                     Some(entry.id) != ctx.source
-                        && controllers
-                            .as_ref()
-                            .is_none_or(|ps| ps.contains(&entry.controller))
+                        && self.stack_selector_admits(ctx, entry, f.predicate.as_deref())
                 })
                 .filter(|entry| {
                     slot.stack_targets

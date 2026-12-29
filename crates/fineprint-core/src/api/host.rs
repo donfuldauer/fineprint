@@ -59,6 +59,7 @@ pub(crate) use undefined_x_limits::check_chosen_x;
 mod control_host;
 mod designation;
 mod environment;
+mod event_clauses;
 mod fixed_refs;
 mod flow;
 #[cfg(test)]
@@ -1784,12 +1785,14 @@ impl TurnHost for World {
         if self.game_over.is_some() || self.has_lost(player) {
             return Ok(());
         }
-        crate::effects::EffectHost::emit(
-            self,
-            choices,
-            EventBatch::from_events(vec![GameEvent::Draw { player }]),
-        )
-        .map(|_| ())
+        for _ in 0..self.whole_draw(player, 1) {
+            crate::effects::EffectHost::emit(
+                self,
+                choices,
+                EventBatch::from_events(vec![GameEvent::Draw { player }]),
+            )?;
+        }
+        Ok(())
     }
 
     fn hand(&self, player: PlayerId) -> Vec<ObjectId> {
@@ -2135,6 +2138,9 @@ mod lead_tests;
 
 #[cfg(test)]
 mod symbols_tests;
+
+#[cfg(test)]
+mod event_clauses_tests;
 
 #[cfg(test)]
 mod interaction_tests;

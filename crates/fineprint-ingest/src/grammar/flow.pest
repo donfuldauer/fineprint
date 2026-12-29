@@ -6,7 +6,7 @@ instructions = { announced_action ~ ((". then, " | ". then " | ". " | ", then " 
 // CR 601.2d. Targeted distributions must be visible at announcement,
 // including on the chosen mode. Do not bury them in runtime branches.
 announced_action = _{ distribution | clause }
-clause = _{ sacrifice_link | chain_copy | first_offer | player_offer | blink_optional | hand_outcome | hand_pair | optional_redraw | alternative_resolution | event_life_payment | mandatory_payment | mandatory_reflexive | optional_payment | optional_pair | optional | unless_payment | guarded | step_effect | declared_action }
+clause = _{ extra_effect | sacrifice_link | chain_copy | first_offer | player_offer | blink_optional | hand_outcome | hand_pair | optional_redraw | alternative_resolution | event_life_payment | mandatory_payment | mandatory_reflexive | optional_payment | optional_pair | optional | unless_payment | guarded | step_effect | declared_action }
 // CR 608.2h, 701.21. A sacrifice effect is not a payment. Use its
 // own journaled departure even when another player chooses the object.
 // Sacrificing the source introduces no selected object. A later
@@ -56,7 +56,7 @@ opponent_action = { "for each opponent, " ~
     (exile_duration | " to its owner's hand" | (" until end of turn" ~ (take_group ~ grants ~ " until end of turn")?))? }
 // CR 506.4. Both parts are one optional action when introduced by "you may".
 tap_withdraw = { ("untap " | "tap ") ~ subject ~ " and remove it from combat" }
-step_effect = _{ shared_x | tap_withdraw | movement_sequence | resolution_cast | opponent_action | trial_action | death_schedule | turn_schedule | vote_action | clash_action | control_series | &("scry x" | "surveil x") ~ computed | player_option | actor_steps | scheduled_action | blink | postponed_action | library_until | library_sequence | delayed_draw | delayed | hand_action | select_action | choose_counters | effect | library_action | search }
+step_effect = _{ extra_effect | shared_x | tap_withdraw | movement_sequence | resolution_cast | opponent_action | trial_action | death_schedule | turn_schedule | vote_action | clash_action | control_series | &("scry x" | "surveil x") ~ computed | player_option | actor_steps | scheduled_action | blink | postponed_action | library_until | library_sequence | delayed_draw | delayed | hand_action | select_action | choose_counters | effect | library_action | search }
 // Postposed timing schedules only this action. A token pronoun must
 // directly follow its producer and names the tokens that were created.
 scheduled_action = { postponed_return

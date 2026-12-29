@@ -737,6 +737,19 @@ fn reflexive_placeholder() -> Trigger {
     })
 }
 
+/// One reflexive trigger of `source` for something that has already happened (CR 603.12), with
+/// the object it refers to as `$copied`.
+pub(crate) fn reflexive_on(
+    source: ObjectId,
+    controller: PlayerId,
+    effect: &[Instruction],
+    object: ObjectId,
+) -> Vec<PendingTrigger> {
+    let ability = delayed_ability(&reflexive_placeholder(), effect, None);
+    let captured = BTreeMap::from([("$copied".to_owned(), EventField::Object(object))]);
+    reflexive_triggers(source, controller, &ability, captured, 1, false)
+}
+
 /// REFLEXIVE_TRIGGER (CR 603.12, CR 603.12a): runs `ifActionTaken` in order through
 /// [`FlowHost::execute_nested`], counts how many times the
 /// action happened, and queues one reflexive trigger per occurrence (`repeated_payment` is

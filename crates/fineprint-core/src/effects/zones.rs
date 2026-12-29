@@ -243,7 +243,7 @@ fn draw<H: EffectHost>(
             continue;
         }
         // CR 121.2, CR 121.6b: one draw at a time, each completed before the next.
-        for _ in 0..n {
+        for _ in 0..host.cards_to_draw(p, n) {
             host.emit(
                 choices,
                 EventBatch::from_events(vec![GameEvent::Draw { player: p }]),
