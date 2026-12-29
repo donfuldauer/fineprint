@@ -82,6 +82,7 @@ mod tests;
 
 pub use error::MemoryError;
 pub use linked::{DurableRef, LinkEntry, LinkedStore, MoveFinder};
+pub(crate) use lki::encode_characteristics;
 pub use lki::{
     CharacteristicsProvider, Information, InformationUser, LkiRecord, LkiStore,
     capture_lki_on_move, information_for,

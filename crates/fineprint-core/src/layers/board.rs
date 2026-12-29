@@ -52,7 +52,7 @@ use crate::objects::Characteristics;
 /// it changes nothing, and its content does not depend on which object is evaluated first.
 #[derive(Clone, Copy, Debug)]
 pub struct EvaluatedView<'a> {
-    states: &'a BTreeMap<ObjectId, Evaluated>,
+    pub(super) states: &'a BTreeMap<ObjectId, Evaluated>,
     layer: Layer,
 }
 
@@ -215,6 +215,7 @@ pub(super) fn run_board(
             let slot = Slot {
                 on_battlefield: base.on_battlefield,
                 scratch: Scratch {
+                    forbidden_keywords: Vec::new(),
                     state: Evaluated {
                         characteristics: base.characteristics,
                         controller: base.controller,
@@ -346,7 +347,7 @@ fn apply_off_board_cdas(layer: Layer, cdas: &mut OffBoardCdas, slots: &mut Slots
                 if *at == layer
                     && let CdaPart::Fixed(m) = part
                 {
-                    apply_effect(&mut slot.scratch.state, &mut slot.scratch.pt, m);
+                    apply_effect(&mut slot.scratch.state, &mut slot.scratch.pt, m, None);
                     cda.started = true;
                 }
             }
@@ -360,23 +361,30 @@ impl OffBoardCda {
     }
 
     /// CR 613.4a: the power and toughness it defines for object `id`.
-    fn pt(
+    fn define_pt(
         &self,
         state: &Evaluated,
         env: &dyn LayerEnvironment,
         id: ObjectId,
         view: &EvaluatedView<'_>,
-    ) -> Option<(i64, i64)> {
+        pt: &mut (i64, i64),
+    ) {
         if !self.started && !self.exists(state) {
-            return None;
+            return;
         }
         let value = |e: &ValueExpressionAST| {
             literal_of(e).unwrap_or_else(|| env.eval_value_with_view(e, id, view).unwrap_or(0))
         };
-        self.parts.iter().rev().find_map(|(_, part)| match part {
-            CdaPart::Pt(p, t) => Some((value(p), value(t))),
-            CdaPart::Fixed(_) => None,
-        })
+        for (_, part) in &self.parts {
+            if let CdaPart::Pt(power, toughness) = part {
+                if let Some(p) = power {
+                    pt.0 = value(p);
+                }
+                if let Some(t) = toughness {
+                    pt.1 = value(t);
+                }
+            }
+        }
     }
 }
 
@@ -399,13 +407,15 @@ fn start_layer_7_all(slots: &mut Slots<'_>, env: &dyn LayerEnvironment, cdas: &O
         .iter()
         .zip(&states)
         .map(|((&id, slot), (_, state))| {
-            let printed = layer_7_start_values(state, env, id, slot.on_battlefield, &view)?;
-            let defined = cdas.get(&id).and_then(|list| {
-                list.iter()
-                    .rev()
-                    .find_map(|cda| cda.pt(state, env, id, &view))
-            });
-            Some(defined.unwrap_or(printed))
+            let mut pt = layer_7_start_values(state, env, id, slot.on_battlefield, &view)?;
+            // Apply in printed order against the same frozen view. Later
+            // effects replace only the characteristic they actually set.
+            if let Some(list) = cdas.get(&id) {
+                for cda in list {
+                    cda.define_pt(state, env, id, &view, &mut pt);
+                }
+            }
+            Some(pt)
         })
         .collect();
     for ((slot, (_, mut state)), pt) in slots.values_mut().zip(states).zip(starts) {

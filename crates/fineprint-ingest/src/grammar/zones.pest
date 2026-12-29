@@ -1,0 +1,142 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+zone_effect = _{ library_choice | player_exiles | yard_move | yard_exile | reentry | shuffle_object | bounce | exile | move_library | transform_object | attach | phase_out | control_change | exchange_control }
+// Each occurrence of "target" is announced independently. A single
+// movement, not a series of moves, follows the final selection.
+parallel_yard = { yard_target ~ (", " ~ !"and " ~ yard_target){0,5} ~ (", and " | " and ") ~ yard_target }
+yard_move = { ("return " | "put ") ~ (parallel_yard | yard_target | self_ref | event_object | yard_selection) ~ yard_scope ~ (" " ~ return_hand | " " ~ battlefield_destination ~ entry_host? ~ shown_edit?) }
+entry_host = { " attached to " ~ ("~" | "that creature" | "that permanent" | ("target " ~ (types | qualified) ~ controller? ~ quality?)) }
+// A choice made on resolution is not a target. The scope controls which
+// graveyards are visible even if more than one player has qualifying cards.
+yard_selection = { ("all " | "up to "? ~ quantity ~ " ") ~ !"target " ~ (spell_kind ~ " ")? ~ "card" ~ "s"? ~ quality? }
+yard_scope = { (" from " | " in ") ~ ("your graveyard" | "an opponent's graveyard" | "a single graveyard" | "a graveyard" | "all graveyards" | "graveyards") }
+return_hand = { ("to " | "into ") ~ ("your hand" | "its owner's hand" | "their owners' hands") }
+battlefield_destination = { ("onto " | "to ") ~ "the battlefield" ~ entry_mod? ~ control_clause? ~ entry_mod? ~ incoming_counters? }
+entry_mod = { " tapped and attacking" | " tapped" | " attacking" | " transformed" }
+incoming_counters = { " with " ~ incoming_counter ~ (" and " ~ incoming_counter)* ~ (" on it" | " on each of them" | " on each") }
+incoming_counter = { quantity ~ " " ~ "additional "? ~ kind ~ " counter" ~ "s"? }
+control_clause = { " under " ~ ("its owner's control" | "your control" | "their owners' control" | "their owner's control") }
+player_exiles = { exiling_player ~ " exiles " ~ "up to "? ~ quantity ~ " " ~ (exile_from_hand | exile_from_yard | exile_controlled) }
+exiling_player = { "target player" | "target opponent" | "that player" | "that opponent" | "defending player" }
+exile_from_hand = { "card" ~ "s"? ~ " from their hand" ~ " face down"? }
+exile_from_yard = { (spell_kind ~ " ")? ~ "card" ~ "s"? ~ " from their graveyard" }
+exile_controlled = { (types | qualified) ~ " they control" }
+yard_exile = { "exile " ~ yard_target ~ yard_scope }
+reentry = { "return " ~ (self_ref | event_object) ~ " " ~ battlefield_destination }
+return_choice = { article ~ !"target " ~ (types | qualified) ~ " you control" ~ quality? }
+bounce = { "return " ~ (((self_ref | event_object | &target_prefix ~ object) ~ " to your hand") | (return_choice ~ " to its owner's hand") | ((suspended_selection | spell_permanent | spell_target | joined_targets | subject) ~ " " ~ ("to its owner's hand" | "to their owners' hands" | "to their owner's hand"))) }
+shuffle_player_target = { "target player" | "target opponent" }
+shuffle_object = {
+    (shuffle_player_target ~ " shuffles " ~ yard_target ~ " from their graveyard into their library")
+    | (shuffle_player_target ~ " shuffles all " ~ (spell_kind ~ " ")? ~ "cards from their graveyard into their library")
+    | ("shuffle all " ~ (spell_kind ~ " ")? ~ "cards from " ~ (shuffle_player_target ~ "'s graveyard into that player's library" | "your graveyard into your library"))
+    |     ("shuffle " ~ ((yard_target ~ yard_scope) | subject) ~ " into its owner's library")
+    | ("shuffle " ~ yard_target ~ " from your graveyard into your library")
+    | ("choose " ~ object ~ ". its owner shuffles it into their library")
+    | ("the owner of " ~ object ~ " shuffles it into their library")
+    | ("~'s owner shuffles it into their library")
+    | ("shuffle your " ~ ("hand and ")? ~ "graveyard into your library")
+    | (player ~ " shuffles their " ~ ("hand and ")? ~ "graveyard into their library")
+}
+exile = { "exile " ~ (joined_targets | self_ref | spell_target | attached_creature | object) ~ exile_duration? }
+exile_duration = { " until ~ leaves the battlefield" }
+move_library = { "put " ~ (
+    (yard_target ~ yard_scope ~ " on " ~ "the "? ~ library_end ~ " of " ~ yard_library_owner ~ " in any order"?)
+    | (subject ~ " on " ~ "the "? ~ library_end ~ (" of its owner's library" | " of your library"))
+) }
+library_choice = { (("the owner of " ~ (mixed_library_target | spell_target | subject) | library_possessive ~ "'s owner" | "its owner") ~ " puts it on their choice of the top or bottom of their library")
+    | ("choose " ~ (mixed_library_target | spell_target | subject) ~ ". its owner puts it on their choice of the top or bottom of their library")
+    | ("put " ~ (yard_target ~ yard_scope | spell_target | subject) ~ " on your choice of the top or bottom of its owner's library") }
+// A terminal possessive is punctuation outside the target. Target typing,
+// controller restrictions and quantity are still checked by reference().
+library_possessive = @{ target_prefix ~ (!("'s owner ") ~ (ASCII_ALPHA | ASCII_DIGIT | " " | "-" | "'" | ",")){1,144} }
+mixed_library_target = { "target spell" ~ (" or " ~ qualified | ", " ~ qualified ~ ", or card in a graveyard") }
+yard_library_owner = { "its owner's library" | "their owners' libraries" | "your library" | "their library" }
+library_end = { "top" | "bottom" }
+transform_object = { ("transform " | "convert " | "turn " ) ~ subject ~ (" face up" | " face down")? }
+attach = { "attach " ~ subject ~ " to " ~ (attach_selection | subject) }
+attach_selection = { ("a " | "an ") ~ (types | qualified) ~ controller? ~ quality? }
+phase_out = { subject ~ (" phases out" | " phase out") }
+// CR 611.2c. The later actions refer to the group before control changed.
+control_series = { "gain control of " ~ subject ~ " until end of turn" ~ (take_group | take_single) ~ grants ~ " until end of turn" }
+take_group = { ". untap " ~ ("them" | "those creatures" | "those permanents" | "those artifacts") ~ ". they " }
+take_single = { ", untap " ~ ("it" | "that creature" | "that permanent" | "that artifact") ~ ", and it " }
+control_recipient = { "the player to your right" | "the player to your left" | "target player" | "target opponent" | "that player" | "that opponent" | object_player }
+control_change = { ("gain control of " | control_recipient ~ " gains control of ") ~ subject ~ (" " ~ duration)? }
+exchange_control = { "exchange control of " ~ subject ~ (" and " ~ subject)? }
+
+search_other = { "search " ~ ("target player's" | "target opponent's" | "that player's" | "that opponent's" | "its controller's" | "its owner's") ~ (" graveyard, hand, and library" | " library") }
+search = { (search_other | "search your library" ~ search_yard? | player ~ (" may search their library" | " searches their library")) ~ " for " ~ (search_all | "up to "? ~ (event_quantity | quantity) ~ " ") ~ search_term ~ ((" or " | " and/or ") ~ ("an " | "a ")? ~ search_term)? ~ search_distinct? ~ (", " | ". " | " and ") ~ search_reveal? ~ (search_top | "and "? ~ (search_split | search_move) ~ search_shuffle) }
+search_distinct = { " with different names" }
+search_split = { ("target opponent chooses one. put that card " | "put one " | "put one of them ") ~ search_destination ~ (", and " | " and " | ". ") ~ "put "? ~ ("the other" | "the rest") ~ " " ~ search_remainder }
+search_destination = { "onto the battlefield" ~ " tapped"? | "into your " ~ ("hand" | "graveyard") }
+search_remainder = { "into your " ~ ("hand" | "graveyard") }
+search_yard = { " and/or graveyard" }
+search_all = { "any number of " | "all " }
+search_term = { ((types | search_pair | hand_filter) ~ " ")? ~ "card" ~ "s"? ~ (search_match | search_name | quality)? }
+search_match = { " with that name" | " with the chosen name" | " with the same name as " ~ ("that spell" | event_object | "~" | "target " ~ "nontoken "? ~ permanent ~ controller?) }
+search_pair = { qualified ~ " and/or " ~ qualified }
+search_name = { " named " ~ ("~" | (!(", reveal " | ", put " | ", exile " | " and put " | " and exile " | ", then shuffle" | "." | "~") ~ ANY){1,160}) }
+search_top = { ("then shuffle" ~ " your library"? ~ (" and put " | ", then put ") | "then shuffles and puts ") ~ found_cards ~ " on top" ~ " of it"? ~ " in any order"? }
+search_reveal = { "reveal " ~ found_cards ~ (", then " ~ &"put " | ", " | ". " | " and ") }
+found_cards = _{ "that card" | "those cards" | "the cards" | "the card" | "it" | "them" }
+search_move = { ("put " ~ found_cards ~ " " ~ ("onto the battlefield" ~ " tapped"? ~ (" under " ~ ("your" | "target player's" | "target opponent's") ~ " control")? | "into " ~ ("your " | "their " | "that player's ") ~ ("hand" | "graveyard"))) | ("exile " ~ found_cards) }
+search_shuffle = { ((". then " | ", then " | ". " | ", ") ~ ("that player shuffles" | "the player shuffles") ~ " their library"?) | (", then " | ". then " | ". " | ", ") ~ "shuffle" ~ "s"? ~ (" your library" | " their library")? | ". if you search your library this way, shuffle" }
+
+// Read the return clause as part of the same exile instruction. A new
+// object in a public zone can then be captured for a later end step.
+blink_subset = { "any number of " ~ !"target " ~ !("other target ") ~ "other "? ~ qualified ~ ((" and/or " | " or ") ~ qualified)? ~ controller? ~ quality? }
+blink_return = _{ blink_when? ~ "return " ~ blink_object ~ " " ~ battlefield_destination ~ blink_after? }
+blink_optional = { "you may exile " ~ subject ~ ". if you do, " ~ blink_return }
+blink = { "exile " ~ (subject | blink_subset) ~ blink_edit? ~ (", then " | ". then " | ". " | ", and " | " and ") ~ blink_return }
+blink_edit = { (". it" | ". that card") ~ perpetual_parts }
+blink_when = { "at the beginning of " ~ ("the next" | "your next") ~ " end step, " }
+blink_after = { " at the beginning of " ~ ("the next" | "your next") ~ " end step" }
+blink_object = { "it" | "that card" | "them" | "those cards" | "the exiled cards" | "the exiled card" | "~" }
+
+// A hand inspection and its follow-up share one (possibly targeted) owner.
+// The card choice is made at resolution and never creates a target slot.
+hand_action = { discard_hand | flexible_discard | hand_put | hand_transfer | exposed_hand | inspect_hand }
+// The owner selects cards privately, or randomness does. A later
+// observer can choose only among the physical cards actually shown.
+exposed_hand = { player ~ " reveals " ~
+    (exposed_amount | exposed_sample | exposed_all) ~ (exposed_pick | exposed_value | shown_edit)? }
+exposed_amount = { ("a number of cards from their hand equal to " | "x cards from their hand, where x is ") ~ value_of }
+exposed_sample = { quantity ~ " " ~ (hand_filter ~ " ")? ~ "card" ~ "s"? ~ " at random"? ~ " from their hand" }
+exposed_value = { ". " ~ (("you gain life equal to " | "that player loses life equal to ") ~ shown_mana
+    | "~ deals damage equal to " ~ shown_mana ~ " to that player"
+    | pump ~ ", where x is " ~ shown_mana) }
+shown_mana = _{ ("that card's" | "the revealed card's") ~ " mana value" }
+exposed_all = { ("all " | "each ") ~ hand_filter ~ (" cards" | " card") ~ " in their hand" }
+exposed_pick = { (". you choose " | " and you choose " | ", then you choose " | ". choose " | ". you may choose ") ~ ("one of those cards" | "one of them" | "a card revealed this way") ~ (hand_result | shown_edit) }
+hand_extract = { ". search that player's graveyard, hand, and library for " ~ search_all ~ "cards with the same name as " ~ ("that card" | "the chosen card") ~ " and exile them. then that player shuffles" }
+hand_not_basic = { " other than a basic land card" }
+discard_hand = { player ~ " discards their hand" ~ "s"? ~ hand_redraw? | "you "? ~ "discard " ~ ("your hand" | "all " ~ "the "? ~ "cards in your hand") }
+flexible_discard = { "you "? ~ "discard " ~ ("any number of" | "up to " ~ number) ~ " card" ~ "s"? }
+hand_redraw = { (", then " | " and ") ~ "draws " ~ quantity ~ " card" ~ "s"? }
+hand_number = _{ "any number of" | "up to "? ~ quantity }
+hand_transfer = { ("put " ~ hand_number ~ " card" ~ "s"? ~ " from your hand " ~ ("on top" | "on the bottom") ~ " of your library" ~ " in any order"?)
+    | ("exile " ~ ("all " ~ "the "? | hand_number ~ " ") ~ (hand_filter ~ " ")? ~ "card" ~ "s"? ~ " from your hand" ~ " face down"?)
+    | ("reveal " ~ hand_number ~ " " ~ (hand_filter ~ " ")? ~ "card" ~ "s"? ~ (" from" | " in") ~ " your hand") }
+hand_damage_limit = { " with mana value " ~ ("less than or equal to that damage" | "equal to that damage" | "that much or less") }
+hand_put = { "put " ~ hand_number ~ " " ~ spell_kind ~ " card" ~ "s"? ~ (hand_damage_limit | quality)? ~ library_alternative? ~ " from your hand onto the battlefield" ~ entry_mod? ~ incoming_counters? ~ entry_host? }
+hand_outcome = { "you may " ~ &hand_put ~ hand_action ~ ". " ~ payment_outcome ~ guarded_action }
+hand_pair = { "you may put " ~ ("a " | "an ") ~ spell_kind ~ " card and/or " ~ ("a " | "an ") ~ spell_kind ~ " card from your hand onto the battlefield" ~ entry_mod? }
+inspect_hand = { (player ~ " reveals their hand" ~ "s"? | "look at " ~ player ~ "'s hand" | "you "? ~ "reveal your hand") ~ (hand_sweep | hand_pick)? }
+hand_sweep = { (" and discards " | ". that player discards ") ~
+    ("all " ~ (hand_filter ~ " ")? ~ "cards" ~ (" with that name" | quality)?
+    | quantity ~ " " ~ (hand_filter ~ " ")? ~ "card" ~ "s"? ~ (" at random" | " of your choice")) }
+hand_pick = { (". you choose " | ". choose " | " and you choose " | " and choose " | ", then you choose " | ". you may choose ") ~
+    (("from it " ~ inspected_pick) | (inspected_pick ~ (exposed_zones | " from it" | " from that player's hand" | " from their hand") ~ quality?)) ~
+    (hand_extract | shown_edit | picked_library | hand_result ~ (exile_duration | hand_declined | discard_draw)?) }
+picked_library = { (". " ~ "if you do, "? ~ (("put " ~ ("that card" | "it" | "the chosen card") ~ (" on top of " | " on the bottom of ") ~ ("that player's library" | "its owner's library"))
+    | ("that player puts " ~ ("that card" | "it" | "the chosen card") ~ (" on top of " | " on the bottom of ") ~ "their library")
+    | ("that player shuffles " ~ ("that card" | "it") ~ " into their library"))) }
+discard_draw = { ", then draws " ~ quantity ~ " card" ~ "s"? }
+inspected_pick = _{ "up to "? ~ quantity ~ " " ~ ((types | hand_filter) ~ " ")? ~ "card" ~ "s"? ~ (hand_not_basic | quality)? }
+exposed_zones = { " from that player's " ~ ("graveyard or hand" | "hand or graveyard") }
+hand_declined = { (". if you don't, " | ". if you do not, " | ". otherwise, ") ~ guarded_action }
+hand_filter = @{ "noncreature, nonland" | "nonland, noncreature" | spell_kind }
+hand_result = { (". if you do, they discard " | ". if you do, that player discards " | ". if you do, exile " | ". that player discards " | ". that opponent discards " | ". they discard " | ". exile " | " and exile ") ~ ("that card" | "those cards" | "it" | "them") }

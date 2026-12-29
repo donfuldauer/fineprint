@@ -14,7 +14,8 @@
 use crate::import::normalize::NormalizedCardRecord;
 use crate::keywords::{Binder, Binding, Fragment, Report};
 use crate::tokenize::{
-    AbilityKind, TokenizedAbility, TokenizedFace, TokenizerConfig, render_tokens, tokenize_record,
+    AbilityKind, TokenizedAbility, TokenizedFace, TokenizedText, TokenizerConfig, render_tokens,
+    tokenize_record,
 };
 use fineprint_dsl::ability::AbilityAST;
 use fineprint_dsl::card::{Origin, ProvenanceDSL};
@@ -22,20 +23,36 @@ use fineprint_dsl::text::{NameRefKind, TextToken};
 use fineprint_dsl::vocab::RulesVocabulary;
 
 mod activated;
+pub(crate) use activated::{equipment_terms, keyword_payments};
+mod actors;
+mod amounts;
+mod counters;
+mod digital;
+mod flow;
+mod forms;
+mod library;
 mod modal;
+mod postponed;
+mod relative;
 mod replacement;
 #[path = "targets.rs"]
 mod selection;
+pub(crate) use selection::{filter as permanent_filter, subtype as subtype_term};
+pub(crate) use selection::{live_filter as live_permanent_filter, typed_card as typed_host};
 mod semantic;
+mod stack;
 #[path = "static.rs"]
 mod statics;
+pub(crate) use statics::defined_stats;
 #[cfg(test)]
 mod tests;
+mod tokens;
 #[path = "triggers.rs"]
 mod trigger;
+mod zones;
 
 /// Bump when changing accepted syntax or semantic actions. Embedded in parserVersion.
-pub const GRAMMAR_VERSION: &str = "8";
+pub const GRAMMAR_VERSION: &str = "12";
 
 /// Stage 5 output. Each entry in `abilities[face]` corresponds to one tokenized line
 /// (including structured abilities with several physical lines).
@@ -66,8 +83,8 @@ impl ParsedCard {
                     && lines.iter().all(|a| {
                         a.residue.is_empty()
                             && !a.ast.is_empty()
-                            && a.required_native.is_empty()
-                            && a.mode_costs.is_empty()
+                            && a.supports_native()
+                            && a.attached_mode_costs()
                     })
             })
     }
@@ -80,8 +97,8 @@ pub struct ParsedAbility {
     pub ast: Vec<AbilityAST>,
     /// Native operations needing registration and smoke testing before support.
     pub required_native: Vec<String>,
-    /// Additional mana payments by mode ID. Status remains gated until the
-    /// casting host can consume them alongside the DSL mode set.
+    /// Additional payments by mode ID, checked against the corresponding
+    /// executable mode costs before this ability is eligible for support.
     pub mode_costs: std::collections::BTreeMap<String, fineprint_dsl::ability::CostAST>,
     /// Percentage, 100 for an exact parse and 0 for an unknown production.
     pub confidence: u8,
@@ -89,11 +106,164 @@ pub struct ParsedAbility {
     pub residue: String,
 }
 
+impl ParsedAbility {
+    pub(crate) fn attached_mode_costs(&self) -> bool {
+        self.mode_costs.iter().all(|(id, cost)| {
+            self.ast.iter().any(|a| {
+                let AbilityAST::Spell(spell) = a else {
+                    return false;
+                };
+                spell.modes.as_ref().is_some_and(|set| {
+                    set.modes.iter().any(|m| {
+                        m.id == *id && m.cost.as_deref() == Some(std::slice::from_ref(cost))
+                    })
+                })
+            })
+        })
+    }
+
+    // Keep reporting native dependencies even when the built-in host supports them.
+    pub(crate) fn supports_native(&self) -> bool {
+        self.required_native.iter().all(|id| {
+            matches!(
+                id.as_str(),
+                "native.action.learn"
+                    | "native.copy.cast_copy_of_card"
+                    | "native.action.open_a_venue"
+                    | "native.action.roll_to_visit_your_venues"
+                    | "native.action.travel"
+                    | "native.action.assemble"
+                    | "native.action.behold"
+                    | "native.action.clash"
+                    | "native.action.time_travel"
+                    | "native.action.heal"
+                    | "native.turn.extra_phase"
+                    | "native.turn.extra_turn"
+                    | "native.turn.skip"
+                    | "native.turn.end_turn"
+                    | "native.game.result"
+                    | "native.turn.end_combat"
+                    | "native.digital"
+            )
+        }) || (self
+            .required_native
+            .iter()
+            .all(|id| id == "native.mana.add")
+            && self.ast.iter().all(|node| match node {
+                // CR 605.1a. A disqualifying cost, effect or target means
+                // production resolves like the same instruction on a spell.
+                AbilityAST::Activated(a) if activated::stack_production(a) => {
+                    a.base.is_mana_ability == Some(false)
+                }
+                AbilityAST::Activated(a) => fineprint_core::api::supports_fixed_mana(a),
+                // CR 605.1b. Ordinary event and phase triggers resolve on
+                // the stack. Never route a mana trigger through that path.
+                AbilityAST::Triggered(a) => {
+                    use fineprint_dsl::ability::{EventKind, Trigger};
+                    if a.base.is_mana_ability == Some(true) {
+                        return matches!(&a.trigger, Trigger::Event(e) if e.kind == EventKind::Activated
+                            && matches!(e.filters.as_ref().and_then(|f| f.get("tappedForMana")), Some(fineprint_dsl::ability::FilterValue::Bool(true))));
+                    }
+                    match &a.trigger {
+                            Trigger::Event(e) => {
+                                !matches!(e.kind, EventKind::Tapped | EventKind::Activated)
+                            }
+                            Trigger::PhaseStep { .. } => true,
+                            _ => false,
+                        }
+                }
+                AbilityAST::Spell(_) => true,
+                _ => false,
+            }))
+    }
+}
+
+// A granted or created ability has its own source. The tokenizer marks
+// both "this creature" and the printed name as SELF on the original face.
+// Only the former is safe to transfer to the new source. Guard each modal
+// body independently, including literal attempts to inject a placeholder.
+fn valid_references(piece: &TokenizedText) -> bool {
+    let mut quoted = false;
+    for (token, &(start, end)) in piece.tokens.tokens().iter().zip(&piece.spans) {
+        match token {
+            TextToken::NameRef {
+                kind: NameRefKind::Other,
+                ..
+            } => return false,
+            TextToken::NameRef {
+                kind: NameRefKind::SelfRef,
+                ..
+            } if quoted => {
+                if !piece
+                    .text
+                    .get(start..end)
+                    .is_some_and(|term| term.to_ascii_lowercase().starts_with("this "))
+                {
+                    return false;
+                }
+            }
+            TextToken::Literal { text, .. } => {
+                if text.contains(['~', '^']) {
+                    return false;
+                }
+                quoted ^= text.matches('"').count() % 2 == 1;
+            }
+            _ => {}
+        }
+    }
+    !quoted
+}
+
+// CR 201.5a. The recipient of the ability is SELF. A literal name of the
+// granting card inside that ability continues to identify the attachment.
+// Only tokenized references can introduce a marker. Never trust a literal
+// placeholder or accept a name in a different role, such as "named ...".
+fn attachment_grant_text(piece: &TokenizedText) -> Option<String> {
+    let mut out = String::new();
+    let mut quoted = false;
+    let mut found = false;
+    for (token, &(start, end)) in piece.tokens.tokens().iter().zip(&piece.spans) {
+        match token {
+            TextToken::Literal { text, .. } => {
+                if text.contains(['~', '^']) {
+                    return None;
+                }
+                quoted ^= text.matches('"').count() % 2 == 1;
+                out.push_str(text);
+            }
+            TextToken::Word { value, .. } => out.push_str(value),
+            TextToken::NameRef {
+                kind: NameRefKind::Other,
+                ..
+            } => return None,
+            TextToken::NameRef {
+                kind: NameRefKind::SelfRef,
+                ..
+            } => {
+                let term = piece.text.get(start..end)?.to_ascii_lowercase();
+                if quoted
+                    && (!term.starts_with("this ")
+                        || matches!(term.as_str(), "this equipment" | "this aura"))
+                {
+                    found = true;
+                    out.push('^');
+                } else {
+                    out.push('~');
+                }
+            }
+        }
+    }
+    out.make_ascii_lowercase();
+    (found && !quoted && (out.starts_with("equipped ") || out.starts_with("enchanted ")))
+        .then_some(out)
+}
+
 /// A reusable parser tied to a particular vocabulary and reminder configuration.
 pub struct Grammar<'a> {
     vocab: &'a RulesVocabulary,
     config: &'a TokenizerConfig,
     binder: Binder<'a>,
+    names: digital::Names,
 }
 
 impl<'a> Grammar<'a> {
@@ -104,6 +274,23 @@ impl<'a> Grammar<'a> {
             vocab,
             config,
             binder: Binder::new(vocab),
+            names: digital::Names::default(),
+        }
+    }
+
+    pub(crate) fn load_spellbooks(
+        &mut self,
+        atomic: &crate::import::mtgjson::Atomic,
+        records: &[NormalizedCardRecord],
+    ) -> usize {
+        self.names = digital::Names::index(records);
+        self.names.link_books(atomic)
+    }
+
+    pub(crate) fn with_catalog(&self, records: &[NormalizedCardRecord]) -> Self {
+        Self {
+            names: digital::Names::index(records).with_pools(&self.names),
+            ..Self::new(self.vocab, self.config)
         }
     }
 
@@ -111,13 +298,25 @@ impl<'a> Grammar<'a> {
     #[must_use]
     pub fn parse(&self, record: &NormalizedCardRecord) -> ParsedCard {
         let mut faces = tokenize_record(record, self.vocab, self.config);
-        for face in &mut faces {
+        for (index, face) in faces.iter_mut().enumerate() {
+            if record.faces.get(index).is_some_and(|f| {
+                f.card_types
+                    .iter()
+                    .any(|t| matches!(t.as_str(), "Instant" | "Sorcery"))
+            }) {
+                amounts::group_alternatives(face);
+            }
             modal::group_spree(face);
         }
-        let keywords = self.binder.card(&faces, &record.keywords);
+        let mut keywords = self.binder.card(&faces, &record.keywords);
         let mut fragments = keywords.fragments.as_slice();
         let mut abilities = Vec::with_capacity(faces.len());
-        for (f, face) in faces.iter().enumerate() {
+        for (f, face) in faces.iter_mut().enumerate() {
+            let printed = record
+                .faces
+                .get(f)
+                .map(|f| (f.power.as_deref(), f.toughness.as_deref()))
+                .unwrap_or_default();
             let mut lines = Vec::with_capacity(face.abilities.len());
             for (a, ability) in face.abilities.iter().enumerate() {
                 let n = fragments
@@ -127,26 +326,52 @@ impl<'a> Grammar<'a> {
                 let (group, rest) = fragments.split_at(n);
                 fragments = rest;
                 let mut mode_costs = std::collections::BTreeMap::new();
-                let ast = (!face.truncated)
-                    .then(|| self.compile(ability, group, &format!("f{f}a{a}"), &mut mode_costs))
-                    .flatten();
+                let valid_chapter = !matches!(ability.kind, AbilityKind::Chapter { .. })
+                    || record
+                        .faces
+                        .get(f)
+                        .is_some_and(|face| face.subtypes.iter().any(|s| s == "Saga"));
+                let ast = (!face.truncated && valid_chapter)
+                    .then(|| {
+                        self.compile(
+                            ability,
+                            printed,
+                            record.venue_lights.as_deref().filter(|_| {
+                                matches!(record.faces.as_slice(), [face]
+                                    if face.card_types.iter().any(|t| t == "Artifact")
+                                        && face.subtypes.iter().any(|t| t == "Venue"))
+                            }),
+                            group,
+                            &format!("f{f}a{a}"),
+                            &mut mode_costs,
+                        )
+                    })
+                    .flatten()
+                    .and_then(|ast| trigger::bind_doors(ast, record, f))
+                    .and_then(|ast| zones::bind_search_name(ast, ability, record.faces.get(f)?))
+                    .filter(|ast| flow::scoped_words(ast, &ability.original));
+                // CR 712.6a-b. Only the front of a double-faced card
+                // exists in hand, library, exile and command. A replacement
+                // printed on the reverse can see the transformed spell or
+                // permanent moving, never a discarded or milled front.
+                let mut ast = ast;
+                if f == 1
+                    && matches!(record.layout.as_str(), "transform" | "modal_dfc")
+                    && let Some(body) = &mut ast
+                {
+                    use fineprint_dsl::expr::Zone;
+                    for item in body {
+                        if let AbilityAST::Replacement(r) = item
+                            && let Some(zones) = &mut r.base.functions_in
+                        {
+                            zones.retain(|z| matches!(z, Zone::Stack | Zone::Battlefield));
+                        }
+                    }
+                }
                 lines.push(match ast {
                     Some(ast) => ParsedAbility {
                         mode_costs,
-                        required_native: ast
-                            .iter()
-                            .flat_map(|ability| match ability {
-                                AbilityAST::Spell(node) => node.effect.as_slice(),
-                                AbilityAST::Activated(node) => node.effect.as_slice(),
-                                _ => &[],
-                            })
-                            .filter_map(|op| match op {
-                                fineprint_dsl::effect::Instruction::NativeEffect(native) => {
-                                    Some(native.id.clone())
-                                }
-                                _ => None,
-                            })
-                            .collect(),
+                        required_native: activated::native_dependencies(&ast),
                         ast,
                         confidence: 100,
                         residue: String::new(),
@@ -159,6 +384,117 @@ impl<'a> Grammar<'a> {
                         residue: ability.original.clone(),
                     },
                 });
+            }
+            // A malformed payment in a structured section invalidates
+            // that section before it is lowered into granted abilities.
+            amounts::check_paid_references(face, &mut lines);
+            if !face.sections.is_empty() {
+                activated::lower_sections(record, face, printed, &mut lines);
+            }
+            digital::bind_intensity(record, face, &mut lines, &mut keywords.unsupported);
+            if record.layout == "class"
+                && record
+                    .faces
+                    .get(f)
+                    .is_some_and(|s| s.subtypes.iter().any(|t| t == "Class"))
+            {
+                activated::class_lines(face, f, &mut lines);
+            }
+            for (line, input) in lines.iter_mut().zip(&face.abilities) {
+                if self
+                    .names
+                    .bind(record, line, &input.original, &mut keywords.unsupported)
+                    .is_none()
+                {
+                    line.ast.clear();
+                    line.required_native.clear();
+                    line.mode_costs.clear();
+                    line.confidence = 0;
+                    line.residue = input.original.clone();
+                }
+            }
+            // CR 702.174b. A permanent grants the gift on entry,
+            // an instant or sorcery as its first spell instruction.
+            let permanent = record.faces.get(f).is_some_and(|face| {
+                face.card_types.iter().any(|ty| {
+                    matches!(
+                        ty.as_str(),
+                        "Artifact" | "Enchantment" | "Creature" | "Battle" | "Luminary" | "Land"
+                    )
+                })
+            });
+            let mut gifts = 0;
+            for node in lines.iter_mut().flat_map(|line| &mut line.ast) {
+                if let AbilityAST::Keyword(k) = node
+                    && k.keyword == "GIFT"
+                {
+                    gifts += 1;
+                    if permanent && let Some(params) = &mut k.params {
+                        params.insert("permanent".into(), true.into());
+                    }
+                }
+            }
+            if gifts != 1 {
+                for (line, source) in lines.iter_mut().zip(&face.abilities) {
+                    if source
+                        .original
+                        .to_ascii_lowercase()
+                        .contains("the gift was")
+                        || gifts > 1
+                            && line
+                                .ast
+                                .iter()
+                                .any(|a| matches!(a,AbilityAST::Keyword(k) if k.keyword=="GIFT"))
+                    {
+                        line.ast.clear();
+                        line.required_native.clear();
+                        line.mode_costs.clear();
+                        line.confidence = 0;
+                        line.residue = source.original.clone();
+                    }
+                }
+            }
+            if printed.0.is_some_and(|v| v.contains('*'))
+                && printed.1.is_some_and(|v| v.contains('*'))
+                && defined_stats(lines.iter().flat_map(|line| &line.ast)) != (1, 1)
+            {
+                for (line, source) in lines.iter_mut().zip(&face.abilities) {
+                    if defined_stats(&line.ast) != (0, 0) {
+                        line.ast.clear();
+                        line.confidence = 0;
+                        line.residue = source.original.clone();
+                    }
+                }
+            }
+            // A printed reference to an earlier choice must have a
+            // unique provider on this same face. Retain orphaned text.
+            let color = activated::stores_color(&lines);
+            let ty = statics::stores_choice(&lines, "chosenType");
+            let name = statics::stores_choice(&lines, "chosenName");
+            if !color || !ty || !name {
+                for (line, source) in lines.iter_mut().zip(&face.abilities) {
+                    if (!color && activated::needs_stored_color(line))
+                        || statics::orphan(line, color, ty, name)
+                    {
+                        line.ast.clear();
+                        line.required_native.clear();
+                        line.mode_costs.clear();
+                        line.confidence = 0;
+                        line.residue = source.original.clone();
+                    }
+                }
+            }
+            statics::bind_soulbond(&mut lines);
+            zones::bind_linked_returns(&mut lines, face);
+            trigger::bind_haunt(&mut lines, face);
+            modal::bind_read_ahead(&mut lines, face);
+            if face.abilities.iter().zip(&lines).any(|(input, line)| {
+                input.anchor.as_deref() == Some("Visit") && !line.ast.is_empty()
+            }) && lines.iter().all(|line| line.residue.is_empty())
+            {
+                keywords
+                    .unsupported
+                    .retain(|k| !k.eq_ignore_ascii_case("visit"));
             }
             abilities.push(lines);
         }
@@ -183,23 +519,18 @@ impl<'a> Grammar<'a> {
     fn compile(
         &self,
         line: &TokenizedAbility,
+        printed: (Option<&str>, Option<&str>),
+        venue_lights: Option<&[u8]>,
         fragments: &[Fragment],
         id: &str,
         mode_costs: &mut std::collections::BTreeMap<String, fineprint_dsl::ability::CostAST>,
     ) -> Option<Vec<AbilityAST>> {
-        if line.section.is_some() || matches!(line.kind, AbilityKind::Chapter { .. }) {
-            return None;
-        }
-        // Only the tokenizer may insert a self placeholder.
-        if line.body.tokens.tokens().iter().any(|token| {
-            matches!(
-                token,
-                TextToken::NameRef {
-                    kind: NameRefKind::Other,
-                    ..
-                }
-            ) || matches!(token, TextToken::Literal {text,..} if text.contains('~'))
-        }) {
+        let grant = (matches!(line.kind, AbilityKind::Plain) && line.body.text.contains('"'))
+            .then(|| attachment_grant_text(&line.body))
+            .flatten();
+        if grant.is_none() && !valid_references(&line.body)
+            || matches!(&line.kind,AbilityKind::Modal{modes} if !modes.iter().all(valid_references))
+        {
             return None;
         }
         // Stage 3 gives tokens contiguous face-wide IDs t1, t2, ... .
@@ -213,14 +544,249 @@ impl<'a> Grammar<'a> {
         };
         let tokens = line.body.tokens.tokens();
         let span = (index(tokens.first()?)?, index(tokens.last()?)?);
+        if let Some(grant) = grant {
+            let ability = semantic::compile(
+                self.vocab,
+                id,
+                span,
+                line.anchor.as_deref(),
+                &grant,
+                printed,
+            )?;
+            let AbilityAST::Static(_) = &ability else {
+                return None;
+            };
+            let value = serde_json::to_value(&ability).ok()?;
+            let effects = value["effects"].as_array()?;
+            fn refs(value: &serde_json::Value) -> usize {
+                match value {
+                    serde_json::Value::Object(map)
+                        if map.get("ref").is_some_and(|r| r == "GRANT_SOURCE") =>
+                    {
+                        1
+                    }
+                    serde_json::Value::Object(map) => map.values().map(refs).sum(),
+                    serde_json::Value::Array(items) => items.iter().map(refs).sum(),
+                    _ => 0,
+                }
+            }
+            let bound = effects
+                .iter()
+                .filter_map(|effect| {
+                    let op = &effect["modification"];
+                    (op["op"] == "ADD_ABILITY"
+                        && matches!(
+                            effect["affected"]["ref"].as_str(),
+                            Some("EQUIPPED" | "ENCHANTED")
+                        )
+                        && matches!(
+                            op["ability"]["kind"].as_str(),
+                            Some("ACTIVATED" | "TRIGGERED")
+                        ))
+                    .then(|| refs(&op["ability"]))
+                })
+                .sum::<usize>();
+            return (bound == grant.matches('^').count()).then_some(vec![ability]);
+        }
+        if matches!(line.kind, AbilityKind::Plain | AbilityKind::Anchored)
+            && line
+                .body
+                .text
+                .to_ascii_lowercase()
+                .starts_with("specialize ")
+        {
+            let source = render_tokens(&line.body.tokens, "~").to_ascii_lowercase();
+            return digital::specialize(&source, id, span).map(|ability| vec![ability]);
+        }
+        if line.anchor.as_deref() == Some("Visit") {
+            return trigger::visit(self.vocab, line, id, span, venue_lights?);
+        }
+        // CR 103.6a, 903.3a. Only complete printed permissions grant
+        // pregame actions. Keep the span for coverage and edition changes.
+        if line.anchor.is_none() && matches!(line.kind, AbilityKind::Plain) {
+            let source = render_tokens(&line.body.tokens, "~").to_ascii_lowercase();
+            // CR 103.6b, 603.7b. No date or condition may disappear
+            // when compiling the one-shot action. A first upkeep is
+            // the next such step, not an arbitrary step of turn one.
+            if let Some(tail) =
+                source.strip_prefix("you may reveal ~ from your opening hand. if you do, ")
+            {
+                let text = if let Some(body) =
+                    tail.strip_prefix("at the beginning of the first upkeep, ")
+                {
+                    format!("at the beginning of each upkeep, {body}")
+                } else if let Some(body) =
+                    tail.strip_prefix("at the beginning of your first upkeep, ")
+                {
+                    format!("at the beginning of your upkeep, {body}")
+                } else if let Some(body) =
+                    tail.strip_prefix("at the beginning of your first main phase of the game, ")
+                {
+                    format!("at the beginning of your first main phase, {body}")
+                } else {
+                    let body = tail
+                        .strip_suffix('.')
+                        .unwrap_or(tail)
+                        .strip_suffix(" at the beginning of your first upkeep")?;
+                    if body.contains('.') {
+                        return None;
+                    }
+                    format!("at the beginning of your upkeep, {body}.")
+                };
+                let action = semantic::compile(
+                    self.vocab,
+                    &format!("{id}.opening"),
+                    span,
+                    None,
+                    &text,
+                    printed,
+                )?;
+                let AbilityAST::Triggered(t) = &action else {
+                    return None;
+                };
+                if t.targets.is_some()
+                    || t.modes.is_some()
+                    || t.limit.is_some()
+                    || t.intervening_if.is_some()
+                    || t.base.condition.is_some()
+                    || t.base.link_ids.is_some()
+                    || t.effect.is_empty()
+                {
+                    return None;
+                }
+                let mut base = fineprint_dsl::ability::AbilityBase::new(id);
+                base.text_span = Some(span);
+                let mut marker = fineprint_dsl::ability::KeywordInstanceAST::new(
+                    base,
+                    "REVEAL_FROM_OPENING_HAND",
+                );
+                marker.params = Some(std::collections::BTreeMap::from([(
+                    "delayed".into(),
+                    serde_json::to_value(action).ok()?,
+                )]));
+                return Some(vec![AbilityAST::Keyword(marker)]);
+            }
+            // CR 614.1d, 502.2. The first clause applies once, the
+            // second still functions during later untap steps. Require
+            // both to parse in full before emitting either ability.
+            if let Some((entry, restriction)) = source.split_once(" and ")
+                && matches!(entry, "~ enters tapped" | "~ enters the battlefield tapped")
+                && restriction.starts_with("doesn't untap during ")
+            {
+                let entry = semantic::compile(self.vocab, id, span, None, entry, printed)?;
+                let rule = semantic::compile(
+                    self.vocab,
+                    &format!("{id}.untap"),
+                    span,
+                    None,
+                    &format!("~ {restriction}"),
+                    printed,
+                )?;
+                return Some(vec![entry, rule]);
+            }
+            if let Some(n) = source.strip_prefix("starting intensity ") {
+                let n = n.parse::<i32>().ok().filter(|n| *n > 0)?;
+                let mut base = fineprint_dsl::ability::AbilityBase::new(id);
+                base.text_span = Some(span);
+                let mut marker =
+                    fineprint_dsl::ability::KeywordInstanceAST::new(base, "STARTING_INTENSITY");
+                marker.params = Some(std::collections::BTreeMap::from([(
+                    "initial".into(),
+                    serde_json::Value::from(n),
+                )]));
+                return Some(vec![AbilityAST::Keyword(marker)]);
+            }
+            let marker = match source.strip_suffix('.').unwrap_or(&source) {
+                "~ can be your leader" => Some("LEADER_ELIGIBLE"),
+                "if ~ is in your opening hand, you may begin the game with it on the battlefield" => {
+                    Some("BEGIN_ON_BATTLEFIELD")
+                }
+                _ => None,
+            };
+            if let Some(keyword) = marker {
+                let mut base = fineprint_dsl::ability::AbilityBase::new(id);
+                base.text_span = Some(span);
+                return Some(vec![AbilityAST::Keyword(
+                    fineprint_dsl::ability::KeywordInstanceAST::new(base, keyword),
+                )]);
+            }
+        }
+        if matches!(line.kind, AbilityKind::Chapter { .. }) {
+            return modal::chapters(self.vocab, line, id, span);
+        }
         if matches!(line.kind, AbilityKind::Modal { .. }) {
             return modal::compile(self.vocab, line, id, span, mode_costs);
+        }
+        if line
+            .anchor
+            .as_deref()
+            .is_some_and(|a| a.eq_ignore_ascii_case("power-up"))
+        {
+            let text = render_tokens(&line.body.tokens, "~").to_ascii_lowercase();
+            let body = semantic::compile(self.vocab, id, span, None, &text, printed)?;
+            return activated::power_up(body, id, span).map(|a| vec![a]);
+        }
+        if line
+            .anchor
+            .as_deref()
+            .is_some_and(|a| a.eq_ignore_ascii_case("forecast"))
+            && !matches!(fragments, [Fragment { binding: Binding::Ability(k), .. }] if k.keyword=="FORECAST")
+        {
+            let text = render_tokens(&line.body.tokens, "~").to_ascii_lowercase();
+            return activated::forecast(self.vocab, id, span, &text).map(|a| vec![a]);
+        }
+        if let Some(word) = line.anchor.as_deref()
+            && matches!(word.to_ascii_lowercase().as_str(), "to solve" | "solved")
+        {
+            let text = render_tokens(&line.body.tokens, "~").to_ascii_lowercase();
+            return statics::case_anchor(self.vocab, id, span, word, &text, printed)
+                .map(|a| vec![a]);
+        }
+        if let Some(word) = line.anchor.as_deref()
+            && matches!(
+                word.to_ascii_lowercase().as_str(),
+                "max speed" | "boast" | "exhaust"
+            )
+            && !matches!(fragments, [Fragment { binding: Binding::Ability(k), .. }] if matches!(k.keyword.as_str(), "BOAST" | "EXHAUST"))
+        {
+            let text = render_tokens(&line.body.tokens, "~").to_ascii_lowercase();
+            // CR 605.3b. A named usage limit is shared by every output.
+            // Keep the mana choice inside the single activation.
+            let body = if let Some(outputs) =
+                activated::mana_branches(self.vocab, id, span, &text, true)
+            {
+                let [AbilityAST::Activated(mut a)] = <[AbilityAST; 1]>::try_from(outputs).ok()?
+                else {
+                    return None;
+                };
+                a.base.ability_word = Some(word.to_owned());
+                AbilityAST::Activated(a)
+            } else {
+                semantic::compile(self.vocab, id, span, Some(word), &text, printed)?
+            };
+            return activated::anchored(body, word).map(|a| vec![a]);
+        }
+        // A keyword action in instruction position must execute as an effect.
+        // It is not a keyword ability to grant to the resolving object.
+        if matches!(fragments, [Fragment {binding: Binding::Action(k), ..}] if activated::executable(&k.keyword))
+        {
+            let text = render_tokens(&line.body.tokens, "~").to_ascii_lowercase();
+            return semantic::compile(self.vocab, id, span, line.anchor.as_deref(), &text, printed)
+                .map(|a| vec![a]);
         }
         if !fragments.is_empty()
             && fragments
                 .iter()
                 .all(|p| matches!(p.binding, Binding::Ability(_) | Binding::Action(_)))
         {
+            if fragments.len() > 1
+                && fragments
+                    .iter()
+                    .any(|p| matches!(p.binding, Binding::Action(_)))
+                && render_tokens(&line.body.tokens, "~").contains(';')
+            {
+                return None;
+            }
             return fragments
                 .iter()
                 .map(|p| match &p.binding {
@@ -245,7 +811,105 @@ impl<'a> Grammar<'a> {
         {
             return None;
         }
-        let text = render_tokens(&line.body.tokens, "~").to_ascii_lowercase();
-        semantic::compile(self.vocab, id, span, line.anchor.as_deref(), &text).map(|a| vec![a])
+        let text =
+            trigger::source_pronouns(render_tokens(&line.body.tokens, "~").to_ascii_lowercase());
+        if line.anchor.is_none()
+            && (text.starts_with("equipped creature gets ")
+                || text.starts_with("enchanted creature gets "))
+            && let Some(arms) = statics::attachment_bonuses(self.vocab, id, span, &text, printed)
+        {
+            return Some(arms);
+        }
+        if line.anchor.is_none()
+            && text.contains(". otherwise, it ")
+            && let Some(arms) = statics::otherwise(self.vocab, id, span, &text, printed)
+        {
+            return Some(arms);
+        }
+        if line.anchor.is_none() && text.starts_with("you may exert ~ as it attacks.") {
+            return statics::exert_attack(self.vocab, id, span, &text, printed);
+        }
+        if line.anchor.is_none()
+            && let Some(linked) = zones::linked_return(&text, id, span)
+        {
+            return Some(vec![linked]);
+        }
+        if line.anchor.is_none()
+            && let Some((first, second)) = text.split_once(". as it enters, ")
+            && matches!(first, "~ enters tapped" | "~ enters the battlefield tapped")
+            && second.starts_with("choose a color")
+            && replacement::choice(second.trim_end_matches('.')).is_some()
+        {
+            return [first, &format!("as ~ enters, {second}")]
+                .into_iter()
+                .enumerate()
+                .map(|(index, text)| {
+                    semantic::compile(
+                        self.vocab,
+                        &format!("{id}.entry.{index}"),
+                        span,
+                        None,
+                        text,
+                        printed,
+                    )
+                })
+                .collect();
+        }
+        if let Some(mut outputs) = activated::mana_choices(self.vocab, id, span, &text) {
+            // CR 207.2c. Ability words name the whole printed ability,
+            // including its activation gate and all of its color choices.
+            if let Some(word) = &line.anchor {
+                for output in &mut outputs {
+                    let base = match output {
+                        AbilityAST::Activated(a) => &mut a.base,
+                        AbilityAST::Triggered(a) => &mut a.base,
+                        AbilityAST::Spell(a) => &mut a.base,
+                        _ => return None,
+                    };
+                    base.ability_word = Some(word.clone());
+                }
+            }
+            return Some(outputs);
+        }
+        let compile = |id: &str, text: &str| {
+            semantic::compile(self.vocab, id, span, line.anchor.as_deref(), text, printed)
+        };
+        // CR 615.1a. Only static clauses split here. A temporary
+        // shield uses the same target decision in both directions.
+        if text.starts_with("prevent all ")
+            && !text.contains(" this turn")
+            && let Some((head, recipient)) =
+                text.split_once(" damage that would be dealt to and dealt by ")
+        {
+            let both = ["to", "by"]
+                .into_iter()
+                .enumerate()
+                .map(|(index, side)| {
+                    let raw = format!("{head} damage that would be dealt {side} {recipient}");
+                    let a = compile(&format!("{id}.p{index}"), &raw)?;
+                    matches!(a, AbilityAST::Replacement(_)).then_some(a)
+                })
+                .collect::<Option<Vec<_>>>()?;
+            return Some(both);
+        }
+        if let Some((clause, body)) = text.split_once(", ")
+            && !body.contains("this ability triggers")
+            && !body.contains("this ability has resolved this turn")
+            && let Some(heads) = trigger::disjoint_heads(clause)
+        {
+            return heads
+                .iter()
+                .enumerate()
+                .map(|(i, head)| compile(&format!("{id}e{i}"), &format!("{head}, {body}")))
+                .collect();
+        }
+        compile(id, &text)
+            .or_else(|| {
+                if line.anchor.is_some() {
+                    return None;
+                }
+                statics::shared_gate(self.vocab, id, span, &text, printed)
+            })
+            .map(|a| vec![a])
     }
 }

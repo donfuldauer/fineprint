@@ -636,17 +636,60 @@ fn req_act_001_reconfigure() {
     assert_eq!(offers(&t), ["k.k0"]);
 }
 
+/// REQ-DSL-014, REQ-CAST-001. CR 701.12, 702.65. A paid activation
+/// resolves as a single optional exchange with the attached creature unchanged.
+#[test]
+fn req_dsl_014_aura_swap_pays_on_activation_and_exchanges_on_resolution() {
+    for accept in [false, true] {
+        let enchant = json!({"abilityId":"enchant","kind":"KEYWORD","keyword":"ENCHANT","params":{"object":creatures()}});
+        let swap = keyword(
+            "AURA_SWAP",
+            json!({"cost":{"cost":"PAY_LIFE","amount":{"LITERAL":2}}}),
+        );
+        let subject = card(
+            SUBJECT,
+            "Enchantment",
+            &["Aura"],
+            "{0}",
+            json!([enchant, swap]),
+        );
+        let other = card("t.other", "Enchantment", &["Aura"], "{0}", json!([enchant]));
+        let mut t = seats(subject, "battlefield", &[(other, 1)], 2);
+        let host = t.objects("battlefield", SUBJECT)[0]["attachedTo"].clone();
+        assert!(!host.is_null());
+        let life = t.life(1);
+        t.begin(SUBJECT, Some("k.k0"));
+        assert_eq!(t.stack_len(), 1);
+        assert_eq!(t.life(1), life - 2);
+        for _ in 0..10 {
+            if let ChoicePayload::SelectObjectsFromZone { candidates } = t.request().payload {
+                assert_eq!(candidates.len(), 1);
+                assert!(t.request().hidden);
+                t.answer(R::SubmitObjectSelection {
+                    objects: if accept { candidates } else { vec![] },
+                });
+                break;
+            }
+            t.step();
+        }
+        assert_eq!(t.stack_len(), 0);
+        assert_eq!(t.life(1), life - 2);
+        let (worn, held) = if accept {
+            ("t.other", SUBJECT)
+        } else {
+            (SUBJECT, "t.other")
+        };
+        assert_eq!(t.objects("battlefield", worn)[0]["attachedTo"], host);
+        assert_eq!(t.count("hands", held), 1);
+    }
+}
+
 /// REQ-DSL-014: a keyword that the host cannot play makes the card unsupported, itself or inside
 /// another keyword.
 #[test]
 fn req_dsl_014_unplayable_activated_keywords_are_unsupported() {
     let power_up = keyword("POWER_UP", json!({"cost": free()}));
     for (k, kind, subtypes) in [
-        (
-            keyword("AURA_SWAP", json!({"cost": free()})),
-            "Enchantment",
-            vec!["Aura"],
-        ),
         (power_up.clone(), "Creature", vec!["Elf"]),
         (
             keyword("SOLVED", json!({"ability": power_up})),
@@ -694,18 +737,17 @@ fn support(d: CardDefinitionDSL) -> (SupportStatus, Vec<String>) {
     let r = engine.get_card_support_report().remove(0);
     (r.status, r.faults)
 }
-/// The four keywords the host cannot play, with parameters.
-fn unplayable() -> [(&'static str, Value); 4] {
+/// The three keywords the host cannot play, with parameters.
+fn unplayable() -> [(&'static str, Value); 3] {
     let ability = activated(gain(1));
     [
-        ("AURA_SWAP", json!({"cost": free()})),
         ("POWER_UP", json!({"cost": free()})),
         ("MAX_SPEED", json!({"ability": ability})),
         ("INFINITY", json!({"ability": ability})),
     ]
 }
 
-/// REQ-DSL-014, REQ-ING-016, CR 702.65a, 702.178a, 702.186b, 702.193a: a definition that has or
+/// REQ-DSL-014, REQ-ING-016, CR 702.178a, 702.186b, 702.193a: a definition that has or
 /// grants a keyword the host cannot play is unsupported, however it grants it.
 #[test]
 fn req_dsl_014_granted_unplayable_keywords_are_unsupported() {
@@ -1240,9 +1282,10 @@ fn req_dsl_014_level_bands() {
     assert_eq!(stats(&t.objects("battlefield", "t.bear")[0]), (2, 2));
 }
 
-/// REQ-DSL-014, REQ-ING-016: a band written with a `condition` is unsupported.
+/// REQ-DSL-014, REQ-ING-016. CR 711.2a, 613.4b. A level-counter condition
+/// gates the base power and toughness of the permanent with that ability.
 #[test]
-fn req_dsl_014_conditional_level_bands_are_unsupported() {
+fn req_dsl_014_conditional_level_bands_follow_the_source_counters() {
     let a = json!({"kind": "STATIC", "abilityId": "band", "condition": level("GE", 1),
         "effects": [{"type": "CHAR", "layer": "7b", "affected": {"ref": "SELF"},
             "modification": {"op": "SET_BASE_PT", "power": 4, "toughness": 4}}]});
@@ -1251,7 +1294,14 @@ fn req_dsl_014_conditional_level_bands_are_unsupported() {
         json!([keyword("LEVEL_UP", json!({"cost": free()})), a]),
     );
     d.layout = LayoutBehavior::Leveler;
-    let (status, faults) = support(d.seal().unwrap());
-    assert_eq!(status, SupportStatus::Unsupported);
-    assert!(!faults.is_empty());
+    let d = d.seal().unwrap();
+    assert_eq!(support(d.clone()), (SupportStatus::AutoParsed, vec![]));
+    let mut t = Table::new(&[(d, 2), (bear(), 1)], 2, 0);
+    t.act(SUBJECT, None);
+    t.act("t.bear", None);
+    assert_eq!(stats(&t.objects("battlefield", SUBJECT)[0]), (2, 2));
+    t.act(SUBJECT, Some("k.k0"));
+    assert_eq!(stats(&t.objects("battlefield", SUBJECT)[0]), (4, 4));
+    assert_eq!(stats(&t.objects("hands", SUBJECT)[0]), (2, 2));
+    assert_eq!(stats(&t.objects("battlefield", "t.bear")[0]), (2, 2));
 }

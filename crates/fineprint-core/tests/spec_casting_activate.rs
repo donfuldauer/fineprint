@@ -32,12 +32,20 @@ use support::*;
 // helpers
 // ---------------------------------------------------------------------------------------------
 
-const ALL_TIMINGS: [ActivationTiming; 5] = [
+const ALL_TIMINGS: [ActivationTiming; 13] = [
     ActivationTiming::Instant,
     ActivationTiming::Sorcery,
     ActivationTiming::YourTurn,
     ActivationTiming::OpponentTurn,
     ActivationTiming::CombatOnly,
+    ActivationTiming::YourUpkeep,
+    ActivationTiming::Upkeep,
+    ActivationTiming::OpponentUpkeep,
+    ActivationTiming::YourTurnBeforeAttackers,
+    ActivationTiming::DeclareAttackers,
+    ActivationTiming::DeclareBlockers,
+    ActivationTiming::EndOfCombat,
+    ActivationTiming::YourDraw,
 ];
 
 const ALL_PHASES: [Option<Phase>; 6] = [
@@ -365,6 +373,17 @@ fn timing_ok(t: Option<ActivationTiming>, own: bool, phase: Option<Phase>, empty
         ActivationTiming::YourTurn => own,
         ActivationTiming::OpponentTurn => !own,
         ActivationTiming::CombatOnly => phase == Some(Phase::Combat),
+        // This grid uses upkeep and declare attackers as its step samples.
+        ActivationTiming::Upkeep => phase == Some(Phase::Beginning),
+        ActivationTiming::YourUpkeep => own && phase == Some(Phase::Beginning),
+        ActivationTiming::OpponentUpkeep => !own && phase == Some(Phase::Beginning),
+        ActivationTiming::YourTurnBeforeAttackers => {
+            own && matches!(phase, Some(Phase::Beginning | Phase::PrecombatMain))
+        }
+        ActivationTiming::DeclareAttackers => phase == Some(Phase::Combat),
+        ActivationTiming::DeclareBlockers
+        | ActivationTiming::EndOfCombat
+        | ActivationTiming::YourDraw => false,
     }
 }
 
@@ -581,6 +600,7 @@ fn req_cast_001_check_order() {
         }),
         uses_this_turn: 1,
         uses_this_game: 1,
+        permitted_activators: None,
         only_if_met: false,
         is_loyalty: true,
         loyalty_activated_this_turn: true,
@@ -1806,6 +1826,10 @@ fn req_cast_001_activate_announce_rollback() {
     // CR 602.2b, CR 601.2c, CR 734.1, CR 734.2
     let mut base = Fake::new().with_free_cost(vec![CostAST::TapSource]);
     base.target_slots = vec![TargetSlotSpec {
+        distinct_groups: false,
+        constraint: None,
+        previous: None,
+        groups: Vec::new(),
         min: 1,
         max: 1,
         candidates: Vec::new(),
@@ -2199,4 +2223,17 @@ fn req_cast_001_req_dsl_007_activation_is_deterministic() {
         assert_eq!(o3, &o1);
         assert_eq!(f3.state_hash(), f1.state_hash());
     }
+}
+
+/// REQ-CAST-001. CR 602.2, 602.5. A printed clause can also exclude the controller.
+#[test]
+fn req_cast_001_explicit_activators() {
+    let mut f = ok_facts();
+    f.permitted_activators = Some(vec![P2]);
+    assert_eq!(check(&f), Some(ActivationRefusal::NotController));
+    f.controller = P2;
+    f.permitted_activators = Some(vec![P1]);
+    assert_eq!(check(&f), None);
+    f.permitted_activators = Some(vec![]);
+    assert_eq!(check(&f), Some(ActivationRefusal::NotController));
 }

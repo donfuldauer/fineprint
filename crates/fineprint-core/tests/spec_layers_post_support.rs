@@ -132,10 +132,29 @@ pub fn selector_matches(
     sel: &PlayerSelectorAST,
     controller: PlayerId,
     candidate: PlayerId,
+    seats: &[PlayerId],
 ) -> bool {
     match sel {
         PlayerSelectorAST::Players(PlayerGroup::AllPlayers) => true,
         PlayerSelectorAST::Players(PlayerGroup::Teammates) => false,
+        PlayerSelectorAST::Players(PlayerGroup::YourTeam) => candidate == controller,
+        PlayerSelectorAST::Players(PlayerGroup::OtherPlayers) => candidate != controller,
+        PlayerSelectorAST::Players(
+            side @ (PlayerGroup::PlayerOnLeft | PlayerGroup::PlayerOnRight),
+        ) => {
+            seats.len() > 1
+                && seats
+                    .iter()
+                    .position(|p| *p == controller)
+                    .is_some_and(|i| {
+                        let offset = if *side == PlayerGroup::PlayerOnLeft {
+                            1
+                        } else {
+                            seats.len() - 1
+                        };
+                        seats[(i + offset) % seats.len()] == candidate
+                    })
+        }
         PlayerSelectorAST::Ref(ReferenceAST::Controller) => candidate == controller,
         PlayerSelectorAST::Ref(ReferenceAST::EachOpponent) => candidate != controller,
         PlayerSelectorAST::Ref(_) => false,
@@ -154,7 +173,8 @@ impl PostLayerEnvironment for Env {
         _source: Option<ObjectId>,
         candidate: PlayerId,
     ) -> bool {
-        self.players.contains(&candidate) && selector_matches(selector, controller, candidate)
+        self.players.contains(&candidate)
+            && selector_matches(selector, controller, candidate, &self.players)
     }
 
     fn effect_exists(&self, id: EffectId) -> bool {
@@ -181,7 +201,7 @@ impl PostLayerEnvironment for PlainEnv {
         _source: Option<ObjectId>,
         candidate: PlayerId,
     ) -> bool {
-        self.0.contains(&candidate) && selector_matches(selector, controller, candidate)
+        self.0.contains(&candidate) && selector_matches(selector, controller, candidate, &self.0)
     }
 }
 

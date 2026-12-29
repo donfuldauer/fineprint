@@ -70,7 +70,7 @@ pub use generate::{
 pub use limit::{WorkLimit, WorkLimitKind};
 pub use request::{
     AllowedValues, ChoiceOption, ChoiceOptions, ChoicePayload, ChoiceReason, OrderDestination,
-    PendingChoiceRequest, TargetSlot, ValidatorContract, ValidatorRule,
+    PendingChoiceRequest, TargetConstraint, TargetSlot, ValidatorContract, ValidatorRule,
 };
 pub use response::{ChoiceResponse, ChoiceValue};
 pub use session::{ChoiceContext, ChoiceSession, Interrupt, Status};

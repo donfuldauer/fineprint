@@ -48,8 +48,14 @@ mod statics;
 #[cfg(test)]
 mod tests;
 
-pub use self::common::{ModeAST, ModeSetAST, TargetSlotAST};
-pub use self::cost::{ActivationLimit, ActivationTiming, CostAST};
+pub use self::common::{
+    ModeAST, ModeBounds, ModePeriod, ModeSetAST, PreviousTarget, StackTargetKind, StackTargets,
+    TargetCostCondition, TargetGroup, TargetMetric, TargetSlotAST, TargetTotal, XBound,
+};
+pub use self::cost::{
+    ActivationLimit, ActivationPermission, ActivationPrice, ActivationTiming, CostAST,
+    PriceOperation,
+};
 pub use self::event::{
     BatchBy, EventBatch, EventKind, EventMatcher, EventSubject, FilterValue, StepId, Trigger,
 };
@@ -61,8 +67,9 @@ pub use self::statics::{
 
 use self::common::{
     check_distinct_strs, check_non_empty, check_params, check_upper_name, object_of, opt_bool,
-    opt_targets, put_opt, put_targets, vec_of,
+    put_opt,
 };
+pub(crate) use self::common::{opt_targets, put_targets, vec_of};
 use self::cost::costs_from;
 use self::statics::check_lock_in;
 
@@ -219,7 +226,7 @@ pub struct SpellAbilityAST {
 }
 
 /// An activated ability (REQ-DSL-007, SRS §14.4.2): `kind` `"ACTIVATED"`, `cost` (non-empty),
-/// `timing?`, `limits?`, `activateOnlyIf?`, `isLoyalty?`, `targets?`, `modes?`, `effect`.
+/// `timing?`, `limits?`, `activateOnlyIf?`, `activationPrice?`, `activators?`, `isLoyalty?`, `targets?`, `modes?`, `effect`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ActivatedAbilityAST {
     /// The envelope.
@@ -232,6 +239,10 @@ pub struct ActivatedAbilityAST {
     pub limits: Option<Vec<ActivationLimit>>,
     /// "Activate only if …" (JSON `activateOnlyIf`).
     pub activate_only_if: Option<PredicateAST>,
+    /// Intrinsic generic cost adjustment (JSON `activationPrice`).
+    pub activation_price: Option<Box<ActivationPrice>>,
+    /// Explicit permission for other players to activate the ability (CR 602.2).
+    pub activators: Option<ActivationPermission>,
     /// Whether it is a loyalty ability (JSON `isLoyalty`).
     pub is_loyalty: Option<bool>,
     /// Target slots.
@@ -372,6 +383,29 @@ fn opt_modes(o: &mut Obj<'_>) -> JResult<Option<ModeSetAST>> {
     o.opt("modes")?.map(ModeSetAST::from_json).transpose()
 }
 
+fn check_nonspell_modes(set: Option<&ModeSetAST>) -> JResult<()> {
+    if set.is_some_and(|m| m.repeats_allowed == Some(true)) {
+        return Err("repeated mode choices require a spell".into());
+    }
+    if set.is_some_and(|m| m.conditional.is_some()) {
+        return Err("conditional mode bounds require a spell".into());
+    }
+    Ok(())
+}
+
+fn check_ordinary_modes(set: Option<&ModeSetAST>) -> JResult<()> {
+    if set.is_some_and(|m| m.once_per.is_some()) {
+        return Err("oncePer requires a triggered ability".into());
+    }
+    Ok(())
+}
+
+fn ordinary_modes(o: &mut Obj<'_>) -> JResult<Option<ModeSetAST>> {
+    let set = opt_modes(o)?;
+    check_ordinary_modes(set.as_ref())?;
+    Ok(set)
+}
+
 /// Decodes the required `effect` member (may be empty).
 fn effect_req(o: &mut Obj<'_>) -> JResult<Vec<Instruction>> {
     vec_of(o.req("effect")?, "effect", false)
@@ -388,7 +422,7 @@ impl SpellAbilityAST {
         Ok(SpellAbilityAST {
             base,
             targets: opt_targets(o)?,
-            modes: opt_modes(o)?,
+            modes: ordinary_modes(o)?,
             effect: effect_req(o)?,
         })
     }
@@ -397,7 +431,7 @@ impl SpellAbilityAST {
 impl ActivatedAbilityAST {
     /// Consumes the ACTIVATED members.
     fn take_from(o: &mut Obj<'_>, base: AbilityBase) -> JResult<Self> {
-        Ok(ActivatedAbilityAST {
+        let out = ActivatedAbilityAST {
             base,
             cost: costs_from(o.req("cost")?, "cost")?,
             timing: o
@@ -409,16 +443,98 @@ impl ActivatedAbilityAST {
                 .map(|l| vec_of(l, "limits", true))
                 .transpose()?,
             activate_only_if: opt_pred(o, "activateOnlyIf")?,
+            activation_price: o
+                .opt("activationPrice")?
+                .map(ActivationPrice::from_json)
+                .transpose()?
+                .map(Box::new),
+            activators: o
+                .opt("activators")?
+                .map(ActivationPermission::from_json)
+                .transpose()?,
             is_loyalty: opt_bool(o, "isLoyalty")?,
             targets: opt_targets(o)?,
-            modes: opt_modes(o)?,
+            modes: {
+                let set = ordinary_modes(o)?;
+                check_nonspell_modes(set.as_ref())?;
+                set
+            },
             effect: effect_req(o)?,
-        })
+        };
+        out.check()?;
+        Ok(out)
     }
 
-    /// Checks the non-empty arrays.
+    /// Checks non-empty arrays and the supported scope of printed permissions.
     fn check(&self) -> JResult<()> {
         check_non_empty(&self.cost, "cost")?;
+        if self
+            .activation_price
+            .as_ref()
+            .is_some_and(|price| price.on_target == Some(true))
+        {
+            let singleton = matches!(self.targets.as_deref(), Some([slot]) if slot.slot == 0 && slot.is_anchor()
+                && matches!(&slot.selector, crate::expr::ObjectSelectorAST::Filter(f)
+                    if f.zones.as_deref() == Some(&[Zone::Battlefield])));
+            if !singleton || self.modes.is_some() || self.base.is_mana_ability == Some(true) {
+                return Err("onTarget requires one mandatory permanent target".into());
+            }
+        }
+        let alternatives = self
+            .cost
+            .iter()
+            .filter(|c| matches!(c, CostAST::PayOneOf { .. }))
+            .count();
+        if alternatives > 1
+            || alternatives == 1
+                && (self.is_loyalty == Some(true) || self.base.is_mana_ability == Some(true))
+        {
+            return Err("PAY_ONE_OF requires one choice on a nonmana nonloyalty activation".into());
+        }
+        // CR 602.2a, 602.2b. These costs spend the activating
+        // player's resources. They never tap or discard the source.
+        let personal = |cost: &CostAST| {
+            use crate::expr::{ObjectSelectorAST::Filter, ValueExpressionAST::Literal};
+            match cost {
+                CostAST::PayMana { .. } | CostAST::PayLife { .. } | CostAST::PayEnergy { .. } => {
+                    true
+                }
+                CostAST::Discard {
+                    selector: Filter(f),
+                    count: Literal(1..),
+                    random: None | Some(false),
+                } => {
+                    f.zones.as_deref() == Some(&[Zone::Hand])
+                        && f.count.is_none()
+                        && f.ordering.is_none()
+                }
+                CostAST::Sacrifice {
+                    selector: Filter(f),
+                    count: Literal(1..),
+                } => {
+                    f.zones.as_deref() == Some(&[Zone::Battlefield])
+                        && f.count.is_none()
+                        && f.ordering.is_none()
+                }
+                _ => false,
+            }
+        };
+        if self.activators.is_some()
+            && (self.is_loyalty == Some(true)
+                || self.base.is_mana_ability == Some(true)
+                || !matches!(
+                    self.base.functions_in.as_deref(),
+                    None | Some([Zone::Battlefield])
+                )
+                || self.cost.iter().any(|c| match c {
+                    CostAST::PayOneOf { options } => !options.iter().all(personal),
+                    _ => !personal(c),
+                }))
+        {
+            return Err(
+                "activators requires a nonmana battlefield ability with personal costs".into(),
+            );
+        }
         if let Some(l) = &self.limits {
             check_non_empty(l, "limits")?;
         }
@@ -439,7 +555,11 @@ impl TriggeredAbilityAST {
                 .map(ActivationLimit::from_json)
                 .transpose()?,
             targets: opt_targets(o)?,
-            modes: opt_modes(o)?,
+            modes: {
+                let set = opt_modes(o)?;
+                check_nonspell_modes(set.as_ref())?;
+                set
+            },
             effect: effect_req(o)?,
         })
     }
@@ -459,6 +579,20 @@ impl StaticAbilityAST {
     /// Checks non-emptiness and the 613.6 lock-in rule.
     fn check(&self) -> JResult<()> {
         check_non_empty(&self.effects, "effects")?;
+        for effect in &self.effects {
+            if let StaticEffect::Rule(r) = effect
+                && r.fallback_cost.is_some()
+                && (self.effects.len() != 1
+                    || self.base.functions_in.as_deref() != Some(&[Zone::Stack])
+                    || r.params
+                        .get("keyword")
+                        .and_then(Value::as_str)
+                        .and_then(|k| k.strip_prefix("ADDITIONAL."))
+                        != Some(self.base.ability_id.as_str()))
+            {
+                return Err("fallbackCost requires the named spell's own stack ability".to_owned());
+            }
+        }
         check_lock_in(&self.effects)
     }
 }
@@ -466,7 +600,7 @@ impl StaticAbilityAST {
 impl ReplacementAbilityAST {
     /// Consumes the REPLACEMENT members.
     fn take_from(o: &mut Obj<'_>, base: AbilityBase) -> JResult<Self> {
-        Ok(ReplacementAbilityAST {
+        let out = ReplacementAbilityAST {
             base,
             is_self_replacement: opt_bool(o, "isSelfReplacement")?,
             tier_hint: o.opt("tierHint")?.map(TierHint::from_json).transpose()?,
@@ -475,11 +609,34 @@ impl ReplacementAbilityAST {
             optional: opt_bool(o, "optional")?,
             overrides_614_5: opt_bool(o, "overrides614_5")?,
             shield: o.opt("shield")?.map(Shield::from_json).transpose()?,
-        })
+        };
+        out.check()?;
+        Ok(out)
     }
 
-    /// Checks non-emptiness.
+    /// Checks non-emptiness and the entry-copy tier.
     fn check(&self) -> JResult<()> {
+        if self
+            .replace_with
+            .iter()
+            .any(|o| matches!(o, ReplacementOp::CopyEntry { .. }))
+        {
+            use crate::expr::{ObjectSelectorAST, ReferenceAST};
+            if self.replace_with.len() != 1
+                || self.matcher.event != EventKind::Enters
+                || !matches!(
+                    self.matcher.affected,
+                    EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::SelfRef))
+                )
+                || self.tier_hint != Some(TierHint::CopyEtb)
+                || self.is_self_replacement == Some(true)
+                || self.shield.is_some()
+            {
+                return Err(
+                    "COPY_ENTRY must be the sole COPY_ETB operation on the entering source".into(),
+                );
+            }
+        }
         check_non_empty(&self.replace_with, "replaceWith")
     }
 }
@@ -561,6 +718,7 @@ fn put_head<M: SerializeMap>(m: &mut M, kind: &str, base: &AbilityBase) -> Resul
 
 impl Members for SpellAbilityAST {
     fn members<M: SerializeMap>(&self, m: &mut M) -> Result<(), M::Error> {
+        ser_check(check_ordinary_modes(self.modes.as_ref()))?;
         put_head(m, "SPELL", &self.base)?;
         put_targets(m, self.targets.as_ref())?;
         put_opt(m, "modes", self.modes.as_ref())?;
@@ -571,11 +729,15 @@ impl Members for SpellAbilityAST {
 impl Members for ActivatedAbilityAST {
     fn members<M: SerializeMap>(&self, m: &mut M) -> Result<(), M::Error> {
         ser_check(self.check())?;
+        ser_check(check_ordinary_modes(self.modes.as_ref()))?;
+        ser_check(check_nonspell_modes(self.modes.as_ref()))?;
         put_head(m, "ACTIVATED", &self.base)?;
         m.serialize_entry("cost", &self.cost)?;
         put_opt(m, "timing", self.timing.as_ref())?;
         put_opt(m, "limits", self.limits.as_ref())?;
         put_opt(m, "activateOnlyIf", self.activate_only_if.as_ref())?;
+        put_opt(m, "activationPrice", self.activation_price.as_ref())?;
+        put_opt(m, "activators", self.activators.as_ref())?;
         put_opt(m, "isLoyalty", self.is_loyalty.as_ref())?;
         put_targets(m, self.targets.as_ref())?;
         put_opt(m, "modes", self.modes.as_ref())?;
@@ -585,6 +747,7 @@ impl Members for ActivatedAbilityAST {
 
 impl Members for TriggeredAbilityAST {
     fn members<M: SerializeMap>(&self, m: &mut M) -> Result<(), M::Error> {
+        ser_check(check_nonspell_modes(self.modes.as_ref()))?;
         put_head(m, "TRIGGERED", &self.base)?;
         m.serialize_entry("trigger", &self.trigger)?;
         put_opt(m, "interveningIf", self.intervening_if.as_ref())?;

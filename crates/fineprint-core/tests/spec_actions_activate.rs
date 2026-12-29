@@ -21,6 +21,8 @@ struct Sit {
     own: bool,
     main: bool,
     combat: bool,
+    phase: Phase,
+    step: Option<Step>,
     empty: bool,
 }
 
@@ -30,8 +32,11 @@ fn situations() -> Vec<(Sit, FakeHost)> {
     for own in [true, false] {
         for (phase, step, main, combat) in [
             (Phase::Beginning, Some(Step::Upkeep), false, false),
+            (Phase::Beginning, Some(Step::Draw), false, false),
             (Phase::PrecombatMain, None, true, false),
+            (Phase::Combat, Some(Step::BeginningOfCombat), false, true),
             (Phase::Combat, Some(Step::DeclareAttackers), false, true),
+            (Phase::Combat, Some(Step::DeclareBlockers), false, true),
             (Phase::Combat, Some(Step::EndOfCombat), false, true),
             (Phase::PostcombatMain, None, true, false),
             (Phase::Ending, Some(Step::End), false, false),
@@ -47,6 +52,8 @@ fn situations() -> Vec<(Sit, FakeHost)> {
                         own,
                         main,
                         combat,
+                        phase,
+                        step,
                         empty,
                     },
                     h,
@@ -89,6 +96,23 @@ fn timing_ok(t: Option<ActivationTiming>, s: &Sit) -> Result<(), TimingRequireme
                 Err(TimingRequirement::Combat)
             }
         }
+        Some(ActivationTiming::Upkeep) if s.step == Some(Step::Upkeep) => Ok(()),
+        Some(ActivationTiming::YourUpkeep) if s.own && s.step == Some(Step::Upkeep) => Ok(()),
+        Some(ActivationTiming::YourDraw) if s.own && s.step == Some(Step::Draw) => Ok(()),
+        Some(ActivationTiming::OpponentUpkeep) if !s.own && s.step == Some(Step::Upkeep) => Ok(()),
+        Some(ActivationTiming::YourTurnBeforeAttackers)
+            if s.own
+                && (s.step == Some(Step::BeginningOfCombat)
+                    || matches!(s.phase, Phase::Beginning | Phase::PrecombatMain)) =>
+        {
+            Ok(())
+        }
+        Some(ActivationTiming::DeclareAttackers) if s.step == Some(Step::DeclareAttackers) => {
+            Ok(())
+        }
+        Some(ActivationTiming::DeclareBlockers) if s.step == Some(Step::DeclareBlockers) => Ok(()),
+        Some(ActivationTiming::EndOfCombat) if s.step == Some(Step::EndOfCombat) => Ok(()),
+        Some(timing) => Err(TimingRequirement::ActivationWindow(timing)),
     }
 }
 

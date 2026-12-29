@@ -600,6 +600,8 @@ names! {
         Exact => "exact",
         /// The same objects in any order.
         Any => "any",
+        /// All listed objects must be present. Other objects may also be there.
+        Includes => "includes",
     }
 }
 
@@ -750,7 +752,7 @@ pub enum Assertion {
         zone: ZoneName,
         /// The object ids, in the setup ordering convention.
         contents: Vec<String>,
-        /// Exact order or any order.
+        /// Exact order, any order, or required membership.
         #[serde(default)]
         order: OrderMode,
     },

@@ -21,14 +21,7 @@ impl World {
     // CR 702.95a–e. Save both original controller and partner incarnation in
     // the permanent designation. Changing control of BOTH also ends the pair.
     fn pair_link(&self, id: ObjectId) -> Option<(PlayerId, ObjectId)> {
-        let Text(link) = self.permanents.get(id)?.designation(PAIRED)? else {
-            return None;
-        };
-        let (owner, other) = link.split_once(':')?;
-        Some((
-            PlayerId::new(owner.parse().ok()?),
-            ObjectId::new(other.parse().ok()?),
-        ))
+        crate::layers::statics::pair_link(&self.permanents, id)
     }
 
     fn controlled_creature(&self, id: ObjectId, controller: PlayerId) -> bool {
@@ -107,6 +100,7 @@ impl World {
                 Some(Text(format!("{}:{}", controller.get(), partner.get()))),
             );
         }
+        self.refresh_counts()?;
         self.check_action()?;
         self.detect_events(&[source, other].map(|id| {
             TriggerEvent::new(vec![EventKind::DesignationGained]).with_object(Some(id), Some(id))
@@ -470,6 +464,18 @@ impl DesignationHost for World {
                 s.clear_designation(key);
             }
         }
+        if matches!(
+            key,
+            "EnduringStory"
+                | "citysBlessing"
+                | "completedDungeon"
+                | "monarch"
+                | "initiative"
+                | "speed"
+        ) && let Err(e) = self.refresh_counts()
+        {
+            self.play.error = Some(e);
+        }
     }
     fn set_object_designation(&mut self, id: ObjectId, key: &str, to: Option<DesignationValue>) {
         let result = if let Some(value) = to {
@@ -491,6 +497,12 @@ impl DesignationHost for World {
         };
         if let Err(e) = result {
             self.play.error = Some(failure(format!("{e:?}")));
+        } else if matches!(
+            key,
+            "Monstrous" | "Renowned" | "Suspected" | "solved" | "class.level.2" | "class.level.3"
+        ) && let Err(e) = self.refresh_counts()
+        {
+            self.play.error = Some(e);
         }
     }
     fn sourceless_mut(&mut self) -> &mut SourcelessTriggers {
@@ -510,6 +522,14 @@ impl DesignationHost for World {
     fn record(&mut self, change: DesignationChange) {
         use DesignationChange::*;
         let gained = TriggerEvent::new(vec![EventKind::DesignationGained]);
+        let named = |label: &str| {
+            gained.clone().with_field(
+                "kind",
+                crate::triggers::EventField::Value(fineprint_dsl::ability::FilterValue::Name(
+                    label.into(),
+                )),
+            )
+        };
         let e = match change {
             Venture { player } => TriggerEvent::new(vec![EventKind::Venture]).with_player(player),
             DungeonEntered { player, room, .. } => {
@@ -518,9 +538,11 @@ impl DesignationHost for World {
             }
             DungeonCompleted { player, .. } => {
                 self.set_player_designation(player, "completedDungeon", Some(Flag));
-                return;
+                // CR 309. A second completion is its own event even
+                // though the persistent designation was already set.
+                TriggerEvent::new(vec![EventKind::DungeonCompleted]).with_player(player)
             }
-            Monarch { to, .. } => gained.with_player(to),
+            Monarch { to, .. } => named("Monarch").with_player(to),
             InitiativeTaken { to, .. } => {
                 if let Some(t) = self.play.sourceless.fire(
                     to,
@@ -529,15 +551,29 @@ impl DesignationHost for World {
                 ) {
                     self.play.inherent.push(t);
                 }
-                gained.with_player(to)
+                named("InitiativeTaken").with_player(to)
             }
-            RingBearer { player, object } => gained
+            RingBearer { player, object } => named("RingBearer")
                 .with_player(player)
                 .with_object(Some(object), Some(object)),
-            SpeedChanged { player, .. } | RingTempted { player, .. } | CitysBlessing { player } => {
-                gained.with_player(player)
+            SpeedChanged { player, .. } => named("SpeedChanged").with_player(player),
+            RingTempted { player, .. } => named("RingTempted").with_player(player),
+            CitysBlessing { player } => named("CitysBlessing").with_player(player),
+            DayNight { from, to } => {
+                use crate::designations::DayNight::{Day, Night};
+                let flag = |value| {
+                    crate::triggers::EventField::Value(fineprint_dsl::ability::FilterValue::Bool(
+                        value,
+                    ))
+                };
+                // CR 732.1a. Becoming day from neither is not a switch.
+                named("DayNight")
+                    .with_field(
+                        "transition",
+                        flag(matches!((from, to), (Day, Night) | (Night, Day))),
+                    )
+                    .with_field("toNight", flag(to == Night))
             }
-            DayNight { .. } => gained,
             Other { value: None, .. } => return,
             Other { subject, key, .. } => {
                 let mut event = match subject {

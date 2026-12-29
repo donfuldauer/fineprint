@@ -544,13 +544,18 @@ impl World {
         use serde::Deserialize;
         let a = ReplacementAbilityAST::deserialize(node).map_err(reject)?;
         use fineprint_dsl::ability::{FilterValue, ShieldUses};
-        if a.matcher.event == EventKind::Enters {
+        let counter_modes = super::replacement::counter_modes(&a).is_some();
+        if a.matcher.event == EventKind::Enters && !counter_modes {
             for op in &a.replace_with {
                 if let ReplacementOp::ModifyEvent { set } = op {
                     let counter = matches!(set.get("counterKind"),Some(FilterValue::Name(k)) if !k.trim().is_empty());
                     let amount = set.contains_key("amount") || set.contains_key("counterCount");
                     let from = set.contains_key("counterCountFrom");
+                    let filtered = matches!(set.get("counterMultiplier"),Some(FilterValue::Name(n)) if matches!(n.as_str(), "MATCHING_PERMANENTS"|"MATCHING_GRAVEYARD"|"MATCHING_HAND"));
                     let valid = !set.is_empty()
+                        && filtered == set.contains_key("counterFilter")
+                        && set.contains_key("counterAggregate")
+                            == set.contains_key("counterAttribute")
                         && counter == (amount || from)
                         && !(from && amount)
                         && !(set.contains_key("amount") && set.contains_key("counterCount"))
@@ -559,14 +564,71 @@ impl World {
                             ("copyFrom", FilterValue::Name(n)) => {
                                 n == "SOURCE" && ctx.source.is_some()
                             }
-                            ("tapped", FilterValue::Bool(tapped)) => *tapped,
+                            ("grantKeyword", FilterValue::Name(n)) => matches!(
+                                n.as_str(),
+                                "flying"
+                                    | "haste"
+                                    | "first strike"
+                                    | "double strike"
+                                    | "trample"
+                                    | "reach"
+                                    | "vigilance"
+                                    | "menace"
+                                    | "deathtouch"
+                                    | "lifelink"
+                                    | "hexproof"
+                                    | "indestructible"
+                            ),
+                            ("beginDayIfNeither", FilterValue::Bool(true)) => {
+                                set.len() == 1
+                                    && matches!(
+                                        &a.matcher.affected,
+                                        EventSubject::Object(
+                                            fineprint_dsl::expr::ObjectSelectorAST::Ref(
+                                                fineprint_dsl::expr::ReferenceAST::SelfRef
+                                            )
+                                        )
+                                    )
+                            }
+                            ("tapped", FilterValue::Bool(_)) => true,
+                            ("prepared", FilterValue::Bool(flag)) => *flag,
+                            ("tapUnlessReveal", FilterValue::Predicate(_)) => set.len() == 1,
+                            ("counterFilter", FilterValue::Predicate(_)) => filtered,
+                            ("counterAggregate", FilterValue::Name(s)) => {
+                                filtered && fineprint_dsl::expr::AggregateOp::from_wire(s).is_some()
+                            }
+                            ("counterSourceKind",FilterValue::Name(s)) => filtered && !s.trim().is_empty()
+                                && matches!(set.get("counterAttribute"),Some(FilterValue::Name(attr)) if attr=="COUNTERS"),
+                            ("counterAttribute", FilterValue::Name(s)) => {
+                                filtered
+                                    && s != "MANA_SYMBOLS"
+                                    && fineprint_dsl::expr::AggregateAttr::from_wire(s).is_some()
+                            }
+                            ("tapUnlessPayLife", FilterValue::Int(n)) => *n > 0 && set.len() == 1,
                             ("counterKind", _) => counter,
                             ("amount" | "counterCount", FilterValue::Int(n)) => *n > 0,
                             ("counterCountFrom", FilterValue::Name(n)) => {
                                 matches!(n.as_str(), "X" | "CHOSEN_CHAPTER")
                             }
                             ("counterMultiplier", FilterValue::Name(n)) => {
-                                amount && n == "COLORS_SPENT_TO_CAST"
+                                amount
+                                    && (filtered
+                                        || matches!(
+                                            n.as_str(),
+                                            "COLORS_SPENT_TO_CAST"
+                                                | "LIFE_GAINED_THIS_TURN"
+                                                | "LIFE_LOST_THIS_TURN"
+                                                | "KICKER_PAID"
+                                                | "CREATURES_CONVOKED"
+                                                | "CREATURES_DIED"
+                                                | "MANA_SPENT_TO_CAST"
+                                                | "SOURCE_POWER"
+                                                | "SOURCE_TOUGHNESS"
+                                                | "SOURCE_SAME_COUNTERS"
+                                                | "TOTAL_HAND_SIZE"
+                                                | "MAX_OPPONENT_DRAW"
+                                                | "OPPONENT_LIFE_LOST"
+                                        ))
                             }
                             _ => false,
                         });
@@ -587,18 +649,21 @@ impl World {
             EventKind::Drawn => {
                 matches!(a.replace_with.as_slice(),[ReplacementOp::ModifyEvent{set}] if matches!(set.get("dredge"),Some(FilterValue::Int(n)) if *n>0) || matches!(set.get("drawSelection"),Some(FilterValue::Name(n)) if n=="LAND_OR_NONLAND"))
             }
-            EventKind::Enters => a.replace_with.iter().all(|op| match op {
-                ReplacementOp::Choose { choice, .. } => {
-                    choice.kind == fineprint_dsl::choice::ChoiceKind::CreatureType
-                }
-                ReplacementOp::ModifyEvent { set } => {
-                    set.contains_key("counterKind")
-                        || set.contains_key("copyFrom")
-                        || set.contains_key("controller")
-                        || set.contains_key("tapped")
-                }
-                _ => false,
-            }),
+            EventKind::Enters => {
+                counter_modes
+                    || a.replace_with.iter().all(|op| match op {
+                        ReplacementOp::Choose { choice, .. } => {
+                            choice.kind == fineprint_dsl::choice::ChoiceKind::CreatureType
+                        }
+                        ReplacementOp::ModifyEvent { set } => {
+                            set.contains_key("counterKind")
+                                || set.contains_key("copyFrom")
+                                || set.contains_key("controller")
+                                || set.contains_key("tapped")
+                        }
+                        _ => false,
+                    })
+            }
             _ => false,
         };
         if live && a.shield.is_none() {
@@ -608,6 +673,10 @@ impl World {
                     | (EventKind::ZoneChange, "from" | "to", FilterValue::Zone(_)) => true,
                     (EventKind::ZoneChange, "to", FilterValue::Name(n)) => n == "HAND_OR_LIBRARY",
                     (EventKind::Drawn, "player", FilterValue::Name(n)) => n == "CONTROLLER",
+                    (EventKind::Enters, "caster", FilterValue::Name(n)) => n == "CONTROLLER",
+                    (EventKind::Enters, "fromCasterHand", FilterValue::Bool(_)) => {
+                        matches!(a.matcher.filters.as_ref().and_then(|m|m.get("caster")),Some(FilterValue::Name(n)) if n=="CONTROLLER")
+                    }
                     (EventKind::Enters, "controller", FilterValue::Name(n)) => {
                         matches!(n.as_str(), "CONTROLLER" | "OPPONENT")
                     }
@@ -681,6 +750,7 @@ impl World {
                 _ => return Err(reject("unavailable replacement filter")),
             }
         }
+        let removal = super::replacement::prevention_counter(&a).map(str::to_owned);
         let mut consume = Vec::new();
         let mut shield = match a.shield.as_ref().map(|v| v.uses) {
             None => None,
@@ -717,6 +787,14 @@ impl World {
                     Some(("to", FilterValue::Zone(z))) => Modification::SetDestination(
                         crate::effects::destination("MODIFY_EVENT", *z).map_err(reject)?,
                     ),
+                    Some(("add", FilterValue::Int(n)))
+                        if matches!(
+                            a.matcher.event,
+                            EventKind::CountersPut | EventKind::DamageDealt
+                        ) =>
+                    {
+                        Modification::Amount(AmountOp::Add(*n))
+                    }
                     Some(("multiply", FilterValue::Int(n))) if *n >= 0 => {
                         Modification::Amount(AmountOp::Mul(*n))
                     }
@@ -734,6 +812,22 @@ impl World {
                     Some(("faceDown", FilterValue::Bool(b))) => Modification::SetFaceDown(*b),
                     _ => return Err(reject("unavailable replacement modification")),
                 })
+            }
+            [
+                ReplacementOp::Prevent { amount: None },
+                ReplacementOp::ModifyEvent { .. },
+            ] => {
+                let source = ctx
+                    .source
+                    .ok_or_else(|| reject("missing prevention source"))?;
+                let kind = removal.ok_or_else(|| reject("invalid prevention follow-up"))?;
+                Action::Prevent {
+                    then: vec![GameEvent::RemoveCounters {
+                        target: crate::events::CounterTarget::Object(source),
+                        kind,
+                        amount: 1,
+                    }],
+                }
             }
             [ReplacementOp::Prevent { amount }] => {
                 if let Some(expr) = amount {
@@ -857,10 +951,13 @@ mod tests {
         };
         for set in [
             json!({"counterKind":"charge","counterCountFrom":"unknown"}),
+            json!({"counterKind":"charge","counterCount":1,"counterAggregate":"MAX"}),
+            json!({"counterKind":"charge","counterCount":1,"counterMultiplier":"MATCHING_PERMANENTS",
+                "counterFilter":{"pred":"IS_CREATURE"},"counterAggregate":"MAX","counterAttribute":"unknown"}),
             json!({"controller":"unknown"}),
             json!({"copyFrom":"unknown"}),
             json!({"counterKind":"charge","amount":-1}),
-            json!({"tapped":false}),
+            json!({"tapped":null}),
             json!({"tapped":"unknown"}),
         ] {
             assert!(w.inject_replacement(&ctx, &entry(set)).is_err());
@@ -872,7 +969,11 @@ mod tests {
         let mut tapped = entry(json!({"tapped":true}));
         tapped["abilityId"] = json!("slow");
         w.inject_replacement(&ctx, &tapped).unwrap();
-        assert_eq!(w.play.injected_replacements.len(), 2);
+        // A later replacement can override the orientation to untapped.
+        let mut untapped = entry(json!({"tapped":false}));
+        untapped["abilityId"] = json!("ready");
+        w.inject_replacement(&ctx, &untapped).unwrap();
+        assert_eq!(w.play.injected_replacements.len(), 3);
         let mut shield = json!({
             "kind":"REPLACEMENT","abilityId":"shield",
             "shield":{"uses":"COUNTER_BACKED","counterKind":"shield"},

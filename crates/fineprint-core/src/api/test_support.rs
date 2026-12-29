@@ -61,6 +61,7 @@ pub(super) fn format(timeout: TimeoutPolicy) -> FormatConfig {
             max_main: None,
             max_sideboard: 0,
             max_copies: 5,
+            limited: false,
             basic_land_exempt: true,
             enforce_color_identity: false,
         },
@@ -98,6 +99,7 @@ pub(super) fn format(timeout: TimeoutPolicy) -> FormatConfig {
 /// A deck of `count` copies of `id`.
 pub(super) fn deck_of(id: &str, count: u32) -> DeckSubmission {
     DeckSubmission {
+        sticker_sheets: Vec::new(),
         command_zone: Vec::new(),
         main: vec![DeckEntry {
             card_def_id: id.to_owned(),
@@ -110,6 +112,7 @@ pub(super) fn deck_of(id: &str, count: u32) -> DeckSubmission {
 /// A deck of one copy of each fixture.
 pub(super) fn mixed_deck() -> DeckSubmission {
     DeckSubmission {
+        sticker_sheets: Vec::new(),
         command_zone: Vec::new(),
         main: [GREEN, RED, BLUE, WHITE, BLACK]
             .iter()

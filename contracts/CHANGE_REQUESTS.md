@@ -2328,3 +2328,2960 @@ Consumers affected: Rust code that builds a `ReplayLoadResult` literal or
 destructures it exhaustively must add the field. Binding clients may ignore the
 new member. Existing logs load as before; a prefix that was refused for a missing
 pin stays refused, until the match is recorded again.
+
+## CR-113 — Nested target slots, search options and payment branches
+Requested by: Fine Print ingestion   Kind: additive wire fields   Status: open
+
+Change: REQ-DSL-010 and REQ-ING-006. `CREATE_DELAYED_TRIGGER` and
+`REFLEXIVE_TRIGGER` accept optional `targets`, a nonempty list following the
+existing triggered ability slot rules. These slots belong to the new ability.
+The controller chooses those targets when putting the ability on the stack.
+`SEARCH_LIBRARY` accepts optional boolean `tapped` and `reveal` flags for
+battlefield entry and revealing the found cards. Both default to false.
+`UNLESS` accepts an optional nonempty `ifPaid` instruction list to run on
+payment. The required `body` runs on nonpayment and may be empty only with
+`ifPaid` present.
+
+Why: These cases require separate target selection, destination handling or
+payment outcomes. Combining them into the surrounding instructions changes
+the timing of choices and the result of the effect.
+
+Consumers affected: Rust instruction constructors and exhaustive matches
+must account for the new fields. Existing JSON, canonical encodings and
+dslVersion remain unchanged when they are absent. Older readers reject the
+new members. The live host rejects extensions until their execution paths
+are installed.
+
+## CR-114 — Optional Amass creature subtype
+Requested by: Fine Print ingestion   Kind: additive wire field   Status: open
+
+REQ-DSL-010 and REQ-ING-006. `AMASS` accepts an optional `subtype` naming
+a creature subtype from the rules vocabulary. It specifies the subtype
+of the Army token to create and the subtype an existing Army gains
+(CR 701.47a). Omission retains the Zombie default (CR 701.47d).
+
+The field lets an instruction distinguish the printed type from the
+default. Existing JSON and canonical bytes remain unchanged when omitted.
+Rust constructors and exhaustive matches must supply the new field.
+Older readers reject the extension.
+
+## CR-115 — Turn history, token abilities and search visibility
+Requested by Fine Print ingestion. Additive. Open.
+
+REQ-DSL-003, REQ-DSL-010, REQ-LOOP-001 and REQ-ING-006. The interpreter
+needs to identify members of the active team, players who declared
+attackers this turn and the highest number of spells any one player cast
+last turn. Retain attacking players at declaration and reset them on turn
+change. Track previous spell counts when definitions read them, including
+matches without day or night. Include nonempty histories in canonical
+state with distinct tags. Omit the additional bytes for matches without
+these observations. Preserve the existing day and night encoding.
+
+The interpreter gains defaulted player and turn queries. Condition
+facts let hosts expose history, leadership, designations and opposing
+players' permanent counts. Unavailable facts return None. A defaulted
+trigger query tests damage from a particular source earlier this turn.
+Effect hosts may publish a reveal during a search. Token hosts may register
+compiled, copiable abilities from an inline token template. A host that
+cannot register such abilities must reject that template before creation.
+Existing implementations can continue using the default methods.
+
+## CR-116 — Shared permanents for trial casts
+Requested by Fine Print ingestion. Additive. Open.
+
+REQ-ING-010, REQ-ING-010a, REQ-TEST-001. Expose the ordered list of
+synthetic permanents used by a trial cast from the support plan. Each
+entry supplies its label, sealed definition, seats, tapped and face-down
+status, initial counters and initial attachment. Preserve the first-target accessors.
+The existing scenario format represents the full setup. No trial-only
+definition is included in a distributed card database.
+
+The previous single target could not represent a required selection of
+several distinct objects, two different controllers, or a permanent
+that must start attached to something. Registration and exported tests
+must make the same preparations and check targets normally.
+
+## CR-117 — Through the end of the controller’s next turn
+Requested by Fine Print ingestion. Additive wire tag. Open.
+
+REQ-DSL-010, REQ-LOOP-001. Add the duration
+`UNTIL_END_OF_YOUR_NEXT_TURN`, an expiry hook containing the player and
+creation turn, and a cleanup observation with active players and turn
+number. A grant must survive the creation turn and the following turn's
+beginning. It expires at cleanup of that player's first subsequent
+turn, including an extra or shared turn. The host emits the qualified
+cleanup observation. Ordinary end-of-turn hooks accept both observations.
+
+The additional hook uses canonical tag 8. Existing duration encodings,
+hook tags and replay bytes are unchanged. Older readers reject the new
+duration. Rust consumers matching the enums exhaustively must account
+for these variants.
+
+## CR-118 — Crime and mana expenditure occurrences
+Requested by Fine Print ingestion. Additive DSL minor change. Open.
+
+REQ-DSL-006, REQ-EVENT-002, REQ-CAST-002. Append `CrimeCommitted`
+(`CRIME_COMMITTED`) and `ManaExpended` (`MANA_EXPENDED`) to the event
+set. Both name the acting player. One announcement with any number
+of qualifying targets commits one crime. Changing targets or copying
+a spell on the stack does not announce a new cast. A spell cast from
+a copy of a card follows the ordinary cast path.
+
+For expenditure, the positive integer filter `threshold` selects
+the occurrence where cumulative mana spent to cast spells this turn
+first reaches that amount. A payment crossing multiple thresholds
+can satisfy multiple matchers. Neither mana spent on other actions
+nor nonmana payments contribute.
+
+Existing wire names, ordering and canonical encodings are unchanged.
+Older readers reject the new names. Exhaustive Rust consumers must
+handle the two additional variants.
+
+## CR-119 — Publish DSL version 2.1
+
+Requested by Fine Print ingestion. Open.
+
+REQ-DSL-001, REQ-DSL-006, REQ-API-002. Write 2.1 on newly generated
+definitions and report that version through the engine API. The additional
+trigger event kinds, optional instruction fields and duration in CR-113
+through CR-118 expand the closed wire vocabulary. Existing 2.0 records
+retain their version and hash. Continue to reject incompatible major
+versions and unknown instructions. Older engines require an update to
+read the new variants.
+
+## CR-120 — Mandatory additional payment alternatives
+
+Requested by Fine Print ingestion. Additive DSL minor change. Open.
+
+REQ-DSL-008, REQ-CAST-001, REQ-CAST-002. An `ADDITIONAL_COST_REQUIRE`
+on a spell may include a nonempty typed `fallbackCost` list, paired with
+a nonempty `cost` list. The rule is the only effect of a static ability
+functioning on the stack. It has `optional: false` and its keyword is
+`ADDITIONAL.` followed by that ability's identifier.
+
+The existing additional-payment selection represents the choice between
+these lists. Selecting the slot pays `cost`. Otherwise the caster pays
+`fallbackCost`. Exactly one list is locked before payment. The selection
+does not use the spell's alternative-cost slot.
+
+Absent fields leave existing encodings unchanged. Rust struct literals
+must specify `fallback_cost`. Older readers may treat the field as opaque,
+so a card using it requires the updated rules engine.
+
+## CR-121 — Players associated with an object
+
+Requested by Fine Print ingestion. Open. REQ-DSL-003, REQ-ARCH-002.
+
+Add the references `CONTROLLER_OF` and `OWNER_OF` with one member `of`
+naming an object reference. The object can be a source, target, attachment,
+bound, chosen, linked or remembered object. The relation cannot be nested
+or applied to an explicitly player-only reference. Retain the target slot
+and variable binding inside the reference for ordinary linting. Use the
+object's last known characteristics when it leaves during resolution.
+An object without a controller, an unavailable target, or a player who
+left yields no such recipient. Existing encodings are unchanged.
+
+## CR-122 — Control follows the source of a continuous effect
+
+Requested by Fine Print ingestion. Open. REQ-DSL-008, REQ-LAYER-002,
+REQ-LAYER-005, REQ-CORE-006.
+
+A characteristic modification with op `SET_SOURCE_CONTROLLER` and no
+parameters belongs to layer 2 (CR 613.1b). For a static effect use the
+controller of the source as evaluated at this step of layer 2. Read it
+once for the entire affected set. Use that same rule when testing
+dependency order (CR 613.8a). A change of the source's controller can
+change what the effect does even when the affected set stays the same.
+Use the stored controller for a resolved effect or if no source controller
+is available.
+
+Append `LayerModification::SetSourceController` with canonical tag 18
+and no payload, add its state wire variant and expose
+`SET_SOURCE_CONTROLLER` in API inspection. The existing
+`SetController` still names a fixed player. Existing encodings stay
+unchanged. Readers need the new variant for states that use this effect.
+
+## CR-123 — Activation windows for upkeep and combat
+
+Requested by Fine Print ingestion. Additive DSL minor change. Open.
+
+REQ-DSL-007, REQ-DSL-013, REQ-CAST-001. Extend `ActivationTiming` with
+`YOUR_UPKEEP`, `UPKEEP`, `OPPONENT_UPKEEP`, `YOUR_TURN_BEFORE_ATTACKERS`,
+`DECLARE_ATTACKERS`, `DECLARE_BLOCKERS` and `END_OF_COMBAT`. These
+windows require the specified step or the part of the controller's turn
+before the declare attackers step. They do not require an empty stack.
+
+Existing encodings retain their meaning. Old readers must reject the new
+values. The action generator reports an unmet new timing as
+`TimingRequirement::ActivationWindow` carrying the required timing.
+
+## CR-124 — Targeting history by player
+
+Requested by Fine Print ingestion. Additive. Open.
+
+REQ-EVENT-002, REQ-CAST-002, REQ-LOOP-001, REQ-NFR-006. The boolean
+`firstByController` filter on `BECAME_TARGET` observes the first time
+each object becomes a target of a spell or ability controlled by that
+player in the turn. Count actual target changes as well as announcements.
+An object appearing in several slots of one announcement counts once.
+Changing control does not reset a record. A new incarnation has a new id.
+
+For matches with a reader, clear the history when a turn starts and
+include it in loop comparisons. When nonempty, encode the literal bytes
+`targeted-by-this-turn` after the attacking-player history and before
+speed history, followed by a canonical map from player ids to sets of
+object ids in ascending order. Empty maps add no bytes. This history is
+private to the engine and does not appear in public choices.
+
+## CR-125 — Attack counts and power at declaration
+
+Requested by Fine Print ingestion. Additive. Open.
+
+REQ-CORE-006, REQ-LAYER-003, REQ-LOOP-001, REQ-NFR-006. CR 508.1,
+508.4, 608.2i. A declaration records each attacking incarnation, its
+controller and the directly attacked player, if any. A creature attacking
+a permanent has no direct player target. A creature put onto the battlefield
+attacking did not attack. Count distinct attackers and attacked opponents
+over the turn. Sum the declared power for each controller separately
+each combat. Later control changes and zone changes do not revise these
+facts. The engine tracks only facts read by the match.
+
+Include both histories in loop comparisons. Before the attacking-player
+history encode nonempty histories in order. Write the literal bytes
+`attack-history` followed by the canonical sorted set of triples of object
+id, player id and optional player id. Write `attack-power` followed by the
+canonical map of player id to optional signed power. An indeterminate sum
+is absent. Empty histories add no bytes.
+Clear both at the next turn and the power map at end of combat.
+
+## CR-126 — A single untap step for one or more permanents
+Requested by Fine Print ingestion. Additive rule parameters. Open.
+
+REQ-DSL-010, REQ-ING-006. A resolved UNTAP_RULE with untaps=false,
+objects and nextUntap=OBJECT_CONTROLLER or CONTROLLER places a restriction
+on each identified permanent. The former applies to that permanent's
+controller, the latter to the effect's controller. The next applicable untap
+step consumes it even if nothing untaps. The host stores the restriction
+on each affected object, independently of the source, in the existing
+designation store. PERMANENT denotes no additional calendar expiry. No
+new duration variant, event, public field or encoding is required. Existing
+untap rules and exertion continue to use their own timing.
+
+## CR-127 — Power-up activation body
+
+Requested by Fine Print ingestion. Additive keyword parameter. Open.
+
+REQ-DSL-014, REQ-CAST-001, REQ-ING-006. `POWER_UP` can carry an optional
+`ability` parameter containing a typed activated ability in addition to
+the required `cost`. Its single mana cost agrees with the declared cost.
+The ability must have a nonempty effect, no other source zone, no extra
+limits and no loyalty or mana classification. The expansion supplies its
+identifier and once-per-game limit. Target slots, conditions and timing
+are preserved. The source's mana cost reduces only that activation during
+the turn the permanent entered.
+
+Cost-only instances remain readable. They still lack a playable effect,
+so the host rejects them. Older readers reject the new parameter.
+
+## CR-129 — Casting outside sorcery timing
+
+Requested by Fine Print ingestion. Additive. Open.
+
+REQ-CORE-006, REQ-CAST-001, REQ-LOOP-001, REQ-NFR-006. CR 307.5a,
+514.3a, 603.7. Record only spells with a cleanup sacrifice clause
+cast outside the sorcery window. On leaving the stack remove the
+spell id. If the spell became a permanent, schedule its one-shot
+trigger through the delayed trigger registry. A countered spell
+and a spell copy that was never cast do not schedule a trigger.
+
+Include this set in loop comparisons. Immediately before the optional
+attack history, encode the literal bytes `cleanup-spells` followed by
+the canonical ascending set of stack object ids. An empty set adds
+no bytes. This field is private and has no effect on player choices.
+
+## CR-130 — Pinned digital definitions in trial casts
+Requested by Fine Print ingestion. Additive smoke planning API. Open.
+
+REQ-ING-010, REQ-ING-010a, REQ-FMT-004. Share
+`support::smoke::digital_dependencies(&CardDefinitionDSL)` between the
+registrar and exported scenario generator. Return the distinct external
+definition IDs required by named digital actions in any branch. A self
+reference remains local. Reject malformed IDs and require a sealed
+dependency, independent of the order of distinct definitions in the batch.
+Only the referenced definitions belong in the trial catalog. No native
+instruction wire format, database schema or game-state encoding changes.
+
+## CR-131 — Triggered mana in payment previews
+
+Requested by Fine Print ingestion. Additive output member. Open.
+
+REQ-CAST-001, REQ-API-002, REQ-ING-009. Add `ManaOutput.triggered` as
+an ordered vector of fully attributed mana units. The constructor supplies
+an empty vector. Append these units after the activating source's output
+when scoring and simulating automatic payment. Preserve the triggered
+source, snow qualification, spending restrictions and riders separately.
+The live host uses the same accounting for immediate mandatory mana
+triggers (CR 605.1b, 605.4a). No new choice payload or wire field.
+
+## CR-134 — Explicit game results during resolution
+
+Requested by Fine Print gameplay. Additive native registry entry and API
+reason. Open.
+
+REQ-DSL-015, REQ-API-002. Register `native.game.result@1` with a strict
+player selector and outcome WIN or LOSE. It declares no continuous
+effects or layers. The live host checks prohibitions and resolves all
+affected seats at once. Add GameOverReason::Effect after Draw to retain
+the existing canonical ordinals. Simultaneous losses with no remaining
+player use Draw. A nonterminal loss still follows the existing departure
+procedure. Invalid parameters fail through the ordinary native error path.
+
+## CR-128 — Battlefield entries this turn
+
+Requested by Fine Print ingestion. Additive. Open.
+
+REQ-DSL-003, REQ-CORE-006, REQ-EVENT-002, REQ-LOOP-001. CR 400.7,
+603.4, 603.6a, 603.10. Add `PERMANENTS_ENTERED_THIS_TURN` to
+`HISTORY`, with the same optional `where` predicate as
+`CREATURES_DIED_THIS_TURN`. Count each actual entrant, including tokens.
+Evaluate its characteristics and controller immediately after the event.
+Changes of control, later departures and a new incarnation do not rewrite
+earlier observations. All members of a simultaneous batch count before
+checking intervening conditions.
+
+The interpreter environment exposes these private views as a borrowed
+slice, empty by default. Matches with a reader retain them until the next
+turn and compare them for loops. In the checkpoint, directly before speed
+history, a nonempty sequence adds the literal bytes
+`permanents-entered-this-turn`, its canonical length and the views in
+event order. Encode fields in ObjectView declaration order, omitting the
+constant battlefield zone and using the LKI characteristic encoding.
+The views are never sent to players. Empty history adds no bytes.
+
+## CR-132 — Exile on a battlefield departure this turn
+
+Requested by Fine Print ingestion. Additive. Open.
+
+REQ-DSL-010, REQ-EVENT-001, REQ-ING-006. CR 400.7, 514.2, 611.2,
+614.1, 616.1, 700.4. A resolved ZONE_RULE with action EXILE_IF_DIES,
+objects and duration UNTIL_END_OF_TURN marks the selected permanent
+incarnations with the designation exileIfDies. For each marked permanent
+a proposed move from battlefield to graveyard has a replacement changing
+the destination to exile. Use the ordinary replacement ordering, including
+state-based actions. Changes of controller or abilities do not remove the
+mark. The mark expires on departure or in cleanup, including for phased
+out permanents. Existing canonical designation encoding applies.
+
+## CR-136 — Per-mode limits for triggered abilities
+
+Requested by Fine Print ingestion. Additive. Open.
+
+REQ-DSL-005, REQ-DSL-008, REQ-EVENT-002, REQ-CORE-006, REQ-LOOP-001.
+CR 400.7, 603.3b–d, 700.2. On a triggered ability, the optional mode
+set member `oncePer` is `TURN` or `OBJECT`. Each mode can be chosen once
+per turn or once for this instance of the source, respectively. Ordinary
+spell and activated mode sets reject the field. Absence preserves existing
+behavior. The placement environment reports prior choices, defaulting
+to no history. Include earlier choices in the current placement. A mode
+is used on announcement, even if the ability never resolves. A change
+of control does not clear choices. A new incarnation starts fresh.
+
+Include these records in loop comparisons. Before speed history encode
+nonempty history as the literal bytes `trigger-modes-chosen` then a canonical
+map keyed by (source object id, ability instance id, zero-based mode index)
+whose boolean is true for TURN. Discard turn entries at the start of the
+next turn. Empty history adds no bytes. Do not expose this internal map
+through the public state or choice payloads.
+
+## CR-138 — Choosing cards in a single graveyard
+
+Requested by Fine Print ingestion. Additive wire extension. Open.
+
+REQ-DSL-005, REQ-CAST-001, REQ-CAST-003, REQ-EVENT-002, REQ-NET-003.
+A target slot with optional boolean singleGraveyard set to true requires
+an exclusively GRAVEYARD selector. All selections for that slot must be
+from one graveyard. Other slots are independent. Keep normal per-target
+legality checks at resolution. Pending CHOOSE_TARGETS slots can carry
+groups of legal targets. A nonempty list requires the entire selection
+to be contained in one group. Retained targets for a copy may appear in
+the groups. Groups contain only references already visible in legal or
+current. The wire member groups is absent for unrestricted slots.
+
+Keep the canonical bytes of all existing target slots. For grouped
+slots, between max and legal, write the previously unused length escape
+0xffffffff followed by u64 zero and the canonical vector of groups in
+deterministic order. Normal lengths that use the escape have a following
+u64 value of at least 0xffffffff.
+
+## CR-137 — Counter placement restrictions
+
+Requested by Fine Print ingestion. Additive. Open.
+
+REQ-DSL-010, REQ-DSL-013, REQ-CORE-006, REQ-LAYER-003. CR 101.2,
+118.3, 122.5, 122.6. Add the default EffectHost method
+`can_put_counter(object, kind)` returning true. The MOVE_COUNTERS
+instruction consults the destination before removing anything from the
+source. A game host can restrict placement by object and kind, including
+costs and counters placed as a permanent enters. The existing open
+PROHIBITION rule uses action PUT_COUNTERS, an object or player selector
+and an optional counterKind. Omission of counterKind covers all kinds.
+No new state, wire encoding or exposed information.
+
+## CR-140 — Spell origin predicates
+
+Requested by Fine Print ingestion. Additive. Open.
+
+REQ-DSL-003, REQ-ING-009, REQ-CAST-002, REQ-CORE-003. CR 400.7d,
+601.2a, 601.2i, 707.10. The interpreter environment may return the
+zone id from which a source was cast, defaulting to no known origin.
+A permanent can use the move of the specific spell that became it.
+Do not follow later changes of zone. A copy without a cast has no
+origin. No private object identity is disclosed.
+
+Reserve numeric MEMORY keys source.castFromGraveyard,
+source.castFromOwnGraveyard, source.castFromExile, source.castFromHand,
+source.castOutsideHand, source.castFromLibrary and source.castFromCommand.
+They return one if the known origin matches and zero otherwise. The hand
+and own graveyard tests refer to the evaluating controller's zones.
+Unknown origin never satisfies the outside-hand test.
+
+## CR-141 — Exerting a permanent
+
+Requested by Fine Print ingestion. Additive DSL minor change. Open.
+
+REQ-DSL-006, REQ-CORE-006, REQ-LAYER-003, REQ-EVENT-002. CR 508.1g,
+607.2h, 701.43. Append `Exerted` (`EXERTED`) to the event set.
+The occurrence identifies the permanent and the exerting player. For
+an optional ATTACK_COST with keyword EXERT, a linkId and no separate
+cost, the player can choose to exert the attacking source. The resulting
+event carries paidCost equal to that linkId. Only the linked payment
+can satisfy a trigger requiring that value. Exerting in another way
+emits the general occurrence without paidCost. Declining emits nothing.
+
+Existing encodings remain unchanged. Older readers reject the new event
+name. Exhaustive Rust consumers must handle the appended variant.
+
+## CR-144 — Optional payments that create a reflexive trigger
+
+Requested by Fine Print ingestion. Additive. Open.
+
+REQ-DSL-010, REQ-ING-009, REQ-EVENT-002. CR 118.12, 603.12, 603.3d.
+REFLEXIVE_TRIGGER takes exactly one of the existing nonempty
+ifActionTaken instruction array or a nonempty payment cost array.
+For a payment, ask the controller whether to pay once during resolution.
+Declining or being unable to pay creates no trigger. Successful payment
+queues exactly one trigger independent of the events making up the cost.
+Choose its targets at placement, never on the original spell or ability.
+The action form and its occurrence counting are unchanged. Existing
+documents serialize identically.
+
+## CR-142 — Stack targets and counter destinations
+
+Requested by Fine Print ingestion. Additive. Open.
+
+REQ-DSL-005, REQ-DSL-010, REQ-CAST-001, REQ-CAST-002. CR 113.9,
+115.5, 118.12a, 400.3, 405.4, 608.2b, 701.6a-b. TargetSlotAST
+accepts optional stackKind SPELL, ACTIVATED, TRIGGERED, ABILITY, or
+SPELL_OR_ABILITY on a stack-only selector. This includes ability
+instances without associated zone cards. Recheck membership and
+controller on resolution. Preserve the original cost and source.
+
+COUNTER_SPELL adds optional abilities for explicit ability counters,
+destination EXILE, HAND, LIBRARY_TOP or LIBRARY_BOTTOM for spells,
+and genericUnless for a computed generic payment in place of unless.
+The two payment forms are mutually exclusive. A direct destination
+is not a second zone change after countering. The host can identify
+and cancel stack abilities. Card-only effect hosts see none.
+
+## CR-146 — Printed activation permission
+
+Requested by Fine Print ingestion. Additive. Open.
+
+REQ-DSL-007, REQ-ING-006, REQ-CAST-001. CR 602.2, 602.2a, 602.5.
+An activated ability may specify `activators` as `ANY_PLAYER` or
+`OPPONENTS`. Omission keeps the controller or owner rule. This form
+is for ordinary battlefield activations with mana or life costs.
+The source keeps its controller. The activator pays and controls
+the ability on the stack. ActivationFacts.permitted_activators is
+the optional list of players permitted by the printed clause.
+An empty list permits nobody. Ordinary timing and usage limits apply.
+
+## CR-149 — Trigger suppression and additional occurrences
+
+Requested by Fine Print ingestion. Additive DSL minor change. Open.
+
+REQ-DSL-008, REQ-DSL-013, REQ-EVENT-002. CR 603.2c–d, 603.10.
+Append `TriggerRule` (`TRIGGER_RULE`) to the rule set. The trigger
+procedure reads `action` (`SUPPRESS` or `ADDITIONAL`), optional event
+`kinds`, optional `causes` selector and optional `objects` selector on
+the permanent with the ability. Suppress matching events before grouping.
+Each applicable additional rule contributes once to each resulting group,
+never to an additional occurrence, a delayed trigger or a reflexive
+trigger. Each occurrence respects the ability's own limits.
+
+Existing encodings remain unchanged. Older readers reject the new rule
+name. Exhaustive Rust consumers must handle the appended variant.
+
+## CR-150 — Selectors for cards with a stated name
+
+Requested by Fine Print ingestion. Open. REQ-DSL-003, REQ-ING-006,
+REQ-ING-008. CR 201.2a, 701.23b, 702.124j. Add HAS_NAME with a value
+of type WordRef to the existing predicate set. Test membership in
+the object's current English names. An object with no names never
+matches. The existing shape and bytes of other predicates do not
+change. Named searches still use hidden-zone search rules, the
+searching player chooses, and the library is shuffled after a search.
+
+## CR-147 — Combat and turn declaration history
+
+Requested by Fine Print ingestion. Additive. Open.
+
+REQ-EVENT-002, REQ-ING-009, REQ-CORE-006. CR 508.1, 508.4, 509.1,
+509.4, 603.4. Preserve the identities of declared attackers and
+blockers for HAS_DESIGNATION conditions attackedThisCombat,
+blockedThisCombat and blockedThisTurn. These complement attackedThisTurn.
+Putting a creature into combat is not declaring it. Changing controllers
+does not change the declaring object. Reentry produces a new identity.
+The optional combat-declarations checkpoint section precedes lands,
+encoding a sorted map of the requested facts to sorted object IDs.
+Omit it when empty. Combat facts expire as combat ends and turn facts
+expire on the next turn. No change to the ability wire format.
+
+## CR-151 — Entering and becoming prepared
+
+Requested by Fine Print ingestion. Open. REQ-DSL-009, REQ-DSL-010,
+REQ-SBA-001, REQ-ING-006. CR 723.3a-c, 702.26b-c, 704.5e. Reuse
+MODIFY_EVENT's entry map with a boolean prepared field set to true.
+SET_DESIGNATION on SELF with kind prepared sets or clears the
+designation. Preparing a permanent without a prepare spell or
+preparing one twice has no effect. The prepared permanent's
+controller creates exactly one linked copy in exile as the permanent
+becomes prepared or phases in prepared. Other keywords and wire
+documents are unchanged.
+
+## CR-153 — Loss of card types in layer four
+
+Requested by Fine Print ingestion. Additive engine change. Open.
+
+REQ-ING-008, REQ-LAYER-001, REQ-LAYER-003, REQ-LAYER-005.
+CR 205.1a, 205.3d, 613.1d. Append `RemoveCardTypes` with a sorted set of
+card type names to `LayerModification` and its snapshot form. Layer four
+applies the subtraction to the live card types. Retain other types and
+supertypes, and retain subtypes still shared with a remaining type.
+The static operation `REMOVE_CARD_TYPES` takes `cardTypes`.
+
+Canonical tag 19 is new. Earlier assignments and previously representable
+snapshots are unchanged. Exhaustive Rust consumers must handle the
+appended variant. Old readers cannot consume a snapshot containing it.
+
+## CR-148 — Blight and mill as costs
+
+Requested by Fine Print ingestion. Additive. Open.
+
+REQ-DSL-007, REQ-ING-006, REQ-CAST-001, REQ-CAST-002. CR 118.3,
+601.2h, 602.2b, 605.1a, 701.17, 701.68. Add BLIGHT and MILL cost
+nodes with a required amount expression. Blighting places that
+many -1/-1 counters on one creature the payer controls and then
+records the keyword action. Milling requires sufficient library
+cards, is paid late in library order and disqualifies an activated
+ability from being a mana ability. CostHost adapters without the
+corresponding operation refuse payment.
+
+## CR-152 — Printed leader eligibility and pregame markers
+
+Requested by Fine Print ingestion. Open. REQ-FMT-002, REQ-ING-006.
+CR 103.6a, 702.124j-m, 903.3a. The pregame host consumes the existing
+BEGIN_ON_BATTLEFIELD marker. A printed permission to designate this
+card as leader emits LEADER_ELIGIBLE and must set leaderEligibility.
+The format reads that field before the game. CHOOSE_A_BACKGROUND,
+DOCTORS_COMPANION and PARTNER_WITH use their existing format keys.
+PARTNER_WITH has one required string parameter with. It also creates
+a targeted optional library search on entry. No source tags alone
+may confer eligibility or confer a search ability.
+
+## CR-154 — Additive color changes
+
+Requested by Fine Print ingestion. Open. REQ-DSL-008, REQ-LAYER-001.
+CR 105.3, 205.1a-b, 611.2c, 613.1d-g, 613.4b. ADD_COLORS on layer
+5 takes the same colors array as SET_COLORS and maps to the existing
+AddColors modification. It preserves prior colors. An effect setting
+only creature subtypes preserves unrelated subtypes. Previous wire
+encodings are unchanged.
+
+## CR-155 — Search, shuffle and put on top
+
+Requested by Fine Print ingestion. Additive. Open.
+
+REQ-DSL-010, REQ-ING-006, REQ-ING-010, REQ-CORE-006. CR 701.23,
+701.24b, 401.4. Add optional boolean `shuffleFirst` to SEARCH_LIBRARY.
+Absent or false preserves current behavior. True requires `LIBRARY` and
+`TOP` without tapped entry. Search and reveal as requested, shuffle only
+the remaining cards, and put the found cards on top in chosen order.
+The searcher knows their positions. All players know them when revealed.
+An empty selection still shuffles. The host hook
+`EffectHost::shuffle_except_top` defaults to the existing shuffle for empty
+selections and an explicit error for nonempty ones. Existing constructors
+use `shuffle_first: None`, retaining their wire bytes.
+
+## CR-156 — Proposal-dependent activation costs
+
+Requested by Fine Print ingestion. Open. REQ-CAST-001, REQ-LAYER-003.
+CR 601.2c, 601.2f, 602.2b, 702.6. ActivateState::refresh_activation_costs
+receives the request and completed proposal within the reversible activation
+transaction before the reduction order and total cost are fixed. Its default
+does nothing. Hosts can retain only reductions or taxes applicable to the
+announced targets. Existing wire data and independent cost stages are unchanged.
+
+## CR-157 — Aura hosts outside the battlefield
+
+Requested by Fine Print ingestion. Open. REQ-ZONE-001, REQ-CAST-002,
+REQ-SBA-001. CR 303.4a-d, 400.7, 701.3d and 702.5a-c.
+AttachTarget::Card(ObjectId) records a public graveyard object with canonical
+tag 0x02. Existing permanent and player encodings are unchanged. The wire
+view uses the existing public object reference. Only a card in a graveyard
+can be selected for this variant. A zone change severs the attachment even
+if the same physical card immediately returns. Enchant selectors can also
+check the presence of another Aura and the leader designation.
+
+## CR-158 — Selected counter costs
+
+Requested by Fine Print ingestion. Additive. Open.
+
+REQ-DSL-007, REQ-ING-006, REQ-CAST-001, REQ-CAST-002. CR 118.3,
+122.1, 601.2h and 602.2b. Add REMOVE_SELECTED_COUNTERS with required
+from selector, amount expression and among boolean, and optional nonempty
+kind. With among false, choose a single object holding enough counters.
+With among true, the payer may distribute the cost across matching
+objects. Without kind, any combination of kinds pays the required total.
+Resolve all choices before removing the counters simultaneously.
+CostHost adapters without this operation refuse positive payments.
+
+## CR-159 — Non-targeting selection at resolution
+
+Requested by Fine Print ingestion. Additive in DSL 2.1. Open.
+
+REQ-DSL-010, REQ-ING-009, REQ-ING-010, REQ-CORE-006. CR 115.10,
+608.2d, 608.2h, 609.3. Append `CHOOSE_FROM{choice,bind,body}` to the
+instruction catalogue, preserving all 72 existing names and their order.
+Require OBJECTS with SELECTOR candidates, a maximum and either minimum
+or upTo, a valid bound variable, and a non-empty instruction body.
+Evaluate the selector and bounds at resolution. The chooser selects
+distinct available identities in one request before any body effects.
+Run the body once with that immutable group bound locally, even for
+an empty group. Each action on the group remains simultaneous.
+A choice alone does not target the selected objects. Existing validation,
+hidden-choice, interruption, work-limit and replay rules apply.
+
+## CR-160 — Printed digital intensity and Chorus spells
+
+Requested by Fine Print ingestion. Open. REQ-FMT-004, REQ-ING-006.
+The opt-in ext.digital format adds STARTING_INTENSITY with one positive
+integer parameter initial, the digital spell subtype Chorus, and
+native.digital@1 INTENSIFY with group SELF, CHORUS or SAME_NAME.
+A read of MEMORY intensity uses the individual physical card's current
+edit, falling back to its own printed value. Group edits evaluate the
+controller's owned cards together across zones. Existing INTENSITY calls
+and their parameters are preserved. Ordinary type vocabulary validation
+does not admit Chorus. These are digital extension semantics only.
+
+## CR-163 — Aura token attachment on entry
+
+Requested by Fine Print ingestion. Additive. Open.
+
+REQ-SUB-001, REQ-DSL-010, REQ-ING-009, REQ-EVENT-001. CR 303.4f–g,
+303.7, 701.7b. CREATE_TOKEN accepts an optional `modifiers.attachedTo`
+object reference for Aura tokens. Fix one permanent as the host for
+this creation and duplicates made by replacement. Enchant restrictions
+and protection apply on entry. An absent or illegal host cannot be replaced
+by another choice. Ordinary Aura entry remains separate. A new
+`TokenHost::emit_attached_tokens` hook receives just the relevant batch
+and its fixed host, and defaults to an unsupported error.
+
+## CR-161 — Copying a selected object as a permanent enters
+
+Requested by Fine Print ingestion. Open. REQ-DSL-009, REQ-ING-006,
+REQ-EVENT-001, REQ-LAYER-001. CR 614.12, 616.1c, 707.2, 707.5, 707.9.
+The additive COPY_ENTRY replacement operation is restricted to a single
+COPY_ETB replacement on the entering object. Its unbounded selector uses
+one public zone (battlefield or graveyard). The affected player may decline
+an optional replacement. Apply the chosen object's layer-one copiable
+values with optional characteristic exceptions in except and additional
+permanent abilities in grants. The optional tapped flag modifies entry
+only. Existing copyFrom operations and wire encodings remain unchanged.
+
+## CR-162 — Damage prevention by source and by event
+
+Requested by Fine Print ingestion. Open. REQ-DSL-010, REQ-EVENT-001.
+CR 615.1a, 615.2, 615.7, 615.10 and 615.12.
+PREVENT.source restricts the prevention shield to the resolved set of
+object identities. The registry appends a tagged map of such restrictions
+when nonempty and preserves existing encodings when absent. For printed
+DAMAGE_DEALT prevention, combat and source predicate filters are checked
+on the proposed damage. A printed amount applies per event, independently
+of the shared remaining pool of a resolved shield.
+
+## CR-167 — Copiable token exceptions
+
+Requested by Fine Print ingestion. Additive. Open.
+
+REQ-OBJ-002, REQ-DSL-010, REQ-ING-009, REQ-CORE-006. CR 707.9a–d.
+Append `CopyException::RemoveSupertypes` (canonical tag 13) and
+the corresponding checkpoint variant. The open copy exception map
+accepts `removeSupertypes` to remove individual supertypes without
+affecting the rest. A token copy can also gain copiable abilities
+through `except.compiledAbilities`, in the same typed format as an
+inline token. The abilities use the new token's scope.
+
+## CR-165 — Aggregate a characteristic over selected objects
+
+Requested by Fine Print ingestion. Open. REQ-DSL-003, REQ-ING-006,
+REQ-CORE-001. CR 107.1b, 107.2, 608.2h. The additive value expression
+`AGGREGATE` takes `op` (SUM, MAX, MIN), `attr` (POWER, TOUGHNESS,
+MANA_VALUE) and an object `selector`. It reads each defined characteristic
+with the same selection and last-known information rules as DISTINCT.
+Preserve signed values, saturate the sum as for other arithmetic and
+return zero when there are no defined values.
+
+## CR-168 — Counted returns as a single payment
+
+Requested by Fine Print ingestion. Additive in DSL 2.1. Open.
+
+REQ-DSL-007, REQ-ING-006, REQ-CAST-001, REQ-CAST-002. CR 118.3,
+118.9, 601.2h and 602.2b. Allow an optional count expression on
+RETURN_TO_HAND. Without count the existing selector and one-object
+payment remain unchanged. With count choose that many distinct eligible
+permanents in a single selection. Apply one group movement to owners'
+hands. If insufficient objects are eligible, no partial payment occurs.
+
+## CR-170 — Simultaneous damage assignments
+
+Requested by Fine Print ingestion. Additive in DSL 2.1. Open.
+
+REQ-DSL-010, REQ-ING-006, REQ-CORE-006. CR 120.2b, 120.4, 608.2h, 700.1.
+Append DEAL_DAMAGE_GROUP to the instruction catalogue, keeping
+all existing names in order. Its body requires two or more DEAL_DAMAGE
+instructions, each without a division or choice. Fix all legal recipients,
+sources and amounts before any damage is dealt. Sum amounts from the same
+source to the same recipient and emit a single simultaneous event batch.
+
+## CR-171 — Copying and doubling counters
+
+Requested by Fine Print ingestion. Additive in DSL 2.1. Open.
+
+REQ-DSL-010, REQ-ING-009, REQ-EVENT-001, REQ-CORE-006. CR 122.8, 608.2h.
+Append `COPY_COUNTERS{from?, objects, kind?}` to the operation
+catalogue. Recipients use their own counter amounts when `from` is
+absent. Otherwise only a single source object supplies amounts,
+including its last known information on departure. With no such source
+nothing is put on the recipients. Omit `kind` for all positive amounts
+or supply one nonempty counter kind. Lock all amounts before additions
+and submit a single simultaneous batch without removing counters.
+
+## CR-173 — Exerting the source as an activation cost
+
+Requested by Fine Print ingestion. Additive in DSL 2.1. Open.
+
+REQ-DSL-007, REQ-ING-006, REQ-CAST-001, REQ-CAST-002. CR 118.3,
+601.2h, 602.2b, 701.43. Append EXERT_SOURCE to the cost catalogue.
+This node has no parameters. Exert the source for its payer. Tapping,
+if required, is a separate part of the same activation payment.
+An unsupported host or an absent source fails payment. A successful
+payment uses the same exert event and untap restriction as combat.
+
+## CR-172 — Search a library and a graveyard together
+
+Requested by Fine Print ingestion. Additive in DSL 2.1. Open.
+
+REQ-DSL-010, REQ-CORE-004, REQ-ING-009. CR 701.23a–e, 701.23i,
+701.24b, 401.4. Add optional boolean `includeGraveyard` to
+`SEARCH_LIBRARY`. Absent or false keeps the existing library-only behavior.
+True includes matching cards in the same player's graveyard in one decision
+with the same total bound. A public match counts toward the minimum unless
+the effect allows fewer cards. Exclude this option from `shuffleFirst`,
+which never moves its selected library cards into a new zone.
+When searching the library and/or graveyard, the player chooses the zones
+at resolution. Only searching the library calls the library search hooks
+and performs the subsequent shuffle. No new fields are emitted by old
+constructors.
+
+## CR-175 — Counter distribution
+
+Requested by Fine Print ingestion. Additive in DSL 2.1. Open.
+
+REQ-DSL-010, REQ-ING-009, REQ-CAST-001, REQ-EVENT-001. CR 601.2d,
+603.3d, 608.2b, 608.2d. Add `divided?:bool` to `PUT_COUNTERS` with the
+same division semantics as `DEAL_DAMAGE`. When absent or false, each
+recipient receives the full count as before. When true, count is a
+total and each selected recipient must receive at least one. Announce
+targeted divisions with the targets. Illegal recipients lose their
+shares without redistribution. Untargeted divisions are made during
+resolution. Apply the resulting additions simultaneously.
+
+## CR-177 — Optional simultaneous actions
+
+Requested by Fine Print ingestion. Additive in DSL 2.1. Open.
+
+REQ-DSL-010, REQ-API-002, REQ-ING-009. CR 101.4, 608.2d, 701.23i.
+An optional `bind` on MAY lets each player in the selector decide in APNAP
+order before a simultaneous action. Evaluate the body once with this
+scoped player group bound to those who opted in. Skip the body if nobody
+did. Absent `bind`, retain the existing single decision and serialization.
+
+## CR-179 — Battlefield entry modifiers for moves
+
+Requested by Fine Print ingestion. Additive in DSL 2.1. Open.
+
+REQ-DSL-010, REQ-ING-009, REQ-EVENT-001, REQ-CAST-002, REQ-CORE-006.
+CR 122.6, 400.7, 508.4, 603.6, 614.12. Extend `MOVE` with optional
+`entryCounters` (a nonempty map of nonempty counter kinds to value
+expressions) and optional boolean `attacking`. Counter amounts are
+evaluated once before moving. Positive amounts add to each specified
+entrant's counters on entry. A true flag puts each eligible entrant
+into combat attacking, without declaring an attacker. Both modifiers
+apply only to the requested objects that actually enter the battlefield.
+Reject non-battlefield destinations with entry counters or attacking
+enabled. Omitted modifiers preserve existing serialized forms.
+
+## CR-176 — A choice within the printed activation cost
+
+Requested by Fine Print ingestion. Additive in DSL 2.1. Open.
+
+REQ-DSL-007, REQ-ING-006, REQ-CAST-001, REQ-CAST-002. CR 118.3,
+601.2b, 601.2f-h, 602.2b. Append PAY_ONE_OF with an options array of
+two distinct costs. Each option is fixed mana, a positive fixed life
+payment or a fixed positive discard or sacrifice. A nonmana,
+nonloyalty activation can have one such node, at top level. The
+caster's existing alternative-cost index selects exactly one option.
+All other printed costs remain mandatory, and a missing or out-of-range
+selection cannot pay the cost. The ability remains one activation
+with one set of usage limits, targets and effects.
+
+## CR-180 — Choosing a creature type on resolution
+
+Requested by Fine Print ingestion. Additive in DSL 2.1. Open.
+
+REQ-DSL-008, REQ-DSL-010, REQ-LAYER-003, REQ-ING-006/008. CR 205.1a-b,
+205.3m, 608.2d, 611.2c, 613.1d. Reserve CHOOSE_CREATURE_TYPE within
+the existing opaque modification map for a resolved layer 4 CHAR
+effect. Its only parameter is the required boolean keep. Choose one
+creature subtype from the rules vocabulary during resolution. Apply
+ADD_TYPES if keep is true or SET_TYPES otherwise, setting only the
+creature subtype group and preserving unrelated subtypes. The
+affected objects and duration follow CREATE_CONTINUOUS_EFFECT. No
+new instruction, choice-response type or persistent source key.
+
+## CR-181 — Calculated base characteristics of a created token
+
+Requested by Fine Print ingestion. Additive in DSL 2.1. Open.
+
+REQ-DSL-010, REQ-DSL-011, REQ-ING-006. CR 107.3, 111.3, 608.2h, 701.7a.
+The existing open CREATE_TOKEN inline map accepts a strict
+ValueExpressionAST in power or toughness alongside the existing safe
+integer form. Registration decodes both operands. Evaluate both in the
+creating instruction's context before any token enters. Each resulting
+token carries fixed, copiable numbers for these characteristics. No
+new fields, choice type or token-definition encoding.
+
+## CR-183 — Required resolution payments
+
+Requested by Fine Print ingestion. Additive in DSL 2.1. Open.
+
+REQ-DSL-010, REQ-ING-009, REQ-CAST-002, REQ-CORE-006. CR 118.12, 608.2d.
+Extend `UNLESS` with optional boolean `mandatory`. When true,
+attempt the cost without a decline prompt and execute `ifPaid` on
+success or `body` otherwise. Require a single sacrifice, discard, return
+to hand, exile by count or counter removal of exactly one object or
+counter. These unit costs avoid partial execution of multiple required
+actions. Normal cost choices remain replayable. False and omission
+retain the optional payment procedure, with omission preserving the
+existing encoding.
+
+## CR-184 — Doubling power and toughness on resolution
+
+Requested by Fine Print ingestion. Additive in DSL 2.1. Open.
+
+REQ-DSL-008, REQ-DSL-010, REQ-LAYER-003, REQ-ING-006. CR 608.2h,
+611.2c, 701.10b-c. Reserve DOUBLE_POWER, DOUBLE_TOUGHNESS and
+DOUBLE_PT in the open modification map of a resolved, non-CDA layer
+7c CHAR effect with an explicit selector. They take no parameters.
+Sample all affected creatures before registering the group. Each
+receives its own signed change equal to the respective current value
+of each doubled characteristic. Store ordinary fixed MODIFY_PT parts
+with one shared timestamp and expiry. No new persistent operation.
+
+## CR-185 — Playing or casting during a later turn
+
+Requested by Fine Print ingestion. Additive in DSL 2.1. Open.
+
+REQ-DSL-010, REQ-CAST-001, REQ-ING-006. CR 305.1, 400.7, 400.7j,
+601.2a, 701.18b. Reserve three values of the existing optional
+PLAY_PERMISSION_GRANT.alsoAs string. CAST_ONLY withholds permission
+to play lands. PLAY_DURING_NEXT_TURN and CAST_DURING_NEXT_TURN
+require UNTIL_END_OF_YOUR_NEXT_TURN and apply only once the granting
+player's next turn has begun. The latter also withholds permission
+to play lands. The object ID, timing restrictions, other independent
+permissions, payment requirements and cleanup hook still apply.
+
+## CR-182 — Beholding an object as a cost
+
+Requested by Fine Print ingestion. Additive in DSL 2.1. Open.
+
+REQ-DSL-007, REQ-ING-006, REQ-CAST-001, REQ-CAST-002. CR 118.3,
+601.2h, 602.2b, 701.4. Append BEHOLD to the cost catalogue. Require
+a selector testing the printed quality in HAND and BATTLEFIELD,
+without a count or ordering, and a boolean exile. The payer chooses
+exactly one matching card in their hand to reveal or one matching
+permanent they control. If exile is true, move that same object to
+exile as part of payment. CostAction::Behold carries this flag to the
+host. Evaluate any test of the object's quality at payment time.
+
+## CR-186 — Reveal or exile a library prefix until a condition is met
+
+Requested by Fine Print ingestion. Additive in DSL 2.1. Open.
+
+REQ-DSL-010, REQ-ING-006, REQ-API-002. CR 400.7j, 608.2c,
+608.2h, 609.3, 701.13a, 701.20a-b. Append LIBRARY_UNTIL with
+required player, filter (PredicateAST) and nonempty body, optional
+count (ValueExpressionAST, default one) and exile (boolean, default
+false). Process the named player's library from the top through the
+requested number of matches, or exhaustion. Reveal each card or
+exile it face up and test the surviving exile object. Never inspect
+the next card after the bound. The nested body runs once with local
+object lists $libraryBatch, $libraryMatched and $libraryOther for
+the processed cards, matches and nonmatches. An empty library binds
+three empty lists. A nonpositive count processes no cards. Restore
+any shadowed variables when leaving the body.
+
+## CR-187 — Turn-scoped delayed triggers
+
+Requested by Fine Print ingestion. Additive in DSL 2.1. Open.
+
+REQ-DSL-010, REQ-ING-009, REQ-EVENT-002, REQ-CORE-006. CR 603.7a–c,
+400.7, 500.1, 514.3a. Extend `CREATE_DELAYED_TRIGGER` with optional
+boolean `thisTurn`. True limits detection to the remainder of this turn,
+including additional cleanup steps. Already queued instances survive.
+`oneShot` independently controls whether the first match consumes the
+registration. Captured objects retain their original identities. False
+and omission retain unrestricted timing. Omission preserves the existing
+wire representation and replay state.
+
+## CR-189 — X-dependent target counts
+
+Requested by Fine Print ingestion. Additive in DSL 2.1. Open.
+
+REQ-DSL-005, REQ-CAST-001, REQ-EVENT-002, REQ-ING-009. CR 107.3a,
+107.3f, 107.3j, 601.2b–c, 603.3d, 707.2. Target slots accept an
+optional `xBound` enum when min is zero and max is 4294967295.
+EXACT requires X distinct legal targets and UP_TO allows zero through
+X. Bind X before choosing targets, including for copies and triggered
+abilities. Use zero when X is absent. Apply existing division and
+zone grouping restrictions after binding X. Fixed slots retain their
+wire encoding when the field is absent.
+
+## CR-190 — Restrict a colored reduction to its named colors
+
+Requested by Fine Print ingestion. Open, DSL 2.1. REQ-DSL-008,
+REQ-ING-009, REQ-CAST-001/002. CR 101.1, 118.7b–d, 601.2f.
+
+Reserve optional `coloredOnly: true` for COST_REDUCTION with a
+nonempty list of fixed colored PAY_MANA symbols. Never substitute
+generic mana for missing colored mana when the flag is present.
+Otherwise apply the usual generic fallback independently for each
+symbol. Preserve existing encodings when the field is absent.
+
+## CR-188 — PREVENT and chosen sources of damage
+
+Requested by Fine Print ingestion. Open, DSL 2.1. REQ-DSL-010, REQ-EVENT-001,
+REQ-ING-006, REQ-CORE-006. CR 609.7a–b, 615.2, 615.5, 615.12.
+
+Add independent optional Boolean fields `chooseSource` and `nextTime` to
+PREVENT. Preserve absent versus false. Choosing a source uses a public
+object choice at resolution, retaining the selected identity and its optional
+source filter for rechecking before damage. A one-use effect consumes only
+on matching damage. EffectHost can report additional referenced damage
+sources. Extend the replacement registry's canonical state only when a
+chosen-source effect is present.
+
+## CR-191 — Scoped coin flips and die rolls
+
+Requested by Fine Print ingestion. Additive in DSL 2.1. Open.
+
+REQ-DSL-010, REQ-ING-009, REQ-EVENT-002, REQ-CORE-006. CR 705,
+706, 608.2d. Append `RANDOM_TRIAL{player,action,sides?,modifier?,body?}`.
+`ROLL_DIE` generates one integer from 1 through `sides` (positive u32,
+default 6) and adds the optional value expression. `FLIP_COIN` asks
+for heads or tails before drawing one outcome and forbids die fields.
+Each procedure uses the game PRNG. The optional nonempty continuation
+receives the modified die result or win (1) or loss (0) as scoped
+`MEMORY trial.result`. Event detection precedes the continuation.
+No random result persists as an unscoped player or source fact.
+
+## CR-192 — Choose a basic land type during resolution
+
+Requested by Fine Print ingestion. Open, DSL 2.1. REQ-DSL-008,
+REQ-ING-006/009, REQ-LAYER-001/003. CR 205.1a–b, 305.6–7, 608.2d.
+
+Allow `CHOOSE_BASIC_LAND_TYPE` only on a resolving layer 4 CHAR
+modification without a CDA. Require boolean `keep` and optionally
+`options` listing two to five distinct basic land types in printed
+order. If omitted, offer Plains, Island, Swamp, Mountain and Forest
+in that order. Ask the controller once and apply the chosen subtype
+to the entire group with ADD_TYPES or SET_TYPES. Existing static
+modifications do not ask a question. No new wire instruction.
+
+## CR-193 — Values that depend on each recipient
+
+Requested by Fine Print ingestion. Open, DSL 2.1. REQ-DSL-003,
+REQ-DSL-010, REQ-ING-009. CR 119.3, 120.2b, 121.2c, 608.2h.
+
+In the amount of an undivided DEAL_DAMAGE (including each assignment
+inside DEAL_DAMAGE_GROUP), GAIN_LIFE, LOSE_LIFE or SET_LIFE, and in the
+count of DRAW, MILL or DISCARD, the local BOUND reference
+`$effectRecipient` names the individual player or object receiving that
+instruction. Evaluate all amounts before any choice or change of state.
+Keep the existing event batching and player order. A divided amount
+is one total chosen independently of its recipients. The binding never
+escapes the expression. No new wire shape.
+
+## CR-194 — Prevention groups that change before damage
+
+Requested by Fine Print ingestion. Open, DSL 2.1. REQ-DSL-010,
+REQ-EVENT-001, REQ-ING-006. CR 611.2c, 615.1a, 615.2, 615.6.
+
+PREVENT accepts optional Boolean fields `liveGroups` and
+`includeController`. When liveGroups is true, reevaluate the predicates
+of uncounted, unordered source or recipient filters before each damage
+batch. Use the original resolving controller and the current damage
+source (last known characteristics after departure). References remain
+fixed. includeController additionally protects that player alongside a
+live recipient group. Require at least one live filter and no chooseSource,
+nextTime or damage amount. Existing instructions retain their semantics.
+EffectHost::supports_live_prevention defaults to false to reject these
+instructions on hosts without the dynamic damage check. Encode active
+filters and their controller in the canonical state and relative loop key.
+
+## CR-195 — First and second spells of a particular class
+
+Requested by Fine Print ingestion. Open, DSL 2.1. REQ-CAST-001,
+REQ-ING-009. CR 601.2a, 601.2f, 601.2i, 708.2a.
+
+A COST_INCREASE or COST_REDUCTION may limit an explicit stack
+selector with integer `castOrdinal` 1 or 2. The current spell qualifies
+when exactly one fewer matching spell has been cast by this player
+this turn. Compare past spells using their cast-time characteristics.
+Illegal, reversed or copied spells cannot consume the discount.
+Unsupported ordinals do not grant a price change. Existing unqualified
+spells-cast checks keep their old wire format.
+
+## CR-196 — Per-object additional cost reductions
+
+Requested by Fine Print ingestion. Open, DSL 2.1. REQ-CAST-001,
+REQ-ING-006. CR 118.8, 601.2b, 601.2f, 601.2h.
+
+An optional ADDITIONAL_COST_REQUIRE of the spell itself can specify
+a positive integer `perObjectReduction` in addition to its existing
+`keyword` and `optional` parameters. Its single cost must sacrifice or
+tap one object, or exile one card from hand or graveyard. Each chosen
+additional slot contributes one object and reduces the generic price
+by the stated amount. Count these slots before cost lock, independently
+of X. Make one selection of distinct objects for the entire payment.
+No fallback or other parameters may be combined with this option.
+
+## CR-197 — Search for different names and distribute found cards
+
+Requested by Fine Print ingestion. Open, DSL 2.1. REQ-DSL-010,
+REQ-ING-009. CR 201.2b, 608.2d, 609.3, 701.23a–e.
+
+Extend SEARCH_LIBRARY with optional `differentNames`, `remainderZone`
+and `splitChooser`. When differentNames is true, a searcher may stop
+after any number of matching cards up to count. Each must have at
+least one name and none in common with a previous pick. When there
+is a remainderZone, one found card goes to toZone and all other found
+cards to remainderZone. Choose the primary card after the search and
+any explicit reveal. splitChooser defaults to the searcher. Naming
+another chooser requires a reveal. No extra choice for zero or one
+found card. Primary destinations may be HAND, GRAVEYARD, EXILE or
+BATTLEFIELD. The distinct secondary destination may be HAND, GRAVEYARD
+or EXILE. These extensions require a library-only search with no
+shuffleFirst or random selection. Shuffle remains a separate action.
+
+## CR-198 — Targets determined by a spell's kicker choice
+
+Superseded by CR-200 before publication of DSL 2.1.
+
+Requested by Fine Print ingestion. Open, DSL 2.1. REQ-DSL-005,
+REQ-CAST-002, REQ-ING-009. CR 601.2b–c, 702.33, 707.10.
+
+Extend TargetSlotAST with the optional boolean `ifKicked`. A slot
+without the field keeps its existing bounds. A spell slot marked true
+is active only if a kicker cost was announced. A slot marked false
+is active only if none was announced. An inactive slot has no candidates
+and bounds 0 through 0. Preserve its index so the chosen branch and any
+copies continue to refer to the same target groups. Selection occurs
+before payment using the announced costs. Normal targeting, legality
+and retargeting checks still apply to the active slots. Reject malformed
+flags. Existing records omit the field and retain their encoding.
+
+## CR-199 — Printed Venue lights at ingestion
+
+Requested by Fine Print ingestion. Open, REQ-ING-002, REQ-ING-006,
+REQ-ING-009, REQ-EVENT-002. CR 702.159, 718.
+
+Preserve the optional printed die faces in NormalizedCardRecord as
+`venueLights`, a sorted nonempty array of distinct integers from 1 to 6.
+Omit the key when absent. Reject malformed arrays on single-face Venue
+artifacts and ignore the field on unrelated cards. Keep rulesTextHash
+based on the printed rules. A complete visit instruction on a Venue
+compiles to a self-bound visit trigger for each printed light. Never infer
+a light from the card name, use a default wheel or discard a failed body.
+
+## CR-200 — Targets determined by additional payment
+
+Requested by Fine Print ingestion. Open, DSL 2.1. REQ-DSL-005,
+REQ-CAST-002, REQ-ING-009. CR 601.2b–c, 702.33, 702.166, 702.174k–m,
+707.10.
+
+Replace the unpublished CR-198 boolean with optional TargetSlotAST
+`ifCost`, one of KICKED, NOT_KICKED, GIFT, NOT_GIFT, BARGAINED or
+NOT_BARGAINED. At most one cost keyword may control targets on a face.
+Require the matching keyword on the spell. The positive condition
+requires at least one announcement of that cost. Its negative requires
+none. Inactive slots have zero bounds and no candidates. Their original
+indices remain reserved through resolution and copying. Slots without
+a condition keep their former encoding and behavior.
+
+## CR-201 — Conditional mode choices on announcement
+
+Requested by Fine Print ingestion. Open, DSL 2.1. REQ-DSL-005,
+REQ-CAST-002, REQ-ING-009. CR 601.2b, 700.2, 707.10.
+
+Permit a spell ModeSetAST to provide optional `conditional` bounds
+with a `when` predicate, `min` and `max`. Evaluate the predicate for
+the caster during mode choice. If it holds, substitute the alternative
+bounds. Both sets must satisfy 0 ≤ min ≤ max ≤ number of modes. A copy
+keeps the original choices. Reject this field on activated and triggered
+abilities and omit it when absent. Do not infer the result of a future
+payment when offering modes.
+
+## CR-202 — Private digital selections and physical keyword edits
+Requested by Fine Print ingestion. Additive native.digital@1 parameters. Open.
+
+REQ-FMT-004, REQ-ING-006, REQ-DSL-011. SEEK accepts optional
+`putOntoBattlefield` (UNTAPPED or TAPPED). A matching object must complete
+the move to hand before the next action. PERPETUAL keeps mandatory signed
+`power` and `toughness` deltas, permits optional `choose` (ONE or RANDOM),
+`keywords` (supported parameterless grants), `removeAbilities`, and
+`basePower`. Unknown keywords or empty edits are not inferred. Apply choices
+only among the matching physical cards. Keep the owner's hidden selections
+private. Edit each face in order and regenerate its sealed characteristics,
+preserving the unedited definition for duplicates and removal of edits.
+
+## CR-203 — Damage redirection
+
+Requested by Fine Print ingestion. Open, DSL 2.1. REQ-EVENT-001,
+REQ-ING-006. CR 614.5, 614.9, 616.1.
+
+`Modification::SetDamageTarget(DamageTarget)` adds canonical tag 5,
+followed by the target. It is valid only for damage. Preserve the source,
+combat flag, amount and replacement lineage. Check both ends before each
+application against live players and evaluated battlefield characteristics.
+The registering host excludes players who have left the game.
+Printed mandatory DAMAGE_DEALT replacements use MODIFY_EVENT with
+`set.recipient` set to SELF, CONTROLLER, EQUIPPED or ENCHANTED.
+Older encodings and existing operation tags remain unchanged.
+
+## CR-204 — Optional offline draft pools
+Requested by Fine Print ingestion. Additive CLI input. Open.
+
+REQ-ING-001, REQ-ING-006, REQ-ING-010a, REQ-FMT-004. A build may
+explicitly supply `--spellbooks <AtomicCards.json>`. Record the digest
+of that exact input in the report. Link by source ID and resolve every
+entry in each pool against the Scryfall catalog. Refuse missing,
+ambiguous, conflicting, empty or duplicate entries. Only a full draft
+instruction can reference a pool. Require sealed playable dependencies
+before accepting the definition, including options absent from a trial.
+
+## CR-205 — Facing a dilemma
+
+Requested by Fine Print ingestion. Open, DSL 2.1. REQ-DSL-005,
+REQ-EVENT-002, REQ-ING-009. CR 700.17.
+
+Add player event FACED_DILEMMA. Choosing one or more modes of one
+spell or ability counts once for the choosing player. Read that
+player's turn count with MEMORY controller.dilemmas. Copying existing
+choices and making a nonmodal selection do not count.
+
+## CR-206 — One target per opponent
+
+Requested by Fine Print ingestion. Open, DSL 2.1. REQ-CAST-001,
+REQ-CAST-002, REQ-CAST-003, REQ-DSL-005, REQ-EVENT-002, REQ-NET-003.
+CR 115.3, 115.7, 601.2c, 608.2b, 707.10.
+
+A battlefield-only target slot may set `perOpponent` to true with
+`max` 4294967295 and `min` 0 for up to one or 1 for exactly one per
+opponent. The engine computes the number of opponents when offering
+targets and excludes the controller and teammates. A required choice
+must be possible for every opponent. One slot holds the chosen objects
+for simultaneous effects. Preserve opponent assignments on the stack
+to recheck legality at resolution, including retained targets of copies.
+
+Extend pending CHOOSE_TARGETS and TargetSlotSpec with `distinctGroups`
+(default false). When true, a selection must fit within the visible
+groups and cannot contain two targets from the same group. Omit false
+from wire data. Use the existing CR-138 length escape followed by u64
+one for distinct groups. Legacy same-group choices still use u64 zero,
+and unrestricted slots keep their original encoding. Include nonempty
+target-controller bindings in the canonical stack checkpoint.
+
+## CR-207 — Tap-symbol restrictions on activated abilities
+
+Requested by Fine Print ingestion. Open. REQ-CORE-001,
+REQ-ING-006. CR 107.5–6, 602.5, 605.3.
+
+An ACTIVATE prohibition may specify `tapSymbolOnly: true` to restrict
+the effect to costs with the tap symbol. A new defaulted
+`ActionHost::activation_has_tap` identifies this subset. The existing
+summoning sickness flag intentionally includes the untap symbol. Hosts
+without access to the cost decline that filter. Unfiltered prohibitions
+and the separate mana-ability exemption retain their existing meanings.
+
+## CR-208 — Starting a vote and resolving chaos
+
+Requested by Fine Print ingestion. Open, DSL 2.1. REQ-DSL-010,
+REQ-EVENT-002, REQ-ING-009. CR 701.38a–d, 311.7, 901.9b.
+
+VOTE accepts optional boolean `controllerFirst`. When true, rotate
+the turn order to the controller before filtering voters. For MODE
+ballots store every option's count, including zeroes, under
+`<store>.count.<zero-based index>`. Omitted and false retain the
+existing active-player-first procedure and stored representation.
+
+CHAOS_ENSUES is a fieldless instruction and a distinct event kind.
+Explicit chaos affects the current plane without rolling. A planar die
+roll that shows the chaos symbol emits both event kinds in one occurrence.
+
+## CR-209 — Legal choices for casting a spell during resolution
+Requested by Fine Print ingestion. Additive FlowHost hook. Open.
+
+REQ-CAST-002, REQ-DSL-010, REQ-ING-009. For a CHOOSE_FROM whose
+entire body casts its bound card, preflight the nested instruction in
+each candidate's scope. A host with no integrated casting pipeline
+cannot offer such a choice. The live host uses its ordinary announcement,
+face, cost and targeting checks (CR 608.2d, 608.2g). Keep a hand
+selection private. Do not limit unrelated choices.
+
+## CR-210 — Assert membership within a shared destination
+Requested by Fine Print ingestion. Additive scenario comparison mode. Open.
+
+REQ-TEST-001, REQ-ING-010. Accept zone `order: "includes"` to check a
+nonempty multiset of required object identities in a zone that can also
+receive independent cards. Preserve exact and any-order equality. For
+generated scenarios combine this with explicit subject movement events,
+the expected empty stack, and evaluated characteristics. This keeps an
+independent check on the subject even when other cards reach its zone.
+
+## CR-211 — Intrinsic activation price
+
+Requested by Fine Print ingestion. Open, DSL 2.1. REQ-DSL-007,
+REQ-ING-006, REQ-CAST-001. CR 601.2f, 602.2b, 605.3.
+
+ACTIVATED accepts optional `activationPrice` with `op` INCREASE or
+REDUCE, required value expression `amount`, and optional predicate
+`condition`. Evaluate on the source for the activating player during
+cost determination. This adjustment affects generic mana for this
+activation only. Apply increases before reductions and lock the result
+before paying any component. Omission preserves existing prices.
+
+## CR-212 — Unpreventable damage on a resolving instruction
+
+Requested by Fine Print ingestion. Open, DSL 2.1. REQ-DSL-010,
+REQ-EVENT-001, REQ-ING-006. CR 120.4, 615.12, 615.12a.
+
+DEAL_DAMAGE accepts optional Boolean `unpreventable`. True applies only
+to that instruction's batch. Simultaneous DEAL_DAMAGE_GROUP assignments
+must agree on preventability. The defaulted `EffectHost::emit_unpreventable`
+rejects unsupported hosts. The live host still applies prevention effects
+and their additional instructions without reducing the amount or spending
+the shield. False is distinct from absence on the wire.
+
+## CR-213 — Timed casting without paying the mana cost
+
+Requested by Fine Print ingestion. Additive in DSL 2.1. Open.
+
+REQ-DSL-010, REQ-CAST-001, REQ-ING-009. CR 107.3b, 118.9, 305.1,
+400.7j, 601.2a, 701.18b. Extend CR-185 with PLAY_WITHOUT_PAYING,
+CAST_WITHOUT_PAYING, PLAY_FREE_DURING_NEXT_TURN and
+CAST_FREE_DURING_NEXT_TURN in the optional PLAY_PERMISSION_GRANT.alsoAs
+string. Each grants the WITHOUT_PAYING cast mode for the specified
+player and object only. This mode uses an alternative cost of zero,
+retaining additional costs, ordinary timing checks and expiry.
+The two PLAY modes also permit normal land plays. The two DURING
+modes require UNTIL_END_OF_YOUR_NEXT_TURN and begin on the granting
+player's next turn. Independent permissions remain available at their
+own prices. No new fields are needed in the wire format.
+
+## CR-214 — Self-cast conditions and phase restrictions
+
+Requested by Fine Print ingestion. Open, DSL 2.1. REQ-DSL-008,
+REQ-CAST-001, REQ-ING-009. CR 101.2, 506.8a–f, 601.3.
+
+A CAST prohibition on SELF can use `castOnly: CONDITION` and a
+`castCondition` predicate evaluated on the object for the proposing
+player. Missing or invalid predicates close the window. Additional
+`castOnly` values are YOUR_COMBAT, YOUR_COMBAT_BEFORE_BLOCKERS,
+YOUR_DECLARE_ATTACKERS, YOUR_END_STEP, YOUR_UPKEEP, OPPONENT_UPKEEP,
+OPPONENT_AFTER_UPKEEP, OPPONENT_BEFORE_ATTACKERS,
+PRECOMBAT_OR_BEFORE_BLOCKERS, BEFORE_ATTACKERS, BEFORE_BLOCKERS,
+BEFORE_COMBAT_DAMAGE and AFTER_COMBAT. Unqualified before/after
+restrictions refer to the first combat. Combat-qualified windows
+repeat for each combat. All existing cast permissions and payment
+options remain subject to the printed restriction.
+
+## CR-215 — Shared characteristics
+
+Requested by Fine Print ingestion. Open, additive in DSL 2.1.
+REQ-DSL-003, REQ-ING-006, REQ-CAST-002. CR 105.2, 201.2, 205.2,
+205.3, 608.2b, 608.2h. Add the object predicate SHARES with a
+required attr of NAME, COLOR, CARD_TYPE, PERMANENT_TYPE, CREATURE_TYPE
+or LAND_TYPE and a required nested reference named with. It matches
+when the candidate and one referenced object have a nonempty
+intersection in that characteristic. The reference is evaluated
+where the predicate is used, including target legality checks,
+using the same last-known information as ATTR. Absent, ambiguous
+or player references give no match. Do not count two colorless
+objects as sharing a color or two unnamed objects as sharing a name.
+
+## CR-216 — Multiple copies of the same token source
+
+REQ-DSL-010, REQ-ING-009. `CREATE_COPY_TOKEN` may include `count`, a
+ValueExpressionAST evaluated once at resolution. Absence means one per
+distinct selected source and does not change existing encodings. All
+copies enter in one batch with the same exceptions. A nonpositive count
+creates nothing. The engine checks the total token count before allocating
+any card ids, including when several sources are selected.
+
+## CR-217 — Reversible characteristic changes
+
+Requested by Fine Print ingestion. Open, additive in DSL 2.1.
+REQ-DSL-008, REQ-LAYER-001, REQ-ING-009, REQ-CAST-001. CR 116.2c,
+303.4, 611.2c, 613.1f, 613.7b. Layer 6 REMOVE_ABILITY takes a nonempty
+abilityId and optionally endCost, a fixed mana cost. The ability id
+selects the ability removed by the effect. For a resolving ability
+changing its own source, endCost lets the controller of the resolved
+effect take END_EFFECT when they have priority. Select one payable
+resolution, pay its price and remove its entire characteristic group
+with the same timestamp. Attachment instructions remain separate.
+The saved RemoveAbility modification stores ability_id and end_cost.
+Canonical layer tag 20 appends the id and optional canonical mana string.
+Existing state bytes and special action identifiers are unchanged.
+
+## CR-218 — Choosing a player during resolution
+
+Requested by Fine Print ingestion. Open, additive in DSL 2.1.
+REQ-DSL-010, REQ-DSL-011, REQ-ING-009. CR 115.10, 608.2d.
+CHOOSE_FROM accepts PLAYER with PLAYERS candidates, literal minimum
+and maximum of one and no true upTo flag. The selection uses the
+existing player choice or the seeded PRNG for random selections.
+Bind only the selected player during the nested instructions. With
+no eligible players skip this choice and its body. One eligible
+player is automatic. No new target slots or wire fields.
+
+## CR-219 — Two-pile divisions
+
+Requested by Fine Print ingestion. Open, additive in DSL 2.1.
+REQ-DSL-010, REQ-DSL-011, REQ-ING-009, REQ-CORE-004. CR 608.2d, 700.3.
+CHOOSE_FROM may use pileChooser, a player selector, for a
+nonrandom OBJECTS choice with literal minimum zero and no revealTo. The
+first chooser partitions the available cards into the selected
+subset and its complement. The pileChooser takes one of these two
+piles and the body runs with that pile bound. Either may be empty.
+Use PILE options with stable, distinct labels and public names only.
+For a public split every active player must already be entitled
+to identify every candidate before any prompt. With hidden true,
+only the divider must already know every candidate. The selected
+subset is revealed to all after the division and before the second
+decision. The complement stays face down, with only its size shown.
+Do not publish library positions, identifiers or hidden card names
+in the labels. Existing choices omit the new field.
+
+## CR-220 — Independent base power and base toughness
+
+Requested by Fine Print ingestion. Open, additive in DSL 2.1.
+REQ-DSL-008, REQ-LAYER-001/003, REQ-ING-006. CR 613.4b–c.
+
+Layer 7b accepts SET_BASE_POWER and SET_BASE_TOUGHNESS with a single
+integer parameter `value`. Each assigns only its named component,
+leaving the other component to independent effects. Neither operation
+defines a characteristic in other zones. Both use the open modification
+parameter map and existing optional fields of the engine's SetPt.
+SET_BASE_PT and MODIFY_PT continue to require both fields. Existing
+wire encodings and replay tags are unchanged.
+
+## CR-221 — Attaching to newly created tokens
+
+Requested by Fine Print ingestion. Open, additive in DSL 2.1.
+REQ-DSL-010, REQ-ING-010a, REQ-EVENT-001. CR 301.5c, 303.4d,
+608.2d, 701.3. CREATE_TOKEN.modifiers.attachSource accepts REQUIRED
+or OPTIONAL. Resolve token creation first. Only the objects produced
+by that instruction after replacements can receive the attachment.
+OPTIONAL asks the ability controller whether to attach. If multiple
+legal recipients remain, the attachment's controller chooses one.
+No recipient means no attachment. The field excludes attachedTo,
+which sets the recipient of an entering Aura. ATTACH applies the same
+controller choice when its destination reference denotes several
+objects. For a destination filter the ability controller picks one
+legal matching recipient during resolution (CR 608.2d).
+
+## CR-224 — Prohibiting a keyword
+
+Requested by Fine Print ingestion. Open, additive in DSL 2.1.
+REQ-DSL-008, REQ-LAYER-001/002/005, REQ-ING-006. CR 113.11, 122.1b,
+613.1f, 613.8 and 702.11e.
+
+Layer 6 FORBID_KEYWORD takes a recognized keyword and allInstances
+true. It removes current instances including applicable variants and
+prevents later grants and keyword counters from conferring the keyword
+while the effect applies. REMOVE_KEYWORD still removes only existing
+instances at its place in layer order. ForbidKeyword carries the keyword
+on the state wire and uses canonical layer modification tag 21. Existing
+tags and encodings are unchanged. No counter is removed by either effect.
+
+## CR-223 — Scoped word selection
+
+Requested by Fine Print ingestion. Open, additive in DSL 2.1.
+REQ-DSL-003, REQ-DSL-010, REQ-DSL-011, REQ-ING-009. CR 105.4,
+201.4, 205.3, 608.2d. CHOOSE_FROM with just chooser and kind
+accepts COLOR (the five colors), CREATURE_TYPE (the rules vocabulary)
+and CARD_NAME (a registered name). Bind one public, validated word
+to the nested instructions only. WordRef accepts {"chosen":"$word"}
+where the value is a bound variable name. Resolve the whole choice
+verbatim, including any commas, spaces and other punctuation. An
+unbound choice is an error. A chosen word cannot resolve as an object
+or player reference. Append Word at canonical ChosenValue tag 3 with
+a string payload. Existing tags, wire shapes and encodings stand.
+
+## CR-222 — Removal across counter kinds
+
+REQ-DSL-010, REQ-ING-009. The new `REMOVE_SELECTED_COUNTERS` effect
+takes `objects`, optional `kind`, optional `count` and optional `upTo`.
+Omitting the kind includes every kind. Omitting the count includes
+all available counters. The controller chooses the amount when allowed
+and the distribution among kinds on each recipient. Removal uses one
+event batch. The older `REMOVE_COUNTERS` form remains unchanged.
+
+## CR-225 — Restricted resolving creature type
+
+Requested by Fine Print ingestion. Open, additive in DSL 2.1.
+REQ-DSL-008, REQ-ING-009. CR 205.3m, 608.2d, 611.2c.
+CHOOSE_CREATURE_TYPE may include except, the canonical name of a
+single valid creature subtype. Exclude it before presenting the
+resolution choice and validating the answer. The selection is shared
+by the affected objects. Without except the existing domain applies.
+
+## CR-226 — Ability grants ending on a cast
+
+Requested by Fine Print ingestion. Open, additive in DSL 2.1.
+REQ-LAYER-003, REQ-ING-009, REQ-CAST-001. CR 400.7j, 601.2i, 611.2a.
+A resolving layer 6 ADD_ABILITY may set the optional flag
+untilSourceCastFromExile to true. Record the exiled source object
+of this resolution, including a source moved by its activation cost.
+Remove the grant only after a committed cast of that object. The
+ability can supply mana to pay for that cast. Moving elsewhere and
+later casting a different incarnation never ends the grant. Existing
+PLAY_PERMISSION_GRANT uses CAST_ONLY on the same object. Preserve
+the existing encoding unless the pending cast expiry map is nonempty.
+
+## CR-227 — Following cards through a move
+
+Requested by Fine Print ingestion. Open, additive in DSL 2.1.
+REQ-DSL-010, REQ-EVENT-001, REQ-ING-009, REQ-CORE-004. CR 400.7j,
+608.2c, 701.17c. Append FOLLOW_MOVE to the existing catalogue, preserving
+the order and encodings of all earlier instructions. Require a binding
+name bind and a body of at least two instructions. Its first instruction
+must be MILL, DISCARD, DESTROY, SACRIFICE or a face-up MOVE to EXILE.
+Perform that instruction once, then run the rest of the body once with
+the new identities of cards moved by that action to public destinations.
+The set is fixed on completion of the move, even when it is empty.
+Exclude hidden destinations and unrelated incidental events. Never
+rebind a card that changes zones again or retain the binding on return.
+
+## CR-228 — Counter totals on an aggregate selector
+
+Requested by Fine Print ingestion. Open, additive in DSL 2.1.
+REQ-DSL-003, REQ-LAYER-005, REQ-ING-006. CR 122.1, 604.3, 608.2h.
+
+AGGREGATE accepts attr COUNTERS. Each selected object's observation is
+the number of counters on it. The optional nonempty string counterKind
+restricts this to a single kind and is rejected on every other attr.
+Zero counters contribute a numeric zero. SUM, MIN and MAX process these
+observations in the same manner as mana values. The existing scope and
+LKI rules apply. No prior serialized expression changes.
+
+## CR-229 — Repeated modes with independent targets
+
+Requested by Fine Print ingestion. Open, additive in DSL 2.1.
+REQ-DSL-005, REQ-CAST-001, REQ-ING-009. CR 601.2b, 700.2c–d, 700.2g.
+
+A spell mode set may opt in with the boolean repeatsAllowed. Omission
+preserves the old wire format and distinct-mode rule. When true, min
+and max count selections, including repeated selections of a mode.
+The host reuses the existing repeated-mode announcement protocol.
+The order is printed order. Each occurrence has independent targets,
+even if two occurrences choose the same object. Preserve the original
+indices on the stack so copies reproduce the choices. The expansion is
+bounded to 4096 occurrences per announcement, with disjoint slot ranges.
+Reject incompatible oncePer and conditional bounds and malformed values.
+
+## CR-230 — Power used for a particular contribution
+
+REQ-ING-006, REQ-DSL-014, REQ-CORE-006. CR 609.4, 702.122a, 702.171a, 702.184c.
+
+PAYMENT_METHOD for CREW or SADDLE and STATION_SUBSTITUTE accept action
+ADD_POWER with a positive u32 amount, a creatures selector and a players
+selector. Each applicable instruction increases the signed power used for
+that contribution. It leaves actual power and any substituted toughness
+unchanged. Station reads the value at resolution, using last known
+characteristics when needed. Existing rule parameter encodings are unchanged.
+
+## CR-232 — Remove a permanent from combat
+
+REQ-DSL-010, REQ-CORE-001, REQ-ING-009. CR 506.4, 509.1h, 608.2c.
+
+REMOVE_FROM_COMBAT takes a required objects selector. The affected permanents
+leave combat, preserving marked damage and tapped status. An attacker stays
+blocked after its last blocker leaves. A separate tap or untap instruction
+may precede removal. Optional sequences share a single choice.
+
+## CR-231 — Damage history by object
+
+Requested by Fine Print ingestion. Open, additive in DSL 2.1.
+REQ-DSL-003, REQ-EVENT-002, REQ-ING-009. CR 120.1, 400.7, 608.2b, 614.6.
+DAMAGE_THIS_TURN matches a positive executed damage event
+in the current turn. The required role is DEALT, RECEIVED,
+DEALT_TO_CONTROLLER, DEALT_TO_OPPONENT, DEALT_TO_PLAYER,
+DEALT_TO_SOURCE or RECEIVED_FROM_SOURCE. Controller and source
+are relative to the effect. Optional combat restricts to combat
+(true) or noncombat (false) damage. Match each object by its
+incarnation when the damage was dealt. Changing control or removing
+damage marks retains history. Leaving and returning starts afresh.
+
+## CR-233 — One target slot for both permanents in a control exchange
+
+REQ-ING-009, REQ-DSL-010, REQ-CORE-001. CR 115.3, 608.2b, 701.12a–b.
+
+When EXCHANGE_CONTROL uses the same TARGET slot for first and second,
+the slot supplies both permanents. Exactly two distinct, legal permanents
+with different controllers must remain for the exchange to take place.
+Two separately named selectors still require one permanent each.
+
+## CR-235 — Attachments entering on a specified permanent
+
+Requested by Fine Print ingestion. Open, additive in DSL 2.1.
+REQ-DSL-010, REQ-ING-009, REQ-EVENT-002. CR 303.4f–i, 301.5, 301.6
+and 701.3. Optional MOVE.attachedTo is an object selector
+permitted only with toZone BATTLEFIELD. Resolve it once against
+the pre-move world. It specifies a host only when it identifies
+exactly one permanent. An Aura with no legal specified host stays
+in its former zone. Equipment and Fortifications can enter
+unattached if attachment fails. Never ask for an alternative host.
+Omission preserves existing host selection and the old encoding.
+
+## CR-234 — Exchange two life totals
+
+REQ-DSL-010, REQ-ING-009, REQ-EVENT-001. CR 119.7–8, 701.12a,c.
+
+EXCHANGE_LIFE requires player selectors first and second. One TARGET
+slot appearing twice supplies both distinct players. Otherwise each
+selector supplies exactly one. An unavailable participant or a prohibited
+gain or loss stops the whole exchange. Equal totals need no events. Life
+changes are simultaneous and remain subject to replacement effects.
+
+## CR-236 — Token identity on a trial permanent
+
+Requested by Fine Print ingestion. Open, additive.
+REQ-ING-010, REQ-TEST-001.
+
+TrialPermanent exposes a token boolean for the synthetic object used to
+exercise a selector requiring a token. Registration assigns the transient
+marker to the helper's card identity. Generated scenarios set up the
+same marker using the existing SETUP directive. The helper remains a
+local definition and the input card database does not acquire a token
+entry. A nontoken selector or an unrelated helper gets no such marker.
+
+## CR-237 — Untap during other players' untap steps
+
+REQ-TURN-002, REQ-ING-006, REQ-CORE-006. CR 502.3, 805.4.
+
+UNTAP_RULE with untaps true and during OTHER also untaps a matching
+permanent controlled by the ability's controller in each other team's
+untap step. Check the objects selector and current controller before the
+simultaneous action. Multiple grants supply one untap. Durations, choices
+and restrictions specific to the object's controller's own untap step
+stay scoped to that step. Untaps still undergo ordinary replacement.
+
+## CR-239 — Player groups and team membership
+
+Requested by Fine Print ingestion. Open, additive.
+REQ-DSL-003, REQ-ING-009. CR 101.4, 102.2–4.
+
+PlayerGroup adds OTHER_PLAYERS for each player except the controller
+and YOUR_TEAM for the controller and all their teammates. TEAMMATES
+continues to exclude the controller. Resolve the groups in active player
+order against the host's current opponent relation. In individual play
+YOUR_TEAM includes the controller alone and TEAMMATES is empty. Targeted
+groups use the existing target slot and cardinality fields so the same
+player cannot be chosen twice within a slot.
+
+## CR-238 — Redirect a finite amount of damage
+
+REQ-DSL-010, REQ-EVENT-001, REQ-ING-009. CR 614.5, 614.9, 616.1.
+
+REDIRECT_DAMAGE requires event subjects from and to and a duration. A
+nonpositive optional amount does nothing. An omitted amount redirects
+all matching damage. The recipients must each resolve to a single
+damageable entity. The bus rechecks their eligibility before applying
+the replacement. A SetDamageTarget replacement may use a damage pool.
+An affected player allocates a limited amount across simultaneous sources.
+The redirected and residual damage stay in one batch with their source,
+combat flag and prior applied effects intact. Unpreventable damage may
+still be redirected and consumes the pool.
+
+## CR-240 — Create an emblem
+
+Requested by Fine Print ingestion. Open, additive.
+REQ-DSL-010, REQ-ING-009, REQ-OBJ-002. CR 109.4c, 114.1–5.
+
+CREATE_EMBLEM takes a player selector and a nonempty list of distinct
+typed static or triggered abilities that function in COMMAND. Each
+recipient owns and controls a new independent command object. The
+effect does not create a permanent, a card or a token. The abilities
+continue to function after their original source leaves. Serialize
+the abilities with the usual DSL checks and deterministic ordering.
+
+## CR-241 — Graveyard destination on a spell cast during resolution
+
+REQ-DSL-010, REQ-CAST-002, CR 608.2g, 614.1a, 616.1. The optional
+boolean `CAST_FROM.exileOnGraveyard` replaces a stack-to-graveyard
+move of the resulting spell with exile. Other destinations, copies,
+and subsequent casts are unaffected. This applies on resolution or
+countering and competes with other replacement effects. Absence and
+false preserve existing behavior. Omit absent flags in serialized
+instructions and retain the previous checkpoint for unaffected games.
+
+## CR-242 — Life gained from prevented damage
+
+Requested by Fine Print ingestion. Open, additive in DSL 2.1.
+REQ-DSL-010, REQ-EVENT-001, REQ-ING-006. CR 615.5, 615.7, 615.12.
+
+PREVENT accepts optional boolean gainPreventedLife. When true, the
+controller of the resolving effect gains life equal to the damage its
+shield actually prevents. Freeze that player at resolution, even if the
+source later changes controller or leaves. Apply the life event immediately
+afterward, subject to life-gain restrictions and replacements. Unpreventable
+damage and consumed or expired shields yield no gain. Absent and explicit
+false keep the existing behavior and remain distinct on round-trip.
+The optional canonical registry extension uses the tag gainPreventedLife
+and a sorted effect-to-player map only while such shields remain.
+
+## CR-244 — Explicit end points for delayed triggers
+
+Requested by Fine Print ingestion. Open, additive.
+REQ-DSL-010, REQ-EVENT-002, REQ-ING-009. CR 500.5a, 514.2, 603.7b–d.
+
+CREATE_DELAYED_TRIGGER takes an optional duration using UNTIL_END_OF_TURN,
+UNTIL_END_OF_COMBAT, UNTIL_YOUR_NEXT_TURN or UNTIL_END_OF_YOUR_NEXT_TURN.
+An explicit duration cannot be combined with thisTurn true. Existing
+definitions retain their encoding. Expiration removes future registrations
+and leaves abilities already waiting for the stack in place. Track the
+actual controller's next turn, including extra turns and shared turns.
+
+## CR-245 — Cast-scoped mana spending permissions
+
+REQ-CAST-001, REQ-CAST-002, REQ-DSL-010, CR 118.14, 609.4b.
+`CAST_FROM.spendAs` optionally accepts `ANY_COLOR` or `ANY_TYPE`.
+The former permits mana of any type to pay colored symbols. The latter
+also covers colorless symbols. A timed `PLAY_PERMISSION_GRANT.alsoAs`
+mode of `PLAY`, `CAST_ONLY`, `PLAY_DURING_NEXT_TURN` or
+`CAST_DURING_NEXT_TURN` may append `:ANY_COLOR` or `:ANY_TYPE` to
+grant the same spending permission for casts under that grant.
+Only the spell being cast benefits. The locked cost, snow requirement,
+restrictions, riders and history of mana actually spent remain unchanged.
+Omit absent fields and preserve existing replays.
+
+## CR-249 — Graveyard replacement carried by a timed play permission
+
+REQ-DSL-010, REQ-CAST-002, CR 118.14, 601.3, 614.1a.
+`PLAY_PERMISSION_GRANT.exileOnGraveyard` is an optional boolean.
+On a spell cast using that grant, true replaces a move from the stack
+to a graveyard with exile, even if the grant subsequently expires.
+The controller chooses when both a qualifying and a plain cast route
+are available. A spending permission belongs to its own route. Other
+casts, lands, copies, and later incarnations are unaffected. False
+or omitted leaves existing behavior and checkpoint encoding intact.
+
+## CR-246 — Entry timing for a synthetic target
+
+Requested by Fine Print ingestion. Open, additive.
+REQ-ING-010, REQ-TEST-001. The trial permanent records whether it
+entered on the current turn. Both registration and the exported scenario
+run on turn one. Only a helper chosen for a positive ENTERED_THIS_TURN
+selector starts with entry turn one. Older permanents keep turn zero.
+The existing controlledSinceTurn field supplies that entry turn in
+scenario setup. The generated helper never changed controllers.
+
+## CR-250 — Crime and completed dungeon conditions
+
+Requested by Fine Print ingestion. Open, additive in DSL 2.1.
+REQ-DSL-003, REQ-LAYER-005, REQ-NFR-006, REQ-ING-006. CR 309.7, 700.13.
+
+The MEMORY keys controller.crimeThisTurn and controller.completedDungeon
+are Boolean integers evaluated for the source's controller. Completion
+uses the permanent player designation. Crime is recorded at a qualifying
+announcement, independently of resolution. When a match reads the crime
+condition, remember each qualifying player once until the next turn.
+The nonempty canonical extension uses the tag crimes-this-turn followed by
+the ordered player set. Empty or unrelated matches retain their encoding.
+
+## CR-251 — Optional cast of a copy created during resolution
+
+REQ-DSL-015, REQ-CAST-003, CR 707.12, 608.2d, 704.5e. The built-in
+`native.copy.cast_copy_of_card@1` accepts an optional boolean parameter
+`optional`. True creates the copy in the original zone, then offers
+the controller a yes/no cast decision only for a legal, payable spell.
+A copy not cast ceases to exist at the next state-based check. Absent
+or false retains the existing cast procedure. Declining does not move
+the original. The host rejects a non-boolean parameter.
+
+## CR-243 — Target selections linked to an earlier target
+
+REQ-DSL-005, REQ-CAST-001, REQ-CAST-003, REQ-EVENT-002, REQ-NET-003.
+CR 115.3, 115.7e, 601.2c, 603.3d, 608.2b.
+
+A target slot can specify `previous` as `DIFFERENT`, `OWNED_BY`, or
+`CONTROLLED_BY`. The immediately preceding slot in the same list must
+require exactly one target and have no dependency or conditional count.
+The dependent slot must have fixed bounds and cannot also use grouping.
+All selections remain one announcement. Ownership and control refer to
+the selected player. The game tests each target separately on resolution
+and retains the identity of an earlier target that became illegal.
+
+The optional choice field uses the same enum. For ownership and control,
+each group lists the player first, followed by that player's eligible
+objects. The distinctness rule compares identities directly. The
+canonical grouped encoding reserves tags 2, 3 and 4 respectively in
+the order above. Encodings with no relation remain unchanged. Copies
+and retargeting check the final pair and permit an unchanged original
+selection under the existing permission to keep illegal targets.
+
+## CR-247 — Full spellbook selection
+
+Requested by Fine Print ingestion. Open, additive.
+REQ-FMT-004, REQ-ING-006, REQ-ING-010. The version 1 native.digital
+action CONJURE_FROM_BOOK takes a spellbook label, a complete nonempty
+pool of distinct catalog keys, an explicit boolean random, and an
+optional destination zone. False asks the controller privately for
+one of all the entries. True samples the validated pool uniformly.
+Both paths create one real card and use the same sealed dependency
+checks as DRAFT. DRAFT retains its three-entry sample.
+
+## CR-253 — Pre-move selection and former controllers
+
+REQ-DSL-010, REQ-EVENT-002, CR 101.4, 400.7j, 608.2h. A
+`FOLLOW_MOVE` with either optional member `before` (predicate)
+or `controllerBind` (a variable distinct from `bind`) observes
+battlefield departures caused by destruction, sacrifice or face-up
+exile. Reject these members for discard and mill. Evaluate the
+predicate and capture controllers before the action, then intersect
+with completed departures. `MEMORY resolution.movedCount` counts
+the qualifying permanents, including tokens. The existing object
+binding still exposes only public non-token destination identities.
+With `controllerBind`, run the remaining body once per former
+controller in active-player order with that player's group and count.
+Without it, run once for the whole group, even if empty. Absent
+members preserve existing instruction behavior and serialization.
+
+## CR-252 — Inspect the targets of a stack object
+
+REQ-DSL-005, REQ-CAST-001, REQ-CAST-002, REQ-ING-009. A stack-only
+target slot may have `stackTargets` with exactly one of `count` (unsigned
+32-bit integer), `matches` (predicate), or `only` (predicate). CR 115.9a
+counts selected occurrences, including repeats and departed targets.
+CR 115.9b checks current information for a surviving target without
+requiring that target to remain legal. CR 115.9c requires one distinct
+target before applying the same current-information test. Neither
+predicate reads last known information. Absent fields preserve the
+existing wire representation. No change to the client choice protocol.
+
+## CR-248 — Seek and conjure occurrences
+
+Requested by Fine Print ingestion. Open, additive, DSL 2.1.
+REQ-FMT-004, REQ-DSL-006, REQ-EVENT-002, REQ-ING-006.
+SOUGHT and CONJURED carry a player and the resulting card. One batch
+contains all successful results of one instruction. SEEK and CONJURE
+accept an optional count expression. SEEK accepts a player selector,
+defaulting to the controller. It samples independently from each initial
+library without replacement, moves the results to hand together, and
+only then applies the optional putOntoBattlefield or thenMoveTo
+(GRAVEYARD or EXILE) to cards that reached those hands. The continuations
+are mutually exclusive. No successful result means no occurrence.
+
+## CR-254 — Regeneration prohibitions
+
+REQ-EVENT-001, REQ-ING-006, REQ-ING-009. CR 701.19c and 704.5g–h.
+A `PROHIBITION` with action `REGENERATE` and an `objects` selector
+prevents regeneration shields from applying during destruction.
+This includes state-based destruction. The engine still allows
+regeneration shields to be created while the prohibition is active.
+The existing `DESTROY.noRegeneration` option applies only to the
+destruction specified by that instruction. No new wire fields.
+
+## CR-260 — A single search across hidden and public zones
+
+Requested by Fine Print ingestion. Open, additive, DSL 2.1.
+REQ-DSL-010, REQ-ING-006, REQ-CORE-004. CR 400.2, 701.23a–e.
+Optional boolean `includeHand` on `SEARCH_LIBRARY` includes the
+specified player's hand in the same choice. It can accompany
+`includeGraveyard`. The bound applies once across the selected zones.
+A quality search may leave matches in either hidden zone. Matches in
+a public zone count toward the required minimum. Explicit up-to searches
+can decline all matches. Looking at a hand gives only the searcher the
+additional knowledge. A combined search does not allow shuffleFirst,
+split destinations or a distinct-names constraint.
+
+## CR-258 — Bounded public number choices
+
+REQ-DSL-010, REQ-DSL-011, REQ-ING-009. CR 107.1b–c, 608.2d.
+`CHOOSE_FROM` also accepts a public nonrandom `NUMBER` with minimum
+and maximum, or `upTo` and maximum. It has no candidates, pile chooser
+or reveal recipients. Evaluate both bounds when the choice is reached.
+A lone valid value is automatic. The body reads the chosen integer via
+`MEMORY` key `resolution.number.$name` for `bind` equal to `$name`.
+The binding lasts only for that body and never writes object memory.
+
+## CR-259 — Placement ceilings
+
+REQ-DSL-010, REQ-ING-009, REQ-EVENT-001. CR 101.2, 609.3, 614.6, 616.1f.
+An undivided `PUT_COUNTERS` accepts an optional unsigned 32-bit
+`maximumTotal`. For each recipient, limit this instruction's placement
+to the room left below that total for that kind, including after
+replacement effects. Never remove existing counters or constrain a
+later placement. Omission retains the original wire encoding and behavior.
+
+## CR-265 — Per-ability resolution ordinal
+
+REQ-ING-009, REQ-CAST-002, REQ-CORE-006. CR 113.2c, 608.2a–c, 707.10b.
+Direct IF comparisons in an activated or triggered ability may read
+`MEMORY: ability.resolutionThisTurn.<abilityId>`. The first instruction
+counts this resolution once for the source incarnation and printed ability,
+including copies under another controller. Countered abilities and abilities
+that fail the target or intervening condition recheck do not count. Clear
+the ordered checkpoint map at turn start and omit it when empty.
+
+## CR-270 — Granted alternative spell prices
+
+REQ-CAST-001, REQ-CAST-002, REQ-ING-008. CR 118.9a, 118.9d,
+601.2a–b, 601.2f. A live `ALT_COST_GRANT` for affected players
+can use `keyword: ALTERNATIVE`, a `spells` stack filter and optional
+`castOrigin` of HAND, GRAVEYARD or EXILE. A single fixed mana, life
+or energy fee competes with printed alternatives in the same choice.
+Match the announced face and original zone. This rule supplies no
+permission, timing change or exemption from additional payments.
+
+## CR-268 — Recipients for extra turns and skipped windows
+
+Requested by Fine Print ingestion. Open, additive, DSL 2.1.
+REQ-DSL-010, REQ-TURN-003, REQ-ING-009. CR 500.7, 608.2b, 614.10.
+The live instruction host accepts a player selector in the existing
+`player` parameter of `native.turn.extra_turn` and `native.turn.skip`.
+The host resolves it in the current effect context before invoking the
+turn procedure for each recipient in APNAP order. The procedure and replay
+record still receive a numeric player ID. An empty set schedules nothing.
+No change to fixed numeric calls or to the implicit controller for an extra turn.
+
+## CR-271 — Counted reveal payments
+
+REQ-DSL-007, REQ-CAST-001, REQ-CAST-002, REQ-ING-009.
+CR 118.3, 601.2h, 701.20. A `REVEAL` cost optionally supplies
+`count`, a value expression. Select exactly that many distinct eligible
+cards in hand as one payment, then reveal them without moving them.
+An empty hand can satisfy a cost of revealing the entire hand. Omission
+retains the original single-card variant and wire representation.
+
+## CR-266 — Perpetual ability grants
+
+REQ-FMT-004, REQ-ING-009, REQ-DSL-011. In the opt-in digital format
+`native.digital@1` PERPETUAL accepts an optional `abilities` array of typed,
+independent activated, triggered, static or replacement abilities. Omission
+keeps prior behavior. Reject linked pairs, spell effects and named ordinal
+readers. Each face of a selected physical card gets distinct stable local
+identities. Existing removeAbilities clears these grants as well. A hidden
+choice or random sample exposes only the cards explicitly revealed.
+
+## CR-269 — Digital library windows and group entry
+
+Requested by Fine Print ingestion. Open, additive, EXT-DIGITAL 1.0.
+REQ-FMT-004, REQ-CORE-004, REQ-EVENT-002. SEEK accepts optional
+positive integer `top`, limiting its initial library candidates before
+filtering. CONJURE, CONJURE_FROM_BOOK and DUPLICATE accept two more
+destinations, `BATTLEFIELD_TAPPED` and `{"RANDOM_TOP":n}`. Insertion
+uses the match RNG to sample distinct slots from the first n places of
+the resulting library, keeping the order of all earlier cards. n must be
+positive and no smaller than the number being inserted. A group enters
+the battlefield simultaneously. The existing zone strings retain their
+wire encoding and meaning.
+
+## CR-261 — Replacement-aware tapped entry
+
+Requested by Fine Print ingestion. Open, additive in DSL 2.1.
+REQ-EVENT-001, REQ-ING-006, REQ-SUB-001. CR 110.5b, 603.2e, 614.12, 616.1.
+
+An ENTERS replacement may set the existing Boolean tapped field to
+false to specify untapped entry. The last applicable orientation change
+wins in the affected controller's chosen order. A new optional TokenHost
+hook emit_tapped_tokens accepts the proposed events and optional
+attachment host. Returning Some(report) indicates that tapped status
+was part of entry before replacement and observation. The default
+returns None and retains the separate tap batch for existing hosts.
+No stored field, serialized default or replay opcode changes.
+
+## CR-272 — Conditional distinct targets
+
+REQ-DSL-005, REQ-CAST-002. CR 115.3, 601.2b–c, 608.2b.
+A slot with `previous: DIFFERENT` may itself depend on `ifCost`.
+Its immediately preceding slot must still be one unconditional target.
+Check the relationship only for the payment branch that uses the
+second slot. Inactive slots have zero bounds and no relationship
+on the stack, including on a copy. Preserve original slot ordinals.
+
+## CR-273 — Variable suspend payments
+
+REQ-DSL-014, REQ-ING-008, REQ-CAST-001. CR 107.3, 116.2f and 702.62.
+The optional `SUSPEND` flag `counterCountFromX` binds the initial
+time counters to the announced X in a mana payment. When true, `n`
+is the minimum permitted positive X and the expanded special action
+uses `counterCount: "X"`. X must occur in the payment. With the flag
+omitted or false the original fixed-counter expansion remains unchanged.
+
+## CR-275 — Calculated perpetual changes
+
+REQ-FMT-004, REQ-DSL-011, REQ-ING-009. The digital extension's
+`native.digital@1` PERPETUAL accepts optional `powerChange` and
+`toughnessChange` value expressions. A supplied expression requires
+its corresponding fixed delta to be zero. Evaluate both signed 32-bit
+deltas once on resolution before modifying any physical card. Omitting
+the expressions preserves all existing encodings and fixed adjustments.
+
+## CR-277 — Count active blockers on an object
+
+Requested by Fine Print ingestion. Open, additive in DSL 2.1.
+REQ-DSL-003, REQ-CORE-006, REQ-ING-006. CR 506.4, 509.1g–i, 608.2h.
+
+ATTR accepts BLOCKER_COUNT. This is the number of creatures currently
+blocking the referenced object. A blocker that left combat no longer
+contributes even if its attacker remains blocked. Assigning damage as
+though unblocked does not change the count. InterpEnv::blocker_count
+defaults to zero for hosts without combat. No new persisted state.
+
+## CR-274 — Flashback prices from characteristics
+
+REQ-DSL-014, REQ-CAST-001, CR 118.6, 601.2b/f, 611.2c, 702.34a.
+Each FLASHBACK instance requires exactly one price, either its existing
+nonempty `cost` or `costFromMana: true`. The latter uses the proposed spell
+face's mana cost and cannot be paid if that face lacks a mana cost.
+Optional `discountByGreatestManaValue` selects a set in the battlefield,
+graveyard or command zone without count or ordering. Reduce generic mana
+only for that instance by the greatest mana value among matching objects
+when the total locks, using zero for an empty set. The original spelling
+and expansion of a fixed FLASHBACK cost are unchanged.
+
+## CR-276 — Follow the actual recipients of a damage action
+
+REQ-DSL-010, REQ-ING-009, REQ-EVENT-002. CR 120.4, 120.8, 400.7, 614.6, 700.4.
+Append `FOLLOW_DAMAGE {bind, body}` to the opcode list. Require one
+direct damage action (deal damage, group, fight or bite) followed by at
+least one instruction. In the latter instructions bind the distinct
+permanent object IDs that received positive damage after replacements.
+Exclude players, earlier damage and prevented damage. The default
+`FlowHost::damage_recipients` reports an unavailable journal. Hosts that
+support this action read the executed batch after their event mark.
+
+A resolving `ZONE_RULE` with `action: EXILE_IF_CREATURE_DIES` records
+a particular object until cleanup and tests its live creature type when
+it would move to the graveyard. The existing `EXILE_IF_DIES` covers
+unqualified permanents. Neither marking transfers to a new incarnation.
+
+## CR-279 — Restrict an ability by the characteristics of its source
+
+REQ-DSL-005, REQ-CAST-002, REQ-ING-009. CR 113.7a, 113.9, 608.2b, 608.2h.
+Add a single-key `source` predicate arm to `stackTargets` for
+ACTIVATED, TRIGGERED or ABILITY slots. Match the original source or
+its last known characteristics. Test control against the stack entry.
+The target remains the stack entry, including for copying or countering.
+
+## CR-280 — Case conditions and solved designation
+
+Requested by Fine Print ingestion. Open, additive in DSL 2.1.
+REQ-ING-006, REQ-EVENT-002, REQ-LAYER-005. CR 603.4, 702.169, 720.3.
+
+Use the existing solved permanent designation for a Case. Its end step
+trigger checks both the printed condition and the unsolved source
+incarnation at triggering and resolution. SET_DESIGNATION records the
+flag on that object. The designation is a live input for a static
+ability. A triggered ability checks it only when triggering and an
+activated ability checks it at activation. No new fields are required.
+
+## CR-282 — Effects of mana spent on spells
+
+REQ-CAST-001, REQ-CORE-006, REQ-DSL-015, CR 106.6a, 400.7a, 601.2h–i.
+The default `PayState::mana_spent_on_cast` hook preserves existing hosts.
+It receives the payer, stack object and the actual units spent only after
+the whole payment succeeds, before cast triggers. The v1 native mana
+addition accepts one optional `spellBenefit` identifier per production.
+All units and all branches share the same benefit. `uncounterable`,
+`instant_or_sorcery_uncounterable`, `creature_haste` and
+`creature_haste_turn` respectively protect a spell, protect an instant or
+sorcery, grant a creature haste, or grant it haste until cleanup. The last
+two may instead specify a creature subtype using `creature_haste:<subtype>`
+or `creature_haste_turn:<subtype>` with a lowercase vocabulary subtype.
+Spend restrictions remain independent. A resolved characteristic or
+controller effect follows only the exact spell that becomes a permanent,
+retaining its timestamp and original duration.
+
+## CR-283 — Named restrictions and prices
+
+Requested by Fine Print ingestion. Open, additive in DSL 2.1.
+REQ-ING-006, REQ-EVENT-001, REQ-DSL-011, REQ-LAYER-003. CR 201.4, 607.2d.
+
+An entry CHOOSE of CARD_NAME accepts the existing SELECTOR candidate
+form NOT HAS_CARD_TYPE Land to constrain registered face names.
+A COST_INCREASE, COST_REDUCTION or PROHIBITION may bind its objects
+selector to the source's persistent card-name choice with
+`ofChoice: "chosenName"`. It intersects the original filter with HAS_NAME.
+An absent choice or a face-down provider confers no named rule.
+No new wire fields or codes.
+
+## CR-284 — Additional phases relative to the current phase
+
+REQ-TURN-003, REQ-ING-009. CR 500.8, 500.10a, 505.1a, 603.4.
+Extend the `after` parameter of `native.turn.extra_phase` with
+`CURRENT`, `THIS_MAIN`, and `THIS_COMBAT`. Resolve these values only
+against the current turn and phase. The restrictions are no-ops if the
+named phase is not in progress. An impersonal additional phase applies
+to the active turn. Existing concrete phase names retain their
+controller restriction. Emit a following main phase before the combat
+in insertion order so the scheduler plays combat first. The private
+turn facts `turn.firstCombat` and `turn.controllerMain` read the phase
+at each evaluation, including checks at trigger resolution.
+
+## CR-281 — Placement in a library as a cost
+
+REQ-DSL-007, REQ-CAST-001, REQ-CAST-002, CR 118.3, 400.3, 601.2h, 602.2b.
+`PUT_IN_LIBRARY` requires a source `zone`, a `selector` and a
+boolean `bottom`. The selector names SELF or filters exactly that zone
+without ordering or count. A single controlled battlefield permanent
+or a card in the payer's hand or graveyard moves to its owner's library
+through the normal replacement-aware zone change. False places it on
+top, true on the bottom. No shuffle or reveal is implicit. Other costs
+and current payments keep their existing wire forms.
+
+## CR-285 — Counter placement thresholds
+
+REQ-ING-009, REQ-EVENT-002, CR 122.6, 603.2c, 603.10. The existing
+integer event filter `threshold` for `MANA_EXPENDED` also applies to
+`COUNTERS_PUT`. The counts before and after the actual placement refer
+to one recipient and one counter kind. A positive threshold matches
+once when the count goes from below it to at least it, including when
+a single placement adds multiple counters. Removing counters permits
+a later upward crossing to match again. This does not change existing
+individual or grouped placement triggers, event wire types or saves.
+
+## CR-286 — Current attack destination of an object
+
+**REQ-DSL-003, REQ-ING-009.** CR 506.4, 508.1b, 508.5, 508.7a.
+Add the reference `ATTACK_TARGET_OF` with one object reference `of`.
+Resolve that object's current attack destination (a player or permanent).
+When it is no longer attacking, or has no destination, the reference
+resolves to nothing. Keep `DEFENDING_PLAYER` for the separate player
+role. The default `InterpEnv::attack_target` reports no current attack.
+Rules which omit battles need a player or luminary type restriction.
+
+## CR-288 — Optional evidence payment history
+
+REQ-CAST-001, REQ-CAST-002, REQ-ING-009. CR 118.8, 601.2b,
+601.2h, 701.59. Accept the existing `costInstance` key with value
+`collectEvidence` on a single optional `COLLECT_EVIDENCE` additional
+cost, without fallback. The corresponding `costPaid.collectEvidence`
+test reads only the same spell's announced and successfully paid cost.
+It also works on an ability triggered as that permanent enters. Other
+collections and unrelated spells cannot set this history. The existing
+cost, spell history and replay encodings remain unchanged.
+
+## CR-287 — Independent characteristic formulas
+
+Requested by Fine Print ingestion. Open, additive in DSL 2.1.
+REQ-ING-006, REQ-ING-010, REQ-LAYER-005. CR 604.3a, 613.4a, 613.5.
+
+A layer 7a characteristic-defining SET_BASE_POWER or SET_BASE_TOUGHNESS
+on SELF can supply a single `value` expression from the static formula
+subset. Separate abilities evaluate against the same post-layer-6 view
+in every zone. Each updates only its own characteristic. The importer
+requires exactly one definition for each variable statistic. Existing
+SET_BASE_PT and layer 7b single-stat literal semantics are unchanged.
+
+## CR-289 — Neighboring players in seating order
+
+REQ-DSL-003, CR 103.1. PlayerGroup adds PLAYER_ON_LEFT and
+PLAYER_ON_RIGHT. Both name at most one other player, relative to the
+controller. The left neighbor is the next seat clockwise. The right
+neighbor is the previous seat clockwise. Ignore players who have left
+the game. A missing controller or no other player yields an empty
+selection. These selectors do not target a player.
+
+## CR-290 — Restrict public choices by face type and color
+
+REQ-ING-009, REQ-DSL-010, REQ-DSL-011. CR 105.4, 201.4, 608.2d.
+For `CHOOSE_FROM`, the existing `CARD_NAME` selector may name a single
+card type or its negation. Apply this filter to faces in the registered
+catalogue, including the default answer and replay. `ChoiceSpec::card_name_type`
+returns the type and required membership. `FlowHost::card_names_of_type`
+supplies that domain without inspecting game zones. `COLOR` accepts an
+enumeration of legal color symbols. Compound selectors and hidden word
+decisions remain outside these public word choices.
+
+## CR-293 — Mana source conditions at payment
+
+REQ-CAST-001, REQ-CAST-002, REQ-ING-009, REQ-CORE-006. CR 106.3,
+601.2h, 602.2b, 605.3b. The host uses the existing private mana
+riders `manaFrom.treasure` and `manaFrom.creature` to carry the
+relevant source qualities at production. One paid unit contributes
+one occurrence of each matching quality to its own cost history.
+`costPaid.manaFrom.<quality>` reads that spell's committed payment.
+`activation.manaFrom.<quality>` reads the particular activation's
+payment, independent of how the source permanent was cast. No
+change to pool, history or projection schema. The host generates
+the extra metadata only when an ability can read it.
+
+## CR-292 — Group payments during resolution
+
+REQ-DSL-010, REQ-DSL-011, CR 101.4, 118.12a, 608.2d. Optional
+`UNLESS.unpaidBind` accepts a bound variable and requires a player
+group or EACH_OPPONENT as payer. It cannot combine with a mandatory
+payment or an ifPaid branch. Each player may pay separately in APNAP
+order. The body runs once with the list of nonpayers bound to the
+variable and is skipped if all pay. Other UNLESS operations retain
+their original first-player behavior and wire format.
+
+## CR-294 — Controller of a searched permanent
+
+REQ-ING-009, REQ-DSL-010. CR 110.2a, 701.23.
+Add optional `underControlOf` to `SEARCH_LIBRARY` with the same
+player selector used by `MOVE`. Require a battlefield destination.
+The controller applies to the entering permanent only. The chooser,
+owner of the searched library and shuffling player are independent.
+
+## CR-291 — Static activation grants outside the battlefield
+
+Requested by Fine Print ingestion. Open, additive in DSL 2.1 and saved effects.
+REQ-ING-006, REQ-LAYER-005, REQ-CORE-006. CR 113.6, 118.6, 611.3a, 702.29, 702.84, 702.97.
+
+Layer 6 ADD_KEYWORD accepts a matching HAND selector for CYCLING and
+GRAVEYARD selectors for UNEARTH and SCAVENGE. The no-parameter op
+GRANT_SCAVENGE_AT_MANA_COST uses the recipient's current mana cost in
+the graveyard. Explicit zero is payable and an absent cost cannot be
+paid. The layer effect is serialized as GrantScavengeAtManaCost
+(canonical variant 22). No existing tags move. Selection follows live
+ownership, type and source changes. It does not reveal a hand.
+
+## CR-296 — Explicit activation rights and personal costs
+
+REQ-DSL-007, REQ-CAST-001, REQ-ING-006, CR 109.5, 504.2, 602.2,
+602.2a, 602.5. Explicit nonmana battlefield activation permissions may
+name OWNER or ENCHANTED_CONTROLLER. The first checks the permanent's
+owner. The second checks the live controller of the creature it currently
+enchants. YOUR_DRAW denotes the activating player's draw step.
+Eligible personal costs now include energy and an exact positive number
+of cards discarded from hand or permanents sacrificed on the battlefield.
+The activating player chooses and pays using their own cards or controlled
+permanents. These permissions do not transfer control of the source.
+
+## CR-298 — Controller of a copied spell or ability
+
+REQ-DSL-010, REQ-CAST-002, REQ-ING-009, REQ-CORE-006. CR 101.4,
+608.2c, 707.10. COPY_SPELL_OR_ABILITY accepts optional player
+selector `copier`. If omitted, the controller of the instruction
+copies the object, retaining the original wire representation.
+Otherwise the named players copy in APNAP order and each such
+player makes choices for their own copy. A selector matching no
+players creates no copies. The source and original targets remain
+bound to the resolving effect when selecting the objects.
+
+## CR-297 — Casting restrictions tied to public exiled names
+
+Requested by Fine Print ingestion. Open, additive in DSL 2.1.
+REQ-ING-006, REQ-ING-009, REQ-LAYER-003. CR 201.2, 607.2a, 607.3, 607.4.
+
+A CAST PROHIBITION rule can specify ofLinkedName with one declared
+link ID. Intersect its object filter with the names of the linked
+face-up objects still in exile. An empty set restricts nothing. A
+departure trigger can use the same link. A replacement that changed
+the destination, or a later return to exile under a new identity,
+does not contribute a name. No additional saved information is needed.
+
+## CR-295 — Blocking assignments and blocked status
+
+REQ-DSL-003, REQ-ING-009. CR 506.4, 509.1g, 509.1h.
+Add `BLOCKS` and `BLOCKED_BY` with a flat object reference. They test
+current blocking assignments in opposite directions. `BLOCKED` tests an
+attacker's status separately, including after its last blocker leaves
+combat. The interpreter's `blocks` and `blocked` queries default to false
+for sources of information that do not model combat.
+
+## CR-299 — Printed equip limits, prices and timing
+
+REQ-DSL-007, REQ-DSL-014, REQ-ING-006, CR 602.5b, 602.5d, 702.6.
+EQUIP accepts optional positive 32-bit perTurn and perGame counts.
+Optional activationPrice uses the activated-ability price specification
+through ParamKind::ActivationPrice. These apply to each keyword instance
+and retain the equip marker. TIMING_PERMISSION with action EQUIP,
+timing INSTANT and a player selector lifts the sorcery restriction only
+for matching players' equip abilities. Existing equip instances retain
+their costs, target restrictions, and default timing.
+
+## CR-301 — Limited casting permissions
+
+Requested by Fine Print ingestion. Open, additive in DSL 2.1.
+REQ-ING-006, REQ-CAST-001, REQ-LAYER-003. CR 118.9a, 400.7, 401.5, 601.3.
+
+A controller CAST_PERMISSION rule with onceOnYourTurn true grants
+one cast during that controller's turn. The grant can specify GRAVEYARD
+and optional exileOnGraveyard, or HAND or LIBRARY with onlyMode
+WITHOUT_PAYING. The library permission concerns only the known top
+card. The source incarnation and generating ability identify the use,
+so options from two zones in one ability share the limit. A player
+with multiple routes can choose the grant to use. An ordinary cast
+need not spend a grant. Only committed payments use the grant and
+apply its rider. The use is recorded in existing turn-scoped state
+as turn.accepted.cast.<ability ID>.grant. No new wire fields.
+
+## CR-300 — Target-dependent activation prices
+
+REQ-DSL-007, REQ-CAST-001, REQ-ING-009. Under CR 602.2b and 601.2c/f,
+optional boolean `activationPrice.onTarget` tests the condition on the sole
+announced permanent and binds TARGET slot zero for the amount and test.
+SELF remains the source. CONTROLLER remains the activating player.
+True requires one mandatory singleton battlefield slot without modes.
+Absence and false retain source evaluation and the original wire shape
+remains valid. Affordability previews test each legal target separately,
+including its other discounts and taxes. The actual target sets the price
+once, before payment, including for equip instances.
+
+## CR-305 — Opening reveals that schedule a first-step action
+
+Requested by Fine Print ingestion. Open, additive in DSL 2.1.
+REQ-ING-006, REQ-EVENT-002, REQ-CORE-006. CR 103.6b, 603.7b.
+
+The keyword REVEAL_FROM_OPENING_HAND accepts an optional delayed
+parameter containing one TRIGGERED ability. Its timing is the next
+upkeep of any player, the revealing player's next upkeep or that
+player's first precombat main phase. No targets, modes, linked
+abilities, intervening conditions or additional limits are allowed.
+A reveal installs it once through the delayed-trigger registry with
+the revealing player as controller. The effect can still occur if
+the source changes zones. The unparameterized marker keeps its prior
+behavior. No additional state or event tags are introduced.
+
+## CR-302 — Player and permanent targets of announcements
+
+REQ-EVENT-002, REQ-ING-009, REQ-CAST-002. CR 115.9, 601.2c,
+602.2b, 603.2. CAST and ACTIVATED accept predicate filters
+`announcedTarget` (any targeted player or permanent) and `onlyTarget`
+(the only distinct target, which must be a player or permanent).
+Record at most one match per announcement, irrespective of how
+many slots repeat or match. Existing `targets` object bindings on
+CAST remain unchanged. ACTIVATED also exposes `boast` and `exhaust`
+true for the corresponding ability words, never inferred solely
+from use limits. Uses existing EventField, filter, and canonical
+binding representations. No new projection or persistent fields.
+
+## CR-303 — Unblocked attacking creatures
+
+REQ-DSL-003, REQ-ZONE-001, REQ-CORE-006, REQ-ING-009. CR 508.4d, 509.1h.
+Add `UNBLOCKED` and a default-false interpreter query. A new attacker is
+neither blocked nor unblocked until the declaration is complete. Mark
+entrants after declaration as unblocked. Encode the nonempty set of
+unblocked attackers before the permanent records with the reserved
+length escape and discriminator 1. Without such attackers, the canonical
+encoding is unchanged.
+
+## CR-308 — Played cards
+
+REQ-EVENT-002, REQ-DSL-006, REQ-CAST-002. CR 601.2i, 305.2, 707.10.
+CARD_PLAYED names the player and card in a successful
+land play or spell cast. Aliases the original CAST or
+SPECIAL_ACTION_TAKEN occurrence and retains its zone fields.
+Does not include putting a permanent onto the battlefield, a
+copied spell, or an activated ability. Appended to EventKind.
+The CAST filter `hasAdventure` identifies a normal spell with
+an Adventure. On ENTERS the immutable filters `castByYou`,
+`castByYouFromHand`, `castByYouFromGraveyard` and
+`castByYouFromExile` compare the caster of the entering spell
+with the trigger controller and the original zone when specified.
+False negates the entire test, including entry without a cast.
+
+## CR-309 — Completion and proliferation events
+
+REQ-EVENT-002, REQ-DSL-006, REQ-ING-009. CR 309, 701.34.
+DUNGEON_COMPLETED and PROLIFERATED name the player who finishes
+the corresponding action. One event per action, including later
+dungeons and completed proliferations with zero recipients.
+TOKEN_CREATED can filter by the creator (`player`) independently
+of entry control. `firstCreationThisTurn` marks every token in
+the first simultaneous batch for that creator this turn.
+Appended to EventKind. No change to earlier names or indices.
+
+## CR-306 — An effect makes an attacker blocked
+
+REQ-DSL-010, REQ-ING-009. CR 509.1h, 509.3c-d, 702.22i.
+`BECOME_BLOCKED` takes a required object selector. Each unblocked
+attacker in the selected set and its attacking band becomes blocked.
+This raises one event per changed attacker. The action declares no
+blockers and cannot supply a blocker identity. Duplicate selections
+or repeated resolutions do not re-emit events for blocked attackers.
+
+## CR-307 — Spending triggers on mana units
+
+REQ-DSL-015, REQ-CAST-001, REQ-EVENT-002. CR 106.6a, 603.7a/d/e.
+The version 1 `native.mana.add` parameter `spellBenefit` additionally
+accepts `trigger:<action>:<n>:<subject>`. Actions are `draw`, `gain`
+(life), `scry`, and `surveil`. The count is positive decimal u32.
+Subjects are atomic spell spending tags or `spell:mv-ge:<minimum>`
+(nonnegative decimal u32). On production the unit retains the producing
+controller and source. A successful matching spell payment by that
+player queues one delayed trigger per spent unit. It waits for ordinary
+trigger placement. Unspent units, rejected payments, other spending
+purposes, and nonmatching spells create no trigger. Existing tags and
+units without these triggers retain their encoding and behavior.
+
+## CR-310 — Chosen-source filters on standing prevention
+
+Requested by Fine Print ingestion. Open, additive in DSL 2.1.
+REQ-ING-006, REQ-EVENT-001, REQ-LAYER-003. CR 607.2d, 608.2h, 615.1a.
+
+On a printed DAMAGE_DEALT prevention matcher, ofChoice names
+chosenColor or chosenName on the source of the replacement. The damage
+source must match the stored choice and all other source filters.
+If no matching choice exists the effect prevents nothing. This uses
+the existing event matcher and persistent choices with no wire change.
+
+## CR-311 — Current sticker designation
+
+Requested by Fine Print ingestion. Open, additive in DSL 2.1.
+REQ-ING-006, REQ-LAYER-005. CR 123.4, 613.7k.
+
+HAS_DESIGNATION kind STICKERED tests whether the subject currently
+carries at least one sticker. Use the existing timestamp ledger keyed
+by object incarnation and sticker identity. Neither a prior sticker nor a
+ticket counter satisfies this predicate. Changing control does not
+change which object is stickered.
+
+## CR-313 — Colors available to mana abilities
+
+REQ-ING-008/009, REQ-CAST-001. CR 105.4, 106.7, 605.3b, 608.2d, 700.5.
+For an activated tap output, `native.mana.add` v1 can qualify its
+`chosenColor` with one of `colorAmong` or `eachColorAmong`. These take
+a complete object filter on the battlefield or in a graveyard. All five
+WUBRG modes must have the same scope in canonical order. The former
+offers one choice among present colors. The latter adds one of each
+present color without a choice. No colors means no mana. A separate
+five-color form uses one REPEAT per mode with the corresponding devotion
+of the controller. The menu uses the post-tap color set and actual
+production re-evaluates the expression after payment. Illegal shapes,
+hidden zones and inconsistent branches are rejected at registration.
+
+## CR-315 — Binding an activated ability on the stack
+
+REQ-EVENT-002, REQ-CAST-003, REQ-ING-009. CR 602.2a, 605.3b, 707.10.
+ACTIVATED exposes the object field `stackAbility` for
+activations placed on the stack. Its source and controller retain
+their existing meanings. Immediate mana abilities have no such
+field. A bound ability can be copied only while its exact stack
+object remains present. Nonmana ACTIVATED has `lifePaid` and
+`sacrificed` filters, with `amount` reporting the life paid for
+the activation. These are local to the payment, including when
+the source has left play. Nested mana activations do not count.
+No new wire fields are required for events without a binding.
+
+## CR-312 — Sticker sheets and setup
+
+Requested by Fine Print ingestion. Open, additive in DSL 2.1.
+REQ-DSL-002, REQ-FMT-001, REQ-API-002, REQ-CORE-006, REQ-LAYER-005.
+CR 103.2d, 123.1–123.9, 613.7k.
+
+CardDefinitionDSL.stickerSheet, when present, marks a supplementary
+entry. Its sole NORMAL face has cardTypes ["Stickers"] for indexing.
+It cannot enter a main deck, sideboard or command zone. The face name
+joins three names, each 1–128 UTF-8 bytes with single space separators.
+artCount counts distinct markers (1–32). abilitySplit partitions the
+face's ordered abilities into two nonempty groups (32 abilities total
+at most). Spell instructions are not abilities granted by sheets.
+abilityCosts gives the two ticket prices. stats gives two triples of
+tickets, power and toughness. Ticket costs are in 1–32 and stats are
+unsigned bytes. The canonical definition hash covers the metadata,
+ability content and order. Each grant undergoes its own smoke test.
+
+DeckSubmission.stickerSheets references registered, playable definition
+ids only. The default empty list is omitted. Constructed pools contain
+10–4096 sheets, unique by normalized name. The upper bound is an engine
+resource limit. DeckRules.limited (default false and omitted) instead
+accepts 0–3 selected sheets, permitting identical copies. The sealed
+pool provenance check belongs to the tournament organizer.
+
+Reveal in seat order before shuffling libraries. The match PRNG selects
+three sheets from each sorted constructed pool. Use every submitted
+limited sheet. PlayerView.stickerSheets and chosenSheets are public
+sorted id lists, absent if empty. The state and loop hashes include both
+lists only when sheets are used. Match and replay definition pins include
+all submitted ids. Existing ordinary definitions, games and views keep
+their encodings. No sheet is an object in a game zone.
+
+## CR-314 — Temporary spell prices
+
+REQ-CAST-001, REQ-ING-006/009. CR 601.2f, 601.2i, 608.2h, 611.2.
+A resolved COST_INCREASE or COST_REDUCTION may specify `nextCast:true`
+with a stack filter. Capture any `genericAmount` at resolution. Check
+spell qualities on each proposed cast. Apply and consume all matching
+single-use changes together on a completed cast, even if the price
+would already have been zero. Merely inspecting a price, reversing an
+announcement, activating an ability or copying a spell does not consume
+a use. An explicit duration still expires unused changes. No new
+opcode, encoding or state field is required.
+
+## CR-316 — Players creating tokens together
+
+REQ-DSL-010, REQ-ING-009, REQ-SUB-001. CR 111.2, 701.7a. For
+`CREATE_TOKEN` with `modifiers.createdByController`, use the full
+`controller` selector. For `CREATE_COPY_TOKEN`, optional
+`except.creator` is the same player selector. Optional boolean
+`includeController` in the corresponding map adds the instruction's
+controller to the selected creators. It requires a creator selector.
+Each distinct player owns and controls their share in one batch.
+Evaluate counts, copy sources and players before creation. Check
+the limit on the entire batch before allocating any token cards.
+Existing single-creator instructions retain their behavior.
+
+## CR-319 — Library operations and their actors
+
+REQ-EVENT-002, REQ-ING-009. CR 701.23, 701.24, 603.2.
+The existing SEARCHED_LIBRARY and SHUFFLED kinds identify the
+player performing the action without exposing card identities.
+The search owner field names the library owner, and `ownLibrary`
+tests whether the searcher and owner coincide. The optional
+EffectHost::searched_library hook fires after a completed search,
+including a search that found no cards. A shuffle is distinct from
+reordering a subset. Existing hosts default to no observer.
+For DISCARDED, the optional `causedBy` event field names the
+controller of the resolving discard instruction. A cost or
+cleanup discard does not inherit this field (CR 701.9).
+The DRAWN filter `exceptFirstDraw` excludes only the first
+actual draw of the player in each of their draw steps. CAST's
+`exceptFirstCast` counts all spells by that player each turn,
+independently of any matching trigger source (CR 121.2, 504.1).
+
+## CR-318 — Limited alternative payment grants
+
+REQ-CAST-001, REQ-ING-009. CR 118.9a, 400.7, 601.2b, 601.2i.
+A permanent granting an ALTERNATIVE price for matching spells may
+specify `oncePerTurn` on ALT_COST_GRANT. EACH permits one selection
+per turn. YOURS also requires the grant's controller to be active.
+Only the selected source and ability are spent on a committed cast,
+using the existing per-turn usage ledger. Printed alternatives come
+first in the proposal. An alternative is never a zone permission.
+Unrestricted grants retain their previous representation.
+A grant with `useManaValue:true` must have exactly one PAY_LIFE X or
+PAY_MANA {X} item. Replace that X with the prospective spell's mana
+value before asking about payment, without assigning X on the spell.
+
+## CR-320 — Offered spells during resolution
+
+REQ-DSL-010, REQ-CAST-002, REQ-ING-009. CR 601.2, 608.2d, 608.2g.
+CAST_FROM accepts optional `offer` ONE or ANY and `spellFilter`
+predicate. Without an offer the existing ordered action remains.
+ONE allows up to one legal spell. ANY lets the caster stop or
+select a remaining spell after each cast. The initial object
+identities are locked, then legal and payable faces are evaluated
+again for each choice. The predicate applies to the prospective
+spell, including its chosen face. Offers cannot disclose an object
+unknown to the chooser. Omitted members retain their earlier
+encoding. This action grants no later casting permission.
+
+## CR-317 — Place a sticker and retain effects between public zones
+
+Requested by Fine Print ingestion. Open, additive in DSL 2.1.
+REQ-DSL-006, REQ-DSL-010, REQ-ING-006, REQ-ING-008, REQ-EVENT-002,
+REQ-LAYER-005, REQ-CORE-006. CR 123.1–9, 400.7, 613.1c, 613.1f, 613.7k.
+
+PUT_STICKER has a required objects selector and optional kind (NAME,
+ART, ABILITY or POWER_TOUGHNESS). The current controller chooses one
+public-zone object they own from the selector, then one currently
+available sticker on a selected sheet. No selection occurs if there is
+no eligible placement. The object's controller chooses a name insertion
+position. Pay ticket counters once on placement. STICKER_PLACED reports
+the object, the placing player and the kind. Art is a marker only. Ability
+grants are distinct. Name insertion belongs to layer 3 and keeps its word
+offset even when the underlying name changes. Layer 6 and 7b handle
+ability grants and base stats. None is copiable. The new insertion
+modification has canonical tag 23. Placements use the existing sticker
+timestamp ledger plus sparse host records. Hidden-zone transitions clear
+the placement and free the sticker. Public-zone transitions preserve
+order and do not charge or trigger again.
+
+For ordinary four-row supplementary sticker sheets, import two ticketed
+ability rows and two ticketed power/toughness rows, preserving the input
+fingerprint. The three name stickers have unambiguous boundaries only
+if there are three words. Otherwise the source must supply
+stickerNameLengths, an array of three positive byte-sized integers
+whose sum is the number of words in the name. Reject malformed hints.
+The printed sheet format has three art stickers, per Wizards of the Coast,
+[Unfinity Mechanics](https://magic.wizards.com/en/news/feature/unfinity-mechanics-2022-09-20).
+No card identifiers or artwork are embedded in the implementation.
+
+PlayerView.placedStickers is omitted when empty. Entries give the
+zero-based sheetIndex and markerIndex in stable order. Markers 0–2 are
+names, 3–4 abilities, 5–6 power/toughness and the remainder art.
+Each visible object id is public. Omit object and insertion offset for
+hidden characteristics. Merging or melding consolidates the physical
+markers without firing placement again. When the merged object moves to
+a public zone, its owner chooses one component for all markers.
+
+## CR-322 — Spending on activated keywords and turning face up
+
+REQ-ING-009, REQ-CAST-001. CR 106.6, 116.2b, 602, 702.37.
+The `native.mana.add` v1 spendOnly parameter accepts the atomic tags
+`ability:keyword:equip`, `ability:keyword:power_up`, `ability:keyword:crew`,
+`special:face-up` and `special:creature-up`. The first three test the
+keyword of the actual ability. The latter two require the special
+action of turning a permanent face up. The creature qualification
+reads the face-down characteristics. Normal restrictions and ordered
+unions retain their previous representation.
+
+## CR-324 — Spending permissions
+
+REQ-ING-009, REQ-CAST-001. CR 106.6, 609.4.
+A MANA_RULE with action `SPEND_AS` and `as` equal to `ANY_COLOR` or
+`ANY_TYPE` applies to payments by the affected players. Optional
+`purposes` uses one spending-purpose tag or a union of such tags.
+Without a purpose filter this includes activations, special actions and
+payments during resolution. Preserve each unit's actual type, snow
+status, restrictions, history and source when assigning mana.
+
+## CR-325 — Grouped library results and spell budgets
+
+REQ-DSL-010, REQ-CAST-002, REQ-ING-009. CR 608.2d, 608.2g,
+608.2h, 701.13a, 701.20a-b. Optional LIBRARY_UNTIL.combined
+collects the selected players' complete library results in the
+same three ordered bindings before executing the body once.
+The stop count still applies to each library independently.
+Absent or false preserves the previous per-player body.
+CAST_FROM accepts optional maxSpells and maxManaValue expressions,
+evaluated once when casting begins. Each completed cast counts
+once, at its chosen face's mana value. Declines and uncastable
+cards consume neither allowance. New fields are omitted when
+unused and no casting permission survives the instruction.
+
+## CR-323 — One attack requirement per declaration
+
+Requested by Fine Print ingestion. Open, additive in DSL 2.1.
+REQ-ING-006, REQ-TURN-002, REQ-CORE-001. CR 508.1c–d, 802.3a.
+
+`ATTACK_REQUIREMENT` accepts the optional rule parameter `perDeclaration:true`.
+The requirement scores once when at least one declared attacker matches
+both the attacker and attack-target selectors of this entry. Each entry
+counts independently. A malformed flag or combining this flag with
+`goaded` makes the entry ineffective. Omitting the flag preserves the
+existing per-creature semantics. Maximal compliance accounts for the
+same declaration-wide condition, respects all restrictions and never
+requires paying an attack cost.
+
+## CR-327 — Declaration-only combat permissions
+
+Requested by Fine Print ingestion. Open, additive in DSL 2.1.
+REQ-ING-006, REQ-LAYER-003, REQ-TURN-002. CR 302.6, 508.1a, 509.1a–b,
+609.4, 702.9b, 702.17.
+
+`ATTACK_AS_THOUGH` accepts `ignore:SUMMONING_SICKNESS` to bypass the
+continuous-control check for selected attackers only. This does not
+enable tap costs, enlist, or attacks by tapped creatures or defenders.
+`EVASION` accepts `asUntapped:true` for selected blockers, or
+`asReach:true` with both `blockers` and `attackers` selectors. The
+latter relaxes only the flying keyword's blocking condition. Other
+requirements and restrictions remain effective. No permission grants
+actual keywords or mutates permanent status.
+
+## CR-328 — Position in an ordered zone
+
+REQ-DSL-003, REQ-EVENT-002, REQ-ING-009. CR 101.4, 401.2,
+404.2, 608.2e. Predicate ZONE_POSITION with cmp and value
+compares the object's zero-based position in its own library
+or graveyard, measured from the top, using the same indices
+as the existing ordering key. False for other zones or player
+subjects. This allows selecting the top N of each library in
+one simultaneous action, without a per-player cutoff on the
+combined result. It does not reveal the selected objects.
+
+## CR-329 — Sacrifice history
+
+REQ-DSL-003, REQ-ING-009, REQ-CAST-001. CR 701.21, 603.10a.
+`HISTORY.PERMANENTS_SACRIFICED_THIS_TURN` takes an object with an
+optional `where` predicate. Count each completed sacrifice once.
+Its pre-event snapshot supplies the controller, token status and types.
+The destination need not be a graveyard. Only matches reading this
+query retain and encode these views, which expire on the next turn.
+
+## CR-331 — Untap restriction for the targeted player’s next step
+
+Requested by Fine Print ingestion. Open, additive in DSL 2.1.
+REQ-ING-009, REQ-DSL-010, REQ-TURN-002. CR 115.10, 502.3, 611.2a.
+
+For a permanent-duration `UNTAP_RULE` with `untaps:false`, `nextUntap`
+may be a player reference `{"ref":"TARGET","slot":n}`. Resolve it and
+the object selector once during the instruction. An empty target has
+no effect and multiple players in a single slot are invalid. The rule
+expires at that player's next untap step, including if an affected
+permanent changes controllers. The existing string forms `CONTROLLER`
+and `OBJECT_CONTROLLER` retain their former meanings.
+
+## CR-330 — Attachment recipients
+
+REQ-EVENT-002, REQ-ING-009. CR 701.3b–d. The ATTACHED event retains
+the attachment as its subject and exposes the new host as a recipient
+object or player for filters and binding. Only a permanent host sets
+permanentHost to true. An unchanged attachment produces no occurrence.
+UNATTACHED still reports the departing attachment independently. Existing
+event kinds, fields, wire encoding and replay inputs remain unchanged.
+
+## CR-334 — Match a particular basic landwalk ability
+
+Requested by Fine Print ingestion. Open, additive in DSL 2.1.
+REQ-ING-006, REQ-ING-009, REQ-LAYER-003, REQ-LAYER-005, REQ-TURN-002.
+CR 609.4, 702.14a–d.
+
+In `HAS_KEYWORD`, `REMOVE_KEYWORD` and `FORBID_KEYWORD` the selectors
+`PLAINSWALK`, `ISLANDWALK`, `SWAMPWALK`, `MOUNTAINWALK` and `FORESTWALK`
+refer only to `LANDWALK` instances whose sole qualifier is the corresponding
+positive subtype. The existing `LANDWALK` selector still matches all
+instances. The actual ability representation remains `LANDWALK` with
+typed `types` operands. Supertype and card type qualifiers must be
+satisfied by the same land as any subtype qualifier. An `EVASION` rule
+with `ignoreLandwalk:"ALL"` permits blocks through any such instance,
+including compound walks. Other evasion rules remain in force.
+
+## CR-321 — Shared and distinct characteristics of selected targets
+
+REQ-DSL-005, REQ-CAST-001, REQ-ING-009. CR 115.3, 601.2c, 603.3d,
+608.2b, 707.10c. A target slot may carry one optional `group`
+constraint on a set of battlefield or graveyard objects. The values
+`SHARED_CARD_TYPE`, `SHARED_PERMANENT_TYPE`, `SHARED_CREATURE_TYPE`,
+`SHARED_COLOR` and `SHARED_NAME` require a common characteristic.
+`EQUAL_POWER`, `EQUAL_TOUGHNESS` and `EQUAL_MANA_VALUE` compare
+numeric characteristics. `DIFFERENT_MANA_VALUES` allows at most one
+card of each mana value. Grouped choices use the existing candidate
+groups and distinctGroups channels. The group, previous-slot,
+per-opponent and single-graveyard constraints are mutually exclusive.
+Omission preserves the existing encoding.
+
+## CR-335 — Hexproof from abilities
+
+REQ-DSL-014, REQ-CAST-001, REQ-ING-006. CR 702.11d–h, 115.1.
+The optional `HEXPROOF` parameter `abilitiesOnly` accepts only `true`
+without `from`. Expand it to the opponent-scoped targeting prohibition
+with `sourceKind: ABILITY`. It covers activated and triggered abilities
+and does not restrict spells or effects that do not target. Hexproof
+from each color uses five quality predicates via the existing `from`
+list. Plain hexproof and previously serialized qualities are unchanged.
+
+## CR-336 — Nonmana listeners for tapping a permanent for mana
+
+REQ-CAST-002, REQ-EVENT-002, REQ-ING-009. CR 106.12, 605.1b, 605.4a.
+The ACTIVATED event for an activated mana ability sets
+tappedForMana when its activation cost included the tap symbol.
+An ordinary triggered ability may match this field together with the
+activator and source. Existing triggered mana abilities still resolve
+immediately without using the stack. No other event or payment sets
+this field. No wire shape, default or saved replay input changes.
+
+## CR-338 — Identify the current attack recipient
+
+Requested by Fine Print ingestion. Open, additive in DSL 2.1.
+REQ-ING-006, REQ-ING-009, REQ-DSL-003, REQ-LAYER-005, REQ-TURN-002.
+CR 508.1b, 508.1k, 508.4.
+
+The object predicates `ATTACKING_PLAYER` and `ATTACKING_LUMINARY` require
+a `player` selector. The former tests whether the current attack directly
+targets a selected player. The latter tests whether it targets a Luminary
+controlled by a selected player. A Battle being attacked satisfies neither.
+An attacker with no remaining attack recipient also satisfies neither.
+
+## CR-340 — Grouping attacks by declaring player
+
+REQ-DSL-006, REQ-EVENT-002, REQ-CORE-006. CR 508.1, 508.3,
+603.2c, 805.10. ATTACKS with batch ONE_OR_MORE admits the
+additional batchBy value ATTACKING_PLAYER. Group by the attackingPlayer
+event field, captured from the declared attacker at declaration. PLAYER
+continues to group attacks by directly attacked player. Old matcher
+encoding is unchanged. The firstAttack boolean matches an object's first
+declaration as an attacker that turn, independent of changes of controller,
+including earlier declarations before the ability became active. An object
+entering attacking has no declaration. Turn history uses the existing
+declarations checkpoint only when the match requires it.
+
+## CR-337 — Upper limits for totals across a slot
+
+REQ-DSL-005, REQ-CAST-001, REQ-ING-009, REQ-NET-003. CR 107.3,
+115.3, 601.2c, 603.3d, 608.2b. Optional `total` on a zero-minimum
+target slot is an object with `metric` (MANA_VALUE, POWER or TOUGHNESS)
+and `max` (a nonnegative LITERAL or the value X). The slot selects
+public battlefield objects or cards in graveyards. Group constraints,
+X-bound cardinality and totals are mutually exclusive. Check the
+aggregate at announcement and on resolution using current values.
+
+A CHOOSE_TARGETS slot may carry `group` as in CR-321, or `total`
+with `metric`, integer `max` and an ordered `values` array of
+`{target,value}` for its candidates and retained targets. No hidden
+candidate information is included. Preserve the existing canonical
+encoding when neither property is present.
+
+## CR-343 — Fixed mana payments during resolution
+
+REQ-DSL-010, REQ-CAST-002, REQ-ING-009. CR 118.3c, 118.12, 605.3a.
+UNLESS with mandatory true additionally accepts one PAY_MANA
+cost made only of generic, colored, colorless and snow symbols. The
+payer may activate mana abilities but need not do so. Payment cannot
+be declined once the pool contains enough usable mana. An unsuccessful
+payment consumes no partial amount. Mana abilities already activated
+remain resolved. Existing optional costs and wire fields are unchanged.
+
+## CR-341 — Public returns and paid cast alternatives
+
+REQ-DSL-010, REQ-CAST-002, REQ-FMT-004. CR 118.9a, 400.7j, 601.2b.
+`FOLLOW_MOVE` also accepts a face-up `MOVE` to the battlefield. Bind
+only resulting public cards whose original identities were selected
+and whose destination is the battlefield. Departure filters and former
+controller bindings are invalid for this action. A `CAST` event can
+filter `alternativeCost` by the lower-case paid cost keyword. An
+ordinary cast via a permission does not inherit an earlier payment.
+No new required fields or changes to existing encodings.
+
+## CR-346 — Departure without dying
+
+REQ-EVENT-002, REQ-ING-009. CR 603.6c, 603.10a, 700.4.
+The boolean filter withoutDying on LEAVES_BATTLEFIELD requires an
+actual move to a known destination outside the graveyard. An absent
+destination cannot prove the condition. Match the departing object in
+its pre-event state and test the final destination after replacements.
+The event data and existing wire fields are unchanged.
+
+## CR-347 — Match literal mana symbols and count colored mana symbols
+
+Requested by Fine Print ingestion. Open, additive in DSL 2.1.
+REQ-ING-006, REQ-ING-009, REQ-DSL-003, REQ-LAYER-003, REQ-LAYER-005.
+CR 107.4, 202.1, 202.2, 700.5.
+
+`HAS_MANA_SYMBOL` requires `symbol`, one canonical braced mana symbol.
+An exact match for `{R}` excludes hybrid symbols. An exact match for
+`{X}` examines the mana cost independently of the announced value of X.
+`AGGREGATE` accepts the new attribute `MANA_SYMBOLS`, which requires
+a `color` word reference. Each object contributes its number of mana
+symbols of that color, including matching hybrid and life-paid symbols,
+each counted once. Missing mana costs contribute zero. The count does
+not include devotion modifiers. Other attributes still reject `color`.
+
+CR-347 event binding. A `CAST` event supplies the announced value of X as
+`castX` from spell history. Binding this amount to `$entryX` makes it
+available to the triggered ability independently of the spell's later zone.
+
+## CR-348 — Count creatures that convoked a spell
+
+REQ-CAST-001, REQ-EVENT-001. CR 601.2h, 702.51, 614.12.
+`MODIFY_EVENT.set.counterMultiplier` accepts `CREATURES_CONVOKED` on
+entry. Count creatures used for convoke when paying for this spell,
+excluding mana abilities and other payment methods. No casting history
+means zero. This optional extension adds no required fields.
+
+## CR-349 — Type of the sacrificed cost object
+
+REQ-CAST-001, REQ-ING-009. CR 118.11, 601.2h, 608.2h.
+`cost.object.sacrificed.type.<name>` reads a card type or subtype
+in lower case. It yields one for that quality immediately before a
+single paid sacrifice and zero for a different quality. It is unbound
+outside the payment scope. An unrelated sacrifice or a replacement
+that avoids the sacrifice does not satisfy the test.
+
+## CR-351 — History in characteristic formulas
+
+Requested by Fine Print ingestion. Open, additive default trait methods.
+REQ-ING-006, REQ-LAYER-003, REQ-LAYER-005, REQ-CORE-006. CR 604.3, 613.4a.
+
+`ObjectWorld::layer_history` optionally provides the executed event ledger.
+`LayerEnvironment::layer_history` optionally provides the turn and ledger
+for cache invalidation. Both default to `None`. A draw count, life total
+change or unfiltered cast count in a characteristic can read only an
+executed ledger total, never a recursive query over other objects. A
+missing ledger leaves that formula unavailable. History stays internal
+to evaluation. No private card identity enters the projection.
+
+## CR-353 — Locally defined X for resolution payments
+
+REQ-DSL-010, REQ-CAST-002, REQ-ING-009. CR 107.3, 118.12, 608.2h.
+Optional UNLESS.costX holds a value expression for a single
+PAY_MANA {X} or PAY_LIFE X cost without unpaidBind. Evaluate the
+expression once in the enclosing context and use its nonnegative
+result for the payment and either outcome. Discard the local X when
+the instruction ends. Omission preserves existing payment behavior
+and serialization. Targets still use the announcement context.
+
+## CR-352 — Digital actions that refer to their results
+
+Requested by Fine Print ingestion. Additive optional native fields.
+REQ-ING-006, REQ-ING-009, REQ-FMT-004, REQ-API-004. EXT-DIGITAL 1.0.
+
+A seek, conjure, duplicate or draft can carry `thenEdit`, with the
+same perpetual change fields as a direct edit. It cannot supply a new
+selector. Apply the change only to physical cards produced by this action.
+Draft can also carry `twice`, `putOntoBattlefield` and `chooseOne` to deploy
+one or both results after the last offer. Conjuring an entire linked
+book uses `all` on CONJURE_FROM_BOOK. Existing fields keep their meaning.
+
+## CR-355 — Counter prohibitions for spells cast by a player
+
+REQ-CAST-001, REQ-ING-009. CR 601.2i, 701.6, 707.10.
+A resolved `PROHIBITION` for action `COUNTER` can specify
+`nextCast:true` to protect the next matching spell a selected player
+successfully casts during the effect. `castThisTurn:true` instead
+restricts the prohibition to matching spells that player cast this
+turn. A copy is not a cast. Directly targeted prohibitions retain
+the public target identity bound at resolution.
+
+## CR-354 — One voluntary payer for a group
+
+REQ-DSL-010, REQ-CAST-002, REQ-ING-009. CR 101.4, 118.12, 608.2e.
+Optional UNLESS.firstPayer is a binding name on a group
+offer. Ask each eligible player in APNAP order until one pays.
+Run ifPaid once with the binding in scope, or body once if nobody
+pays. Mutually exclusive with unpaidBind, mandatory payment and
+costX. Omission preserves existing behavior and serialization.
+
+## CR-356 — Simultaneous selections by multiple players
+
+Requested by Fine Print ingestion. Additive optional CHOOSE_FROM fields.
+REQ-DSL-010, REQ-DSL-011, REQ-ING-009. CR 101.4, 608.2d, 609.3, 701.21a.
+
+`eachChooser` binds the current member of the chooser group while
+evaluating the OBJECTS candidates and bounds. Eligible players choose in
+APNAP order, or in turn order from the controller for `startWithController`.
+`alsoChoose` lists additional object selectors for each player's choice,
+with the same bounds. The same object can satisfy multiple selections.
+The body runs once with the union of choices only after all players have
+chosen. The per-player binding is local, and pile division is separate.
+Existing single-selection instructions keep their behavior.
+
+## CR-358 — Number of matching simultaneous events
+
+REQ-EVENT-002, REQ-ING-009. CR 603.2c. ONE_OR_MORE events may
+bind batchCount to a variable in the existing event bind map. Its
+value is the number of matched events in this group after subject
+and player restrictions. It does not sum amounts or count unrelated
+events. Ingest uses $eventAmount to read this count as event.amount.
+No effect on existing triggers without the binding.
+
+## CR-357 — Granting object of an attachment ability
+
+Requested by Fine Print ingestion. REQ-DSL-003, REQ-ING-006, REQ-LAYER-005.
+CR 113.7a, 201.5, 400.7, 608.2h, 613.1f.
+
+`{"ref":"GRANT_SOURCE"}` refers to the granting attachment in an activated or
+triggered ability granted by its printed layer-six ADD_ABILITY. SELF continues
+to name the recipient. The engine binds an unsigned `grantObject` on the
+live ability, preserving that incarnation on the stack and in copies. Sealed
+definitions, imports, overrides and registration reject bound references and
+references outside that template. Leaving the battlefield does not redirect a
+reference to a new incarnation. Control and ownership are read from the named
+object, including last known information when applicable.
+
+## CR-361 — Unattaching as a cost
+
+Requested by Fine Print ingestion. REQ-DSL-007, REQ-CAST-001, REQ-ING-006.
+CR 118.3, 602.2b, 701.3d.
+
+`DETACH` requires exactly one `object` reference to SELF or GRANT_SOURCE.
+The permanent must still be attached, and a granting attachment must
+still be on the recipient. Payment emits an UnattachFrom event for that
+attachment and host, preserving unrelated attachments and trigger detection.
+Existing costs and default actions are unchanged.
+
+## CR-360 — Exile an entering cohort on departure
+
+REQ-DSL-010, REQ-EVENT-002, REQ-ING-009. CR 400.7, 611.2,
+614.1, 702.84a. ZONE_RULE action EXILE_IF_LEAVES, with PERMANENT
+duration and an objects selector, records the departure replacement
+on the selected battlefield incarnations. The marker persists through
+control changes and cleanup but does not follow the card to another
+zone. An existing move to exile has the same destination. Existing
+EXILE_IF_DIES and EXILE_IF_CREATURE_DIES remain turn-limited.
+
+## CR-359 — Last known information of departing permanents
+
+REQ-DSL-010, REQ-ING-009. CR 400.7, 608.2h, 701.21a.
+An optional `previousBind` on `FOLLOW_MOVE` binds the original battlefield
+identities of actual departures for the remaining instructions. Only
+battlefield departure actions permit this field. The binding must differ
+from `bind` and `controllerBind`. Its members retain last known information
+even if a token disappears or the new card changes zones. The existing
+`bind` still identifies only new public card objects. Without this field
+the encoding and behavior are unchanged.
+
+## CR-362 — Announced alternatives and specialization
+
+Requested by Fine Print ingestion. REQ-DSL-006, REQ-DSL-007, REQ-CAST-001,
+REQ-FMT-004, REQ-EVENT-002, REQ-ING-006. CR 601.2b, 602.2b. EXT-DIGITAL 1.0.
+
+PAY_ONE_OF accepts two through 32 distinct fixed alternatives. The existing
+choice index and stack payment history identify the committed branch.
+The optional `paymentOrder` of SPECIALIZE maps that index to a variant.
+An activation can only use its own committed payment. Omitting the mapping
+retains the private selection. SPECIALIZED carries the actor and current
+object after its new definition and abilities take effect.
+
+## CR-363 — Locally defined X shared by several instructions
+
+REQ-DSL-010, REQ-ING-009. CR 107.3c, 107.3i, 608.2h.
+`REPEAT` accepts an optional `withX` value expression. The host evaluates
+`times` in the caller's scope. If it will execute the body, the host also
+evaluates `withX` there once, flooring the result at zero. That value is X
+for the entire body across iterations. A nested definition restores the
+outer value on return. A local X requires no player choice and does not
+change the calling ability or its cost. Omitting this field preserves
+existing behavior and encoding.
+
+## CR-364 — Teamwork targets and mode selection
+
+REQ-CAST-002, REQ-DSL-005, REQ-ING-009. CR 601.2b–c, 702.194.
+Target slot `ifCost` also accepts `TEAMWORK` and `NOT_TEAMWORK`. Only
+the announced branch chooses targets. A two-mode spell that requires both
+modes instead of one when `costPaid.teamwork >= 1` uses the all-modes
+announcement before selecting targets. Choosing both incurs the printed
+teamwork cost once. The `CAST` filter `teamwork: true` matches a completed
+cast using this additional cost. Existing encodings remain unchanged.
+At cast detection, a typed spell ordinal can use `THAT_PLAYER` to count
+only the caster's spells. Activation filters `sourcePermanent` and
+`activatorControlsSource` test battlefield presence and control, using
+last known information if the source moved during payment.
+
+## CR-368 — Counters as part of an entry choice
+
+REQ-DSL-009, REQ-EVENT-001, REQ-ING-006. CR 107.3, 122.6, 614.12,
+616.1c, 707.9e. Optional `COPY_ENTRY.entryCounters` maps nonempty counter
+kinds to positive literal amounts or `X`. X belongs to the entering spell
+and defaults to zero when it was not cast. A nonempty map applies only
+when a donor was chosen. Entry combines those counters with other entry
+changes before counter replacements. Neither the extra counters nor the
+tapped status change copiable values. Omitted means no additional counters.

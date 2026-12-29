@@ -91,8 +91,8 @@ pub use etb::{
     EtbEffects, EtbEntry, EtbError, EtbOption, EtbResolved, EtbScope, ProjectedPermanent,
     applicable, project, resolve_entering,
 };
-pub(crate) use types::Redirect;
 pub use types::{
     Action, AmountOp, BusError, BusEventKind, BusInterrupt, EventMatcher, Modification,
     ReplacementEffect, ReplacementRegistry, Shield, Tier, tier_from_ability,
 };
+pub(crate) use types::{DamageAllowance, DamageResult, DamageResults, LivePrevention, Redirect};

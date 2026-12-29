@@ -541,9 +541,11 @@ fn green() -> Value {
     makes(json!([add("{G}")]))
 }
 /// The costs that a mana ability can have.
-fn mana_costs() -> [(&'static str, Value); 4] {
+fn mana_costs() -> [(&'static str, Value); 6] {
     [
         ("{T}", json!([tap()])),
+        ("{1}, {T}", json!([mana("{1}"), tap()])),
+        ("{T}, pay life", json!([tap(), pay_life()])),
         ("{T}, sacrifice", json!([tap(), sacrifice(itself(), 1)])),
         ("sacrifice, {T}", json!([sacrifice(itself(), 1), tap()])),
         ("sacrifice", json!([sacrifice(itself(), 1)])),
@@ -558,18 +560,18 @@ fn req_ing_008_mana_ability_with_another_cost_is_a_fault() {
     let counters = json!({"cost": "REMOVE_COUNTERS", "from": itself(), "kind": "charge",
         "amount": lit(1)});
     let costs = [
-        (json!([pay_life()]), "PAY_LIFE"),
-        (json!([tap(), pay_life()]), "PAY_LIFE"),
+        (json!([pay_life(), pay_life()]), "PAY_LIFE"),
+        (json!([tap(), pay_life(), pay_life()]), "PAY_LIFE"),
         (json!([pay_life(), tap()]), "PAY_LIFE"),
-        (json!([mana("{1}")]), "PAY_MANA"),
-        (json!([mana("{1}"), tap()]), "PAY_MANA"),
+        (json!([mana("{X}")]), "PAY_MANA"),
+        (json!([mana("{X}"), tap()]), "PAY_MANA"),
         (json!([tap(), mana("{0}")]), "PAY_MANA"),
         (
-            json!([mana("{1}"), tap(), sacrifice(itself(), 1)]),
+            json!([mana("{1}"), tap(), sacrifice(itself(), 2)]),
             "PAY_MANA",
         ),
-        (json!([sacrifice(other.clone(), 1)]), "SACRIFICE"),
-        (json!([tap(), sacrifice(other, 1)]), "SACRIFICE"),
+        (json!([sacrifice(other.clone(), 2)]), "SACRIFICE"),
+        (json!([tap(), sacrifice(other, 2)]), "SACRIFICE"),
         (json!([tap(), sacrifice(itself(), 2)]), "SACRIFICE"),
         (json!([tap(), counters]), "REMOVE_COUNTERS"),
         (json!([{"cost": "UNTAP_SOURCE"}]), "UNTAP_SOURCE"),
@@ -764,6 +766,9 @@ fn req_ing_008_control_mana_abilities_that_work() {
         }
         let mut l = open(&[holder(&printed)]);
         let it = field(&mut l.t, THING);
+        if cost.to_string().contains("PAY_MANA") {
+            pool(&mut l.t, units(1, &["ability"]));
+        }
         assert!(ability_offered(&l.t, it, OWN));
         l.activate(it, OWN);
         assert_eq!(mana_left(&l.t), n);
@@ -1129,7 +1134,7 @@ fn req_ing_008_play_a_mode_leaves_only_the_native_out() {
 #[test]
 fn req_ing_008_play_refused_mana_abilities_are_not_offered() {
     let bad = [
-        mana_ability(OWN, json!([pay_life()]), json!([add("{G}")])),
+        mana_ability(OWN, json!([pay_life(), pay_life()]), json!([add("{G}")])),
         mana_ability(OWN, json!([mana("{0}"), tap()]), json!([add("{G}")])),
         makes(json!([add("{G}"), gain(1)])),
         makes(json!([nope()])),

@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 
 // ---------------------------------------------------------------- vocabulary from the contract
 
-const EVENT_KINDS: [&str; 58] = [
+const EVENT_KINDS: [&str; 70] = [
     "ZONE_CHANGE",
     "ENTERS",
     "DIES",
@@ -78,15 +78,27 @@ const EVENT_KINDS: [&str; 58] = [
     "BLIGHT",
     "WATERBEND",
     "DESIGNATION_GAINED",
+    "CHAOS_ENSUES",
     "ROLLED_DIE",
     "FLIPPED_COIN",
     "PLAYER_LOST",
     "TRAVELED",
     "SPECIAL_ACTION_TAKEN",
     "MUTATED",
+    "CRIME_COMMITTED",
+    "FACED_DILEMMA",
+    "MANA_EXPENDED",
+    "EXERTED",
+    "SOUGHT",
+    "CONJURED",
+    "SPECIALIZED",
+    "CARD_PLAYED",
+    "DUNGEON_COMPLETED",
+    "PROLIFERATED",
+    "STICKER_PLACED",
 ];
 
-const RULE_KINDS: [&str; 34] = [
+const RULE_KINDS: [&str; 35] = [
     "COST_INCREASE",
     "COST_REDUCTION",
     "COST_MINIMUM",
@@ -121,6 +133,7 @@ const RULE_KINDS: [&str; 34] = [
     "WIN_LOSE_RULE",
     "SBA_RULE",
     "STATION_SUBSTITUTE",
+    "TRIGGER_RULE",
 ];
 
 const LAYERS: [&str; 11] = ["1a", "1b", "2", "3", "4", "5", "6", "7a", "7b", "7c", "7d"];
@@ -141,12 +154,20 @@ const STEPS: [&str; 13] = [
     "CLEANUP",
 ];
 
-const TIMINGS: [&str; 5] = [
+const TIMINGS: [&str; 13] = [
     "INSTANT",
     "SORCERY",
     "YOUR_TURN",
     "OPPONENT_TURN",
     "COMBAT_ONLY",
+    "YOUR_UPKEEP",
+    "UPKEEP",
+    "OPPONENT_UPKEEP",
+    "YOUR_TURN_BEFORE_ATTACKERS",
+    "DECLARE_ATTACKERS",
+    "DECLARE_BLOCKERS",
+    "END_OF_COMBAT",
+    "YOUR_DRAW",
 ];
 
 const TIER_HINTS: [&str; 3] = ["CONTROL_ETB", "COPY_ETB", "BACK_FACE_ETB"];
@@ -511,7 +532,7 @@ fn check_closed_set<T>(
     reject::<T>("[]");
 }
 
-/// REQ-DSL-006: EventKind is exactly the 58 listed names.
+/// REQ-DSL-006: EventKind is exactly the 70 listed names.
 #[test]
 fn req_dsl_006_event_kind_closed_set() {
     check_closed_set(
@@ -539,7 +560,7 @@ fn req_dsl_006_step_id_closed_set() {
     check_closed_set(StepId::ALL, &STEPS, StepId::as_str, StepId::from_wire);
 }
 
-/// REQ-DSL-007: ActivationTiming is exactly the 5 listed values.
+/// REQ-DSL-007: ActivationTiming is exactly the 12 listed values.
 #[test]
 fn req_dsl_007_activation_timing_closed_set() {
     check_closed_set(
@@ -561,7 +582,7 @@ fn req_dsl_008_layer_closed_set() {
     reject::<Layer>("6");
 }
 
-/// REQ-DSL-008: RuleKind is exactly the 34 listed names.
+/// REQ-DSL-008: RuleKind is exactly the 35 listed names.
 #[test]
 fn req_dsl_008_rule_kind_closed_set() {
     check_closed_set(
@@ -583,7 +604,7 @@ fn req_dsl_009_tier_hint_closed_set() {
     );
 }
 
-/// REQ-DSL-006: each of the 58 EventKind names works in an EventMatcher, in a trigger and as
+/// REQ-DSL-006: each of the 70 EventKind names works in an EventMatcher, in a trigger and as
 /// `match.event` of a replacement; the values are pairwise distinct.
 #[test]
 fn req_dsl_006_every_event_kind_in_matcher_trigger_and_match() {
@@ -613,7 +634,7 @@ fn req_dsl_006_every_event_kind_in_matcher_trigger_and_match() {
     }
 }
 
-/// REQ-DSL-008: each of the 34 RuleKind names works in a RULE static effect.
+/// REQ-DSL-008: each of the 35 RuleKind names works in a RULE static effect.
 #[test]
 fn req_dsl_008_every_rule_kind_in_rule_effect() {
     for k in RULE_KINDS {

@@ -24,9 +24,11 @@ use super::World;
 use super::instructions::{first_unsupported, unsupported_in_script};
 use super::play::NoMana;
 use super::replacement::has_limited_uses;
-use super::tokens::{check_copy, token_card};
+use super::tokens::{check_copy, compiled_token_card};
 use crate::choice::{DefinitionError, Interrupt};
-use crate::effects::{check_modifiers, copy_exceptions, destination, inline_spec, never_returns};
+use crate::effects::{
+    check_modifiers, copy_exceptions, destination, inline_template, never_returns,
+};
 use crate::layers::statics::{check_resolved, check_static, defines_only_itself, granted_keyword};
 use fineprint_dsl::ability::{AbilityBase, KeywordInstanceAST, Layer, ReplacementOp, StaticEffect};
 use fineprint_dsl::card::{AbilityAST, CardDefinitionDSL, CardFaceDSL};
@@ -85,7 +87,7 @@ fn of_paradigm(map: &Map<String, Value>) -> bool {
 /// Reads the instruction `map` as play does, if it is one that creates tokens, and builds the
 /// token that it describes (CR 111.3, 111.10, 707.9). A `tokenDef` depends on what else is
 /// registered, so it is left to play. The result is the abilities of an inline token. A predefined
-/// token has those of the engine's own table, and no exception to a copy adds an ability.
+/// token has those of the engine's own table. Copiable grants use their own token scope.
 fn build(map: &Map<String, Value>) -> Result<Vec<Value>, Interrupt> {
     match map.get("op").and_then(Value::as_str) {
         Some("CREATE_TOKEN") => {
@@ -93,7 +95,17 @@ fn build(map: &Map<String, Value>) -> Result<Vec<Value>, Interrupt> {
                 check_modifiers(&modifiers)?;
             }
             if let Some(spec) = member(map, "inline") {
-                let token = token_card(&inline_spec(&spec)?)?;
+                // At registration only the shapes of live expressions are known.
+                let (spec, compiled) = inline_template(&spec, |_| Ok(0))?;
+                if map
+                    .get("modifiers")
+                    .and_then(|m| m.get("attachedTo"))
+                    .is_some()
+                    && !spec.front.subtypes.iter().any(|s| s == "Aura")
+                {
+                    return Err(DefinitionError::new("attachedTo requires an Aura token").into());
+                }
+                let token = compiled_token_card(&spec, &compiled)?;
                 let abilities = token.faces.iter().flat_map(|f| &f.abilities);
                 return Ok(abilities
                     .filter_map(|a| serde_json::to_value(a).ok())
@@ -110,9 +122,34 @@ fn build(map: &Map<String, Value>) -> Result<Vec<Value>, Interrupt> {
             }
         }
         // CR 702.192a. Its own procedure makes the copy of a paradigm spell, which is no token.
+        Some("COPY_ENTRY") => {
+            if map
+                .get("except")
+                .and_then(|e| e.get("compiledAbilities"))
+                .is_some()
+            {
+                return Err(DefinitionError::new("use grants for entry copies").into());
+            }
+            let mut exceptions = member(map, "except")
+                .as_ref()
+                .map(copy_exceptions)
+                .transpose()?
+                .unwrap_or_default();
+            if let Some(grants) = map.get("grants").and_then(Value::as_array) {
+                for value in grants {
+                    let ability = serde_json::from_value(value.clone())
+                        .map_err(|e| DefinitionError::new(format!("invalid entry grant: {e}")))?;
+                    exceptions.push(crate::layers::CopyException::GainAbility(ability));
+                }
+            }
+            check_copy(&exceptions)?;
+        }
         Some("CREATE_COPY_TOKEN") if !of_paradigm(map) => {
             if let Some(except) = member(map, "except") {
                 check_copy(&copy_exceptions(&except)?)?;
+                if let Some(Value::Array(abilities)) = except.get("compiledAbilities") {
+                    return Ok(abilities.clone());
+                }
             }
         }
         _ => {}
@@ -346,12 +383,29 @@ fn unrunnable(v: &Value) -> Option<String> {
             Err(NoMana::NotMana) => unsupported_in_script(&a.effect, a.modes.as_ref()),
             Err(why) => return Some(about(&ability, why.describe())),
         },
-        AbilityAST::Triggered(a) => unsupported_in_script(&a.effect, a.modes.as_ref()),
+        AbilityAST::Triggered(a) => {
+            let fault = unsupported_in_script(&a.effect, a.modes.as_ref());
+            if fault.is_none()
+                && a.base.is_mana_ability == Some(true)
+                && !World::supports_mana_trigger(a)
+            {
+                return Some(about(&ability, "unsupported immediate mana trigger".into()));
+            }
+            fault
+        }
         AbilityAST::Spell(a) => unsupported_in_script(&a.effect, a.modes.as_ref()),
         AbilityAST::Replacement(a) => {
+            if !super::replacement::valid_extra_tokens(a) {
+                return Some(about(&ability, "invalid extra token template".into()));
+            }
+            if a.replace_with.iter().any(|op|matches!(op, ReplacementOp::ModifyEvent{set} if set.contains_key("counterKindFrom")))
+                && super::replacement::counter_modes(a).is_none() {
+                return Some(about(&ability, "invalid entry counter choices".into()));
+            }
             first_unsupported(a.replace_with.iter().flat_map(|op| match op {
                 ReplacementOp::Instead { instructions } => instructions.as_slice(),
-                ReplacementOp::ModifyEvent { .. }
+                ReplacementOp::CopyEntry { .. }
+                | ReplacementOp::ModifyEvent { .. }
                 | ReplacementOp::Skip
                 | ReplacementOp::Prevent { .. }
                 | ReplacementOp::Choose { .. } => &[],
@@ -421,6 +475,45 @@ pub(super) fn check(
     let installed = !(never_installed(f) && defines_only_itself(ability, &f.text));
     let mut faults = Faults::default();
     let mut scopes = Scopes::default();
+    // CR 601.2b–c, 702.174m. Nested abilities have their own
+    // scopes. Require one matching keyword for all conditional slots.
+    let mut cost_slots = 0usize;
+    if matches!(ability, AbilityAST::Spell(_)) {
+        let mut required = None;
+        for a in &f.abilities {
+            let AbilityAST::Spell(spell) = a else {
+                continue;
+            };
+            for condition in spell
+                .targets
+                .iter()
+                .flatten()
+                .chain(
+                    spell
+                        .modes
+                        .iter()
+                        .flat_map(|set| &set.modes)
+                        .flat_map(|m| m.targets.iter().flatten()),
+                )
+                .filter_map(|s| s.if_cost)
+            {
+                let keyword = condition.keyword();
+                if required
+                    .replace(keyword)
+                    .is_some_and(|other| other != keyword)
+                    || !f
+                        .abilities
+                        .iter()
+                        .any(|k| matches!(k,AbilityAST::Keyword(k) if k.keyword==keyword))
+                {
+                    return Err("ifCost needs a single matching cost keyword on this spell".into());
+                }
+                if a.base().ability_id == ability.base().ability_id {
+                    cost_slots += 1;
+                }
+            }
+        }
+    }
     let mut todo = vec![(root, 0, installed, None)];
     while let Some((v, depth, installed, around)) = todo.pop() {
         if depth > MAX_DEPTH {
@@ -429,8 +522,28 @@ pub(super) fn check(
         let scope = scopes.enter(&v, around);
         faults.unrunnable = faults.unrunnable.or_else(|| unrunnable(&v));
         match v {
-            Value::Object(map) => {
+            Value::Object(mut map) => {
+                if map.contains_key("ifCost")
+                    && map.contains_key("slot")
+                    && map.contains_key("selector")
+                {
+                    cost_slots = cost_slots.checked_sub(1).ok_or_else(|| {
+                        "ifCost needs a spell target and matching payment".to_owned()
+                    })?;
+                }
                 let token = build(&map).map_err(reason)?.into_iter();
+                // Compiled abilities are walked in the new token's scope, never
+                // in the creator's target scope or twice at every nesting level.
+                if map.get("op").is_some_and(|op| op == "CREATE_TOKEN")
+                    && let Some(Value::Object(spec)) = map.get_mut("inline")
+                {
+                    spec.remove("compiledAbilities");
+                }
+                if map.get("op").is_some_and(|op| op == "CREATE_COPY_TOKEN")
+                    && let Some(Value::Object(spec)) = map.get_mut("except")
+                {
+                    spec.remove("compiledAbilities");
+                }
                 todo.extend(token.map(|v| (v, depth + 1, true, None)));
                 faults.refused = faults
                     .refused

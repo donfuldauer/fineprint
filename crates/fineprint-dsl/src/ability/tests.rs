@@ -203,6 +203,57 @@ fn req_dsl_008_srs_example_5_block_restriction() {
     assert_eq!(r.cost, None);
 }
 
+/// REQ-DSL-008, REQ-CAST-001. CR-190.
+#[test]
+fn req_dsl_008_restricted_reductions_have_only_fixed_colors() {
+    let rule = json!({"type":"RULE","kind":"COST_REDUCTION","coloredOnly":true,
+        "cost":[{"cost":"PAY_MANA","mana":"{U}{B}"}]});
+    let _: RuleModification = accept(&rule.to_string());
+    for (key, value) in [
+        ("kind", json!("COST_INCREASE")),
+        ("coloredOnly", json!(false)),
+        ("coloredOnly", json!("true")),
+        ("cost", json!([{"cost":"PAY_MANA","mana":"{1}{U}"}])),
+        ("cost", json!([{"cost":"PAY_MANA","mana":"{G/P}"}])),
+        ("cost", json!([{"cost":"PAY_LIFE","amount":{"LITERAL":2}}])),
+    ] {
+        let mut invalid = rule.clone();
+        invalid[key] = value;
+        reject::<RuleModification>(&invalid.to_string());
+    }
+}
+
+/// REQ-DSL-008, REQ-CAST-001. CR-120. Both branches are mandatory alternatives.
+#[test]
+fn req_dsl_008_fallback_cost_is_typed_and_mandatory() {
+    let rule = json!({"type":"RULE","kind":"ADDITIONAL_COST_REQUIRE","keyword":"ADDITIONAL.pay","optional":false,
+            "cost":[{"cost":"PAY_MANA","mana":"{3}"}],"fallbackCost":[{"cost":"PAY_LIFE","amount":{"LITERAL":2}}]});
+    let wrap =
+        |r: Value| json!({"kind":"STATIC","abilityId":"pay","functionsIn":["STACK"],"effects":[r]});
+    let a = wrap(rule.clone());
+    let decoded = serde_json::from_value::<AbilityAST>(a.clone()).unwrap();
+    assert_eq!(serde_json::to_value(decoded).unwrap(), a);
+    for (key, value) in [
+        ("fallbackCost", json!([])),
+        ("fallbackCost", Value::Null),
+        ("fallbackCost", json!([{"cost":"UNKNOWN"}])),
+        ("cost", json!([])),
+        ("optional", json!(true)),
+        ("kind", json!("ALT_COST_GRANT")),
+        ("keyword", json!("ADDITIONAL.other")),
+    ] {
+        let mut bad = rule.clone();
+        bad[key] = value;
+        assert!(
+            serde_json::from_value::<AbilityAST>(wrap(bad)).is_err(),
+            "{key}"
+        );
+    }
+    let mut missing = rule;
+    missing.as_object_mut().unwrap().remove("cost");
+    assert!(serde_json::from_value::<AbilityAST>(wrap(missing)).is_err());
+}
+
 /// REQ-DSL-008, REQ-NFR-006: SRS §14.4.3 block-capacity example (no functionsIn).
 #[test]
 fn req_dsl_008_srs_example_6_block_capacity() {
@@ -319,10 +370,10 @@ fn req_dsl_005_kind_selects_variant() {
 // ---------------------------------------------------------------------------------------------
 // Closed sets
 
-/// REQ-DSL-006: EventKind is closed with exactly the 58 names of the brief, in order.
+/// REQ-DSL-006: EventKind is closed with exactly the 70 names, in order.
 #[test]
 fn req_dsl_006_event_kind_closed_set() {
-    const NAMES: [&str; 58] = [
+    const NAMES: [&str; 70] = [
         "ZONE_CHANGE",
         "ENTERS",
         "DIES",
@@ -375,14 +426,26 @@ fn req_dsl_006_event_kind_closed_set() {
         "BLIGHT",
         "WATERBEND",
         "DESIGNATION_GAINED",
+        "CHAOS_ENSUES",
         "ROLLED_DIE",
         "FLIPPED_COIN",
         "PLAYER_LOST",
         "TRAVELED",
         "SPECIAL_ACTION_TAKEN",
         "MUTATED",
+        "CRIME_COMMITTED",
+        "FACED_DILEMMA",
+        "MANA_EXPENDED",
+        "EXERTED",
+        "SOUGHT",
+        "CONJURED",
+        "SPECIALIZED",
+        "CARD_PLAYED",
+        "DUNGEON_COMPLETED",
+        "PROLIFERATED",
+        "STICKER_PLACED",
     ];
-    assert_eq!(EventKind::ALL.len(), 58);
+    assert_eq!(EventKind::ALL.len(), 70);
     let names: Vec<_> = EventKind::ALL.iter().map(|k| k.as_str()).collect();
     assert_eq!(names, NAMES);
     check_wire_enum(EventKind::ALL, EventKind::as_str, EventKind::from_wire);
@@ -392,10 +455,10 @@ fn req_dsl_006_event_kind_closed_set() {
     }
 }
 
-/// REQ-DSL-008: RuleKind is closed with exactly the 34 names of SRS §14.4.3, in order.
+/// REQ-DSL-008: RuleKind is closed with exactly the 35 names of SRS §14.4.3, in order.
 #[test]
 fn req_dsl_008_rule_kind_closed_set() {
-    const NAMES: [&str; 34] = [
+    const NAMES: [&str; 35] = [
         "COST_INCREASE",
         "COST_REDUCTION",
         "COST_MINIMUM",
@@ -430,8 +493,9 @@ fn req_dsl_008_rule_kind_closed_set() {
         "WIN_LOSE_RULE",
         "SBA_RULE",
         "STATION_SUBSTITUTE",
+        "TRIGGER_RULE",
     ];
-    assert_eq!(RuleKind::ALL.len(), 34);
+    assert_eq!(RuleKind::ALL.len(), 35);
     let names: Vec<_> = RuleKind::ALL.iter().map(|k| k.as_str()).collect();
     assert_eq!(names, NAMES);
     check_wire_enum(RuleKind::ALL, RuleKind::as_str, RuleKind::from_wire);
@@ -463,7 +527,7 @@ fn req_dsl_008_layer_closed_set() {
     assert_eq!(Layer::from_wire("7D"), None);
 }
 
-/// REQ-DSL-006, REQ-DSL-007, REQ-DSL-009: StepId (13), EventBatch (2), ActivationTiming (5)
+/// REQ-DSL-006, REQ-DSL-007, REQ-DSL-009: StepId (13), EventBatch (2), ActivationTiming (12)
 /// and TierHint (3) are closed, case-sensitive string sets.
 #[test]
 fn req_dsl_006_007_009_small_closed_sets() {
@@ -496,9 +560,9 @@ fn req_dsl_006_007_009_small_closed_sets() {
         ["EACH", "ONE_OR_MORE"]
     );
     check_wire_enum(EventBatch::ALL, EventBatch::as_str, EventBatch::from_wire);
-    assert_eq!(BatchBy::ALL.len(), 1);
+    assert_eq!(BatchBy::ALL.len(), 2);
     check_wire_enum(BatchBy::ALL, BatchBy::as_str, BatchBy::from_wire);
-    assert_eq!(ActivationTiming::ALL.len(), 5);
+    assert_eq!(ActivationTiming::ALL.len(), 13);
     assert_eq!(
         ActivationTiming::ALL
             .iter()
@@ -509,7 +573,15 @@ fn req_dsl_006_007_009_small_closed_sets() {
             "SORCERY",
             "YOUR_TURN",
             "OPPONENT_TURN",
-            "COMBAT_ONLY"
+            "COMBAT_ONLY",
+            "YOUR_UPKEEP",
+            "UPKEEP",
+            "OPPONENT_UPKEEP",
+            "YOUR_TURN_BEFORE_ATTACKERS",
+            "DECLARE_ATTACKERS",
+            "DECLARE_BLOCKERS",
+            "END_OF_COMBAT",
+            "YOUR_DRAW"
         ]
     );
     check_wire_enum(
@@ -529,7 +601,7 @@ fn req_dsl_006_007_009_small_closed_sets() {
 // Costs (F)
 
 /// One valid document per cost node, in `CostAST::NAMES` order.
-const COST_DOCS: [&str; 18] = [
+const COST_DOCS: [&str; 26] = [
     r#"{"cost":"PAY_MANA","mana":"{1}{G}"}"#,
     r#"{"cost":"PAY_LIFE","amount":{"LITERAL":2}}"#,
     r#"{"cost":"TAP_SOURCE"}"#,
@@ -539,21 +611,57 @@ const COST_DOCS: [&str; 18] = [
     r#"{"cost":"DISCARD","selector":{"zones":["HAND"]},"count":"X","random":true}"#,
     r#"{"cost":"EXILE_FROM_ZONE","zone":"GRAVEYARD","selector":{"zones":["GRAVEYARD"]},"minTotalMV":{"LITERAL":4}}"#,
     r#"{"cost":"REMOVE_COUNTERS","from":{"ref":"SELF"},"kind":"test_counter","amount":{"LITERAL":1}}"#,
+    r#"{"cost":"REMOVE_SELECTED_COUNTERS","from":{"ref":"SELF"},"amount":"X","among":false}"#,
     r#"{"cost":"PUT_COUNTERS","on":{"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"},"kind":"-1/-1","amount":{"LITERAL":1}}"#,
     r#"{"cost":"RETURN_TO_HAND","selector":{"zones":["BATTLEFIELD"],"pred":"IS_LAND"}}"#,
     r#"{"cost":"REVEAL","selector":{"zones":["HAND"]}}"#,
     r#"{"cost":"PAY_ENERGY","amount":{"LITERAL":3}}"#,
+    r#"{"cost":"BLIGHT","amount":{"LITERAL":2}}"#,
+    r#"{"cost":"MILL","amount":"X"}"#,
     r#"{"cost":"COLLECT_EVIDENCE","n":{"LITERAL":6}}"#,
     r#"{"cost":"FORAGE"}"#,
     r#"{"cost":"WATERBEND","mana":"{3}"}"#,
     r#"{"cost":"LOYALTY","delta":{"LITERAL":-2}}"#,
     r#"{"cost":"COMPOSITE","costs":[{"cost":"TAP_SOURCE"},{"cost":"PAY_LIFE","amount":{"LITERAL":1}}]}"#,
+    r#"{"cost":"EXERT_SOURCE"}"#,
+    r#"{"cost":"PAY_ONE_OF","options":[{"cost":"PAY_LIFE","amount":{"LITERAL":2}},{"cost":"PAY_MANA","mana":"{4}"}]}"#,
+    r#"{"cost":"BEHOLD","selector":{"zones":["HAND","BATTLEFIELD"],"pred":"IS_CREATURE"},"exile":false}"#,
+    r#"{"cost":"PUT_IN_LIBRARY","zone":"GRAVEYARD","selector":{"ref":"SELF"},"bottom":true}"#,
+    r#"{"cost":"DETACH","object":{"ref":"SELF"}}"#,
 ];
 
-/// REQ-DSL-007: one node for each of the 18 cost names; `name()` matches `cost`.
+/// REQ-DSL-007: one node for each of the 26 cost names; `name()` matches `cost`.
 #[test]
 fn req_dsl_007_every_cost_node() {
-    assert_eq!(CostAST::NAMES.len(), 18);
+    for bad in [
+        r#"{"cost":"PUT_IN_LIBRARY","zone":"EXILE","selector":{"ref":"SELF"},"bottom":true}"#,
+        r#"{"cost":"PUT_IN_LIBRARY","zone":"HAND","selector":{"zones":["GRAVEYARD"]},"bottom":false}"#,
+        r#"{"cost":"PUT_IN_LIBRARY","zone":"HAND","selector":{"zones":["HAND"]}}"#,
+    ] {
+        reject::<CostAST>(bad);
+    }
+    let reveal: CostAST =
+        accept(r#"{"cost":"REVEAL","selector":{"zones":["HAND"]},"count":{"LITERAL":3}}"#);
+    assert!(matches!(reveal, CostAST::RevealMany { .. }));
+    for bad in ["null", "false", "{}", "2"] {
+        let text = format!(r#"{{"cost":"REVEAL","selector":{{"zones":["HAND"]}},"count":{bad}}}"#);
+        assert!(serde_json::from_str::<CostAST>(&text).is_err());
+    }
+    let counted: CostAST = accept(
+        r#"{"cost":"RETURN_TO_HAND","selector":{"zones":["BATTLEFIELD"],"pred":"IS_LAND"},"count":{"LITERAL":2}}"#,
+    );
+    assert!(matches!(counted, CostAST::ReturnManyToHand { .. }));
+    for bad in ["null", "false", "{}", "2"] {
+        let text = format!(
+            r#"{{"cost":"RETURN_TO_HAND","selector":{{"zones":["BATTLEFIELD"]}},"count":{bad}}}"#
+        );
+        assert!(serde_json::from_str::<CostAST>(&text).is_err());
+    }
+    assert_eq!(CostAST::NAMES.len(), 26);
+    reject::<CostAST>(r#"{"cost":"DETACH","object":{"ref":"EQUIPPED"}}"#);
+    reject::<CostAST>(r#"{"cost":"DETACH"}"#);
+    reject::<CostAST>(r#"{"cost":"DETACH","object":{"ref":"GRANT_SOURCE"},"count":1}"#);
+    assert!(serde_json::from_str::<CostAST>(r#"{"cost":"EXERT_SOURCE","count":1}"#).is_err());
     for (doc, name) in COST_DOCS.iter().zip(CostAST::NAMES) {
         let c: CostAST = accept(doc);
         assert_eq!(c.name(), name, "{doc}");
@@ -657,12 +765,21 @@ fn req_dsl_007_timing_and_limits() {
     for extra in [
         r#""timing":"instant""#,
         r#""timing":"ANY_TIME""#,
+        r#""activators":"EVERYONE""#,
+        r#""activators":null"#,
         r#""timing":null"#,
         r#""limits":[]"#,
         r#""limits":[{}]"#,
         r#""limits":{"perTurn":1}"#,
         r#""isLoyalty":"yes""#,
         r#""activateOnlyIf":{}"#,
+        r#""activationPrice":null"#,
+        r#""activationPrice":{"op":"REDUCE","amount":{"LITERAL":2},"onTarget":true}"#,
+        r#""activationPrice":{"op":"REDUCE","amount":{"LITERAL":2},"onTarget":null}"#,
+        r#""activationPrice":{"op":"REDUCE"}"#,
+        r#""activationPrice":{"op":"EQUAL","amount":{"LITERAL":1}}"#,
+        r#""activationPrice":{"op":"REDUCE","amount":{"LITERAL":1},"condition":null}"#,
+        r#""activationPrice":{"op":"REDUCE","amount":{"LITERAL":2},"extra":true}"#,
     ] {
         reject::<AbilityAST>(&with(MIN_ACTIVATED, extra));
     }
@@ -670,6 +787,13 @@ fn req_dsl_007_timing_and_limits() {
         MIN_TRIGGERED,
         r#""limit":{"perTurn":1},"optional":true,"interveningIf":{"pred":"IS_CREATURE"}"#,
     ));
+    let targeted = with(
+        MIN_ACTIVATED,
+        r#""activationPrice":{"op":"REDUCE","amount":{"LITERAL":2},"onTarget":true},"targets":[{"slot":0,"min":1,"max":1,"selector":{"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"}}]"#,
+    );
+    accept::<AbilityAST>(&targeted);
+    reject::<AbilityAST>(&targeted.replace("BATTLEFIELD", "HAND"));
+    reject::<AbilityAST>(&targeted.replace(r#""min":1"#, r#""min":0"#));
     reject::<AbilityAST>(&with(MIN_TRIGGERED, r#""limit":{}"#));
     reject::<AbilityAST>(&with(MIN_TRIGGERED, r#""limit":[{"perTurn":1}]"#));
     reject::<AbilityAST>(&with(MIN_TRIGGERED, r#""limits":[{"perTurn":1}]"#));
@@ -971,6 +1095,11 @@ fn req_dsl_006_event_matcher_batch_by() {
     let m: EventMatcher = accept(doc);
     assert_eq!(m.batch_by, Some(BatchBy::Player));
     assert_eq!(serde_json::to_string(&m).expect("writes"), doc);
+    let attack = r#"{"kind":"ATTACKS","batch":"ONE_OR_MORE","batchBy":"ATTACKING_PLAYER"}"#;
+    let attacking: EventMatcher = accept(attack);
+    assert_eq!(attacking.batch_by, Some(BatchBy::AttackingPlayer));
+    assert_eq!(serde_json::to_string(&attacking).expect("writes"), attack);
+    assert!(serde_json::from_str::<EventMatcher>(&attack.replace("ATTACKS", "DIES")).is_err());
     let plain: EventMatcher = accept(r#"{"kind":"MILLED","batch":"ONE_OR_MORE"}"#);
     assert_eq!(plain.batch_by, None);
     for batch in [None, Some(EventBatch::Each)] {
@@ -1724,6 +1853,15 @@ fn req_nfr_006_serialize_rechecks_envelope() {
     no_encode(&b);
 
     let slot = TargetSlotAST {
+        x_bound: None,
+        single_graveyard: None,
+        per_opponent: None,
+        group: None,
+        total: None,
+        previous: None,
+        stack_kind: None,
+        stack_targets: None,
+        if_cost: None,
         slot: 0,
         selector: ObjectSelectorAST::Ref(ReferenceAST::SelfRef),
         min: 1,
@@ -1749,24 +1887,36 @@ fn req_nfr_006_serialize_rechecks_envelope() {
         effect: Vec::new(),
     };
     s.modes = Some(ModeSetAST {
+        once_per: None,
+        conditional: None,
+        repeats_allowed: None,
         min: 1,
         max: 2,
         modes: vec![mode.clone()],
     });
     no_encode(&s);
     s.modes = Some(ModeSetAST {
+        once_per: None,
+        conditional: None,
+        repeats_allowed: None,
         min: 1,
         max: 1,
         modes: vec![mode.clone(), mode.clone()],
     });
     no_encode(&s);
     s.modes = Some(ModeSetAST {
+        once_per: None,
+        conditional: None,
+        repeats_allowed: None,
         min: 0,
         max: 0,
         modes: Vec::new(),
     });
     no_encode(&s);
     s.modes = Some(ModeSetAST {
+        once_per: None,
+        conditional: None,
+        repeats_allowed: None,
         min: 1,
         max: 0,
         modes: vec![mode.clone()],
@@ -1785,6 +1935,8 @@ fn req_nfr_006_serialize_rechecks_envelope() {
         timing: None,
         limits: None,
         activate_only_if: None,
+        activation_price: None,
+        activators: None,
         is_loyalty: None,
         targets: None,
         modes: None,
@@ -2228,5 +2380,410 @@ fn req_dsl_005_mode_cost_round_trip() {
         assert!(serde_json::to_value(set).is_err());
         wire["modes"][0]["cost"] = json!([]);
         assert!(serde_json::from_value::<ModeSetAST>(wire).is_err());
+    }
+}
+
+#[test]
+fn req_dsl_005_trigger_mode_period() {
+    for period in ["TURN", "OBJECT"] {
+        let mut ability: serde_json::Value = serde_json::from_str(MIN_TRIGGERED).unwrap();
+        let modes = serde_json::json!({"min":1,"max":1,"oncePer":period,"modes":[{"id":"a","effect":[{"op":"DRAW","player":{"ref":"CONTROLLER"},"count":{"LITERAL":2}}]}]});
+        ability["modes"] = modes.clone();
+        let parsed = serde_json::from_value::<AbilityAST>(ability.clone()).unwrap();
+        assert_eq!(serde_json::to_value(parsed).unwrap(), ability);
+        ability["modes"]["oncePer"] = serde_json::json!("PLAYER");
+        assert!(serde_json::from_value::<AbilityAST>(ability).is_err());
+        let spell = serde_json::json!({"kind":"SPELL","abilityId":"s","effect":[],"modes":modes});
+        assert!(serde_json::from_value::<AbilityAST>(spell).is_err());
+    }
+}
+
+/// REQ-DSL-005. Single-graveyard targeting requires an exclusive zone.
+#[test]
+fn req_dsl_005_single_graveyard() {
+    let t: TargetSlotAST = accept(
+        r#"{"slot":0,"min":0,"max":3,"selector":{"zones":["GRAVEYARD"]},"singleGraveyard":true}"#,
+    );
+    assert_eq!(t.single_graveyard, Some(true));
+    for doc in [
+        r#"{"slot":0,"min":0,"max":3,"selector":{"zones":["BATTLEFIELD"]},"singleGraveyard":true}"#,
+        r#"{"slot":0,"min":0,"max":3,"selector":{"zones":["GRAVEYARD","EXILE"]},"singleGraveyard":true}"#,
+        r#"{"slot":0,"min":0,"max":3,"selector":{"zones":["GRAVEYARD"]},"singleGraveyard":"yes"}"#,
+    ] {
+        reject::<TargetSlotAST>(doc);
+    }
+}
+
+/// REQ-DSL-007, REQ-CAST-001. CR 122.1, 601.2h.
+#[test]
+fn req_dsl_007_selected_counters_require_an_explicit_scope() {
+    use serde_json::json;
+    let base = json!({"cost":"REMOVE_SELECTED_COUNTERS","from":{"ref":"SELF"},
+                      "kind":"charge","amount":{"LITERAL":2},"among":true});
+    accept::<CostAST>(&base.to_string());
+    for field in ["from", "amount", "among"] {
+        let mut bad = base.clone();
+        bad.as_object_mut().unwrap().remove(field);
+        reject::<CostAST>(&bad.to_string());
+    }
+    for (field, value) in [
+        ("kind", json!("")),
+        ("among", json!(1)),
+        ("extra", json!(0)),
+    ] {
+        let mut bad = base.clone();
+        bad[field] = value;
+        reject::<CostAST>(&bad.to_string());
+    }
+}
+
+/// REQ-DSL-007, REQ-CAST-001. CR 701.17b, 701.68a–b.
+#[test]
+fn req_dsl_007_keyword_costs() {
+    for op in ["BLIGHT", "MILL"] {
+        accept::<CostAST>(&serde_json::json!({"cost":op,"amount":{"LITERAL":3}}).to_string());
+        reject::<CostAST>(&serde_json::json!({"cost":op}).to_string());
+        reject::<CostAST>(&serde_json::json!({"cost":op,"amount":true}).to_string());
+        reject::<CostAST>(&serde_json::json!({"cost":op,"amount":"X","target":1}).to_string());
+    }
+}
+
+/// REQ-DSL-007, REQ-CAST-001. CR 602.2.
+#[test]
+fn req_dsl_007_printed_activators() {
+    let paid = r#"{"kind":"ACTIVATED","abilityId":"a","cost":[{"cost":"PAY_MANA","mana":"{2}"}],"effect":[]}"#;
+    for who in ["ANY_PLAYER", "OPPONENTS", "OWNER", "ENCHANTED_CONTROLLER"] {
+        accept_both::<ActivatedAbilityAST>(&with(paid, &format!(r#""activators":"{who}""#)));
+    }
+    for extra in [
+        r#""activators":"ANY_PLAYER","isManaAbility":true"#,
+        r#""activators":"OPPONENTS","isLoyalty":true"#,
+        r#""activators":"ANY_PLAYER","functionsIn":["HAND"]"#,
+    ] {
+        reject::<AbilityAST>(&with(paid, extra));
+    }
+}
+
+/// REQ-DSL-009. CR 614.12, 616.1c and 707.9. Copy from a public zone,
+/// preserving explicit changes. Reject recursion and incomplete exceptions.
+#[test]
+fn req_dsl_009_entry_copy_checked_wire() {
+    let op = json!({"op":"COPY_ENTRY","selector":{"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"},"except":{"addSubtypes":["Rogue"]},"grants":[{"kind":"KEYWORD","abilityId":"test.added","keyword":"FLYING"}],"tapped":true});
+    let root = json!({"kind":"REPLACEMENT","abilityId":"test.copy","match":{"event":"ENTERS","affected":{"ref":"SELF"}},"replaceWith":[op],"tierHint":"COPY_ETB","optional":true});
+    let decoded = serde_json::from_value::<AbilityAST>(root.clone()).unwrap();
+    assert_eq!(serde_json::to_value(decoded).unwrap(), root);
+    let mut counted = root.clone();
+    counted["replaceWith"][0]["entryCounters"] = json!({"charge":"X","shield":{"LITERAL":2}});
+    let decoded = serde_json::from_value::<AbilityAST>(counted.clone()).unwrap();
+    assert_eq!(serde_json::to_value(decoded).unwrap(), counted);
+    for invalid in [
+        json!({}),
+        json!({" ":"X"}),
+        json!({"charge":{"LITERAL":0}}),
+        json!({"charge":{"LITERAL":-1}}),
+        json!({"charge":{"MEMORY":"unrelated"}}),
+    ] {
+        let mut bad = root.clone();
+        bad["replaceWith"][0]["entryCounters"] = invalid;
+        assert!(serde_json::from_value::<AbilityAST>(bad).is_err());
+    }
+    for key in ["HAND", "LIBRARY", "STACK", "EXILE"] {
+        let mut bad = root.clone();
+        bad["replaceWith"][0]["selector"]["zones"][0] = json!(key);
+        assert!(serde_json::from_value::<AbilityAST>(bad).is_err());
+    }
+    let mut bad = root.clone();
+    bad["replaceWith"][0]["grants"] = json!([root]);
+    assert!(serde_json::from_value::<AbilityAST>(bad).is_err());
+    for invalid in [
+        json!({"addCardTypes":"Artifact"}),
+        json!({"mystery":true}),
+        json!({"attacking":true}),
+        json!({"power":"X"}),
+    ] {
+        let mut bad = root.clone();
+        bad["replaceWith"][0]["except"] = invalid;
+        assert!(serde_json::from_value::<AbilityAST>(bad).is_err());
+    }
+    let mut bad = root;
+    bad["tierHint"] = json!("CONTROL_ETB");
+    assert!(serde_json::from_value::<AbilityAST>(bad).is_err());
+}
+
+/// REQ-DSL-007. CR 601.2b, 602.2b. Never infer an empty branch or
+/// an independent activation from an ambiguous choice.
+#[test]
+fn req_dsl_007_pay_one_of_requires_one_finite_choice() {
+    let payment = |n| json!({"cost":"PAY_LIFE","amount":{"LITERAL":n}});
+    let choices =
+        |n| json!({"cost":"PAY_ONE_OF","options":(1..=n).map(payment).collect::<Vec<_>>()});
+    for n in [2, 5, 32] {
+        let value = choices(n);
+        let parsed = serde_json::from_value::<CostAST>(value.clone()).unwrap();
+        assert_eq!(serde_json::to_value(parsed).unwrap(), value);
+    }
+    assert!(serde_json::from_value::<CostAST>(choices(33)).is_err());
+    let mut repeated = choices(5);
+    repeated["options"][4] = payment(1);
+    assert!(serde_json::from_value::<CostAST>(repeated).is_err());
+    let group = COST_DOCS[22];
+    let mana = r#"{"cost":"PAY_MANA","mana":"{3}"}"#;
+    for list in [
+        String::new(),
+        mana.to_string(),
+        format!("{mana},{mana}"),
+        format!("{mana},{group}"),
+        format!(r#"{mana},{{"cost":"TAP_SOURCE"}}"#),
+        format!(r#"{mana},{{"cost":"PAY_MANA","mana":"{{X}}"}}"#),
+        format!(r#"{mana},{{"cost":"PAY_LIFE","amount":{{"LITERAL":0}}}}"#),
+    ] {
+        let doc = format!(r#"{{"cost":"PAY_ONE_OF","options":[{list}]}}"#);
+        assert!(serde_json::from_str::<CostAST>(&doc).is_err(), "{doc}");
+    }
+    for opt in [r#""isManaAbility":true"#, r#""isLoyalty":true"#] {
+        let doc =
+            format!(r#"{{"kind":"ACTIVATED","abilityId":"a","effect":[],"cost":[{group}],{opt}}}"#);
+        assert!(serde_json::from_str::<AbilityAST>(&doc).is_err(), "{doc}");
+    }
+    let doc =
+        format!(r#"{{"kind":"ACTIVATED","abilityId":"a","effect":[],"cost":[{group},{group}]}}"#);
+    assert!(serde_json::from_str::<AbilityAST>(&doc).is_err());
+}
+
+/// REQ-DSL-007. CR 701.4a. Neither a different zone nor a
+/// reference to a specific object can replace the printed quality.
+#[test]
+fn req_dsl_007_behold_requires_both_domains_and_a_quality() {
+    let valid: serde_json::Value = serde_json::from_str(COST_DOCS[23]).unwrap();
+    for invalid in [
+        serde_json::json!({"ref":"SELF"}),
+        serde_json::json!({"zones":["HAND","BATTLEFIELD"]}),
+        serde_json::json!({"zones":["HAND"],"pred":"IS_CREATURE"}),
+        serde_json::json!({"zones":["HAND","LIBRARY"],"pred":"IS_CREATURE"}),
+        serde_json::json!({"zones":["HAND","BATTLEFIELD"],"pred":"IS_CREATURE","count":{"LITERAL":1}}),
+    ] {
+        let mut bad = valid.clone();
+        bad["selector"] = invalid;
+        assert!(serde_json::from_value::<CostAST>(bad).is_err());
+    }
+}
+
+/// REQ-DSL-005. A fixed range cannot silently compete with an X bound.
+#[test]
+fn req_dsl_005_target_count_tracks_x() {
+    let t: TargetSlotAST = accept(
+        r#"{"slot":0,"min":0,"max":4294967295,"selector":{"pred":"IS_PLAYER"},"xBound":"EXACT"}"#,
+    );
+    assert_eq!(t.bounds(Some(3)), (3, 3));
+    assert_eq!(t.bounds(None), (0, 0));
+    let t: TargetSlotAST = accept(
+        r#"{"slot":0,"min":0,"max":4294967295,"selector":{"pred":"IS_PLAYER"},"xBound":"UP_TO"}"#,
+    );
+    assert_eq!(t.bounds(Some(3)), (0, 3));
+    assert_eq!(t.bounds(Some(-1)), (0, 0));
+    for doc in [
+        r#"{"slot":0,"min":0,"max":5,"selector":{"pred":"IS_PLAYER"},"xBound":"UP_TO"}"#,
+        r#"{"slot":0,"min":1,"max":4294967295,"selector":{"pred":"IS_PLAYER"},"xBound":"EXACT"}"#,
+        r#"{"slot":0,"min":0,"max":4294967295,"selector":{"pred":"IS_PLAYER"},"xBound":"UNKNOWN"}"#,
+    ] {
+        reject::<TargetSlotAST>(doc);
+    }
+}
+
+#[test]
+fn req_dsl_005_conditional_modes_are_bounded_spell_choices() {
+    use serde_json::json;
+    let modes = json!({"min":1,"max":1,
+        "conditional":{"when":{"pred":"IS_PLAYER"},"min":1,"max":2},
+        "modes":[{"id":"m0","effect":[]},{"id":"m1","effect":[]}]});
+    let spell = json!({"kind":"SPELL","abilityId":"s","effect":[],"modes":modes});
+    let ability = serde_json::from_value::<AbilityAST>(spell.clone()).unwrap();
+    assert_eq!(serde_json::to_value(ability).unwrap(), spell);
+    for bounds in [json!([2, 1]), json!([1, 3]), json!([0, -1])] {
+        let mut bad = spell.clone();
+        bad["modes"]["conditional"]["min"] = bounds[0].clone();
+        bad["modes"]["conditional"]["max"] = bounds[1].clone();
+        assert!(serde_json::from_value::<AbilityAST>(bad).is_err());
+    }
+    let mut trigger: serde_json::Value = serde_json::from_str(MIN_TRIGGERED).unwrap();
+    trigger["modes"] = modes;
+    assert!(serde_json::from_value::<AbilityAST>(trigger).is_err());
+}
+
+#[test]
+fn req_dsl_005_per_opponent_bounds() {
+    use serde_json::json;
+    let slot = json!({"slot":0, "perOpponent":true, "min":0, "max":u32::MAX,
+        "selector":{"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"}});
+    let decoded = serde_json::from_value::<TargetSlotAST>(slot.clone()).unwrap();
+    assert_eq!(serde_json::to_value(decoded).unwrap(), slot);
+    for (key, value) in [
+        ("min", json!(2)),
+        ("max", json!(2)),
+        ("xBound", json!("UP_TO")),
+        (
+            "selector",
+            json!({"zones":["GRAVEYARD"],"pred":"IS_CREATURE"}),
+        ),
+    ] {
+        let mut bad = slot.clone();
+        bad[key] = value;
+        assert!(serde_json::from_value::<TargetSlotAST>(bad).is_err());
+    }
+}
+
+/// REQ-DSL-005. A repetition permission does not relax the shape of
+/// the mode list or the guards on untrusted announcement limits.
+#[test]
+fn req_dsl_005_repeated_mode_bounds() {
+    let mut modes = json!({"min":3,"max":3,"repeatsAllowed":true,
+        "modes":[{"id":"m0","effect":[]},{"id":"m1","effect":[]}]});
+    let spell = json!({"kind":"SPELL","abilityId":"s","effect":[],"modes":modes});
+    let ability = serde_json::from_value::<AbilityAST>(spell.clone()).unwrap();
+    assert_eq!(serde_json::to_value(ability).unwrap(), spell);
+    let mut trigger: serde_json::Value = serde_json::from_str(MIN_TRIGGERED).unwrap();
+    trigger["modes"] = modes.clone();
+    assert!(serde_json::from_value::<AbilityAST>(trigger).is_err());
+    for v in [json!(false), json!(null), json!(1), json!("true")] {
+        let mut bad = modes.clone();
+        bad["repeatsAllowed"] = v;
+        assert!(serde_json::from_value::<ModeSetAST>(bad).is_err());
+    }
+    modes["max"] = json!(u32::MAX);
+    assert!(serde_json::from_value::<ModeSetAST>(modes).is_err());
+}
+
+/// REQ-DSL-005. CR 115.3. A dependent target needs one unambiguous
+/// previous selection, including within a mode.
+#[test]
+fn req_dsl_005_previous_target_requires_a_single_anchor() {
+    let one = r#"{"slot":0,"selector":{"pred":"IS_PLAYER"},"min":1,"max":1}"#;
+    for kind in ["OWNED_BY", "CONTROLLED_BY", "DIFFERENT"] {
+        let dep = format!(
+            r#"{{"slot":1,"selector":{{"pred":"IS_CREATURE"}},"previous":"{kind}","min":0,"max":2}}"#
+        );
+        let both = |first: &str| with(MIN_SPELL, &format!(r#""targets":[{first},{dep}]"#));
+        accept::<AbilityAST>(&both(one));
+        let gated = both(one).replace(r#""slot":1"#, r#""slot":1,"ifCost":"KICKED""#);
+        if kind == "DIFFERENT" {
+            accept::<AbilityAST>(&gated);
+            reject::<AbilityAST>(&gated.replace(r#""slot":0"#, r#""slot":0,"ifCost":"KICKED""#));
+        } else {
+            reject::<AbilityAST>(&gated);
+        }
+        reject::<AbilityAST>(&both(&one.replace("\"min\":1", "\"min\":0")));
+        reject::<AbilityAST>(&both(&one.replace("\"max\":1", "\"max\":2")));
+        reject::<AbilityAST>(&with(MIN_SPELL, &format!(r#""targets":[{dep}]"#)));
+        reject::<TargetSlotAST>(&dep.replace(kind, "UNLISTED"));
+        reject::<TargetSlotAST>(&dep.replace("\"slot\":1", "\"slot\":0"));
+    }
+}
+
+/// REQ-DSL-005. CR 115.9. Require exactly one interpretation and
+/// prevent target inspection of arbitrary nonstack objects.
+#[test]
+fn req_dsl_005_stack_targets_are_disjoint_and_stack_only() {
+    let slot = |kind: &str| {
+        format!(
+            r#"{{"slot":0,"min":1,"max":1,"selector":{{"zones":["STACK"]}},"stackTargets":{{{kind}}}}}"#
+        )
+    };
+    for kind in [
+        r#""count":1"#,
+        r#""matches":{"pred":"IS_PLAYER"}"#,
+        r#""only":{"pred":"IS_CREATURE"}"#,
+    ] {
+        let valid = slot(kind);
+        accept::<TargetSlotAST>(&valid);
+        reject::<TargetSlotAST>(&valid.replace("STACK", "BATTLEFIELD"));
+    }
+    for kind in [
+        "",
+        r#""count":-1"#,
+        r#""count":1,"matches":{"pred":"IS_PLAYER"}"#,
+        r#""only":null"#,
+        r#""only":{"pred":"UNKNOWN"}"#,
+    ] {
+        reject::<TargetSlotAST>(&slot(kind));
+    }
+}
+
+/// REQ-DSL-005, CR 113.7a. A source constraint cannot stand for a
+/// characteristic of the ability or a second stack target.
+#[test]
+fn req_dsl_005_stack_source_requires_ability() {
+    let mut slot = serde_json::json!({"slot":0,"min":1,"max":1,"selector":{"zones":["STACK"]},
+        "stackKind":"ABILITY","stackTargets":{"source":{"pred":"IS_CREATURE"}}});
+    let parsed: super::TargetSlotAST = serde_json::from_value(slot.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&parsed).unwrap(), slot);
+    slot["stackKind"] = serde_json::json!("SPELL");
+    assert!(serde_json::from_value::<super::TargetSlotAST>(slot.clone()).is_err());
+    slot["stackKind"] = serde_json::json!("TRIGGERED");
+    slot["stackTargets"]["count"] = serde_json::json!(1);
+    assert!(serde_json::from_value::<super::TargetSlotAST>(slot).is_err());
+}
+
+#[test]
+fn req_dsl_005_target_groups_have_an_object_domain() {
+    use serde_json::json;
+    let mut slot = json!({"slot":0,"min":2,"max":2,
+        "selector":{"zones":["GRAVEYARD"],"pred":"IS_CREATURE"}});
+    for relation in [
+        "SHARED_CARD_TYPE",
+        "SHARED_PERMANENT_TYPE",
+        "SHARED_CREATURE_TYPE",
+        "SHARED_COLOR",
+        "SHARED_NAME",
+        "EQUAL_POWER",
+        "EQUAL_TOUGHNESS",
+        "EQUAL_MANA_VALUE",
+        "DIFFERENT_MANA_VALUES",
+    ] {
+        slot["group"] = json!(relation);
+        let ast = serde_json::from_value::<TargetSlotAST>(slot.clone()).unwrap();
+        assert_eq!(ast.distinct_groups(), relation == "DIFFERENT_MANA_VALUES");
+        assert_eq!(serde_json::to_value(ast).unwrap(), slot);
+    }
+    for (key, value) in [
+        ("group", json!("UNKNOWN")),
+        ("group", json!(null)),
+        ("singleGraveyard", json!(true)),
+        ("perOpponent", json!(true)),
+        ("selector", json!({"pred":"IS_PLAYER"})),
+        ("selector", json!({"zones":["HAND"],"pred":"IS_CREATURE"})),
+    ] {
+        let mut bad = slot.clone();
+        bad[key] = value;
+        assert!(serde_json::from_value::<TargetSlotAST>(bad).is_err());
+    }
+}
+
+/// REQ-DSL-005, CR 107.3, 601.2c. A maximum sum is independent of a target count.
+#[test]
+fn req_dsl_005_target_totals_are_bounded() {
+    use serde_json::json;
+    let mut slot = json!({"slot":0,"min":0,"max":3,"selector":{"zones":["GRAVEYARD"]},
+        "total":{"metric":"MANA_VALUE","max":{"LITERAL":3}}});
+    for metric in ["MANA_VALUE", "POWER", "TOUGHNESS"] {
+        for n in [json!({"LITERAL":0}), json!("X")] {
+            slot["total"] = json!({"metric":metric,"max":n});
+            let ast = serde_json::from_value::<TargetSlotAST>(slot.clone()).unwrap();
+            assert_eq!(serde_json::to_value(ast).unwrap(), slot);
+        }
+    }
+    for (key, value) in [
+        ("total", json!({"metric":"BAD","max":"X"})),
+        ("total", json!({"metric":"POWER","max":{"LITERAL":-1}})),
+        ("total", json!({"metric":"POWER","max":"X","extra":false})),
+        ("group", json!("SHARED_CREATURE_TYPE")),
+        ("min", json!(1)),
+        ("selector", json!({"zones":["HAND"]})),
+    ] {
+        let mut bad = slot.clone();
+        bad[key] = value;
+        assert!(
+            serde_json::from_value::<TargetSlotAST>(bad.clone()).is_err(),
+            "{bad}"
+        );
     }
 }

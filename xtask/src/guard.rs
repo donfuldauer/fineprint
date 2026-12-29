@@ -715,6 +715,7 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("api/host/rules.rs", "life_prohibited") => kind == "LifeRule",
         ("api/host/rules.rs", "draw_prohibited" | "offers_reveal") => kind == "DrawRule",
         ("api/host/state.rs", "flip_prohibited") => kind == "Prohibition",
+        ("api/host/instructions.rs", "prohibited") => kind == "Prohibition",
         // The default players of a rule, by its kind; it reads no effect.
         ("api/host/combat.rs", "unnamed_rule_players") => true,
         // Produces the requirement of an encore token (CR 702.141a).
@@ -766,7 +767,7 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
             kind,
             "Evasion" | "BlockRestriction" | "BlockRequirement" | "BlockCost" | "BlockCapacity"
         ),
-        ("api/host/combat.rs", "candidates") => kind == "HasteAsThough",
+        ("api/host/combat.rs", "candidates") => matches!(kind, "HasteAsThough" | "Evasion"),
         ("api/host/combat.rs", "banding_right" | "announce_bands") => kind == "DamageAssignment",
         // Bind source and recipient metadata, without consulting a RuleSet.
         ("api/host/action_native.rs", "action_parts") => matches!(
@@ -777,10 +778,17 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
                 | "BlockRestriction"
                 | "AltCostGrant"
                 | "CastPermission"
+                | "ZoneRule"
         ),
         ("api/host/combat.rs", "live_rules") => matches!(
             kind,
-            "TargetingRule"
+            "AttackCost"
+                | "BlockCost"
+                | "CostIncrease"
+                | "Prohibition"
+                | "TriggerRule"
+                | "SbaRule"
+                | "TargetingRule"
                 | "BlockRestriction"
                 | "Evasion"
                 | "CastPermission"
@@ -796,7 +804,7 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("api/host/instructions.rs", "attachment_rules_allow") => kind == "SbaRule",
         // All helpers construct CostStages before the cost is locked.
         ("api/host/payments.rs", "spell_stages") => {
-            matches!(kind, "CostIncrease" | "CostReduction")
+            matches!(kind, "CostIncrease" | "CostReduction" | "AltCostGrant")
         }
         ("api/host/payments.rs", "apply_sacrifice_reduction" | "apply_harmonize_reduction") => {
             kind == "CostReduction"
@@ -806,7 +814,7 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         }
         ("api/host/play.rs", "land_candidates") => kind == "PlayPermission",
         ("api/host/play.rs", "looks_at_library_top") => {
-            matches!(kind, "CastPermission" | "PlayPermission")
+            matches!(kind, "CastPermission" | "PlayPermission" | "ZoneRule")
         }
         ("api/host/play.rs", "cast_candidates" | "alternative_modes") => {
             matches!(kind, "AltCostGrant" | "CastPermission" | "PlayPermission")
@@ -815,13 +823,61 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("api/host/payments.rs", "cost_nodes" | "spell_rules") => kind == "AltCostGrant",
         // Read while the cost is being chosen, before it is locked (CR 601.2b).
         ("api/host/awaken.rs", "awaken_instance") => kind == "AltCostGrant",
-        ("api/host/payments.rs", "imposed_costs") => kind == "AdditionalCostRequire",
+        ("api/host/payments.rs", "imposed_costs" | "mark_modal_teamwork") => {
+            kind == "AdditionalCostRequire"
+        }
         ("api/host/payments.rs", "keyword_cost_spec" | "additional_rules") => {
             matches!(kind, "AdditionalCostRequire" | "AltCostGrant")
         }
         // Whether any cost to cast a face has an {X} (CR 107.3f), for registration and matches.
         ("api/host/undefined_x_limits.rs", "casting_cost_has_x") => {
             matches!(kind, "AdditionalCostRequire" | "AltCostGrant")
+        }
+        // Combat and turn procedures query only their corresponding rules.
+        ("api/host/combat.rs", "live_goaders") => kind == "AttackRequirement",
+        (
+            "api/host/combat.rs",
+            "untaps_on_other_step" | "can_untap_in_step" | "limit_untaps" | "may_skip_untap",
+        )
+        | ("api/host/payments.rs", "mana_instructions") => kind == "UntapRule",
+        ("api/host/combat.rs", "combat_selects")
+        | ("api/host/spell_keywords.rs", "check_ascend") => kind == "SbaRule",
+        ("api/host/combat.rs", "protection_effects")
+        | ("api/host/flow.rs", "consume_spell_prices")
+        | ("api/host/play.rs", "cast_window")
+        | ("api/host/replacement.rs", "destruction_effects")
+        | ("api/host/rules.rs", "counter_placement_allowed") => kind == "Prohibition",
+        ("api/host/combat.rs", "prepare_assignment") => kind == "DamageAssignment",
+        ("api/host/combat.rs", "pair_matches") => kind == "Evasion",
+        ("api/host/flow.rs", "register_rule_effect") => matches!(kind, "AttackCost" | "BlockCost"),
+        // Announcement, payment, resolution and the grant of permissions.
+        (
+            "api/host/payments.rs",
+            "per_extra_target" | "add_intrinsic_price" | "extra_mana_input",
+        ) => kind == "CostIncrease",
+        ("api/host/payments.rs", "linked_life" | "unit_price" | "stated_rules") => {
+            kind == "AdditionalCostRequire"
+        }
+        ("api/host/payments.rs", "face_rules" | "alternative_grants" | "alternative_usage")
+        | ("api/host/play.rs", "printed_alternative") => kind == "AltCostGrant",
+        ("api/host/payments.rs", "intrinsic_price" | "applicable_stages") => {
+            matches!(kind, "CostIncrease" | "CostReduction")
+        }
+        ("api/host/payments.rs", "activation_haste" | "facts")
+        | ("api/host/play.rs", "own_flash") => kind == "TimingPermission",
+        ("api/host/payments.rs", "spending_permissions") => kind == "ManaRule",
+        (
+            "api/host/play.rs",
+            "own_cast_permission" | "limited_cast_route" | "permission_covers",
+        ) => kind == "CastPermission",
+        ("api/host/carnival.rs", "open_supplement")
+        | ("api/host/play.rs", "refresh_rules")
+        | ("api/host/rules.rs", "granted_cast_triggers") => kind == "ZoneRule",
+        ("api/host/resolve.rs", "filtered_candidates") => kind == "TargetingRule",
+        ("api/host/rules.rs", "win_prohibited" | "exempt_players") => kind == "WinLoseRule",
+        ("api/host/triggers.rs", "trigger_modifiers" | "stack_waiting") => kind == "TriggerRule",
+        ("layers/statics.rs", "group_parts") => {
+            matches!(kind, "PaymentMethod" | "StationSubstitute")
         }
         ("api/inspect.rs", "rules") => kind == "ALL",
         _ => false,
@@ -1422,6 +1478,36 @@ mod tests {
                 "awaken_instance",
                 "AltCostGrant",
                 "note_awaken",
+            ),
+            (
+                "api/host/combat.rs",
+                "limit_untaps",
+                "UntapRule",
+                "protection_effects",
+            ),
+            (
+                "api/host/rules.rs",
+                "win_prohibited",
+                "WinLoseRule",
+                "counter_placement_allowed",
+            ),
+            (
+                "api/host/payments.rs",
+                "alternative_usage",
+                "AltCostGrant",
+                "extra_mana_input",
+            ),
+            (
+                "api/host/play.rs",
+                "cast_window",
+                "Prohibition",
+                "permission_covers",
+            ),
+            (
+                "api/host/resolve.rs",
+                "filtered_candidates",
+                "TargetingRule",
+                "unrelated_resolution",
             ),
             (
                 "api/host/payments.rs",

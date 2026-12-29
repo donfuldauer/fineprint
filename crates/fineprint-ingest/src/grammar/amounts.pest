@@ -1,0 +1,97 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+// Expressions are evaluated when the instruction runs. Event amounts refer
+// only to the event that created this ability, never to an earlier sentence.
+event_quantity = { "that many" | "that much" }
+adjusted_amount = { (("twice " | number ~ " times ") ~ (event_quantity | "x")) | ((event_quantity | "x") ~ (" plus " | " minus ") ~ number) }
+object_value = { ("its" | "~'s" | "that creature's" | "that card's" | "that permanent's" | "that spell's" | "the spell's" | "enchanted creature's" | "equipped creature's") ~ " " ~ ("power" | "toughness" | "mana value") }
+// Parse the qualifier as part of its action. A following sentence has
+// its own scope; X chosen as a casting cost is a separate expression.
+// CR 107.3i, 608.2h. Only the linked actions share a trailing
+// definition. A single use keeps the ordinary computed production.
+shared_x = { &(("you " | "draw " | "gain " | "lose " | "mill " | "deal " | "target " | "~ " | "it " | "each " | "that " | "enchanted " | "equipped ")) ~
+    &((!("." | ", where x is ") ~ ANY)* ~ ", where x is ") ~
+    ((&shared_amount ~ (draw | life | mill)) | (&(damage_source ~ "x damage ") ~ damage))
+    ~ (" and " | ", then " | ", and ") ~
+    ((&shared_amount ~ (draw | life | mill)) | inherited_amount)
+    ~ ", where x is " ~ value_of }
+shared_amount = _{ ("you " | player ~ " ")? ~ (("gain" | "lose" | "mill" | "draw") ~ "s"? ~ " x ") }
+inherited_amount = { "draws x cards" | "mills x cards" }
+computed = { &((!("." | ", where x is ") ~ ANY)* ~ ", where x is ") ~ (variable_look | basic_effect) ~ ", where x is " ~ value_of }
+turn_value = { "the number of " ~ history_sacrifice_set | "the amount of life " ~ ("you gained" | "you've gained" | "you lost" | "you've lost") ~ " this turn"
+    | "the number of " ~ (("cards " ~ ("you drew" | "you've drawn")) | ("spells " ~ ("you cast" | "you've cast"))
+        | "creatures that died" | qualified ~ " that entered" ~ (" under your control" | " under an opponent's control")?) ~ " this turn" }
+intensity_value = { ("~'s" | "its") ~ " intensity" }
+paid_object_value = { "the " ~ ("sacrificed " ~ ("creature" | "artifact" | "permanent" | "enchantment" | "land") | "discarded card" | "exiled card") ~ "'s " ~ ("power" | "toughness" | "mana value") }
+portion = _{ "half " | "a third of " | "a quarter of " | "a fourth of " | "a tenth of " }
+rounding_word = _{ "up" | "down" }
+rounded_value = { portion ~ (offset_value | base_value) ~ ", rounded " ~ rounding_word }
+fractional_x = { portion ~ "x" }
+fractional_suffix = { ", rounded " ~ rounding_word }
+speed_amount = { "your speed" }
+value_of = _{ offset_value | base_value | rounded_value }
+offset_value = { number ~ " plus " ~ base_value }
+spell_payment = { ("the amount of mana spent to cast " | "the number of colors of mana spent to cast ") ~ "that spell" | "the number of colors that spell is" | "the number of that spell's colors" }
+trial_result = { ("the result" | "that result") ~ ((" minus " | " plus ") ~ number)? }
+event_life_amount = { "the amount of life you " ~ ("gained" | "lost") ~ !" this turn" }
+base_value = _{ speed_amount | trial_result | event_life_amount | spell_payment | relative_value | intensity_value | paid_object_value | object_value | power_aggregate | turn_value | stat_value }
+// CR 608.2h. The player whose characteristics are counted can be
+// different from the one performing the action.
+quantity_actor = { "target player" | "target opponent" | "that player" | "that opponent" | "defending player" }
+quantity_owner = { "their" | quantity_actor ~ "'s" }
+relative_collection = { ((spell_kind ~ " ")? ~ "card" ~ "s"? ~ " in " ~ quantity_owner ~ (" hand" | " graveyard" | " library")) | ((types | qualified) ~ " " ~ ("they control" | quantity_actor ~ " controls") ~ quality?) }
+rounded_half = { portion ~ ("your" | quantity_owner) ~ (" library" | " hand" | " life" ~ " total"?) ~ ", rounded " ~ ("up" | "down") }
+relative_value = { ("twice "? ~ "the number of " ~ relative_collection) | rounded_half | (quantity_owner ~ " life total") }
+blocker_count = { "creature blocking it" ~ " beyond the first"? }
+multiplier = { " for each " ~ (blocker_count | relative_collection | static_count) }
+exchange_life = { ("exchange life totals with " ~ ("target opponent" | "target player" | "that opponent" | "that player")) | (("two" | "2") ~ " target " ~ ("players" | "opponents") ~ " exchange life totals") }
+life_total = { (("your" | player ~ "'s") ~ " life total becomes " ~ (number | value_of)) | ("double " ~ ("your" | player ~ "'s") ~ " life total") }
+shuffle_player = { "shuffle your library" | player ~ " shuffles their library" }
+
+card_count = _{ "a number of "? ~ "cards equal to " ~ value_of | (adjusted_amount | event_quantity | quantity) ~ " card" ~ "s"? ~ multiplier? }
+// CR 115.3. One instance of "target" assigns distinct players to one slot.
+player_targets = { "target " ~ ("players" | "opponents") }
+player_list = { division_limit ~ " " ~ player_targets ~ " each " }
+bounded_cards = { "up to " ~ (adjusted_amount | event_quantity | quantity) ~ " card" ~ "s"? ~ multiplier? }
+draw_count = _{ (quantity ~ " additional card" ~ "s"?) | card_count }
+draw = { (player_list ~ "draw " | player ~ " draws " | "you "? ~ "draw ") ~ (bounded_cards | draw_count) }
+discard_cards = { (player_list ~ "discard " | player ~ " discards " | "you "? ~ "discard ") ~ card_count ~ " at random"? }
+mill = { (player_list ~ "mill " | player ~ " mills " | "you "? ~ "mill ") ~ (rounded_half | bounded_cards | card_count) }
+life = { (player_list | player ~ " " | "you ")? ~ (gain | lose) ~ " " ~ (rounded_half | ("life equal to " ~ value_of) | (adjusted_amount | event_quantity | number) ~ " life" ~ multiplier?) }
+fight = { subject ~ (" fights " | " fight ") ~ subject }
+damage_source = { subject ~ " " ~ "also "? ~ "deals " | "deal " }
+damage_set = { "each player" | "each opponent" | "each " ~ filtered_group }
+damage_union = { "each " ~ permanent ~ (", " ~ !"and " ~ permanent){0,4} ~ (", and " | " and ") ~ permanent ~ controller? ~ quality? }
+damage_related = { "each " ~ (types | qualified) ~ (" that player controls" | " that opponent controls") ~ quality? }
+damage_group = { damage_set ~ (", " ~ !"and " ~ damage_set){0,4} ~ (", and " | " and ") ~ damage_set }
+damage_with_controller = { object ~ (" and its controller" | " and that creature's controller" | " and that permanent's controller") ~ &(EOI | "." | "," | " and " | " for each " | " equal to " | " if ") }
+damage_many = { "each of " ~ division_limit ~ " " ~ ("targets" | division_objects) }
+self_damage = { "itself" }
+other_damage = { "any other target" | "another target" ~ &(EOI | "." | "," | " and ") }
+damage_to = _{ fixed_damage_recipient | other_damage | self_damage | damage_many | damage_with_controller | damage_group | damage_union | damage_related | recipient }
+damage = { damage_source ~ damage_payload }
+rounded_damage = { portion ~ "x damage, rounded " ~ rounding_word }
+damage_quantity = _{ (rounded_damage ~ ", to ") | ((adjusted_amount | number | event_quantity) ~ " damage to ") }
+simultaneous_damage = { (" and " | ", and " | ", ") ~ damage_quantity ~ ("itself" | damage_to) ~ multiplier? }
+damage_payload = _{ (("damage equal to " ~ value_of ~ " to " ~ damage_to) | (damage_quantity ~ damage_to ~ multiplier? ~ simultaneous_damage{0,7}) | ("damage to " ~ damage_to ~ " equal to " ~ value_of)) }
+
+player_designation = { "you become the monarch" | "you take the initiative" | "increase your speed" }
+player_counters = { ("you get " | player ~ (" gets " | " get ")) ~ (counter_symbols | (fractional_x ~ " " ~ counter_resource ~ fractional_suffix) | ((quantity | event_quantity) ~ " " ~ counter_resource)) ~ multiplier? }
+counter_symbols = @{ "{e}"+ | "{tk}"+ }
+counter_resource = { "{e}" | "{tk}" | ("experience" | "poison" | "rad" | "energy" | "ticket") ~ " counter" ~ "s"? }
+
+// Resolve plural-player groups per instruction. The actor is written once.
+player_option = { player ~ " may " ~ (("draw " | "discard " | "mill ") ~ card_count | ("scry " | "surveil ") ~ integer | "gain " ~ number ~ " life") }
+actor_steps = { player ~ " " ~ (inspecting_verb ~ (actor_join ~ linked_verb)* | linked_verb ~ (actor_join ~ linked_verb)+) ~ actor_amount? | variable_look }
+actor_amount = { ", where x is " ~ value_of }
+actor_join = _{ ", then " | ", and " | " and " | ", " }
+variable_look = { ("scry " | "surveil ") ~ &"x" ~ number }
+inspecting_verb = { ("scries " | "surveils ") ~ number }
+linked_verb = _{ inspecting_verb | linked_cards | linked_life }
+linked_cards = { "draws " ~ draw_count | "mills " ~ card_count | "discards " ~ card_count ~ " at random"? }
+linked_life = { ("gains " | "loses ") ~ (("life equal to " ~ value_of) | (adjusted_amount | event_quantity | number) ~ " life" ~ multiplier?) }
+
+fixed_damage_recipient = { "~" | "enchanted creature" | "equipped creature"
+    | ("the player or luminary " ~ ("it's attacking" | "that creature is attacking")) }

@@ -36,9 +36,19 @@ fn unmatched(
         EventSubject::Object(ObjectSelectorAST::Ref(r)) => r,
     };
     match reference {
-        R::SelfRef | R::SourceLki | R::Equipped => (!object).then_some(NO_OBJECT),
+        R::SelfRef | R::SourceLki | R::Equipped | R::GrantSource { .. } => {
+            (!object).then_some(NO_OBJECT)
+        }
         R::Controller | R::Owner | R::ActivePlayer | R::DefendingPlayer | R::EachOpponent => {
             (!named).then_some("a player is not its subject")
+        }
+        R::OwnerOf { of } | R::ControllerOf { of } | R::AttackTargetOf { of } => {
+            match of.as_ref() {
+                R::Target { .. } => Some("it names nothing before the ability triggers"),
+                R::Bound { var } if !captured(var) => Some("the variable is not captured"),
+                _ if matches!(reference, R::AttackTargetOf { .. }) => None,
+                _ => (!named).then_some("a player is not its subject"),
+            }
         }
         R::ThatPlayer => Some("no player is named before the event"),
         // Nothing is targeted for an ability that has yet to trigger.
@@ -471,6 +481,7 @@ mod tests {
             }
             ParamKind::Flag => vec![json!(true)],
             ParamKind::Count => vec![json!(1)],
+            ParamKind::ActivationPrice => vec![json!({"op":"REDUCE","amount":{"LITERAL":1}})],
             ParamKind::Player => {
                 let mut all = refs(&["CONTROLLER", "TARGET", "THAT_PLAYER", "EACH_OPPONENT"]);
                 all.push(json!({"players": "ALL_PLAYERS"}));

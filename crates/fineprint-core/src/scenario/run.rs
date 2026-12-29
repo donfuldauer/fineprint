@@ -358,6 +358,25 @@ fn check(a: &Assertion, o: &Observed) -> (bool, Value, Value) {
             let actual = zone_contents(o, *zone, owner.as_deref());
             let passed = match order {
                 OrderMode::Exact => actual == *contents,
+                OrderMode::Includes => {
+                    // Use a multiset: a single observation cannot satisfy
+                    // two occurrences of the same required object.
+                    let mut counts = std::collections::BTreeMap::new();
+                    for id in &actual {
+                        *counts.entry(id).or_insert(0_usize) += 1;
+                    }
+                    !contents.is_empty()
+                        && contents.iter().all(|id| {
+                            if let Some(n) = counts.get_mut(id)
+                                && *n > 0
+                            {
+                                *n -= 1;
+                                true
+                            } else {
+                                false
+                            }
+                        })
+                }
                 OrderMode::Any => {
                     let mut x = actual.clone();
                     let mut y = contents.clone();

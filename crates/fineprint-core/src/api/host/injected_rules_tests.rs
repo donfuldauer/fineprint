@@ -492,10 +492,26 @@ fn req_api_003_references_bind_exactly_what_they_name() {
         w.bind_rule_references(&ctx, &mut rule);
         assert_eq!(rule.params, expected, "{reference}");
     };
-    // The object of the slot asked for. A player, an empty slot and a missing one bind nothing.
-    for (slot, bound) in [(0, Some(a)), (1, Some(b)), (2, None), (3, None), (9, None)] {
-        let bound = bound.map(|o| json!(o.get()));
-        check(&w, json!({"ref":"TARGET","slot":slot}), bound, None);
+    // CR 611.2. A player from a target slot binds just like one from
+    // a chosen value. Keep single objects scalar for saved games. Empty
+    // and out-of-range slots bind neither players nor objects.
+    for (slot, object, players) in [
+        (0, Some(a), None),
+        (1, Some(b), None),
+        (2, None, Some(json!([P2.get()]))),
+        (3, None, None),
+        (9, None, None),
+    ] {
+        let bound = object.map(|o| json!(o.get()));
+        check(&w, json!({"ref":"TARGET","slot":slot}), bound, players);
+    }
+    for relation in ["CONTROLLER_OF", "OWNER_OF"] {
+        check(
+            &w,
+            json!({"ref":relation,"of":{"ref":"TARGET","slot":1}}),
+            None,
+            Some(json!([P2.get()])),
+        );
     }
     for (name, objects, players) in [
         ("both", Some(ids(&[a, b])), Some(json!([2, 3]))),

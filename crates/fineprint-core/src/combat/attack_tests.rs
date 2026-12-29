@@ -937,6 +937,27 @@ fn req_turn_002_paying_raises_obeyed_above_cost_free_max() {
 // ---------------------------------------------------------------------------------------------
 
 #[test]
+fn req_turn_002_static_and_temporary_goad_share_a_controller() {
+    // CR 701.15b-d. A repeated goad by one player does not multiply requirements.
+    let mut h = H::four(&[1, 2]).with_rules(&[
+        fx(1, RuleKind::AttackRequirement)
+            .attackers(&[1])
+            .with("goaded", json!(true)),
+        fx(2, RuleKind::AttackRequirement)
+            .attackers(&[1])
+            .with("goaded", json!(true)),
+    ]);
+    assert_eq!(max_requirements(&h), 2);
+    assert_eq!(check_declaration(&h, &decl(&[(1, pl(4))])), Ok(2));
+    assert!(!legal(&h, &[(1, pl(2))]));
+    h.goad.insert(o(1), [p(2)].into_iter().collect());
+    assert_eq!(max_requirements(&h), 2);
+    h.goad.insert(o(1), [p(3)].into_iter().collect());
+    assert_eq!(max_requirements(&h), 4);
+    assert_eq!(check_declaration(&h, &decl(&[(1, pl(4))])), Ok(4));
+}
+
+#[test]
 fn req_turn_002_goad_one_goader() {
     // REQ-TURN-002; CR 701.15b: attacks each combat if able, and a player other than the
     // goader if able.
@@ -1947,4 +1968,56 @@ fn req_turn_002_attack_payment_forwards_nested_choices() {
     assert!(state.pool.units().is_empty());
     assert_eq!(state.tapped, [o(1), o(22)].into_iter().collect());
     assert_eq!(state.cast_hooks, 0);
+}
+
+#[test]
+fn req_turn_002_at_least_one_is_a_single_requirement_per_declaration() {
+    let group = fx(1, RuleKind::AttackRequirement)
+        .target_players(&[3])
+        .with("perDeclaration", json!(true));
+    let h = H::four(&[1, 2, 3]).with_rules(&[
+        group,
+        fx(2, RuleKind::AttackRequirement)
+            .target_players(&[2])
+            .attackers(&[1]),
+        fx(3, RuleKind::AttackRestriction).with("maxAttackers", json!(2)),
+    ]);
+    assert_eq!(max_requirements(&h), 2);
+    assert_eq!(requirements_obeyed(&h, &decl(&[(1, pl(3)), (2, pl(3))])), 1);
+    assert!(!legal(&h, &[(1, pl(3)), (2, pl(3))]));
+    assert!(legal(&h, &[(1, pl(2)), (2, pl(3))]));
+    assert!(legal(&h, &[(1, pl(2)), (3, pl(3))]));
+    assert!(!legal(&h, &[(1, pl(2)), (2, pl(4))]));
+    let h = H::four(&[1, 2]).with_rules(&[
+        fx(1, RuleKind::AttackRequirement)
+            .with("perDeclaration", json!(true))
+            .target_players(&[3]),
+        fx(2, RuleKind::AttackCost)
+            .target_players(&[3])
+            .cost(vec![mana("{1}")]),
+        fx(3, RuleKind::AttackRequirement).with("perDeclaration", json!(false)),
+    ]);
+    assert_eq!(max_requirements(&h), 0);
+    assert!(legal(&h, &[]));
+    assert_eq!(check_declaration(&h, &decl(&[(1, pl(3))])), Ok(1));
+}
+
+/// REQ-TURN-002, CR 302.6, 508.1a, 609.4.
+#[test]
+fn req_turn_002_attack_only_haste_leaves_defender_and_tap_unchanged() {
+    let mut h = H::two(&[1, 2, 3, 4]);
+    for candidate in &mut h.cands {
+        candidate.controlled_since_turn_began = false;
+    }
+    h.cands[1].has_defender = true;
+    h.cands[2].tapped = true;
+    let h = h.with_rules(&[fx(1, RuleKind::AttackAsThough)
+        .attackers(&[1, 2, 3])
+        .with("ignore", json!("SUMMONING_SICKNESS"))]);
+    assert_eq!(
+        listed(&h).into_iter().map(|(c, _)| c).collect::<Vec<_>>(),
+        vec![1]
+    );
+    assert!(legal(&h, &[(1, pl(2))]));
+    assert!(!h.cands[0].has_haste);
 }

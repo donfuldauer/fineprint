@@ -473,6 +473,8 @@ fn activated(
         timing,
         limits: None,
         activate_only_if: None,
+        activation_price: None,
+        activators: None,
         is_loyalty: None,
         targets,
         modes: None,
@@ -483,6 +485,15 @@ fn activated(
 /// Target slot 0 (min 1, max 1): `{"zones":["BATTLEFIELD"]}` plus `predicate`.
 fn target0(predicate: PredicateAST) -> Option<Vec<TargetSlotAST>> {
     Some(vec![TargetSlotAST {
+        x_bound: None,
+        single_graveyard: None,
+        per_opponent: None,
+        group: None,
+        total: None,
+        previous: None,
+        stack_kind: None,
+        stack_targets: None,
+        if_cost: None,
         slot: 0,
         selector: on_battlefield(predicate),
         min: 1,
@@ -557,6 +568,9 @@ fn zones(a: &KeywordArgs<'_>, zs: &[Zone]) -> Result<Value, KeywordError> {
 /// `MOVE{objects, toZone}`.
 const fn move_to(objects: ObjectSelectorAST, to_zone: Zone) -> Instruction {
     Instruction::Move {
+        attached_to: None,
+        entry_counters: None,
+        attacking: None,
         objects,
         to_zone,
         position: None,
@@ -571,6 +585,8 @@ const fn move_to(objects: ObjectSelectorAST, to_zone: Zone) -> Instruction {
 /// `PUT_COUNTERS{objects, kind, count}`.
 fn put_counters(objects: ObjectSelectorAST, kind: &str, count: ValueExpressionAST) -> Instruction {
     Instruction::PutCounters {
+        maximum_total: None,
+        divided: None,
         objects,
         kind: kind.to_owned(),
         count,
@@ -580,6 +596,7 @@ fn put_counters(objects: ObjectSelectorAST, kind: &str, count: ValueExpressionAS
 /// `MAY{player: CONTROLLER, body}`: "you may".
 fn you_may(body: Vec<Instruction>) -> Instruction {
     Instruction::May {
+        bind: None,
         player: controller(),
         body,
     }
@@ -621,10 +638,13 @@ fn delayed_on_self(
     then: impl FnOnce(ObjectSelectorAST) -> Instruction,
 ) -> Instruction {
     Instruction::CreateDelayedTrigger {
+        targets: None,
         trigger,
         effect: vec![then(bound(var))],
         captures: Some(BTreeMap::from([(var.to_owned(), self_ref())])),
         one_shot: true,
+        this_turn: None,
+        duration: None,
     }
 }
 
@@ -1084,6 +1104,15 @@ fn expand_transfigure(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         value: Box::new(attr(ReferenceAST::SourceLki, ObjectAttr::ManaValue)),
     };
     let search = Instruction::SearchLibrary {
+        different_names: None,
+        remainder_zone: None,
+        split_chooser: None,
+        shuffle_first: None,
+        include_graveyard: None,
+        include_hand: None,
+        under_control_of: None,
+        tapped: None,
+        reveal: None,
         player: controller(),
         selector: select(
             &[Zone::Library],
@@ -1419,6 +1448,11 @@ fn expand_champion(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         with_link(a.base(0), &link),
         self_event(EventKind::Enters),
         vec![Instruction::Unless {
+            mandatory: None,
+            first_payer: None,
+            cost_x: None,
+            unpaid_bind: None,
+            if_paid: None,
             payer: controller(),
             cost: vec![exile_another],
             body: vec![Instruction::Sacrifice {
@@ -1433,6 +1467,9 @@ fn expand_champion(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         with_link(a.base(1), &link),
         self_event(EventKind::LeavesBattlefield),
         vec![Instruction::Move {
+            attached_to: None,
+            entry_counters: None,
+            attacking: None,
             objects: ObjectSelectorAST::Ref(linked(&link)),
             to_zone: Zone::Battlefield,
             position: None,
@@ -1503,6 +1540,9 @@ fn expand_hideaway(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             player: controller(),
         },
         Instruction::Move {
+            attached_to: None,
+            entry_counters: None,
+            attacking: None,
             objects: select(&[Zone::Library], Some(1), looked()),
             to_zone: Zone::Exile,
             position: None,
@@ -1522,6 +1562,9 @@ fn expand_hideaway(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             )),
         },
         Instruction::Move {
+            attached_to: None,
+            entry_counters: None,
+            attacking: None,
             objects: select(&[Zone::Library], None, looked()),
             to_zone: Zone::Library,
             position: Some(Position::Bottom),
@@ -1606,6 +1649,7 @@ fn expand_conspire(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         vec![Instruction::CopySpellOrAbility {
             objects: self_ref(),
             new_targets: Some(true),
+            copier: None,
         }],
     );
     k1.intervening_if = Some(paid(&key));
@@ -1650,6 +1694,12 @@ fn expand_rebound(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         REBOUND_VAR,
         |card| {
             you_may(vec![Instruction::CastFrom {
+                max_spells: None,
+                max_mana_value: None,
+                offer: None,
+                spell_filter: None,
+                exile_on_graveyard: None,
+                spend_as: None,
                 objects: card,
                 without_paying: Some(true),
                 alt_cost: None,
@@ -1795,6 +1845,12 @@ fn expand_miracle(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         with_link(in_zones(a.base(1), &[Zone::Hand]), &link),
         event(EventKind::Drawn, self_ref(), Some(revealed), None),
         vec![you_may(vec![Instruction::CastFrom {
+            max_spells: None,
+            max_mana_value: None,
+            offer: None,
+            spell_filter: None,
+            exile_on_graveyard: None,
+            spend_as: None,
             objects: self_ref(),
             without_paying: None,
             alt_cost: Some(cost),

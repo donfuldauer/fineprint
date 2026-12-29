@@ -1,0 +1,43 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+token_each = { "for each " ~ (static_count | token_opponent) ~ ", " }
+token_opponent = { "opponent" }
+joint_creator = { "you and " ~ ("target opponent" | "that opponent") ~ " each create " }
+token = { token_each? ~ (joint_creator | player ~ (" creates " | " create ") | "you "? ~ "create ") ~ (
+    fractional_x ~ " " ~ token_template ~ fractional_suffix
+    | token_variable ~ token_template ~ " equal to " ~ value_of
+    | (token_preamble | adjusted_amount | quantity | event_quantity) ~ " " ~ token_template ~ multiplier?
+) }
+token_template = _{ entry_status? ~ (token_copy ~ copy_attack_status? | token_description) }
+token_variable = { "a number of " }
+entry_status = { ("tapped and attacking" | "attacking" | "tapped") ~ " " }
+copy_attack_status = { " and " ~ ("that's " | "that are ") ~ ("tapped and attacking" | "attacking" | "tapped") }
+token_copy = { ("token that's a copy of " | "tokens that are copies of ") ~ subject ~ (", except " ~ token_change ~ (" and " ~ token_change)*)? }
+token_change = _{ token_legend_copy | token_nonlegendary | token_no_cost | copy_token_traits | token_copy_grant }
+token_legend_copy = { "it's legendary" | "they're legendary" | "the token is legendary" }
+token_nonlegendary = { "it isn't legendary" | "they aren't legendary" | "they're not legendary" | "it's not legendary" | "the token isn't legendary" }
+token_no_cost = { "it has no mana cost" | "they have no mana cost" | "the token has no mana cost" }
+copy_token_traits = { ("it's " | "they're " | "the token is ") ~ ("a " | "an ")? ~ (token_copy_stats ~ (" " ~ token_copy_add)? | token_copy_add) }
+token_copy_stats = { integer ~ "/" ~ integer }
+token_copy_add = { copy_types ~ " in addition to its other types" }
+token_copy_grant = { ("it has " | "they have " | "the token has ") ~ token_ability ~ ((", and " | " and " | ", ") ~ token_ability)* }
+token_description = _{ (inline | predefined) ~ " token" ~ "s"? ~ token_named? ~ token_abilities? ~ token_named? ~ attack_status? ~ (role_attachment | token_recipient)? }
+token_recipient = { (", then " | " and " | ". then " | ". ") ~ "you may "? ~ "attach ~ to " ~ ("it" | "that token" | "that creature") ~ !word }
+role_attachment = { " attached to " ~ subject }
+predefined = @{ word ~ (" " ~ !"token" ~ word){0,2} }
+attack_status = { (" that's " | " that are " | " ") ~ ("tapped and attacking" | "attacking" | "tapped") }
+token_preamble = { token_name ~ ", a" ~ &" legendary " }
+token_named = { " named " ~ token_name }
+token_name = @{ token_name_word ~ (" " ~ token_name_word){0,8} }
+token_name_word = _{ !("with " | "that's " | "that " | "attached " | "tapped" | "named " | "attacking") ~ word }
+token_legendary = { "legendary " }
+inline = { token_legendary? ~ (number ~ "/" ~ number ~ " ")? ~ token_colors? ~ token_subtype{0,5} ~ token_card_types }
+token_colors = _{ color ~ ((", and " | " and " | ", ") ~ color)* ~ " " }
+token_card_types = { "artifact creature" | "enchantment creature" | "land creature" | "creature" | "artifact land" | "artifact" | "enchantment" | "land" }
+token_subtype = @{ !(token_card_types ~ " token") ~ ("time keeper" | word) ~ &" " ~ " " }
+token_abilities = { (" with " | ". it has " | ". they have ") ~ token_ability ~ ((", and " | " and " | ", ") ~ token_ability)* }
+token_ability = _{ quoted_token | token_keyword }
+quoted_token = @{ "\"" ~ (!("\"" | NEWLINE) ~ ANY)+ ~ "\"" }
+token_keyword = @{ walk_grant | static_keyword | "decayed" | "changeling" | "horsemanship" | "myriad" | "vigilance" | ("annihilator " | "toxic " | "firebending " | "frenzy ") ~ ASCII_DIGIT+ }

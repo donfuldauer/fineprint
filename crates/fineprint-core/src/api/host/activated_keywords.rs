@@ -179,7 +179,10 @@ fn follows_source(i: &Instruction) -> bool {
         Instruction::CastFrom { objects, .. } => {
             matches!(objects, ObjectSelectorAST::Ref(ReferenceAST::SelfRef))
         }
-        Instruction::May { body, .. } | Instruction::Unless { body, .. } => any(body),
+        Instruction::May { body, .. } => any(body),
+        Instruction::Unless { body, if_paid, .. } => {
+            any(body) || if_paid.as_deref().is_some_and(any)
+        }
         Instruction::If {
             then, otherwise, ..
         } => any(then) || otherwise.as_deref().is_some_and(any),
@@ -213,9 +216,33 @@ impl World {
             || !self.is_keyword_activation(id, ability_id, "FORECAST")
     }
 
+    /// Preserve the existing checkpoint for games without the corresponding
+    /// history reader. A printed ability can itself grant the condition.
+    pub(super) fn uses_turn_fact(&self, key: &str) -> bool {
+        let key = format!("\"{key}\"");
+        self.defs.values().any(|d| {
+            d.faces.iter().any(|face| {
+                face.abilities
+                    .iter()
+                    .any(|a| serde_json::to_string(a).is_ok_and(|text| text.contains(&key)))
+            })
+        }) || self
+            .play
+            .injected
+            .iter()
+            .any(|r| serde_json::to_string(&r.ability).is_ok_and(|text| text.contains(&key)))
+    }
+
     /// CR 702.142a. Remembers the creatures declared as attackers, when a card in the match
     /// asks for them.
     pub(super) fn record_attacked(&mut self, declaration: &crate::combat::Declaration) {
+        if !declaration.is_empty() && self.uses_turn_fact("turn.controllerAttacked") {
+            for &id in declaration.keys() {
+                if let Some(player) = self.live_controller(id) {
+                    self.play.attacking_players.insert(player);
+                }
+            }
+        }
         let asks = |a: &AbilityAST| match a {
             AbilityAST::Keyword(k) if k.keyword == "BOAST" => true,
             // Another ability can grant or state the condition.
@@ -288,11 +315,16 @@ impl World {
 
     /// CR 400.7j. Notes that paying the cost of the ability `entry` moved its source.
     pub(super) fn note_moved_source(&mut self, entry: ObjectId, source: ObjectId) {
-        let returns = self
-            .play
-            .stack
-            .iter()
-            .any(|e| e.id == entry && e.instructions.iter().any(moves_source));
+        let returns = self.play.stack.iter().any(|e| {
+            e.id == entry
+                && e.instructions.iter().any(|i| {
+                    moves_source(i)
+                        || matches!(i, Instruction::CreateContinuousEffect { effects, .. }
+                    if effects.iter().any(|eff| matches!(eff,
+                        fineprint_dsl::ability::StaticEffect::Char(c)
+                        if c.modification.params.contains_key("untilSourceCastFromExile"))))
+                })
+        });
         if returns && self.zones.object(source).is_none() {
             self.memories
                 .get_mut_or_default(entry)
@@ -431,21 +463,20 @@ impl World {
         i: &Instruction,
     ) -> Result<(), Interrupt> {
         let Instruction::Move {
-            objects: ObjectSelectorAST::Ref(ReferenceAST::SelfRef),
+            objects: objects @ ObjectSelectorAST::Ref(_),
             to_zone: Zone::Battlefield,
             ..
         } = i
         else {
             return Err(unsupported("MOVE transformed"));
         };
-        let Some(card) = ctx
-            .source
-            .and_then(|id| self.zones.object(id))
-            .map(|o| o.card)
-        else {
-            return Ok(());
+        let selected = crate::interp::select_objects(self, ctx, objects).map_err(broken)?;
+        let old = match selected.items.as_slice() {
+            [] => return Ok(()),
+            [one] => *one,
+            _ => return Err(unsupported("multiple transformed entrants")),
         };
-        let Some(old) = self.zones.object_of_card(card) else {
+        let Some(card) = self.zones.object(old).map(|o| o.card) else {
             return Ok(());
         };
         let turns = self.defs.get(&card).is_some_and(|d| {

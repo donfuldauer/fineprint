@@ -4,7 +4,7 @@
 
 //! Spec tests for `fineprint_dsl::effect` (FP-013 wire contract), part 1: the instruction
 //! catalogue (REQ-DSL-010, SRS §14.4.5). Per-op acceptance, canonical form and rejections for all
-//! 72 ops, the `REPEAT_WHILE` `maxIter` acceptance criterion, seeded round-trip property tests
+//! 87 ops, the `REPEAT_WHILE` `maxIter` acceptance criterion, seeded round-trip property tests
 //! over generated instruction trees, and seeded random-bytes / mutation runs (R12).
 //! Black-box: written from the work-item brief only. Fixed seeds, no wall clock; synthetic data
 //! only (R5).
@@ -20,8 +20,8 @@ use serde_json::{Map, Value, json};
 
 // ---------------------------------------------------------------- catalogue
 
-/// The 72 op names of brief section C, in catalogue order.
-const NAMES: [&str; 72] = [
+/// The 87 op names of brief section C, in catalogue order.
+const NAMES: [&str; 87] = [
     "DRAW",
     "MILL",
     "DISCARD",
@@ -94,6 +94,21 @@ const NAMES: [&str; 72] = [
     "VOTE",
     "REMEMBER",
     "NATIVE_EFFECT",
+    "CHOOSE_FROM",
+    "DEAL_DAMAGE_GROUP",
+    "COPY_COUNTERS",
+    "LIBRARY_UNTIL",
+    "RANDOM_TRIAL",
+    "CHAOS_ENSUES",
+    "REMOVE_SELECTED_COUNTERS",
+    "FOLLOW_MOVE",
+    "REMOVE_FROM_COMBAT",
+    "EXCHANGE_LIFE",
+    "REDIRECT_DAMAGE",
+    "CREATE_EMBLEM",
+    "FOLLOW_DAMAGE",
+    "BECOME_BLOCKED",
+    "PUT_STICKER",
 ];
 
 /// The type of one member (brief A3-A8 and section C).
@@ -103,6 +118,11 @@ enum K {
     Obj,
     Val,
     Ch,
+    ObjectChoice,
+    DamageGroup,
+    MoveSequence,
+    DamageSequence,
+    ControllerBind,
     Dur,
     Subj,
     Costs,
@@ -115,12 +135,17 @@ enum K {
     Trigger,
     Statics,
     Captures,
+    EntryCounters,
     /// Opaque object, may be empty.
     Opaque,
     /// Opaque object, non-empty.
     OpaqueNe,
     Var,
     TapAct,
+    Sticker,
+    CastOffer,
+    SpendAs,
+    TrialAct,
     Store,
     Desig,
     MaxIter,
@@ -129,6 +154,7 @@ enum K {
     Version,
     Layers,
     RuleKinds,
+    Emblem,
 }
 
 /// `(member, type, required)`.
@@ -139,7 +165,7 @@ const O: bool = false;
 
 /// Section C. `CREATE_TOKEN` lists `tokenDef` as required (its exactly-one partner `inline` is
 /// tested separately); `REMEMBER` lists `value` likewise (partner `objects`).
-const CATALOGUE: [(&str, &[M]); 72] = [
+const CATALOGUE: [(&str, &[M]); 87] = [
     ("DRAW", &[("player", K::Plr, R), ("count", K::Val, R)]),
     ("MILL", &[("player", K::Plr, R), ("count", K::Val, R)]),
     (
@@ -160,6 +186,9 @@ const CATALOGUE: [(&str, &[M]); 72] = [
             ("tapped", K::Bool, O),
             ("underControlOf", K::Plr, O),
             ("transformed", K::Bool, O),
+            ("entryCounters", K::EntryCounters, O),
+            ("attachedTo", K::Obj, O),
+            ("attacking", K::Bool, O),
             ("choice", K::Ch, O),
         ],
     ),
@@ -207,6 +236,7 @@ const CATALOGUE: [(&str, &[M]); 72] = [
             ("duration", K::Dur, R),
             ("who", K::Plr, R),
             ("alsoAs", K::Str, O),
+            ("exileOnGraveyard", K::Bool, O),
         ],
     ),
     (
@@ -215,6 +245,7 @@ const CATALOGUE: [(&str, &[M]); 72] = [
             ("source", K::Obj, R),
             ("recipients", K::Subj, R),
             ("amount", K::Val, R),
+            ("unpreventable", K::Bool, O),
             ("divided", K::Bool, O),
             ("choice", K::Ch, O),
         ],
@@ -232,6 +263,11 @@ const CATALOGUE: [(&str, &[M]); 72] = [
             ("recipients", K::Subj, O),
             ("amount", K::Val, O),
             ("combatOnly", K::Bool, O),
+            ("chooseSource", K::Bool, O),
+            ("nextTime", K::Bool, O),
+            ("liveGroups", K::Bool, O),
+            ("includeController", K::Bool, O),
+            ("gainPreventedLife", K::Bool, O),
         ],
     ),
     (
@@ -258,6 +294,7 @@ const CATALOGUE: [(&str, &[M]); 72] = [
             ("objects", K::Obj, R),
             ("kind", K::Str, R),
             ("count", K::Val, R),
+            ("divided", K::Bool, O),
         ],
     ),
     (
@@ -293,14 +330,22 @@ const CATALOGUE: [(&str, &[M]); 72] = [
     ),
     (
         "CREATE_COPY_TOKEN",
-        &[("of", K::Obj, R), ("except", K::OpaqueNe, O)],
+        &[
+            ("of", K::Obj, R),
+            ("except", K::OpaqueNe, O),
+            ("count", K::Val, O),
+        ],
     ),
     ("POPULATE", &[]),
     ("AMASS", &[("n", K::Val, R)]),
     ("INCUBATE", &[("n", K::Val, R)]),
     (
         "COPY_SPELL_OR_ABILITY",
-        &[("objects", K::Obj, R), ("newTargets", K::Bool, O)],
+        &[
+            ("objects", K::Obj, R),
+            ("newTargets", K::Bool, O),
+            ("copier", K::Plr, O),
+        ],
     ),
     (
         "CHANGE_TARGETS",
@@ -310,6 +355,12 @@ const CATALOGUE: [(&str, &[M]); 72] = [
         "CAST_FROM",
         &[
             ("objects", K::Obj, R),
+            ("exileOnGraveyard", K::Bool, O),
+            ("maxSpells", K::Val, O),
+            ("maxManaValue", K::Val, O),
+            ("offer", K::CastOffer, O),
+            ("spellFilter", K::Pred, O),
+            ("spendAs", K::SpendAs, O),
             ("withoutPaying", K::Bool, O),
             ("altCost", K::Costs, O),
         ],
@@ -438,6 +489,7 @@ const CATALOGUE: [(&str, &[M]); 72] = [
         "VOTE",
         &[
             ("voters", K::Plr, R),
+            ("controllerFirst", K::Bool, O),
             ("choice", K::Ch, R),
             ("store", K::Str, R),
         ],
@@ -460,6 +512,90 @@ const CATALOGUE: [(&str, &[M]); 72] = [
             ("ruleKinds", K::RuleKinds, O),
         ],
     ),
+    (
+        "CHOOSE_FROM",
+        &[
+            ("choice", K::ObjectChoice, R),
+            ("bind", K::Var, R),
+            ("body", K::Instrs, R),
+        ],
+    ),
+    ("DEAL_DAMAGE_GROUP", &[("body", K::DamageGroup, R)]),
+    (
+        "COPY_COUNTERS",
+        &[
+            ("from", K::Obj, O),
+            ("objects", K::Obj, R),
+            ("kind", K::Str, O),
+        ],
+    ),
+    (
+        "LIBRARY_UNTIL",
+        &[
+            ("player", K::Plr, R),
+            ("filter", K::Pred, R),
+            ("count", K::Val, O),
+            ("exile", K::Bool, O),
+            ("combined", K::Bool, O),
+            ("body", K::Instrs, R),
+        ],
+    ),
+    (
+        "RANDOM_TRIAL",
+        &[
+            ("player", K::Plr, R),
+            ("action", K::TrialAct, R),
+            ("sides", K::Version, O),
+            ("modifier", K::Val, O),
+            ("body", K::Instrs, O),
+        ],
+    ),
+    ("CHAOS_ENSUES", &[]),
+    (
+        "REMOVE_SELECTED_COUNTERS",
+        &[
+            ("objects", K::Obj, R),
+            ("kind", K::Str, O),
+            ("count", K::Val, O),
+            ("upTo", K::Bool, O),
+        ],
+    ),
+    (
+        "FOLLOW_MOVE",
+        &[
+            ("bind", K::Var, R),
+            ("body", K::MoveSequence, R),
+            ("before", K::Pred, O),
+            ("controllerBind", K::ControllerBind, O),
+        ],
+    ),
+    ("REMOVE_FROM_COMBAT", &[("objects", K::Obj, R)]),
+    (
+        "EXCHANGE_LIFE",
+        &[("first", K::Plr, R), ("second", K::Plr, R)],
+    ),
+    (
+        "REDIRECT_DAMAGE",
+        &[
+            ("from", K::Subj, R),
+            ("to", K::Subj, R),
+            ("duration", K::Dur, R),
+            ("amount", K::Val, O),
+        ],
+    ),
+    (
+        "CREATE_EMBLEM",
+        &[("player", K::Plr, R), ("abilities", K::Emblem, R)],
+    ),
+    (
+        "FOLLOW_DAMAGE",
+        &[("bind", K::Var, R), ("body", K::DamageSequence, R)],
+    ),
+    ("BECOME_BLOCKED", &[("objects", K::Obj, R)]),
+    (
+        "PUT_STICKER",
+        &[("objects", K::Obj, R), ("kind", K::Sticker, O)],
+    ),
 ];
 
 fn members_of(op: &str) -> &'static [M] {
@@ -477,10 +613,25 @@ fn sample(k: K) -> Value {
         K::Obj => json!({"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"}),
         K::Val => json!({"LITERAL":3}),
         K::Ch => json!({"chooser":{"ref":"CONTROLLER"},"kind":"YES_NO"}),
+        K::ControllerBind => json!("$former"),
+        K::MoveSequence => json!([
+            {"op":"DESTROY","objects":sample(K::Obj)},
+            {"op":"DRAW","player":sample(K::Plr),"count":sample(K::Val)}
+        ]),
+        K::DamageSequence => json!([
+            {"op":"DEAL_DAMAGE","source":sample(K::Obj),"recipients":sample(K::Obj),"amount":sample(K::Val)},
+            {"op":"DRAW","player":sample(K::Plr),"count":sample(K::Val)}
+        ]),
+        K::DamageGroup => json!([
+            {"op":"DEAL_DAMAGE","source":sample(K::Obj),"recipients":sample(K::Plr),"amount":sample(K::Val)},
+            {"op":"DEAL_DAMAGE","source":sample(K::Obj),"recipients":sample(K::Obj),"amount":sample(K::Val)}
+        ]),
+        K::ObjectChoice => json!({"chooser":{"ref":"CONTROLLER"},"kind":"OBJECTS",
+            "candidates":{"SELECTOR":sample(K::Obj)},"upTo":true,"max":sample(K::Val)}),
         K::Dur => json!({"kind":"UNTIL_END_OF_TURN"}),
         K::Subj => json!({"players":"ALL_PLAYERS"}),
         K::Costs => json!([{"cost":"TAP_SOURCE"}]),
-        K::Zone => json!("GRAVEYARD"),
+        K::Zone => json!("BATTLEFIELD"),
         K::Pos => json!("TOP"),
         K::Bool => json!(true),
         K::Str => json!("test_counter"),
@@ -488,11 +639,16 @@ fn sample(k: K) -> Value {
         K::Pred => json!({"pred":"IS_CREATURE"}),
         K::Trigger => json!({"mode":"PHASE_STEP","step":"UPKEEP","whose":{"ref":"CONTROLLER"}}),
         K::Statics => json!([{"type":"RULE","kind":"SKIP"}]),
+        K::EntryCounters => json!({"charge":{"LITERAL":2}}),
         K::Captures => json!({"$x":{"ref":"SELF"}}),
         K::Opaque => json!({}),
         K::OpaqueNe => json!({"k1":1}),
         K::Var => json!("$x"),
         K::TapAct => json!("TAP"),
+        K::Sticker => json!("ART"),
+        K::CastOffer => json!("ANY"),
+        K::SpendAs => json!("ANY_TYPE"),
+        K::TrialAct => json!("ROLL_DIE"),
         K::Store => json!("MEMORY"),
         K::Desig => json!(true),
         K::MaxIter => json!(3),
@@ -500,6 +656,9 @@ fn sample(k: K) -> Value {
         K::Modes => json!([{"id":"m1","effect":[{"op":"SHUFFLE","player":{"ref":"CONTROLLER"}}]}]),
         K::Version => json!(1),
         K::Layers => json!(["6", "1a"]),
+        K::Emblem => {
+            json!([{"abilityId":"watch","kind":"TRIGGERED","functionsIn":["COMMAND"],"trigger":{"mode":"EVENT","event":{"kind":"DIES"}},"effect":[{"op":"DRAW","player":{"ref":"CONTROLLER"},"count":{"LITERAL":1}}]}])
+        }
         K::RuleKinds => json!(["SKIP", "EVASION"]),
     }
 }
@@ -688,7 +847,7 @@ macro_rules! per_op_tests {
                 check_op($op);
             }
         )*
-        /// REQ-DSL-010: the per-op test list covers exactly the 72 catalogue names.
+        /// REQ-DSL-010: the per-op test list covers exactly the 87 catalogue names.
         #[test]
         fn req_dsl_010_per_op_tests_cover_catalogue() {
             let tested: Vec<&str> = vec![$($op),*];
@@ -770,16 +929,31 @@ per_op_tests! {
     req_dsl_010_op_vote => "VOTE",
     req_dsl_010_op_remember => "REMEMBER",
     req_dsl_015_op_native_effect => "NATIVE_EFFECT",
+    req_dsl_010_op_choose_from => "CHOOSE_FROM",
+    req_dsl_010_op_deal_damage_group => "DEAL_DAMAGE_GROUP",
+    req_dsl_010_op_copy_counters => "COPY_COUNTERS",
+    req_dsl_010_op_library_until => "LIBRARY_UNTIL",
+    req_dsl_010_op_random_trial => "RANDOM_TRIAL",
+    req_dsl_010_op_chaos_ensues => "CHAOS_ENSUES",
+    req_dsl_010_op_remove_selected_counters => "REMOVE_SELECTED_COUNTERS",
+    req_dsl_010_op_follow_move => "FOLLOW_MOVE",
+    req_dsl_010_op_remove_from_combat => "REMOVE_FROM_COMBAT",
+    req_dsl_010_op_exchange_life => "EXCHANGE_LIFE",
+    req_dsl_010_op_redirect_damage => "REDIRECT_DAMAGE",
+    req_dsl_010_op_create_emblem => "CREATE_EMBLEM",
+    req_dsl_010_op_follow_damage => "FOLLOW_DAMAGE",
+    req_dsl_010_op_become_blocked => "BECOME_BLOCKED",
+    req_dsl_010_op_put_sticker => "PUT_STICKER",
 }
 
-/// REQ-DSL-010 (requirement 1): `Instruction::NAMES` is exactly the 72 catalogue names, in
+/// REQ-DSL-010 (requirement 1): `Instruction::NAMES` is exactly the 87 catalogue names, in
 /// order, all distinct; the catalogue table of this file matches too.
 #[test]
 fn req_dsl_010_names_are_the_catalogue_in_order() {
-    assert_eq!(Instruction::NAMES.len(), 72);
+    assert_eq!(Instruction::NAMES.len(), 87);
     assert_eq!(Instruction::NAMES.to_vec(), NAMES.to_vec());
     let set: BTreeSet<&str> = Instruction::NAMES.iter().copied().collect();
-    assert_eq!(set.len(), 72);
+    assert_eq!(set.len(), 87);
     let table: Vec<&str> = CATALOGUE.iter().map(|(n, _)| *n).collect();
     assert_eq!(table, NAMES.to_vec());
 }
@@ -956,7 +1130,7 @@ const RULE_KINDS: [&str; 10] = [
     "SBA_RULE",
 ];
 
-const DURATION_KINDS: [&str; 9] = [
+const DURATION_KINDS: [&str; 10] = [
     "UNTIL_END_OF_TURN",
     "UNTIL_YOUR_NEXT_TURN",
     "UNTIL_END_OF_COMBAT",
@@ -966,6 +1140,7 @@ const DURATION_KINDS: [&str; 9] = [
     "WHILE_CONTROLLED_BY",
     "PERMANENT",
     "PERPETUAL",
+    "UNTIL_END_OF_YOUR_NEXT_TURN",
 ];
 
 /// Deepest instruction nesting the generator produces (brief requirement 9: <= 12).
@@ -1145,6 +1320,21 @@ impl Gen<'_> {
             K::Obj => gen_obj(rng),
             K::Val => gen_val(rng),
             K::Ch => gen_ch(rng),
+            K::ControllerBind => json!("$former"),
+            K::MoveSequence => json!([
+                {"op":"DESTROY","objects":gen_obj(rng)},
+                {"op":"DRAW","player":gen_plr(rng),"count":gen_val(rng)}
+            ]),
+            K::DamageSequence => json!([
+                {"op":"DEAL_DAMAGE","source":gen_obj(rng),"recipients":gen_obj(rng),"amount":gen_val(rng)},
+                {"op":"DRAW","player":gen_plr(rng),"count":gen_val(rng)}
+            ]),
+            K::DamageGroup => json!([
+                {"op":"DEAL_DAMAGE","source":gen_obj(rng),"recipients":gen_plr(rng),"amount":gen_val(rng)},
+                {"op":"DEAL_DAMAGE","source":gen_obj(rng),"recipients":gen_obj(rng),"amount":gen_val(rng)}
+            ]),
+            K::ObjectChoice => json!({"chooser":gen_plr(rng),"kind":"OBJECTS",
+                "candidates":{"SELECTOR":gen_obj(rng)},"upTo":true,"max":{"LITERAL":below(rng,8)}}),
             K::Dur => gen_dur(rng),
             K::Subj => gen_subj(rng),
             K::Costs => gen_costs(rng),
@@ -1156,6 +1346,7 @@ impl Gen<'_> {
             K::Pred => gen_pred(rng),
             K::Trigger => gen_trigger(rng),
             K::Statics => gen_statics(rng),
+            K::EntryCounters => json!({"charge":gen_val(rng)}),
             K::Captures => {
                 let n = 1 + below(rng, 3);
                 let mut m = Map::new();
@@ -1168,6 +1359,10 @@ impl Gen<'_> {
             K::OpaqueNe => gen_opaque(rng, 1),
             K::Var => json!(pick(rng, &["$x", "$Y_1", "$_", "$abc9"])),
             K::TapAct => json!(pick(rng, &["TAP", "UNTAP"])),
+            K::Sticker => json!(pick(rng, &["NAME", "ART", "ABILITY", "POWER_TOUGHNESS"])),
+            K::CastOffer => json!(pick(rng, &["ONE", "ANY"])),
+            K::SpendAs => json!(pick(rng, &["ANY_TYPE", "ANY_COLOR"])),
+            K::TrialAct => json!("ROLL_DIE"),
             K::Store => json!(pick(rng, &["MEMORY", "LINKED"])),
             K::MaxIter => match below(rng, 3) {
                 0 => json!(u32::MAX),
@@ -1177,6 +1372,7 @@ impl Gen<'_> {
             K::Modes => unreachable!("modes are generated with min/max"),
             K::Version => json!(1 + below(rng, u64::from(u32::MAX))),
             K::Layers => gen_distinct(rng, &LAYERS),
+            K::Emblem => sample(K::Emblem),
             K::RuleKinds => gen_distinct(rng, &RULE_KINDS),
         }
     }
@@ -1184,7 +1380,7 @@ impl Gen<'_> {
     /// A random valid instruction at instruction-nesting `depth` (1 = top level).
     fn instr(&mut self, depth: u32) -> Value {
         self.max_depth_seen = self.max_depth_seen.max(depth);
-        let mut op = NAMES[below(self.rng, 72) as usize];
+        let mut op = NAMES[below(self.rng, 87) as usize];
         let nests = members_of(op)
             .iter()
             .any(|(_, k, _)| matches!(k, K::Instrs | K::Modes));
@@ -1208,6 +1404,13 @@ impl Gen<'_> {
             }
         }
         match op {
+            "MOVE"
+                if m.contains_key("entryCounters")
+                    || m.contains_key("attacking")
+                    || m.contains_key("attachedTo") =>
+            {
+                m.insert("toZone".into(), json!("BATTLEFIELD"));
+            }
             "CHOOSE_MODE" => {
                 let (modes, n) = self.modes(depth);
                 let max = below(self.rng, n + 1);
@@ -1298,7 +1501,7 @@ const SEEDS: [u64; 4] = [
 const TREES_PER_SEED: usize = 500;
 
 /// REQ-DSL-010 (requirement 9, issue verification "round-trip property tests over generated
-/// instruction trees"): for 500 generated trees per seed over four fixed seeds, using all 72 ops
+/// instruction trees"): for 500 generated trees per seed over four fixed seeds, using all 87 ops
 /// with instruction nesting <= 12: decode succeeds through all three entry points;
 /// decode(encode(x)) == x; `to_canonical_vec` equals the canonical form of the source and is
 /// stable; member order does not matter; encoder output re-decodes.
@@ -1344,10 +1547,10 @@ fn req_dsl_010_generated_trees_round_trip() {
         deepest = deepest.max(g.max_depth_seen);
         seen_all.extend(g.seen.iter().copied());
         // Every op appears for each seed.
-        assert_eq!(g.seen.len(), 72, "seed {seed:#x} covered {:?}", g.seen);
+        assert_eq!(g.seen.len(), 87, "seed {seed:#x} covered {:?}", g.seen);
         lock_false_total += g.lock_false;
     }
-    assert_eq!(seen_all.len(), 72);
+    assert_eq!(seen_all.len(), 87);
     // `lockAffectedSet:false` (RULE/PLAYER-only effects) stays exercised across the seeds.
     assert!(lock_false_total > 0, "no lockAffectedSet:false generated");
     assert!(deepest >= 4, "generator should nest, deepest {deepest}");

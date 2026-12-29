@@ -29,6 +29,8 @@ pub struct Permanents {
     pub(super) permanents: BTreeMap<ObjectId, Permanent>,
     // Not a field of Permanent: removing the attacker must not erase this association.
     defenders: BTreeMap<ObjectId, PlayerId>,
+    // CR 509.1h. Before blockers are declared an attacker has neither status.
+    unblocked: BTreeSet<ObjectId>,
 }
 
 impl Permanents {
@@ -64,6 +66,7 @@ impl Permanents {
             return Err(PermanentError::AlreadyPresent(id));
         }
         // Even a reconstructed battlefield reusing a departed id starts fresh.
+        self.unblocked.remove(&id);
         self.defenders.remove(&id);
         self.layer_change
             .mark(crate::layers::Invalidation::ZoneChange);
@@ -88,6 +91,7 @@ impl Permanents {
             .permanents
             .remove(&id)
             .ok_or(PermanentError::UnknownObject(id))?;
+        self.unblocked.remove(&id);
         for other in self.permanents.values_mut() {
             // CR 701.3d: attachments to an object that leaves the battlefield end.
             if other.attached_to == Some(AttachTarget::Permanent(id)) {
@@ -292,6 +296,14 @@ impl Permanents {
         if !self.permanents.contains_key(&id) {
             return Err(PermanentError::UnknownObject(id));
         }
+        if let AttachTarget::Card(x) = target {
+            if id == x {
+                return Err(PermanentError::SelfAttach(id));
+            }
+            if self.permanents.contains_key(&x) {
+                return Err(PermanentError::UnknownObject(x));
+            }
+        }
         if let AttachTarget::Permanent(x) = target {
             if !self.permanents.contains_key(&x) {
                 return Err(PermanentError::UnknownObject(x));
@@ -369,6 +381,9 @@ impl Permanents {
     /// [`PermanentError::UnknownObject`] if `id` is not held.
     pub fn set_attack(&mut self, id: ObjectId, attack: AttackState) -> Result<(), PermanentError> {
         self.get_mut(id)?.combat.attack = attack;
+        if matches!(attack, AttackState::NotAttacking) {
+            self.unblocked.remove(&id);
+        }
         if let AttackState::Attacking(Some(target)) = attack {
             let player = match target {
                 AttackTarget::Player(p) => Some(p),
@@ -410,6 +425,43 @@ impl Permanents {
         self.defenders.get(&attacker).copied()
     }
 
+    // CR 508.7a. A change of destination takes effect immediately.
+    pub(crate) fn attack_target(&self, attacker: ObjectId) -> Option<AttackTarget> {
+        match self.get(attacker)?.combat().attack {
+            AttackState::Attacking(target) => target,
+            AttackState::NotAttacking => None,
+        }
+    }
+
+    // CR 509.1g-h. Keep live assignments separate from blocked
+    // status. Removing the last blocker does not unblock an attacker.
+    pub(crate) fn blocks(&self, blocker: ObjectId, attacker: ObjectId) -> bool {
+        self.get(blocker)
+            .is_some_and(|p| p.combat().blocking.contains(&attacker))
+            && self
+                .get(attacker)
+                .is_some_and(|p| matches!(p.combat().attack, AttackState::Attacking(_)))
+    }
+    pub(crate) fn unblocked(&self, attacker: ObjectId) -> bool {
+        self.unblocked.contains(&attacker)
+    }
+    pub(crate) fn blocked(&self, attacker: ObjectId) -> bool {
+        self.get(attacker).is_some_and(|p| {
+            p.combat().blocked && matches!(p.combat().attack, AttackState::Attacking(_))
+        })
+    }
+
+    // CR 509.1g-h. Count live assignments, not the historical status
+    // of being blocked or combat-damage assignment permissions.
+    pub(crate) fn blocker_count(&self, attacker: ObjectId) -> i64 {
+        let n = self
+            .permanents
+            .values()
+            .filter(|p| p.combat().blocking.contains(&attacker))
+            .count();
+        i64::try_from(n).unwrap_or(i64::MAX)
+    }
+
     /// Replaces the set of attackers permanent `id` blocks (CR 509.1g); duplicates collapse.
     ///
     /// # Errors
@@ -438,7 +490,13 @@ impl Permanents {
     ///
     /// [`PermanentError::UnknownObject`] if `id` is not held.
     pub fn set_blocked(&mut self, id: ObjectId, v: bool) -> Result<(), PermanentError> {
-        self.get_mut(id)?.combat.blocked = v;
+        let state = &mut self.get_mut(id)?.combat;
+        state.blocked = v;
+        if !v && matches!(state.attack, AttackState::Attacking(_)) {
+            self.unblocked.insert(id);
+        } else {
+            self.unblocked.remove(&id);
+        }
         Ok(())
     }
 
@@ -465,6 +523,7 @@ impl Permanents {
         combat.attack = AttackState::NotAttacking;
         combat.blocking.clear();
         combat.blocked = false;
+        self.unblocked.remove(&id);
         Ok(())
     }
 
@@ -483,6 +542,7 @@ impl Permanents {
     /// defender for `id` is held.
     pub fn clear_combat(&mut self, id: ObjectId) -> Result<(), PermanentError> {
         let retained = self.defenders.remove(&id);
+        self.unblocked.remove(&id);
         if let Some(permanent) = self.permanents.get_mut(&id) {
             permanent.combat = CombatState::default();
             self.layer_change.mark(crate::layers::Invalidation::Status);
@@ -496,6 +556,7 @@ impl Permanents {
     /// CR 509.1g).
     pub fn clear_all_combat(&mut self) {
         self.defenders.clear();
+        self.unblocked.clear();
         self.layer_change.mark(crate::layers::Invalidation::Status);
         for permanent in self.permanents.values_mut() {
             permanent.combat = CombatState::default();
@@ -505,6 +566,13 @@ impl Permanents {
     // The API hash predates this container owning the map. Keep the records and
     // defender map at their original positions in that encoding.
     pub(crate) fn encode_records(&self, out: &mut Vec<u8>) {
+        // The record stream is also embedded directly in match and loop hashes.
+        // put_len never emits the escaped short length followed by a small u64.
+        if !self.unblocked.is_empty() {
+            out.extend_from_slice(&u32::MAX.to_le_bytes());
+            out.extend_from_slice(&1_u64.to_le_bytes());
+            self.unblocked.encode_canonical(out);
+        }
         put_len(out, self.permanents.len());
         for permanent in self.permanents.values() {
             permanent.encode_canonical(out);
@@ -520,6 +588,7 @@ impl CanonicalEncode for Permanents {
     /// Ascending permanent records, prefixed by the sorted attacker-to-defender map
     /// when present (REQ-CORE-006). An escaped zero is never emitted by [`put_len`],
     /// so the extended form cannot alias a legacy record count. With no defenders
+    /// or explicitly unblocked attackers,
     /// bytes are unchanged, including when the encoding is embedded in another value.
     fn encode_canonical(&self, out: &mut Vec<u8>) {
         if !self.defenders.is_empty() {

@@ -405,12 +405,32 @@ export function decision(
           ? [...s.legal, ...s.current]
           : s.legal;
         const choices = [...new Map(items.map((t) => [target(t), t])).values()];
-        return subset(form, choices, target, s.min, s.max, undefined, (control, t) => {
+        const groupHint = s.group === "DIFFERENT_MANA_VALUES" ? "Choose targets with different mana values." :
+          s.group ? "Choose targets that match the spell's shared characteristic." :
+          s.distinctGroups ? "Choose at most one target per opponent." : "Choose cards from one graveyard.";
+        if (s.groups?.length && Number(s.max) > 1) note(groupHint);
+        const values = new Map(s.total?.values.map(({ target: t, value }) => [target(t), BigInt(value)] as const));
+        if (s.total) note("Maximum total " + s.total.metric.toLowerCase().replace("_", " ") + " " + s.total.max + ".");
+        const label = (t: Target) => target(t) + (values.has(target(t)) ? " · " + values.get(target(t)) : "");
+        const read = subset(form, choices, label, s.min, s.max, undefined, (control, t) => {
           control.dataset.direct = "target";
           control.dataset.slot = String(i);
           if ("object" in t) control.dataset.object = "OBJ_" + t.object;
           else control.dataset.player = player(t.player);
         });
+        return () => {
+          const picked = read();
+          if (s.groups?.length) {
+            const groups = s.groups.map((g) => new Set(g.map(target)));
+            if (s.distinctGroups) {
+              const ids = picked.map((t) => groups.findIndex((g) => g.has(target(t))));
+              if (ids.includes(-1) || new Set(ids).size !== ids.length) throw new Error(groupHint);
+            } else if (!groups.some((g) => picked.every((t) => g.has(target(t))))) throw new Error(groupHint);
+          }
+          if (s.total && picked.reduce((n, t) => n + (values.get(target(t)) ?? 0n), 0n) > BigInt(s.total.max))
+            throw new Error("The selected targets exceed the total limit.");
+          return picked;
+        };
       });
       confirm("Confirm targets", () => ({
         selectTargets: { targets: slots.map((read) => read()) },

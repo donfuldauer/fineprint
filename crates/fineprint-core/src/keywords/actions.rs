@@ -512,6 +512,8 @@ fn remember(key: &str, objects: ObjectSelectorAST) -> Instruction {
 /// `PUT_COUNTERS{objects, kind, count}`.
 fn put_counters(objects: ObjectSelectorAST, kind: &str, count: ValueExpressionAST) -> Instruction {
     Instruction::PutCounters {
+        maximum_total: None,
+        divided: None,
         objects,
         kind: kind.to_owned(),
         count,
@@ -1082,6 +1084,9 @@ fn expand_surveil(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError>
             player: p.clone(),
         },
         Instruction::Move {
+            attached_to: None,
+            entry_counters: None,
+            attacking: None,
             objects: looked(),
             to_zone: Zone::Graveyard,
             position: None,
@@ -1184,6 +1189,9 @@ fn expand_manifest_dread(_a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, Keywo
             ],
         ),
         Instruction::Move {
+            attached_to: None,
+            entry_counters: None,
+            attacking: None,
             objects: remembered_in(Zone::Library, DREAD_KEY),
             to_zone: Zone::Graveyard,
             position: None,
@@ -1763,7 +1771,7 @@ fn expand_detain(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError> 
 // CR 701.43a
 // CR 701.43b
 /// EXERT (CR 701.43a, 701.43b): `objects` (default SELF): CREATE_CONTINUOUS_EFFECT with RULE
-/// UNTAP_RULE `{objects, untaps:false}` until the UPKEEP of the controller's next turn (so it
+/// UNTAP_RULE `{objects, untaps:false, exert:true}` until the UPKEEP of the controller's next turn (so it
 /// covers exactly that untap step; several exerts expire together).
 const EXERT: ActionMacro = ActionMacro {
     id: "EXERT",
@@ -1782,6 +1790,7 @@ fn expand_exert(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError> {
             RuleKind::UntapRule,
             vec![
                 (OBJECTS, json(a, OBJECTS, &objects)?),
+                ("exert", Value::Bool(true)),
                 ("untaps", Value::Bool(false)),
             ],
         )],
@@ -1926,6 +1935,9 @@ fn expand_airbend(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError>
     Ok(vec![
         remember(AIRBEND_KEY, objects),
         Instruction::Move {
+            attached_to: None,
+            entry_counters: None,
+            attacking: None,
             objects: ObjectSelectorAST::Ref(remembered(AIRBEND_KEY)),
             to_zone: Zone::Exile,
             position: None,
@@ -1986,6 +1998,7 @@ fn expand_earthbend(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordErro
     base.toughness = Some(PtValue::Int(0));
     let land = || ObjectSelectorAST::Ref(bound(EARTHBEND_VAR));
     let back = |kind, filters| Instruction::CreateDelayedTrigger {
+        targets: None,
         trigger: Trigger::Event(EventMatcher {
             kind,
             subject: Some(EventSubject::Object(land())),
@@ -1995,6 +2008,9 @@ fn expand_earthbend(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordErro
             batch_by: None,
         }),
         effect: vec![Instruction::Move {
+            attached_to: None,
+            entry_counters: None,
+            attacking: None,
             objects: land(),
             to_zone: Zone::Battlefield,
             position: None,
@@ -2009,6 +2025,8 @@ fn expand_earthbend(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordErro
             objects.clone(),
         )])),
         one_shot: true,
+        this_turn: None,
+        duration: None,
     };
     Ok(vec![
         continuous(
@@ -2069,6 +2087,9 @@ fn expand_collect_evidence(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, Keyw
             source: RememberSource::Value(literal(n)),
         },
         Instruction::Move {
+            attached_to: None,
+            entry_counters: None,
+            attacking: None,
             objects: graveyard,
             to_zone: Zone::Exile,
             position: None,
@@ -2122,6 +2143,9 @@ fn expand_forage(_a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError>
     let can_exile = compare(Cmp::Ge, count(graveyard.clone()), literal(3));
     let can_sacrifice = compare(Cmp::Gt, count(food.clone()), literal(0));
     let exile = Instruction::Move {
+        attached_to: None,
+        entry_counters: None,
+        attacking: None,
         objects: graveyard.clone(),
         to_zone: Zone::Exile,
         position: None,
@@ -2213,6 +2237,7 @@ fn expand_villainous_choice(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, Key
     let mut body = vec![choose_one(chooser, vec![("A", option_a), ("B", option_b)])];
     if a.raw(N).is_some() {
         body = vec![Instruction::Repeat {
+            with_x: None,
             times: literal(count_n(a)?),
             body,
         }];

@@ -12,11 +12,11 @@ use fineprint_base::ids::{EffectId, ObjectId, PlayerId};
 use fineprint_dsl::ability::{CostAST, EventSubject};
 use fineprint_dsl::choice::ChoiceSpec;
 use fineprint_dsl::effect::{DurationAST, Instruction};
-use fineprint_dsl::expr::{ObjectSelectorAST, PlayerSelectorAST, ValueExpressionAST};
+use fineprint_dsl::expr::{ObjectSelectorAST, PlayerSelectorAST, PredicateAST, ValueExpressionAST};
 
 use super::{
     EffectHost, ObjectChoice, Prohibited, broken, choose_division, choose_objects, chooser_of, env,
-    in_apnap_order, interp_err, objects_of, players_of, unsupported, value_of, wrong_family,
+    in_apnap_order, interp_err, objects_of, players_of, value_of, wrong_family,
 };
 use crate::choice::definition_errors;
 use crate::choice::{ChoiceContext, ChoiceTarget, Interrupt};
@@ -68,10 +68,12 @@ fn dispatch<H: EffectHost>(
     instruction: &Instruction,
 ) -> Result<(), Interrupt> {
     match instruction {
+        Instruction::DealDamageGroup { body } => damage_group(host, choices, ctx, body),
         Instruction::DealDamage {
             source,
             recipients,
             amount,
+            unpreventable,
             divided,
             choice,
         } => deal_damage(
@@ -81,6 +83,7 @@ fn dispatch<H: EffectHost>(
             source,
             recipients,
             amount,
+            *unpreventable == Some(true),
             *divided == Some(true),
             choice.as_ref(),
         ),
@@ -93,21 +96,16 @@ fn dispatch<H: EffectHost>(
             change_life(host, choices, ctx, player, amount, -1)
         }
         Instruction::SetLife { player, amount } => set_life(host, choices, ctx, player, amount),
-        Instruction::Prevent {
+        Instruction::RedirectDamage {
+            from,
+            to,
             duration,
-            source,
-            recipients,
             amount,
-            combat_only,
-        } => prevent(
-            host,
-            ctx,
-            duration,
-            source.as_ref(),
-            recipients.as_ref(),
-            amount.as_ref(),
-            *combat_only == Some(true),
-        ),
+        } => redirect_damage(host, ctx, from, to, duration, amount.as_ref()),
+        Instruction::ExchangeLife { first, second } => {
+            exchange_life(host, choices, ctx, first, second)
+        }
+        Instruction::Prevent { .. } => prevent(host, choices, ctx, instruction),
         Instruction::Destroy {
             objects,
             no_regeneration,
@@ -119,9 +117,7 @@ fn dispatch<H: EffectHost>(
             choice,
         } => sacrifice(host, choices, ctx, player, selector, count, choice.as_ref()),
         Instruction::Regenerate { objects } => regenerate(host, ctx, objects),
-        Instruction::CounterSpell { objects, unless } => {
-            counter_spell(host, choices, ctx, objects, unless.as_deref())
-        }
+        Instruction::CounterSpell { .. } => counter_spell(host, choices, ctx, instruction),
         other => Err(wrong_family("damage, life and removal", other.name())),
     }
 }
@@ -162,7 +158,7 @@ fn creature_on_battlefield<H: EffectHost>(host: &H, id: ObjectId) -> bool {
 
 /// The players and the objects (present in a zone) a subject names: players in APNAP order
 /// (CR 101.4), objects ascending and distinct. A reference may name players and objects alike.
-fn subject_parts<H: EffectHost>(
+pub(crate) fn subject_parts<H: EffectHost>(
     host: &H,
     ctx: &EvalContext,
     subject: &EventSubject,
@@ -188,7 +184,22 @@ fn subject_parts<H: EffectHost>(
                 }
             }
         }
-        EventSubject::Object(sel) => {
+        EventSubject::Object(sel @ ObjectSelectorAST::Filter(f)) => {
+            // A zone-free union naming players and permanents has two subject
+            // domains. A negative object predicate alone must not add players.
+            if f.zones.is_none()
+                && f.count.is_none()
+                && let Some(predicate) = &f.predicate
+                && includes_players(predicate)
+            {
+                for player in env(host).players() {
+                    if crate::interp::eval_predicate_player(env(host), ctx, predicate, player)
+                        .map_err(interp_err)?
+                    {
+                        players.push(player);
+                    }
+                }
+            }
             objects.extend(
                 select_objects(env(host), ctx, sel)
                     .map_err(interp_err)?
@@ -202,6 +213,14 @@ fn subject_parts<H: EffectHost>(
         .filter(|o| host.zones().object(*o).is_some())
         .collect();
     Ok((players, objects))
+}
+
+fn includes_players(predicate: &PredicateAST) -> bool {
+    match predicate {
+        PredicateAST::IsPlayer => true,
+        PredicateAST::And(parts) | PredicateAST::Or(parts) => parts.iter().any(includes_players),
+        _ => false,
+    }
 }
 
 /// The legal damage recipients a subject names (CR 120.1a; others are ignored, CR 101.3):
@@ -304,6 +323,13 @@ pub(crate) fn announced_damage<H: EffectHost>(
     Ok(())
 }
 
+fn damage_referent(target: DamageTarget) -> Referent {
+    match target {
+        DamageTarget::Player(p) => Referent::Player(p),
+        DamageTarget::Object(o) => Referent::Object(o),
+    }
+}
+
 /// DEAL_DAMAGE (CR 120.1a, CR 120.2b, CR 120.4b, CR 120.8, CR 608.2f, CR 608.2h, CR 601.2d):
 /// the first selected source (its last known information once it left, CR 113.7a) deals
 /// `amount` to each legal recipient in one batch, or `amount` divided among them (each at least
@@ -316,6 +342,7 @@ fn deal_damage<H: EffectHost>(
     source: &ObjectSelectorAST,
     recipients: &EventSubject,
     amount: &ValueExpressionAST,
+    unpreventable: bool,
     divided: bool,
     spec: Option<&ChoiceSpec>,
 ) -> Result<(), Interrupt> {
@@ -325,13 +352,11 @@ fn deal_damage<H: EffectHost>(
     };
     let controller = src.controller.unwrap_or(ctx.controller);
     let mut targets = damage_recipients(host, ctx, recipients)?;
-    // CR 608.2h: the amount is determined once.
-    let amount = value_of(host, ctx, amount)?;
-    // CR 120.8: 0 (or less) is no damage at all.
-    if amount <= 0 || targets.is_empty() {
-        return Ok(());
-    }
-    let events = if divided {
+    let events: Vec<GameEvent> = if divided {
+        let amount = value_of(host, ctx, amount)?;
+        if amount <= 0 || targets.is_empty() {
+            return Ok(());
+        }
         let total = u64::try_from(amount).unwrap_or(0);
         // CR 601.2d: each recipient receives at least 1, so at most `amount` recipients.
         targets.truncate(usize::try_from(total).unwrap_or(usize::MAX));
@@ -360,12 +385,81 @@ fn deal_damage<H: EffectHost>(
             })
             .collect()
     } else {
-        targets
+        super::recipient_values(host, ctx, amount, targets, damage_referent)?
             .into_iter()
-            .map(|t| damage_event(&src, controller, t, amount))
+            .filter(|(_, n)| *n > 0)
+            .map(|(t, n)| damage_event(&src, controller, t, n))
             .collect()
     };
-    emit_events(host, choices, events)?;
+    if unpreventable && !events.is_empty() {
+        host.emit_unpreventable(choices, EventBatch::from_events(events))?;
+    } else {
+        emit_events(host, choices, events)?;
+    }
+    Ok(())
+}
+
+/// CR 120.2b, 608.2h, 700.1. Determine every part before applying
+/// replacements or changing the state. Keep the order of first appearance
+/// while combining simultaneous damage from the same source to one target.
+fn damage_group<H: EffectHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    body: &[Instruction],
+) -> Result<(), Interrupt> {
+    let unpreventable = matches!(
+        body.first(),
+        Some(Instruction::DealDamage {
+            unpreventable: Some(true),
+            ..
+        })
+    );
+    if body.len() < 2 {
+        return Err(super::unsupported("incomplete grouped damage"));
+    }
+    let mut events: Vec<GameEvent> = Vec::new();
+    let mut indices = std::collections::BTreeMap::new();
+    for part in body {
+        let Instruction::DealDamage {
+            source,
+            recipients,
+            amount,
+            divided: None | Some(false),
+            choice: None,
+            unpreventable: forced,
+        } = part
+        else {
+            return Err(super::unsupported("invalid grouped assignment"));
+        };
+        if (*forced == Some(true)) != unpreventable {
+            return Err(super::unsupported("mixed grouped prevention"));
+        }
+        let Some(src) = first_view(host, ctx, source)? else {
+            continue;
+        };
+        let controller = src.controller.unwrap_or(ctx.controller);
+        let targets = damage_recipients(host, ctx, recipients)?;
+        for (target, damage) in
+            super::recipient_values(host, ctx, amount, targets, damage_referent)?
+        {
+            if damage <= 0 {
+                continue;
+            }
+            let index = indices.entry((src.id, target)).or_insert_with(|| {
+                events.push(damage_event(&src, controller, target, 0));
+                events.len() - 1
+            });
+            if let GameEvent::Damage { amount, .. } = &mut events[*index] {
+                *amount = amount.saturating_add(damage);
+            }
+        }
+    }
+    if unpreventable && !events.is_empty() {
+        host.emit_unpreventable(choices, EventBatch::from_events(events))?;
+    } else {
+        emit_events(host, choices, events)?;
+    }
     Ok(())
 }
 
@@ -487,19 +581,18 @@ fn change_life<H: EffectHost>(
     amount: &ValueExpressionAST,
     sign: i64,
 ) -> Result<(), Interrupt> {
-    let amount = value_of(host, ctx, amount)?;
+    let amounts = super::player_values(host, ctx, player, amount)?;
     if sign < 0 {
         host.record_life_lost(0);
     }
-    // CR 119.9, CR 119.10: 0 life is no event.
-    if amount <= 0 {
-        return Ok(());
-    }
-    let delta = amount.saturating_mul(sign);
-    let events = players_of(host, ctx, player)?
+    // CR 119.9, 119.10: zero changes no life and creates no event.
+    let events = amounts
         .into_iter()
-        .filter(|p| !life_change_forbidden(host, *p, delta))
-        .map(|p| GameEvent::LifeChange { player: p, delta })
+        .filter_map(|(player, n)| {
+            let delta = n.saturating_mul(sign);
+            (n > 0 && !life_change_forbidden(host, player, delta))
+                .then_some(GameEvent::LifeChange { player, delta })
+        })
         .collect();
     let report = emit_events(host, choices, events)?;
     if sign < 0 {
@@ -518,6 +611,60 @@ fn change_life<H: EffectHost>(
     Ok(())
 }
 
+/// CR 701.12a,c. Test both directions before creating either event.
+/// Replacements then apply normally to the simultaneous gain and loss.
+fn exchange_life<H: EffectHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    first: &PlayerSelectorAST,
+    second: &PlayerSelectorAST,
+) -> Result<(), Interrupt> {
+    use fineprint_dsl::expr::ReferenceAST;
+    let a = players_of(host, ctx, first)?;
+    let b = players_of(host, ctx, second)?;
+    let participants = match (a.as_slice(), b.as_slice()) {
+        ([x], [y]) => in_apnap_order(env(host), &[*x, *y]),
+        ([_, _], _)
+            if first == second
+                && matches!(first, PlayerSelectorAST::Ref(ReferenceAST::Target { .. })) =>
+        {
+            a
+        }
+        _ => return Ok(()),
+    };
+    let [x, y] = participants.as_slice() else {
+        return Ok(());
+    };
+    let (Some(a), Some(b)) = (
+        host.player_stat(*x, &PlayerStat::Life),
+        host.player_stat(*y, &PlayerStat::Life),
+    ) else {
+        return Ok(());
+    };
+    let (Some(dx), Some(dy)) = (b.checked_sub(a), a.checked_sub(b)) else {
+        return Ok(());
+    };
+    if dx == 0 || life_change_forbidden(host, *x, dx) || life_change_forbidden(host, *y, dy) {
+        return Ok(());
+    }
+    emit_events(
+        host,
+        choices,
+        vec![
+            GameEvent::LifeChange {
+                player: *x,
+                delta: dx,
+            },
+            GameEvent::LifeChange {
+                player: *y,
+                delta: dy,
+            },
+        ],
+    )?;
+    Ok(())
+}
+
 /// SET_LIFE (CR 119.5, CR 119.7, CR 119.8): each player gains or loses the difference to the
 /// new total; no difference is no event; a forbidden direction emits nothing for that player.
 fn set_life<H: EffectHost>(
@@ -527,9 +674,8 @@ fn set_life<H: EffectHost>(
     player: &PlayerSelectorAST,
     amount: &ValueExpressionAST,
 ) -> Result<(), Interrupt> {
-    let total = value_of(host, ctx, amount)?;
     let mut events = Vec::new();
-    for p in players_of(host, ctx, player)? {
+    for (p, total) in super::player_values(host, ctx, player, amount)? {
         let Some(life) = host.player_stat(p, &PlayerStat::Life) else {
             continue;
         };
@@ -547,22 +693,215 @@ fn set_life<H: EffectHost>(
 // PREVENT
 // ---------------------------------------------------------------------------------------------
 
+/// CR 614.9. Lock in identities now. The replacement bus rechecks
+/// whether each object or player can still be dealt damage on application.
+fn redirect_damage<H: EffectHost>(
+    host: &mut H,
+    ctx: &EvalContext,
+    from: &EventSubject,
+    to: &EventSubject,
+    duration: &DurationAST,
+    amount: Option<&ValueExpressionAST>,
+) -> Result<(), Interrupt> {
+    use crate::replacement::Modification;
+    let (original, destination) = (
+        damage_recipients(host, ctx, from)?,
+        damage_recipients(host, ctx, to)?,
+    );
+    let ([original], [destination]) = (original.as_slice(), destination.as_slice()) else {
+        return Ok(());
+    };
+    if original == destination {
+        return Ok(());
+    }
+    let mut matcher = EventMatcher::new(BusEventKind::Damage);
+    match original {
+        DamageTarget::Player(player) => matcher.affected_player = Some(*player),
+        DamageTarget::Object(id) => matcher.affected_object = Some(*id),
+    }
+    let pool = amount.map(|v| value_of(host, ctx, v)).transpose()?;
+    if pool.is_some_and(|n| n <= 0) {
+        return Ok(());
+    }
+    let id = host.next_effect_id();
+    let mut effect = ReplacementEffect::new(
+        id,
+        matcher,
+        Action::Modify(Modification::SetDamageTarget(*destination)),
+    )
+    .with_description("damage redirection");
+    if let Some(source) = ctx.source {
+        effect = effect.with_source(source);
+    }
+    if let Some(n) = pool {
+        effect = effect.with_shield(Shield::Pool(n));
+    }
+    host.registry_mut()
+        .add(effect)
+        .map_err(|e| broken(format!("registering damage redirection: {e}")))?;
+    host.expire_effect(id, duration).map_err(host_err)
+}
+
 /// PREVENT (CR 615, CR 614.1): registers prevention effects that last for `duration`; one per
 /// named recipient (or one for all damage), each with its own pool when `amount` is given. No
 /// event is emitted.
 fn prevent<H: EffectHost>(
     host: &mut H,
+    choices: &mut ChoiceContext<'_>,
     ctx: &EvalContext,
-    duration: &DurationAST,
-    source: Option<&ObjectSelectorAST>,
-    recipients: Option<&EventSubject>,
-    amount: Option<&ValueExpressionAST>,
-    combat_only: bool,
+    instruction: &Instruction,
 ) -> Result<(), Interrupt> {
-    if source.is_some() {
-        // The bus matcher cannot name a damage source (EventMatcher is owned by #29).
-        return Err(unsupported("PREVENT source"));
+    use fineprint_dsl::expr::Zone;
+    let Instruction::Prevent {
+        duration,
+        source,
+        recipients,
+        amount,
+        combat_only,
+        choose_source,
+        next_time,
+        live_groups,
+        include_controller,
+        gain_prevented_life,
+    } = instruction
+    else {
+        return Err(broken("not prevention"));
+    };
+    let combat_only = *combat_only == Some(true);
+    let next = *next_time == Some(true);
+    let chosen = *choose_source == Some(true);
+    let amount = amount.as_ref();
+    let recipients = recipients.as_ref();
+    let controller = *include_controller == Some(true);
+    let live = if *live_groups == Some(true) {
+        if !host.supports_live_prevention() || chosen || next || amount.is_some() {
+            return Err(broken("unsupported live prevention combination"));
+        }
+        let quality = |sel: Option<&ObjectSelectorAST>| {
+            let Some(ObjectSelectorAST::Filter(filter)) = sel else {
+                return Ok((None, None));
+            };
+            if filter.count.is_some()
+                || filter.ordering.is_some()
+                || filter.predicate.is_none()
+                || filter
+                    .zones
+                    .as_deref()
+                    .is_some_and(|zones| !matches!(zones, [Zone::Battlefield] | [Zone::Stack]))
+            {
+                return Err(broken("invalid live prevention filter"));
+            }
+            Ok((
+                filter.predicate.clone(),
+                filter.zones.as_ref().map(|z| z[0]),
+            ))
+        };
+        let (source, source_zone) = quality(source.as_ref())?;
+        let (recipient, recipient_zone) = quality(match recipients {
+            Some(EventSubject::Object(sel)) => Some(sel),
+            _ => None,
+        })?;
+        if recipient_zone == Some(Zone::Stack)
+            || (recipient.is_none() && (controller || source.is_none()))
+        {
+            return Err(broken("missing live prevention filter"));
+        }
+        Some(crate::replacement::LivePrevention {
+            controller: ctx.controller,
+            source,
+            source_zone,
+            recipient,
+            include_controller: controller,
+        })
+    } else {
+        if controller {
+            return Err(broken("includeController requires a live recipient filter"));
+        }
+        None
+    };
+    if next && amount.is_some() {
+        return Err(broken("single use with a damage pool"));
     }
+    let sources = if live.as_ref().is_some_and(|group| group.source.is_some()) {
+        None
+    } else if chosen {
+        // CR 609.7a. This choice happens on resolution. It is not
+        // targeting and does not depend on being able to deal damage.
+        let filter = match source {
+            Some(ObjectSelectorAST::Filter(filter))
+                if filter.zones.is_none()
+                    && filter.ordering.is_none()
+                    && filter.count.is_none() =>
+            {
+                // Rechecking a quality at a later damage event must not
+                // reinterpret controller or SELF relative to that source.
+                let pure = |p: &PredicateAST| {
+                    matches!(
+                        p,
+                        PredicateAST::HasColor { .. }
+                            | PredicateAST::IsColorless
+                            | PredicateAST::HasCardType { .. }
+                    )
+                };
+                let quality = filter
+                    .predicate
+                    .as_deref()
+                    .ok_or_else(|| broken("empty chosen damage source quality"))?;
+                if !pure(quality)
+                    && !matches!(quality, PredicateAST::Or(parts) if !parts.is_empty() && parts.iter().all(pure))
+                {
+                    return Err(broken("unsupported chosen damage source quality"));
+                }
+                Some(quality)
+            }
+            None => None,
+            _ => return Err(broken("invalid chosen damage source filter")),
+        };
+        let mut candidates = host.referenced_damage_sources();
+        candidates.extend(host.objects_in(Zone::Battlefield));
+        candidates.extend(host.objects_in(Zone::Stack));
+        candidates.extend(
+            host.objects_in(Zone::Command)
+                .into_iter()
+                .filter(|id| host.zones().object(*id).is_some_and(|o| !o.face_down)),
+        );
+        if let Some(pred) = filter {
+            candidates.retain(|&id| {
+                host.object(id).or_else(|| host.lki(id)).is_some_and(|o| {
+                    crate::interp::eval_predicate_object(env(host), ctx, pred, &o).unwrap_or(false)
+                })
+            });
+        }
+        let picked = choose_objects(
+            host,
+            choices,
+            ctx,
+            ObjectChoice {
+                spec: None,
+                default_chooser: ctx.controller,
+                candidates,
+                min: 1,
+                max: 1,
+                cr: "CR 609.7a",
+            },
+        )?;
+        if picked.is_empty() {
+            return Ok(());
+        }
+        Some(picked.into_iter().collect())
+    } else if let Some(sel) = source {
+        let set: BTreeSet<_> = select_objects(env(host), ctx, sel)
+            .map_err(interp_err)?
+            .items
+            .into_iter()
+            .collect();
+        if set.is_empty() {
+            return Ok(());
+        }
+        Some(set)
+    } else {
+        None
+    };
     let pool = match amount {
         Some(v) => {
             let n = value_of(host, ctx, v)?;
@@ -579,6 +918,7 @@ fn prevent<H: EffectHost>(
         ..EventMatcher::new(BusEventKind::Damage)
     };
     let matchers: Vec<EventMatcher> = match recipients {
+        _ if live.as_ref().is_some_and(|group| group.recipient.is_some()) => vec![base],
         None => vec![base],
         Some(subject) => {
             let (players, objects) = subject_parts(host, ctx, subject)?;
@@ -604,10 +944,32 @@ fn prevent<H: EffectHost>(
         }
         if let Some(n) = pool {
             effect = effect.with_shield(Shield::Pool(n));
+        } else if next {
+            effect = effect.with_shield(Shield::Uses(1));
         }
         host.registry_mut()
             .add(effect)
             .map_err(|e| broken(format!("registering a prevention effect: {e}")))?;
+        if *gain_prevented_life == Some(true) {
+            host.registry_mut()
+                .gain_prevented_life
+                .insert(id, ctx.controller);
+        }
+        if let Some(group) = &live {
+            host.registry_mut()
+                .live_prevention
+                .insert(id, group.clone());
+        }
+        if let Some(sources) = &sources {
+            if chosen && let Some(&id_chosen) = sources.first() {
+                host.registry_mut()
+                    .chosen_sources
+                    .insert(id, (id_chosen, source.clone()));
+            }
+            host.registry_mut()
+                .damage_sources
+                .insert(id, sources.clone());
+        }
         host.expire_effect(id, duration).map_err(host_err)?;
     }
     Ok(())
@@ -735,7 +1097,11 @@ fn sacrifice<H: EffectHost>(
                 spec,
                 default_chooser: p,
                 candidates,
-                min: n,
+                min: if spec.is_some_and(|s| s.up_to == Some(true)) {
+                    0
+                } else {
+                    n
+                },
                 max: n,
                 cr: "CR 701.21a",
             },
@@ -797,47 +1163,108 @@ fn regenerate<H: EffectHost>(
 // COUNTER_SPELL
 // ---------------------------------------------------------------------------------------------
 
-/// COUNTER_SPELL (CR 701.6a, CR 118.12a, CR 113.6g, CR 113.9, CR 400.3): spells on the stack
-/// (not abilities) that can be countered go to their owners' graveyards in one batch, except
-/// those whose controller pays the `unless` cost.
+/// CR 113.9, 118.12a, 400.3, 701.6a. A countered ability leaves the
+/// stack without moving its source. A spell goes to its owner's graveyard
+/// unless the instruction specifies a different destination. No costs are
+/// refunded. Offer each controller any applicable payment before moving.
 fn counter_spell<H: EffectHost>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
     ctx: &EvalContext,
-    objects: &ObjectSelectorAST,
-    unless: Option<&[CostAST]>,
+    instruction: &Instruction,
 ) -> Result<(), Interrupt> {
-    // CR 113.9: an ability on the stack is not a spell. The zone container holds only
-    // card-backed stack objects (spells); a stack object it does not hold is skipped.
-    let spells: Vec<(ObjectId, PlayerId)> = objects_of(host, ctx, objects)?
+    use fineprint_dsl::effect::CounterDestination;
+    use fineprint_dsl::expr::ReferenceAST;
+    let Instruction::CounterSpell {
+        objects,
+        unless,
+        abilities,
+        destination,
+        generic_unless,
+    } = instruction
+    else {
+        return Err(wrong_family("counter", instruction.name()));
+    };
+    let mut subjects: Vec<_> = objects_of(host, ctx, objects)?
         .into_iter()
         .filter_map(|id| {
             let r = host.zones().object(id)?;
-            (r.zone == ZoneId::Stack).then_some((id, r.controller))
+            (r.zone == ZoneId::Stack).then_some((id, r.controller, false))
         })
-        // CR 113.6g, CR 101.2: "can't be countered".
-        .filter(|(id, _)| !host.prohibited(&Prohibited::Counter(*id)))
         .collect();
-    let mut countered = Vec::new();
-    for (id, controller) in spells {
-        if let Some(cost) = unless {
-            // CR 118.12a: the spell's controller may pay; if they do, nothing happens to it.
-            if host.pay_unless_cost(choices, controller, cost, ctx.source)? {
-                continue;
+    // An ability has no zone card. Only an explicit stack reference
+    // can name one, and a spell-only instruction cannot affect it.
+    if *abilities == Some(true) {
+        let targets: Vec<_> = match objects {
+            ObjectSelectorAST::Ref(ReferenceAST::Target { slot }) => {
+                ctx.slot_targets(*slot as usize).collect()
+            }
+            ObjectSelectorAST::Ref(ReferenceAST::Bound { var }) => {
+                ctx.bindings.get(var).cloned().unwrap_or_default()
+            }
+            _ => return Err(broken("countering abilities requires a stack reference")),
+        };
+        for target in targets {
+            if let Referent::Object(id) = target
+                && let Some(controller) = host.stack_ability_controller(id)
+            {
+                subjects.push((id, controller, true));
             }
         }
-        countered.push(id);
     }
-    let events = countered
-        .into_iter()
-        .filter(|id| host.zones().object(*id).map(|r| r.zone) == Some(ZoneId::Stack))
-        .map(|id| GameEvent::ZoneChange {
+    let computed;
+    let cost = if let Some(expr) = generic_unless {
+        let n = value_of(host, ctx, expr)?.max(0);
+        let mana = format!("{{{n}}}")
+            .parse()
+            .map_err(|_| broken("counter payment is outside the supported mana range"))?;
+        computed = [CostAST::PayMana { mana }];
+        Some(computed.as_slice())
+    } else {
+        unless.as_deref()
+    };
+    let mut countered = Vec::new();
+    for (id, controller, ability) in subjects {
+        // CR 118.12a. Offer the payment before attempting to counter.
+        // CR 101.2 prevents the counter, not the voluntary payment.
+        if let Some(items) = cost
+            && host.pay_unless_cost(choices, controller, items, ctx.source)?
+        {
+            continue;
+        }
+        if host.prohibited(&Prohibited::Counter(id)) {
+            continue;
+        }
+        countered.push((id, ability));
+    }
+    let mut events = Vec::new();
+    for (id, ability) in countered {
+        if ability {
+            if host.stack_ability_controller(id).is_some() {
+                host.counter_stack_ability(id);
+            }
+            continue;
+        }
+        if host.zones().object(id).map(|r| r.zone) != Some(ZoneId::Stack) {
+            continue;
+        }
+        let mut request = MoveRequest::new(match destination {
+            None => ZoneKind::Graveyard,
+            Some(CounterDestination::Hand) => ZoneKind::Hand,
+            Some(CounterDestination::Exile) => ZoneKind::Exile,
+            Some(CounterDestination::LibraryTop | CounterDestination::LibraryBottom) => {
+                ZoneKind::Library
+            }
+        });
+        if *destination == Some(CounterDestination::LibraryBottom) {
+            request.position = crate::zones::Position::Bottom;
+        }
+        events.push(GameEvent::ZoneChange {
             object: id,
-            // CR 701.6a, CR 400.3: its owner's graveyard.
-            request: MoveRequest::new(ZoneKind::Graveyard),
+            request,
             cause: ZoneChangeCause::CounterSpell,
-        })
-        .collect();
+        });
+    }
     emit_events(host, choices, events)?;
     Ok(())
 }

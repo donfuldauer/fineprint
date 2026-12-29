@@ -32,37 +32,276 @@ pub fn smoke(definition: &CardDefinitionDSL) -> Result<Vec<u8>, String> {
     generate(definition, &BTreeMap::new())
 }
 
-fn draft_dependencies(definition: &CardDefinitionDSL) -> Result<BTreeSet<String>, String> {
-    let mut dependencies = BTreeSet::new();
-    for face in &definition.faces {
-        for ability in &face.abilities {
-            let AbilityAST::Spell(spell) = ability else {
-                continue;
-            };
-            for op in &spell.effect {
-                let fineprint_dsl::effect::Instruction::NativeEffect(n) = op else {
-                    continue;
-                };
-                if n.id != "native.digital"
-                    || n.version != 1
-                    || n.params.get("kind").and_then(Value::as_str) != Some("DRAFT")
-                {
-                    continue;
-                }
-                let pool: Vec<String> = serde_json::from_value(
-                    n.params.get("pool").ok_or("missing draft pool")?.clone(),
-                )
-                .map_err(|e| e.to_string())?;
-                dependencies.extend(pool);
-            }
-        }
-    }
-    Ok(dependencies)
-}
-
 /// The scenario id of a player.
 fn seat(player: PlayerId) -> String {
     format!("p{}", player.get())
+}
+
+// A spell can put other cards in the same graveyard before it finishes resolving.
+// In that case check both the move and the final presence of the subject.
+fn may_fill_graveyard(ability: &AbilityAST) -> bool {
+    use fineprint_dsl::effect::Instruction;
+    fn moves(op: &Instruction) -> bool {
+        match op {
+            Instruction::Discard { .. }
+            | Instruction::Sacrifice { .. }
+            | Instruction::Destroy { .. }
+            | Instruction::Mill { .. }
+            | Instruction::Move {
+                to_zone: Zone::Graveyard,
+                ..
+            }
+            | Instruction::SearchLibrary {
+                remainder_zone: Some(Zone::Graveyard),
+                ..
+            }
+            | Instruction::SearchLibrary {
+                to_zone: Zone::Graveyard,
+                ..
+            } => true,
+            // A trial creature entering with negative toughness counters
+            // can die to state-based actions after the spell resolves.
+            Instruction::Move {
+                to_zone: Zone::Battlefield,
+                entry_counters: Some(counters),
+                ..
+            } => counters
+                .keys()
+                .any(|k| fineprint_core::layers::pt_counter_delta(k).is_some_and(|(_, t)| t < 0)),
+            Instruction::Unless { body, if_paid, .. } => {
+                body.iter().chain(if_paid.iter().flatten()).any(moves)
+            }
+            Instruction::May { body, .. }
+            | Instruction::LibraryUntil { body, .. }
+            | Instruction::RandomTrial { body, .. }
+            | Instruction::FollowDamage { body, .. }
+            | Instruction::FollowMove { body, .. }
+            | Instruction::ChooseFrom { body, .. }
+            | Instruction::ForEach { body, .. }
+            | Instruction::Repeat { body, .. }
+            | Instruction::RepeatWhile { body, .. } => body.iter().any(moves),
+            Instruction::ChooseMode { modes, .. } => {
+                modes.iter().flat_map(|m| &m.effect).any(moves)
+            }
+            Instruction::If {
+                then, otherwise, ..
+            } => then.iter().chain(otherwise.iter().flatten()).any(moves),
+            _ => false,
+        }
+    }
+    let AbilityAST::Spell(spell) = ability else {
+        return false;
+    };
+    // Choosing a mode or an alternative cost may leave an unused
+    // graveyard fixture. A continuous effect granting the target an
+    // ability can also leave that card in the graveyard on resolution.
+    let grants = spell
+        .effect
+        .iter()
+        .any(|op| matches!(op, Instruction::CreateContinuousEffect { .. }));
+    use fineprint_dsl::expr::{ObjectSelectorAST, Zone};
+    if spell
+        .modes
+        .iter()
+        .flat_map(|set| &set.modes)
+        .flat_map(|mode| mode.targets.iter().flatten())
+        .chain(
+            spell
+                .targets
+                .iter()
+                .flatten()
+                .filter(|slot| grants || slot.if_cost.is_some()),
+        )
+        .any(|slot| {
+            matches!(&slot.selector, ObjectSelectorAST::Filter(filter)
+            if filter.zones.as_ref().is_some_and(|zones| zones.contains(&Zone::Graveyard)))
+        })
+    {
+        return true;
+    }
+    spell
+        .effect
+        .iter()
+        .chain(
+            spell
+                .modes
+                .iter()
+                .flat_map(|set| &set.modes)
+                .flat_map(|mode| &mode.effect),
+        )
+        .any(moves)
+}
+
+// CR 608.2, 614.6. Derive the expected transition from the printed,
+// mandatory self-replacement, independently of the replay being checked.
+fn stack_to_library(ability: &AbilityAST) -> bool {
+    use fineprint_dsl::{
+        ability::{EventKind, EventSubject, FilterValue, ReplacementOp},
+        expr::{ObjectSelectorAST, ReferenceAST, Zone},
+    };
+    let AbilityAST::Replacement(rule) = ability else {
+        return false;
+    };
+    let [ReplacementOp::ModifyEvent { set }] = rule.replace_with.as_slice() else {
+        return false;
+    };
+    rule.optional != Some(true)
+        && rule
+            .base
+            .functions_in
+            .as_ref()
+            .is_some_and(|zones| zones.contains(&Zone::Stack))
+        && rule.matcher.event == EventKind::ZoneChange
+        && matches!(
+            rule.matcher.affected,
+            EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::SelfRef))
+        )
+        && rule.matcher.filters.as_ref().is_some_and(|f| {
+            f.len() == 1 && matches!(f.get("to"), Some(FilterValue::Zone(Zone::Graveyard)))
+        })
+        && matches!(set.get("to"), Some(FilterValue::Zone(Zone::Library)))
+        && matches!(set.get("revealAndShuffle"), Some(FilterValue::Bool(true)))
+}
+
+// CR 122.1b, 614.12. The deterministic scenario chooser takes the
+// first legal modes in order. Predict those counters from the printed
+// replacement, independently of the resulting game state.
+fn entry_keywords(ability: &AbilityAST) -> Option<impl Iterator<Item = String> + '_> {
+    use fineprint_dsl::{
+        ability::{EventKind, FilterValue, ReplacementOp},
+        choice::ChoiceCandidates,
+        expr::ValueExpressionAST,
+    };
+    let AbilityAST::Replacement(a) = ability else {
+        return None;
+    };
+    let [
+        ReplacementOp::Choose { choice, store },
+        ReplacementOp::ModifyEvent { set },
+    ] = a.replace_with.as_slice()
+    else {
+        return None;
+    };
+    if a.matcher.event != EventKind::Enters
+        || !matches!(set.get("counterKindFrom"),Some(FilterValue::Name(key)) if key==store)
+    {
+        return None;
+    }
+    let Some(ChoiceCandidates::Enum(kinds)) = &choice.candidates else {
+        return None;
+    };
+    let Some(ValueExpressionAST::Literal(n)) = choice.min else {
+        return None;
+    };
+    Some(
+        kinds
+            .iter()
+            .take(usize::try_from(n).ok()?)
+            .filter_map(|name| fineprint_core::layers::keyword_counter_keyword(name))
+            .map(fineprint_core::layers::keyword_id),
+    )
+}
+
+// The prepaid hand contains only the subject. If it goes back to hand
+// immediately before a required discard, the spell itself must be discarded.
+fn discards_returned_spell(ability: &AbilityAST) -> bool {
+    use fineprint_dsl::{
+        effect::Instruction,
+        expr::{ObjectSelectorAST, PlayerSelectorAST, ReferenceAST, ValueExpressionAST, Zone},
+    };
+    matches!(ability,AbilityAST::Spell(s) if s.effect.windows(2).any(|pair| matches!(pair,[
+        Instruction::Move{objects:ObjectSelectorAST::Ref(ReferenceAST::SelfRef),to_zone:Zone::Hand,..},
+        Instruction::Discard{player:PlayerSelectorAST::Ref(ReferenceAST::Controller),count:ValueExpressionAST::Literal(1..),..}
+    ])))
+}
+
+// CR 705.1. The prepaid scenario always calls heads. Follow the
+// seeded sequence when a returned card depends on a flip. Stop at any
+// operation that can itself consume randomness or change the call.
+const SMOKE_SEED: u64 = 1;
+fn coin_destination(ability: &AbilityAST, destination: fineprint_dsl::expr::Zone) -> bool {
+    use fineprint_base::prng::Pcg64Dxsm;
+    use fineprint_dsl::{
+        effect::{Instruction, TrialAction},
+        expr::{Cmp, ObjectSelectorAST, PredicateAST, ReferenceAST, ValueExpressionAST},
+    };
+    let AbilityAST::Spell(spell) = ability else {
+        return false;
+    };
+    let mut rng = Pcg64Dxsm::from_u64_seed(SMOKE_SEED);
+    for step in &spell.effect {
+        match step {
+            Instruction::CreateToken { .. }
+            | Instruction::GainLife { .. }
+            | Instruction::LoseLife { .. } => continue,
+            Instruction::RandomTrial {
+                action: TrialAction::FlipCoin,
+                body,
+                ..
+            } => {
+                let Some(flip) = rng.next_bounded(2) else {
+                    return false;
+                };
+                let [
+                    Instruction::If {
+                        cond:
+                            PredicateAST::Compare {
+                                cmp: Cmp::Eq,
+                                lhs,
+                                rhs,
+                            },
+                        then,
+                        otherwise,
+                    },
+                ] = body.as_slice()
+                else {
+                    return false;
+                };
+                let ValueExpressionAST::Memory(key) = &**lhs else {
+                    return false;
+                };
+                let ValueExpressionAST::Literal(expected) = &**rhs else {
+                    return false;
+                };
+                if key != "trial.result" {
+                    return false;
+                }
+                let branch = if i64::from(flip == 0) == *expected {
+                    then.as_slice()
+                } else {
+                    otherwise.as_deref().unwrap_or_default()
+                };
+                return branch.iter().any(|op|matches!(op,Instruction::Move{objects:ObjectSelectorAST::Ref(ReferenceAST::SelfRef),to_zone,..}if *to_zone==destination));
+            }
+            _ => return false,
+        }
+    }
+    false
+}
+
+// The land trial starts with an empty battlefield and no other cards in
+// hand. No other object can be sacrificed or discarded for a required
+// self-entry payment. Predict the failed payment independently of replay.
+fn unpaid_entry(ability: &AbilityAST) -> bool {
+    use fineprint_dsl::{
+        ability::{EventKind, EventSubject, FilterValue, ReplacementOp},
+        expr::{ObjectSelectorAST, ReferenceAST},
+    };
+    let AbilityAST::Replacement(rule) = ability else {
+        return false;
+    };
+    let [ReplacementOp::ModifyEvent { set }] = rule.replace_with.as_slice() else {
+        return false;
+    };
+    rule.optional != Some(true)
+        && rule.matcher.event == EventKind::Enters
+        && matches!(
+            rule.matcher.affected,
+            EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::SelfRef))
+        )
+        && rule.matcher.filters.as_ref().is_none_or(|f| f.is_empty())
+        && matches!(set.get("entryPayment"),Some(FilterValue::Name(action)) if matches!(action.as_str(),"SACRIFICE"|"DISCARD"))
+        && matches!(set.get("paymentCount"),Some(FilterValue::Int(n)) if *n>0)
 }
 
 // A draft must see the same sealed spellbook entries when its exported
@@ -76,48 +315,121 @@ fn generate(
     let id = &definition.card_def_id;
     let mut hashes = BTreeMap::from([(id.clone(), definition.definition_hash.clone())]);
     let mut library = vec![id, id];
-    for key in draft_dependencies(definition)? {
+    for key in fineprint_core::support::smoke::digital_dependencies(definition)? {
         if key == *id {
             continue;
         }
         let card = catalog
             .get(&key)
             .filter(|card| card.card_def_id == key)
-            .ok_or_else(|| format!("missing draft dependency {key}"))?;
+            .ok_or_else(|| format!("missing draft dependency or conjured definition {key}"))?;
         card.verify_hash().map_err(|e| e.to_string())?;
         hashes.insert(key, card.definition_hash.clone());
         library.push(&card.card_def_id);
     }
     let mut battlefield = vec![];
     let mut result = vec!["subject"];
-    let (owner, controller) = plan.target_seats();
-    // The caster's own helper can end up in the graveyard with the subject. The events then show
-    // where the subject goes.
-    let shares_graveyard = plan.target.is_some()
-        && plan.destination == ZoneKind::Graveyard
-        && owner == PlayerId::new(1);
-    if let Some(aux) = plan.target {
-        let mut helper = json!({"id":"target","card":aux.card_def_id,"owner":seat(owner)});
-        if controller != owner {
-            helper["controller"] = json!(seat(controller));
+    let shares_graveyard = plan.destination == ZoneKind::Graveyard
+        && (plan.helpers().iter().any(|h| h.owner == PlayerId::new(1))
+            || plan.result.abilities.iter().any(may_fill_graveyard));
+    let combat = plan.in_combat();
+    for aux in plan.helpers() {
+        let mut helper =
+            json!({"id":aux.label,"card":aux.definition.card_def_id,"owner":seat(aux.owner)});
+        if !aux.counters.is_empty() {
+            helper["counters"] = json!(aux.counters);
+        }
+        if aux.tapped {
+            helper["tapped"] = json!(true);
+        }
+        if aux.entered_this_turn {
+            helper["controlledSinceTurn"] = json!(1);
+        }
+        if aux.face_down {
+            helper["faceDown"] = json!(true);
+        }
+        if let Some(name) = &aux.attached_to {
+            helper["attachedTo"] = json!(name);
+        }
+        if aux.controller != aux.owner {
+            helper["controller"] = json!(seat(aux.controller));
         }
         battlefield.push(helper);
-        hashes.insert(aux.card_def_id, aux.definition_hash);
+        hashes.insert(
+            aux.definition.card_def_id.clone(),
+            aux.definition.definition_hash.clone(),
+        );
         if plan.destination == ZoneKind::Battlefield {
-            result.push("target");
+            result.push(&aux.label);
         }
     }
-    let abilities = plan
-        .result
-        .abilities
+    // Registration observes the entrant before the first state-based actions. The
+    // exported scenario also observes its subsequent move to the graveyard.
+    let dies = !plan.placement
+        && plan.destination == ZoneKind::Battlefield
+        && plan.result.card_types.contains("Creature")
+        && plan
+            .result
+            .toughness
+            .as_ref()
+            .and_then(fineprint_core::layers::literal_of)
+            .is_some_and(|n| n <= 0);
+    let exiled = plan.destination == ZoneKind::Graveyard
+        && plan.result.abilities.iter().any(|a| match a {
+            AbilityAST::Keyword(k) => matches!(k.keyword.as_str(), "REBOUND" | "PARADIGM"),
+            AbilityAST::Spell(s) => coin_destination(a,Zone::Exile) || s.effect.iter().any(|op| {
+                // CR 725.1b, 725.2b. Ending the turn or combat exiles
+                // everything on the stack, including this resolving spell.
+                matches!(op, Instruction::NativeEffect(native)
+                    if matches!(native.id.as_str(), "native.turn.end_turn" | "native.turn.end_combat"))
+                || matches!(
+                    op,
+                    Instruction::Move {
+                        objects: ObjectSelectorAST::Ref(ReferenceAST::SelfRef),
+                        to_zone: Zone::Exile,
+                        ..
+                    }
+                )
+            }),
+            _ => false,
+        });
+    use fineprint_dsl::{
+        effect::Instruction,
+        expr::{ObjectSelectorAST, ReferenceAST, Zone},
+    };
+    let returned = plan.destination == ZoneKind::Graveyard && plan.result.abilities.iter().any(|ability| {
+        coin_destination(ability,Zone::Hand) ||
+        matches!(ability, AbilityAST::Spell(spell) if spell.effect.iter().any(|op| matches!(op,
+            Instruction::Move { objects: ObjectSelectorAST::Ref(ReferenceAST::SelfRef), to_zone: Zone::Hand, .. }
+        )))
+    });
+    // CR 608.2. An instruction moving the spell itself off the stack
+    // takes precedence over its usual destination. Assert that exact
+    // movement even when the rest of the library is shuffled or searched.
+    let shuffled = plan.destination == ZoneKind::Graveyard && plan.result.abilities.iter().any(|ability| {
+        (!exiled && !returned && stack_to_library(ability)) ||
+        matches!(ability, AbilityAST::Spell(spell) if spell.effect.iter().any(|op| matches!(op,
+            Instruction::Move { objects: ObjectSelectorAST::Ref(ReferenceAST::SelfRef), to_zone: Zone::Library, .. }
+        )))
+    });
+    let observed = if dies {
+        &definition.faces[0].abilities
+    } else {
+        &plan.result.abilities
+    };
+    let discarded = returned && plan.result.abilities.iter().any(discards_returned_spell);
+    let mut abilities = observed
         .iter()
         .map(|a| match a {
             AbilityAST::Keyword(k) => fineprint_core::layers::keyword_id(&k.keyword),
             other => other.kind().into(),
         })
         .collect::<BTreeSet<_>>();
+    if !dies && !plan.placement && plan.destination == ZoneKind::Battlefield {
+        abilities.extend(observed.iter().filter_map(entry_keywords).flatten());
+    }
     let step = |who: &str, action: &str| json!({"expect":{"chooser":who,"choiceType":"PRIORITY_ACTION"},"answer":{"type":action}});
-    let script = if plan.land {
+    let mut script = if plan.land {
         vec![step("p1", "PLAY_LAND")]
     } else {
         vec![
@@ -126,20 +438,73 @@ fn generate(
             step("p2", "PASS_PRIORITY"),
         ]
     };
-    let destination = if plan.destination == ZoneKind::Graveyard {
+    let tokens: Vec<_> = plan
+        .helpers()
+        .iter()
+        .filter(|h| h.token)
+        .map(|h| &h.label)
+        .collect();
+    // CR 310.9a, 310.12a. A battle that starts in play already has
+    // a protector. Set it before the first state-based action check.
+    let mut protectors = BTreeMap::new();
+    for helper in plan.helpers() {
+        let face = &helper.definition.faces[0];
+        if face.card_types.iter().any(|kind| kind == "Battle") && !helper.face_down {
+            let protector = if face.subtypes.iter().any(|kind| kind == "Siege") {
+                if helper.controller == PlayerId::new(1) {
+                    PlayerId::new(2)
+                } else {
+                    PlayerId::new(1)
+                }
+            } else {
+                helper.controller
+            };
+            protectors.insert(&helper.label, seat(protector));
+        }
+    }
+    if !tokens.is_empty() || !protectors.is_empty() {
+        let mut setup = json!({"type":"SETUP"});
+        if !tokens.is_empty() {
+            setup["tokens"] = json!(tokens);
+        }
+        if !protectors.is_empty() {
+            setup["protectors"] = json!(protectors);
+        }
+        script.insert(0, json!({"answer":setup}));
+    }
+    let unpaid =
+        plan.land && battlefield.is_empty() && plan.result.abilities.iter().any(unpaid_entry);
+    let destination = if discarded || unpaid {
+        json!({"kind":"zone","zone":"graveyard","owner":"p1","contents":["subject"]})
+    } else if returned {
+        json!({"kind":"zone","zone":"hand","owner":"p1","contents":["subject"]})
+    } else if exiled {
+        json!({"kind":"zone","zone":"exile","owner":"p1","contents":["subject"]})
+    } else if dies {
+        json!({"kind":"zone","zone":"graveyard","owner":"p1","contents":["subject"]})
+    } else if plan.destination == ZoneKind::Graveyard {
         json!({"kind":"zone","zone":"graveyard","owner":"p1","contents":result})
     } else {
         json!({"kind":"zone","zone":"battlefield","order":"any","contents":result})
     };
     let change = |from: &str, to: &str| json!({"type":"ZONE_CHANGE","fields":{"object":"subject","from":from,"to":to}});
     let mut events = if plan.land {
-        vec![change("HAND", "BATTLEFIELD")]
+        vec![change(
+            "HAND",
+            if unpaid { "GRAVEYARD" } else { "BATTLEFIELD" },
+        )]
     } else {
         vec![
             change("HAND", "STACK"),
             change(
                 "STACK",
-                if plan.destination == ZoneKind::Graveyard {
+                if shuffled {
+                    "LIBRARY"
+                } else if returned {
+                    "HAND"
+                } else if exiled {
+                    "EXILE"
+                } else if plan.destination == ZoneKind::Graveyard {
                     "GRAVEYARD"
                 } else {
                     "BATTLEFIELD"
@@ -147,6 +512,12 @@ fn generate(
             ),
         ]
     };
+    if discarded {
+        events.push(change("HAND", "GRAVEYARD"));
+    }
+    if dies {
+        events.push(change("BATTLEFIELD", "GRAVEYARD"));
+    }
     if !battlefield.is_empty() && plan.result.subtypes.contains("Aura") {
         events.push(json!({"type":"ATTACH","fields":{"attachment":"subject","target":"target"}}));
     }
@@ -154,7 +525,7 @@ fn generate(
         "pzlVersion":1,"title":format!("Smoke {:?} {}",definition.layout,definition.definition_hash),
         "requirements":["REQ-ING-010"],"cr":[],"format":FORMAT,"rulesBaseline":RULES_BASELINE,
         "cardDatabase":{"version":"1","definitionHashes":hashes},
-        "prngSeed":1,"players":[{"id":"p1","life":20,"zones":{"hand":[{"id":"subject","card":id}],"library":[id,id]}},
+        "prngSeed":SMOKE_SEED,"players":[{"id":"p1","life":20,"zones":{"hand":[{"id":"subject","card":id}],"library":[id,id]}},
                                 {"id":"p2","life":20,"zones":{"hand":[id],"library":library}}],
         "battlefield":battlefield,"stack":[],
         "turn":{"number":1,"activePlayer":"p1","phase":"PRECOMBAT_MAIN","step":"MAIN"},
@@ -164,6 +535,18 @@ fn generate(
             {"kind":"characteristics","object":"subject","expect":{"types":plan.result.card_types,"abilities":abilities}}
         ]
     });
+    if plan.destination == ZoneKind::Battlefield && !plan.placement {
+        // Match the permanent registration trial. Library and opposing
+        // hand fixtures are inputs for resolving instants and sorceries.
+        // They can otherwise change an entrant's characteristic-defining
+        // ability between the preview and the replay (CR 604.3, 704.5f).
+        doc["players"][0]["zones"]["library"] = json!([]);
+        doc["players"][1]["zones"] = json!({});
+    }
+    if combat {
+        doc["turn"]["phase"] = json!("COMBAT");
+        doc["turn"]["step"] = json!("DECLARE_BLOCKERS");
+    }
     if plan.placement {
         doc["players"] = json!([{"id":"p1","life":20},{"id":"p2","life":20}]);
         doc["priority"] = Value::Null;
@@ -180,11 +563,9 @@ fn generate(
             doc["battlefield"] = json!([{"id":"subject","card":id,"owner":"p1"}]);
         }
     }
-    if shares_graveyard {
-        doc["assertions"]
-            .as_array_mut()
-            .ok_or("missing assertions")?
-            .remove(0);
+    if shuffled || (shares_graveyard && !exiled && !returned) {
+        let zone = if shuffled { "library" } else { "graveyard" };
+        doc["assertions"][0] = json!({"kind":"zone","zone":zone,"owner":"p1","order":"includes","contents":["subject"]});
     }
     let bytes = to_canonical_vec(&doc).map_err(|e| e.to_string())?;
     parse_scenario(&bytes).map_err(|e| e.to_string())?;
@@ -197,6 +578,39 @@ fn generate(
 /// Fails on generation, loading, execution or assertion errors.
 pub fn run_smoke(definition: &CardDefinitionDSL) -> Result<Vec<u8>, String> {
     run_with_catalog(definition, &BTreeMap::new())
+}
+
+// CR 123.2, 123.7. A sheet is a supply of independent grants. Replay
+// each on a fresh creature, as in the engine's smoke check. No sheet
+// enters a deck and a failure of either grant fails the whole definition.
+pub(crate) fn verify_with_catalog(
+    definition: &CardDefinitionDSL,
+    catalog: &BTreeMap<String, CardDefinitionDSL>,
+) -> Result<(), String> {
+    use fineprint_dsl::{expr::ValueExpressionAST, mana::ManaCostDSL};
+    let Some(sheet) = &definition.sticker_sheet else {
+        return run_with_catalog(definition, catalog).map(|_| ());
+    };
+    definition.verify_hash().map_err(|e| e.to_string())?;
+    if !definition.valid_sticker_sheet() {
+        return Err("invalid sticker sheet".into());
+    }
+    let (first, second) = definition.faces[0]
+        .abilities
+        .split_at(usize::from(sheet.ability_split));
+    for (index, abilities) in [first, second].into_iter().enumerate() {
+        let mut host = definition.clone();
+        host.sticker_sheet = None;
+        let face = &mut host.faces[0];
+        face.card_types = vec!["Creature".into()];
+        face.abilities = abilities.to_vec();
+        face.power = Some(ValueExpressionAST::Literal(2));
+        face.toughness = Some(ValueExpressionAST::Literal(2));
+        face.mana_cost = Some(ManaCostDSL::parse("{0}").map_err(|e| e.to_string())?);
+        run_with_catalog(&host.seal().map_err(|e| e.to_string())?, catalog)
+            .map_err(|why| format!("sticker grant {}: {why}", index + 1))?;
+    }
+    Ok(())
 }
 
 pub(crate) fn run_with_catalog(

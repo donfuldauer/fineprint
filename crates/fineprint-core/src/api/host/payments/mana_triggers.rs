@@ -1,0 +1,265 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! Immediate mana triggered by a tap-symbol mana activation (CR 106.12,
+//! 605.1b, 605.4a). Preview and execution share the same subject matching,
+//! output decoding and per-unit attribution.
+
+use super::*;
+use crate::mana::ManaType;
+use fineprint_dsl::{
+    ability::{EventSubject, FilterValue, Trigger, TriggeredAbilityAST},
+    effect::{Instruction, InstructionMode},
+    expr::PlayerSelectorAST,
+};
+
+#[derive(Clone)]
+struct Bonus {
+    mode: InstructionMode,
+    units: Vec<ManaType>,
+}
+
+#[derive(Clone)]
+pub(in crate::api::host) struct TapTrigger {
+    source: ObjectId,
+    snow: bool,
+    origins: Vec<crate::mana::ManaRider>,
+    requires_tap: bool,
+    match_type: bool,
+    options: Vec<Bonus>,
+}
+
+impl TapTrigger {
+    fn decode(a: &TriggeredAbilityAST) -> Option<(&ObjectSelectorAST, bool, Vec<Bonus>)> {
+        let Trigger::Event(event) = &a.trigger else {
+            return None;
+        };
+        let Some(EventSubject::Object(subject)) = &event.subject else {
+            return None;
+        };
+        let empty = BTreeMap::new();
+        let filters = event.filters.as_ref().unwrap_or(&empty);
+        let match_type = filters.contains_key("matchProducedType");
+        let own =
+            filters.is_empty() && matches!(subject, ObjectSelectorAST::Ref(ReferenceAST::SelfRef));
+        if a.base.is_mana_ability != Some(true)
+            || a.base.condition.is_some()
+            || a.base
+                .functions_in
+                .as_deref()
+                .is_some_and(|zones| zones != [Zone::Battlefield])
+            || a.targets.is_some()
+            || a.limit.is_some()
+            || a.intervening_if.is_some()
+            || a.modes.is_some()
+            || a.optional == Some(true)
+            || event.kind != EventKind::Activated
+            || event.bind.is_some()
+            || event.batch.is_some()
+            || event.batch_by.is_some()
+            || !own && !filters.contains_key("tappedForMana")
+            || !filters.iter().all(|(key, val)| {
+                matches!(key.as_str(), "tappedForMana" | "matchProducedType")
+                    && *val == FilterValue::Bool(true)
+            })
+        {
+            return None;
+        }
+        let options = match a.effect.as_slice() {
+            [
+                Instruction::ChooseMode {
+                    chooser: PlayerSelectorAST::Ref(ReferenceAST::ThatPlayer),
+                    min: 1,
+                    max: 1,
+                    modes,
+                },
+            ] if !own && !modes.is_empty() => modes.clone(),
+            [Instruction::NativeEffect(_)] if !match_type => vec![InstructionMode {
+                id: "fixed".into(),
+                targets: None,
+                effect: a.effect.clone(),
+            }],
+            _ => return None,
+        };
+        let options = options
+            .into_iter()
+            .map(|mode| {
+                if mode.targets.is_some() {
+                    return None;
+                }
+                let mut normalized = mode.effect.clone();
+                for instruction in &mut normalized {
+                    let Instruction::NativeEffect(call) = instruction else {
+                        return None;
+                    };
+                    let player = call.params.remove("player");
+                    let pays_activator = if own {
+                        player.is_none() || player == Some(serde_json::json!({"ref":"CONTROLLER"}))
+                    } else {
+                        player == Some(serde_json::json!({"ref":"THAT_PLAYER"}))
+                    };
+                    if call.id != "native.mana.add"
+                        || call.version != 1
+                        || call.layers.is_some()
+                        || call.rule_kinds.is_some()
+                        || !pays_activator
+                        || !call
+                            .params
+                            .keys()
+                            .all(|k| matches!(k.as_str(), "mana" | "chosenColor" | "amount"))
+                    {
+                        return None;
+                    }
+                }
+                let units = World::fixed_units(&normalized).ok()?;
+                if match_type && units.len() != 1 {
+                    return None;
+                }
+                Some(Bonus { mode, units })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        if match_type
+            && (options.len() != 6
+                || ManaType::ALL
+                    .iter()
+                    .any(|mana| !options.iter().any(|o| o.units == [*mana])))
+        {
+            return None;
+        }
+        Some((subject, match_type, options))
+    }
+
+    fn eligible(&self, produced: &[ManaType]) -> impl Iterator<Item = &Bonus> {
+        self.options
+            .iter()
+            .filter(move |option| !self.match_type || produced.contains(&option.units[0]))
+    }
+
+    fn credited(&self, bonus: &Bonus) -> impl Iterator<Item = ManaUnit> {
+        bonus.units.iter().map(|&kind| {
+            let mut unit = ManaUnit::new(kind, self.source);
+            unit.riders.extend(self.origins.iter().cloned());
+            if self.snow { unit.snow() } else { unit }
+        })
+    }
+}
+
+impl World {
+    pub(in crate::api::host) fn supports_mana_trigger(a: &TriggeredAbilityAST) -> bool {
+        TapTrigger::decode(a).is_some()
+    }
+
+    /// Capture listeners before costs can move the tapped object or remove
+    /// an attachment. Ordinary tap and stack activations never enter here.
+    pub(in crate::api::host) fn mana_listeners(&self) -> Vec<(Vec<ObjectId>, TapTrigger)> {
+        let has_listener =
+            |id| {
+                self.active_faces(id).into_iter().flat_map(|face| &face.abilities)
+                .any(|a| matches!(a,AbilityAST::Triggered(t) if t.base.is_mana_ability==Some(true)))
+            };
+        if self.game.effects().is_empty()
+            && self.play.injected.is_empty()
+            && !self.permanents.ids().iter().copied().any(has_listener)
+        {
+            return Vec::new();
+        }
+        let mut rules = None;
+        self.trigger_registrations()
+            .into_iter()
+            .filter_map(|reg| {
+                let (sel, match_type, options) = TapTrigger::decode(&reg.ability)?;
+                // CR 603.2d, 605.4a. Mana triggers resolve immediately.
+                // Prediction and payment must see the same repetitions.
+                let copies = super::super::triggers::trigger_modifiers(
+                    self,rules.get_or_insert_with(|| self.live_rules()).as_ref().ok()?,
+                    &reg,&TriggerEvent::new(Vec::new()),None,
+                )?.len();
+                let context = self.linked_context(reg.controller, reg.source);
+                let ids = select_objects(self, &context, sel).ok()?.items;
+                Some((
+                    ids,
+                    TapTrigger {
+                        source: reg.source,
+                        snow: self.is_snow(reg.source),
+                        origins: self.mana_origins(reg.source),
+                        match_type,
+                        requires_tap:matches!(&reg.ability.trigger,Trigger::Event(e) if e.filters.as_ref().is_some_and(|f|f.contains_key("tappedForMana"))),
+                        options,
+                    },
+                    copies + 1,
+                ))
+            })
+            .flat_map(|(ids,trigger,n)| std::iter::repeat_n((ids,trigger),n))
+            .collect()
+    }
+
+    pub(super) fn mana_triggers(&self, id: ObjectId, taps: bool) -> Vec<TapTrigger> {
+        self.mana_listeners()
+            .into_iter()
+            .filter_map(|(ids, trigger)| {
+                (ids.contains(&id) && (!trigger.requires_tap || taps)).then_some(trigger)
+            })
+            .collect()
+    }
+
+    /// CR 608.2d. Don't auto-answer an unresolved color choice.
+    pub(in crate::api::host) fn triggered_preview(
+        listeners: &[(Vec<ObjectId>, TapTrigger)],
+        id: ObjectId,
+        taps: bool,
+        produced: &[ManaType],
+    ) -> Option<Vec<ManaUnit>> {
+        let mut extra = Vec::new();
+        for (ids, trigger) in listeners {
+            if !ids.contains(&id) || trigger.requires_tap && !taps {
+                continue;
+            }
+            let mut options = trigger.eligible(produced);
+            let Some(only) = options.next() else {
+                continue;
+            };
+            if options.next().is_some() {
+                return None;
+            }
+            extra.extend(trigger.credited(only));
+        }
+        Some(extra)
+    }
+
+    pub(super) fn add_triggered_mana(
+        &mut self,
+        ctx: &mut ChoiceContext<'_>,
+        p: PlayerId,
+        triggers: Vec<TapTrigger>,
+        produced: &[ManaType],
+    ) -> Result<(), Interrupt> {
+        for trigger in triggers {
+            let options: Vec<_> = trigger.eligible(produced).collect();
+            let selected = match options.as_slice() {
+                [] => continue,
+                [one] => *one,
+                _ => {
+                    let labels = options.iter().map(|o| o.mode.clone()).collect::<Vec<_>>();
+                    let selected = Self::choose_outputs(ctx, p, trigger.source, &labels, 1)?;
+                    let [i] = selected.as_slice() else {
+                        return Err(failure("invalid triggered mana choice".into()));
+                    };
+                    *options
+                        .get(*i as usize)
+                        .ok_or_else(|| failure("invalid triggered mana mode".into()))?
+                }
+            };
+            for unit in trigger.credited(selected) {
+                self.mana_pool_mut(p).add(unit);
+            }
+            for instruction in &selected.mode.effect {
+                if let Instruction::NativeEffect(call) = instruction {
+                    self.game
+                        .record_native(crate::native::NativeRecord::from_ast(call));
+                }
+            }
+        }
+        Ok(())
+    }
+}

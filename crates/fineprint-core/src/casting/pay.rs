@@ -344,6 +344,21 @@ pub trait PayState: crate::txn::Transactional {
     /// CR 601.2i: the spell becomes cast; records `history` in its Memory (SRS 2.6).
     fn record_cast(&mut self, player: PlayerId, stack_object: ObjectId, history: SpellHistory);
 
+    /// CR 106.6a, 601.2h. Apply effects carried by the actual spent
+    /// units after all costs succeed and before detecting cast triggers.
+    /// A state without such effects needs no extra work.
+    ///
+    /// # Errors
+    /// Propagates the host's interruption before the transaction commits.
+    fn mana_spent_on_cast(
+        &mut self,
+        _player: PlayerId,
+        _stack_object: ObjectId,
+        _spent: &[ManaUnit],
+    ) -> Result<(), Interrupt> {
+        Ok(())
+    }
+
     /// CR 601.2i, 603.3: puts the abilities that trigger on the cast or on the spell being put
     /// onto the stack into the waiting queue (not onto the stack).
     fn queue_cast_triggers(&mut self, player: PlayerId, stack_object: ObjectId);
@@ -480,8 +495,13 @@ pub fn pay_total_cost<S: PayState>(
         player,
         stack_object,
         locked,
-        Some(base_history),
+        PaymentUse::Announcement(base_history),
     )
+}
+
+pub(crate) enum PaymentUse {
+    Announcement(SpellHistory),
+    Special(SpendPurpose),
 }
 
 // Special actions share payment and durable reversal with casts. Without
@@ -493,7 +513,7 @@ pub(crate) fn pay_locked<S: PayState>(
     player: PlayerId,
     stack_object: ObjectId,
     locked: &LockedCost,
-    base_history: Option<SpellHistory>,
+    payment: PaymentUse,
 ) -> Result<PayOutcome, Interrupt> {
     // A late replacement prompt can follow earlier payment methods or costs.
     // A suspended procedure leaves the caller's checkpoint exactly as supplied.
@@ -505,7 +525,7 @@ pub(crate) fn pay_locked<S: PayState>(
         player,
         stack_object,
         locked,
-        base_history,
+        payment,
     );
     let outcome = match result {
         // CR 734.1: a cost that can't be paid within the limits of the engine reverses the action.
@@ -535,9 +555,9 @@ fn pay_in_place<S: PayState>(
     player: PlayerId,
     stack_object: ObjectId,
     locked: &LockedCost,
-    base_history: Option<SpellHistory>,
+    payment: PaymentUse,
 ) -> Result<PayOutcome, Interrupt> {
-    let special = base_history.is_none();
+    let special = matches!(payment, PaymentUse::Special(_));
     if !is_innermost(txn, cast_checkpoint) {
         return Err(procedure_error(
             "pay_total_cost: the cast checkpoint is not the innermost open transaction".to_owned(),
@@ -557,12 +577,9 @@ fn pay_in_place<S: PayState>(
     // before the window has ended.
     let mut offers = Vec::new();
     let mut methods = Vec::new();
-    let purpose = |s: &S| {
-        if special {
-            SpendPurpose::new(["special"])
-        } else {
-            s.purpose(player, stack_object)
-        }
+    let purpose = |s: &S| match &payment {
+        PaymentUse::Special(tags) => tags.clone(),
+        PaymentUse::Announcement(_) => s.purpose(player, stack_object),
     };
     // CR 701.67a: waterbend items are mana payments too, although they stay cost nodes.
     let waterbend = waterbend_mana(locked.other());
@@ -726,9 +743,17 @@ fn pay_in_place<S: PayState>(
     }
 
     // CR 601.2i: step 9, the spell becomes cast.
-    if let Some(mut history) = base_history {
+    if let PaymentUse::Announcement(mut history) = payment {
         history.costs_paid.extend(costs_paid);
         for unit in &spent {
+            // CR 601.2h, 602.2b. One actual payment contributes once
+            // to each applicable source quality. Preserve normal spell
+            // benefits and the snow and colored mana breakdown.
+            for key in ["manaFrom.treasure", "manaFrom.creature"] {
+                if unit.riders.iter().any(|rider| rider.id == key) {
+                    history.costs_paid.push(key.into());
+                }
+            }
             let key = (
                 unit.mana_type.as_str().to_owned(),
                 unit.source_kind().to_owned(),
@@ -737,6 +762,7 @@ fn pay_in_place<S: PayState>(
             *n = n.saturating_add(1);
         }
         let state = txn.state_mut();
+        state.mana_spent_on_cast(player, stack_object, &spent)?;
         state.record_cast(player, stack_object, history);
         // CR 603.3: the cast triggers wait for the next time a player would receive priority.
         state.queue_cast_triggers(player, stack_object);
@@ -1251,6 +1277,19 @@ pub(crate) fn optional_payment<S: PayState>(
     source: ObjectId,
     cost: &LockedCost,
 ) -> Result<bool, Interrupt> {
+    resolution_payment(state, ctx, p, source, cost, false)
+}
+
+/// CR 118.3c. Mandatory mana costs never force an activation. Once the
+/// pool can cover the printed price, completing payment is compulsory.
+pub(crate) fn resolution_payment<S: PayState>(
+    state: &mut S,
+    ctx: &mut ChoiceContext<'_>,
+    p: PlayerId,
+    source: ObjectId,
+    cost: &LockedCost,
+    mandatory: bool,
+) -> Result<bool, Interrupt> {
     let ManaPart::Payable(mana) = cost.mana() else {
         return Ok(false);
     };
@@ -1265,15 +1304,18 @@ pub(crate) fn optional_payment<S: PayState>(
             state.available_mana_abilities(p)
         };
         let mut request = pay_request(ctx, p, source, locked_total(cost), &[], abilities, auto);
-        request.reason.cr = "CR 118.12a".to_owned();
-        request.default_on_timeout = ChoiceResponse::DeclineOptionalPayment;
+        let may_decline = !mandatory || !auto;
+        request.reason.cr = if mandatory { "CR 118.3c" } else { "CR 118.12a" }.to_owned();
+        if may_decline {
+            request.default_on_timeout = ChoiceResponse::DeclineOptionalPayment;
+        }
         if let ChoicePayload::PayManaAndCosts {
             optional,
             cancellable,
             ..
         } = &mut request.payload
         {
-            *optional = true;
+            *optional = may_decline;
             *cancellable = false;
         }
         let ChoiceResponse::PayCosts { mana_abilities, .. } = ask_checked(ctx, request)? else {

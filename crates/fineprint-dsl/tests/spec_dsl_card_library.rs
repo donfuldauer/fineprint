@@ -51,7 +51,7 @@ const EXPECTED: [(&str, u32, u8, u8); 154] = [
     ("test.trigger325_cascade", 1, 0, 0),
     ("test.trigger325_changeling", 1, 0, 0),
     ("test.trigger325_combined", 1, 0, 0),
-    ("test.trigger325_devoid", 1, G, G),
+    ("test.trigger325_devoid", 1, 0, G),
     ("test.trigger325_equal", 1, 0, 0),
     ("test.trigger325_evolve", 1, 0, 0),
     ("test.trigger325_first", 0, 0, 0),

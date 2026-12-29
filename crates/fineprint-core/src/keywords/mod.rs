@@ -67,6 +67,43 @@ mod instance;
 mod payment;
 mod triggers;
 
+/// CR 702.14a. A named basic landwalk is a particular instance of
+/// LANDWALK, never a second keyword granted to the same creature.
+pub(crate) fn basic_walk(keyword: &str) -> Option<&'static str> {
+    match keyword {
+        "PLAINSWALK" => Some("Plains"),
+        "ISLANDWALK" => Some("Island"),
+        "SWAMPWALK" => Some("Swamp"),
+        "MOUNTAINWALK" => Some("Mountain"),
+        "FORESTWALK" => Some("Forest"),
+        _ => None,
+    }
+}
+
+/// A compound walk requires all the listed words on a single land.
+/// It therefore does not match a request for the unqualified walk.
+pub(crate) fn single_walk(instance: &KeywordInstanceAST) -> Option<&str> {
+    if instance.keyword != "LANDWALK" {
+        return None;
+    }
+    let [word] = instance
+        .params
+        .as_ref()?
+        .get("types")?
+        .as_array()?
+        .as_slice()
+    else {
+        return None;
+    };
+    if let Some(text) = word.as_str() {
+        return Some(text);
+    }
+    if word["kind"] == "SUBTYPE" && word.get("not").is_none_or(|v| v == false) {
+        return word["value"].as_str();
+    }
+    None
+}
+
 /// The names under which `clippy.toml` disallows the methods that read a keyword instance as it is
 /// written. They exist only in the unit test build of this crate, which includes all of its code:
 /// there the lint applies, and the public API stays free for everyone else.
@@ -157,6 +194,8 @@ pub enum ParamKind {
     Flag,
     /// A non-negative JSON integer.
     Count,
+    /// A typed generic activation price adjustment (REQ-DSL-007).
+    ActivationPrice,
     /// A `PlayerSelectorAST` (keyword actions, REQ-DSL-014).
     Player,
     /// A non-empty JSON string naming a form or a kind (keyword actions, REQ-DSL-014).
@@ -800,5 +839,36 @@ impl KeywordRegistry {
             }
         }
         Ok(out)
+    }
+}
+
+// CR 702.124j. The format checks the reciprocal pairing even before
+// play. The other ability triggers independently, including in formats
+// without leaders and when there is no matching card in the library.
+pub(crate) fn named_partner(k: &KeywordInstanceAST) -> Option<TriggeredAbilityAST> {
+    let params = k.params.as_ref()?;
+    if k.keyword != "PARTNER_WITH" || params.len() != 1 {
+        return None;
+    }
+    let name = params.get("with")?.as_str()?;
+    if name.trim().is_empty() {
+        return None;
+    }
+    let player = serde_json::json!({"ref":"TARGET","slot":0});
+    let ability=serde_json::from_value(serde_json::json!({
+        "kind":"TRIGGERED","abilityId":k.base.ability_id,
+        "functionsIn":["BATTLEFIELD"],
+        "trigger":{"mode":"EVENT","event":{"kind":"ENTERS","subject":{"ref":"SELF"}}},
+        "targets":[{"slot":0,"min":1,"max":1,"selector":{"pred":"IS_PLAYER"}}],
+        "effect":[{"op":"MAY","player":player,"body":[
+            {"op":"SEARCH_LIBRARY","player":player,"reveal":true,"count":{"LITERAL":1},
+             "selector":{"zones":["LIBRARY"],"pred":"HAS_NAME","value":{"name":name}},"toZone":"HAND"},
+            {"op":"SHUFFLE","player":player}
+        ]}]
+    })).ok()?;
+    if let AbilityAST::Triggered(a) = ability {
+        Some(a)
+    } else {
+        None
     }
 }

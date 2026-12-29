@@ -18,6 +18,20 @@ use crate::expr::{ObjectSelectorAST, ValueExpressionAST, Zone};
 use crate::mana::ManaCostDSL;
 
 wire_enum! {
+    /// Who may activate this ability instead of the default controller (CR 602.2).
+    ActivationPermission {
+        /// Any player, including the controller.
+        AnyPlayer => "ANY_PLAYER",
+        /// Only opponents of the source's current controller.
+        Opponents => "OPPONENTS",
+        /// Only the permanent's owner, regardless of who controls it.
+        Owner => "OWNER",
+        /// Only the current controller of the enchanted creature.
+        EnchantedController => "ENCHANTED_CONTROLLER",
+    }
+}
+
+wire_enum! {
     /// When an activated ability may be activated (REQ-DSL-007). Absent means `INSTANT`.
     ActivationTiming {
         /// `INSTANT`: any time the controller has priority.
@@ -30,6 +44,80 @@ wire_enum! {
         OpponentTurn => "OPPONENT_TURN",
         /// `COMBAT_ONLY`: only during combat.
         CombatOnly => "COMBAT_ONLY",
+        /// `YOUR_UPKEEP`: only during your upkeep.
+        YourUpkeep => "YOUR_UPKEEP",
+        /// `UPKEEP`: only during any upkeep step.
+        Upkeep => "UPKEEP",
+        /// `OPPONENT_UPKEEP`: only during an opponent's upkeep.
+        OpponentUpkeep => "OPPONENT_UPKEEP",
+        /// `YOUR_TURN_BEFORE_ATTACKERS`: only during your turn, before attackers are declared.
+        YourTurnBeforeAttackers => "YOUR_TURN_BEFORE_ATTACKERS",
+        /// `DECLARE_ATTACKERS`: only during the declare attackers step.
+        DeclareAttackers => "DECLARE_ATTACKERS",
+        /// `DECLARE_BLOCKERS`: only during the declare blockers step.
+        DeclareBlockers => "DECLARE_BLOCKERS",
+        /// `END_OF_COMBAT`: only during the end of combat step.
+        EndOfCombat => "END_OF_COMBAT",
+        /// During the activating player's draw step.
+        YourDraw => "YOUR_DRAW",
+    }
+}
+
+wire_enum! {
+    /// Which step of total cost determination applies an intrinsic change (CR 601.2f).
+    PriceOperation {
+        /// An increase.
+        Increase => "INCREASE",
+        /// A generic reduction.
+        Reduce => "REDUCE",
+    }
+}
+
+/// An intrinsic change to the generic mana price of a single activation (CR 602.2b).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActivationPrice {
+    /// Whether the generic payment increases or decreases.
+    pub op: PriceOperation,
+    /// The amount, evaluated at cost determination.
+    pub amount: ValueExpressionAST,
+    /// Bind TARGET zero and test the sole targeted permanent instead of the source.
+    pub on_target: Option<bool>,
+    /// If present, test this condition on the source or selected object.
+    pub condition: Option<crate::expr::PredicateAST>,
+}
+
+impl FromJson for ActivationPrice {
+    fn from_json(v: &Value) -> JResult<Self> {
+        let mut o = Obj::new(v, "activation price")?;
+        let out = Self {
+            op: PriceOperation::from_json(o.req("op")?)?,
+            on_target: o
+                .opt("onTarget")?
+                .map(|v| bool_of(v, "onTarget"))
+                .transpose()?,
+            amount: ValueExpressionAST::from_json(o.req("amount")?)?,
+            condition: o
+                .opt("condition")?
+                .map(crate::expr::PredicateAST::from_json)
+                .transpose()?,
+        };
+        o.finish()?;
+        Ok(out)
+    }
+}
+
+impl Members for ActivationPrice {
+    fn members<M: SerializeMap>(&self, m: &mut M) -> Result<(), M::Error> {
+        m.serialize_entry("op", &self.op)?;
+        m.serialize_entry("amount", &self.amount)?;
+        put_opt(m, "onTarget", self.on_target.as_ref())?;
+        put_opt(m, "condition", self.condition.as_ref())
+    }
+}
+
+impl Serialize for ActivationPrice {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        AsMap(self).serialize(s)
     }
 }
 
@@ -107,6 +195,13 @@ pub enum CostAST {
     TapSource,
     /// `UNTAP_SOURCE`.
     UntapSource,
+    /// `EXERT_SOURCE`. Exert the activating source for its payer.
+    ExertSource,
+    /// `DETACH{object}`: unattach the specified permanent as a cost.
+    Detach {
+        /// The source or the attachment which granted this ability.
+        object: crate::expr::ReferenceAST,
+    },
     /// `TAP_OBJECTS{selector,count}`.
     TapObjects {
         /// What is tapped.
@@ -150,6 +245,17 @@ pub enum CostAST {
         /// How many.
         amount: ValueExpressionAST,
     },
+    /// `REMOVE_SELECTED_COUNTERS{from,kind?,amount,among}`.
+    RemoveSelectedCounters {
+        /// Objects whose counters can pay the cost.
+        from: ObjectSelectorAST,
+        /// Restrict the selection to this non-empty counter kind if provided.
+        kind: Option<String>,
+        /// Total number that must be removed.
+        amount: ValueExpressionAST,
+        /// Allow the payer to distribute removals among several objects.
+        among: bool,
+    },
     /// `PUT_COUNTERS{on,kind,amount}`.
     PutCounters {
         /// Where the counters go.
@@ -159,19 +265,60 @@ pub enum CostAST {
         /// How many.
         amount: ValueExpressionAST,
     },
+    /// `PUT_IN_LIBRARY{zone,selector,bottom}` (CR 400.3).
+    PutInLibrary {
+        /// Source zone. No search or random choice is implied.
+        zone: Zone,
+        /// The single object placed in its owner's library.
+        selector: ObjectSelectorAST,
+        /// True for the bottom, false for the top.
+        bottom: bool,
+    },
     /// `RETURN_TO_HAND{selector}`.
     ReturnToHand {
         /// What is returned.
         selector: ObjectSelectorAST,
+    },
+    /// `RETURN_TO_HAND{selector,count}` (CR-168). The uncounted
+    /// constructor keeps its existing representation.
+    ReturnManyToHand {
+        /// Eligible permanents.
+        selector: ObjectSelectorAST,
+        /// Number of distinct permanents returned simultaneously.
+        count: ValueExpressionAST,
+    },
+    /// `BEHOLD{selector,exile}` (CR 701.4).
+    Behold {
+        /// One matching hand card or controlled permanent.
+        selector: ObjectSelectorAST,
+        /// Exile this object as part of the same cost.
+        exile: bool,
     },
     /// `REVEAL{selector}`.
     Reveal {
         /// What is revealed.
         selector: ObjectSelectorAST,
     },
+    /// `REVEAL{selector,count}`. Distinct objects in one payment.
+    RevealMany {
+        /// Eligible cards in the payer's hand.
+        selector: ObjectSelectorAST,
+        /// Exact number revealed.
+        count: ValueExpressionAST,
+    },
     /// `PAY_ENERGY{amount}`.
     PayEnergy {
         /// Energy paid.
+        amount: ValueExpressionAST,
+    },
+    /// Put -1/-1 counters on a creature the payer controls (CR 701.68).
+    Blight {
+        /// Number of counters.
+        amount: ValueExpressionAST,
+    },
+    /// Mill cards as a cost (CR 701.17b).
+    Mill {
+        /// Number of cards.
         amount: ValueExpressionAST,
     },
     /// `COLLECT_EVIDENCE{n}`.
@@ -191,6 +338,11 @@ pub enum CostAST {
         /// Loyalty change.
         delta: ValueExpressionAST,
     },
+    /// `PAY_ONE_OF{options}` (CR-176). Choose one cost at announcement.
+    PayOneOf {
+        /// Distinct branches in printed order.
+        options: Vec<CostAST>,
+    },
     /// `COMPOSITE{costs}` (non-empty).
     Composite {
         /// The parts, paid together.
@@ -199,8 +351,17 @@ pub enum CostAST {
 }
 
 impl CostAST {
+    /// Costs outside activation cannot supply an activation branch index.
+    pub(crate) fn ordinary(costs: &[Self], what: &str) -> JResult<()> {
+        check_non_empty(costs, what)?;
+        if costs.iter().any(|c| matches!(c, Self::PayOneOf { .. })) {
+            return Err(format!("PAY_ONE_OF is not valid in {what}"));
+        }
+        Ok(())
+    }
+
     /// Every cost node name, in declaration order (REQ-DSL-007).
-    pub const NAMES: [&'static str; 18] = [
+    pub const NAMES: [&'static str; 26] = [
         "PAY_MANA",
         "PAY_LIFE",
         "TAP_SOURCE",
@@ -210,15 +371,23 @@ impl CostAST {
         "DISCARD",
         "EXILE_FROM_ZONE",
         "REMOVE_COUNTERS",
+        "REMOVE_SELECTED_COUNTERS",
         "PUT_COUNTERS",
         "RETURN_TO_HAND",
         "REVEAL",
         "PAY_ENERGY",
+        "BLIGHT",
+        "MILL",
         "COLLECT_EVIDENCE",
         "FORAGE",
         "WATERBEND",
         "LOYALTY",
         "COMPOSITE",
+        "EXERT_SOURCE",
+        "PAY_ONE_OF",
+        "BEHOLD",
+        "PUT_IN_LIBRARY",
+        "DETACH",
     ];
 
     /// The `cost` name of this node, e.g. `"PAY_MANA"` (REQ-DSL-007).
@@ -229,15 +398,23 @@ impl CostAST {
             CostAST::PayLife { .. } => "PAY_LIFE",
             CostAST::TapSource => "TAP_SOURCE",
             CostAST::UntapSource => "UNTAP_SOURCE",
+            CostAST::ExertSource => "EXERT_SOURCE",
+            CostAST::Detach { .. } => "DETACH",
+            CostAST::PayOneOf { .. } => "PAY_ONE_OF",
             CostAST::TapObjects { .. } => "TAP_OBJECTS",
             CostAST::Sacrifice { .. } => "SACRIFICE",
             CostAST::Discard { .. } => "DISCARD",
             CostAST::ExileFromZone { .. } => "EXILE_FROM_ZONE",
             CostAST::RemoveCounters { .. } => "REMOVE_COUNTERS",
+            CostAST::RemoveSelectedCounters { .. } => "REMOVE_SELECTED_COUNTERS",
             CostAST::PutCounters { .. } => "PUT_COUNTERS",
-            CostAST::ReturnToHand { .. } => "RETURN_TO_HAND",
-            CostAST::Reveal { .. } => "REVEAL",
+            CostAST::ReturnToHand { .. } | CostAST::ReturnManyToHand { .. } => "RETURN_TO_HAND",
+            CostAST::PutInLibrary { .. } => "PUT_IN_LIBRARY",
+            CostAST::Reveal { .. } | CostAST::RevealMany { .. } => "REVEAL",
+            CostAST::Behold { .. } => "BEHOLD",
             CostAST::PayEnergy { .. } => "PAY_ENERGY",
+            CostAST::Blight { .. } => "BLIGHT",
+            CostAST::Mill { .. } => "MILL",
             CostAST::CollectEvidence { .. } => "COLLECT_EVIDENCE",
             CostAST::Forage => "FORAGE",
             CostAST::Waterbend { .. } => "WATERBEND",
@@ -250,6 +427,15 @@ impl CostAST {
     /// themselves when written).
     fn check(&self) -> JResult<()> {
         match self {
+            CostAST::Detach { object }
+                if !matches!(
+                    object,
+                    crate::expr::ReferenceAST::SelfRef
+                        | crate::expr::ReferenceAST::GrantSource { .. }
+                ) =>
+            {
+                Err("DETACH must name SELF or GRANT_SOURCE".into())
+            }
             CostAST::ExileFromZone {
                 count,
                 min_total_mv,
@@ -258,10 +444,75 @@ impl CostAST {
                 (Some(_), None) | (None, Some(_)) => Ok(()),
                 _ => Err("EXILE_FROM_ZONE needs exactly one of count and minTotalMV".to_owned()),
             },
-            CostAST::RemoveCounters { kind, .. } | CostAST::PutCounters { kind, .. } => {
-                check_free_str(kind, "counter kind")
+            CostAST::RemoveCounters { kind, .. }
+            | CostAST::RemoveSelectedCounters {
+                kind: Some(kind), ..
+            }
+            | CostAST::PutCounters { kind, .. } => check_free_str(kind, "counter kind"),
+            CostAST::Composite { costs }
+                if costs.iter().any(|c| matches!(c, Self::PayOneOf { .. })) =>
+            {
+                Err("PAY_ONE_OF must be a top-level activation cost".into())
+            }
+            CostAST::PutInLibrary { zone, selector, .. } => {
+                let source = matches!(
+                    selector,
+                    ObjectSelectorAST::Ref(crate::expr::ReferenceAST::SelfRef)
+                );
+                let selected = matches!(selector, ObjectSelectorAST::Filter(f)
+                    if matches!(f.zones.as_deref(), Some([only]) if only == zone)
+                        && f.count.is_none() && f.ordering.is_none());
+                if matches!(zone, Zone::Hand | Zone::Battlefield | Zone::Graveyard)
+                    && (source || selected)
+                {
+                    Ok(())
+                } else {
+                    Err("PUT_IN_LIBRARY needs SELF or a matching source zone".into())
+                }
+            }
+            CostAST::Behold { selector, .. } => {
+                if matches!(selector, ObjectSelectorAST::Filter(f)
+                    if matches!(f.zones.as_deref(), Some([Zone::Hand,Zone::Battlefield] | [Zone::Battlefield,Zone::Hand]))
+                        && f.count.is_none() && f.ordering.is_none() && f.predicate.is_some())
+                {
+                    Ok(())
+                } else {
+                    Err("BEHOLD requires a quality in hand and on the battlefield".into())
+                }
             }
             CostAST::Composite { costs } => check_non_empty(costs, "COMPOSITE costs"),
+            CostAST::PayOneOf { options } => {
+                use ValueExpressionAST::Literal;
+                let fixed = |c: &Self| match c {
+                    Self::PayMana { mana } => !mana
+                        .symbols()
+                        .iter()
+                        .any(|s| matches!(s, crate::mana::ManaSymbol::Variable(_))),
+                    Self::PayLife {
+                        amount: Literal(1..),
+                    }
+                    | Self::Sacrifice {
+                        count: Literal(1..),
+                        ..
+                    }
+                    | Self::Discard {
+                        count: Literal(1..),
+                        random: None | Some(false),
+                        ..
+                    } => true,
+                    _ => false,
+                };
+                if (2..=32).contains(&options.len())
+                    && options
+                        .iter()
+                        .enumerate()
+                        .all(|(i, item)| fixed(item) && !options[..i].contains(item))
+                {
+                    Ok(())
+                } else {
+                    Err("PAY_ONE_OF requires 2 to 32 distinct fixed activation costs".into())
+                }
+            }
             _ => Ok(()),
         }
     }
@@ -294,6 +545,13 @@ impl FromJson for CostAST {
             },
             "TAP_SOURCE" => CostAST::TapSource,
             "UNTAP_SOURCE" => CostAST::UntapSource,
+            "EXERT_SOURCE" => CostAST::ExertSource,
+            "DETACH" => CostAST::Detach {
+                object: crate::expr::ReferenceAST::from_json(o.req("object")?)?,
+            },
+            "PAY_ONE_OF" => CostAST::PayOneOf {
+                options: vec_of(o.req("options")?, "PAY_ONE_OF options", true)?,
+            },
             "TAP_OBJECTS" => CostAST::TapObjects {
                 selector: sel_req(&mut o, "selector")?,
                 count: value_req(&mut o, "count")?,
@@ -324,18 +582,56 @@ impl FromJson for CostAST {
                 kind: free_str(o.req("kind")?, "counter kind")?,
                 amount: value_req(&mut o, "amount")?,
             },
+            "REMOVE_SELECTED_COUNTERS" => CostAST::RemoveSelectedCounters {
+                from: sel_req(&mut o, "from")?,
+                kind: o
+                    .opt("kind")?
+                    .map(|k| free_str(k, "counter kind"))
+                    .transpose()?,
+                amount: value_req(&mut o, "amount")?,
+                among: bool_of(o.req("among")?, "among")?,
+            },
             "PUT_COUNTERS" => CostAST::PutCounters {
                 on: sel_req(&mut o, "on")?,
                 kind: free_str(o.req("kind")?, "counter kind")?,
                 amount: value_req(&mut o, "amount")?,
             },
-            "RETURN_TO_HAND" => CostAST::ReturnToHand {
+            "PUT_IN_LIBRARY" => CostAST::PutInLibrary {
+                zone: Zone::from_json(o.req("zone")?)?,
                 selector: sel_req(&mut o, "selector")?,
+                bottom: bool_of(o.req("bottom")?, "bottom")?,
             },
-            "REVEAL" => CostAST::Reveal {
+            "RETURN_TO_HAND" => {
+                let selector = sel_req(&mut o, "selector")?;
+                match o.opt("count")? {
+                    Some(count) => CostAST::ReturnManyToHand {
+                        selector,
+                        count: ValueExpressionAST::from_json(count)?,
+                    },
+                    None => CostAST::ReturnToHand { selector },
+                }
+            }
+            "BEHOLD" => CostAST::Behold {
                 selector: sel_req(&mut o, "selector")?,
+                exile: bool_of(o.req("exile")?, "exile")?,
             },
+            "REVEAL" => {
+                let selector = sel_req(&mut o, "selector")?;
+                match o.opt("count")? {
+                    Some(n) => CostAST::RevealMany {
+                        selector,
+                        count: ValueExpressionAST::from_json(n)?,
+                    },
+                    None => CostAST::Reveal { selector },
+                }
+            }
             "PAY_ENERGY" => CostAST::PayEnergy {
+                amount: value_req(&mut o, "amount")?,
+            },
+            "BLIGHT" => CostAST::Blight {
+                amount: value_req(&mut o, "amount")?,
+            },
+            "MILL" => CostAST::Mill {
                 amount: value_req(&mut o, "amount")?,
             },
             "COLLECT_EVIDENCE" => CostAST::CollectEvidence {
@@ -370,8 +666,14 @@ impl Members for CostAST {
             CostAST::PayLife { amount } | CostAST::PayEnergy { amount } => {
                 m.serialize_entry("amount", amount)
             }
-            CostAST::TapSource | CostAST::UntapSource | CostAST::Forage => Ok(()),
-            CostAST::TapObjects { selector, count } | CostAST::Sacrifice { selector, count } => {
+            CostAST::Detach { object } => m.serialize_entry("object", object),
+            CostAST::TapSource | CostAST::UntapSource | CostAST::ExertSource | CostAST::Forage => {
+                Ok(())
+            }
+            CostAST::TapObjects { selector, count }
+            | CostAST::ReturnManyToHand { selector, count }
+            | CostAST::RevealMany { selector, count }
+            | CostAST::Sacrifice { selector, count } => {
                 m.serialize_entry("selector", selector)?;
                 m.serialize_entry("count", count)
             }
@@ -400,17 +702,45 @@ impl Members for CostAST {
                 m.serialize_entry("kind", kind)?;
                 m.serialize_entry("amount", amount)
             }
+            CostAST::RemoveSelectedCounters {
+                from,
+                kind,
+                amount,
+                among,
+            } => {
+                m.serialize_entry("from", from)?;
+                put_opt(m, "kind", kind.as_ref())?;
+                m.serialize_entry("amount", amount)?;
+                m.serialize_entry("among", among)
+            }
             CostAST::PutCounters { on, kind, amount } => {
                 m.serialize_entry("on", on)?;
                 m.serialize_entry("kind", kind)?;
                 m.serialize_entry("amount", amount)
             }
+            CostAST::Behold { selector, exile } => {
+                m.serialize_entry("selector", selector)?;
+                m.serialize_entry("exile", exile)
+            }
+            CostAST::PutInLibrary {
+                zone,
+                selector,
+                bottom,
+            } => {
+                m.serialize_entry("zone", zone)?;
+                m.serialize_entry("selector", selector)?;
+                m.serialize_entry("bottom", bottom)
+            }
             CostAST::ReturnToHand { selector } | CostAST::Reveal { selector } => {
                 m.serialize_entry("selector", selector)
+            }
+            CostAST::Blight { amount } | CostAST::Mill { amount } => {
+                m.serialize_entry("amount", amount)
             }
             CostAST::CollectEvidence { n } => m.serialize_entry("n", n),
             CostAST::Loyalty { delta } => m.serialize_entry("delta", delta),
             CostAST::Composite { costs } => m.serialize_entry("costs", costs),
+            CostAST::PayOneOf { options } => m.serialize_entry("options", options),
         }
     }
 }
@@ -427,4 +757,4 @@ pub(crate) fn costs_from(v: &Value, what: &str) -> JResult<Vec<CostAST>> {
     vec_of(v, what, true)
 }
 
-deserialize_via_from_json!(ActivationLimit, CostAST);
+deserialize_via_from_json!(ActivationLimit, ActivationPrice, CostAST);

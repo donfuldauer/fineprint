@@ -68,6 +68,32 @@ impl World {
 
 use super::activated_keywords::ATTACKED_THIS_TURN;
 
+impl World {
+    fn combat_designations(&self, view: &mut ObjectView) {
+        if self.game.timestamps().stickered(view.id) {
+            view.designations.insert("STICKERED".into());
+        }
+        // CR 903.3b-c. A merged permanent inherits this designation
+        // from any component, even after control changes.
+        if !self.play.command.leaders.is_empty()
+            && self
+                .parts(view.id)
+                .iter()
+                .any(|card| self.play.command.leaders.contains_key(card))
+        {
+            view.designations.insert("LEADER".into());
+        }
+        if self.play.attacked.contains(&view.id) {
+            view.designations.insert(ATTACKED_THIS_TURN.into());
+        }
+        for (role, ids) in &self.play.combat_declarations {
+            if ids.contains(&view.id) {
+                view.designations.insert(role.clone());
+            }
+        }
+    }
+}
+
 impl InterpEnv for World {
     fn reports_definition_errors(&self) -> bool {
         true
@@ -99,6 +125,277 @@ impl InterpEnv for World {
             .active_player()
             .filter(|&p| !self.has_lost(p))
     }
+    fn is_active(&self, id: PlayerId) -> bool {
+        self.active_player().is_some_and(|active| {
+            crate::format::paired::members(&self.game, active).any(|p| p == id)
+        })
+    }
+    fn attacked_this_turn(&self, player: PlayerId) -> bool {
+        self.play.attacking_players.contains(&player)
+    }
+    fn dilemmas_this_turn(&self, player: PlayerId) -> i64 {
+        self.play.dilemmas.get(&player).copied().unwrap_or_default()
+    }
+    fn last_turn_max_spells(&self) -> i64 {
+        self.play
+            .previous_casts
+            .values()
+            .copied()
+            .max()
+            .unwrap_or(0)
+    }
+    fn spell_origin(&self, source: ObjectId) -> Option<ZoneId> {
+        // Follow exactly one stack-to-battlefield change. A later blink
+        // creates an unrelated identity, even for the same physical card.
+        let stack = self
+            .events
+            .log()
+            .batches()
+            .iter()
+            .rev()
+            .flat_map(|batch| &batch.events)
+            .find_map(|item| match item.outcome {
+                crate::events::Outcome::ZoneChange(m) if m.new == source && m.new != m.old => {
+                    Some(match (m.from, m.to) {
+                        (_, ZoneId::Stack) => Some(source),
+                        (ZoneId::Stack, ZoneId::Battlefield) => Some(m.old),
+                        _ => None,
+                    })
+                }
+                _ => None,
+            })??;
+        // CR 707.10. Copies can inherit costs but lack the physical
+        // move onto the stack. A suspended or aborted cast is not a cast.
+        let cast = self.play.cast.iter().any(|(_, spell)| spell.id == stack)
+            || self
+                .lki
+                .get(stack)
+                .is_some_and(|old| old.memory().spell_history().is_some());
+        if !cast {
+            return None;
+        }
+        self.recorded_cast_origin(stack)
+    }
+
+    fn condition_fact(&self, player: PlayerId, key: &str) -> Option<i64> {
+        use crate::designations::DesignationHost;
+        match key {
+            "game.dayNight" => Some(crate::layers::statics::StaticFacts::day_night_fact(self)),
+            "controller.startedGame" => {
+                crate::layers::statics::StaticFacts::started_game(self, player)
+            }
+            "controller.startingLife" => Some(crate::layers::statics::StaticFacts::starting_life(
+                self, player,
+            )),
+            "turn.firstCombat" => Some(i64::from(
+                self.events.phase() == Some(crate::events::Phase::Combat)
+                    && !self.play.first_combat_finished,
+            )),
+            "turn.controllerUpkeep"
+            | "turn.controllerDraw"
+            | "turn.controllerEnd"
+            | "turn.controllerCombat" => {
+                let active = self.game.turn().active_player() == Some(player);
+                let window = match key {
+                    "turn.controllerUpkeep" => {
+                        self.events.step() == Some(crate::events::Step::Upkeep)
+                    }
+                    "turn.controllerDraw" => self.events.step() == Some(crate::events::Step::Draw),
+                    "turn.controllerEnd" => self.events.step() == Some(crate::events::Step::End),
+                    _ => self.events.phase() == Some(crate::events::Phase::Combat),
+                };
+                Some(i64::from(active && window))
+            }
+            "turn.controllerMain" => Some(i64::from(
+                matches!(
+                    self.events.phase(),
+                    Some(
+                        crate::events::Phase::PrecombatMain | crate::events::Phase::PostcombatMain
+                    )
+                ) && self.game.turn().active_player() == Some(player),
+            )),
+            "turn.attackers"
+            | "controller.declaredAttackers"
+            | "controller.attackedOpponents"
+            | "combat.attackedPower"
+            | "controller.attackedBy" => self.attack_fact(player, key),
+            "controller.castFromHand" => {
+                let mut missing = false;
+                for (_, spell) in self
+                    .play
+                    .cast
+                    .iter()
+                    .filter(|(caster, _)| *caster == player)
+                {
+                    match self.recorded_cast_origin(spell.id) {
+                        Some(ZoneId::Hand(owner)) if owner == player => return Some(1),
+                        None => missing = true,
+                        _ => (),
+                    }
+                }
+                (!missing).then_some(0)
+            }
+            "game.hasMonarch" => Some(i64::from(self.monarch().is_some())),
+            "opponent.totalPoison" => Some(crate::layers::statics::poison_total(
+                &self.game,
+                InterpEnv::players(self)
+                    .into_iter()
+                    .filter(|p| self.opponents(player, *p)),
+            )),
+            "opponent.maxPoison" => {
+                let poison = PlayerStat::Counters("poison".into());
+                Some(
+                    InterpEnv::players(self)
+                        .into_iter()
+                        .filter(|p| self.opponents(player, *p))
+                        .filter_map(|p| self.player_stat(p, &poison))
+                        .max()
+                        .unwrap_or(0),
+                )
+            }
+            "controller.enduringStory" => Some(i64::from(
+                self.game
+                    .player(player)?
+                    .designation("EnduringStory")
+                    .is_some(),
+            )),
+            "controller.commandCasts" => Some(self.leader_cast_count(player)),
+            "controller.crimeThisTurn" => Some(i64::from(self.play.crimes.contains(&player))),
+            "controller.completedDungeon" => Some(i64::from(
+                self.game
+                    .player(player)?
+                    .designation("completedDungeon")
+                    .is_some(),
+            )),
+            "controller.citysBlessing" => Some(i64::from(self.has_citys_blessing(player))),
+            // CR 702.185. An alternative cost must actually have been paid.
+            // The cast record identifies the original spell, even after it moves.
+            "turn.spellWarped" => Some(i64::from(self.play.cast.iter().any(|(_, spell)| {
+                self.memory(spell.id)
+                    .and_then(|memory| memory.spell_history())
+                    .or_else(|| {
+                        self.lki
+                            .get(spell.id)
+                            .and_then(|old| old.memory().spell_history())
+                    })
+                    .is_some_and(|h| crate::keywords::was_cast_with(h, "warp"))
+            }))),
+            "controller.monarch" => Some(i64::from(self.monarch() == Some(player))),
+            "controller.initiative" => Some(i64::from(self.initiative() == Some(player))),
+            "controller.controlsOwnLeader" | "controller.controlsLeader" => {
+                let own = key == "controller.controlsOwnLeader";
+                Some(i64::from(
+                    !self.play.command.leaders.is_empty()
+                        && self.permanents.ids().into_iter().any(|id| {
+                            self.live_controller(id) == Some(player)
+                                && self.parts(id).into_iter().any(|part| {
+                                    self.play
+                                        .command
+                                        .leaders
+                                        .get(&part)
+                                        .is_some_and(|&owner| !own || owner == player)
+                                })
+                        }),
+                ))
+            }
+            "controller.discardsThisTurn" => Some(crate::layers::statics::discards(
+                self.events.log(),
+                self.turn_number(),
+                player,
+            )),
+            "controller.permanentLeft"
+            | "controller.descended"
+            | "controller.cardLeftGraveyard"
+            | "turn.nonlandLeft"
+            | "controller.creatureDied" => {
+                // Only actual moves this turn. Use the departed and arriving
+                // incarnations separately, even after the same card moves again.
+                let happened =
+                    self.events
+                        .log()
+                        .batches()
+                        .iter()
+                        .rev()
+                        .take_while(|b| b.turn == self.turn_number())
+                        .flat_map(|b| &b.events)
+                        .any(|entry| {
+                            let crate::events::Outcome::ZoneChange(m) = entry.outcome else {
+                                return false;
+                            };
+                            if m.old == m.new {
+                                return false;
+                            }
+                            if key == "controller.cardLeftGraveyard" {
+                                return m.from == ZoneId::Graveyard(player)
+                                    && m.to != m.from
+                                    && self.lki(m.old).is_some_and(|o| !o.is_token);
+                            }
+                            if key == "turn.nonlandLeft" {
+                                return m.from == ZoneId::Battlefield
+                                    && m.to != ZoneId::Battlefield
+                                    && self.lki(m.old).is_some_and(|o| {
+                                        !o.characteristics.card_types.contains("Land")
+                                    });
+                            }
+                            if key == "controller.creatureDied" {
+                                return m.from == ZoneId::Battlefield
+                                    && matches!(m.to, ZoneId::Graveyard(_))
+                                    && self.lki(m.old).is_some_and(|o| {
+                                        o.controller == Some(player)
+                                            && o.characteristics.card_types.contains("Creature")
+                                    });
+                            }
+                            if key == "controller.permanentLeft" {
+                                return m.from == ZoneId::Battlefield
+                                    && m.to != ZoneId::Battlefield
+                                    && self.lki.get(m.old).and_then(|info| info.controller())
+                                        == Some(player);
+                            }
+                            m.to == ZoneId::Graveyard(player)
+                                && m.from != m.to
+                                && self.object(m.new).or_else(|| self.lki(m.new)).is_some_and(
+                                    |view| {
+                                        !view.is_token
+                                            && view.characteristics.card_types.iter().any(|kind| {
+                                                matches!(
+                                                    kind.as_str(),
+                                                    "Creature"
+                                                        | "Land"
+                                                        | "Artifact"
+                                                        | "Enchantment"
+                                                        | "Battle"
+                                                        | "Luminary"
+                                                )
+                                            })
+                                    },
+                                )
+                        });
+                Some(i64::from(happened))
+            }
+            "game.maxCreatures"
+            | "opponent.maxLands"
+            | "opponent.maxCreatures"
+            | "opponent.maxArtifacts" => {
+                let ty = match key {
+                    "opponent.maxLands" => "Land",
+                    "game.maxCreatures" | "opponent.maxCreatures" => "Creature",
+                    _ => "Artifact",
+                };
+                let mut totals = BTreeMap::<PlayerId, i64>::new();
+                for id in self.objects_in(Zone::Battlefield) {
+                    if let Some(o) = self.object(id)
+                        && let Some(p) = o.controller
+                        && (key == "game.maxCreatures" || self.opponents(player, p))
+                        && o.characteristics.card_types.contains(ty)
+                    {
+                        *totals.entry(p).or_default() += 1;
+                    }
+                }
+                Some(totals.values().copied().max().unwrap_or(0))
+            }
+            _ => None,
+        }
+    }
     fn turn_number(&self) -> u64 {
         self.interp_env().turn_number()
     }
@@ -127,13 +424,13 @@ impl InterpEnv for World {
         } {
             view.designations.insert(day.into());
         }
-        if self.play.attacked.contains(&id) {
-            view.designations.insert(ATTACKED_THIS_TURN.into());
-        }
+        self.combat_designations(&mut view);
         Some(view)
     }
     fn lki(&self, id: ObjectId) -> Option<ObjectView> {
-        self.interp_env().lki(id)
+        let mut view = self.interp_env().lki(id)?;
+        self.combat_designations(&mut view);
+        Some(view)
     }
     fn player_stat(&self, p: PlayerId, stat: &PlayerStat) -> Option<i64> {
         if let Some(info) = self.play.last_players.get(&p) {
@@ -159,6 +456,9 @@ impl InterpEnv for World {
     fn has_max_speed(&self, p: PlayerId) -> bool {
         self.interp_env().has_max_speed(p)
     }
+    fn event_log(&self) -> Option<&crate::events::EventLog> {
+        Some(self.events.log())
+    }
     fn history(&self) -> &History {
         self.events.history()
     }
@@ -168,6 +468,21 @@ impl InterpEnv for World {
     fn last_attached_to(&self, id: ObjectId) -> Option<Referent> {
         self.interp_env().last_attached_to(id)
     }
+    fn attack_target(&self, attacker: ObjectId) -> Option<Referent> {
+        self.interp_env().attack_target(attacker)
+    }
+    fn blocks(&self, blocker: ObjectId, attacker: ObjectId) -> bool {
+        self.permanents.blocks(blocker, attacker)
+    }
+    fn unblocked(&self, attacker: ObjectId) -> bool {
+        self.permanents.unblocked(attacker)
+    }
+    fn blocked(&self, attacker: ObjectId) -> bool {
+        self.permanents.blocked(attacker)
+    }
+    fn blocker_count(&self, attacker: ObjectId) -> i64 {
+        self.permanents.blocker_count(attacker)
+    }
     fn defending_player(&self, id: ObjectId) -> Option<PlayerId> {
         self.interp_env().defending_player(id)
     }
@@ -176,6 +491,12 @@ impl InterpEnv for World {
     }
     fn spells_cast_this_turn(&self) -> Vec<(PlayerId, ObjectView)> {
         self.interp_env().spells_cast_this_turn()
+    }
+    fn permanents_sacrificed_this_turn(&self) -> &[ObjectView] {
+        &self.play.sacrificed
+    }
+    fn permanents_entered_this_turn(&self) -> &[ObjectView] {
+        &self.play.entered
     }
     fn creatures_died_this_turn(&self) -> Vec<ObjectView> {
         self.interp_env().creatures_died_this_turn()

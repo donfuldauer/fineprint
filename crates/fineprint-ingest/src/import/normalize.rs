@@ -66,6 +66,44 @@ pub enum Diagnostic {
     EmptyManaCostUnexpected,
 }
 
+// CR 604.3a, 903.4. Only a complete unconditional self-definition
+// sets printed colors. Clauses about other objects, granted abilities and
+// conditional changes must not contribute to a card's identity.
+fn printed_colors(name: &str, text: Option<&str>) -> Option<ColorBitmask> {
+    for line in text?.lines() {
+        let line = line.trim().trim_end_matches('.');
+        if line.eq_ignore_ascii_case("devoid")
+            || (line.starts_with("Devoid (") && line.ends_with(')'))
+        {
+            return Some(ColorBitmask::NONE);
+        }
+        let Some((subject, colors)) = line.rsplit_once(" is ") else {
+            continue;
+        };
+        if !subject.eq_ignore_ascii_case(name)
+            && !matches!(
+                subject.to_ascii_lowercase().as_str(),
+                "this creature"
+                    | "this token"
+                    | "this artifact"
+                    | "this card"
+                    | "this permanent"
+                    | "this spell"
+                    | "this enchantment"
+                    | "this land"
+            )
+        {
+            continue;
+        }
+        match colors {
+            "all colors" => return ColorBitmask::new(31),
+            "colorless" => return Some(ColorBitmask::NONE),
+            _ => (),
+        }
+    }
+    None
+}
+
 impl Diagnostic {
     /// The fixed wire string.
     #[must_use]
@@ -150,6 +188,10 @@ pub struct NormalizedCardRecord {
     pub mana_value: u64,
     /// Sorted copy of the source `keywords` (a cross-check set, never behavior).
     pub keywords: Vec<String>,
+    /// Sorted printed die faces for a Venue, absent if unspecified.
+    pub venue_lights: Option<Vec<u8>>,
+    /// Optional printed word counts per name sticker, in sheet order.
+    pub sticker_name_lengths: Option<[u8; 3]>,
     /// The raw `all_parts` entries.
     pub all_parts: Vec<RelatedPart>,
     /// Format → legality string, copied raw.
@@ -217,7 +259,7 @@ impl NormalizedCardRecord {
     /// order).
     #[must_use]
     pub fn to_json_value(&self) -> Value {
-        json!({
+        let mut record = json!({
             "cardDefId": self.card_def_id,
             "name": self.name,
             "layout": self.layout,
@@ -238,7 +280,14 @@ impl NormalizedCardRecord {
             "digitalOnly": self.digital_only,
             "rulesTextHash": self.rules_text_hash,
             "diagnostics": self.diagnostics.iter().map(|d| d.as_str()).collect::<Vec<_>>(),
-        })
+        });
+        if let Some(lengths) = self.sticker_name_lengths {
+            record["stickerNameLengths"] = json!(lengths);
+        }
+        if let Some(lights) = &self.venue_lights {
+            record["venueLights"] = json!(lights);
+        }
+        record
     }
 }
 
@@ -664,7 +713,9 @@ pub fn normalize_card(v: &Value) -> Result<NormalizedCardRecord, RejectReason> {
         if f.mana_cost.is_none() && layout == "normal" && !card_types.iter().any(|t| t == "Land") {
             diagnostics.insert(Diagnostic::EmptyManaCostUnexpected);
         }
-        let computed_colors = face_colors(f.mana_cost.as_ref(), f.color_indicator);
+        let base_colors = face_colors(f.mana_cost.as_ref(), f.color_indicator);
+        let computed_colors =
+            printed_colors(&f.name, f.rules_text.as_deref()).unwrap_or(base_colors);
         faces.push(NormalizedFace {
             name: f.name,
             mana_cost: f.mana_cost,
@@ -703,10 +754,18 @@ pub fn normalize_card(v: &Value) -> Result<NormalizedCardRecord, RejectReason> {
     }
 
     // CR 903.4, 903.4c, 903.4d: every face (an Adventure's and a DFC's back included; each
-    // face's computed colors are the cost/indicator union), rules-text symbols outside reminder text.
+    // printed color definitions supplement rather than erase cost and indicator symbols.
     let identity_in: Vec<(ColorBitmask, Option<&str>)> = faces
         .iter()
-        .map(|f| (f.computed_colors, f.rules_text.as_deref()))
+        .map(|f| {
+            (
+                super::recompute::union(
+                    f.computed_colors,
+                    face_colors(f.mana_cost.as_ref(), f.color_indicator),
+                ),
+                f.rules_text.as_deref(),
+            )
+        })
         .collect();
     let color_identity = color_identity(&identity_in);
     if source_color_identity.is_some_and(|s| s != color_identity) {
@@ -730,6 +789,47 @@ pub fn normalize_card(v: &Value) -> Result<NormalizedCardRecord, RejectReason> {
         diagnostics.insert(Diagnostic::ColorsMismatch);
     }
 
+    // CR 718. Printed lights belong to a single Venue, not to its
+    // rules text. Reject duplicate or invalid faces rather than emitting
+    // extra triggers or making an unlit number behave as lit.
+    let mut venue_lights = None;
+    if matches!(faces.as_slice(), [face] if face.card_types.iter().any(|t| t == "Artifact")
+        && face.subtypes.iter().any(|t| t == "Venue"))
+        && let Some(value) = o.get("attraction_lights").filter(|v| !v.is_null())
+    {
+        let invalid = || RejectReason::FieldType("attraction_lights");
+        let values = value
+            .as_array()
+            .filter(|v| (1..=6).contains(&v.len()))
+            .ok_or_else(invalid)?;
+        let mut lights = Vec::with_capacity(values.len());
+        for value in values {
+            let face = value
+                .as_u64()
+                .filter(|n| (1..=6).contains(n))
+                .ok_or_else(invalid)?;
+            lights.push(u8::try_from(face).map_err(|_| invalid())?);
+        }
+        lights.sort_unstable();
+        if lights.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(invalid());
+        }
+        venue_lights = Some(lights);
+    }
+    let sticker_name_lengths = if let Some(raw) = o.get("stickerNameLengths") {
+        let invalid = || RejectReason::FieldType("stickerNameLengths");
+        let lengths: [u8; 3] = serde_json::from_value(raw.clone()).map_err(|_| invalid())?;
+        if !matches!(faces.as_slice(), [face] if face.card_types == ["Stickers"])
+            || lengths.contains(&0)
+            || lengths.into_iter().map(usize::from).sum::<usize>()
+                != name.split_whitespace().count()
+        {
+            return Err(invalid());
+        }
+        Some(lengths)
+    } else {
+        None
+    };
     let rules_text_hash = rules_text_hash(&faces);
     let digital_only = digital_only(digital, games.as_deref());
 
@@ -742,6 +842,8 @@ pub fn normalize_card(v: &Value) -> Result<NormalizedCardRecord, RejectReason> {
         source_color_identity,
         mana_value,
         keywords,
+        venue_lights,
+        sticker_name_lengths,
         all_parts,
         legalities,
         game_changer,

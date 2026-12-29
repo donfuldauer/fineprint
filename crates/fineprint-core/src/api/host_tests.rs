@@ -24,8 +24,12 @@ use crate::zones::ZonesConfig;
 /// A world with `cards` library cards per player, one tapped battlefield permanent for P1 and
 /// `hand` hand cards for P1.
 pub(super) fn world(cards: u32, hand: u32) -> (World, ObjectId) {
+    world_with_seats(cards, hand, 2)
+}
+
+pub(super) fn world_with_seats(cards: u32, hand: u32, seats: usize) -> (World, ObjectId) {
     let def = defs().remove(0);
-    let mut game = GameState::new(1, 2, 20).expect("game");
+    let mut game = GameState::new(1, seats, 20).expect("game");
     let players = game.turn_order().to_vec();
     let mut zones = Zones::new(&players, ZonesConfig::default());
     let mut ids = IdGenerator::new();

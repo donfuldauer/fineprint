@@ -121,6 +121,16 @@ pub struct TargetSlotSpec {
     pub max: u64,
     /// The candidates matching the target predicate, before targeting prohibitions.
     pub candidates: Vec<ChoiceTarget>,
+    /// Optional partition of legal choices, before targeting prohibitions.
+    pub groups: Vec<Vec<ChoiceTarget>>,
+    /// Require at most one selection from each group instead of one
+    /// common group for all selections.
+    pub distinct_groups: bool,
+    /// Joint property or limit before filtering candidates.
+    pub constraint: Option<crate::choice::TargetConstraint>,
+    /// The required relation to the preceding selection. Ownership
+    /// and control groups start with their player, then the objects.
+    pub previous: Option<fineprint_dsl::ability::PreviousTarget>,
 }
 
 /// The fully specified proposal of steps 2-4 (CR 601.2b-601.2d).
@@ -381,6 +391,7 @@ pub fn announce<S: CastState>(
     let hints = CostHints {
         entwine: None,
         default: None,
+        additional: None,
     };
     announce_with(state, ctx, request, &hints)
 }
@@ -392,7 +403,12 @@ pub(crate) struct CostHints<S> {
     /// The default answer to the question for the costs. Without it, and where it returns `None`,
     /// the default is the normal cost.
     pub(crate) default: Option<DefaultCost<S>>,
+    /// First branches selected by default for mandatory paired payments.
+    pub(crate) additional: Option<DefaultAdditional<S>>,
 }
+
+type DefaultAdditional<S> =
+    fn(&S, &CastRequest, &[u32], &CostSpec, Option<(u32, Option<ObjectId>)>) -> Vec<u32>;
 
 /// The alternative cost, and the creature tapped for harmonize, that the default answer names. Gets
 /// the state with the spell on the stack, the request, the chosen modes and the costs.
@@ -516,16 +532,33 @@ fn run<S: CastState>(
             ))
             .into());
         }
-        slots.push(TargetSlot {
-            min: slot.min,
-            max: slot.max.min(usize_to_u64(legal.len())),
-            legal,
-            current: Vec::new(),
-        });
+        slots.push(
+            TargetSlot {
+                distinct_groups: slot.distinct_groups,
+                constraint: slot.constraint.clone(),
+                previous: slot.previous,
+                groups: slot.groups.clone(),
+                min: slot.min,
+                max: slot.max.min(usize_to_u64(legal.len())),
+                legal,
+                current: Vec::new(),
+            }
+            .constrain(),
+        );
     }
     let targets = if slots.is_empty() {
         Vec::new()
     } else {
+        if slots.iter().any(|slot| slot.previous.is_some())
+            && TargetSlot::minimum_answer(&slots).is_none()
+        {
+            return Ok(Err((
+                CastStep::Targets,
+                StopReason::MissingTarget {
+                    slot: slots.iter().position(|s| s.previous.is_some()).unwrap_or(0),
+                },
+            )));
+        }
         ask_targets(ctx, req, stack_object, slots)?
     };
 
@@ -701,9 +734,20 @@ fn filter_admits<S: CastState>(
     if protected != target {
         return false;
     }
+    // CR 115.1, 115.10. A rule can apply to spells but not
+    // abilities (or vice versa), independently of the source quality.
+    match opt_str(entry, "sourceKind") {
+        Ok(None) => (),
+        Ok(Some("SPELL")) if matches!(req.kind, CastKind::Spell { .. }) => (),
+        Ok(Some("ABILITY")) if matches!(req.kind, CastKind::Ability { .. }) => (),
+        _ => return false,
+    }
     // CR 702.11b-c: hexproof applies only to spells and abilities an opponent controls.
     match opt_str(entry, "sources") {
         Ok(None | Some("ANY")) => {}
+        // CR 109.5. "Your opponents" on an Aura uses the Aura's
+        // controller even when it enchants an opponent's permanent.
+        Ok(Some("RULE_OPPONENTS")) if state.are_opponents(req.caster, entry.controller) => (),
         Ok(Some("OPPONENTS")) => {
             if !state.are_opponents(req.caster, state.target_controller(target)) {
                 return false;
@@ -759,17 +803,33 @@ pub(crate) fn targeting_allows<S: CastState>(
 /// candidates, minus the stack object itself (CR 115.5), minus those a targeting rule forbids
 /// (CR 115.2-115.4 are the host's predicate; CR 702.11, 702.16, 702.18). Ward is not checked
 /// here (it is a triggered ability).
-fn legal_candidates<S: CastState>(
+pub(crate) fn legal_candidates<S: CastState>(
     state: &S,
     req: &CastRequest,
     stack_object: ObjectId,
     slot: &TargetSlotSpec,
 ) -> Vec<ChoiceTarget> {
     let set: BTreeSet<ChoiceTarget> = slot.candidates.iter().copied().collect();
-    set.into_iter()
+    let mut legal: Vec<_> = set
+        .into_iter()
         .filter(|&t| t != ChoiceTarget::Object(stack_object))
         .filter(|&t| targeting_allows(state, req, stack_object, t))
-        .collect()
+        .collect();
+    if !slot.groups.is_empty() {
+        legal = TargetSlot {
+            min: slot.min,
+            max: slot.max,
+            legal,
+            distinct_groups: slot.distinct_groups,
+            constraint: slot.constraint.clone(),
+            previous: slot.previous,
+            groups: slot.groups.clone(),
+            current: vec![],
+        }
+        .constrain()
+        .legal;
+    }
+    legal
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -964,6 +1024,9 @@ fn ask_modes<S: CastState>(
     } else {
         u64::from(spec.max).min(k)
     };
+    if available.is_empty() && min == 0 {
+        return Ok(Some(vec![]));
+    }
     if available.is_empty() || (!spec.repeats_allowed && k < min) || max < min {
         return Ok(None);
     }
@@ -977,7 +1040,7 @@ fn ask_modes<S: CastState>(
             additional_costs: vec![label.to_owned()],
             ..CostSpec::default()
         };
-        if !ask_costs(ctx, req, stack_object, &offer, None)?
+        if !ask_costs(ctx, req, stack_object, &offer, None, vec![])?
             .additional
             .is_empty()
         {
@@ -1065,7 +1128,7 @@ fn choose_costs<S: CastState>(
 ) -> Result<CostChoice, Interrupt> {
     if spec.alternative_costs.is_empty() && spec.additional_costs.is_empty() {
         return if spec.offers_choice() {
-            ask_costs(ctx, req, stack_object, spec, None)
+            ask_costs(ctx, req, stack_object, spec, None, vec![])
         } else {
             Ok(CostChoice::default())
         };
@@ -1077,14 +1140,19 @@ fn choose_costs<S: CastState>(
     let default = hints
         .default
         .and_then(|choose| choose(state, req, modes, spec));
-    let mut costs = ask_costs(ctx, req, stack_object, &first, default)?;
+    let additional = hints
+        .additional
+        .map(|choose| choose(state, req, modes, spec, default))
+        .unwrap_or_default();
+    let mut costs = ask_costs(ctx, req, stack_object, &first, default, additional)?;
     let slots = state.symbol_slots(req, modes, &costs);
     if !slots.is_empty() {
         let symbols = CostSpec {
             symbol_slots: slots,
             ..CostSpec::default()
         };
-        costs.symbol_options = ask_costs(ctx, req, stack_object, &symbols, None)?.symbol_options;
+        costs.symbol_options =
+            ask_costs(ctx, req, stack_object, &symbols, None, vec![])?.symbol_options;
     }
     Ok(costs)
 }
@@ -1139,14 +1207,15 @@ fn cost_options(spec: &CostSpec) -> ChoiceOptions {
 /// CR 601.2b: asks one `CHOOSE_COSTS_AND_X` for `spec` (the alternative cost, at most one, the
 /// additional costs, X, the symbol options and the harmonize creature, as far as `spec` lists
 /// them) and returns the checked answer. The default answer has the alternative cost and the
-/// harmonize creature of `default` ([`CostHints::default`]), otherwise the normal cost; no
-/// additional cost, the low end of X and option 0 of every symbol slot.
+/// harmonize creature of `default` ([`CostHints::default`]), otherwise the normal cost.
+/// A paired cost defaults to a payable branch. Truly optional costs are omitted.
 fn ask_costs(
     ctx: &mut ChoiceContext<'_>,
     req: &CastRequest,
     stack_object: ObjectId,
     spec: &CostSpec,
     default: Option<(u32, Option<ObjectId>)>,
+    additional: Vec<u32>,
 ) -> Result<CostChoice, Interrupt> {
     if let Some((lo, hi)) = spec.x_range
         && lo > hi
@@ -1159,7 +1228,7 @@ fn ask_costs(
     let (alternative, harmonize) = default.unzip();
     let default = ChoiceResponse::ConfigureCosts {
         alternative,
-        additional: Vec::new(),
+        additional,
         x: spec.x_range.map(|(lo, _)| lo),
         symbol_options: vec![0; spec.symbol_slots.len()],
         harmonize: harmonize.flatten(),
@@ -1212,10 +1281,8 @@ fn ask_targets(
 ) -> Result<Vec<Vec<ChoiceTarget>>, Interrupt> {
     let min = slots.iter().fold(0u64, |acc, s| acc.saturating_add(s.min));
     let max = slots.iter().fold(0u64, |acc, s| acc.saturating_add(s.max));
-    let default: Vec<Vec<ChoiceTarget>> = slots
-        .iter()
-        .map(|s| s.legal.iter().take(u64_to_usize(s.min)).copied().collect())
-        .collect();
+    let default = TargetSlot::minimum_answer(&slots)
+        .ok_or_else(|| DefinitionError::new("no compatible target selection".to_owned()))?;
     let options = if target_answers_capped(&slots) < ENUMERATION_LIMIT {
         let all: BTreeSet<ChoiceTarget> =
             slots.iter().flat_map(|s| s.legal.iter().copied()).collect();
@@ -1360,10 +1427,6 @@ fn txn_error(e: crate::txn::TxnError) -> Interrupt {
 
 fn usize_to_u64(n: usize) -> u64 {
     u64::try_from(n).unwrap_or(u64::MAX)
-}
-
-fn u64_to_usize(n: u64) -> usize {
-    usize::try_from(n).unwrap_or(usize::MAX)
 }
 
 fn u32_to_usize(n: u32) -> usize {

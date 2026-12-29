@@ -54,13 +54,17 @@ fn create(
 
 fn copy_of(except: Option<Value>) -> Instruction {
     Instruction::CreateCopyToken {
+        count: None,
         of: sel("s"),
         except: except.map(obj),
     }
 }
 
 fn amass(n: i64) -> Instruction {
-    Instruction::Amass { n: lit(n) }
+    Instruction::Amass {
+        n: lit(n),
+        subtype: None,
+    }
 }
 
 fn incubate(n: i64) -> Instruction {
@@ -1034,6 +1038,8 @@ fn req_dsl_010_token_entry_rejects_other_families() {
     let cases = vec![
         (
             Instruction::PutCounters {
+                maximum_total: None,
+                divided: None,
                 objects: sel("x"),
                 kind: "test.kind".to_string(),
                 count: lit(1),

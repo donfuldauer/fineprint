@@ -359,6 +359,18 @@ pub fn change_targets<S: CopyState>(
     ctx: &mut ChoiceContext<'_>,
     req: &ChangeRequest,
 ) -> Result<ChangeOutcome, Interrupt> {
+    change_targets_with_requirement(state, ctx, req, false)
+}
+
+// CR 115.7a. A mandatory change of a single target cannot leave it
+// unchanged if a legal alternative exists. Retain the public optional
+// change operation for existing callers.
+pub(crate) fn change_targets_with_requirement<S: CopyState>(
+    state: &mut S,
+    ctx: &mut ChoiceContext<'_>,
+    req: &ChangeRequest,
+    required_single: bool,
+) -> Result<ChangeOutcome, Interrupt> {
     let Some(object) = state.stack_object(req.object) else {
         return Ok(ChangeOutcome::NotOnStack);
     };
@@ -377,6 +389,10 @@ pub fn change_targets<S: CopyState>(
         .map(|(spec, cur)| {
             let n = usize_to_u64(cur.len());
             TargetSlot {
+                distinct_groups: spec.distinct_groups,
+                constraint: spec.constraint.clone(),
+                previous: spec.previous,
+                groups: spec.groups.clone(),
                 min: n,
                 max: n,
                 legal: ascending(&spec.candidates)
@@ -385,6 +401,7 @@ pub fn change_targets<S: CopyState>(
                     .collect(),
                 current: cur.clone(),
             }
+            .constrain()
         })
         .collect();
     let legal: Vec<Vec<ChoiceTarget>> = slots.iter().map(|s| s.legal.clone()).collect();
@@ -393,15 +410,17 @@ pub fn change_targets<S: CopyState>(
         ChangeMode::One => "CR 115.7b",
         ChangeMode::Any => "CR 115.7c",
     };
-    let (request_id, answer) = ask_targets(
-        ctx,
-        req.chooser,
-        cr,
-        req.object,
-        slots,
-        current.clone(),
-        true,
-    )?;
+    let required = required_single && current.iter().map(Vec::len).sum::<usize>() == 1;
+    let default = if required {
+        let Some(answer) = TargetSlot::minimum_answer(&slots) else {
+            return Ok(ChangeOutcome::Unchanged);
+        };
+        answer
+    } else {
+        current.clone()
+    };
+    let (request_id, answer) =
+        ask_targets(ctx, req.chooser, cr, req.object, slots, default, !required)?;
     // CR 115.7f: with a division the shares stay with their positions.
     let positional = object.proposal.division.is_some();
     let (final_targets, changed) = diff_targets(request_id, current, &legal, answer, positional)?;
@@ -469,11 +488,16 @@ fn choose_new_targets<S: CopyState>(
         .map(|(spec, cur)| {
             let n = usize_to_u64(cur.len());
             TargetSlot {
+                distinct_groups: spec.distinct_groups,
+                constraint: spec.constraint.clone(),
+                previous: spec.previous,
+                groups: spec.groups.clone(),
                 min: n,
                 max: n,
                 legal: ascending(&spec.candidates),
                 current: cur.clone(),
             }
+            .constrain()
         })
         .collect();
     let legal: Vec<Vec<ChoiceTarget>> = slots.iter().map(|s| s.legal.clone()).collect();
@@ -645,7 +669,7 @@ fn legal_for_every_slot(specs: &[TargetSlotSpec], t: ChoiceTarget) -> bool {
     !specs.is_empty()
         && specs
             .iter()
-            .all(|s| s.max >= 1 && s.min <= 1 && s.candidates.contains(&t))
+            .all(|s| s.previous.is_none() && s.max >= 1 && s.min <= 1 && s.candidates.contains(&t))
 }
 
 /// CR 707.10d, 707.10e, 707.2: the original's decisions with `t` as the only target of each of
@@ -722,6 +746,10 @@ fn ask_next_copy(
 ) -> Result<ChoiceTarget, Interrupt> {
     let first = remaining.first().copied();
     let slot = TargetSlot {
+        distinct_groups: false,
+        constraint: None,
+        previous: None,
+        groups: Vec::new(),
         min: 1,
         max: 1,
         legal: remaining.to_vec(),

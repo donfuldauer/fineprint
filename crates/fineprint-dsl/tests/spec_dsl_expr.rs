@@ -74,17 +74,24 @@ const FLAG_PREDS: [&str; 16] = [
     "WAS_CAST",
 ];
 
-const WORD_PREDS: [&str; 4] = ["HAS_CARD_TYPE", "HAS_SUBTYPE", "HAS_SUPERTYPE", "HAS_COLOR"];
+const WORD_PREDS: [&str; 5] = [
+    "HAS_NAME",
+    "HAS_CARD_TYPE",
+    "HAS_SUBTYPE",
+    "HAS_SUPERTYPE",
+    "HAS_COLOR",
+];
 
-const NUMERIC_PREDS: [&str; 3] = ["MANA_VALUE", "POWER", "TOUGHNESS"];
+const NUMERIC_PREDS: [&str; 4] = ["MANA_VALUE", "POWER", "TOUGHNESS", "ZONE_POSITION"];
 
-const OBJECT_ATTRS: [&str; 6] = [
+const OBJECT_ATTRS: [&str; 7] = [
     "POWER",
     "TOUGHNESS",
     "MANA_VALUE",
     "LOYALTY",
     "DEFENSE",
     "COLOR_COUNT",
+    "BLOCKER_COUNT",
 ];
 
 const PLAYER_ATTRS: [&str; 5] = [
@@ -869,7 +876,13 @@ fn req_dsl_003_predicates_with_members() {
             "{{\"pred\":\"COMPARE\",\"cmp\":\"{c}\",\"lhs\":{{\"LITERAL\":1}},\"rhs\":\"X\"}}"
         ));
     }
-    for p in ["CONTROLLED_BY", "OWNED_BY", "PLAYER_HAS_MAX_SPEED"] {
+    for p in [
+        "ATTACKING_PLAYER",
+        "ATTACKING_LUMINARY",
+        "CONTROLLED_BY",
+        "OWNED_BY",
+        "PLAYER_HAS_MAX_SPEED",
+    ] {
         docs.push(format!(
             "{{\"pred\":\"{p}\",\"player\":{{\"players\":\"TEAMMATES\"}}}}"
         ));
@@ -887,6 +900,11 @@ fn req_dsl_003_predicates_with_members() {
         r#"{"pred":"HAS_COUNTER","kind":"charge","cmp":"GE","value":{"LITERAL":2}}"#,
         r#"{"pred":"SAME_AS","ref":"TARGET","slot":0}"#,
         r#"{"pred":"SAME_AS","ref":"SELF"}"#,
+        r#"{"pred":"SHARES","attr":"CREATURE_TYPE","with":{"ref":"SELF"}}"#,
+        r#"{"pred":"SHARES","attr":"COLOR","with":{"ref":"TARGET","slot":0}}"#,
+        r#"{"pred":"DAMAGE_THIS_TURN","role":"DEALT"}"#,
+        r#"{"pred":"DAMAGE_THIS_TURN","role":"RECEIVED","combat":false}"#,
+        r#"{"pred":"DAMAGE_THIS_TURN","role":"DEALT_TO_CONTROLLER","combat":true}"#,
         r#"{"pred":"SAME_AS","ref":"BOUND","var":"$it"}"#,
         r#"{"pred":"SAME_AS","ref":"LINKED","linkId":"l1"}"#,
         r#"{"pred":"CONTROLS","selector":{"pred":"HAS_SUBTYPE","value":{"textToken":"t14"}}}"#,
@@ -1015,6 +1033,12 @@ fn req_dsl_003_predicate_rejections() {
         r#"{"pred":"TOUGHNESS","cmp":"LT","value":2}"#,
         r#"{"pred":"TOUGHNESS","cmp":"LT","value":"x"}"#,
         r#"{"pred":"SAME_AS"}"#,
+        r#"{"pred":"DAMAGE_THIS_TURN"}"#,
+        r#"{"pred":"DAMAGE_THIS_TURN","role":"UNKNOWN"}"#,
+        r#"{"pred":"DAMAGE_THIS_TURN","role":"DEALT","combat":0}"#,
+        r#"{"pred":"SHARES","attr":"COLOR"}"#,
+        r#"{"pred":"SHARES","attr":"CREATURE_TYPE","with":"SELF"}"#,
+        r#"{"pred":"SHARES","attr":"MISSING","with":{"ref":"SELF"}}"#,
         r#"{"pred":"SAME_AS","ref":{"ref":"SELF"}}"#,
         r#"{"pred":"SAME_AS","ref":"TARGET"}"#,
         r#"{"pred":"SAME_AS","ref":"SELF","slot":0}"#,

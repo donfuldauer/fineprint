@@ -2,13 +2,122 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
-replacement = { as_enters | enters_with | instead | redirect | prevent_always }
+begin_day_entry = { "if it's neither day nor night, it becomes day as ~ enters" ~ " the battlefield"? }
+per_damage = { "if " ~ ("noncombat " | combat)? ~ "damage would be dealt to " ~ (("~" ~ (" while it has " ~ article ~ kind ~ " counter on it")? ~ ", " ~ (("put that many " ~ kind ~ " counters on " ~ ("it" | "~") ~ " instead") | ("prevent that damage" ~ ((" and remove that many " ~ kind ~ " counters from " ~ ("it" | "~")) | (" and put that many " ~ kind ~ " counters on " ~ ("it" | "~" | "him" | "her")) | (". put " ~ article ~ kind ~ " counter on " ~ ("~" | "it") ~ " for each 1 damage prevented this way"))))) | ("you, prevent that damage" ~ prevented_gain) | ("another creature you control, prevent that damage. put " ~ article ~ kind ~ " counter on that creature" ~ (" for each 1 damage prevented this way")?)) }
+prevent_remove = { "if damage would be dealt to ~" ~ (" while it has " ~ ("a " | "an ") ~ kind ~ " counter on it")? ~ ", prevent that damage" ~ (". remove " | " and remove ") ~ ("a " | "an ") ~ kind ~ " counter from " ~ ("~" | "it") }
+// CR 118.12, 614.13. Require both destinations and the full price.
+entry_price = { "if ~ would enter, " ~ "you may "? ~ (("sacrifice " ~ (article | number ~ " ") ~ qualified) | ("discard " ~ article ~ qualified ~ " card")) ~ " instead. if you do, put ~ onto the battlefield. if you don't, put it into its owner's graveyard" }
+opposing_discard = { "if a spell or ability an opponent controls causes you to discard ~, put it onto the battlefield" ~ (" with " ~ (article | number ~ " ") ~ kind ~ " counter" ~ "s"? ~ " on it")? ~ " instead of putting it into your graveyard" }
+replacement = { opposing_discard | entry_price | extra_tokens | token_multiplier | gain_change | per_damage | prevent_remove | route_damage | damage_change | damage_shield | begin_day_entry | entry_counter_choice | escape_counter | replace_counter_amount | copy_entry | assemble_instead | reveal_entry | pay_entry | variable_entry | as_enters | enters_with | enters_prepared | enters_tapped | group_tapped | group_counters | instead | redirect_anywhere | redirect_damaged | redirect | redirect_group | prevent_always }
 as_enters = { "as ~ enters" ~ " the battlefield"? ~ ", " ~ choose_word }
-choose_word = { "choose a " ~ ("color" | "creature type" | "card name") | "name a card" }
-enters_with = { "~ enters" ~ " the battlefield"? ~ " with " ~ counter ~ " on it" }
-instead = { "if you would draw a card, " ~ effect ~ " instead" }
+choose_word = { "choose a " ~ ("color" ~ (" other than " ~ color)? | "creature type" | (("nonland" | "creature" | "land" | "sorcery" | "luminary" | "battle") ~ " ")? ~ "card name") | "choose an " ~ ("artifact" | "enchantment" | "instant") ~ " card name" | "name a card" }
+pay_entry = { "as ~ enters" ~ " the battlefield"? ~ ", you may pay " ~ number ~ " life. if you don't, " ~ ("it" | "~") ~ " enters" ~ " the battlefield"? ~ " tapped" }
+group_tapped = { ("as long as " ~ condition ~ ", ")? ~ "other "? ~ (conjoined_group | filtered_group) ~ " enter" ~ " the battlefield"? ~ (" tapped" | " untapped") }
+group_counters = { ("each " ~ "other "? ~ filtered_group ~ " of the chosen type"? ~ " enters" ~ " the battlefield"? ~ " with " ~ ("an additional " ~ kind ~ " counter on it" ~ group_scale? | "an additional x " ~ kind ~ " counters on it, where x is the number of " ~ kind ~ " counters on ~" | "a number of additional " ~ kind ~ " counters on it equal to ~'s " ~ ("power" | "toughness"))) | ("other "? ~ filtered_group ~ " of the chosen type"? ~ " enter" ~ " the battlefield"? ~ " with an additional " ~ kind ~ " counter on them" ~ group_scale?) }
+group_scale = { " for each " ~ ((qualified ~ " you already control") | static_count) }
+entry_additional = { " plus an additional " ~ kind ~ " counter on it" ~ entry_multiplier }
+enters_tapped = { prefix_entry_gate ~ "~ enters" ~ " the battlefield"? ~ " tapped" | "~ enters" ~ " the battlefield"? ~ " tapped" ~ entry_gate? }
+prefix_entry_gate = { "if " ~ (entry_control | condition) ~ ", " }
+entry_gate = { (" unless " | " if ") ~ (entry_control | condition) }
+entry_control = { ("you control " | "your opponents control ") ~ (comparison ~ " " | article) ~ "other "? ~ (qualified ~ " or " ~ ("an " | "a ") ~ qualified | types | qualified) ~ quality? }
+enters_with = { ("if " ~ (spent_test | condition) ~ ", ")? ~ ("~" | "it") ~ " enters" ~ " the battlefield"? ~ (" tapped" ~ " and"?)? ~ " with " ~ counter ~ (" on it" | " on him" | " on her") ~ (" and with " ~ entry_keyword_grant)? ~ ((" if " ~ caster_test) | entry_gate | entry_multiplier | entry_additional)? }
+entry_keyword_grant = { "flying" | "haste" | "first strike" | "double strike" | "trample" | "reach" | "vigilance" | "menace" | "deathtouch" | "lifelink" | "hexproof" | "indestructible" }
+entry_multiplier = { " for each " ~ ("creature that convoked it" | "color of mana spent to cast it" | "mana spent to cast it" | "time it was kicked" | static_count) }
+variable_entry = { "~ enters" ~ " the battlefield"? ~ " tapped"? ~ " with " ~ (("a number of " ~ kind ~ " counters on it equal to ") | ("x " ~ kind ~ " counters on it, where x is ")) ~ ("the number of creatures that convoked it" | "the amount of mana spent to cast it" | "the total number of cards in all players' hands" | "the greatest number of cards an opponent has drawn this turn" | "the total life lost by your opponents this turn" | "the amount of life " ~ ("you've " | "you ") ~ ("gained" | "lost") ~ " this turn" | "the number of creatures that died this turn" | "the number of " ~ "other "? ~ stat_collection | power_aggregate) }
+reveal_entry = { "as ~ enters" ~ " the battlefield"? ~ ", you may reveal " ~ ("a " | "an ") ~ spell_kind ~ " card from your hand. if you don't, " ~ ("~" | "it") ~ " enters" ~ " the battlefield"? ~ " tapped" }
+draw_except = { " except the first one you draw in each of your draw steps" }
+draw_other = { "if an opponent would draw a card" ~ (" except the first one they draw in each of their draw steps")? ~ ", instead " ~ ("that player skips that draw and ")? ~ &"you " ~ (draw | token) }
+draw_skip_all = { "if a player would draw a card, that player skips that draw instead" }
+instead = { draw_skip_all | draw_other | "if you would draw a card" ~ (draw_except | (" while " ~ condition))? ~ ", " ~ draw_optional? ~ ("instead " ~ draw_body | draw_body ~ " instead") }
+draw_optional = { "you may " }
+draw_body = _{ draw_skip | effect ~ (" and " ~ effect)? }
+draw_skip = { "skip that draw" }
 redirect = { "if " ~ ("~" | "a creature") ~ " would die, exile it instead" }
-protected = { "you" | "~" | "target creature" | "target player" }
-prevent_always = { "prevent all damage that would be dealt to " ~ ("you" | "~") }
-prevent_turn = { "prevent " ~ ("the next " ~ number ~ " " | "all ") ~ combat? ~ "damage that would be dealt to " ~ protected ~ " this turn" }
+protected = { "players" | recipient | subject }
+protected_source = { subject }
+prevent_union = { "you and " ~ "other "? ~ filtered_group }
+prevent_subject = { prevent_union | "you" | "players" | "~" | "enchanted creature" | "equipped creature" | creature_group }
+source_quality = { (color ~ " sources and " ~ color ~ " sources") | "sources your opponents control" | "sources you don't control" | "sources you control" | "instant and sorcery spells" | (color | "artifact" | "creature" | "non-" ~ word) ~ " sources" }
+prevent_relative = { "creatures it's blocking" | "creatures blocking it" | "creatures blocked by it" }
+prevent_choice = { "sources of the chosen color" | "sources with the chosen name" }
+prevent_by = { prevent_choice | prevent_relative | "~" | !("enchanted creatures" | "equipped creatures") ~ ("enchanted creature" | "equipped creature") | source_quality | filtered_group }
+prevent_standing = { "prevent all " ~ ("noncombat " | combat)? ~ "damage that would be dealt " ~ ("to " ~ prevent_subject ~ (" by " ~ prevent_by)? | "by " ~ prevent_by) }
+prevent_each = { "if a source " ~ ("an opponent controls " | "you don't control ")? ~ "would deal " ~ ("noncombat " | combat)? ~ "damage to " ~ prevent_subject ~ ", prevent " ~ (number ~ " of ")? ~ "that damage" }
+prevent_active = { "prevent all " ~ ("noncombat " | combat)? ~ "damage that " ~ prevent_by ~ " would deal to " ~ prevent_subject }
+prevent_during = { "during your turn, " | "during turns other than yours, " }
+prevent_always = { prevent_during? ~ (prevent_standing | prevent_each | prevent_active) }
+shield_both = { " to and dealt by " ~ (protected_source | shield_group) }
+shield_team = { "you and " ~ filtered_group }
+shield_group = { filtered_group }
+chosen_shield_source = { (("a " ~ (color ~ (" or " ~ color)? ~ " ")?) | "an artifact ") ~ "source of your choice" }
+shield_by = { " by " ~ (chosen_shield_source | protected_source | source_quality | shield_group) }
+shield_to = { " to " ~ (shield_team | protected | shield_group) }
+shield_scope = _{ shield_both | shield_to ~ shield_by? | shield_by }
+prevented_gain = { ". you gain life equal to the damage prevented this way" }
+shield_dealer = { chosen_shield_source | protected_source | source_quality | shield_group }
+prevent_turn = { (("prevent all " ~ combat? ~ "damage " ~ ("that ")? ~ shield_dealer ~ " would deal" ~ shield_to? ~ " this turn") | ("the next time " ~ shield_dealer ~ " would deal " ~ combat? ~ "damage" ~ (shield_to ~ " this turn" | " this turn" ~ shield_to?) ~ ", prevent that damage" ~ &("." | EOI)) | "prevent " ~ ("the next " ~ number ~ " " ~ combat? ~ "damage that would be dealt" ~ (shield_to ~ " this turn" | " this turn" ~ shield_to) | "all " ~ combat? ~ "damage that would be dealt" ~ (" this turn" ~ shield_scope? | shield_to ~ " this turn" ~ shield_by | shield_scope ~ " this turn"))) ~ prevented_gain? }
 combat = { "combat " }
+
+redirect_anywhere = { "if ~ would be put into a graveyard from anywhere, " ~ ("exile it" | "reveal ~ and shuffle it into its owner's library") ~ " instead" }
+
+assemble_instead = { "if " ~ ("a " | "an ") ~ filtered_group ~ " would assemble a device, it assembles " ~ number ~ " devices instead" }
+
+enters_prepared = { "~ enters prepared" }
+
+// CR 614.12, 707.5, 707.9. No targets. The zone and the whole exception must bind.
+copy_entry = { "you may have ~ enter" ~ " the battlefield"? ~ copy_tapped? ~ " as a copy of " ~ ("any " | "an " | "a ") ~ (copy_grave | copy_public) ~ (", except " ~ copy_except)? }
+copy_tapped = { " tapped" }
+copy_grave = { spell_kind ~ " card in " ~ ("a graveyard" | "your graveyard") }
+copy_public = { filtered_group ~ " on the battlefield"? ~ copy_constraint? }
+copy_constraint = { " that entered this turn" | " with mana value less than or equal to the amount of mana spent to cast ~" }
+copy_entry_counter = { "it enters with " ~ quantity ~ " " ~ "additional "? ~ kind ~ " counter" ~ "s"? ~ " on it" }
+copy_extra_type = { "artifact" | "enchantment" | "land" | "creature" }
+copy_except = _{ copy_entry_counter | ("it's " ~ ("an " | "a ") ~ copy_extra_type ~ (" and " | ", and ") ~ "it "? ~ copy_grant) | ("it's " ~ token_copy_stats) | (copy_nonlegend ~ (", is " ~ ("a " | "an ") ~ copy_types ~ " in addition to its other types")? ~ ((", and " | " and ") ~ "it "? ~ copy_grant)?) | ("it's " ~ ("a " | "an ") ~ copy_types ~ " in addition to its other " ~ copy_creature_types? ~ "types" ~ ((" and " | ", and ") ~ "it "? ~ copy_grant)?) | ("it " ~ copy_grant) }
+copy_creature_types = { "creature " }
+copy_types = @{ word ~ (" " ~ !"in " ~ word){0,3} }
+copy_grant = { "has " ~ copy_granted ~ ((", and " | " and " | ", ") ~ copy_granted)* }
+copy_granted = _{ static_grant | copy_keyword }
+copy_keyword = { "changeling" | "dethrone" | "myriad" }
+copy_nonlegend = { "it isn't legendary" }
+
+replace_counter_amount = { "if " ~ (("one or more " ~ counter_category ~ " would be put on " ~ placement_recipient ~ ", " ~ placement_amount ~ " are put on ") | ("you would put one or more " ~ counter_category ~ " on " ~ placement_recipient ~ ", put " ~ placement_amount ~ " on ")) ~ placement_destination ~ " instead" }
+placement_amount = _{ amount_change ~ " " ~ counter_result | "that many " ~ counter_result ~ counter_delta }
+counter_delta = { (" minus " | " plus ") ~ number }
+counter_category = { "counters" | kind ~ " counters" }
+counter_result = { "of each of those kinds of counters" | kind ~ " counters" }
+placement_recipient = { "~" | article ~ filtered_group }
+placement_destination = { "it" | "that " ~ permanent }
+amount_change = { "twice that many" | ("that many plus " | "that many minus ") ~ number }
+
+escape_counter = { "~ escapes with " ~ counter ~ " on it" }
+entry_counter_choice = { (("~ enters" ~ " the battlefield"?) | "~ escapes") ~ " with your choice of " ~ (entry_one_kind | entry_kind_list | entry_several_kinds) }
+entry_one_kind = { ("a " | "an ") ~ kind ~ " counter or " ~ ("a " | "an ") ~ kind ~ " counter on it" }
+entry_kind_list = { ("a " | "an ") ~ kind ~ (", " ~ !"or " ~ kind){0,8} ~ (", or " | " or ") ~ kind ~ " counter on it" }
+entry_several_kinds = { number ~ " different counters on it from among " ~ kind ~ (", " ~ !"and " ~ kind){1,8} ~ (", and " | " and ") ~ kind }
+
+// A static amount adjustment applies once per damage event, in replacement order.
+route_damage = { ("as long as " ~ condition ~ ", ")? ~ "all " ~ ("noncombat " | combat)? ~ "damage that would be dealt to " ~ route_original ~ " is dealt to " ~ route_recipient ~ " instead" }
+route_original = { "you and other permanents you control" | route_recipient }
+route_recipient = { "you" | "~" | "equipped creature" | "enchanted creature" }
+damage_change = { "if " ~ damage_dealer ~ " would deal " ~ ("noncombat " | combat)? ~ "damage" ~ (" to " ~ damage_victim)? ~ (" while " ~ condition)? ~ ", " ~ ("it" | "that source") ~ " deals " ~ changed_amount ~ (" to that " ~ damage_again)? ~ " instead" }
+damage_dealer = { "~" | "enchanted creature" | "equipped creature" | article ~ ((!("source " | "spell ") ~ dealer_kind ~ " ")? ~ ("source" | "spell") ~ controller? | filtered_group) }
+dealer_kind = { (color ~ " ")? ~ "instant or sorcery" | color ~ (" or artifact")? | word }
+damage_victim = { "you and/or one or more " ~ filtered_group | "you or " ~ article ~ filtered_group | "a permanent or player" | "a player or permanent" | "an opponent or a permanent an opponent controls" | "a player" | "an opponent" | "you" | "~" | "equipped creature" | "enchanted creature" | article ~ filtered_group }
+damage_again = { "permanent or player" | "player or permanent" | "player" | "permanent" | "creature" | "luminary" }
+changed_amount = { ("double" | "triple") ~ " that damage" | "that much damage " ~ ("plus " | "minus ") ~ integer }
+
+damage_shield = { ("as long as " ~ condition ~ ", ")? ~ "if " ~ damage_dealer ~ " would deal " ~ damage_below? ~ ("noncombat " | combat)? ~ "damage to " ~ damage_victim ~ ", prevent " ~ shield_limit }
+damage_below = { integer ~ " or less " }
+shield_limit = { "x of that damage, where x is the number of " ~ stat_collection | ("all but "? ~ integer ~ " of ")? ~ "that damage" }
+
+gain_change = { ("if you would gain life, you gain " | "if a player would gain life, that player gains ") ~ ("no life" | ("twice" | "three times") ~ " that much life" | "that much life " ~ ("plus " | "minus ") ~ integer) ~ " instead" }
+
+redirect_damaged = { "if a creature dealt damage by " ~ ("~" | "enchanted creature" | "equipped creature") ~ " this turn would die, exile it instead" }
+redirect_group = { "if " ~ article ~ (redirect_moving_card ~ " would be put into " ~ graveyard_owner ~ " graveyard from anywhere" | filtered_group ~ (" would die" | " would be put into a graveyard" ~ " from the battlefield"?)) ~ ", exile it instead" }
+redirect_moving_card = { "card or token" | (spell_kind ~ " ")? ~ "card" }
+graveyard_owner = { "an opponent's" | "your" | "a" }
+
+extra_tokens = { "if " ~ ("one or more " ~ ("creature " | "artifact ")? ~ "tokens would be created under your control, " ~ (("those tokens plus " ~ (token_matching | quantity) ~ " " ~ "additional "?) | token_matching ~ " ") ~ token_description ~ " are created instead" | "you would create one or more treasure tokens, instead create those tokens plus " ~ quantity ~ " additional " ~ predefined ~ " token" ~ "s"? | "you would create one or more tokens, you may create " ~ token_matching ~ " " ~ token_description ~ " instead") }
+token_matching = { "that many" }
+token_multiplier = { "if " ~ ("one or more " ~ "creature "? ~ "tokens would be created" ~ " under your control"? ~ ", " ~ token_factor ~ " that many of those tokens are created instead" | "an effect would create one or more " ~ "creature "? ~ "tokens" ~ " under your control"? ~ ", it creates " ~ token_factor ~ " that many of those tokens instead") }
+token_factor = { "twice" | "three times" }

@@ -202,6 +202,8 @@ pub enum GameOverReason {
     StateBasedAction,
     /// Every remaining player lost at once: nobody won.
     Draw,
+    /// A resolving spell or ability explicitly determined the game result.
+    Effect,
 }
 
 /// The end of a game (REQ-API-002).

@@ -145,6 +145,8 @@ pub fn rewrite_text_words(
 pub fn resolve_word_ref(stream: &TextTokenStream, word: &WordRef) -> Result<String, TextWordError> {
     match word {
         WordRef::Name(name) => Ok(name.clone()),
+        // A layer text stream does not have a resolution context.
+        WordRef::Chosen(_) => Err(TextWordError::InvalidWord),
         WordRef::TextToken(id) => token_value(stream, id).map(str::to_owned),
     }
 }
@@ -195,6 +197,7 @@ pub fn resolve_predicate_words(
         PredicateAST::Not(inner) => {
             PredicateAST::Not(Box::new(resolve_predicate_words(inner, stream)?))
         }
+        PredicateAST::HasName { value: w } => PredicateAST::HasName { value: word(w)? },
         PredicateAST::HasCardType { value: w } => PredicateAST::HasCardType { value: word(w)? },
         PredicateAST::HasSubtype { value: w } => PredicateAST::HasSubtype { value: word(w)? },
         PredicateAST::HasSupertype { value: w } => PredicateAST::HasSupertype { value: word(w)? },
@@ -205,6 +208,10 @@ pub fn resolve_predicate_words(
                 Some((cmp, v)) => Some((*cmp, value(v)?)),
                 None => None,
             },
+        },
+        PredicateAST::ZonePosition { cmp, value: v } => PredicateAST::ZonePosition {
+            cmp: *cmp,
+            value: value(v)?,
         },
         PredicateAST::ManaValue { cmp, value: v } => PredicateAST::ManaValue {
             cmp: *cmp,
@@ -308,6 +315,19 @@ pub fn resolve_value_words(
             lhs: Box::new(resolve_value_words(lhs, stream)?),
             rhs: Box::new(resolve_value_words(rhs, stream)?),
         },
+        ValueExpressionAST::Aggregate {
+            op,
+            attr,
+            color,
+            counter_kind,
+            selector,
+        } => ValueExpressionAST::Aggregate {
+            op: *op,
+            attr: *attr,
+            color: color.as_ref().map(word).transpose()?,
+            counter_kind: counter_kind.clone(),
+            selector: Box::new(resolve_selector_words(selector, stream)?),
+        },
         ValueExpressionAST::Distinct { attr, selector } => ValueExpressionAST::Distinct {
             attr: *attr,
             selector: Box::new(resolve_selector_words(selector, stream)?),
@@ -316,6 +336,16 @@ pub fn resolve_value_words(
             HistoryQuery::SpellsCastThisTurn { player, condition } => {
                 HistoryQuery::SpellsCastThisTurn {
                     player: player.clone(),
+                    condition: pred(condition)?,
+                }
+            }
+            HistoryQuery::PermanentsSacrificedThisTurn { condition } => {
+                HistoryQuery::PermanentsSacrificedThisTurn {
+                    condition: pred(condition)?,
+                }
+            }
+            HistoryQuery::PermanentsEnteredThisTurn { condition } => {
+                HistoryQuery::PermanentsEnteredThisTurn {
                     condition: pred(condition)?,
                 }
             }

@@ -985,3 +985,38 @@ fn req_cast_001_granted_transformed_costs_are_not_offered() {
         }
     }
 }
+
+/// REQ-OBJ-002, REQ-DSL-010. The returning back face belongs to the
+/// exiled object. The previous permanent no longer exists at this point.
+#[test]
+fn req_dsl_010_reentry_transformed_remembered() {
+    let (mut w, _) = world(2, 0);
+    let card = dfc(("Enchantment", json!([])), ("Creature", json!([])));
+    let old = put(&mut w, card, P1, ZoneKind::Battlefield);
+    let physical = card_of(&w, old);
+    let key = "action.reentry.exiled.3";
+    let remembered = json!({"ref":"REMEMBERED","key":key});
+    for op in [
+        json!({"op":"REMEMBER","key":key,"into":"MEMORY","objects":{"ref":"SELF"}}),
+        json!({"op":"MOVE","objects":remembered,"toZone":"EXILE"}),
+        json!({"op":"MOVE","objects":remembered,"toZone":"BATTLEFIELD","transformed":true,"underControlOf":{"ref":"CONTROLLER"}}),
+    ] {
+        w.instruction(
+            &mut ChoiceContext::auto_default(),
+            &environment::context(P1, old),
+            &serde_json::from_value(op).unwrap(),
+        )
+        .unwrap();
+    }
+    let id = w.zones.object_of_card(physical).unwrap();
+    assert_ne!(old, id);
+    assert!(w.permanents.get(id).unwrap().transformed);
+    assert!(
+        InterpEnv::object(&w, id)
+            .unwrap()
+            .characteristics
+            .names
+            .contains("test.back")
+    );
+    assert!(!w.play.back_faces.contains(&id));
+}

@@ -94,6 +94,7 @@ fn card(id: u64, zone: Zone, owner: u64, types: &[&str]) -> ObjectView {
 #[derive(Default)]
 struct TestEnv {
     players: Vec<PlayerId>,
+    allies: BTreeSet<PlayerId>,
     active: Option<PlayerId>,
     turn: u64,
     objects: BTreeMap<ObjectId, ObjectView>,
@@ -158,6 +159,9 @@ impl TestEnv {
 }
 
 impl InterpEnv for TestEnv {
+    fn opponents(&self, first: PlayerId, second: PlayerId) -> bool {
+        first != second && !(self.allies.contains(&first) && self.allies.contains(&second))
+    }
     fn players(&self) -> Vec<PlayerId> {
         self.players.clone()
     }
@@ -665,6 +669,30 @@ fn remembered_player() {
 /// REQ-DSL-003, CR 101.4: EACH_OPPONENT and ALL_PLAYERS in APNAP order, with two and three
 /// players; no rotation without an active player.
 #[test]
+fn req_dsl_003_team_groups_distinguish_controller_partner_and_opponents() {
+    let mut env = TestEnv::with_players(4);
+    env.active = Some(p(3));
+    let group = |env: &TestEnv, g| {
+        resolve_players(env, &ctx(1), &PlayerSelectorAST::Players(g))
+            .unwrap()
+            .items
+    };
+    assert_eq!(group(&env, PlayerGroup::YourTeam), vec![p(1)]);
+    assert!(group(&env, PlayerGroup::Teammates).is_empty());
+    env.allies.extend([p(1), p(3)]);
+    assert_eq!(group(&env, PlayerGroup::YourTeam), vec![p(3), p(1)]);
+    assert_eq!(group(&env, PlayerGroup::Teammates), vec![p(3)]);
+    assert_eq!(
+        group(&env, PlayerGroup::OtherPlayers),
+        vec![p(3), p(4), p(2)]
+    );
+    assert_eq!(
+        resolved(&env, &ctx(1), ReferenceAST::EachOpponent).items,
+        vec![Referent::Player(p(4)), Referent::Player(p(2))]
+    );
+}
+
+#[test]
 fn apnap_order_each_opponent_and_all_players() {
     let all = PlayerSelectorAST::Players(PlayerGroup::AllPlayers);
     let pls = |list: &[u64]| {
@@ -936,6 +964,13 @@ fn object_flag_predicates_table() {
     };
     // (predicate, holds on `yes`, holds on `base`)
     let table: Vec<(PredicateAST, bool, bool)> = vec![
+        (
+            PredicateAST::HasDesignation {
+                kind: "HAS_COUNTERS".into(),
+            },
+            true,
+            false,
+        ),
         (PredicateAST::IsCreature, true, false),
         (PredicateAST::IsLand, true, false),
         (PredicateAST::IsPermanent, true, false),
@@ -1401,6 +1436,21 @@ fn attr_every_object_attr() {
     assert_eq!(val(&env, &cb, &bound), 10);
 }
 
+// REQ-DSL-003. CR 402.3. Only aggregate hand sizes are needed.
+#[test]
+fn req_dsl_003_opposing_hand_sizes_exclude_teammates() {
+    let mut env = TestEnv::with_players(4);
+    env.allies.extend([p(1), p(3)]);
+    for i in 1..=4_u32 {
+        env.stats
+            .push((p(u64::from(i)), PlayerStat::HandSize, i64::from(i)));
+    }
+    let read = |key: &str| val(&env, &ctx(1), &ValueExpressionAST::Memory(key.into()));
+    assert_eq!(read("opponent.handTotal"), 6);
+    assert_eq!(read("opponent.largestHand"), 4);
+    assert_eq!(read("game.handTotal"), 10);
+}
+
 /// REQ-DSL-003: PLAYER_ATTR for every PlayerAttr, incl. devotion with a text-token colour.
 #[test]
 fn player_attr_every_attr() {
@@ -1806,6 +1856,13 @@ fn memory_values() {
     assert_eq!(val(&env, &c, &mem("absent")), 0);
     assert_eq!(val(&env, &ctx(1), &mem("n")), 0);
     assert_eq!(val(&env, &ctx_src(1, 2), &mem("n")), 0);
+    let active = mem("turn.controllerActive");
+    env.active = Some(p(1));
+    assert_eq!(val(&env, &ctx_src(2, 1), &active), 0);
+    assert_eq!(val(&env, &ctx_src(1, 1), &active), 1);
+    env.active = Some(p(2));
+    assert_eq!(val(&env, &ctx(2), &active), 1);
+    assert_eq!(val(&env, &ctx(1), &active), 0);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2250,7 +2307,7 @@ fn defending_player_never_attacked_is_unresolved() {
 /// REQ-DSL-003, CR 608.2h: MANA_SPENT_TO_CAST(SELF) and (SOURCE_LKI) count an object that has
 /// left every zone but was captured; a TARGET reference to it is `Gone` and counts 0.
 #[test]
-fn mana_spent_to_cast_uses_lki_only_for_self_and_source_lki() {
+fn mana_spent_to_cast_uses_lki_for_self_source_lki_and_trigger_subject() {
     let mut env = TestEnv::with_players(2);
     env.add(card(6, Zone::Stack, 1, &["Instant"]));
     env.mana.insert((o(6), None), 4);
@@ -2265,6 +2322,12 @@ fn mana_spent_to_cast_uses_lki_only_for_self_and_source_lki() {
     };
     assert_eq!(val(&env, &c, &h(ReferenceAST::SelfRef)), 4);
     assert_eq!(val(&env, &c, &h(ReferenceAST::SourceLki)), 4);
+    c.bindings
+        .insert("$triggerSubject".into(), vec![Referent::Object(o(6))]);
+    let subject = ReferenceAST::Bound {
+        var: "$triggerSubject".into(),
+    };
+    assert_eq!(val(&env, &c, &h(subject)), 4);
     let target = ReferenceAST::Target { slot: 0 };
     assert_eq!(val(&env, &c, &h(target.clone())), 0);
     assert_eq!(
@@ -2336,4 +2399,264 @@ fn phased_out_permanent_is_hidden_but_lki_remains() {
     assert!(r.items.is_empty());
     assert_eq!(r.ignored, vec![Ignored::Gone(Referent::Object(o(10)))]);
     assert!(env.lki(o(10)).is_some());
+}
+
+/// REQ-DSL-003. A group retains order and independent legality without
+/// displacing the next slot, including after a member leaves play.
+#[test]
+fn target_groups_resolve_in_slot_order() {
+    let mut env = TestEnv::with_players(2);
+    env.add(creature(10, 1, 1, 1));
+    env.add(creature(11, 2, 1, 1));
+    let mut c = ctx(1);
+    let first = Referent::Object(o(10));
+    let second = Referent::Object(o(11));
+    let third = Referent::Player(p(2));
+    c.add_target(0, first);
+    c.add_target(1, third);
+    c.add_target(0, second);
+    let t = |slot| ReferenceAST::Target { slot };
+    assert_eq!(resolved(&env, &c, t(0)).items, [first, second]);
+    assert_eq!(resolved(&env, &c, t(1)).items, [third]);
+    env.leave(o(10));
+    assert_eq!(resolved(&env, &c, t(0)).items, [second]);
+    assert_eq!(resolved(&env, &c, t(0)).ignored, [Ignored::Gone(first)]);
+}
+
+/// REQ-DSL-003. Changing control and leaving play don't confuse an
+/// object's owner with its controller, nor the caster with either one.
+#[test]
+fn related_players_follow_target_information() {
+    let mut env = TestEnv::with_players(3);
+    let mut permanent = creature(10, 2, 3, 3);
+    permanent.controller = Some(p(3));
+    env.add(permanent);
+    env.add(card(12, Zone::Graveyard, 2, &["Artifact"]));
+    let mut c = ctx(1);
+    c.add_target(0, Referent::Object(o(10)));
+    c.add_target(1, Referent::Object(o(12)));
+    let controller = |slot| ReferenceAST::ControllerOf {
+        of: Box::new(ReferenceAST::Target { slot }),
+    };
+    let owner = |slot| ReferenceAST::OwnerOf {
+        of: Box::new(ReferenceAST::Target { slot }),
+    };
+    let players = |n| vec![Referent::Player(p(n))];
+    assert_eq!(resolved(&env, &c, controller(0)).items, players(3));
+    assert_eq!(resolved(&env, &c, owner(0)).items, players(2));
+    env.leave(o(10));
+    assert_eq!(resolved(&env, &c, controller(0)).items, players(3));
+    assert_eq!(resolved(&env, &c, owner(0)).items, players(2));
+    assert!(resolved(&env, &c, controller(1)).items.is_empty());
+    assert_eq!(resolved(&env, &c, owner(1)).items, players(2));
+    assert!(resolved(&env, &c, controller(2)).items.is_empty());
+    env.lki.clear();
+    assert!(resolved(&env, &c, owner(0)).items.is_empty());
+}
+
+#[test]
+fn req_dsl_003_aggregate_defined_signed_values_and_lki() {
+    use fineprint_dsl::expr::{AggregateAttr as A, AggregateOp as Op};
+    let mut env = TestEnv::with_players(2);
+    let mut first = creature(1, 1, -3, 5);
+    first.counters.insert("charge".into(), 2);
+    first.counters.insert("oil".into(), 3);
+    env.add(first);
+    env.add(creature(2, 2, -2, 8));
+    env.add(card(3, Zone::Battlefield, 2, &["Land"]));
+    env.lki.insert(o(1), creature(1, 1, 12, 1));
+    let c = ctx_src(1, 1);
+    let eval = |attr, op, selector| {
+        val(
+            &env,
+            &c,
+            &ValueExpressionAST::Aggregate {
+                op,
+                attr,
+                color: None,
+                counter_kind: None,
+                selector: Box::new(selector),
+            },
+        )
+    };
+    let all = || sel(filter(Some(vec![Zone::Battlefield]), None));
+    assert_eq!(eval(A::Counters, Op::Sum, all()), 5);
+    assert_eq!(eval(A::Counters, Op::Min, all()), 0);
+    assert_eq!(
+        val(
+            &env,
+            &c,
+            &ValueExpressionAST::Aggregate {
+                op: Op::Sum,
+                attr: A::Counters,
+                color: None,
+                counter_kind: Some("oil".into()),
+                selector: Box::new(all()),
+            }
+        ),
+        3
+    );
+    assert_eq!(
+        eval(
+            A::Counters,
+            Op::Max,
+            ObjectSelectorAST::Ref(ReferenceAST::SourceLki)
+        ),
+        0
+    );
+    assert_eq!(eval(A::Power, Op::Max, all()), -2);
+    assert_eq!(eval(A::Toughness, Op::Min, all()), 5);
+    assert_eq!(eval(A::Power, Op::Sum, all()), -5);
+    assert_eq!(
+        eval(
+            A::Power,
+            Op::Max,
+            ObjectSelectorAST::Ref(ReferenceAST::SourceLki)
+        ),
+        12
+    );
+    assert_eq!(
+        eval(
+            A::Toughness,
+            Op::Min,
+            sel(filter(Some(vec![Zone::Hand]), None))
+        ),
+        0
+    );
+}
+
+/// REQ-DSL-003, REQ-CAST-002. CR 105.2, 201.2, 205.3, 608.2h.
+/// Recheck a shared property against the current source, including
+/// the last characteristics it had before leaving the battlefield.
+#[test]
+fn req_dsl_003_shared_characteristics_follow_source_lki() {
+    use fineprint_dsl::expr::SharedAttr as A;
+    let mut env = TestEnv::with_players(2);
+    let c = ctx_src(1, 10);
+    let mut a = creature(10, 1, 2, 1);
+    let mut b = creature(11, 2, 3, 2);
+    let check = |env: &TestEnv, v: &ObjectView, attr| {
+        pred_obj(
+            env,
+            &c,
+            &PredicateAST::Shares {
+                attr,
+                with: ReferenceAST::SelfRef,
+            },
+            v,
+        )
+    };
+    a.characteristics.subtypes.insert("Forest".into());
+    b.characteristics.subtypes.insert("Forest".into());
+    a.characteristics.names.clear();
+    b.characteristics.names.clear();
+    env.add(a.clone());
+    for attr in [A::Color, A::Name, A::CreatureType] {
+        assert!(!check(&env, &b, attr));
+    }
+    for attr in [A::LandType, A::CardType, A::PermanentType] {
+        assert!(check(&env, &b, attr));
+    }
+    a.characteristics.subtypes.insert("Elf".into());
+    b.characteristics.subtypes.insert("Elf".into());
+    a.characteristics.colors = cols(3);
+    b.characteristics.colors = cols(6);
+    env.add(a);
+    assert!(check(&env, &b, A::CreatureType));
+    env.leave(o(10));
+    assert!(check(&env, &b, A::CreatureType));
+    assert!(check(&env, &b, A::Color));
+    b.characteristics.colors = cols(4);
+    assert!(!check(&env, &b, A::Color));
+}
+
+/// REQ-DSL-003. CR 103.1. Neighbors follow the remaining seats in
+/// clockwise order even during another player's turn.
+#[test]
+fn req_dsl_003_neighbor_seats_follow_clockwise_order() {
+    let mut env = TestEnv::with_players(4);
+    let around = |env: &TestEnv, id, g| {
+        resolve_players(env, &ctx(id), &PlayerSelectorAST::Players(g))
+            .unwrap()
+            .items
+    };
+    use PlayerGroup::{PlayerOnLeft, PlayerOnRight};
+    env.active = Some(p(3));
+    assert_eq!(around(&env, 1, PlayerOnLeft), vec![p(2)]);
+    assert_eq!(around(&env, 1, PlayerOnRight), vec![p(4)]);
+    assert_eq!(around(&env, 4, PlayerOnLeft), vec![p(1)]);
+    env.players.retain(|id| *id != p(2));
+    assert_eq!(around(&env, 1, PlayerOnLeft), vec![p(3)]);
+    assert!(around(&env, 2, PlayerOnRight).is_empty());
+    env.players.truncate(2);
+    assert_eq!(
+        around(&env, 1, PlayerOnLeft),
+        around(&env, 1, PlayerOnRight)
+    );
+    env.players.truncate(1);
+    assert!(around(&env, 1, PlayerOnLeft).is_empty());
+}
+
+/// REQ-DSL-003. CR 400.5, 401.2, 404.2. Unordered zones have
+/// no rank, regardless of the order used for deterministic storage.
+#[test]
+fn req_dsl_003_zone_position_is_local_to_an_ordered_zone() {
+    let env = TestEnv::with_players(2);
+    let c = ctx(1);
+    let first = PredicateAST::ZonePosition {
+        cmp: Cmp::Lt,
+        value: lit(1),
+    };
+    for zone in [Zone::Library, Zone::Graveyard] {
+        let mut v = card(1, zone, 1, &["Instant"]);
+        assert!(pred_obj(&env, &c, &first, &v));
+        v.zone_position = 1;
+        assert!(!pred_obj(&env, &c, &first, &v));
+    }
+    assert!(!pred_obj(
+        &env,
+        &c,
+        &first,
+        &card(1, Zone::Hand, 1, &["Instant"])
+    ));
+    assert!(!pred_pl(&env, &c, &first, 1));
+}
+
+/// REQ-DSL-003. A literal symbol predicate observes a single printed
+/// symbol, while a color aggregate also counts hybrids and life-paid costs.
+#[test]
+fn req_dsl_003_literal_and_colored_mana_symbols() {
+    use fineprint_dsl::expr::{AggregateAttr, AggregateOp};
+    use fineprint_dsl::mana::{ManaCostDSL, ManaSymbol};
+    let mut env = TestEnv::with_players(2);
+    let c = ctx_src(1, 1);
+    let mut body = creature(1, 1, 2, 2);
+    body.characteristics.mana_cost = Some(ManaCostDSL::parse("{X}{U/R}{2/R}{R/P}").unwrap());
+    let has = |symbol| PredicateAST::HasManaSymbol {
+        symbol: ManaSymbol::parse(symbol).unwrap(),
+    };
+    assert!(pred_obj(&env, &c, &has("{X}"), &body));
+    assert!(pred_obj(&env, &c, &has("{U/R}"), &body));
+    assert!(!pred_obj(&env, &c, &has("{R}"), &body));
+    env.add(body);
+    let mut other = creature(2, 2, 2, 2);
+    other.characteristics.mana_cost = Some(ManaCostDSL::parse("{R}{U}{W}").unwrap());
+    env.add(other);
+    env.add(card(3, Zone::Battlefield, 1, &["Land"]));
+    for (word, op, count) in [
+        ("red", AggregateOp::Sum, 4),
+        ("U", AggregateOp::Sum, 2),
+        ("red", AggregateOp::Max, 3),
+        ("red", AggregateOp::Min, 0),
+        ("green", AggregateOp::Sum, 0),
+    ] {
+        let amount = ValueExpressionAST::Aggregate {
+            op,
+            attr: AggregateAttr::ManaSymbols,
+            color: Some(WordRef::Name(word.to_owned())),
+            counter_kind: None,
+            selector: Box::new(sel(filter(Some(vec![Zone::Battlefield]), None))),
+        };
+        assert_eq!(val(&env, &c, &amount), count);
+    }
 }

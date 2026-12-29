@@ -49,10 +49,12 @@ pub enum ChosenValue {
     Player(PlayerId),
     /// A chosen number (not a referent: `CHOSEN` of a number is unresolved).
     Number(i64),
+    /// The selected word, available only to scoped word expressions.
+    Word(String),
 }
 
 impl CanonicalEncode for ChosenValue {
-    /// `Object` 0, `Player` 1 or `Number` 2, then the value.
+    /// `Object` 0, `Player` 1 or `Number` 2 or `Word` 3, then the value.
     fn encode_canonical(&self, out: &mut Vec<u8>) {
         match self {
             ChosenValue::Object(id) => {
@@ -62,6 +64,10 @@ impl CanonicalEncode for ChosenValue {
             ChosenValue::Player(id) => {
                 put_variant(out, 1);
                 id.encode_canonical(out);
+            }
+            ChosenValue::Word(word) => {
+                put_variant(out, 3);
+                word.encode_canonical(out);
             }
             ChosenValue::Number(n) => {
                 put_variant(out, 2);
@@ -200,6 +206,32 @@ pub trait InterpEnv {
     fn players(&self) -> Vec<PlayerId>;
     /// The active player, if any.
     fn active_player(&self) -> Option<PlayerId>;
+    /// Whether the given player is taking this turn, including shared turns.
+    fn is_active(&self, id: PlayerId) -> bool {
+        self.active_player() == Some(id)
+    }
+    /// Whether this player declared an attacker during the current turn.
+    fn attacked_this_turn(&self, _player: PlayerId) -> bool {
+        false
+    }
+    /// How many spells or abilities this player chose modes for this turn.
+    fn dilemmas_this_turn(&self, _player: PlayerId) -> i64 {
+        0
+    }
+    /// Largest number of spells cast by any single player on the preceding turn.
+    fn last_turn_max_spells(&self) -> i64 {
+        0
+    }
+    /// Host facts of the named player, for conditions requiring the match
+    /// history, variant designations or command metadata.
+    fn condition_fact(&self, _player: PlayerId, _key: &str) -> Option<i64> {
+        None
+    }
+    /// CR 400.7d, 601.2a. Actual origin of this spell, or the spell
+    /// that became this permanent. A copy that was not cast has none.
+    fn spell_origin(&self, _source: ObjectId) -> Option<crate::zones::ZoneId> {
+        None
+    }
     /// The current game turn number (the history ledger's key).
     fn turn_number(&self) -> u64;
     /// Every object currently in a zone of that kind, all owners, in any order. A phased-out
@@ -221,6 +253,10 @@ pub trait InterpEnv {
     fn has_max_speed(&self, player: PlayerId) -> bool;
     /// The history ledger.
     fn history(&self) -> &History;
+    /// Executed damage is queried by incarnation, even after damage is removed.
+    fn event_log(&self) -> Option<&crate::events::EventLog> {
+        None
+    }
     /// The object or player `object` is attached to, if any (an Aura or similar can be
     /// attached to a player). `ENCHANTED`, `EQUIPPED` and `ATTACHED_TO` all read this.
     fn attached_to(&self, object: ObjectId) -> Option<Referent>;
@@ -238,12 +274,43 @@ pub trait InterpEnv {
     /// (a modelling choice: the CR does not say; the reference then resolves `Unresolved`).
     /// The interpreter does not check whether the object is currently attacking.
     fn defending_player(&self, attacker: ObjectId) -> Option<PlayerId>;
+    /// A current blocking assignment (CR 509.1g).
+    fn blocks(&self, _blocker: ObjectId, _attacker: ObjectId) -> bool {
+        false
+    }
+    /// An attacking creature's blocked status (CR 509.1h).
+    fn blocked(&self, _attacker: ObjectId) -> bool {
+        false
+    }
+    /// True once the attacker becomes unblocked (CR 509.1h).
+    fn unblocked(&self, _attacker: ObjectId) -> bool {
+        false
+    }
+    /// Current player or permanent attacked (CR 508.7a). An attacker
+    /// removed from combat no longer has a destination (CR 506.4).
+    fn attack_target(&self, _attacker: ObjectId) -> Option<Referent> {
+        None
+    }
+    /// Number of creatures currently blocking this object, regardless of
+    /// combat damage assignment. Noncombat environments have no blockers.
+    fn blocker_count(&self, _attacker: ObjectId) -> i64 {
+        0
+    }
     /// The Memory record of an object, if any.
     fn memory(&self, object: ObjectId) -> Option<&Memory>;
     /// Spells cast this turn: the caster and the spell as it was cast.
     fn spells_cast_this_turn(&self) -> Vec<(PlayerId, ObjectView)>;
     /// Last-known-information views of the creatures that died this turn.
     fn creatures_died_this_turn(&self) -> Vec<ObjectView>;
+    /// Evaluated views immediately after each battlefield entry this turn.
+    /// Environments with no entry ledger expose an empty history.
+    fn permanents_entered_this_turn(&self) -> &[ObjectView] {
+        &[]
+    }
+    /// Snapshots of actual sacrifices, in event order for this turn.
+    fn permanents_sacrificed_this_turn(&self) -> &[ObjectView] {
+        &[]
+    }
     /// Mana spent to cast `spell`, only of that color when `color` is given. `spell` may be the
     /// id of a permanent that the spell became; the result is then the payment carried in that
     /// permanent's spell history (CR 400.7d).
@@ -308,6 +375,40 @@ fineprint_base::impl_canonical_struct!(EvalContext {
 });
 
 impl EvalContext {
+    // CR 115.3. Multiple picks for one instance of "target" share a
+    // slot. Keep the first in the public scalar view and the rest in a
+    // private list. A DSL variable cannot contain a period.
+    pub(crate) fn add_target(&mut self, slot: usize, target: Referent) {
+        if self.targets.len() <= slot {
+            self.targets.resize(slot + 1, None);
+        }
+        if self.targets[slot].is_none() {
+            self.targets[slot] = Some(target);
+        } else {
+            self.bindings
+                .entry(format!("$target.rest.{slot}"))
+                .or_default()
+                .push(target);
+        }
+    }
+
+    pub(crate) fn slot_targets(&self, slot: usize) -> impl Iterator<Item = Referent> + '_ {
+        self.targets
+            .get(slot)
+            .copied()
+            .flatten()
+            .into_iter()
+            .flat_map(move |first| {
+                std::iter::once(first).chain(
+                    self.bindings
+                        .get(&format!("$target.rest.{slot}"))
+                        .into_iter()
+                        .flatten()
+                        .copied(),
+                )
+            })
+    }
+
     /// A context for an ability controlled by `controller` (REQ-DSL-003): source, X and
     /// "that player" `None`; targets, chosen values, bindings and links empty.
     #[must_use]

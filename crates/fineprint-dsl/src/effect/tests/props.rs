@@ -191,7 +191,7 @@ fn gen_static(rng: &mut Pcg64Dxsm) -> StaticEffect {
 
 /// A duration of any kind.
 fn gen_duration(rng: &mut Pcg64Dxsm) -> DurationAST {
-    match pick(rng, 9) {
+    match pick(rng, 10) {
         0 => DurationAST::UntilEndOfTurn,
         1 => DurationAST::UntilYourNextTurn,
         2 => DurationAST::UntilEndOfCombat,
@@ -207,6 +207,7 @@ fn gen_duration(rng: &mut Pcg64Dxsm) -> DurationAST {
             player: gen_player(rng),
         },
         7 => DurationAST::Permanent,
+        8 => DurationAST::UntilEndOfYourNextTurn,
         _ => DurationAST::Perpetual,
     }
 }
@@ -265,6 +266,15 @@ fn gen_choose_mode(rng: &mut Pcg64Dxsm, depth: u32) -> Instruction {
             targets: maybe(rng, |rng| {
                 (0..1 + pick(rng, 2))
                     .map(|j| TargetSlotAST {
+                        x_bound: None,
+                        single_graveyard: None,
+                        per_opponent: None,
+                        group: None,
+                        total: None,
+                        previous: None,
+                        stack_kind: None,
+                        stack_targets: None,
+                        if_cost: None,
                         slot: u32::try_from(j * 2 + pick(rng, 2)).expect("small"),
                         selector: sel(rng),
                         min: 0,
@@ -291,7 +301,7 @@ fn gen_choose_mode(rng: &mut Pcg64Dxsm, depth: u32) -> Instruction {
 fn gen_op(rng: &mut Pcg64Dxsm, op: usize, depth: u32) -> Instruction {
     use Instruction as I;
     let d = depth.saturating_sub(1);
-    if depth == 0 && (60..=68).contains(&op) {
+    if depth == 0 && matches!(op, 60..=68 | 72 | 75 | 76) {
         return I::Populate;
     }
     match op {
@@ -309,6 +319,9 @@ fn gen_op(rng: &mut Pcg64Dxsm, op: usize, depth: u32) -> Instruction {
             choice: opt_choice(rng),
         },
         3 => I::Move {
+            attached_to: None,
+            entry_counters: None,
+            attacking: None,
             objects: sel(rng),
             to_zone: Zone::ALL[pick(rng, Zone::ALL.len())],
             position: maybe(rng, |rng| Position::ALL[pick(rng, 2)]),
@@ -319,6 +332,15 @@ fn gen_op(rng: &mut Pcg64Dxsm, op: usize, depth: u32) -> Instruction {
             choice: opt_choice(rng),
         },
         4 => I::SearchLibrary {
+            different_names: None,
+            remainder_zone: None,
+            split_chooser: None,
+            shuffle_first: None,
+            include_graveyard: None,
+            include_hand: None,
+            under_control_of: None,
+            tapped: None,
+            reveal: None,
             player: gen_player(rng),
             selector: sel(rng),
             count: val(rng),
@@ -353,8 +375,10 @@ fn gen_op(rng: &mut Pcg64Dxsm, op: usize, depth: u32) -> Instruction {
             duration: gen_duration(rng),
             who: gen_player(rng),
             also_as: maybe(rng, s),
+            exile_on_graveyard: flag(rng),
         },
         11 => I::DealDamage {
+            unpreventable: flag(rng),
             source: sel(rng),
             recipients: gen_subject(rng),
             amount: val(rng),
@@ -387,6 +411,11 @@ fn gen_op(rng: &mut Pcg64Dxsm, op: usize, depth: u32) -> Instruction {
             recipients: maybe(rng, gen_subject),
             amount: maybe(rng, val),
             combat_only: flag(rng),
+            choose_source: flag(rng),
+            next_time: flag(rng),
+            live_groups: flag(rng),
+            include_controller: flag(rng),
+            gain_prevented_life: flag(rng),
         },
         18 => I::Destroy {
             objects: sel(rng),
@@ -400,14 +429,22 @@ fn gen_op(rng: &mut Pcg64Dxsm, op: usize, depth: u32) -> Instruction {
         },
         20 => I::Regenerate { objects: sel(rng) },
         21 => I::CounterSpell {
+            abilities: None,
+            destination: None,
+            generic_unless: None,
             objects: sel(rng),
             unless: maybe(rng, gen_costs),
         },
-        22 => I::PutCounters {
-            objects: sel(rng),
-            kind: s(rng),
-            count: val(rng),
-        },
+        22 => {
+            let divided = flag(rng);
+            I::PutCounters {
+                maximum_total: (divided != Some(true)).then_some(7),
+                divided,
+                objects: sel(rng),
+                kind: s(rng),
+                count: val(rng),
+            }
+        }
         23 => I::RemoveCounters {
             objects: sel(rng),
             kind: s(rng),
@@ -437,21 +474,32 @@ fn gen_op(rng: &mut Pcg64Dxsm, op: usize, depth: u32) -> Instruction {
             count: maybe(rng, val),
         },
         28 => I::CreateCopyToken {
+            count: maybe(rng, val),
             of: sel(rng),
             except: maybe(rng, |rng| gen_opaque_map(rng, 1)),
         },
         29 => I::Populate,
-        30 => I::Amass { n: val(rng) },
+        30 => I::Amass {
+            n: val(rng),
+            subtype: None,
+        },
         31 => I::Incubate { n: val(rng) },
         32 => I::CopySpellOrAbility {
             objects: sel(rng),
             new_targets: flag(rng),
+            copier: maybe(rng, gen_player),
         },
         33 => I::ChangeTargets {
             objects: sel(rng),
             choice: opt_choice(rng),
         },
         34 => I::CastFrom {
+            max_spells: maybe(rng, val),
+            max_mana_value: maybe(rng, val),
+            offer: (pick(rng, 2) == 0).then(|| CastOffer::ALL[pick(rng, 2)]),
+            spell_filter: maybe(rng, |r| gen_pred(r, 1)),
+            exile_on_graveyard: flag(rng),
+            spend_as: (pick(rng, 2) == 0).then(|| SpendAs::ALL[pick(rng, 2)]),
             objects: sel(rng),
             without_paying: flag(rng),
             alt_cost: maybe(rng, gen_costs),
@@ -533,7 +581,10 @@ fn gen_op(rng: &mut Pcg64Dxsm, op: usize, depth: u32) -> Instruction {
                 lock_affected_set,
             }
         }
-        60 => I::CreateDelayedTrigger {
+        60 => {
+            let this_turn=maybe(rng,|rng|pick(rng,2)==0);
+            I::CreateDelayedTrigger {
+            targets: None,
             trigger: gen_trigger(rng),
             effect: gen_instrs(rng, d),
             captures: maybe(rng, |rng| {
@@ -542,8 +593,17 @@ fn gen_op(rng: &mut Pcg64Dxsm, op: usize, depth: u32) -> Instruction {
                     .collect()
             }),
             one_shot: pick(rng, 2) == 0,
-        },
+            this_turn,
+            duration: if this_turn==Some(true) {None} else {maybe(rng, |rng| match pick(rng, 4) {
+                0=> DurationAST::UntilEndOfTurn,
+                1=> DurationAST::UntilEndOfCombat,
+                2=> DurationAST::UntilYourNextTurn,
+                _=> DurationAST::UntilEndOfYourNextTurn,
+            })},
+        }},
         61 => I::ReflexiveTrigger {
+            payment: None,
+            targets: None,
             if_action_taken: gen_instrs(rng, d),
             effect: gen_instrs(rng, d),
         },
@@ -558,6 +618,7 @@ fn gen_op(rng: &mut Pcg64Dxsm, op: usize, depth: u32) -> Instruction {
             body: gen_instrs(rng, d),
         },
         64 => I::Repeat {
+            with_x: maybe(rng, val),
             times: val(rng),
             body: gen_instrs(rng, d),
         },
@@ -567,16 +628,23 @@ fn gen_op(rng: &mut Pcg64Dxsm, op: usize, depth: u32) -> Instruction {
             body: gen_instrs(rng, d),
         },
         66 => I::May {
+            bind: None,
             player: gen_player(rng),
             body: gen_instrs(rng, d),
         },
         67 => I::Unless {
+            mandatory: None,
+            first_payer: None,
+            cost_x: None,
+            unpaid_bind: None,
+            if_paid: None,
             payer: gen_player(rng),
             cost: gen_costs(rng),
             body: gen_instrs(rng, d),
         },
         68 => gen_choose_mode(rng, d),
         69 => I::Vote {
+            controller_first: flag(rng),
             voters: gen_player(rng),
             choice: gen_choice(rng),
             store: s(rng),
@@ -589,6 +657,120 @@ fn gen_op(rng: &mut Pcg64Dxsm, op: usize, depth: u32) -> Instruction {
             } else {
                 RememberSource::Objects(sel(rng))
             },
+        },
+        72 => {
+            let mut choice = ChoiceSpec::new(gen_player(rng), ChoiceKind::Objects);
+            choice.candidates = Some(ChoiceCandidates::Selector(sel(rng)));
+            choice.up_to = Some(true);
+            choice.max = Some(match val(rng) {
+                crate::expr::ValueExpressionAST::Literal(n) => {
+                    crate::expr::ValueExpressionAST::Literal(n.abs())
+                }
+                other => other,
+            });
+            I::ChooseFrom {
+                each_chooser:None,
+                also_choose:None,
+                start_with_controller:None,
+                pile_chooser: None,
+                choice,
+                bind: var(rng),
+                body: gen_instrs(rng, d),
+            }
+        }
+        73 => I::DealDamageGroup {
+            body: (0..2)
+                .map(|_| I::DealDamage {
+                    unpreventable: None,
+                    source: sel(rng),
+                    recipients: gen_subject(rng),
+                    amount: val(rng),
+                    divided: None,
+                    choice: None,
+                })
+                .collect(),
+        },
+        74 => I::CopyCounters {
+            from: (pick(rng, 2) == 0).then(|| sel(rng)),
+            objects: sel(rng),
+            kind: (pick(rng, 2) == 0).then(|| s(rng)),
+        },
+        75 => I::LibraryUntil {
+            combined: flag(rng),
+            player: gen_player(rng),
+            filter: gen_pred(rng, 1),
+            count: maybe(rng, val),
+            exile: maybe(rng, |rng| pick(rng, 2) == 0),
+            body: gen_instrs(rng, d),
+        },
+        76 => {
+            let roll = pick(rng, 2) == 0;
+            I::RandomTrial {
+                player: gen_player(rng),
+                action: if roll {
+                    crate::effect::TrialAction::RollDie
+                } else {
+                    crate::effect::TrialAction::FlipCoin
+                },
+                sides: if roll {
+                    std::num::NonZeroU32::new(20)
+                } else {
+                    None
+                },
+                modifier: if roll { maybe(rng, val) } else { None },
+                body: if pick(rng, 2) == 0 {
+                    gen_instrs(rng, d)
+                } else {
+                    vec![]
+                },
+            }
+        }
+        85 => I::BecomeBlocked { objects: sel(rng) },
+        86 => I::PutSticker {
+            objects: sel(rng),
+            kind: maybe(rng, |rng| StickerKind::ALL[pick(rng, 4)]),
+        },
+        84 => I::FollowDamage {
+            bind: var(rng),
+            body: vec![I::Fight { first: sel(rng), second: sel(rng) },I::Draw { player: gen_player(rng),count: val(rng) }],
+        },
+        83 => I::CreateEmblem {
+            player: gen_player(rng),
+            abilities: vec![serde_json::from_value(json!({"abilityId":"watch","kind":"TRIGGERED","functionsIn":["COMMAND"],"trigger":{"mode":"EVENT","event":{"kind":"DIES"}},"effect":[{"op":"DRAW","player":{"ref":"CONTROLLER"},"count":{"LITERAL":1}}]})).unwrap()],
+        },
+        82 => I::RedirectDamage {
+            from: gen_subject(rng),
+            to: gen_subject(rng),
+            duration: gen_duration(rng),
+            amount: maybe(rng, val),
+        },
+        81 => I::ExchangeLife {
+            first: gen_player(rng),
+            second: gen_player(rng),
+        },
+        80 => I::RemoveFromCombat { objects: sel(rng) },
+        79 => I::FollowMove {
+            bind: var(rng),
+            before: maybe(rng, |r|gen_pred(r,1)),
+            controller_bind: maybe(rng, |_|"$capturedController".to_owned()),
+            previous_bind: maybe(rng, |_|"$capturedPermanent".to_owned()),
+            body: vec![
+                I::Destroy {
+                    objects: sel(rng),
+                    no_regeneration: flag(rng),
+                },
+                I::Draw {
+                    player: gen_player(rng),
+                    count: val(rng),
+                },
+            ],
+        },
+        77 => I::ChaosEnsues,
+        78 => I::RemoveSelectedCounters {
+            objects: sel(rng),
+            kind: maybe(rng, s),
+            count: maybe(rng, val),
+            up_to: flag(rng),
         },
         _ => I::NativeEffect(gen_native(rng)),
     }
@@ -608,7 +790,10 @@ fn req_dsl_010_property_round_trip_every_op() {
         for op in 0..Instruction::NAMES.len() {
             let depth = u32::try_from(round % 4).expect("small");
             let i = gen_op(&mut rng, op, depth);
-            if depth > 0 || !(60..=68).contains(&op) {
+            // The generator terminates recursive opcodes with a leaf.
+            if depth == 0 && matches!(op, 60..=68 | 72 | 75 | 76) {
+                assert_eq!(i, Instruction::Populate);
+            } else {
                 assert_eq!(i.name(), Instruction::NAMES[op]);
             }
             assert_wire_props(&i, &mut rng);
@@ -663,7 +848,7 @@ type Shape = (
 );
 
 /// The independent table (REQ-DSL-010).
-const SHAPES: [Shape; 72] = [
+const SHAPES: [Shape; 87] = [
     ("DRAW", &["player", "count"], &[], &[]),
     ("MILL", &["player", "count"], &[], &[]),
     ("DISCARD", &["player", "count"], &["choice"], &[]),
@@ -676,6 +861,8 @@ const SHAPES: [Shape; 72] = [
             "tapped",
             "underControlOf",
             "transformed",
+            "attacking",
+            "entryCounters",
             "choice",
         ],
         &[],
@@ -699,13 +886,13 @@ const SHAPES: [Shape; 72] = [
     (
         "PLAY_PERMISSION_GRANT",
         &["objects", "duration", "who"],
-        &["alsoAs"],
+        &["alsoAs", "exileOnGraveyard"],
         &[],
     ),
     (
         "DEAL_DAMAGE",
         &["source", "recipients", "amount"],
-        &["divided", "choice"],
+        &["divided", "choice", "unpreventable"],
         &[],
     ),
     ("FIGHT", &["first", "second"], &[], &[]),
@@ -716,7 +903,17 @@ const SHAPES: [Shape; 72] = [
     (
         "PREVENT",
         &["duration"],
-        &["source", "recipients", "amount", "combatOnly"],
+        &[
+            "source",
+            "recipients",
+            "amount",
+            "combatOnly",
+            "chooseSource",
+            "nextTime",
+            "liveGroups",
+            "includeController",
+            "gainPreventedLife",
+        ],
         &[],
     ),
     ("DESTROY", &["objects"], &["noRegeneration"], &[]),
@@ -728,7 +925,12 @@ const SHAPES: [Shape; 72] = [
     ),
     ("REGENERATE", &["objects"], &[], &[]),
     ("COUNTER_SPELL", &["objects"], &["unless"], &[]),
-    ("PUT_COUNTERS", &["objects", "kind", "count"], &[], &[]),
+    (
+        "PUT_COUNTERS",
+        &["objects", "kind", "count"],
+        &["divided", "maximumTotal"],
+        &[],
+    ),
     ("REMOVE_COUNTERS", &["objects", "kind", "count"], &[], &[]),
     ("MOVE_COUNTERS", &["from", "to", "kind", "count"], &[], &[]),
     ("PROLIFERATE", &[], &["choice"], &[]),
@@ -739,16 +941,31 @@ const SHAPES: [Shape; 72] = [
         &[["tokenDef", "inline"]],
     ),
     ("CREATE_PREDEFINED_TOKEN", &["kind"], &["count"], &[]),
-    ("CREATE_COPY_TOKEN", &["of"], &["except"], &[]),
+    ("CREATE_COPY_TOKEN", &["of"], &["count", "except"], &[]),
     ("POPULATE", &[], &[], &[]),
-    ("AMASS", &["n"], &[], &[]),
+    ("AMASS", &["n"], &["subtype"], &[]),
     ("INCUBATE", &["n"], &[], &[]),
-    ("COPY_SPELL_OR_ABILITY", &["objects"], &["newTargets"], &[]),
+    (
+        "COPY_SPELL_OR_ABILITY",
+        &["objects"],
+        &["newTargets", "copier"],
+        &[],
+    ),
     ("CHANGE_TARGETS", &["objects"], &["choice"], &[]),
     (
         "CAST_FROM",
         &["objects"],
-        &["withoutPaying", "altCost", "transformed"],
+        &[
+            "withoutPaying",
+            "altCost",
+            "transformed",
+            "exileOnGraveyard",
+            "spendAs",
+            "offer",
+            "spellFilter",
+            "maxSpells",
+            "maxManaValue",
+        ],
         &[],
     ),
     ("TAP_OR_UNTAP", &["objects", "action"], &[], &[]),
@@ -784,18 +1001,23 @@ const SHAPES: [Shape; 72] = [
     (
         "CREATE_DELAYED_TRIGGER",
         &["trigger", "effect", "oneShot"],
-        &["captures"],
+        &["captures", "thisTurn", "duration"],
         &[],
     ),
     ("REFLEXIVE_TRIGGER", &["ifActionTaken", "effect"], &[], &[]),
     ("IF", &["cond", "then"], &["else"], &[]),
     ("FOR_EACH", &["iterator", "body"], &["bind"], &[]),
-    ("REPEAT", &["times", "body"], &[], &[]),
+    ("REPEAT", &["times", "body"], &["withX"], &[]),
     ("REPEAT_WHILE", &["cond", "maxIter", "body"], &[], &[]),
     ("MAY", &["player", "body"], &[], &[]),
     ("UNLESS", &["payer", "cost", "body"], &[], &[]),
     ("CHOOSE_MODE", &["chooser", "min", "max", "modes"], &[], &[]),
-    ("VOTE", &["voters", "choice", "store"], &[], &[]),
+    (
+        "VOTE",
+        &["voters", "choice", "store"],
+        &["controllerFirst"],
+        &[],
+    ),
     ("REMEMBER", &["key", "into"], &[], &[["value", "objects"]]),
     (
         "NATIVE_EFFECT",
@@ -803,6 +1025,46 @@ const SHAPES: [Shape; 72] = [
         &["layers", "ruleKinds"],
         &[],
     ),
+    ("CHOOSE_FROM", &["choice", "bind", "body"], &[], &[]),
+    ("DEAL_DAMAGE_GROUP", &["body"], &[], &[]),
+    ("COPY_COUNTERS", &["objects"], &["from", "kind"], &[]),
+    (
+        "LIBRARY_UNTIL",
+        &["player", "filter", "body"],
+        &["count", "exile", "combined"],
+        &[],
+    ),
+    (
+        "RANDOM_TRIAL",
+        &["player", "action"],
+        &["sides", "modifier", "body"],
+        &[],
+    ),
+    ("CHAOS_ENSUES", &[], &[], &[]),
+    (
+        "REMOVE_SELECTED_COUNTERS",
+        &["objects"],
+        &["kind", "count", "upTo"],
+        &[],
+    ),
+    (
+        "FOLLOW_MOVE",
+        &["bind", "body"],
+        &["before", "controllerBind", "previousBind"],
+        &[],
+    ),
+    ("REMOVE_FROM_COMBAT", &["objects"], &[], &[]),
+    ("EXCHANGE_LIFE", &["first", "second"], &[], &[]),
+    (
+        "REDIRECT_DAMAGE",
+        &["from", "to", "duration"],
+        &["amount"],
+        &[],
+    ),
+    ("CREATE_EMBLEM", &["player", "abilities"], &[], &[]),
+    ("FOLLOW_DAMAGE", &["bind", "body"], &[], &[]),
+    ("BECOME_BLOCKED", &["objects"], &[], &[]),
+    ("PUT_STICKER", &["objects"], &["kind"], &[]),
 ];
 
 /// REQ-DSL-010: removing any one member of a generated instruction's top-level object is

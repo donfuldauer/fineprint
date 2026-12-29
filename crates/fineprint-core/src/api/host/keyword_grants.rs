@@ -10,13 +10,8 @@ use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 
 /// The keywords the host cannot play, and why.
-const UNPLAYABLE: [(&str, &str); 4] = [
-    // CR 702.65a, 702.65b. The two Auras change places at once or not at all.
-    (
-        "AURA_SWAP",
-        "an exchange of an attached Aura with a card in hand",
-    ),
-    // CR 702.193a. The macro cannot carry the effect of the ability.
+const UNPLAYABLE: [(&str, &str); 3] = [
+    // CR 702.193a. A legacy cost-only macro cannot supply an effect.
     ("POWER_UP", "the effect of a power-up ability"),
     // CR 702.178a, 702.186b. The layers have no conditional static ability.
     ("MAX_SPEED", "an ability only while the speed is 4"),
@@ -76,6 +71,17 @@ fn anonymous(v: &Value) -> Value {
     }
 }
 
+fn playable_power_up(params: Option<&Value>) -> bool {
+    let Some(params) = params.filter(|p| p.get("ability").is_some()) else {
+        return false;
+    };
+    let mut k = KeywordInstanceAST::new(AbilityBase::new("check".to_owned()), "POWER_UP");
+    k.params = serde_json::from_value(params.clone()).ok();
+    super::combat::ALL_KEYWORDS.expand(&k).is_ok_and(|e|matches!(e.abilities.first(),
+        Some(fineprint_dsl::ability::AbilityAST::Activated(a)) if !a.effect.is_empty() && super::instructions::unsupported_in_script(&a.effect,a.modes.as_ref()).is_none()
+    ))
+}
+
 /// A search through everything a definition states. A keyword that was searched is not searched
 /// again: its parameters occur in its expansion too, so nested keywords would double the work at
 /// each level, and card data is untrusted.
@@ -125,7 +131,11 @@ impl Search {
     fn keyword(&mut self, name: &str, params: Option<&Value>, depth: usize) -> Option<String> {
         let id = id_of(name);
         if let Some(fault) = fault(&id) {
-            return Some(fault);
+            // CR-127. Only the validated typed body supplies a playable
+            // activation. Still scan it recursively for unsupported grants.
+            if id != "POWER_UP" || !playable_power_up(params) {
+                return Some(fault);
+            }
         }
         let given = params.map(anonymous).unwrap_or_default();
         if !self.seen.insert(format!("{id}{given}")) {

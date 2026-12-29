@@ -115,6 +115,10 @@ fn every_choice_type_samples_legal_answers() {
         (
             P::ChooseTargets {
                 slots: vec![TargetSlot {
+                    distinct_groups: false,
+                    constraint: None,
+                    previous: None,
+                    groups: Vec::new(),
                     min: 1,
                     max: 2,
                     legal: vec![t],
@@ -508,6 +512,10 @@ fn demo_plays_lands_before_spells_and_pays_in_the_window() {
             request(
                 P::ChooseTargets {
                     slots: vec![TargetSlot {
+                        distinct_groups: false,
+                        constraint: None,
+                        previous: None,
+                        groups: Vec::new(),
                         min: 1,
                         max: 1,
                         legal: vec![Target::Player(PlayerId::new(1)), opponent],

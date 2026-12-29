@@ -207,6 +207,19 @@ fn modifications() -> Vec<LayerModification> {
     out.push(LayerModification::AddAbility(ability("y")));
     out.push(LayerModification::RemoveAllAbilities);
     out.push(LayerModification::RemoveKeyword("flying".into()));
+    out.push(LayerModification::ForbidKeyword("flying".into()));
+    out.push(LayerModification::ForbidKeyword("trample".into()));
+    for (name, mana) in [
+        ("a", None),
+        ("b", None),
+        ("a", Some("{1}")),
+        ("a", Some("{G}")),
+    ] {
+        out.push(LayerModification::RemoveAbility {
+            ability_id: name.into(),
+            end_cost: mana.map(|text| fineprint_dsl::mana::ManaCostDSL::parse(text).unwrap()),
+        });
+    }
     out.push(LayerModification::SetPt {
         power: Some(1),
         toughness: None,
@@ -224,6 +237,7 @@ fn modifications() -> Vec<LayerModification> {
         toughness: 1,
     });
     out.push(LayerModification::SwitchPt);
+    out.push(LayerModification::SetSourceController);
     out
 }
 
@@ -238,6 +252,7 @@ fn copy_exceptions() -> Vec<CopyException> {
         CopyException::SetCardTypes(set(["N"])),
         CopyException::SetSubtypes(set(["N"])),
         CopyException::AddSupertypes(set(["N"])),
+        CopyException::RemoveSupertypes(set(["N"])),
         CopyException::AddCardTypes(set(["N"])),
         CopyException::AddSubtypes(set(["N"])),
         CopyException::SetPower(literal(1)),
@@ -340,6 +355,7 @@ fn documented_tags() {
     );
     assert_eq!(encode_to_vec(&LayerModification::RemoveAllAbilities), [13]);
     assert_eq!(encode_to_vec(&LayerModification::SwitchPt), [17]);
+    assert_eq!(encode_to_vec(&LayerModification::SetSourceController), [18]);
     assert_eq!(encode_to_vec(&Affected::SameAsLayer(Layer::L7d)), [2, 10]);
     assert_eq!(encode_to_vec(&ValueSource::CopyOfBackFaceOrMelded), [2]);
     assert_eq!(

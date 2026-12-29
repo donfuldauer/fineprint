@@ -90,6 +90,21 @@ impl Serialize for ReplacementMatch {
 /// What a replacement does instead (REQ-DSL-009): an object chosen by `op`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReplacementOp {
+    /// CR 614.12, 616.1c, 707.5, 707.9. Choose a public object to copy as
+    /// this permanent enters. The exceptions affect its copiable values.
+    CopyEntry {
+        /// The non-targeted battlefield or graveyard candidates.
+        selector: Box<crate::expr::ObjectSelectorAST>,
+        /// Copiable exceptions using the corresponding CREATE_COPY_TOKEN keys.
+        except: Option<BTreeMap<String, Value>>,
+        /// Abilities gained as part of the copy effect (CR 707.9a).
+        grants: Vec<super::AbilityAST>,
+        /// Additional entry counters, not copiable characteristics (CR 707.9e).
+        /// Amounts are positive literals or the entering spell's X.
+        entry_counters: Option<BTreeMap<String, ValueExpressionAST>>,
+        /// The copy enters tapped (CR 707.9e).
+        tapped: Option<bool>,
+    },
     /// `MODIFY_EVENT{set}`: overwrite event fields (non-empty).
     ModifyEvent {
         /// Field values written into the event.
@@ -121,6 +136,7 @@ impl ReplacementOp {
     #[must_use]
     pub const fn name(&self) -> &'static str {
         match self {
+            ReplacementOp::CopyEntry { .. } => "COPY_ENTRY",
             ReplacementOp::ModifyEvent { .. } => "MODIFY_EVENT",
             ReplacementOp::Instead { .. } => "INSTEAD",
             ReplacementOp::Skip => "SKIP",
@@ -141,6 +157,61 @@ impl ReplacementOp {
             ReplacementOp::Instead { instructions } => {
                 check_non_empty(instructions, "INSTEAD instructions")
             }
+            ReplacementOp::CopyEntry {
+                selector,
+                except,
+                grants,
+                entry_counters,
+                ..
+            } => {
+                use crate::expr::{ObjectSelectorAST, Zone};
+                if entry_counters.as_ref().is_some_and(|entries| {
+                    entries.is_empty()
+                        || entries.iter().any(|(name, value)| {
+                            name.trim().is_empty()
+                                || !matches!(
+                                    value,
+                                    ValueExpressionAST::Literal(1..) | ValueExpressionAST::X
+                                )
+                        })
+                }) {
+                    return Err("COPY_ENTRY entryCounters requires counter kinds with positive amounts or X".into());
+                }
+                if !matches!(&**selector,ObjectSelectorAST::Filter(f) if f.count.is_none() && f.ordering.is_none() && matches!(f.zones.as_deref(),Some([Zone::Battlefield|Zone::Graveyard])))
+                {
+                    return Err("COPY_ENTRY requires an unbounded public filter".into());
+                }
+                if grants.iter().any(|a| {
+                    matches!(
+                        a,
+                        super::AbilityAST::Replacement(_) | super::AbilityAST::Spell(_)
+                    )
+                }) {
+                    return Err(
+                        "COPY_ENTRY grants must be permanent abilities without replacements".into(),
+                    );
+                }
+                if let Some(except) = except {
+                    super::common::check_params(except, &[], "COPY_ENTRY exceptions")?;
+                    for (key, v) in except {
+                        let valid = match key.as_str() {
+                            "power" | "toughness" => v.as_i64().is_some(),
+                            "noManaCost" => v.as_bool().is_some(),
+                            "colors" | "supertypes" | "cardTypes" | "subtypes"
+                            | "removeSupertypes" | "addSupertypes" | "addCardTypes"
+                            | "addSubtypes" | "names" => v.as_array().is_some_and(|a| {
+                                !a.is_empty()
+                                    && a.iter().all(|v| v.as_str().is_some_and(|s| !s.is_empty()))
+                            }),
+                            _ => false,
+                        };
+                        if !valid {
+                            return Err(format!("invalid COPY_ENTRY exception {key:?}"));
+                        }
+                    }
+                }
+                Ok(())
+            }
             ReplacementOp::Choose { store, .. } => check_free_str(store, "store"),
             ReplacementOp::Skip | ReplacementOp::Prevent { .. } => Ok(()),
         }
@@ -151,6 +222,54 @@ impl FromJson for ReplacementOp {
     fn from_json(v: &Value) -> JResult<Self> {
         let mut o = Obj::new(v, "replacement op")?;
         let out = match str_of(o.req("op")?, "op")? {
+            "COPY_ENTRY" => {
+                use super::common::{object_of, opt_bool, rest_params};
+                let grants = if let Some(items) = o.opt("grants")? {
+                    // Check before descending. A replacement cannot recursively
+                    // embed another COPY_ENTRY in its own grants.
+                    if !items.as_array().is_some_and(|a| {
+                        a.iter().all(|v| {
+                            matches!(
+                                v.get("kind").and_then(Value::as_str),
+                                Some("KEYWORD" | "TRIGGERED" | "ACTIVATED" | "STATIC")
+                            )
+                        })
+                    }) {
+                        return Err("invalid COPY_ENTRY grants".into());
+                    }
+                    vec_of(items, "COPY_ENTRY grants", true)?
+                } else {
+                    Vec::new()
+                };
+                ReplacementOp::CopyEntry {
+                    selector: Box::new(crate::expr::ObjectSelectorAST::from_json(
+                        o.req("selector")?,
+                    )?),
+                    except: o
+                        .opt("except")?
+                        .map(|v| {
+                            rest_params(
+                                object_of(v, "COPY_ENTRY exceptions")?,
+                                &[],
+                                "COPY_ENTRY exceptions",
+                            )
+                        })
+                        .transpose()?,
+                    grants,
+                    entry_counters: o
+                        .opt("entryCounters")?
+                        .map(|v| {
+                            object_of(v, "COPY_ENTRY entryCounters")?
+                                .iter()
+                                .map(|(kind, value)| {
+                                    Ok((kind.clone(), ValueExpressionAST::from_json(value)?))
+                                })
+                                .collect::<JResult<BTreeMap<_, _>>>()
+                        })
+                        .transpose()?,
+                    tapped: opt_bool(&mut o, "tapped")?,
+                }
+            }
             "MODIFY_EVENT" => ReplacementOp::ModifyEvent {
                 set: filters_from(o.req("set")?, "set", false)?,
             },
@@ -181,6 +300,21 @@ impl Members for ReplacementOp {
         ser_check(self.check())?;
         m.serialize_entry("op", self.name())?;
         match self {
+            ReplacementOp::CopyEntry {
+                selector,
+                except,
+                grants,
+                entry_counters,
+                tapped,
+            } => {
+                m.serialize_entry("selector", selector)?;
+                put_opt(m, "except", except.as_ref())?;
+                if !grants.is_empty() {
+                    m.serialize_entry("grants", grants)?;
+                }
+                put_opt(m, "entryCounters", entry_counters.as_ref())?;
+                put_opt(m, "tapped", tapped.as_ref())
+            }
             ReplacementOp::ModifyEvent { set } => m.serialize_entry("set", set),
             ReplacementOp::Instead { instructions } => {
                 m.serialize_entry("instructions", instructions)

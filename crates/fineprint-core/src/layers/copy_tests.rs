@@ -303,6 +303,7 @@ fn def(id: &str, layout: LayoutBehavior, faces: Vec<CardFaceDSL>) -> CardDefinit
         leader_eligibility: None,
         legalities: BTreeMap::new(),
         digital_only: false,
+        sticker_sheet: None,
         related_tokens: None,
     }
 }
@@ -534,6 +535,24 @@ fn copy1(exception: CopyException) -> Characteristics {
     CopiableValues::plain(creature("test.orig", 3, 3))
         .copy_with(&other("test.own"), &[exception])
         .characteristics
+}
+
+/// REQ-OBJ-002, REQ-LAYER-001. CR 205.3d, 707.9b. Replacing
+/// types and adding types give different copiable subtype sets.
+#[test]
+fn req_layer_001_copies_prune_only_orphaned_subtypes() {
+    let set_artifact = CopyException::SetCardTypes(set(&["Artifact"]));
+    assert!(copy1(set_artifact.clone()).subtypes.is_empty());
+    let keep = CopyException::AddCardTypes(set(&["Artifact"]));
+    assert_eq!(copy1(keep).subtypes, set(&["Bear"]));
+    let base = CopiableValues::plain(creature("test.original", 2, 3));
+    let modification = base.modified(std::slice::from_ref(&set_artifact));
+    assert_eq!(modification.characteristics.subtypes, set(&["Bear"]));
+    let result = base.copy_with(
+        &other("test.host"),
+        &[set_artifact, CopyException::AddCardTypes(set(&["Kindred"]))],
+    );
+    assert_eq!(result.characteristics.subtypes, set(&["Bear"]));
 }
 
 // REQ-OBJ-002; CR 707.9a: a gained ability is appended to the copied abilities.
@@ -3516,4 +3535,22 @@ fn req_layer_001_keyword_cdas_follow_copy_exceptions() {
         r.register(e(2), copy_eff(&next, o(2), 11)).unwrap();
         assert_eq!(eval(&r, &env, o(2)), result, "{exceptions:?}");
     }
+}
+
+#[test]
+fn req_obj_002_remove_supertype_preserves_other_copiable_values() {
+    let copy = CopiableValues::plain(creature("test.synthetic", 3, 3)).copy_with(
+        &other("test.own"),
+        &[
+            CopyException::AddSupertypes(set(&["Snow", "Legendary"])),
+            CopyException::RemoveSupertypes(set(&["Legendary"])),
+            CopyException::GainAbility(ability("copygrant")),
+        ],
+    );
+    let again = copy.copy_with(&other("test.own"), &[]);
+    assert_eq!(again.characteristics.supertypes, set(&["Snow"]));
+    assert_eq!(
+        again.characteristics.abilities,
+        vec![ability("test.synthetic"), ability("copygrant")]
+    );
 }

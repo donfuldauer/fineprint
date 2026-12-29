@@ -127,6 +127,8 @@ pub enum CopyException {
     /// (no change, no pin) by a modification that is not a copy ([`CopiableValues::modified`],
     /// [`modification_effect`]).
     NotCopied(CopiedCharacteristic),
+    /// CR 707.9b: omit only these supertypes, preserving the rest of the set.
+    RemoveSupertypes(BTreeSet<String>),
 }
 
 /// A characteristic a [`CopyException::NotCopied`] names (CR 707.9c).
@@ -306,6 +308,7 @@ pub(super) fn apply_exceptions(
             CopyException::SetSubtypes(s) => c.subtypes.clone_from(s),
             // CR 707.9d last sentence: "in addition to its other types".
             CopyException::AddSupertypes(s) => c.supertypes.extend(s.iter().cloned()),
+            CopyException::RemoveSupertypes(s) => c.supertypes.retain(|name| !s.contains(name)),
             CopyException::AddCardTypes(s) => c.card_types.extend(s.iter().cloned()),
             CopyException::AddSubtypes(s) => c.subtypes.extend(s.iter().cloned()),
             // CR 707.9b, 707.9d: the expression replaces any copied CDA expression.
@@ -322,6 +325,17 @@ pub(super) fn apply_exceptions(
                 }
             }
         }
+    }
+    // CR 205.3d, 707.9b. Finish the copy before dropping orphaned
+    // subtypes. A second exception can restore a parent type. A layer
+    // 1a modification without a copy writes only its specified fields.
+    if own.is_some()
+        && exceptions
+            .iter()
+            .any(|ex| matches!(ex, CopyException::SetCardTypes(_)))
+    {
+        c.subtypes
+            .retain(|s| super::pipeline::accepts_subtype(s, &c.card_types));
     }
     colors_pinned
 }

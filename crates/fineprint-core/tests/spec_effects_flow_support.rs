@@ -58,7 +58,11 @@ pub fn for_each(iterator: EventSubject, bind: Option<&str>, body: Vec<Instructio
 
 /// `REPEAT{times, body}`.
 pub fn repeat(times: ValueExpressionAST, body: Vec<Instruction>) -> Instruction {
-    Instruction::Repeat { times, body }
+    Instruction::Repeat {
+        times,
+        body,
+        with_x: None,
+    }
 }
 
 /// `REPEAT_WHILE{cond, maxIter, body}`.
@@ -72,12 +76,25 @@ pub fn repeat_while(cond: PredicateAST, max_iter: u32, body: Vec<Instruction>) -
 
 /// `MAY{player, body}`.
 pub fn may(player: PlayerSelectorAST, body: Vec<Instruction>) -> Instruction {
-    Instruction::May { player, body }
+    Instruction::May {
+        player,
+        bind: None,
+        body,
+    }
 }
 
 /// `UNLESS{payer, cost, body}`.
 pub fn unless(payer: PlayerSelectorAST, cost: Vec<CostAST>, body: Vec<Instruction>) -> Instruction {
-    Instruction::Unless { payer, cost, body }
+    Instruction::Unless {
+        mandatory: None,
+        first_payer: None,
+        cost_x: None,
+        unpaid_bind: None,
+        if_paid: None,
+        payer,
+        cost,
+        body,
+    }
 }
 
 /// `PAY_LIFE{n}`.
@@ -112,6 +129,7 @@ pub fn choose_mode(
 /// `VOTE{voters, choice, store}`.
 pub fn vote(voters: PlayerSelectorAST, choice: ChoiceSpec, store: &str) -> Instruction {
     Instruction::Vote {
+        controller_first: None,
         voters,
         choice,
         store: store.to_owned(),

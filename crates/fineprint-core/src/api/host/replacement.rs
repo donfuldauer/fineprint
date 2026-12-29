@@ -18,8 +18,16 @@ use fineprint_dsl::ability::{
 use fineprint_dsl::expr::{ObjectSelectorAST, PlayerGroup, ReferenceAST};
 use std::collections::BTreeSet;
 
+mod cohort;
+pub(super) use cohort::valid_extra_tokens;
 mod sba;
 pub(super) use sba::LiveRedirects;
+
+struct MoveChanges<'a> {
+    by: Option<PlayerId>,
+    counters: Option<(String, i64)>,
+    shuffles: &'a mut Vec<PlayerId>,
+}
 
 #[derive(Clone)]
 struct Rule {
@@ -61,7 +69,34 @@ impl Rule {
             EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::SelfRef))
         )
     }
+    fn reveal_and_shuffle(&self) -> bool {
+        self.self_only()
+            && matches!(
+                self.field("to"),
+                Some(Field::Zone(fineprint_dsl::expr::Zone::Library))
+            )
+            && matches!(self.field("revealAndShuffle"), Some(Field::Bool(true)))
+    }
+    fn matches_damage_history(&self, w: &World, target: ObjectId) -> bool {
+        let source = match self.filter("damagedBySourceThisTurn") {
+            None => return true,
+            Some(Field::Bool(true)) => self.source,
+            Some(Field::Name(relation)) if relation == "ATTACHED" => {
+                let Some(crate::permanent::AttachTarget::Permanent(id)) =
+                    w.permanents.attached_to(self.source)
+                else {
+                    return false;
+                };
+                id
+            }
+            _ => return false,
+        };
+        w.source_damaged_this_turn(source, target)
+    }
     fn matches(&self, w: &World, id: ObjectId) -> bool {
+        if !self.matches_damage_history(w, id) {
+            return false;
+        }
         if w.zones.object(id).is_some_and(|o| {
             !w.influence(
                 self.controller,
@@ -80,6 +115,18 @@ impl Rule {
         // CR 614.12. A replacement's affected subject is bound by the
         // event, including an entrant currently on the stack. Only an
         // explicit zone filter restricts the proposed object's residency.
+        // An unconstrained zone means the single object bound by
+        // the event. Do not scan its hidden neighbors (CR 400.2).
+        if let ObjectSelectorAST::Filter(filter) = sel
+            && filter.zones.is_none()
+            && filter.count.is_none()
+            && filter.ordering.is_none()
+            && let Some(predicate) = filter.predicate.as_deref()
+        {
+            return crate::interp::InterpEnv::object(w, id).is_some_and(|object| {
+                crate::interp::eval_predicate_object(w, &ctx, predicate, &object) == Ok(true)
+            });
+        }
         let mut sel = sel.clone();
         if let ObjectSelectorAST::Filter(filter) = &mut sel
             && filter.zones.is_none()
@@ -92,7 +139,23 @@ impl Rule {
     /// Whether an event affecting player `p` is in this rule's scope.
     fn matches_player(&self, w: &World, p: PlayerId) -> bool {
         let affected = match self.ability.matcher.affected {
-            EventSubject::Players(PlayerGroup::AllPlayers) => true,
+            EventSubject::Players(group) => match group {
+                PlayerGroup::AllPlayers => true,
+                PlayerGroup::OtherPlayers => self.controller != p,
+                PlayerGroup::PlayerOnLeft | PlayerGroup::PlayerOnRight => {
+                    crate::interp::resolve_players(
+                        w,
+                        &w.linked_context(self.controller, self.source),
+                        &fineprint_dsl::expr::PlayerSelectorAST::Players(group),
+                    )
+                    .is_ok_and(|resolved| resolved.items.contains(&p))
+                }
+                PlayerGroup::YourTeam => crate::format::paired::allied(&w.game, self.controller, p),
+                PlayerGroup::Teammates => {
+                    self.controller != p
+                        && crate::format::paired::allied(&w.game, self.controller, p)
+                }
+            },
             EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::Controller)) => {
                 self.controller == p
             }
@@ -100,6 +163,9 @@ impl Rule {
         };
         let player = match self.filter("player") {
             Some(Field::Name(v)) if v == "CONTROLLER" => self.controller == p,
+            Some(Field::Name(v)) if v == "OPPONENT" => {
+                crate::casting::CastState::are_opponents(w, self.controller, p)
+            }
             None | Some(Field::Any) => true,
             _ => false,
         };
@@ -117,7 +183,7 @@ pub(super) fn ask(
     ask_with_reason(c, p, source, payload, default, "CR 616.1")
 }
 
-fn ask_with_reason(
+pub(super) fn ask_with_reason(
     c: &mut ChoiceContext<'_>,
     p: PlayerId,
     source: ObjectId,
@@ -231,7 +297,12 @@ fn select<'a>(
     } else {
         player
     };
-    let accepted = r.ability.optional != Some(true)
+    // COPY_ENTRY offers zero or one objects directly, without a second
+    // yes/no question or a mandatory prompt if no candidate exists.
+    let accepted = matches!(
+        r.ability.replace_with.as_slice(),
+        [ReplacementOp::CopyEntry { .. }]
+    ) || r.ability.optional != Some(true)
         || ask(
             choices,
             chooser,
@@ -284,6 +355,75 @@ pub(super) fn has_limited_uses(a: &ReplacementAbilityAST) -> bool {
     a.shield.is_some()
 }
 
+/// CR 615.5. This follow-up is bound to the actual recipient and has no
+/// independent shield, amount, or cost. Reject unrelated event shapes.
+pub(super) fn prevention_counter(a: &ReplacementAbilityAST) -> Option<&str> {
+    use fineprint_dsl::ability::{EventKind, EventSubject, FilterValue};
+    use fineprint_dsl::expr::{ObjectSelectorAST, ReferenceAST};
+    let [
+        ReplacementOp::Prevent { amount: None },
+        ReplacementOp::ModifyEvent { set },
+    ] = a.replace_with.as_slice()
+    else {
+        return None;
+    };
+    if a.matcher.event != EventKind::DamageDealt
+        || a.shield.is_some()
+        || set.len() != 1
+        || !matches!(
+            &a.matcher.affected,
+            EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::SelfRef))
+        )
+    {
+        return None;
+    }
+    match set.get("removeCounter")? {
+        FilterValue::Name(kind) if !kind.trim().is_empty() => Some(kind),
+        _ => None,
+    }
+}
+
+/// CR 614.1c, 614.12. One local choice, multiple distinct counter
+/// kinds. Its binding is consumed before the entry event is committed.
+pub(super) fn counter_modes(
+    a: &ReplacementAbilityAST,
+) -> Option<(&fineprint_dsl::choice::ChoiceSpec, &[String], u64)> {
+    use fineprint_dsl::choice::{ChoiceCandidates, ChoiceKind, ChoiceSpec};
+    use fineprint_dsl::expr::{PlayerSelectorAST, ValueExpressionAST};
+    let [
+        ReplacementOp::Choose { choice, store },
+        ReplacementOp::ModifyEvent { set },
+    ] = a.replace_with.as_slice()
+    else {
+        return None;
+    };
+    let Some(ChoiceCandidates::Enum(labels)) = &choice.candidates else {
+        return None;
+    };
+    let Some(ValueExpressionAST::Literal(n)) = &choice.min else {
+        return None;
+    };
+    let mut expected = ChoiceSpec::new(
+        PlayerSelectorAST::Ref(ReferenceAST::Controller),
+        ChoiceKind::Mode,
+    );
+    expected.min.clone_from(&choice.min);
+    expected.max.clone_from(&choice.min);
+    expected.candidates.clone_from(&choice.candidates);
+    if a.matcher.event != EventKind::Enters
+        || *n < 1
+        || usize::try_from(*n).ok()? >= labels.len()
+        || store != "entry.counterKinds"
+        || **choice != expected
+        || set.len() != 2
+        || !matches!(set.get("counterKindFrom"),Some(Field::Name(key)) if key == store)
+        || !matches!(set.get("counterCount"), Some(Field::Int(1)))
+    {
+        return None;
+    }
+    Some((choice, labels, *n as u64))
+}
+
 /// The replacements among `abilities` of `source` that modify how that permanent itself enters
 /// (CR 614.1c, 614.12), those its keywords stand for included.
 fn own_entry_rules(source: ObjectId, controller: PlayerId, abilities: &[AbilityAST]) -> Vec<Rule> {
@@ -308,16 +448,22 @@ fn own_entry_rules(source: ObjectId, controller: PlayerId, abilities: &[AbilityA
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Entry {
+    // This entry was replaced by a move to the owner's graveyard.
+    unpaid: bool,
     pub(super) controller: Option<PlayerId>,
     pub(super) loyalty_reduction: i64,
     copy: Option<(ObjectId, crate::layers::CopiableValues)>,
     /// It enters with its back face up.
     transformed: bool,
-    values: Vec<(String, String)>,
+    values: Vec<(String, crate::memory::ChoiceValue)>,
     counters: Vec<(String, i64)>,
     counts: BTreeMap<String, i64>,
     /// It enters tapped (CR 110.5b, 614.1d).
     tapped: bool,
+    /// CR 723.3a. It enters with its prepare spell available.
+    prepared: bool,
+    begin_day: bool,
+    grants: Vec<String>,
     /// It is a created token: only a card type among its copiable values gives it intrinsic
     /// counters. For a card, the evaluated types decide alone.
     token: bool,
@@ -326,11 +472,15 @@ pub(super) struct Entry {
 impl Entry {
     /// Whether no replacement changed how the object enters.
     fn is_unchanged(&self) -> bool {
-        self.controller.is_none()
+        !self.unpaid
+            && self.controller.is_none()
             && self.loyalty_reduction == 0
             && self.copy.is_none()
             && !self.transformed
             && !self.tapped
+            && !self.prepared
+            && !self.begin_day
+            && self.grants.is_empty()
             && self.values.is_empty()
             && self.counters.is_empty()
             && self.counts.is_empty()
@@ -543,6 +693,32 @@ impl World {
         };
         let mut added = vec![];
         let mut next = u64::MAX;
+        // CR 701.19c and 704.5g-h. A prohibition does not stop a shield
+        // being created and does not consume it. Evaluate live restrictions
+        // before each destruction batch, including state-based destruction.
+        let shields = registry
+            .ids()
+            .into_iter()
+            .filter_map(|id| {
+                let entry = registry.get(id)?;
+                if entry.description != crate::effects::REGENERATION_SHIELD {
+                    return None;
+                }
+                Some((id, entry.matcher.affected_object?))
+            })
+            .collect::<Vec<_>>();
+        if !shields.is_empty() {
+            let rules = self.live_rules()?;
+            let restrictions = rules.entries(fineprint_dsl::ability::RuleKind::Prohibition);
+            for (id, object) in shields {
+                if restrictions.iter().any(|entry| {
+                    entry.action() == Some("REGENERATE")
+                        && self.combat_selects(entry, "objects", object)
+                }) {
+                    registry.blocked_regeneration.insert(id);
+                }
+            }
+        }
         for rule in self.rules_for(EventKind::Destroyed) {
             let [ReplacementOp::Instead { instructions }] = rule.ability.replace_with.as_slice()
             else {
@@ -665,6 +841,17 @@ impl World {
             })
             .collect();
         let mut sources = self.zones.contents(ZoneId::Battlefield);
+        // CR 122.6, 613.1. A live replacement can be copied,
+        // controlled by another player or removed before placement.
+        let mut live_sources = (matches!(
+            event,
+            EventKind::CountersPut
+                | EventKind::LifeGained
+                | EventKind::ZoneChange
+                | EventKind::TokenCreated
+                | EventKind::Drawn
+        ) && !self.game.effects().is_empty())
+        .then(|| self.evaluated_permanents(&sources));
         sources.extend(self.zones.contents(ZoneId::Stack));
         for player in self.zones.players() {
             let graveyard = self.zones.contents(ZoneId::Graveyard(player));
@@ -681,6 +868,29 @@ impl World {
             let Some(o) = self.zones.object(source) else {
                 continue;
             };
+            // CR 611.2, 614.1. This is a resolved rule, not an ability
+            // granted to the permanent. Face-down and token objects qualify.
+            if event == EventKind::ZoneChange
+                && let Some(p) = self.permanents.get(source)
+                && !p.status().phased_out
+                // Check the type just before the departure. Damage to
+                // a noncreature permanent can precede an animation effect.
+                && (p.designation("exileIfDies").is_some()
+                    || (p.designation("exileIfCreatureDies").is_some()
+                        && self.combat_object(source).is_some_and(|card| card.characteristics.card_types.contains("Creature"))))
+                && let Ok(ability) = serde_json::from_value(serde_json::json!({
+                    "kind":"REPLACEMENT","abilityId":"action.exileIfDies",
+                    "match":{"event":"ZONE_CHANGE","affected":{"ref":"SELF"},
+                       "filters":{"from":"BATTLEFIELD","to":"GRAVEYARD"}},
+                    "replaceWith":[{"op":"MODIFY_EVENT","set":{"to":"EXILE"}}]
+                }))
+            {
+                rules.push(Rule {
+                    source,
+                    controller: p.controller(),
+                    ability,
+                });
+            }
             if (o.zone == ZoneId::Stack && o.face_down)
                 || self
                     .permanents
@@ -689,9 +899,36 @@ impl World {
             {
                 continue;
             }
+            if let Some(values) = &mut live_sources
+                && o.zone == ZoneId::Battlefield
+                && let Some(card) = values
+                    .remove(&source)
+                    .or_else(|| self.combat_object(source))
+            {
+                let mut abilities = card.characteristics.abilities;
+                if event == EventKind::ZoneChange {
+                    abilities.extend(self.unearthed_replacement(source));
+                }
+                for ability in abilities {
+                    if let AbilityAST::Replacement(a) = ability
+                        && a.matcher.event == event
+                        && !has_limited_uses(&a)
+                        && a.base.functions_in.as_ref().is_none_or(|zones| {
+                            zones.contains(&fineprint_dsl::expr::Zone::Battlefield)
+                        })
+                    {
+                        rules.push(Rule {
+                            source,
+                            controller: card.controller.unwrap_or(o.controller),
+                            ability: a,
+                        });
+                    }
+                }
+                continue;
+            }
             let face = if transformed && Some(source) == entrant {
                 self.defs.get(&o.card).and_then(|d| d.faces.get(1))
-            } else if Some(source) == entrant {
+            } else if event == EventKind::Enters && Some(source) == entrant {
                 self.entering_face(source)
             } else {
                 self.face(source)
@@ -704,6 +941,25 @@ impl World {
             let mut extra = vec![];
             if event == EventKind::Enters && Some(source) == entrant {
                 extra = entry_keyword_abilities(&face.abilities);
+                // CR 611.2c, 614.12. A resolving grant can modify
+                // entry of the spell it locked on the stack. Separate
+                // effects grant separate replacements, including two
+                // instances of the same printed ability (CR 614.5).
+                if o.zone == ZoneId::Stack {
+                    use crate::layers::{Affected, EffectOrigin, LayerModification};
+                    for (id, effect) in self.game.effects().iter() {
+                        if matches!(effect.origin, EffectOrigin::Resolved)
+                            && matches!(&effect.affected, Affected::Objects(set) if set.contains(&source))
+                            && let LayerModification::AddAbility(AbilityAST::Replacement(grant)) =
+                                &effect.modification
+                            && grant.matcher.event == EventKind::Enters
+                        {
+                            let mut grant = grant.clone();
+                            grant.base.ability_id = format!("entry.grant.{}", id.get());
+                            extra.push(AbilityAST::Replacement(grant));
+                        }
+                    }
+                }
             }
             if event == EventKind::ZoneChange {
                 extra.extend(self.unearthed_replacement(source));
@@ -762,6 +1018,27 @@ impl World {
             .is_some_and(|p| p.designation("leader").is_some())
     }
 
+    // CR 400.7, 614.1a. Triggers and replacements inspect the same
+    // actual damage records and exact incarnations before a move.
+    pub(super) fn source_damaged_this_turn(&self, source: ObjectId, object: ObjectId) -> bool {
+        self.events
+            .log()
+            .batches()
+            .iter()
+            .rev()
+            .take_while(|batch| batch.turn == self.game.turn().turn_number())
+            .flat_map(|batch| &batch.events)
+            .any(|record| {
+                matches!(*record.instance.event(),
+                GameEvent::Damage {
+                    source: Some(id),
+                    target: crate::events::DamageTarget::Object(target),
+                    amount,
+                    ..
+                } if id == source && target == object && amount > 0)
+            })
+    }
+
     /// Whether the zone-change ability `r` functions for a move out of a zone of kind `from`,
     /// whatever its destination. `spell` is the moving object where it can be a spell.
     fn zone_rule_runs(&self, r: &Rule, spell: Option<ObjectId>, from: ZoneKind) -> bool {
@@ -808,13 +1085,17 @@ impl World {
         mut request: MoveRequest,
         cause: ZoneChangeCause,
         refused: &mut BTreeMap<ObjectId, ZoneKind>,
+        changes: &mut MoveChanges<'_>,
     ) -> Result<Option<MoveRequest>, Interrupt> {
         let Some(object) = self.zones.object(id).copied() else {
             return Ok(Some(request));
         };
         let signature = self.play.command.signatures.contains_key(&object.card);
         let leader = self.is_leader(id) && self.parts(id).len() == 1;
-        let rules = self.rules_for(EventKind::ZoneChange);
+        // A card that replaces its own move can function in its old zone,
+        // even in a hand or library. Do not scan unrelated hidden cards.
+        let rules = self.rules_for_entrant(EventKind::ZoneChange, Some(id), false);
+        let mut disclosed = false;
         let mut used = BTreeSet::new();
         let mut declined = BTreeSet::new();
         let player = self
@@ -838,6 +1119,16 @@ impl World {
                         || declined.contains(&key)
                         || !r.matches(self, id)
                         || !self.zone_rule_runs(r, Some(id), object.zone.kind())
+                    {
+                        return false;
+                    }
+                    if let Some(field) = r.filter("opposingDiscard")
+                        && !(matches!(field, Field::Bool(true))
+                            && cause == ZoneChangeCause::Discard
+                            && r.self_only()
+                            && changes.by.is_some_and(|p| {
+                                crate::casting::CastState::are_opponents(self, object.owner, p)
+                            }))
                     {
                         return false;
                     }
@@ -910,12 +1201,35 @@ impl World {
                         continue;
                     }
                 };
+                if r.reveal_and_shuffle() {
+                    // CR 701.20d, 701.24c. The reveal precedes the move.
+                    // Shuffle even if another replacement changes it.
+                    self.show_action_object(id)?;
+                    changes.shuffles.push(object.owner);
+                    disclosed = true;
+                    if object.zone == ZoneId::Library(object.owner) {
+                        // CR 701.24a. No new zone or second move.
+                        return Ok(None);
+                    }
+                }
                 if request.to != to {
                     refused.remove(&id);
                     declined.clear();
+                    changes.counters = None;
+                }
+                if to == ZoneKind::Battlefield
+                    && r.filter("opposingDiscard").is_some()
+                    && let (Some(Field::Name(kind)), Some(Field::Int(n))) =
+                        (r.field("entryKind"), r.field("entryCount"))
+                    && *n > 0
+                {
+                    changes.counters = Some((kind.clone(), *n));
                 }
                 request = MoveRequest::new(to);
             }
+        }
+        if disclosed && matches!(object.zone, ZoneId::Hand(_)) && request.to == ZoneKind::Library {
+            self.play.hooks.revealed_shuffles.insert(id);
         }
         Ok(Some(request))
     }
@@ -931,6 +1245,35 @@ impl World {
                 .any(|r| r.matches_player(self, p))
     }
 
+    // CR 121.2, 121.6, 504.1. A skipped draw is not a drawn card.
+    // A second draw step resets the exception, as does a shared team's
+    // other member drawing their own first card.
+    pub(super) fn first_in_own_draw_step(&self, p: PlayerId) -> bool {
+        if self.events.step() != Some(Step::Draw) || !crate::interp::InterpEnv::is_active(self, p) {
+            return false;
+        }
+        for item in self
+            .events
+            .log()
+            .batches()
+            .iter()
+            .rev()
+            .flat_map(|batch| batch.events.iter().rev())
+        {
+            match (item.instance.event(), &item.outcome) {
+                (GameEvent::Draw { player }, crate::events::Outcome::ZoneChange(_))
+                    if *player == p =>
+                {
+                    return false;
+                }
+                (GameEvent::StepBegins { step }, _) => return *step == Step::Draw,
+                (GameEvent::PhaseBegins { .. } | GameEvent::TurnBegins { .. }, _) => return false,
+                _ => (),
+            }
+        }
+        false
+    }
+
     // CR 121.6. A replacement completes before the next draw, without
     // generating an artificial draw for the card put into the player's hand.
     fn replace_draw(
@@ -943,8 +1286,14 @@ impl World {
         let mut pool: Vec<_> = rules
             .iter()
             .filter(|r| {
-                if !r.matches_player(self, p) {
+                if !r.matches_player(self, p)
+                    || (matches!(r.filter("exceptFirstDraw"), Some(Field::Bool(true)))
+                        && self.first_in_own_draw_step(p))
+                {
                     return false;
+                }
+                if matches!(r.ability.replace_with.as_slice(), [ReplacementOp::Skip]) {
+                    return self.rule_condition_holds(r);
                 }
                 if let Some(Field::Int(n)) = r.field("dredge") {
                     return *n > 0 && usize::try_from(*n).is_ok_and(|n| library.len() >= n);
@@ -963,6 +1312,9 @@ impl World {
             if !accepted {
                 pool.retain(|r| !std::ptr::eq(*r, rule));
                 continue;
+            }
+            if matches!(rule.ability.replace_with.as_slice(), [ReplacementOp::Skip]) {
+                return Ok(Some(vec![]));
             }
             // CR 121.6b, 614.11a. The whole replacement is completed before the next draw.
             if let [ReplacementOp::Instead { instructions }] = rule.ability.replace_with.as_slice()
@@ -1021,6 +1373,225 @@ impl World {
         Ok(None)
     }
 
+    // CR 111.2, 614.5, 614.12. Unconditional multiplicative changes
+    // commute. Determine the entire cohort on the pre-event board before
+    // issuing identities. No token can multiply its simultaneous siblings.
+    pub(super) fn multiply_tokens(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        batch: EventBatch,
+        fixed: &mut BTreeMap<CardId, crate::permanent::AttachTarget>,
+    ) -> Result<EventBatch, Interrupt> {
+        use crate::choice::{WorkLimit, WorkLimitKind};
+        if !batch
+            .events()
+            .iter()
+            .any(|e| matches!(e.event(), GameEvent::CreateToken { .. }))
+        {
+            return Ok(batch);
+        }
+        let rules=self.rules_for(EventKind::TokenCreated).into_iter().filter(|rule|{
+            self.rule_condition_holds(rule) && (
+                (rule.token_template() && valid_extra_tokens(&rule.ability))
+                || (rule.ability.optional!=Some(true)
+                    && matches!(rule.ability.replace_with.as_slice(),[ReplacementOp::ModifyEvent{set}] if set.len()==1)
+                    && rule.ability.matcher.filters.iter().flatten().all(|(key,v)|matches!((key.as_str(),v),("creature"|"effect",Field::Bool(true)))))
+            )
+        }).collect::<Vec<_>>();
+        if rules.is_empty() {
+            return Ok(batch);
+        }
+        let (batch, counts) = if rules.iter().any(Rule::token_template) {
+            self.extra_cohort(choices, batch, &rules)?
+        } else {
+            let mut counts = Vec::with_capacity(batch.len());
+            let mut total = 0u64;
+            let limit = crate::effects::MAX_REPEATED_EVENTS as u64;
+            for event in batch.events() {
+                let mut count = 1u64;
+                if let GameEvent::CreateToken {
+                    owner,
+                    card,
+                    controller,
+                } = event.event()
+                {
+                    for rule in &rules {
+                        if !rule.matches_player(self, controller.unwrap_or(*owner))
+                        // CR 614.16 also covers tokens generated by an
+                        // earlier replacement of a non-effect event.
+                        || (rule.filter("effect").is_some()
+                            && self.play.hooks.current.is_none()
+                            && event.applied_effects().is_empty())
+                        {
+                            continue;
+                        }
+                        if rule.filter("creature").is_some() {
+                            let back = self
+                                .play
+                                .hooks
+                                .token_copies
+                                .get(card)
+                                .is_some_and(|(_, back)| *back);
+                            let Some(face) = self
+                                .defs
+                                .get(card)
+                                .and_then(|def| def.faces.get(usize::from(back)))
+                            else {
+                                return Err(unsupported("missing token definition"));
+                            };
+                            if !face.card_types.iter().any(|kind| kind == "Creature") {
+                                continue;
+                            }
+                        }
+                        if let Some(Field::Int(n)) = rule.field("multiply")
+                            && *n > 1
+                        {
+                            count = count.saturating_mul(*n as u64);
+                        }
+                    }
+                    total = total.saturating_add(count);
+                    if total > limit {
+                        return Err(WorkLimit::new(WorkLimitKind::TokenCount, total, limit)
+                            .of_instruction("CREATE_TOKEN")
+                            .into());
+                    }
+                }
+                counts.push(count);
+            }
+            (batch, counts)
+        };
+        if counts.iter().all(|&n| n == 1) {
+            return Ok(batch);
+        }
+        let total = batch
+            .events()
+            .iter()
+            .zip(&counts)
+            .filter(|(ev, _)| matches!(ev.event(), GameEvent::CreateToken { .. }))
+            .map(|(_, n)| *n as usize)
+            .sum();
+        self.check_objects(total)?;
+        let mut expanded = Vec::new();
+        for (event, n) in batch.events().iter().zip(counts) {
+            expanded.push(event.clone());
+            let GameEvent::CreateToken {
+                owner,
+                card,
+                controller,
+            } = event.event()
+            else {
+                continue;
+            };
+            for _ in 1..n {
+                let def = self
+                    .defs
+                    .get(card)
+                    .cloned()
+                    .ok_or_else(|| unsupported("missing token definition"))?;
+                let new = self.issue_token(def)?;
+                if let Some(values) = self.play.hooks.token_copies.get(card).cloned() {
+                    self.play.hooks.token_copies.insert(new, values);
+                }
+                if self.events.markers().is_double_faced_copy(*card) {
+                    self.events.markers_mut().mark_double_faced_copy(new);
+                }
+                if let Some(target) = fixed.get(card).copied() {
+                    fixed.insert(new, target);
+                }
+                expanded.push(
+                    EventInstance::new(GameEvent::CreateToken {
+                        owner: *owner,
+                        card: new,
+                        controller: *controller,
+                    })
+                    .with_applied(event.applied_effects().clone()),
+                );
+            }
+        }
+        Ok(EventBatch::new(expanded))
+    }
+
+    // CR 119.9, 120.3f, 614.5, 616.1. Compile only while a gain is
+    // pending. The same bus orders replacement choices for direct gains
+    // and the one gain per lifelink source in a simultaneous damage batch.
+    pub(super) fn gain_effects(
+        &self,
+        batch: &EventBatch,
+        registry: &mut crate::replacement::ReplacementRegistry,
+    ) -> Result<Vec<fineprint_base::ids::EffectId>, Interrupt> {
+        use crate::replacement::{
+            Action, AmountOp, BusEventKind, EventMatcher, Modification, ReplacementEffect,
+        };
+        use fineprint_base::ids::EffectId;
+        let players = batch
+            .events()
+            .iter()
+            .filter_map(|e| match e.event() {
+                GameEvent::LifeChange { player, delta } if *delta > 0 => Some(*player),
+                _ => None,
+            })
+            .collect::<BTreeSet<_>>();
+        let mut ids = Vec::new();
+        if players.is_empty() {
+            return Ok(ids);
+        }
+        let mut next = u64::MAX;
+        for rule in self.rules_for(EventKind::LifeGained) {
+            if rule.ability.optional == Some(true)
+                || !self.rule_condition_holds(&rule)
+                || rule
+                    .ability
+                    .matcher
+                    .filters
+                    .as_ref()
+                    .is_some_and(|m| !m.is_empty())
+            {
+                continue;
+            }
+            let [ReplacementOp::ModifyEvent { set }] = rule.ability.replace_with.as_slice() else {
+                continue;
+            };
+            if set.len() != 1 {
+                continue;
+            }
+            let change = match set
+                .first_key_value()
+                .map(|(key, value)| (key.as_str(), value))
+            {
+                Some(("add", Field::Int(n))) => AmountOp::Add(*n),
+                Some(("multiply", Field::Int(n))) if *n >= 0 => AmountOp::Mul(*n),
+                Some(("amount", Field::Int(n))) if *n >= 0 => AmountOp::Set(*n),
+                _ => continue,
+            };
+            for &player in &players {
+                if !rule.matches_player(self, player) {
+                    continue;
+                }
+                while registry.get(EffectId::new(next)).is_some() {
+                    next = next
+                        .checked_sub(1)
+                        .ok_or_else(|| failure("life adjustment ids exhausted".into()))?;
+                }
+                let id = EffectId::new(next);
+                let matcher = EventMatcher {
+                    affected_player: Some(player),
+                    ..EventMatcher::new(BusEventKind::LifeChange)
+                };
+                let effect = ReplacementEffect::new(
+                    id,
+                    matcher,
+                    Action::Modify(Modification::Amount(change)),
+                )
+                .with_source(rule.source)
+                .with_description(rule.ability.base.ability_id.clone());
+                registry.add(effect).map_err(|e| failure(e.to_string()))?;
+                registry.gain_only.insert(id);
+                ids.push(id);
+            }
+        }
+        Ok(ids)
+    }
+
     // CR 616.1. An optional multiplier can be declined. A zero multiplier
     // leaves no counters to replace. Consume each offer only for this event.
     fn replace_counters(
@@ -1034,7 +1605,18 @@ impl World {
         let mut pool: Vec<_> = rules
             .iter()
             .filter(|r| {
-                matches!(r.field("multiply"),Some(Field::Int(n)) if *n>=0)
+                (matches!(r.field("multiply"),Some(Field::Int(n)) if *n>=0)
+                    || matches!(r.field("add"), Some(Field::Int(_))))
+                    && self.rule_condition_holds(r)
+                    && r.filter("byPlayer").is_none_or(|field| match field {
+                        Field::Any => true,
+                        Field::Predicate(test) => self.play.hooks.counter_actor.is_some_and(|p| {
+                            let ctx = self.linked_context(r.controller, r.source);
+                            crate::interp::eval_predicate_player(self, &ctx, test, p)
+                                .unwrap_or(false)
+                        }),
+                        _ => false,
+                    })
                     && match target {
                         CounterTarget::Object(id) => r.matches(self, id),
                         CounterTarget::Player(p) => r.matches_player(self, p),
@@ -1068,11 +1650,18 @@ impl World {
                 break;
             };
             pool.retain(|r| !std::ptr::eq(*r, rule));
-            if accepted && let Some(Field::Int(n)) = rule.field("multiply") {
-                *amount = amount.checked_mul(*n).unwrap_or_else(|| {
-                    self.report_number();
-                    i64::MAX
-                });
+            if accepted {
+                let next = match (rule.field("multiply"), rule.field("add")) {
+                    (Some(Field::Int(n)), None) => amount.checked_mul(*n),
+                    (None, Some(Field::Int(n))) => amount.checked_add(*n),
+                    _ => return Err(unsupported("counter amount modification")),
+                };
+                *amount = next
+                    .unwrap_or_else(|| {
+                        self.report_number();
+                        i64::MAX
+                    })
+                    .max(0);
             }
         }
         Ok(())
@@ -1116,7 +1705,11 @@ impl World {
         batch: EventBatch,
         entries: &mut Vec<(CardId, Entry)>,
         refused: &mut BTreeMap<ObjectId, ZoneKind>,
+        shuffles: &mut Vec<PlayerId>,
     ) -> Result<EventBatch, Interrupt> {
+        // Prevent this attribution from leaking to payments or moves
+        // made by replacements during this batch.
+        let discard_by = self.play.hooks.discard_actor.take();
         // CR 101.3, 400.7. What happens instead of one event can move the object of another
         // event of this batch, whose own move then can't be carried out.
         let live: BTreeMap<ObjectId, CardId> = batch
@@ -1134,7 +1727,7 @@ impl World {
         };
         let mut events = Vec::new();
         for instance in batch.events() {
-            if gone(self, instance.event()) {
+            if gone(self, instance.event()) || !self.permits_counter_event(instance.event()) {
                 continue;
             }
             let proposed = match instance.event() {
@@ -1160,7 +1753,13 @@ impl World {
                         request,
                         cause,
                     } => {
-                        let Some(updated) = self.redirect(c, *object, *request, *cause, refused)?
+                        let mut changes = MoveChanges {
+                            by: discard_by,
+                            counters: None,
+                            shuffles,
+                        };
+                        let Some(updated) =
+                            self.redirect(c, *object, *request, *cause, refused, &mut changes)?
                         else {
                             continue;
                         };
@@ -1171,13 +1770,45 @@ impl World {
                             && let Some(record) = self.zones.object(*object).copied()
                             && record.zone != ZoneId::Battlefield
                         {
-                            let plan = self.plan_entry(
-                                c,
-                                *object,
-                                request.controller.unwrap_or(record.owner),
-                            )?;
-                            request.controller = plan.controller.or(request.controller);
-                            entries.push((record.card, plan));
+                            let controller = request.controller.unwrap_or(record.owner);
+                            let plan = if live.len() > 1 || changes.counters.is_some() {
+                                self.plan_entry_excluding(
+                                    c,
+                                    *object,
+                                    controller,
+                                    Some(&live),
+                                    changes.counters,
+                                )?
+                            } else {
+                                self.plan_entry(c, *object, controller)?
+                            };
+                            if plan.unpaid {
+                                // CR 614.6. No entry, including any of its earlier
+                                // changes, occurs. Recheck the new destination.
+                                if record.zone.kind() == ZoneKind::Graveyard {
+                                    continue;
+                                }
+                                *cause = ZoneChangeCause::Other;
+                                let Some(next) = self.redirect(
+                                    c,
+                                    *object,
+                                    MoveRequest::new(ZoneKind::Graveyard),
+                                    *cause,
+                                    refused,
+                                    &mut MoveChanges {
+                                        by: None,
+                                        counters: None,
+                                        shuffles,
+                                    },
+                                )?
+                                else {
+                                    continue;
+                                };
+                                *request = next;
+                            } else {
+                                request.controller = plan.controller.or(request.controller);
+                                entries.push((record.card, plan));
+                            }
                         }
                     }
                     GameEvent::AddCounters {
@@ -1186,6 +1817,9 @@ impl World {
                         kind,
                     } => {
                         self.replace_counters(c, *target, kind, amount)?;
+                        if *amount == 0 {
+                            continue;
+                        }
                     }
                     _ => {}
                 }
@@ -1293,6 +1927,270 @@ impl World {
         Ok(selected.len() as i64)
     }
 
+    // CR 111.5, 614.13a, 616.1g. A copied payment on a token's
+    // face must be paid before publication of its creation. Each extra
+    // token made by a multiplier makes a separate choice.
+    pub(super) fn token_entry_prices(
+        &mut self,
+        c: &mut ChoiceContext<'_>,
+        batch: EventBatch,
+    ) -> Result<EventBatch, Interrupt> {
+        let mut prices = BTreeMap::new();
+        for event in batch.events() {
+            let GameEvent::CreateToken {
+                card,
+                owner,
+                controller,
+            } = event.event()
+            else {
+                continue;
+            };
+            let back = self
+                .play
+                .hooks
+                .token_copies
+                .get(card)
+                .is_some_and(|(_, back)| *back);
+            let Some(face) = self
+                .defs
+                .get(card)
+                .and_then(|d| d.faces.get(usize::from(back)))
+            else {
+                continue;
+            };
+            for ability in &face.abilities {
+                if let AbilityAST::Replacement(a) = ability
+                    && a.matcher.event == EventKind::Enters
+                    && matches!(
+                        a.matcher.affected,
+                        EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::SelfRef))
+                    )
+                    && let [ReplacementOp::ModifyEvent { set }] = a.replace_with.as_slice()
+                    && set.contains_key("entryPayment")
+                    && prices
+                        .insert(*card, (controller.unwrap_or(*owner), set.clone()))
+                        .is_some()
+                {
+                    return Err(unsupported("multiple token entry payments"));
+                }
+            }
+        }
+        if prices.is_empty() {
+            return Ok(batch);
+        }
+        let moving = batch
+            .events()
+            .iter()
+            .filter_map(|e| match e.event() {
+                GameEvent::ZoneChange { object, .. } => {
+                    Some((*object, self.zones.object(*object)?.card))
+                }
+                _ => None,
+            })
+            .collect();
+        let mut events = Vec::new();
+        for event in batch.events() {
+            if let GameEvent::CreateToken { card, .. } = event.event()
+                && let Some((payer, fields)) = prices.get(card)
+            {
+                let copies = std::mem::take(&mut self.play.hooks.token_copies);
+                let result = self.pay_entry_price(c, *payer, None, fields, Some(&moving));
+                self.play.hooks.token_copies = copies;
+                if !result? {
+                    self.play.hooks.token_copies.remove(card);
+                    continue;
+                }
+            }
+            events.push(event.clone());
+        }
+        Ok(EventBatch::new(events))
+    }
+
+    // CR 118.12, 614.12a, 614.13a. Determine all eligible objects
+    // before asking. Never sacrifice a partial group or choose a card
+    // that is changing zones in the simultaneous batch.
+    fn pay_entry_price(
+        &mut self,
+        c: &mut ChoiceContext<'_>,
+        controller: PlayerId,
+        object: Option<ObjectId>,
+        fields: &BTreeMap<String, Field>,
+        moving: Option<&BTreeMap<ObjectId, CardId>>,
+    ) -> Result<bool, Interrupt> {
+        use crate::casting::{CostAction, CostHost};
+        use fineprint_dsl::{
+            choice::{ChoiceKind, ChoiceSpec},
+            expr::{PlayerSelectorAST, SelectorFilter, Zone},
+        };
+        let (
+            Some(Field::Name(action)),
+            Some(Field::Int(n)),
+            Some(Field::Predicate(test)),
+            Some(Field::Bool(optional)),
+        ) = (
+            fields.get("entryPayment"),
+            fields.get("paymentCount"),
+            fields.get("paymentFilter"),
+            fields.get("mayDecline"),
+        )
+        else {
+            return Err(unsupported("invalid entry price"));
+        };
+        let count = usize::try_from(*n)
+            .ok()
+            .filter(|&n| n > 0)
+            .ok_or_else(|| unsupported("invalid entry price count"))?;
+        let (action, zone) = match action.as_str() {
+            "SACRIFICE" => (CostAction::Sacrifice, Zone::Battlefield),
+            "DISCARD" => (CostAction::Discard { random: false }, Zone::Hand),
+            _ => return Err(unsupported("unknown entry payment")),
+        };
+        let selector = ObjectSelectorAST::Filter(SelectorFilter {
+            zones: Some(vec![zone]),
+            count: None,
+            ordering: None,
+            predicate: Some(Box::new(test.clone())),
+        });
+        let mut ctx = crate::interp::EvalContext::new(controller);
+        ctx.source = object;
+        // A proposed token has no object id yet. Its filter is independent
+        // of SELF and no synthetic identity may appear on the request.
+        let source = object.unwrap_or(ObjectId::new(0));
+        let mut candidates = self.eligible(controller, source, &action, Some(&selector));
+        candidates
+            .retain(|id| Some(*id) != object && moving.is_none_or(|batch| !batch.contains_key(id)));
+        if candidates.len() < count {
+            return Ok(false);
+        }
+        let mut spec = ChoiceSpec::new(
+            PlayerSelectorAST::Ref(ReferenceAST::Controller),
+            ChoiceKind::Objects,
+        );
+        let private = zone == Zone::Hand;
+        if private {
+            spec.hidden = Some(true);
+        }
+        if *optional && count > 1 {
+            return Err(unsupported("entry price needs a single optional object"));
+        }
+        let objects = crate::effects::choose_objects(
+            self,
+            c,
+            &ctx,
+            crate::effects::ObjectChoice {
+                spec: Some(&spec),
+                default_chooser: controller,
+                candidates,
+                min: if *optional { 0 } else { count },
+                max: count,
+                cr: "CR 614.13a",
+            },
+        )?;
+        if objects.len() != count {
+            return Ok(false);
+        }
+        Ok(self
+            .apply_with_replacements(controller, source, &action, &objects, Some(c))?
+            .is_ok())
+    }
+
+    // CR 614.12, 701.20. Eligibility is private. Only the selected
+    // card is revealed. The entering card is already being played.
+    fn reveal_on_entry(
+        &mut self,
+        c: &mut ChoiceContext<'_>,
+        controller: PlayerId,
+        object: ObjectId,
+        filter: &fineprint_dsl::expr::PredicateAST,
+    ) -> Result<bool, Interrupt> {
+        use crate::interp::InterpEnv;
+        use fineprint_dsl::{
+            choice::{ChoiceKind, ChoiceSpec},
+            expr::PlayerSelectorAST,
+        };
+        let ctx = self.linked_context(controller, object);
+        let mut candidates = Vec::new();
+        for id in self.zones.contents(ZoneId::Hand(controller)) {
+            if id == object {
+                continue;
+            }
+            let card = self
+                .object(id)
+                .ok_or_else(|| failure("missing reveal candidate".into()))?;
+            if crate::interp::eval_predicate_object(self, &ctx, filter, &card)
+                .map_err(|e| broken(format!("entry reveal: {e:?}")))?
+            {
+                candidates.push(id);
+            }
+        }
+        let mut spec = ChoiceSpec::new(
+            PlayerSelectorAST::Ref(ReferenceAST::Controller),
+            ChoiceKind::Objects,
+        );
+        spec.hidden = Some(true);
+        let selected = crate::effects::choose_objects(
+            self,
+            c,
+            &ctx,
+            crate::effects::ObjectChoice {
+                spec: Some(&spec),
+                default_chooser: controller,
+                candidates,
+                min: 0,
+                max: 1,
+                cr: "CR 614.12",
+            },
+        )?;
+        if let Some(&id) = selected.first() {
+            self.show_action_object(id)?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    // CR 614.12. These values refer to the pre-move world, not the
+    // prospective permanent after it and its batch have already entered.
+    fn entry_match_count(
+        &self,
+        controller: PlayerId,
+        object: ObjectId,
+        zone: fineprint_dsl::expr::Zone,
+        filter: &fineprint_dsl::expr::PredicateAST,
+        aggregate: (Option<&Field>, Option<&Field>, Option<&Field>),
+    ) -> Result<i64, Interrupt> {
+        use fineprint_dsl::expr::{AggregateAttr, AggregateOp, ValueExpressionAST};
+        let selector = ObjectSelectorAST::Filter(fineprint_dsl::expr::SelectorFilter {
+            zones: Some(vec![zone]),
+            count: None,
+            ordering: None,
+            predicate: Some(Box::new(filter.clone())),
+        });
+        let ctx = self.linked_context(controller, object);
+        let value = match aggregate {
+            (None, None, None) => ValueExpressionAST::Count(Box::new(selector)),
+            (Some(Field::Name(op)), Some(Field::Name(attr)), kind) => {
+                ValueExpressionAST::Aggregate {
+                    op: AggregateOp::from_wire(op)
+                        .ok_or_else(|| unsupported("entry counter aggregate"))?,
+                    attr: AggregateAttr::from_wire(attr)
+                        .ok_or_else(|| unsupported("entry counter attribute"))?,
+                    color: None,
+                    counter_kind: match kind {
+                        None => None,
+                        Some(Field::Name(k)) if attr == "COUNTERS" && !k.trim().is_empty() => {
+                            Some(k.clone())
+                        }
+                        _ => return Err(unsupported("entry counter source kind")),
+                    },
+                    selector: Box::new(selector),
+                }
+            }
+            _ => return Err(unsupported("incomplete entry counter aggregate")),
+        };
+        crate::interp::eval_value(self, &ctx, &value)
+            .map_err(|e| broken(format!("entry counter candidates: {e:?}")))
+    }
+
     fn choose_chapter(
         &self,
         c: &mut ChoiceContext<'_>,
@@ -1355,9 +2253,77 @@ impl World {
         object: ObjectId,
         controller: PlayerId,
     ) -> Result<Entry, Interrupt> {
+        self.plan_entry_excluding(c, object, controller, None, None)
+    }
+
+    fn plan_entry_excluding(
+        &mut self,
+        c: &mut ChoiceContext<'_>,
+        object: ObjectId,
+        controller: PlayerId,
+        moving: Option<&BTreeMap<ObjectId, CardId>>,
+        discard_counters: Option<(String, i64)>,
+    ) -> Result<Entry, Interrupt> {
         let rules = self.rules_for_entrant(EventKind::Enters, Some(object), false);
-        let entry = Planning::new(object, controller, rules, false);
-        Ok(self.advance_entry(c, entry, None, Advance::Finish)?.0.plan)
+        let mut entry = Planning::new(object, controller, rules, false);
+        // CR 614.12. Start with the instructions of the moving effect.
+        // Other entries produced while replacing this event remain separate.
+        if let Some(seed) = &self.play.hooks.entering
+            && seed.origins.contains(&object)
+        {
+            entry.plan.counters.clone_from(&seed.counters);
+            entry.plan.tapped = seed.tapped;
+        }
+        // The spell or activated ability supplies the initial status.
+        // Subsequent replacements can still make the entrant untapped.
+        entry.plan.tapped |= self.play.sneak.get(&object).is_some_and(Option::is_some)
+            || self.play.stack.last().is_some_and(|ability| {
+                matches!(ability.kind, crate::resolve::EntryKind::Activated)
+                    && ability.source == Some(object)
+                    && self
+                        .play
+                        .sneak
+                        .get(&ability.id)
+                        .is_some_and(Option::is_some)
+            });
+        entry.plan.counters.extend(discard_counters);
+        Ok(self
+            .advance_entry(c, entry, None, Advance::Finish, moving)?
+            .0
+            .plan)
+    }
+
+    // CR 613.1f, 611.2a. An ability acquired on entry is a layer-six
+    // effect, independent of its accompanying counters or copiable values.
+    fn grant_entry_keyword(&mut self, id: ObjectId, keyword: &str) -> Result<(), Interrupt> {
+        use crate::layers::{Affected, ContinuousEffect, LayerModification};
+        let controller = self
+            .permanents
+            .get(id)
+            .ok_or_else(|| failure("missing entrant".into()))?
+            .controller();
+        let timestamp = self
+            .game
+            .stamp_resolved_effect()
+            .map_err(|e| failure(e.to_string()))?;
+        self.game
+            .register_effect(
+                ContinuousEffect {
+                    source: Some(id),
+                    controller,
+                    timestamp,
+                    layer: fineprint_dsl::ability::Layer::L6,
+                    is_cda: false,
+                    origin: crate::layers::EffectOrigin::Resolved,
+                    affected: Affected::Objects([id].into()),
+                    modification: LayerModification::AddAbility(
+                        crate::layers::keyword_counter_ability(keyword),
+                    ),
+                },
+                None,
+            )
+            .map_err(|e| failure(e.to_string()))?;
+        Ok(())
     }
 
     /// CR 614.12. The world as it would be with `object` on the battlefield under `controller`
@@ -1411,6 +2377,24 @@ impl World {
                 .set_tapped(entrant, true)
                 .map_err(|e| failure(e.to_string()))?;
         }
+        if plan.begin_day
+            && matches!(
+                projected.play.day_night,
+                None | Some(crate::designations::DayNight::Neither)
+            )
+        {
+            projected.play.day_night = Some(crate::designations::DayNight::Day);
+        }
+        if plan.prepared {
+            projected
+                .permanents
+                .set_designation(
+                    entrant,
+                    crate::layouts::PREPARED_DESIGNATION,
+                    crate::state::DesignationValue::Flag,
+                )
+                .map_err(|e| failure(e.to_string()))?;
+        }
         if let Some((_, values)) = &plan.copy {
             projected.install_entry_copy(entrant, values)?;
         }
@@ -1423,6 +2407,9 @@ impl World {
                     .stamp_object(id, crate::layers::StampReason::EntersZone)
                     .map_err(|e| failure(e.to_string()))?;
             }
+        }
+        for name in &plan.grants {
+            projected.grant_entry_keyword(entrant, name)?;
         }
         // What is left out is reported when the object enters, not for this projection.
         projected.game =
@@ -1445,6 +2432,7 @@ impl World {
         entry: Planning,
         mut base: Option<&mut World>,
         until: Advance,
+        moving: Option<&BTreeMap<ObjectId, CardId>>,
     ) -> Result<(Planning, bool), Interrupt> {
         let Planning {
             object,
@@ -1484,43 +2472,62 @@ impl World {
             // What needs no projection comes first, so that an entry nothing can modify
             // costs no snapshot.
             let sources = base.as_deref().unwrap_or(&*self);
-            let mut pool: Vec<_> = rules
-                .iter()
-                .filter(|r| {
-                    if used.contains(&(r.source, r.ability.base.ability_id.clone())) {
-                        return false;
-                    }
-                    if r.transforms() && (plan.transformed || !turns) {
-                        return false;
-                    }
-                    if r.self_only() {
-                        if template != r.source {
+            let mut pool: Vec<_> =
+                rules
+                    .iter()
+                    .filter(|r| {
+                        if used.contains(&(r.source, r.ability.base.ability_id.clone())) {
                             return false;
                         }
-                    } else if sources.permanents.get(r.source).is_none() {
-                        return false;
-                    }
-                    match r.filter("from") {
-                        None | Some(Field::Any) => {}
-                        // CR 111.1, 701.7a. A created token comes from no zone.
-                        Some(_) if plan.token => return false,
-                        Some(Field::Zone(z)) => {
-                            if self.zones.object(object).map(|o| o.zone.kind())
-                                != crate::effects::zone_kind(*z)
-                            {
+                        if r.transforms() && (plan.transformed || !turns) {
+                            return false;
+                        }
+                        if r.self_only() {
+                            if template != r.source {
                                 return false;
                             }
+                        } else if sources.permanents.get(r.source).is_none() {
+                            return false;
                         }
-                        Some(_) => {}
-                    }
-                    match r.filter("controller") {
-                        Some(Field::Name(n)) if n == "OPPONENT" => controller != r.controller,
-                        Some(Field::Name(n)) if n == "CONTROLLER" => controller == r.controller,
-                        Some(Field::Any) | None => true,
-                        _ => false,
-                    }
-                })
-                .collect();
+                        match r.filter("from") {
+                            None | Some(Field::Any) => {}
+                            // CR 111.1, 701.7a. A created token comes from no zone.
+                            Some(_) if plan.token => return false,
+                            Some(Field::Zone(z)) => {
+                                if self.zones.object(object).map(|o| o.zone.kind())
+                                    != crate::effects::zone_kind(*z)
+                                {
+                                    return false;
+                                }
+                            }
+                            Some(_) => {}
+                        }
+                        // CR 614.12, 601.2i, 707.10. A copied spell can have
+                        // history but wasn't cast. Check the actual caster, not
+                        // just the owner of the card in the previous zone.
+                        if let Some(test) = r.filter("caster")
+                            && (!matches!(test,Field::Name(n) if n=="CONTROLLER")
+                                || !self.play.cast.iter().any(|(player, spell)| {
+                                    *player == controller && spell.id == object
+                                }))
+                        {
+                            return false;
+                        }
+                        if let Some(Field::Bool(wanted)) = r.filter("fromCasterHand")
+                            && self
+                                .recorded_cast_origin(object)
+                                .is_none_or(|from| (from == ZoneId::Hand(controller)) != *wanted)
+                        {
+                            return false;
+                        }
+                        match r.filter("controller") {
+                            Some(Field::Name(n)) if n == "OPPONENT" => controller != r.controller,
+                            Some(Field::Name(n)) if n == "CONTROLLER" => controller == r.controller,
+                            Some(Field::Any) | None => true,
+                            _ => false,
+                        }
+                    })
+                    .collect();
             if pool.is_empty() {
                 break true;
             }
@@ -1543,6 +2550,31 @@ impl World {
                     if !crate::interp::InterpEnv::object(&projected, source).is_some_and(|o| {
                         crate::interp::eval_predicate_object(&projected, &ctx, pred, &o)
                             .unwrap_or(false)
+                    }) {
+                        return false;
+                    }
+                }
+                // CR 607.2d, 614.12. Use the choice made for this
+                // source and the entrant's projected creature types.
+                if let Some(choice) = r.filter("ofChoice") {
+                    use fineprint_dsl::expr::{PredicateAST, WordRef};
+                    if !matches!(choice, Field::Name(slot) if slot == "chosenType") {
+                        return false;
+                    }
+                    let Some(crate::memory::ChoiceValue::CreatureType(ty)) = self
+                        .memories
+                        .get(r.source)
+                        .and_then(|m| m.choice("chosenType"))
+                    else {
+                        return false;
+                    };
+                    let ty = PredicateAST::HasSubtype {
+                        value: WordRef::Name(ty.clone()),
+                    };
+                    let ctx = projected.linked_context(r.controller, r.source);
+                    if crate::interp::InterpEnv::object(&projected, entrant).is_none_or(|view| {
+                        crate::interp::eval_predicate_object(&projected, &ctx, &ty, &view)
+                            != Ok(true)
                     }) {
                         return false;
                     }
@@ -1577,9 +2609,37 @@ impl World {
             if !accepted {
                 continue;
             }
+            if let [ReplacementOp::ModifyEvent { set }] = rule.ability.replace_with.as_slice()
+                && set.contains_key("entryPayment")
+                && rule.self_only()
+            {
+                // Direct token costs were paid before token creation.
+                if plan.token && plan.copy.is_some() {
+                    // Replaying a new cost after publishing token creation
+                    // could expose a token that should never have existed.
+                    return Err(unsupported("entry price acquired by an entering token"));
+                }
+                if !plan.token {
+                    let paid = self.pay_entry_price(c, controller, Some(object), set, moving)?;
+                    if !paid {
+                        plan.unpaid = true;
+                        break true;
+                    }
+                    // Remove departed sources before recomputing the remaining offers.
+                    rules.retain(|r| {
+                        r.source == object || r.self_only() || self.zones.object(r.source).is_some()
+                    });
+                }
+                continue;
+            }
             // CR 614.1c. A rule that can't be carried out is left out alone; the object enters.
             let undo = (controller, rules.clone(), plan.clone());
-            let chooses = |op: &ReplacementOp| matches!(op, ReplacementOp::Choose { .. });
+            let chooses = |op: &ReplacementOp| {
+                matches!(
+                    op,
+                    ReplacementOp::Choose { .. } | ReplacementOp::CopyEntry { .. }
+                ) || matches!(op, ReplacementOp::ModifyEvent { set } if set.contains_key("tapUnlessPayLife") || set.contains_key("tapUnlessReveal"))
+            };
             let guard = rule
                 .ability
                 .replace_with
@@ -1587,9 +2647,148 @@ impl World {
                 .any(chooses)
                 .then(|| (self.guard(c), base.as_deref().cloned()));
             let mut apply = || -> Result<(), Interrupt> {
+                if let Some((spec, labels, n)) = counter_modes(&rule.ability) {
+                    use crate::choice::{
+                        Generated, ResolvedCandidates, ResolvedChoice, generate_request,
+                    };
+                    let resolved = ResolvedChoice {
+                        chooser: controller,
+                        candidates: ResolvedCandidates::Strings(labels.to_vec()),
+                        min: n,
+                        max: n,
+                        reveal_to: vec![],
+                        division: None,
+                        default: None,
+                        reason: ChoiceReason {
+                            cr: "CR 614.12".into(),
+                            source: Some(rule.source),
+                        },
+                    };
+                    let Generated::Ask(request) =
+                        generate_request(c.next_request_id(), spec, resolved)?
+                    else {
+                        return Err(unsupported("invalid entry counter choice"));
+                    };
+                    let ChoiceResponse::SelectModes { mut modes } = c.ask(request)? else {
+                        return Err(failure("missing chosen entry counter kinds".into()));
+                    };
+                    modes.sort_unstable();
+                    if modes.len() as u64 != n || modes.windows(2).any(|s| s[0] == s[1]) {
+                        return Err(failure("expected distinct entry counter kinds".into()));
+                    }
+                    for index in modes {
+                        let kind = labels
+                            .get(index as usize)
+                            .ok_or_else(|| broken("unknown entry counter kind"))?;
+                        plan.counters.push((kind.clone(), 1));
+                    }
+                    return Ok(());
+                }
                 let mut chosen = BTreeMap::new();
                 for op in &rule.ability.replace_with {
                     match op {
+                        ReplacementOp::CopyEntry {
+                            selector,
+                            except,
+                            grants,
+                            entry_counters,
+                            tapped,
+                        } => {
+                            // CR 614.12, 616.1c, 707.5. The controller
+                            // chooses before the move. Never include other
+                            // permanents entering in the same batch.
+                            let ctx = self.linked_context(controller, object);
+                            let before = base.as_deref().unwrap_or(self);
+                            let mut candidates =
+                                crate::interp::select_objects(before, &ctx, selector)
+                                    .map_err(|e| broken(format!("entry copy candidates: {e:?}")))?
+                                    .items;
+                            candidates.retain(|&id| {
+                                id != object
+                                    && self.zones.object(id).is_some_and(|live| {
+                                        before
+                                            .zones
+                                            .object(id)
+                                            .is_some_and(|old| live.card == old.card)
+                                    })
+                            });
+                            let picked = crate::effects::choose_objects(
+                                self,
+                                c,
+                                &ctx,
+                                crate::effects::ObjectChoice {
+                                    spec: None,
+                                    default_chooser: controller,
+                                    candidates,
+                                    min: usize::from(rule.ability.optional != Some(true)),
+                                    max: 1,
+                                    cr: "CR 616.1c",
+                                },
+                            )?;
+                            let Some(&source) = picked.first() else {
+                                continue;
+                            };
+                            let world = base.as_deref().unwrap_or(self);
+                            let board = Board::of(world);
+                            let env = GameEnvironment::new(&world.game, &board);
+                            let original =
+                                crate::layers::copiable_values(world.game.effects(), &env, source)
+                                    .map_err(|e| failure(e.to_string()))?;
+                            let mut exceptions = except
+                                .as_ref()
+                                .map(crate::effects::copy_exceptions)
+                                .transpose()?
+                                .unwrap_or_default();
+                            exceptions.extend(
+                                grants
+                                    .iter()
+                                    .cloned()
+                                    .map(crate::layers::CopyException::GainAbility),
+                            );
+                            let values = original.copy_with(&original.characteristics, &exceptions);
+                            // CR 707.9e. These changes belong to the chosen entry,
+                            // never the donor or the resulting copiable values.
+                            if let Some(kinds) = entry_counters {
+                                use fineprint_dsl::expr::ValueExpressionAST as Amount;
+                                for (kind, amount) in kinds {
+                                    let n = match amount {
+                                        Amount::Literal(n) => *n,
+                                        Amount::X => self
+                                            .memories
+                                            .get(object)
+                                            .and_then(|m| m.spell_history())
+                                            .and_then(|h| h.x_value)
+                                            .unwrap_or_default(),
+                                        _ => {
+                                            return Err(unsupported(
+                                                "invalid copy entry counter amount",
+                                            ));
+                                        }
+                                    };
+                                    if n > 0 {
+                                        plan.counters.push((kind.clone(), n));
+                                    }
+                                }
+                            }
+                            plan.tapped |= *tapped == Some(true);
+                            // CR 616.1f, 707.5. The initial pool also contains the
+                            // donor's printed self-only replacements, normally
+                            // hidden by the template check. Replace those with
+                            // the copied values, never offer both instances.
+                            rules.retain(|r| {
+                                !r.self_only() || (r.source != rule.source && r.source != source)
+                            });
+                            rules.extend(
+                                own_entry_rules(
+                                    source,
+                                    controller,
+                                    &values.characteristics.abilities,
+                                )
+                                .into_iter()
+                                .filter(|r| !r.transforms()),
+                            );
+                            plan.copy = Some((source, values));
+                        }
                         ReplacementOp::Choose { choice, store }
                             if matches!(store.as_str(), "amplify.revealed" | "devour.devoured") =>
                         {
@@ -1606,13 +2805,62 @@ impl World {
                             *plan.counts.entry(store.clone()).or_default() += n;
                         }
                         ReplacementOp::ModifyEvent { set } => {
+                            if set.contains_key("counterKindFrom") {
+                                return Err(unsupported("unbound entry counter choice"));
+                            }
                             if matches!(set.get("controller"),Some(Field::Name(n)) if n=="CONTROLLER")
                             {
                                 controller = rule.controller;
                                 plan.controller = Some(controller);
                             }
-                            if matches!(set.get("tapped"), Some(Field::Bool(true))) {
-                                plan.tapped = true;
+                            if let Some(value) = set.get("tapUnlessReveal") {
+                                let Field::Predicate(filter) = value else {
+                                    return Err(unsupported("invalid entry reveal"));
+                                };
+                                if set.len() != 1 {
+                                    return Err(unsupported("ambiguous entry reveal"));
+                                }
+                                if !self.reveal_on_entry(c, controller, object, filter)? {
+                                    plan.tapped = true;
+                                }
+                            }
+                            if let Some(cost) = set.get("tapUnlessPayLife") {
+                                let Field::Int(n) = cost else {
+                                    return Err(unsupported("invalid entry life payment"));
+                                };
+                                if *n <= 0 || set.len() != 1 {
+                                    return Err(unsupported("ambiguous entry life payment"));
+                                }
+                                if self.life_prohibited(controller, -*n)
+                                    || !self.game.player(controller).is_some_and(|p| p.life() >= *n)
+                                    || ask(
+                                        c,
+                                        controller,
+                                        rule.source,
+                                        ChoicePayload::ChooseOptionalTrigger {
+                                            description: format!("Pay {n} life"),
+                                        },
+                                        ChoiceResponse::No,
+                                    )? != ChoiceResponse::Yes
+                                {
+                                    plan.tapped = true;
+                                } else {
+                                    use crate::casting::PayState;
+                                    self.pay_life(controller, *n as u64)
+                                        .map_err(|_| failure("entry payment failed".into()))?;
+                                }
+                            }
+                            if matches!(set.get("beginDayIfNeither"), Some(Field::Bool(true))) {
+                                plan.begin_day = true;
+                            }
+                            if matches!(set.get("prepared"), Some(Field::Bool(true))) {
+                                plan.prepared = true;
+                            }
+                            if let Some(Field::Name(name)) = set.get("grantKeyword") {
+                                plan.grants.push(name.clone());
+                            }
+                            if let Some(Field::Bool(tapped)) = set.get("tapped") {
+                                plan.tapped = *tapped;
                             }
                             if matches!(set.get("copyFrom"),Some(Field::Name(n)) if n=="SOURCE") {
                                 let (world, source) = match base.as_deref() {
@@ -1692,6 +2940,138 @@ impl World {
                                             })
                                             .count() as i64
                                     }
+                                    Some(Field::Name(key)) if key == "CREATURES_CONVOKED" => {
+                                        self.convoker_count(object)
+                                    }
+                                    Some(Field::Name(key)) if key == "KICKER_PAID" => self
+                                        .memories
+                                        .get(object)
+                                        .and_then(|m| m.spell_history())
+                                        .map_or(0, |h| {
+                                            crate::keywords::paid_times(h, "kicker") as i64
+                                        }),
+                                    Some(Field::Name(key)) if key == "MANA_SPENT_TO_CAST" => {
+                                        crate::interp::InterpEnv::mana_spent_to_cast(
+                                            self, object, None,
+                                        )
+                                    }
+                                    Some(Field::Name(key))
+                                        if matches!(
+                                            key.as_str(),
+                                            "SOURCE_POWER"
+                                                | "SOURCE_TOUGHNESS"
+                                                | "SOURCE_SAME_COUNTERS"
+                                        ) =>
+                                    {
+                                        // CR 614.12. A different permanent supplies its
+                                        // value immediately before the entry batch.
+                                        let origin = base.as_deref().unwrap_or(self);
+                                        let source =
+                                            crate::interp::InterpEnv::object(origin, rule.source)
+                                                .ok_or_else(|| {
+                                                unsupported("missing entry modifier source")
+                                            })?;
+                                        match key.as_str() {
+                                            "SOURCE_POWER" => source.power,
+                                            "SOURCE_TOUGHNESS" => source.toughness,
+                                            _ => Some(
+                                                source.counters.get(kind).copied().unwrap_or(0),
+                                            ),
+                                        }
+                                        .ok_or_else(
+                                            || {
+                                                unsupported(
+                                                    "undefined entry modifier characteristic",
+                                                )
+                                            },
+                                        )?
+                                    }
+                                    Some(Field::Name(key))
+                                        if matches!(
+                                            key.as_str(),
+                                            "TOTAL_HAND_SIZE" | "MAX_OPPONENT_DRAW"
+                                        ) =>
+                                    {
+                                        use fineprint_dsl::expr::ValueExpressionAST;
+                                        let memory = if key == "TOTAL_HAND_SIZE" {
+                                            "game.handTotal"
+                                        } else {
+                                            "opponent.maxDrawnThisTurn"
+                                        };
+                                        crate::interp::eval_value(
+                                            self,
+                                            &self.linked_context(controller, object),
+                                            &ValueExpressionAST::Memory(memory.into()),
+                                        )
+                                        .map_err(|e| failure(e.to_string()))?
+                                    }
+                                    Some(Field::Name(key)) if key == "CREATURES_DIED" => {
+                                        crate::interp::InterpEnv::creatures_died_this_turn(self)
+                                            .len() as i64
+                                    }
+                                    Some(Field::Name(key))
+                                        if matches!(
+                                            key.as_str(),
+                                            "LIFE_GAINED_THIS_TURN"
+                                                | "LIFE_LOST_THIS_TURN"
+                                                | "OPPONENT_LIFE_LOST"
+                                        ) =>
+                                    {
+                                        use fineprint_dsl::expr::{
+                                            HistoryQuery, PlayerSelectorAST, ValueExpressionAST,
+                                        };
+                                        let player = PlayerSelectorAST::Ref(
+                                            if key == "OPPONENT_LIFE_LOST" {
+                                                ReferenceAST::EachOpponent
+                                            } else {
+                                                ReferenceAST::Controller
+                                            },
+                                        );
+                                        let history = if key == "LIFE_GAINED_THIS_TURN" {
+                                            HistoryQuery::LifeGainedThisTurn { player }
+                                        } else {
+                                            HistoryQuery::LifeLostThisTurn { player }
+                                        };
+                                        crate::interp::eval_value(
+                                            self,
+                                            &self.linked_context(controller, object),
+                                            &ValueExpressionAST::History(Box::new(history)),
+                                        )
+                                        .map_err(|e| {
+                                            broken(format!("entry counter history: {e:?}"))
+                                        })?
+                                    }
+                                    Some(Field::Name(key)) if key.starts_with("MATCHING_") => {
+                                        use fineprint_dsl::expr::Zone;
+                                        let zone = match key.as_str() {
+                                            "MATCHING_PERMANENTS" => Zone::Battlefield,
+                                            "MATCHING_GRAVEYARD" => Zone::Graveyard,
+                                            "MATCHING_HAND" => Zone::Hand,
+                                            _ => {
+                                                return Err(unsupported(
+                                                    "invalid entry counter zone",
+                                                ));
+                                            }
+                                        };
+                                        let Some(Field::Predicate(filter)) =
+                                            set.get("counterFilter")
+                                        else {
+                                            return Err(unsupported(
+                                                "missing entry counter filter",
+                                            ));
+                                        };
+                                        base.as_deref().unwrap_or(self).entry_match_count(
+                                            controller,
+                                            object,
+                                            zone,
+                                            filter,
+                                            (
+                                                set.get("counterAggregate"),
+                                                set.get("counterAttribute"),
+                                                set.get("counterSourceKind"),
+                                            ),
+                                        )?
+                                    }
                                     Some(Field::Name(key)) if chosen.contains_key(key) => {
                                         chosen[key]
                                     }
@@ -1702,9 +3082,18 @@ impl World {
                                         ));
                                     }
                                 };
-                                if multiplier > 0 {
-                                    plan.counters
-                                        .push((kind.clone(), amount.saturating_mul(multiplier)));
+                                // CR 614.12. A fixed component plus a matching
+                                // count is one placement. A zero multiplier
+                                // still leaves the fixed counters in place.
+                                let fixed = match set.get("counterBase") {
+                                    Some(Field::Int(n)) if *n >= 0 => *n,
+                                    None => 0,
+                                    _ => return Err(unsupported("invalid fixed entry count")),
+                                };
+                                let placed =
+                                    fixed.saturating_add(amount.saturating_mul(multiplier.max(0)));
+                                if placed > 0 {
+                                    plan.counters.push((kind.clone(), placed));
                                 }
                             }
                         }
@@ -1721,7 +3110,82 @@ impl World {
                                     .map(str::to_owned)
                                     .collect(),
                             )?;
-                            plan.values.push((store.clone(), value));
+                            plan.values.push((
+                                store.clone(),
+                                crate::memory::ChoiceValue::CreatureType(value),
+                            ));
+                        }
+                        ReplacementOp::Choose { choice, store }
+                            if choice.kind == fineprint_dsl::choice::ChoiceKind::Color =>
+                        {
+                            use fineprint_dsl::choice::{ChoiceCandidates, ChoiceKind, ChoiceSpec};
+                            let mut expected = ChoiceSpec::new(
+                                fineprint_dsl::expr::PlayerSelectorAST::Ref(
+                                    ReferenceAST::Controller,
+                                ),
+                                ChoiceKind::Color,
+                            );
+                            expected.candidates.clone_from(&choice.candidates);
+                            let all: Vec<_> = fineprint_dsl::mana::Color::ALL
+                                .into_iter()
+                                .map(|color| color.letter().to_string())
+                                .collect();
+                            if **choice != expected {
+                                return Err(broken("invalid entry color choice"));
+                            }
+                            let colors = match &choice.candidates {
+                                None => all,
+                                Some(ChoiceCandidates::Enum(list))
+                                    if !list.is_empty() && list.iter().all(|v| all.contains(v)) =>
+                                {
+                                    list.clone()
+                                }
+                                _ => return Err(broken("invalid entry colors")),
+                            };
+                            let value = text(c, controller, rule.source, "COLOR", colors)?;
+                            plan.values
+                                .push((store.clone(), crate::memory::ChoiceValue::Color(value)));
+                        }
+                        ReplacementOp::Choose { choice, store }
+                            if choice.kind == fineprint_dsl::choice::ChoiceKind::CardName =>
+                        {
+                            use fineprint_dsl::choice::{ChoiceKind, ChoiceSpec};
+                            let mut expected = ChoiceSpec::new(
+                                fineprint_dsl::expr::PlayerSelectorAST::Ref(
+                                    ReferenceAST::Controller,
+                                ),
+                                ChoiceKind::CardName,
+                            );
+                            let filter = choice.card_name_type();
+                            if filter.is_some() {
+                                expected.candidates = choice.candidates.clone();
+                            }
+                            if **choice != expected {
+                                return Err(unsupported("unsupported entry name constraint"));
+                            }
+                            let names = self.registered_face_names(filter);
+                            let name = names
+                                .first()
+                                .cloned()
+                                .ok_or_else(|| unsupported("no registered names"))?;
+                            let response = ask(
+                                c,
+                                controller,
+                                rule.source,
+                                ChoicePayload::ChooseCardName,
+                                ChoiceResponse::SubmitCardName { name },
+                            )?;
+                            let ChoiceResponse::SubmitCardName { name } = response else {
+                                return Err(failure("expected a card name".into()));
+                            };
+                            if !names.contains(&name) {
+                                return Err(super::refused(
+                                    c,
+                                    "expected an eligible registered card name",
+                                ));
+                            }
+                            plan.values
+                                .push((store.clone(), crate::memory::ChoiceValue::CardName(name)));
                         }
                         _ => return Err(unsupported("unsupported entry replacement")),
                     }
@@ -1825,6 +3289,7 @@ impl World {
         c: &mut ChoiceContext<'_>,
         before: &World,
         created: Vec<ObjectId>,
+        tapped: bool,
     ) -> Result<Vec<(ObjectId, Entry)>, Interrupt> {
         if created.is_empty() {
             return Ok(vec![]);
@@ -1849,8 +3314,10 @@ impl World {
                 .face(id)
                 .map_or_else(Vec::new, |f| own_entry_rules(id, controller, &f.abilities));
             rules.extend(shared.iter().cloned());
-            if !rules.is_empty() {
-                waiting.push((i, Planning::new(id, controller, rules, true)));
+            if tapped || !rules.is_empty() {
+                let mut entry = Planning::new(id, controller, rules, true);
+                entry.plan.tapped = tapped;
+                waiting.push((i, entry));
             }
         }
         let mut plans = BTreeMap::new();
@@ -1860,7 +3327,7 @@ impl World {
             let mut settled = Vec::new();
             for (i, entry) in waiting {
                 let (entry, _) =
-                    self.advance_entry(c, entry, Some(&mut base), Advance::SettleControl)?;
+                    self.advance_entry(c, entry, Some(&mut base), Advance::SettleControl, None)?;
                 settled.push((i, entry));
             }
             // CR 616.1f. A later replacement can still make a control effect applicable. The
@@ -1870,7 +3337,7 @@ impl World {
             {
                 let (i, entry) = settled.remove(next);
                 let (entry, done) =
-                    self.advance_entry(c, entry, Some(&mut base), Advance::WhileController)?;
+                    self.advance_entry(c, entry, Some(&mut base), Advance::WhileController, None)?;
                 if !done {
                     settled.push((i, entry));
                 } else if !entry.plan.is_unchanged() {
@@ -1936,6 +3403,29 @@ impl World {
         )
     }
 
+    // CR 122.6a. Keep the placement actor through both replacement
+    // selection and the resulting trigger check. Restore it on suspension.
+    pub(super) fn place_counters_as(
+        &mut self,
+        c: &mut ChoiceContext<'_>,
+        actor: PlayerId,
+        object: ObjectId,
+        kind: String,
+        amount: i64,
+    ) -> Result<(), Interrupt> {
+        let previous = self.play.hooks.counter_actor.replace(actor);
+        let result = self.emit(
+            c,
+            EventBatch::from_events(vec![GameEvent::AddCounters {
+                target: CounterTarget::Object(object),
+                kind,
+                amount,
+            }]),
+        );
+        self.play.hooks.counter_actor = previous;
+        result.map(|_| ())
+    }
+
     pub(super) fn complete_entry(
         &mut self,
         c: &mut ChoiceContext<'_>,
@@ -1962,41 +3452,27 @@ impl World {
                 self.execute_one(GameEvent::BecomeCopy { object: id, copied })?;
             }
         }
+        // CR 614.12, 732.1. Commit the designation only if the
+        // permanent entered. Simultaneous entries cannot restart day.
+        if plan.begin_day {
+            use crate::designations::{DayNight, DesignationHost, set_day_night_to};
+            if self.day_night() == DayNight::Neither {
+                set_day_night_to(self, DayNight::Day)?;
+            }
+        }
+        for name in &plan.grants {
+            self.grant_entry_keyword(id, name)?;
+        }
+        if plan.prepared {
+            self.prepare_permanent(id, false)?;
+        }
         for (key, value) in plan.values {
-            self.memories
-                .get_mut_or_default(id)
-                .set_choice(&key, crate::memory::ChoiceValue::CreatureType(value));
+            self.memories.get_mut_or_default(id).set_choice(&key, value);
         }
         for (key, n) in plan.counts {
             // CR 702.136a. Each instance that declined a counter grants haste.
             if n == 0 && key.starts_with("riot.counter.") {
-                use crate::layers::{Affected, ContinuousEffect, LayerModification};
-                let controller = self
-                    .permanents
-                    .get(id)
-                    .ok_or_else(|| failure("missing entrant".into()))?
-                    .controller();
-                let timestamp = self
-                    .game
-                    .stamp_resolved_effect()
-                    .map_err(|e| failure(e.to_string()))?;
-                self.game
-                    .register_effect(
-                        ContinuousEffect {
-                            source: Some(id),
-                            controller,
-                            timestamp,
-                            layer: fineprint_dsl::ability::Layer::L6,
-                            is_cda: false,
-                            origin: crate::layers::EffectOrigin::Resolved,
-                            affected: Affected::Objects([id].into()),
-                            modification: LayerModification::AddAbility(
-                                crate::layers::keyword_counter_ability("haste"),
-                            ),
-                        },
-                        None,
-                    )
-                    .map_err(|e| failure(e.to_string()))?;
+                self.grant_entry_keyword(id, "haste")?;
             }
             self.memories
                 .get_mut_or_default(id)
@@ -2032,14 +3508,10 @@ impl World {
             }
         }
         for (kind, amount) in counters {
-            self.emit(
-                c,
-                EventBatch::from_events(vec![GameEvent::AddCounters {
-                    target: CounterTarget::Object(id),
-                    kind,
-                    amount,
-                }]),
-            )?;
+            let actor = self
+                .live_controller(id)
+                .ok_or_else(|| failure("entry counter controller".into()))?;
+            self.place_counters_as(c, actor, id, kind, amount)?;
         }
         Ok(())
     }
@@ -2103,6 +3575,1310 @@ mod entry_tests {
     fn face(w: &mut World, id: ObjectId) -> &mut CardFaceDSL {
         let card = w.zones.object(id).unwrap().card;
         &mut Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0]
+    }
+
+    /// REQ-EVENT-001. CR 614.6, 701.9. Self-discard, opposing
+    /// instruction and cleanup share a move cause but differ in who
+    /// controlled the instruction, if there was one.
+    #[test]
+    fn req_event_001_opposing_discard_is_not_a_cost_or_cleanup() {
+        for by in [Some(P1), Some(P2), None] {
+            let (mut w, source) = world(1, 1);
+            let object = w.zones.contents(ZoneId::Hand(P1))[0];
+            let card = w.zones.object(object).unwrap().card;
+            face(&mut w, object).abilities = serde_json::from_value(json!([{
+                "kind":"REPLACEMENT","abilityId":"test.discard","functionsIn":["HAND"],
+                "match":{"event":"ZONE_CHANGE","affected":{"ref":"SELF"},
+                "filters":{"from":"HAND","to":"GRAVEYARD","opposingDiscard":true}},
+                "replaceWith":[{"op":"MODIFY_EVENT","set":{"to":"BATTLEFIELD",
+                    "entryCount":3,"entryKind":"charge"}}]
+            }]))
+            .unwrap();
+            let mut choices = ChoiceContext::auto_default();
+            if let Some(by) = by {
+                let who = if by == P1 {
+                    "CONTROLLER"
+                } else {
+                    "EACH_OPPONENT"
+                };
+                let discard = serde_json::from_value(json!({"op":"DISCARD",
+                    "player":{"ref":who},"count":{"LITERAL":1}}))
+                .unwrap();
+                let ctx = w.linked_context(by, source);
+                w.instruction(&mut choices, &ctx, &discard).unwrap();
+            } else {
+                w.emit(
+                    &mut choices,
+                    EventBatch::from_events(vec![GameEvent::ZoneChange {
+                        object,
+                        request: MoveRequest::new(ZoneKind::Graveyard),
+                        cause: ZoneChangeCause::Discard,
+                    }]),
+                )
+                .unwrap();
+            }
+            let now = w.zones.object_of_card(card).unwrap();
+            assert!(w.play.hooks.discard_actor.is_none());
+            if by == Some(P2) {
+                assert_eq!(w.permanents.get(now).unwrap().controller(), P1);
+                assert_eq!(w.events.markers().counter(now, "charge"), 3);
+            } else {
+                assert_eq!(w.zones.object(now).unwrap().zone, ZoneId::Graveyard(P1));
+            }
+        }
+    }
+
+    fn entry_price(w: &mut World, object: ObjectId, n: u32, discard: bool) -> CardId {
+        let card = w.zones.object(object).unwrap().card;
+        face(w, object).abilities = serde_json::from_value(json!([{
+            "kind":"REPLACEMENT","abilityId":"entryFee",
+            "match":{"event":"ENTERS","affected":{"ref":"SELF"}},
+            "replaceWith":[{"op":"MODIFY_EVENT","set":{
+                "entryPayment":if discard {"DISCARD"} else {"SACRIFICE"},
+                "paymentCount":n, "mayDecline":discard,
+                "paymentFilter":{"pred":"HAS_CARD_TYPE","value":{"name":"Creature"}}
+            }}]
+        }]))
+        .unwrap();
+        card
+    }
+
+    /// REQ-EVENT-001. CR 614.6, 614.13a. An incomplete payment
+    /// cannot consume part of the group, nor another departing object.
+    #[test]
+    fn req_event_001_entry_price_reserves_movers_and_requires_full_payment() {
+        for (n, moving, token) in [
+            (1, false, false),
+            (2, false, false),
+            (1, true, false),
+            (1, false, true),
+            (2, false, true),
+            (1, true, true),
+        ] {
+            let (mut w, fodder) = world(1, 0);
+            face(&mut w, fodder).card_types = vec!["Creature".into()];
+            let object = w.library(P1)[0];
+            let mut card = entry_price(&mut w, object, n, false);
+            let mut events = vec![if token {
+                card = w.issue_token(w.defs.get(&card).unwrap().clone()).unwrap();
+                GameEvent::CreateToken {
+                    card,
+                    owner: P1,
+                    controller: Some(P1),
+                }
+            } else {
+                GameEvent::ZoneChange {
+                    object,
+                    request: MoveRequest::new(ZoneKind::Battlefield),
+                    cause: ZoneChangeCause::Other,
+                }
+            }];
+            if moving {
+                events.push(GameEvent::ZoneChange {
+                    object: fodder,
+                    request: MoveRequest::new(ZoneKind::Hand),
+                    cause: ZoneChangeCause::Other,
+                });
+            }
+            w.emit(
+                &mut ChoiceContext::auto_default(),
+                EventBatch::from_events(events),
+            )
+            .unwrap();
+            let paid = !moving && n == 1;
+            let destination = w
+                .zones
+                .object_of_card(card)
+                .and_then(|id| w.zones.object(id))
+                .map(|o| o.zone);
+            let expected = if paid {
+                Some(ZoneId::Battlefield)
+            } else if token {
+                None
+            } else {
+                Some(ZoneId::Graveyard(P1))
+            };
+            assert_eq!(destination, expected, "{n} {moving} {token}");
+            assert_eq!(w.permanents.get(fodder).is_some(), !moving && !paid);
+            assert_eq!(
+                w.zones.contents(ZoneId::Hand(P1)).len(),
+                usize::from(moving)
+            );
+        }
+    }
+
+    /// REQ-EVENT-001. CR 614.13a, 701.9. A declined private
+    /// payment keeps the hand intact. Both decisions replay identically.
+    #[test]
+    fn req_event_001_entry_price_private_discard() {
+        for pay in [false, true] {
+            let (mut w, _) = world(1, 1);
+            let object = w.library(P1)[0];
+            let hand = w.zones.contents(ZoneId::Hand(P1))[0];
+            face(&mut w, hand).card_types = vec!["Creature".into()];
+            let card = entry_price(&mut w, object, 1, true);
+            let run = move |world: &mut World, c: &mut ChoiceContext<'_>| {
+                world.put_onto_battlefield(c, P1, object)?;
+                Ok(())
+            };
+            let mut session = ChoiceSession::start(w.clone(), run).unwrap();
+            let req = session.pending().unwrap();
+            assert!(req.hidden);
+            assert_eq!((req.chooser, req.min, req.max), (P1, 0, 1));
+            let id = req.request_id;
+            session
+                .submit(
+                    id,
+                    ChoiceResponse::SubmitObjectSelection {
+                        objects: if pay { vec![hand] } else { vec![] },
+                    },
+                )
+                .unwrap();
+            let Status::Done { state, .. } = session.status() else {
+                panic!("unexpected entry payment")
+            };
+            let now = state.zones.object_of_card(card).unwrap();
+            assert_eq!(state.permanents.get(now).is_some(), pay);
+            assert_eq!(state.zones.contents(ZoneId::Hand(P1)).is_empty(), pay);
+            let replay = ChoiceSession::replay(w, run, session.answers()).unwrap();
+            assert_eq!(session.state_hash(), replay.state_hash());
+        }
+    }
+
+    /// REQ-EVENT-001, REQ-LAYER-001. CR 614.12, 616.1c, 707.2, 707.5, 707.9.
+    #[test]
+    fn req_event_001_entry_copy_survives_departure_and_replays() {
+        use crate::interp::InterpEnv;
+        for (from_yard, take) in [(false, false), (false, true), (true, true)] {
+            let (mut world, source) = world(2, 0);
+            let object = world.library(P1)[0];
+            let card = world.zones.object(object).unwrap().card;
+            let source = if from_yard {
+                let id = world.library(P1)[1];
+                world
+                    .move_card(id, ZoneKind::Graveyard, None, ZoneChangeCause::Other)
+                    .unwrap()
+            } else {
+                source
+            };
+            let src = face(&mut world, source);
+            src.card_types = vec!["Artifact".into()];
+            src.subtypes.clear();
+            src.power = None;
+            src.toughness = None;
+            src.abilities=serde_json::from_value(json!([{
+                "kind":"REPLACEMENT","abilityId":"test.entry",
+                "match":{"event":"ENTERS","affected":{"ref":"SELF"}},
+                "replaceWith":[{"op":"MODIFY_EVENT","set":{"counterKind":"charge","counterCount":2}}]
+            },{
+                "kind":"STATIC","abilityId":"test.static",
+                "effects":[{"type":"CHAR","layer":"6","affected":{"ref":"SELF"},
+                "modification":{"op":"ADD_ABILITY","ability":{"kind":"KEYWORD","keyword":"FLYING","abilityId":"test.acquired"}}}]
+            }])).unwrap();
+            let dst = face(&mut world, object);
+            dst.card_types = vec!["Land".into()];
+            dst.subtypes.clear();
+            dst.power = None;
+            dst.toughness = None;
+            dst.abilities=serde_json::from_value(json!([{
+                "kind":"REPLACEMENT","abilityId":"test.copy","optional":true,"tierHint":"COPY_ETB",
+                "match":{"event":"ENTERS","affected":{"ref":"SELF"}},
+                "replaceWith":[{"op":"COPY_ENTRY","selector":{"zones":[if from_yard {"GRAVEYARD"}else{"BATTLEFIELD"}],"pred":"HAS_CARD_TYPE","value":{"name":"Artifact"}},"except":{"addCardTypes":["Enchantment"]},"entryCounters":{"charge":{"LITERAL":3},"quest":"X"},"grants":[{"kind":"KEYWORD","abilityId":"test.added","keyword":"INDESTRUCTIBLE"}],"tapped":true}]
+            }])).unwrap();
+            let run = move |state: &mut World, c: &mut ChoiceContext<'_>| {
+                state.emit(
+                    c,
+                    EventBatch::from_events(vec![GameEvent::ZoneChange {
+                        object,
+                        request: MoveRequest::new(ZoneKind::Battlefield),
+                        cause: ZoneChangeCause::Other,
+                    }]),
+                )?;
+                Ok(())
+            };
+            // The fixture creates the resident permanent directly. As its
+            // definition now includes a static effect it needs an entry stamp.
+            if !from_yard {
+                world
+                    .game
+                    .stamp_object(source, crate::layers::StampReason::EntersZone)
+                    .unwrap();
+            }
+            world.rebuild_statics().unwrap();
+            let mut session = ChoiceSession::start(world.clone(), run).unwrap();
+            let req = session.pending().expect("optional copy");
+            assert_eq!((req.chooser, req.min, req.max), (P1, 0, 1));
+            session
+                .submit(
+                    req.request_id,
+                    ChoiceResponse::SubmitObjectSelection {
+                        objects: if take { vec![source] } else { vec![] },
+                    },
+                )
+                .unwrap();
+            let Status::Done { state, .. } = session.status() else {
+                panic!("unfinished entry: {:?}", session.pending())
+            };
+            let mut live = state.clone();
+            let now = live.zones.object_of_card(card).unwrap();
+            let verify = |w: &World| {
+                let view = w.object(now).unwrap();
+                assert_eq!(view.characteristics.card_types.contains("Artifact"), take);
+                assert_eq!(
+                    view.characteristics.card_types.contains("Enchantment"),
+                    take
+                );
+                assert_eq!(view.characteristics.card_types.contains("Land"), !take);
+                assert_eq!(
+                    view.counters.get("charge").copied().unwrap_or_default(),
+                    if take { 5 } else { 0 }
+                );
+                assert!(!view.counters.contains_key("quest"));
+                assert_eq!(view.tapped, take);
+                assert_eq!(
+                    view.characteristics
+                        .abilities
+                        .iter()
+                        .any(|a| a.base().ability_id == "test.acquired"),
+                    take
+                );
+                assert_eq!(
+                    view.characteristics
+                        .abilities
+                        .iter()
+                        .any(|a| a.base().ability_id == "test.added"),
+                    take
+                );
+            };
+            verify(&live);
+            live.move_card(source, ZoneKind::Exile, None, ZoneChangeCause::Other)
+                .unwrap();
+            verify(&live);
+            let replay = ChoiceSession::replay(world, run, session.answers()).unwrap();
+            assert_eq!(session.state_hash(), replay.state_hash());
+        }
+    }
+
+    /// REQ-EVENT-001. CR 614.12, 732.1, 732.1a.
+    #[test]
+    fn req_event_001_entry_starts_day_only_from_neither() {
+        use crate::designations::{DayNight, DesignationHost};
+        use crate::interp::InterpEnv;
+        for (initial, expected, n) in [
+            (DayNight::Neither, DayNight::Day, 1),
+            (DayNight::Day, DayNight::Day, 1),
+            (DayNight::Night, DayNight::Night, 2),
+        ] {
+            let (mut w, _) = world(1, 0);
+            w.set_day_night(initial);
+            let object = w.library(P1)[0];
+            face(&mut w, object).abilities = serde_json::from_value(json!([{
+                "kind":"REPLACEMENT","abilityId":"entry.day",
+                "match":{"event":"ENTERS","affected":{"ref":"SELF"}},
+                "replaceWith":[{"op":"MODIFY_EVENT","set":{"beginDayIfNeither":true}}]
+            }]))
+            .unwrap();
+            assert!(
+                World::put_onto_battlefield(&mut w, &mut ChoiceContext::auto_default(), P1, object)
+                    .unwrap()
+            );
+            assert_eq!(w.day_night(), expected);
+            assert_eq!(w.condition_fact(P1, "game.dayNight"), Some(n));
+        }
+    }
+
+    /// REQ-EVENT-001, REQ-LAYER-005. An entry grant has no keyword
+    /// counter and does not follow the card through a subsequent zone change.
+    #[test]
+    fn req_event_001_entry_keyword_uses_the_paid_spell_history() {
+        for paid in [true, false] {
+            let (mut w, _) = world(1, 0);
+            let obj = w.library(P1)[0];
+            let spell = w
+                .move_card(obj, ZoneKind::Stack, Some(P1), ZoneChangeCause::Other)
+                .unwrap();
+            let card = w.zones.object(spell).unwrap().card;
+            face(&mut w,spell).abilities=serde_json::from_value(json!([{
+                "kind":"REPLACEMENT","abilityId":"entryGrant",
+                "condition":{"pred":"COMPARE","cmp":"GE","lhs":{"MEMORY":"costPaid.kicker"},"rhs":{"LITERAL":1}},
+                "match":{"event":"ENTERS","affected":{"ref":"SELF"}},
+                "replaceWith":[{"op":"MODIFY_EVENT","set":{"grantKeyword":"flying","counterKind":"charge","counterCount":2}}]
+            }])).unwrap();
+            w.memories
+                .get_mut_or_default(spell)
+                .set_spell_history(crate::memory::SpellHistory {
+                    costs_paid: if paid { vec!["kicker".into()] } else { vec![] },
+                    ..Default::default()
+                });
+            assert!(
+                w.put_onto_battlefield(&mut ChoiceContext::auto_default(), P1, spell)
+                    .unwrap()
+            );
+            let entrant = w.zones.object_of_card(card).unwrap();
+            let view = crate::interp::InterpEnv::object(&w, entrant).unwrap();
+            assert_eq!(
+                view.counters.get("charge").copied().unwrap_or(0),
+                if paid { 2 } else { 0 }
+            );
+            assert!(!view.counters.contains_key("flying"));
+            assert_eq!(
+                view.characteristics
+                    .abilities
+                    .iter()
+                    .any(|a| matches!(a,AbilityAST::Keyword(k) if k.keyword=="FLYING")),
+                paid
+            );
+            let exiled = w
+                .move_card(entrant, ZoneKind::Exile, None, ZoneChangeCause::Other)
+                .unwrap();
+            assert!(
+                w.put_onto_battlefield(&mut ChoiceContext::auto_default(), P1, exiled)
+                    .unwrap()
+            );
+            let returned =
+                crate::interp::InterpEnv::object(&w, w.zones.object_of_card(card).unwrap())
+                    .unwrap();
+            assert!(
+                !returned
+                    .characteristics
+                    .abilities
+                    .iter()
+                    .any(|a| matches!(a,AbilityAST::Keyword(k) if k.keyword=="FLYING"))
+            );
+        }
+    }
+
+    /// REQ-EVENT-001. CR 601.2i, 614.12. Moving to the stack alone is not casting.
+    #[test]
+    fn req_event_001_entry_counter_from_hand() {
+        for (from, caster, cast, expected) in [
+            (ZoneKind::Hand, P1, true, 2),
+            (ZoneKind::Hand, P2, true, 0),
+            (ZoneKind::Hand, P1, false, 0),
+            (ZoneKind::Exile, P1, true, 0),
+        ] {
+            let (mut w, _) = world(1, 0);
+            let obj = w.library(P1)[0];
+            let origin = w
+                .move_card(obj, from, None, ZoneChangeCause::Other)
+                .unwrap();
+            let spell = w
+                .move_card(
+                    origin,
+                    ZoneKind::Stack,
+                    Some(caster),
+                    ZoneChangeCause::Other,
+                )
+                .unwrap();
+            face(&mut w,spell).abilities=serde_json::from_value(json!([{
+                "kind":"REPLACEMENT","abilityId":"entryOwn",
+                "match":{"event":"ENTERS","affected":{"ref":"SELF"},"filters":{"caster":"CONTROLLER","fromCasterHand":true}},
+                "replaceWith":[{"op":"MODIFY_EVENT","set":{"counterKind":"charge","counterCount":2}}]
+            }])).unwrap();
+            w.memories
+                .get_mut_or_default(spell)
+                .set_spell_history(crate::memory::SpellHistory::default());
+            if cast {
+                let view = crate::interp::InterpEnv::object(&w, spell).unwrap();
+                w.play.cast.push((caster, view));
+            }
+            // move_card executes an already planned event directly. Use the
+            // effect host for the one move whose replacement we are testing.
+            let card = w.zones.object(spell).unwrap().card;
+            assert!(
+                w.put_onto_battlefield(&mut ChoiceContext::auto_default(), P1, spell)
+                    .unwrap()
+            );
+            let now = w.zones.object_of_card(card).unwrap();
+            let view = crate::interp::InterpEnv::object(&w, now).unwrap();
+            assert_eq!(
+                view.counters.get("charge").copied().unwrap_or(0),
+                expected,
+                "{from:?} {caster:?} {cast}"
+            );
+        }
+    }
+
+    /// REQ-EVENT-001, REQ-CORE-004. Filter privately, publish only an accepted reveal.
+    #[test]
+    fn req_event_001_private_reveal_for_entry() {
+        for (eligible, pay) in [(true, true), (true, false), (false, false)] {
+            let (mut world, _) = world(1, 2);
+            let object = world.library(P1)[0];
+            let card = world.zones.object(object).unwrap().card;
+            let hand = world.zones.contents(ZoneId::Hand(P1));
+            face(&mut world, hand[0]).card_types =
+                vec![if eligible { "Artifact" } else { "Land" }.into()];
+            face(&mut world, hand[1]).card_types = vec!["Land".into()];
+            face(&mut world,object).abilities=serde_json::from_value(json!([{
+                "kind":"REPLACEMENT","abilityId":"entryReveal",
+                "match":{"event":"ENTERS","affected":{"ref":"SELF"}},
+                "replaceWith":[{"op":"MODIFY_EVENT","set":{"tapUnlessReveal":{"pred":"HAS_CARD_TYPE","value":{"name":"Artifact"}}}}]
+            }])).unwrap();
+            let run = move |state: &mut World, c: &mut ChoiceContext<'_>| {
+                state.emit(
+                    c,
+                    EventBatch::from_events(vec![GameEvent::ZoneChange {
+                        object,
+                        request: MoveRequest::new(ZoneKind::Battlefield),
+                        cause: ZoneChangeCause::Other,
+                    }]),
+                )?;
+                Ok(())
+            };
+            let mut session = ChoiceSession::start(world.clone(), run).unwrap();
+            if eligible {
+                let req = session.pending().unwrap();
+                assert!(req.hidden);
+                assert_eq!((req.chooser, req.min, req.max), (P1, 0, 1));
+                let request_id = req.request_id;
+                session
+                    .submit(
+                        request_id,
+                        ChoiceResponse::SubmitObjectSelection {
+                            objects: if pay { vec![hand[0]] } else { vec![] },
+                        },
+                    )
+                    .unwrap();
+            }
+            let Status::Done { state, .. } = session.status() else {
+                panic!("unexpected reveal prompt")
+            };
+            let now = state.zones.object_of_card(card).unwrap();
+            assert_eq!(state.permanents.get(now).unwrap().status().tapped, !pay);
+            assert_eq!(state.zones.contents(ZoneId::Hand(P1)), hand);
+            for (index, id) in hand.into_iter().enumerate() {
+                assert_eq!(
+                    state
+                        .play
+                        .knowledge
+                        .known_to(&state.zones, id)
+                        .unwrap()
+                        .contains(&P2),
+                    pay && index == 0
+                );
+            }
+            let replay = ChoiceSession::replay(world, run, session.answers()).unwrap();
+            assert_eq!(session.state_hash(), replay.state_hash());
+        }
+    }
+
+    /// REQ-EVENT-001, REQ-DSL-011. CR 201.4. A land face is not
+    /// eligible for a nonland name, even when it sorts first.
+    #[test]
+    fn req_event_001_name_eligibility_is_per_face() {
+        let (mut w, _) = world(1, 0);
+        let id = w.library(P1)[0];
+        let card = w.zones.object(id).unwrap().card;
+        let def = face(&mut w, id);
+        def.name = "Synthetic Vessel".into();
+        def.card_types = vec!["Artifact".into()];
+        def.abilities=serde_json::from_value(json!([{
+            "kind":"REPLACEMENT","abilityId":"test.name",
+            "match":{"event":"ENTERS","affected":{"ref":"SELF"}},
+            "replaceWith":[{"op":"CHOOSE","store":"chosenName","choice":{"chooser":{"ref":"CONTROLLER"},"kind":"CARD_NAME",
+                "candidates":{"SELECTOR":{"op":"NOT","condition":{"pred":"HAS_CARD_TYPE","value":{"name":"Land"}}}}}}]
+        }])).unwrap();
+        let mut both = w.defs[&card].clone();
+        let mut back = both.faces[0].clone();
+        back.card_types = vec!["Land".into()];
+        back.name = "Synthetic Area".into();
+        both.faces.push(back);
+        w.catalog = Arc::new([(both.card_def_id.clone(), both)].into());
+        assert_eq!(w.agenda_names().len(), 2);
+        World::put_onto_battlefield(&mut w, &mut ChoiceContext::auto_default(), P1, id).unwrap();
+        let now = w.zones.object_of_card(card).unwrap();
+        assert_eq!(
+            w.memories.get(now).and_then(|m| m.choice("chosenName")),
+            Some(&crate::memory::ChoiceValue::CardName(
+                "Synthetic Vessel".into()
+            ))
+        );
+    }
+
+    /// REQ-EVENT-001, REQ-DSL-011. One mode per chosen kind. Reject
+    /// duplicate indices and apply each selected keyword counter once.
+    #[test]
+    fn req_event_001_entry_counter_choice_keeps_requested_distinct_kinds() {
+        let (mut w, _) = world(1, 0);
+        let object = w.library(P1)[0];
+        let card = w.zones.object(object).unwrap().card;
+        face(&mut w,object).abilities=serde_json::from_value(json!([{
+            "kind":"REPLACEMENT","abilityId":"test.counterChoice",
+            "match":{"event":"ENTERS","affected":{"ref":"SELF"}},
+            "replaceWith":[{"op":"CHOOSE","store":"entry.counterKinds",
+                "choice":{"kind":"MODE","min":{"LITERAL":2},"max":{"LITERAL":2},
+                "chooser":{"ref":"CONTROLLER"},"candidates":{"ENUM":["reach","flying","lifelink"]}}},
+                {"op":"MODIFY_EVENT","set":{"counterKindFrom":"entry.counterKinds","counterCount":1}}]
+        }])).unwrap();
+        let mut session = ChoiceSession::start(w, move |w, c| {
+            w.put_onto_battlefield(c, P1, object)?;
+            Ok(())
+        })
+        .unwrap();
+        let req = session.pending().expect("counter choice");
+        assert_eq!((req.min, req.max, req.chooser), (2, 2, P1));
+        let id = req.request_id;
+        assert!(
+            session
+                .submit(id, ChoiceResponse::SelectModes { modes: vec![0, 0] })
+                .is_err()
+        );
+        session
+            .submit(id, ChoiceResponse::SelectModes { modes: vec![2, 0] })
+            .unwrap();
+        let Status::Done { state, .. } = session.status() else {
+            panic!("unfinished entry: {:?}", session.pending())
+        };
+        let now = state.zones.object_of_card(card).unwrap();
+        for (kind, count) in [("reach", 1), ("flying", 0), ("lifelink", 1)] {
+            assert_eq!(state.events.markers().counter(now, kind), count);
+        }
+    }
+
+    // REQ-EVENT-001. CR 122.6a. The placement actor is distinct
+    // from the permanent's controller. On entry the controller puts
+    // counters even when the outer instruction belongs to another player.
+    #[test]
+    fn req_event_001_counter_amount_depends_on_placement_actor() {
+        let (mut w, source) = world(1, 0);
+        let object = w.library(P1)[0];
+        let card = w.zones.object(object).unwrap().card;
+        face(&mut w,source).abilities=serde_json::from_value(json!([{
+            "kind":"REPLACEMENT","abilityId":"test.by-player",
+            "match":{"event":"COUNTERS_PUT","filters":{"byPlayer":{"pred":"SAME_AS","ref":"CONTROLLER"}},
+                "affected":{"zones":["BATTLEFIELD"],"pred":"CONTROLLED_BY","player":{"ref":"CONTROLLER"}}},
+            "replaceWith":[{"op":"MODIFY_EVENT","set":{"multiply":2}}]
+        }])).unwrap();
+        face(&mut w, object).abilities = serde_json::from_value(json!([{
+            "kind":"REPLACEMENT","abilityId":"test.entry",
+            "match":{"event":"ENTERS","affected":{"ref":"SELF"}},
+            "replaceWith":[{"op":"MODIFY_EVENT","set":{"counterKind":"charge","counterCount":3}}]
+        }]))
+        .unwrap();
+        let mut choices = ChoiceContext::auto_default();
+        w.play.hooks.counter_actor = Some(P2);
+        w.put_onto_battlefield(&mut choices, P1, object).unwrap();
+        let recipient = w.zones.object_of_card(card).unwrap();
+        assert_eq!(w.events.markers().counter(recipient, "charge"), 6);
+        assert_eq!(w.play.hooks.counter_actor, Some(P2));
+        w.play.hooks.counter_actor = None;
+        let put=serde_json::from_value(json!({"op":"PUT_COUNTERS","objects":{"ref":"SELF"},"kind":"charge","count":{"LITERAL":2}})).unwrap();
+        for (by, total) in [(P2, 8), (P1, 12)] {
+            let ctx = w.linked_context(by, recipient);
+            w.instruction(&mut choices, &ctx, &put).unwrap();
+            assert_eq!(w.events.markers().counter(recipient, "charge"), total);
+            assert_eq!(w.play.hooks.counter_actor, None);
+        }
+        w.permanents.set_controller(recipient, P2, 2).unwrap();
+        w.place_counters_as(&mut choices, P1, recipient, "charge".into(), 2)
+            .unwrap();
+        assert_eq!(w.events.markers().counter(recipient, "charge"), 14);
+    }
+
+    /// REQ-EVENT-001, REQ-DSL-010. CR 101.2, 608.2d, 614.6, 616.1f.
+    /// One choice, even on replay. Replacement cannot bypass a ceiling
+    /// or carry it to an unrelated placement by the same source.
+    #[test]
+    fn req_event_001_counter_ceiling_after_doubling() {
+        let (mut w, source) = world(1, 0);
+        let ctx = w.linked_context(P1, source);
+        let put = |n| json!({"op":"PUT_COUNTERS","objects":{"ref":"SELF"},"kind":"spark","count":{"LITERAL":n}});
+        let ordinary = serde_json::from_value(put(1)).unwrap();
+        w.instruction(&mut ChoiceContext::auto_default(), &ctx, &ordinary)
+            .unwrap();
+        face(&mut w, source).abilities=serde_json::from_value(json!([{
+            "kind":"REPLACEMENT","abilityId":"test.double",
+            "match":{"event":"COUNTERS_PUT","filters":{"kind":"spark"},
+                "affected":{"zones":["BATTLEFIELD"],"pred":"CONTROLLED_BY","player":{"ref":"CONTROLLER"}}},
+            "replaceWith":[{"op":"MODIFY_EVENT","set":{"multiply":2}}]
+        }])).unwrap();
+        let step:fineprint_dsl::effect::Instruction=serde_json::from_value(json!({
+            "op":"CHOOSE_FROM","bind":"$qty","choice":{"chooser":{"ref":"CONTROLLER"},"kind":"NUMBER","upTo":true,
+            "max":{"MATH":{"op":"SUB","lhs":{"LITERAL":5},"rhs":{"ATTR":{"ref":"SELF","attr":{"COUNTERS":"spark"}}}}}},
+            "body":[{"op":"PUT_COUNTERS","objects":{"ref":"SELF"},"kind":"spark","count":{"MEMORY":"resolution.number.$qty"},"maximumTotal":5}]
+        })).unwrap();
+        for (n, total) in [(0, 1), (1, 3), (3, 5), (3, 5)] {
+            let action = step.clone();
+            let mut session = ChoiceSession::start(w.clone(), move |world, c| {
+                world.instruction(c, &world.linked_context(P1, source), &action)
+            })
+            .unwrap();
+            let req = session.pending().expect("bounded number");
+            assert_eq!((req.chooser, req.min, req.max), (P1, 0, 4));
+            let id = req.request_id;
+            let answer = |n| ChoiceResponse::SubmitChoiceValue {
+                value: crate::choice::ChoiceValue::Number(n),
+            };
+            assert!(session.submit(id, answer(5)).is_err());
+            session.submit(id, answer(n)).unwrap();
+            let Status::Done { state, .. } = session.status() else {
+                panic!("single number choice")
+            };
+            assert_eq!(state.events.markers().counter(source, "spark"), total);
+            assert!(state.replacements.counter_ceiling.is_none());
+            let mut changed = state.clone();
+            let mut choices = ChoiceContext::auto_default();
+            changed.instruction(&mut choices, &ctx, &ordinary).unwrap();
+            assert_eq!(changed.events.markers().counter(source, "spark"), total + 2);
+            if total == 5 {
+                changed.instruction(&mut choices, &ctx, &step).unwrap();
+                assert_eq!(changed.events.markers().counter(source, "spark"), 7);
+            }
+        }
+    }
+
+    /// REQ-EVENT-001. CR 122.6, 614.5, 616.1. Counter changes are
+    /// ordered by the affected controller and only once per event.
+    #[test]
+    fn req_event_001_counter_amount_changes_apply_once_in_choice_order() {
+        let (mut w, source) = world(1, 0);
+        let object = w.library(P1)[0];
+        let card = w.zones.object(object).unwrap().card;
+        let rule = |id: &str, set: serde_json::Value| {
+            json!({
+            "kind":"REPLACEMENT","abilityId":id,
+            "match":{"event":"COUNTERS_PUT","filters":{"kind":"charge"},
+                "affected":{"zones":["BATTLEFIELD"],"pred":"CONTROLLED_BY","player":{"ref":"CONTROLLER"}}},
+            "replaceWith":[{"op":"MODIFY_EVENT","set":set}]})
+        };
+        face(&mut w, source).abilities = serde_json::from_value(json!([
+            rule("test.add", json!({"add":1})),
+            rule("test.double", json!({"multiply":2}))
+        ]))
+        .unwrap();
+        face(&mut w, object).abilities = serde_json::from_value(json!([{
+            "kind":"REPLACEMENT","abilityId":"test.entry",
+            "match":{"event":"ENTERS","affected":{"ref":"SELF"}},
+            "replaceWith":[{"op":"MODIFY_EVENT","set":{"counterKind":"charge","counterCount":3}}]
+        }]))
+        .unwrap();
+        for (index, n) in [(0, 8), (1, 7)] {
+            let mut session = ChoiceSession::start(w.clone(), move |w, c| {
+                w.put_onto_battlefield(c, P1, object)?;
+                Ok(())
+            })
+            .unwrap();
+            let req = session.pending().expect("counter order");
+            assert_eq!(req.chooser, P1);
+            session
+                .submit(req.request_id, ChoiceResponse::SelectReplacement { index })
+                .unwrap();
+            let Status::Done { state, .. } = session.status() else {
+                panic!("expected one choice")
+            };
+            let now = state.zones.object_of_card(card).unwrap();
+            assert_eq!(state.events.markers().counter(now, "charge"), n);
+            let mut changed = state.clone();
+            changed.permanents.set_controller(now, P2, 2).unwrap();
+            for (target, kind) in [(now, "charge"), (source, "shield")] {
+                changed
+                    .emit(
+                        &mut ChoiceContext::auto_default(),
+                        EventBatch::from_events(vec![GameEvent::AddCounters {
+                            target: CounterTarget::Object(target),
+                            kind: kind.into(),
+                            amount: 1,
+                        }]),
+                    )
+                    .unwrap();
+            }
+            assert_eq!(changed.events.markers().counter(now, "charge"), n + 1);
+            assert_eq!(changed.events.markers().counter(source, "shield"), 1);
+        }
+    }
+
+    /// REQ-EVENT-001. Compare the approaching controller with the ability source.
+    #[test]
+    fn req_event_001_entry_counter_group_checks_entrant_and_source_separately() {
+        for (controller, expected) in [(P1, 3), (P2, 0)] {
+            let (mut w, source) = world(1, 0);
+            let object = w.library(P1)[0];
+            let card = w.zones.object(object).unwrap().card;
+            face(&mut w,source).abilities=serde_json::from_value(json!([{
+              "kind":"REPLACEMENT","abilityId":"test.entryGroup",
+              "match":{"event":"ENTERS","affected":{"zones":["BATTLEFIELD"],"pred":"CONTROLLED_BY","player":{"ref":"CONTROLLER"}}},
+              "replaceWith":[{"op":"MODIFY_EVENT","set":{"counterKind":"charge","counterCount":1,
+                  "counterMultiplier":"SOURCE_SAME_COUNTERS"}}]
+            }])).unwrap();
+            w.execute_one(GameEvent::AddCounters {
+                target: CounterTarget::Object(source),
+                kind: "charge".into(),
+                amount: 3,
+            })
+            .unwrap();
+            w.put_onto_battlefield(&mut ChoiceContext::auto_default(), controller, object)
+                .unwrap();
+            let now = w.zones.object_of_card(card).unwrap();
+            assert_eq!(w.events.markers().counter(now, "charge"), expected);
+            assert_eq!(w.events.markers().counter(source, "charge"), 3);
+        }
+    }
+
+    /// REQ-EVENT-001. CR 607.2d, 614.12. A chosen creature type
+    /// must match the entrant and must come from the current source.
+    #[test]
+    fn req_event_001_entry_counter_uses_its_own_type_choice() {
+        for (choice, n) in [(Some("Wizard"), 1), (Some("Bird"), 0), (None, 0)] {
+            let (mut w, source) = world(1, 0);
+            let object = w.library(P1)[0];
+            face(&mut w, object).card_types = vec!["Creature".into()];
+            face(&mut w, object).subtypes = vec!["Wizard".into()];
+            let card = w.zones.object(object).unwrap().card;
+            face(&mut w,source).abilities=serde_json::from_value(json!([{
+                "kind":"REPLACEMENT","abilityId":"test.type",
+                "match":{"event":"ENTERS","filters":{"ofChoice":"chosenType"},
+                    "affected":{"zones":["BATTLEFIELD"],"pred":"CONTROLLED_BY","player":{"ref":"CONTROLLER"}}},
+                "replaceWith":[{"op":"MODIFY_EVENT","set":{"counterKind":"charge","counterCount":1}}]
+            }])).unwrap();
+            if let Some(ty) = choice {
+                w.memories.get_mut_or_default(source).set_persistent_choice(
+                    "chosenType",
+                    crate::memory::ChoiceValue::CreatureType(ty.into()),
+                );
+            }
+            World::put_onto_battlefield(&mut w, &mut ChoiceContext::auto_default(), P1, object)
+                .unwrap();
+            let now = w.zones.object_of_card(card).unwrap();
+            assert_eq!(w.events.markers().counter(now, "charge"), n);
+        }
+    }
+
+    /// REQ-EVENT-001. CR 614.12. The fixed contribution remains
+    /// when no existing permanent matches the count.
+    #[test]
+    fn req_event_001_entry_counter_sum_preserves_the_base() {
+        for (player, n) in [("CONTROLLER", 3), ("EACH_OPPONENT", 2)] {
+            let (mut w, _) = world(1, 0);
+            let object = w.library(P1)[0];
+            let card = w.zones.object(object).unwrap().card;
+            face(&mut w, object).abilities = serde_json::from_value(json!([{
+                "kind":"REPLACEMENT","abilityId":"test.base",
+                "match":{"event":"ENTERS","affected":{"ref":"SELF"}},
+                "replaceWith":[{"op":"MODIFY_EVENT","set":{"counterKind":"charge","counterCount":1,
+                    "counterBase":2,"counterMultiplier":"MATCHING_PERMANENTS",
+                    "counterFilter":{"pred":"CONTROLLED_BY","player":{"ref":player}}}}]
+            }]))
+            .unwrap();
+            World::put_onto_battlefield(&mut w, &mut ChoiceContext::auto_default(), P1, object)
+                .unwrap();
+            let now = w.zones.object_of_card(card).unwrap();
+            assert_eq!(w.events.markers().counter(now, "charge"), n);
+        }
+    }
+
+    /// REQ-EVENT-001. CR 122.1, 614.12. The output kind need
+    /// not match the observed kind, nor is every marker counted.
+    #[test]
+    fn req_event_001_entry_counter_aggregate_distinguishes_kinds() {
+        let (mut w, source) = world(1, 0);
+        let object = w.library(P1)[0];
+        let card = w.zones.object(object).unwrap().card;
+        for (kind, amount) in [("charge", 3), ("oil", 2)] {
+            w.execute_one(crate::events::GameEvent::AddCounters {
+                target: crate::events::CounterTarget::Object(source),
+                kind: kind.into(),
+                amount,
+            })
+            .unwrap();
+        }
+        face(&mut w,object).abilities=serde_json::from_value(json!([{
+            "kind":"REPLACEMENT","abilityId":"test.entryKinds",
+            "match":{"event":"ENTERS","affected":{"ref":"SELF"}},
+            "replaceWith":[{"op":"MODIFY_EVENT","set":{"counterKind":"test","counterCount":2,
+                "counterMultiplier":"MATCHING_PERMANENTS","counterAggregate":"SUM","counterAttribute":"COUNTERS",
+                "counterSourceKind":"oil","counterFilter":{"pred":"CONTROLLED_BY","player":{"ref":"CONTROLLER"}}}}]
+        }])).unwrap();
+        World::put_onto_battlefield(&mut w, &mut ChoiceContext::auto_default(), P1, object)
+            .unwrap();
+        let now = w.zones.object_of_card(card).unwrap();
+        let view = crate::interp::InterpEnv::object(&w, now).unwrap();
+        assert_eq!(view.counters.get("test"), Some(&4));
+    }
+
+    /// REQ-EVENT-001. CR 614.12. Read characteristics from the pre-entry
+    /// board. The entering permanent cannot include its own mana value.
+    #[test]
+    fn req_event_001_entry_counter_aggregate_reads_the_previous_board() {
+        let (mut w, source) = world(1, 0);
+        let object = w.library(P1)[0];
+        let card = w.zones.object(object).unwrap().card;
+        for (id, cost) in [(source, "{3}{R}"), (object, "{6}")] {
+            face(&mut w, id).mana_cost =
+                Some(fineprint_dsl::mana::ManaCostDSL::parse(cost).unwrap());
+        }
+        face(&mut w,object).abilities = serde_json::from_value(json!([{
+            "kind":"REPLACEMENT","abilityId":"test.entryAggregate",
+            "match":{"event":"ENTERS","affected":{"ref":"SELF"}},
+            "replaceWith":[{"op":"MODIFY_EVENT","set":{"counterKind":"charge","counterCount":2,
+                "counterMultiplier":"MATCHING_PERMANENTS","counterAggregate":"SUM","counterAttribute":"MANA_VALUE",
+                "counterFilter":{"pred":"CONTROLLED_BY","player":{"ref":"CONTROLLER"}}}}]
+        }])).unwrap();
+        World::put_onto_battlefield(&mut w, &mut ChoiceContext::auto_default(), P1, object)
+            .unwrap();
+        let now = w.zones.object_of_card(card).unwrap();
+        let view = crate::interp::InterpEnv::object(&w, now).unwrap();
+        assert_eq!(view.counters.get("charge"), Some(&8));
+    }
+
+    /// REQ-EVENT-001. CR 614.12. Price and quantities are read before the move.
+    #[test]
+    fn req_event_001_entry_counter_quantities() {
+        for (multiplier, n) in [
+            ("KICKER_PAID", 2),
+            ("CREATURES_CONVOKED", 0),
+            ("MANA_SPENT_TO_CAST", 3),
+            ("CREATURES_DIED", 0),
+            ("TOTAL_HAND_SIZE", 2),
+            ("OPPONENT_LIFE_LOST", 0),
+            ("MAX_OPPONENT_DRAW", 0),
+            ("MATCHING_HAND", 2),
+            ("MATCHING_PERMANENTS", 1),
+            ("MATCHING_GRAVEYARD", 0),
+        ] {
+            let (mut w, _) = world(1, 2);
+            let object = w.library(P1)[0];
+            let card = w.zones.object(object).unwrap().card;
+            let mut history = crate::memory::SpellHistory {
+                costs_paid: vec!["kicker".into(), "bargain".into(), "kicker".into()],
+                ..Default::default()
+            };
+            history.mana_spent.insert(("red".into(), "land".into()), 3);
+            w.memories
+                .get_mut_or_default(object)
+                .set_spell_history(history);
+            let mut set =
+                json!({"counterKind":"charge","counterCount":2,"counterMultiplier":multiplier});
+            if multiplier.starts_with("MATCHING") {
+                set["counterFilter"] = json!({"pred":"OWNED_BY","player":{"ref":"CONTROLLER"}});
+            }
+            face(&mut w, object).abilities = serde_json::from_value(json!([{
+                "kind":"REPLACEMENT","abilityId":"entryCounter",
+                "match":{"event":"ENTERS","affected":{"ref":"SELF"}},
+                "replaceWith":[{"op":"MODIFY_EVENT","set":set}]
+            }]))
+            .unwrap();
+            w.emit(
+                &mut ChoiceContext::auto_default(),
+                EventBatch::from_events(vec![GameEvent::ZoneChange {
+                    object,
+                    request: MoveRequest::new(ZoneKind::Battlefield),
+                    cause: ZoneChangeCause::Other,
+                }]),
+            )
+            .unwrap();
+            let now = w.zones.object_of_card(card).unwrap();
+            let view = crate::interp::InterpEnv::object(&w, now).unwrap();
+            assert_eq!(
+                view.counters.get("charge").copied().unwrap_or(0),
+                2 * n,
+                "{multiplier}"
+            );
+        }
+    }
+
+    /// REQ-EVENT-001, REQ-CAST-002. A positive payment happens once, on
+    /// the entering controller's account, with no tap or untap action.
+    #[test]
+    fn req_event_001_life_on_entry() {
+        for (n, pay) in [(2, true), (2, false), (20, true), (21, false)] {
+            let (mut world, _) = world(1, 0);
+            let object = world.library(P1)[0];
+            let card = world.zones.object(object).unwrap().card;
+            face(&mut world, object).abilities = serde_json::from_value(json!([{
+                "kind":"REPLACEMENT","abilityId":"entryLife",
+                "match":{"event":"ENTERS","affected":{"ref":"SELF"}},
+                "replaceWith":[{"op":"MODIFY_EVENT","set":{"tapUnlessPayLife":n}}]
+            }]))
+            .unwrap();
+            let run = move |state: &mut World, c: &mut ChoiceContext<'_>| {
+                state.emit(
+                    c,
+                    EventBatch::from_events(vec![GameEvent::ZoneChange {
+                        object,
+                        request: MoveRequest {
+                            controller: Some(P2),
+                            ..MoveRequest::new(ZoneKind::Battlefield)
+                        },
+                        cause: ZoneChangeCause::Other,
+                    }]),
+                )?;
+                Ok(())
+            };
+            let mut session = ChoiceSession::start(world.clone(), run).unwrap();
+            if n <= 20 {
+                let id = session.pending().expect("pay or decline").request_id;
+                session
+                    .submit(
+                        id,
+                        if pay {
+                            ChoiceResponse::Yes
+                        } else {
+                            ChoiceResponse::No
+                        },
+                    )
+                    .unwrap();
+            }
+            let Status::Done { state, .. } = session.status() else {
+                panic!("unexpected payment question")
+            };
+            let now = state.zones.object_of_card(card).unwrap();
+            assert_eq!(state.permanents.get(now).unwrap().status().tapped, !pay);
+            assert_eq!(
+                state.game.player(P2).unwrap().life(),
+                if pay { 20 - n } else { 20 }
+            );
+            assert_eq!(state.game.player(P1).unwrap().life(), 20);
+            let replay = ChoiceSession::replay(world, run, session.answers()).unwrap();
+            assert_eq!(session.state_hash(), replay.state_hash());
+        }
+    }
+
+    /// REQ-EVENT-001. CR 121.2, 121.6b, 504.1, 614.5. Each draw
+    /// step has its own first draw. Nested draws cannot double again.
+    #[test]
+    fn req_event_001_first_draw_is_per_player_per_draw_step() {
+        use crate::turn::TurnHost;
+        let (mut w, source) = world(12, 0);
+        face(&mut w,source).abilities=serde_json::from_value(json!([{
+            "kind":"REPLACEMENT","abilityId":"test.draw-step",
+            "match":{"event":"DRAWN","affected":{"ref":"CONTROLLER"},"filters":{"exceptFirstDraw":true}},
+            "replaceWith":[{"op":"INSTEAD","instructions":[
+                {"op":"DRAW","player":{"ref":"CONTROLLER"},"count":{"LITERAL":2}}
+            ]}]
+        }])).unwrap();
+        let mut c = ChoiceContext::auto_default();
+        w.begin_turn(P1).unwrap();
+        for (step, total) in [
+            (Some(Step::Upkeep), 2),
+            (Some(Step::Draw), 3),
+            (None, 5),
+            (Some(Step::Draw), 6),
+            (None, 8),
+        ] {
+            if let Some(step) = step {
+                w.begin_step(step).unwrap();
+            }
+            w.draw_card(P1, &mut c).unwrap();
+            assert_eq!(w.zones.contents(ZoneId::Hand(P1)).len(), total);
+        }
+        w.begin_turn(P2).unwrap();
+        w.begin_step(Step::Draw).unwrap();
+        w.draw_card(P1, &mut c).unwrap();
+        assert_eq!(w.zones.contents(ZoneId::Hand(P1)).len(), 10);
+    }
+
+    /// REQ-EVENT-001, CR 121.6a. A conditional replacement checks
+    /// the library immediately before each individual card is drawn.
+    #[test]
+    fn req_event_001_conditional_draw_rechecks_library_and_optional_skip() {
+        let (mut w, source) = world(1, 0);
+        face(&mut w,source).abilities=serde_json::from_value(json!([{
+            "kind":"REPLACEMENT","abilityId":"test.skip",
+            "match":{"event":"DRAWN","affected":{"ref":"CONTROLLER"}},
+            "condition":{"pred":"COMPARE","cmp":"EQ","lhs":{"PLAYER_ATTR":{"ref":"CONTROLLER","attr":"LIBRARY_SIZE"}},"rhs":{"LITERAL":0}},
+            "optional":true,"replaceWith":[{"op":"SKIP"}]
+        }])).unwrap();
+        let run = move |world: &mut World, c: &mut ChoiceContext<'_>| {
+            let op = serde_json::from_value(
+                json!({"op":"DRAW","player":{"ref":"CONTROLLER"},"count":{"LITERAL":2}}),
+            )
+            .unwrap();
+            world.instruction(c, &super::super::environment::context(P1, source), &op)
+        };
+        for choice in [ChoiceResponse::Yes, ChoiceResponse::No] {
+            let skip = choice == ChoiceResponse::Yes;
+            let session = ChoiceSession::replay(w.clone(), run, &[choice]).unwrap();
+            let Status::Done { state, .. } = session.status() else {
+                panic!("only the second draw is replaceable")
+            };
+            assert_eq!(state.zones.contents(ZoneId::Hand(P1)).len(), 1);
+            assert_eq!(state.events.empty_library_draws().is_empty(), skip);
+        }
+    }
+
+    /// REQ-EVENT-001. CR 614.5, 616.1. Two tokens created together
+    /// produce one rider, before or after doubling at the player's choice.
+    #[test]
+    fn req_event_001_token_rider_orders_once_per_cohort() {
+        let (mut w, source) = world(0, 0);
+        face(&mut w, source).abilities = serde_json::from_value(json!([{
+            "kind":"REPLACEMENT","abilityId":"test.rider",
+            "match":{"event":"TOKEN_CREATED","affected":{"ref":"CONTROLLER"},
+                "filters":{"extraToken":true,"tokenSubtype":"Treasure"}},
+            "replaceWith":[{"op":"INSTEAD","instructions":[{"op":"CREATE_PREDEFINED_TOKEN",
+                "kind":"Food","count":{"LITERAL":1}}]}]
+        },{
+            "kind":"REPLACEMENT","abilityId":"test.double",
+            "match":{"event":"TOKEN_CREATED","affected":{"ref":"CONTROLLER"}},
+            "replaceWith":[{"op":"MODIFY_EVENT","set":{"multiply":2}}]
+        }]))
+        .unwrap();
+        let run = move |state: &mut World, c: &mut ChoiceContext<'_>| {
+            let ctx = super::super::environment::context(P1, source);
+            let op = serde_json::from_value(
+                json!({"op":"CREATE_PREDEFINED_TOKEN","kind":"Treasure","count":{"LITERAL":2}}),
+            )
+            .unwrap();
+            state.instruction(c, &ctx, &op)?;
+            Ok(())
+        };
+        let mut sizes = Vec::new();
+        for index in [0, 1] {
+            let mut session = ChoiceSession::start(w.clone(), run).unwrap();
+            let request = session.pending().expect("replacement order");
+            assert_eq!(request.chooser, P1);
+            session
+                .submit(
+                    request.request_id,
+                    ChoiceResponse::SelectReplacement { index },
+                )
+                .unwrap();
+            let Status::Done { state, .. } = session.status() else {
+                panic!("one replacement choice");
+            };
+            let ids = state.zones.contents(ZoneId::Battlefield);
+            let count = |subtype: &str| {
+                ids.iter()
+                    .filter(|&&id| {
+                        state
+                            .face(id)
+                            .unwrap()
+                            .subtypes
+                            .iter()
+                            .any(|s| s == subtype)
+                    })
+                    .count()
+            };
+            assert_eq!(count("Treasure"), 4);
+            sizes.push(count("Food"));
+            assert_eq!(ids.len(), 5 + count("Food"));
+        }
+        sizes.sort_unstable();
+        assert_eq!(sizes, [1, 2]);
+        let ctx = super::super::environment::context(P1, source);
+        let op =
+            serde_json::from_value(json!({"op":"CREATE_PREDEFINED_TOKEN","kind":"Clue"})).unwrap();
+        w.instruction(&mut ChoiceContext::auto_default(), &ctx, &op)
+            .unwrap();
+        assert_eq!(w.zones.contents(ZoneId::Battlefield).len(), 3);
+    }
+
+    /// REQ-EVENT-001. CR 614.5, 616.1. A substitution keeps the
+    /// number of matches, even if the replacement is itself an artifact.
+    #[test]
+    fn req_event_001_token_rider_substitution_is_optional_and_nonrecursive() {
+        for extra in [true, false] {
+            let (mut w, source) = world(0, 0);
+            let fields = if extra {
+                json!({"extraToken":true,"perToken":true,"artifact":true})
+            } else {
+                json!({"replaceToken":true,"artifact":true})
+            };
+            face(&mut w,source).abilities = serde_json::from_value(json!([{
+                "kind":"REPLACEMENT","abilityId":"test.fork","optional":true,
+                "match":{"event":"TOKEN_CREATED","affected":{"ref":"CONTROLLER"},"filters":fields},
+                "replaceWith":[{"op":"INSTEAD","instructions":[{"op":"CREATE_PREDEFINED_TOKEN","kind":"Food"}]}]
+            }])).unwrap();
+            let run = move |state: &mut World, c: &mut ChoiceContext<'_>| {
+                let ctx = super::super::environment::context(P1, source);
+                let op = serde_json::from_value(
+                    json!({"op":"CREATE_PREDEFINED_TOKEN","kind":"Clue","count":{"LITERAL":3}}),
+                )
+                .unwrap();
+                state.instruction(c, &ctx, &op)?;
+                Ok(())
+            };
+            for (response, accepted) in [(ChoiceResponse::Yes, true), (ChoiceResponse::No, false)] {
+                let session = ChoiceSession::replay(w.clone(), run, &[response]).unwrap();
+                let Status::Done { state, .. } = session.status() else {
+                    panic!("one optional offer");
+                };
+                let ids = state.zones.contents(ZoneId::Battlefield);
+                let count = |subtype: &str| {
+                    ids.iter()
+                        .filter(|&&id| {
+                            state
+                                .face(id)
+                                .unwrap()
+                                .subtypes
+                                .iter()
+                                .any(|s| s == subtype)
+                        })
+                        .count()
+                };
+                assert_eq!(count("Clue"), if accepted && !extra { 0 } else { 3 });
+                assert_eq!(count("Food"), if accepted { 3 } else { 0 });
+            }
+        }
+    }
+
+    /// REQ-EVENT-001, REQ-CORE-006. Distinct token identities, one
+    /// simultaneous batch. Each multiplier applies exactly once.
+    #[test]
+    fn req_event_001_token_multipliers_create_distinct_objects() {
+        for (creature_only, expected) in [(true, 4), (false, 7)] {
+            let (mut w, source) = world(0, 0);
+            let mut rule = json!({"kind":"REPLACEMENT","abilityId":"test.double",
+                "match":{"event":"TOKEN_CREATED","affected":{"ref":"CONTROLLER"}},
+                "replaceWith":[{"op":"MODIFY_EVENT","set":{"multiply":2}}]});
+            if creature_only {
+                rule["match"]["filters"] = json!({"creature":true});
+            }
+            let mut triple = rule.clone();
+            triple["abilityId"] = json!("test.triple");
+            triple["match"]["filters"] = json!({"effect":true});
+            triple["replaceWith"][0]["set"]["multiply"] = json!(3);
+            face(&mut w, source).abilities = serde_json::from_value(json!([rule, triple])).unwrap();
+            let ctx = super::super::environment::context(P1, source);
+            let op = serde_json::from_value(
+                json!({"op":"CREATE_PREDEFINED_TOKEN","kind":"Treasure","count":{"LITERAL":1}}),
+            )
+            .unwrap();
+            w.instruction(&mut ChoiceContext::auto_default(), &ctx, &op)
+                .unwrap();
+            let ids = w.zones.contents(ZoneId::Battlefield);
+            assert_eq!(ids.len(), expected);
+            assert_eq!(
+                ids.iter()
+                    .map(|id| w.zones.object(*id).unwrap().card)
+                    .collect::<BTreeSet<_>>()
+                    .len(),
+                ids.len()
+            );
+        }
+    }
+
+    /// REQ-EVENT-001, REQ-CORE-004. The receiving graveyard is
+    /// determined by ownership, regardless of who initiated the move.
+    #[test]
+    fn req_event_001_redirect_uses_only_the_moving_hidden_card() {
+        let (mut w, source) = world(2, 0);
+        let cards = w.library(P2);
+        face(&mut w, cards[0]).card_types = vec!["Instant".into()];
+        face(&mut w, cards[1]).card_types = vec!["Creature".into()];
+        let top = w.library(P1)[0];
+        face(&mut w, top).card_types = vec!["Instant".into()];
+        face(&mut w, source).abilities = serde_json::from_value(json!([{
+            "abilityId":"test.exile","kind":"REPLACEMENT",
+            "match":{"event":"ZONE_CHANGE","filters":{"to":"GRAVEYARD"},
+                "affected":{"op":"AND","conditions":[
+                    {"pred":"OWNED_BY","player":{"ref":"EACH_OPPONENT"}},
+                    {"pred":"HAS_CARD_TYPE","value":{"name":"Instant"}}
+                ]}},
+            "replaceWith":[{"op":"MODIFY_EVENT","set":{"to":"EXILE"}}]
+        }]))
+        .unwrap();
+        let from_top = w.zones.object(cards[0]).unwrap().card;
+        let events = [top, cards[0], cards[1]]
+            .into_iter()
+            .map(|object| GameEvent::ZoneChange {
+                object,
+                request: MoveRequest::new(ZoneKind::Graveyard),
+                cause: ZoneChangeCause::Mill,
+            })
+            .collect();
+        w.emit(
+            &mut ChoiceContext::auto_default(),
+            EventBatch::from_events(events),
+        )
+        .unwrap();
+        assert_eq!(w.zones.contents(ZoneId::Graveyard(P1)).len(), 1);
+        assert_eq!(w.zones.contents(ZoneId::Graveyard(P2)).len(), 1);
+        assert_eq!(
+            w.zones.contents(ZoneId::Exile),
+            vec![w.zones.object_of_card(from_top).unwrap()]
+        );
+    }
+
+    /// REQ-EVENT-001, REQ-CORE-004. CR 701.20d, 701.24. A card in
+    /// the library never enters the graveyard. Both origins issue the
+    /// reveal before randomization and leave no public position.
+    #[test]
+    fn req_event_001_reveal_shuffle_preserves_hidden_library() {
+        for hand in [false, true] {
+            let (mut w, _) = world(6, 1);
+            let top = w.library(P1);
+            let id = if hand {
+                w.zones.contents(ZoneId::Hand(P1))[0]
+            } else {
+                top[0]
+            };
+            let key = w.zones.object(id).unwrap().card;
+            face(&mut w,id).abilities=serde_json::from_value(json!([{
+                "kind":"REPLACEMENT","abilityId":"shuffle","functionsIn":["LIBRARY","HAND"],
+                "match":{"event":"ZONE_CHANGE","affected":{"ref":"SELF"},"filters":{"to":"GRAVEYARD"}},
+                "replaceWith":[{"op":"MODIFY_EVENT","set":{"to":"LIBRARY","revealAndShuffle":true}}]
+            }])).unwrap();
+            let before = w.clone();
+            let run = move |state: &mut World| {
+                let cause = if hand {
+                    ZoneChangeCause::Discard
+                } else {
+                    ZoneChangeCause::Other
+                };
+                state
+                    .emit(
+                        &mut ChoiceContext::auto_default(),
+                        EventBatch::from_events(vec![GameEvent::ZoneChange {
+                            object: id,
+                            request: MoveRequest::new(ZoneKind::Graveyard),
+                            cause,
+                        }]),
+                    )
+                    .unwrap();
+            };
+            run(&mut w);
+            let mut replay = before.clone();
+            run(&mut replay);
+            assert_eq!(w.library(P1), replay.library(P1));
+            assert_ne!(w.game.prng(), before.game.prng());
+            assert!(
+                w.play
+                    .domain
+                    .iter()
+                    .any(|(_, ev)| matches!(ev,Domain::CardRevealed{object} if *object==id))
+            );
+            assert_eq!(w.library(P1).len(), top.len() + usize::from(hand));
+            assert!(w.zones.contents(ZoneId::Graveyard(P1)).is_empty());
+            let now = w.zones.object_of_card(key).unwrap();
+            assert!(w.library(P1).contains(&now));
+            assert!(w.play.knowledge.position_known(&w.zones, P2, P1).is_empty());
+            // REQ-CORE-004, CR 701.24a. The revealed card is still known
+            // to be in the library, but the projection has no position for it.
+            let view = w.play.knowledge.project(&w.zones, P2).unwrap();
+            assert_eq!(view.players[&P1].library.known_cards, BTreeSet::from([key]));
+            assert_eq!(view.players[&P1].library.count, w.library(P1).len());
+            assert!(w.play.knowledge.position_known(&w.zones, P1, P1).is_empty());
+        }
+    }
+
+    /// REQ-EVENT-001, REQ-CORE-004. The card about to move may redirect
+    /// its own departure from a hidden zone, without affecting a neighbor.
+    #[test]
+    fn req_event_001_own_hidden_zone_redirect() {
+        let (mut w, source) = world(3, 0);
+        let top = w.library(P1);
+        let card = w.zones.object(top[0]).unwrap().card;
+        face(&mut w, top[0]).abilities = serde_json::from_value(json!([{
+            "kind":"REPLACEMENT","abilityId":"guard","functionsIn":["LIBRARY","HAND"],
+            "match":{"event":"ZONE_CHANGE","affected":{"ref":"SELF"},"filters":{"to":"GRAVEYARD"}},
+            "replaceWith":[{"op":"MODIFY_EVENT","set":{"to":"EXILE"}}]
+        }]))
+        .unwrap();
+        let op = serde_json::from_value(
+            json!({"op":"MILL","player":{"ref":"CONTROLLER"},"count":{"LITERAL":2}}),
+        )
+        .unwrap();
+        let ctx = super::super::environment::context(P1, source);
+        w.instruction(&mut ChoiceContext::auto_default(), &ctx, &op)
+            .unwrap();
+        assert_eq!(w.library(P1), top[2..]);
+        assert_eq!(w.zones.contents(ZoneId::Graveyard(P1)).len(), 1);
+        assert_eq!(
+            w.zones.contents(ZoneId::Exile),
+            vec![w.zones.object_of_card(card).unwrap()]
+        );
     }
     fn announce(w: &mut World, id: ObjectId) -> ObjectId {
         let req = CastRequest {
@@ -2218,6 +4994,131 @@ mod entry_tests {
             assert_eq!(w.play.waiting[0].0.source, Some(new));
         });
     }
+    // REQ-EVENT-001. CR 603.2e, 614.12, 616.1. The orientation of an
+    // entering object belongs to the event, not a later tap or untap.
+    #[test]
+    fn req_event_001_entry_orientation_follows_order_and_creation() {
+        let rule = |id: &str, tapped: bool| {
+            json!({
+                "kind":"REPLACEMENT","abilityId":id,
+                "match":{"event":"ENTERS","affected":{"zones":["BATTLEFIELD"],"pred":"HAS_CARD_TYPE","value":{"name":"Artifact"}}},
+                "replaceWith":[{"op":"MODIFY_EVENT","set":{"tapped":tapped}}]
+            })
+        };
+        let (mut w, source) = world(1, 0);
+        let entrant = w.library(P1)[0];
+        let card = w.zones.object(entrant).unwrap().card;
+        face(&mut w, entrant).card_types = vec!["Artifact".into()];
+        face(&mut w, entrant).abilities.clear();
+        face(&mut w, source).abilities =
+            serde_json::from_value(json!([rule("first", true), rule("second", false)])).unwrap();
+        let run = move |state: &mut World, c: &mut ChoiceContext<'_>| {
+            state.emit(
+                c,
+                EventBatch::from_events(vec![GameEvent::ZoneChange {
+                    object: entrant,
+                    request: MoveRequest::new(ZoneKind::Battlefield),
+                    cause: ZoneChangeCause::Other,
+                }]),
+            )?;
+            Ok(())
+        };
+        let mut outcomes = Vec::new();
+        for index in [0, 1] {
+            let mut session = ChoiceSession::start(w.clone(), run).unwrap();
+            let request = session.pending().expect("replacement order");
+            session
+                .submit(
+                    request.request_id,
+                    ChoiceResponse::SelectReplacement { index },
+                )
+                .unwrap();
+            let Status::Done { state, .. } = session.status() else {
+                panic!("one order choice")
+            };
+            let now = state.zones.object_of_card(card).unwrap();
+            outcomes.push(state.permanents.get(now).unwrap().status().tapped);
+        }
+        outcomes.sort_unstable();
+        assert_eq!(outcomes, [false, true]);
+        for replaced in [false, true] {
+            if replaced {
+                face(&mut w, source).abilities =
+                    serde_json::from_value(json!([rule("open", false)])).unwrap();
+            } else {
+                face(&mut w, source).abilities.clear();
+            }
+            with_choices(w.clone(), |state, c| {
+                let ctx = super::super::environment::context(P1, source);
+                let op = serde_json::from_value(
+                    json!({"op":"CREATE_TOKEN","inline":{"cardTypes":["Artifact"]},
+                    "count":{"LITERAL":2},"modifiers":{"tapped":true}}),
+                )
+                .unwrap();
+                let mark = state.events.log().len();
+                state.instruction(c, &ctx, &op).unwrap();
+                let ids = state.zones.contents(ZoneId::Battlefield);
+                assert_eq!(ids.len(), 3);
+                for id in ids {
+                    if id != source {
+                        assert_eq!(state.permanents.get(id).unwrap().status().tapped, !replaced);
+                    }
+                }
+                assert!(
+                    !state
+                        .events
+                        .log()
+                        .batches_since(mark as u64)
+                        .iter()
+                        .flat_map(|b| &b.events)
+                        .any(|e| matches!(
+                            e.instance.event(),
+                            GameEvent::Tap { .. } | GameEvent::Untap { .. }
+                        ))
+                );
+            });
+        }
+    }
+
+    // CR 614.12. The owner's card can enter under either player.
+    #[test]
+    fn req_event_001_opponent_tap_reads_proposed_controller_and_type() {
+        for (ty, controller, expected) in [
+            ("Creature", P1, false),
+            ("Creature", P2, true),
+            ("Artifact", P2, false),
+        ] {
+            let (mut w, source) = world(2, 0);
+            let id = w.library(P1)[0];
+            let card = w.zones.object(id).unwrap().card;
+            let entrant = face(&mut w, id);
+            entrant.card_types = vec![ty.to_owned()];
+            entrant.abilities.clear();
+            face(&mut w,source).abilities=serde_json::from_value(json!([{
+                "kind":"REPLACEMENT","abilityId":"test.enter",
+                "match":{"event":"ENTERS","affected":{"zones":["BATTLEFIELD"],"op":"AND","conditions":[
+                    {"pred":"IS_CREATURE"},{"pred":"CONTROLLED_BY","player":{"ref":"EACH_OPPONENT"}}]}},
+                "replaceWith":[{"op":"MODIFY_EVENT","set":{"tapped":true}}]
+            }])).unwrap();
+            with_choices(w, |w, c| {
+                w.emit(
+                    c,
+                    EventBatch::from_events(vec![GameEvent::ZoneChange {
+                        object: id,
+                        request: MoveRequest {
+                            controller: Some(controller),
+                            ..MoveRequest::new(ZoneKind::Battlefield)
+                        },
+                        cause: ZoneChangeCause::Other,
+                    }]),
+                )
+                .unwrap();
+                let now = w.zones.object_of_card(card).unwrap();
+                assert_eq!(w.permanents.get(now).unwrap().status().tapped, expected);
+            });
+        }
+    }
+
     #[test]
     fn req_event_001_project_controller_and_observe_complete_entrant() {
         for controller in [P1, P2] {
@@ -2385,6 +5286,9 @@ mod entry_tests {
                 targets: vec![],
                 has_intervening_if: false,
                 instructions: vec![fineprint_dsl::effect::Instruction::CounterSpell {
+                    abilities: None,
+                    destination: None,
+                    generic_unless: None,
                     objects: ObjectSelectorAST::Ref(ReferenceAST::Bound {
                         var: "spell".into(),
                     }),

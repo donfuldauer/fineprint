@@ -51,6 +51,9 @@ pub(super) fn check(_def: &CardDefinitionDSL, facts: &CardFacts<'_>, out: &mut V
 fn entry_tier(ops: &[ReplacementOp]) -> Option<TierHint> {
     let mut tier = None;
     for op in ops {
+        if matches!(op, ReplacementOp::CopyEntry { .. }) {
+            tier = Some(TierHint::CopyEtb);
+        }
         let ReplacementOp::ModifyEvent { set } = op else {
             continue;
         };

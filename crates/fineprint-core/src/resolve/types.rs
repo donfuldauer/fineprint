@@ -90,6 +90,10 @@ impl SpellFacts {
 
 /// What a stack object is (CR 608.2, 608.3).
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "Public stack entries own the pending trigger by value. Boxing it changes the host contract and adds a per-trigger allocation."
+)]
 pub enum EntryKind {
     /// A spell, with the facts of its final step.
     Spell(SpellFacts),

@@ -45,6 +45,7 @@ pub(crate) fn keyword(input: &str) -> &str {
         "Open an Attraction" => "Open a Venue",
         "Roll to Visit Your Attractions" => "Roll to Visit Your Venues",
         "Planeswalk" => "Travel",
+        "Will of the Planeswalkers" => "Will of the Luminaries",
         _ => input,
     }
 }
@@ -460,6 +461,26 @@ fn push_creature(output: &mut String, term: &str) -> bool {
     true
 }
 
+// A subtype word is also a possible name. Only normalize the
+// adjective immediately before the corresponding card type.
+fn luminary_modifier(after: &str) -> bool {
+    let Some(tail) = after.strip_prefix(' ') else {
+        return false;
+    };
+    let end = tail
+        .find(|c: char| !c.is_alphanumeric() && c != '_')
+        .unwrap_or(tail.len());
+    matches!(
+        &tail[..end],
+        "planeswalker"
+            | "planeswalkers"
+            | "Planeswalker"
+            | "Planeswalkers"
+            | "luminary"
+            | "luminaries"
+    )
+}
+
 /// Normalize complete source terms without touching card names or words that
 /// merely contain the same letters. Punctuation and whitespace stay intact.
 pub(super) fn rules_text(text: &str, name: &str) -> String {
@@ -520,6 +541,11 @@ pub(super) fn rules_text(text: &str, name: &str) -> String {
             .strip_suffix("'s")
             .or_else(|| phrase.strip_suffix("’s"))
             .unwrap_or(phrase);
+        if luminary_modifier(&rest[base.len()..]) && beacon(base) != base {
+            output.push_str(beacon(base));
+            rest = &rest[base.len()..];
+            continue;
+        }
         if push_creature(&mut output, base) {
             rest = &rest[base.len()..];
             continue;
@@ -549,6 +575,26 @@ pub(super) fn rules_text(text: &str, name: &str) -> String {
 mod tests {
     use crate::import::normalize::normalize_card;
     use serde_json::json;
+
+    #[test]
+    fn req_ing_002_luminary_subtype_scope() {
+        for suffix in [" planeswalker.", " planeswalkers you control", " luminary"] {
+            assert!(super::luminary_modifier(suffix));
+        }
+        for suffix in [
+            "",
+            " planeswalking",
+            " planeswalker2",
+            " planeswalkers_more",
+            "'s planeswalker",
+        ] {
+            assert!(!super::luminary_modifier(suffix));
+        }
+        assert_eq!(
+            super::rules_text("Alpha planeswalker, Alpha planeswalkers.", "Quartz"),
+            "Alpha luminary, Alpha luminaries."
+        );
+    }
 
     // REQ-ING-002, REQ-ING-004: translate labels without changing names or symbols.
     #[test]

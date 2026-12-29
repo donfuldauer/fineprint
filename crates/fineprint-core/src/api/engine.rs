@@ -486,6 +486,7 @@ pub(super) fn child_world(parent: &World, seed: u64) -> Result<World, ApiError> 
         }
         decks.push(DeckSubmission {
             main,
+            sticker_sheets: Vec::new(),
             command_zone: vec![],
             sideboard: vec![],
         });
@@ -673,6 +674,11 @@ impl Session {
             .filter_map(|id| origin.cards.get(id))
             .any(|def| def.faces.iter().any(World::offers_reveal));
         for (&owner, deck) in players.iter().zip(&origin.decks) {
+            if !deck.sticker_sheets.is_empty() {
+                let mut sheets = deck.sticker_sheets.clone();
+                sheets.sort();
+                world.play.sticker_sheets.insert(owner, sheets);
+            }
             world.register_companions(owner, deck).map_err(internal)?;
             // CR 701.48a. Retain one private slot per copy, without advancing
             // the public card sequence by a secret number of candidates.
@@ -923,7 +929,7 @@ impl Session {
         .with_priority(self.pending())
         .with_planar(w.play.variants.planar())
         .with_stack(w.stack_entries())
-        .with_command_damage(&w.play.command.damage)
+        .with_command_state(&w.play.command.damage, w.command_leaders())
         .with_control(&w.play.control)
         .with_events(&w.events)
         .with_play_state(&w.play.pools, &w.play.lands, &w.play.rules)
@@ -1257,7 +1263,7 @@ impl Session {
             .decks
             .iter()
             .flat_map(|deck| {
-                deck.command_zone.iter().chain(
+                deck.command_zone.iter().chain(&deck.sticker_sheets).chain(
                     deck.main
                         .iter()
                         .chain(&deck.sideboard)
@@ -1846,6 +1852,21 @@ fn pin_first(pins: &mut BTreeMap<String, String>, id: &str, hash: &str) {
 }
 
 impl World {
+    fn project_sheets(&self, players: &mut [crate::view::PlayerView]) {
+        for (&seat, chosen) in &self.play.chosen_sheets {
+            if let Some(player) = players
+                .iter_mut()
+                .find(|o| o.player_id == crate::view::player_wire(seat))
+            {
+                player
+                    .sticker_sheets
+                    .clone_from(&self.play.sticker_sheets[&seat]);
+                player.chosen_sheets.clone_from(chosen);
+                player.placed_stickers = self.placed_stickers(seat);
+            }
+        }
+    }
+
     /// `cardDefId -> definitionHash` of the definitions in this state, without perpetual edits.
     /// An edit changes the definition of one card but keeps its id (docs/EXT-DIGITAL.md), so the
     /// edited hash is not the one a database has. The catalog knows every definition but the
@@ -2037,6 +2058,8 @@ impl IRulesEngine for RulesEngine {
     }
 
     fn register_card_definitions(&mut self, defs: Vec<CardDefinitionDSL>) -> RegistrationReport {
+        let mut defs = defs;
+        let input = crate::support::smoke::prepare_batch(&mut defs);
         let mut accepted = Vec::new();
         let mut rejected = Vec::new();
         for def in defs {
@@ -2054,8 +2077,12 @@ impl IRulesEngine for RulesEngine {
                 continue;
             }
             // R11, R12: the hash must verify; a tampered definition is refused.
-            if let Err(e) = def.verify_hash() {
+            if let Err(e) = def.verify_for_registration() {
                 rejected.push(refuse(e.to_string()));
+                continue;
+            }
+            if !def.valid_sticker_sheet() {
+                rejected.push(refuse("invalid sticker sheet".into()));
                 continue;
             }
             if def.support_status == SupportStatus::Verified
@@ -2096,6 +2123,10 @@ impl IRulesEngine for RulesEngine {
                 },
             }
         }
+        if !input.is_empty() {
+            accepted.sort_by_key(|id| input[id]);
+            rejected.sort_by_key(|issue| input[&issue.card_def_id]);
+        }
         RegistrationReport {
             accepted,
             rejected,
@@ -2122,7 +2153,7 @@ impl IRulesEngine for RulesEngine {
         )?;
         let mut cards = BTreeMap::new();
         for deck in &config.decks {
-            for key in &deck.command_zone {
+            for key in deck.command_zone.iter().chain(&deck.sticker_sheets) {
                 if let Some(card) = self.cards.get(key) {
                     cards.insert(key.clone(), card.clone());
                 }
@@ -2289,6 +2320,7 @@ impl IRulesEngine for RulesEngine {
         let knowledge = &s.live.play.knowledge;
         let mut view = omniscient_state(&s.view_source(session, knowledge)).map_err(internal)?;
         view.zones.ante = s.live.ante_view();
+        s.live.project_sheets(&mut view.players);
         view.zones.agenda_reveals = s.live.agenda_reveals();
         Ok(view)
     }
@@ -2309,6 +2341,7 @@ impl IRulesEngine for RulesEngine {
                 other => internal(other),
             })?;
         view.zones.ante = s.live.ante_view();
+        s.live.project_sheets(&mut view.players);
         if let Viewer::Player(p) = viewer
             && let Some(options) = s.live.play.companion_options.get(&p)
             && let Some(owner) = view

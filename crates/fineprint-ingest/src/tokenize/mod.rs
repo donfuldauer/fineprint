@@ -153,6 +153,18 @@ pub struct TokenizedText {
     pub spans: Vec<(usize, usize)>,
 }
 
+impl TokenizedText {
+    // Retain a mode's flavor caption for corroborating source metadata.
+    // Only recognize the caption when the tokenizer removed it, never
+    // when a dash and its preceding cost still belong to the action.
+    pub(crate) fn mode_caption(&self) -> Option<&str> {
+        let original = lines::option_text(&self.original, true)?;
+        let (caption, _) = original.split_once(" — ")?;
+        lines::captioned_option(original)?;
+        (!self.text.starts_with(&format!("{caption} — "))).then_some(caption)
+    }
+}
+
 /// The structural kind of an ability (REQ-ING-004(d)).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AbilityKind {
@@ -289,10 +301,11 @@ pub fn tokenize_record(
         .faces
         .iter()
         .map(|f| {
-            tokenize_face(
+            tokenize_with_names(
                 &TokenizeInput::from_face(&record.card_def_id, f),
                 vocab,
                 config,
+                inferred_names(record, f, vocab, config),
             )
         })
         .collect()
@@ -347,6 +360,138 @@ impl Marker<'_> {
     }
 }
 
+/// CR 201.5c. A legendary face may use its shortened name. Infer
+/// only an initial name or the portion before a comma. Explicit overrides,
+/// other faces, related tokens and rules terms take precedence.
+fn inferred_names(
+    record: &NormalizedCardRecord,
+    face: &NormalizedFace,
+    vocab: &RulesVocabulary,
+    config: &TokenizerConfig,
+) -> Vec<NamePattern> {
+    if !face.supertypes.iter().any(|t| t == "Legendary")
+        || config.cards.contains_key(&record.card_def_id)
+    {
+        return Vec::new();
+    }
+    let name = normalize::normalize(&face.name);
+    let Some(rules) = face.rules_text.as_deref() else {
+        return Vec::new();
+    };
+    let rules = normalize::normalize(truncate(rules).0);
+    let mut out = Vec::new();
+    for delimiter in [", ", " "] {
+        let Some((alias, _)) = name.split_once(delimiter) else {
+            continue;
+        };
+        if !alias.starts_with(char::is_uppercase)
+            || alias.chars().count() < 2
+            || !alias
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '\''))
+            || !rules.contains(alias)
+            || matches!(
+                alias,
+                "The"
+                    | "A"
+                    | "An"
+                    | "When"
+                    | "Whenever"
+                    | "At"
+                    | "If"
+                    | "This"
+                    | "That"
+                    | "You"
+                    | "It"
+                    | "Each"
+                    | "Target"
+                    | "Other"
+                    | "Another"
+                    | "Token"
+                    | "Spell"
+                    | "Card"
+                    | "Permanent"
+                    | "Player"
+                    | "Opponent"
+                    | "Choose"
+                    | "Draw"
+                    | "Create"
+                    | "Return"
+                    | "Exile"
+                    | "Destroy"
+                    | "Put"
+                    | "Add"
+            )
+            || rules.contains(&format!("named {alias}"))
+            || rules.contains(&format!("create {alias},"))
+            || rules.contains(&format!("Create {alias},"))
+            || record.faces.iter().any(|other| {
+                other.name != face.name && normalize::normalize(&other.name).starts_with(alias)
+            })
+            || record.all_parts.iter().any(|part| {
+                let Some(other) = part.name.as_deref() else {
+                    return false;
+                };
+                if other == face.name {
+                    return false;
+                }
+                let other = normalize::normalize(other);
+                if !other.starts_with(alias) {
+                    return false;
+                }
+                // CR 201.5c. The linked emblem and digital versions of
+                // this legend carry the same short name. Only an exact
+                // family link qualifies. Other token names stay reserved.
+                if part.component.as_deref() == Some("combo_piece") {
+                    if face.card_types.iter().any(|ty| ty == "Luminary")
+                        && other.strip_suffix(" Emblem") == Some(name.as_str())
+                    {
+                        return false;
+                    }
+                    if record.digital_only
+                        && (record
+                            .keywords
+                            .iter()
+                            .any(|k| k.eq_ignore_ascii_case("specialize"))
+                            || rules.contains(" specializes"))
+                        && let Some((short, _)) = name.split_once(", ")
+                        && other
+                            .split_once(", ")
+                            .is_some_and(|(family, _)| family == short)
+                    {
+                        return false;
+                    }
+                }
+                true
+            })
+            || vocab
+                .card_types
+                .iter()
+                .chain(&vocab.supertypes)
+                .chain(vocab.subtype_groups.iter().flat_map(|g| &g.subtypes))
+                .chain(&face.subtypes)
+                .any(|word| word.eq_ignore_ascii_case(alias))
+            || vocab
+                .keyword_actions
+                .iter()
+                .chain(&vocab.keyword_abilities)
+                .any(|k| k.name.eq_ignore_ascii_case(alias))
+            || vocab
+                .predefined_tokens
+                .iter()
+                .any(|tok| tok.name.eq_ignore_ascii_case(alias))
+        {
+            continue;
+        }
+        out.push(NamePattern {
+            text: alias.into(),
+            other: None,
+            inferred: true,
+        });
+    }
+    out
+}
+
 /// The self and other name patterns of a face: the face name and shortened names
 /// (CR 201.5, 201.5c), `~`, and the configured other names.
 fn name_patterns(face_name: &str, card: &CardTextConfig) -> Vec<NamePattern> {
@@ -360,6 +505,7 @@ fn name_patterns(face_name: &str, card: &CardTextConfig) -> Vec<NamePattern> {
             out.insert(NamePattern {
                 text: n.to_string(),
                 other: None,
+                inferred: false,
             });
         }
     }
@@ -368,6 +514,7 @@ fn name_patterns(face_name: &str, card: &CardTextConfig) -> Vec<NamePattern> {
             out.insert(NamePattern {
                 text: n.clone(),
                 other: Some(n.clone()),
+                inferred: false,
             });
         }
     }
@@ -395,6 +542,15 @@ pub fn tokenize_face(
     vocab: &RulesVocabulary,
     config: &TokenizerConfig,
 ) -> TokenizedFace {
+    tokenize_with_names(input, vocab, config, vec![])
+}
+
+fn tokenize_with_names(
+    input: &TokenizeInput<'_>,
+    vocab: &RulesVocabulary,
+    config: &TokenizerConfig,
+    mut names: Vec<NamePattern>,
+) -> TokenizedFace {
     let (raw, truncated) = truncate(input.text);
     let display = normalize::normalize(raw);
     let empty = CardTextConfig::default();
@@ -419,7 +575,7 @@ pub fn tokenize_face(
         .map(|s| normalize::normalize(s))
         .collect();
     let lex = Lexicon::new(vocab, &subtypes);
-    let names = name_patterns(input.face_name, card);
+    names.extend(name_patterns(input.face_name, card));
     let mut marker = Marker {
         lex: &lex,
         names: &names,
@@ -528,19 +684,37 @@ fn classify(
     };
     // CR 700.2, 700.2i: a "choose" header followed by option lines.
     if lines::is_modal_header(rest) {
-        let bullets_ok = lines::ends_with_dash(rest);
+        // CR 700.2. A casting condition may replace the usual dash
+        // with a sentence describing how many modes can be chosen.
+        let bullets_ok = lines::ends_with_dash(rest)
+            || (rest.starts_with("Choose one. If ") && rest.ends_with(" instead."))
+            || (rest.starts_with("Choose ")
+                && rest.ends_with(". You may choose the same mode more than once."));
         let mut j = i + 1;
         while j < lines.len() && lines::option_text(&lines[j].text, bullets_ok).is_some() {
             j += 1;
         }
         if j > i + 1 {
             let header = marker.piece(original, rest);
+            let captioned = j > i + 2
+                && lines[i + 1..j].iter().all(|line| {
+                    lines::option_text(&line.text, bullets_ok)
+                        .and_then(lines::captioned_option)
+                        .is_some()
+                });
             let modes = lines[i + 1..j]
                 .iter()
                 .filter_map(|l| {
                     lines::option_text(&l.text, bullets_ok).map(|m| (l.original.as_str(), m))
                 })
-                .map(|(o, m)| marker.piece(o, m))
+                .map(|(o, m)| {
+                    let action = if captioned {
+                        lines::captioned_option(m).unwrap_or(m)
+                    } else {
+                        m
+                    };
+                    marker.piece(o, action)
+                })
                 .collect();
             let joined: Vec<&str> = lines[i..j].iter().map(|l| l.original.as_str()).collect();
             out.push(TokenizedAbility {
@@ -552,6 +726,36 @@ fn classify(
             });
             return j;
         }
+    }
+    // CR 706.3. A result table belongs to the die-roll instruction.
+    // Preserve even malformed rows so a failed range or unknown effect
+    // rejects the entire ability, including the header.
+    if rest.to_ascii_lowercase().contains("roll ")
+        && lines.get(i + 1).is_some_and(|l| l.text.contains(" | "))
+    {
+        let mut joined = original.to_string();
+        let mut source = rest.to_string();
+        let mut j = i + 1;
+        while let Some(row) = lines.get(j).filter(|l| l.text.contains(" | ")) {
+            joined.push('\n');
+            joined.push_str(&row.original);
+            source.push('\n');
+            source.push_str(&row.text);
+            j += 1;
+        }
+        let kind = if anchor.is_some() {
+            AbilityKind::Anchored
+        } else {
+            AbilityKind::Plain
+        };
+        out.push(TokenizedAbility {
+            body: marker.piece(&joined, &source),
+            original: joined,
+            kind,
+            anchor,
+            section,
+        });
+        return j;
     }
     let kind = if anchor.is_some() {
         AbilityKind::Anchored

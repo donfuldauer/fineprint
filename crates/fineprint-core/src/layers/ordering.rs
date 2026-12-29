@@ -77,6 +77,9 @@ pub enum Selection {
 pub(super) struct Scratch {
     /// The object as evaluated so far.
     pub state: Evaluated,
+    /// CR 113.11. Per-object, per-evaluation only. Trial orderings
+    /// must not change the active prohibitions of the real application.
+    pub forbidden_keywords: Vec<String>,
     /// The P/T pair in layer 7.
     pub pt: Option<(i64, i64)>,
 }
@@ -120,10 +123,26 @@ type BoardStep<'a> = (Keyed<'a>, Option<ObjectId>);
 fn reversible(step: Step<'_>) -> bool {
     match step {
         Step::Counter(..) => true,
+        // CR 205.3d, 613.8a. If another layer-4 effect could make a
+        // subtype applicable, compare actual outputs on the general path.
+        Step::Effect(
+            _,
+            ContinuousEffect {
+                modification:
+                    LayerModification::AddTypes {
+                        card_types,
+                        subtypes,
+                        ..
+                    },
+                ..
+            },
+        ) => subtypes
+            .iter()
+            .all(|s| super::pipeline::accepts_subtype(s, card_types)),
         Step::Effect(_, e) => matches!(
             e.modification,
-            LayerModification::AddTypes { .. }
-                | LayerModification::AddAbility(_)
+            LayerModification::AddAbility(_)
+                | LayerModification::GrantScavengeAtManaCost
                 | LayerModification::RemoveAllAbilities
                 | LayerModification::ModifyPt { .. }
         ),
@@ -270,7 +289,9 @@ fn save<'a>(s: &mut Scratch, step: Step<'a>) -> Saved<'a> {
             LayerModification::RemoveAllAbilities => {
                 Saved::Cleared(std::mem::take(&mut c.abilities))
             }
-            LayerModification::AddAbility(_) => Saved::Abilities(c.abilities.len()),
+            LayerModification::AddAbility(_) | LayerModification::GrantScavengeAtManaCost => {
+                Saved::Abilities(c.abilities.len())
+            }
             _ => Saved::Pt(s.pt),
         },
         Step::Counter(kind, _) if super::pipeline::keyword_counter_keyword(kind).is_some() => {
@@ -364,11 +385,35 @@ pub(super) fn run_layer(
                     step_applies(&step, &board, id, &slot.scratch.state, &slot.locks)
                 })
                 .collect();
+            let fixed = with_live_controller(step, &board);
+            let step = fixed
+                .as_ref()
+                .map_or(step, |(id, effect)| Step::Effect(*id, effect));
             for (slot, applies) in slots.values_mut().zip(affected) {
                 commit(slot, layer, step, selection, applies);
             }
         }
     }
+}
+
+// CR 613.1b, 613.8a. Trial and committed effects read the same source
+// view. Freeze it once before modifying any candidate in the set.
+fn with_live_controller(
+    step: Step<'_>,
+    board: &dyn LayerEnvironment,
+) -> Option<(EffectId, ContinuousEffect)> {
+    let Step::Effect(eid, effect) = step else {
+        return None;
+    };
+    if !matches!(effect.modification, LayerModification::SetSourceController)
+        || !matches!(effect.origin, EffectOrigin::Static { .. })
+    {
+        return None;
+    }
+    let controller = board.static_source_state(eid, effect.source?)?.controller?;
+    let mut snapshot = effect.clone();
+    snapshot.controller = controller;
+    Some((eid, snapshot))
 }
 
 fn commit(
@@ -736,7 +781,11 @@ fn trial(
         return None;
     }
     let mut copy = from.clone();
-    apply_step(&mut copy, step);
+    if let Some((id, fixed)) = with_live_controller(*step, env) {
+        apply_step(&mut copy, &Step::Effect(id, &fixed));
+    } else {
+        apply_step(&mut copy, step);
+    }
     Some(copy)
 }
 

@@ -284,6 +284,13 @@ fn req_dsl_014_bad_param_types() {
         json!({"cost": [{"cost": "TAP_SOURCE"}], "luminary": "yes"}),
     );
     assert_bad("TRAMPLE", "overLuminaries", json!({"overLuminaries": 1}));
+    assert_bad("HEXPROOF", "abilitiesOnly", json!({"abilitiesOnly":false}));
+    assert_bad("HEXPROOF", "abilitiesOnly", json!({"abilitiesOnly":"yes"}));
+    assert_bad(
+        "HEXPROOF",
+        "abilitiesOnly",
+        json!({"abilitiesOnly":true,"from":[{"pred":"IS_CREATURE"}]}),
+    );
     assert_bad("HEXPROOF", "from", json!({"from": []}));
     assert_bad("HEXPROOF", "from", json!({"from": "EVERYTHING"}));
     assert_bad(

@@ -60,6 +60,47 @@ impl World {
         if !enabled(&self.format) {
             return Ok(());
         }
+        // CR 701.45a. Each matching replacement applies once to the
+        // assembly; determine the count before any new permanent enters.
+        let mut count = 1;
+        if machine && let Some(actor) = assembler {
+            let available = self.play.variants.decks.get(&p).map_or(0, |deck| {
+                deck.iter()
+                    .filter(|id| self.defs.get(id).is_some_and(device))
+                    .count()
+            });
+            if available == 0 {
+                return Ok(());
+            }
+            let rules = self.live_rules()?;
+            for rule in rules.entries(fineprint_dsl::ability::RuleKind::ZoneRule) {
+                if rule.action() == Some("ASSEMBLE_INSTEAD")
+                    && let Some(n) = rule
+                        .modification
+                        .params
+                        .get("count")
+                        .and_then(|v| v.as_u64())
+                    && n >= 2
+                    && self.combat_selects(rule, "objects", actor)
+                {
+                    count = usize::saturating_mul(count, usize::try_from(n).unwrap_or(usize::MAX))
+                        .min(available);
+                }
+            }
+        }
+        for _ in 0..count {
+            self.open_one_supplement(c, p, machine, assembler)?;
+        }
+        Ok(())
+    }
+
+    fn open_one_supplement(
+        &mut self,
+        c: &mut ChoiceContext<'_>,
+        p: PlayerId,
+        machine: bool,
+        assembler: Option<ObjectId>,
+    ) -> Result<(), Interrupt> {
         let Some(deck) = self.play.variants.decks.get_mut(&p) else {
             return Ok(());
         };
@@ -126,11 +167,30 @@ impl World {
         }
         let n = self.game.prng_mut().next_bounded(6).unwrap_or_default() + 1;
         let label = format!("VISIT_{n}");
-        let events = self
+        use crate::triggers::{EventField, TriggerEvent};
+        use fineprint_dsl::ability::FilterValue;
+        let mut events = self
             .artifacts(p, "Venue")
             .into_iter()
             .map(|id| variants::occurrence(EventKind::RolledDie, p, id, &label))
             .collect::<Vec<_>>();
+        if events.is_empty() {
+            events.push(TriggerEvent::new(vec![EventKind::RolledDie]).with_player(p));
+        }
+        let roll = i64::try_from(n).expect("one six-sided die");
+        for event in &mut events {
+            for (field, value) in [
+                ("visit", FilterValue::Bool(true)),
+                ("result", FilterValue::Int(roll)),
+                ("natural", FilterValue::Int(roll)),
+                ("highestNatural", FilterValue::Bool(roll == 6)),
+                ("sides", FilterValue::Int(6)),
+            ] {
+                event
+                    .fields
+                    .insert(field.to_owned(), EventField::Value(value));
+            }
+        }
         self.detect_events(&events)
     }
     // CR 505.5. Only precombat main has the turn-based roll.
@@ -306,6 +366,7 @@ mod tests {
         let mut deck = DeckSubmission {
             main: vec![],
             sideboard: vec![],
+            sticker_sheets: Vec::new(),
             command_zone: catalog.0.keys().cloned().collect(),
         };
         assert!(ext_carnival::validate(&deck, &catalog).is_ok());
@@ -325,6 +386,68 @@ mod tests {
             ));
         }
     }
+    #[test]
+    fn req_event_002_venue_visit_only_on_printed_faces() {
+        let (mut w, _) = world(1, 0);
+        w.format = Arc::new(ext_carnival::preset());
+        let card = w.game.issue_card_id().unwrap();
+        let mut venue = ride(2);
+        let abilities = &mut venue.faces[0].abilities;
+        *abilities = vec![abilities[1].clone(), abilities[5].clone()];
+        Arc::make_mut(&mut w.defs).insert(card, venue);
+        w.play.variants.decks.insert(P1, vec![card]);
+        with_choices(w, |w, c| {
+            w.open_supplement(c, P1, false, None).unwrap();
+            let mut seen = [false; 2];
+            for _ in 0..48 {
+                let mut replay = w.clone();
+                let n = replay.game.prng_mut().next_bounded(6).unwrap() + 1;
+                let lit = matches!(n, 2 | 6);
+                seen[usize::from(lit)] = true;
+                w.visit_roll(P1).unwrap();
+                assert_eq!(w.play.waiting.len(), usize::from(lit), "die face {n}");
+                w.play.waiting.clear();
+            }
+            assert_eq!(seen, [true, true]);
+        });
+    }
+    #[test]
+    fn req_event_002_venue_visit_shares_one_roll_between_objects() {
+        let (mut w, _) = world(1, 0);
+        w.format = Arc::new(ext_carnival::preset());
+        let mut cards = Vec::new();
+        for i in 1..=2 {
+            let mut venue = ride(i);
+            let id = w.game.issue_card_id().unwrap();
+            venue.faces[0].abilities.clear();
+            if i == 1 {
+                for (name, filters) in [
+                    ("every", json!({"visit":true})),
+                    ("six", json!({"natural":6,"result":6,"highestNatural":true})),
+                ] {
+                    venue.faces[0].abilities.push(serde_json::from_value(json!({"kind":"TRIGGERED","abilityId":name,"trigger":{"mode":"EVENT",
+                        "event":{"kind":"ROLLED_DIE","subject":{"ref":"CONTROLLER"},"filters":filters,"batch":"ONE_OR_MORE","batchBy":"PLAYER"}},
+                        "effect":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":1}}]})).unwrap());
+                }
+            }
+            Arc::make_mut(&mut w.defs).insert(id, venue);
+            cards.push(id);
+        }
+        w.play.variants.decks.insert(P1, cards);
+        with_choices(w, |w, c| {
+            for _ in 0..2 {
+                w.open_supplement(c, P1, false, None).unwrap();
+            }
+            for _ in 0..24 {
+                let mut expected = w.clone();
+                let six = expected.game.prng_mut().next_bounded(6) == Some(5);
+                w.visit_roll(P1).unwrap();
+                assert_eq!(w.play.waiting.len(), 1 + usize::from(six));
+                w.play.waiting.clear();
+            }
+        });
+    }
+
     #[test]
     fn req_obj_002_visit_and_junkyard() {
         let (mut w, _) = world(1, 0);
@@ -410,6 +533,49 @@ mod tests {
         assert!(w.zones.object(source).is_none());
         assert_eq!(w.permanents.get(target).unwrap().components.len(), 2);
         assert!(!w.can_augment(target));
+    }
+
+    // REQ-OBJ-002, REQ-DSL-015. CR 701.45a. Scope replacement
+    // to the assembler and stop when the supplementary deck runs out.
+    #[test]
+    fn req_obj_002_assembly_replacement_respects_source_and_supply() {
+        for matches in [true, false] {
+            let (mut w, source) = world(0, 0);
+            w.format = Arc::new(ext_carnival::preset());
+            let key = w.zones.object(source).unwrap().card;
+            let face = &mut Arc::make_mut(&mut w.defs).get_mut(&key).unwrap().faces[0];
+            face.card_types = vec![if matches { "Artifact" } else { "Land" }.into()];
+            face.abilities = serde_json::from_value(serde_json::json!([{"kind":"STATIC","abilityId":"build","effects":[
+                {"type":"RULE","kind":"ZONE_RULE","action":"ASSEMBLE_INSTEAD","count":3,
+                "objects":{"zones":["BATTLEFIELD"],"pred":"HAS_CARD_TYPE","value":{"name":"Artifact"}}}
+            ]}])).unwrap();
+            let mut deck = Vec::new();
+            for i in 0..2 {
+                let mut d = ride(i);
+                d.layout = LayoutBehavior::Normal;
+                d.faces[0].subtypes = vec!["Device".into()];
+                d.faces[0].abilities.clear();
+                let card = w.game.issue_card_id().unwrap();
+                Arc::make_mut(&mut w.defs).insert(card, d);
+                deck.push(card);
+            }
+            w.play.variants.decks.insert(P1, deck);
+            let mut session =
+                ChoiceSession::start(w, move |w: &mut World, c: &mut ChoiceContext<'_>| {
+                    w.open_supplement(c, P1, true, Some(source))
+                })
+                .unwrap();
+            let mut n = 0;
+            while let Some(q) = session.pending() {
+                n += 1;
+                session.submit_default(q.request_id).unwrap();
+            }
+            assert_eq!(n, if matches { 2 } else { 1 });
+            let Status::Done { state, .. } = session.status() else {
+                panic!("waiting")
+            };
+            assert_eq!(state.play.variants.decks[&P1].len(), 2 - n);
+        }
     }
 
     // CR 701.45a. REQ-DSL-014, REQ-DSL-015. Same procedure, distinct replay keys.

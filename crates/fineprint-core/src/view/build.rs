@@ -52,6 +52,10 @@ struct Board<'a> {
 }
 
 impl ObjectWorld for Board<'_> {
+    fn layer_history(&self) -> Option<&crate::events::History> {
+        Some(self.src.events?.history())
+    }
+
     fn layer_inputs(&self) -> Option<crate::layers::LayerInputs<'_>> {
         Some((
             self.src.zones,
@@ -167,6 +171,10 @@ impl ObjectWorld for Board<'_> {
             game: self.src.game,
             zones: self.src.zones,
             permanents: self.src.permanents,
+            leaders: self.src.leaders,
+            entered: &[],
+            starting: None,
+            memories: None, // Choices were bound at installation, never read while projecting.
             history: self.src.events.map_or(&empty, |e| e.history()),
         };
         crate::layers::statics::matches(&board, selector, ctx)
@@ -281,6 +289,9 @@ impl<'a> Builder<'a> {
                     _ => None,
                 };
                 PlayerView {
+                    sticker_sheets: Vec::new(),
+                    chosen_sheets: Vec::new(),
+                    placed_stickers: Vec::new(),
                     player_id: player_wire(p),
                     life: s.life(),
                     in_game: s.designation(LOST_THE_GAME).is_none(),
@@ -1018,7 +1029,7 @@ fn color_letters(bits: u8) -> Vec<String> {
 
 fn attach_wire(t: AttachTarget) -> String {
     match t {
-        AttachTarget::Permanent(o) => object_wire(o),
+        AttachTarget::Permanent(o) | AttachTarget::Card(o) => object_wire(o),
         AttachTarget::Player(p) => player_wire(p),
     }
 }

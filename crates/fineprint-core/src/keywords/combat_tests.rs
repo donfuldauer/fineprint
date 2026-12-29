@@ -1546,6 +1546,8 @@ fn req_dsl_014_mentor_through_trigger_detection() {
     assert_eq!(
         t.effect,
         vec![Instruction::PutCounters {
+            maximum_total: None,
+            divided: None,
             objects: ObjectSelectorAST::Ref(ReferenceAST::Target { slot: 0 }),
             kind: "+1/+1".to_owned(),
             count: ValueExpressionAST::Literal(1),
@@ -1583,6 +1585,8 @@ fn req_dsl_014_training_through_trigger_detection() {
     assert_eq!(
         t.effect,
         vec![Instruction::PutCounters {
+            maximum_total: None,
+            divided: None,
             objects: self_sel(),
             kind: "+1/+1".to_owned(),
             count: ValueExpressionAST::Literal(1),

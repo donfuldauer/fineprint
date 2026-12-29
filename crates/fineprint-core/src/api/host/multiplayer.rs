@@ -105,11 +105,90 @@ impl World {
                 object(attachment)
                     && match target {
                         AttachTarget::Player(p) => seat(p),
-                        AttachTarget::Permanent(id) => object(id),
+                        AttachTarget::Permanent(id) | AttachTarget::Card(id) => object(id),
                     }
             }
             _ => true,
         }
+    }
+
+    /// REQ-API-002, REQ-FMT-003. CR 104.1, 104.2a-b, 104.3e, 104.3h,
+    /// 104.4a, 801.14, 810.8a. A direct victory is distinct from defeating
+    /// opponents. An effect that causes losses marks all affected seats
+    /// before observing any departures or determining the surviving team.
+    pub(super) fn result_effect(
+        &mut self,
+        win: bool,
+        mut players: Vec<PlayerId>,
+    ) -> Result<(), Interrupt> {
+        use crate::format::paired;
+        use std::collections::BTreeSet;
+        if self.game_over.is_some() {
+            return Ok(());
+        }
+        players.retain(|&p| !self.has_lost(p));
+        if win {
+            let Some(&winner) = players.first() else {
+                return Ok(());
+            };
+            if self.win_prohibited(winner)?
+                || (if let Some(partner) = paired::partner(&self.game, winner) {
+                    self.win_prohibited(partner)?
+                } else {
+                    false
+                })
+            {
+                return Ok(());
+            }
+            if self.limited_influence(winner).is_none() {
+                let winners = paired::members(&self.game, winner).collect();
+                let losers = self
+                    .game
+                    .turn_order()
+                    .iter()
+                    .copied()
+                    .filter(|p| self.has_lost(*p) && !self.play.drawn.contains(p))
+                    .collect();
+                self.finish_loss(winners, losers, GameOverReason::Effect);
+                return Ok(());
+            }
+            players = self
+                .game
+                .turn_order()
+                .iter()
+                .copied()
+                .filter(|&p| !paired::allied(&self.game, winner, p) && self.influence(winner, p))
+                .collect();
+        }
+        let immune = self.loss_immunity()?;
+        let mut lost = BTreeSet::new();
+        for player in players {
+            let mate = paired::partner(&self.game, player);
+            if !immune.contains(&player) && mate.is_none_or(|p| !immune.contains(&p)) {
+                lost.insert(player);
+                lost.extend(mate);
+            }
+        }
+        if lost.is_empty() {
+            return Ok(());
+        }
+        for &player in &lost {
+            if let Some(mut seat) = self.game.player_mut(player) {
+                seat.set_designation(LOST_THE_GAME, crate::state::DesignationValue::Flag);
+            }
+        }
+        if self.game.player_count() > 2 && !paired::enabled(&self.format) {
+            self.departures()?;
+        } else {
+            for player in lost {
+                self.publish_loss(player);
+            }
+        }
+        self.check_result_after_losses(GameOverReason::Effect);
+        if self.game_over.is_none() {
+            self.return_exiled_unprompted()?;
+        }
+        Ok(())
     }
 
     pub(super) fn apply_nested_losses(&mut self, index: u64) -> Result<(), Interrupt> {
@@ -216,6 +295,12 @@ impl World {
             self.remember_departing_permanents(&before, &owned)?;
             for id in owned {
                 self.pop_entry(id);
+                let host = AttachTarget::Card(id);
+                let links = self.permanents.attachments_of(host);
+                self.end_links(
+                    links.into_iter().map(|a| (a, host)).collect(),
+                    &mut unattached,
+                )?;
                 if let Some(permanent) = self.permanents.get(id) {
                     left.push((id, permanent.status().phased_out));
                     let own = self.permanents.attached_to(id).map(|host| (id, host));
@@ -518,6 +603,7 @@ mod tests {
                 source: Some(jail),
                 granted_by: P1,
                 also_as: None,
+                exile_on_graveyard: false,
             };
             let kept = w.library(P2)[0];
             w.play.hooks.grants = vec![

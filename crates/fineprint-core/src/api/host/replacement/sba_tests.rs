@@ -541,6 +541,42 @@ fn redirected(w: &mut World, form: usize) -> ObjectId {
     w.play.injected_replacements.push((id, P1, skip));
     id
 }
+/// REQ-CORE-001, REQ-DSL-010. CR 506.4, 509.1h. Ordinary removal
+/// retains marked damage, tap state and the attacker's blocked status.
+#[test]
+fn req_dsl_010_withdraw_preserves_damage_and_tap_status() {
+    use crate::permanent::{AttackState, AttackTarget};
+    let mut w = board();
+    let attacker = permanent(&mut w, P1, "Creature", &[]);
+    let blocker = permanent(&mut w, P2, "Creature", &[]);
+    w.permanents
+        .set_attack(
+            attacker,
+            AttackState::Attacking(Some(AttackTarget::Player(P2))),
+        )
+        .unwrap();
+    w.permanents.set_blocking(blocker, &[attacker]).unwrap();
+    w.permanents.set_blocked(attacker, true).unwrap();
+    for id in [blocker, attacker] {
+        w.permanents.set_tapped(id, true).unwrap();
+        w.events.markers_mut().set_damage(id, 1);
+        instruct(
+            &mut w,
+            id,
+            json!({"op":"REMOVE_FROM_COMBAT","objects":me()}),
+        );
+        let permanent = w.permanents.get(id).unwrap();
+        assert_eq!(permanent.combat().attack, AttackState::NotAttacking);
+        assert!(permanent.combat().blocking.is_empty());
+        assert!(permanent.combat().removed_from_combat);
+        assert_eq!(w.events.markers().damage(id), 1);
+        assert!(permanent.status().tapped);
+        if id == blocker {
+            assert!(w.permanents.get(attacker).unwrap().combat().blocked);
+        }
+    }
+}
+
 fn regenerate(w: &mut World, id: ObjectId) {
     instruct(w, id, json!({"op":"REGENERATE","objects":me()}));
 }
@@ -822,4 +858,82 @@ fn req_dsl_009_state_based_moves_never_go_to_the_stack() {
         let all = faults(&w);
         assert!(all.len() == 1 && all[0].1.contains("MOVE to "), "{all:?}");
     }
+}
+
+/// REQ-EVENT-001, REQ-SBA-001. CR 400.7, 614.1. Both ordinary and
+/// state-based moves read the current source and the same damage event.
+#[test]
+fn req_event_001_damage_redirect_checks_incarnation_and_attachment() {
+    use crate::permanent::AttachTarget;
+    for attached in [false, true] {
+        let mut w = board();
+        w.game.set_turn_number(2);
+        let mut ability = rule("redirect", others(), set_to("EXILE"));
+        ability["match"]["filters"]["from"] = json!("BATTLEFIELD");
+        ability["match"]["filters"]["damagedBySourceThisTurn"] = if attached {
+            json!("ATTACHED")
+        } else {
+            json!(true)
+        };
+        let source = permanent(&mut w, P1, "Artifact", &[ability]);
+        let bearer = permanent(&mut w, P1, "Creature", &[]);
+        let victim = permanent(&mut w, P2, "Creature", &[]);
+        let key = card(&w, victim);
+        if attached {
+            def(&mut w, source).faces[0].subtypes = vec!["Equipment".into()];
+            w.permanents
+                .attach(source, AttachTarget::Permanent(bearer))
+                .unwrap();
+        }
+        w.execute_one(GameEvent::Damage {
+            source: Some(if attached { bearer } else { source }),
+            source_controller: Some(P1),
+            amount: 2,
+            combat: false,
+            target: crate::events::DamageTarget::Object(victim),
+        })
+        .unwrap();
+        let mut expired = w.clone();
+        expired.game.set_turn_number(3);
+        assert_eq!(zone_of(&checked(expired, &[]), key), ZoneId::Graveyard(P2));
+        if attached {
+            let mut detached = w.clone();
+            detached.permanents.detach(source).unwrap();
+            assert_eq!(zone_of(&checked(detached, &[]), key), ZoneId::Graveyard(P2));
+        }
+        assert_eq!(zone_of(&checked(w.clone(), &[]), key), ZoneId::Exile);
+        w.emit(
+            &mut ChoiceContext::auto_default(),
+            EventBatch::from_events(vec![GameEvent::ZoneChange {
+                object: victim,
+                request: MoveRequest::new(ZoneKind::Graveyard),
+                cause: ZoneChangeCause::Other,
+            }]),
+        )
+        .unwrap();
+        assert_eq!(zone_of(&w, key), ZoneId::Exile);
+    }
+}
+
+/// REQ-SBA-001, REQ-EVENT-001. CR 701.24. A controlled permanent
+/// goes to its owner's library, even as part of a lethal damage pass.
+#[test]
+fn req_event_001_reveal_shuffle_captures_owner_before_death() {
+    let mut w = board();
+    let ability = rule(
+        "shuffle",
+        me(),
+        json!({"op":"MODIFY_EVENT","set":{"to":"LIBRARY","revealAndShuffle":true}}),
+    );
+    let subject = permanent(&mut w, P1, "Creature", &[ability]);
+    let key = card(&w, subject);
+    w.permanents.set_controller(subject, P2, 2).unwrap();
+    let other = w.library(P2);
+    let before = w.game.prng().clone();
+    hurt(&mut w, subject);
+    let w = checked(w, &[]);
+    assert_ne!(w.game.prng(), &before);
+    assert_eq!(zone_of(&w, key), ZoneId::Library(P1));
+    assert_eq!(w.library(P2), other);
+    assert!(w.play.knowledge.position_known(&w.zones, P2, P1).is_empty());
 }

@@ -151,7 +151,7 @@ impl RulesEngine {
     /// A parser definition with a failed smoke test stays visible to the client,
     /// but cannot enter a normal deck.
     pub(crate) fn register_parsed(&mut self, mut d: CardDefinitionDSL) -> Result<(), String> {
-        if let Err(reason) = smoke::run(&d) {
+        if let Err(reason) = smoke::run_with_registry(&d, &self.cards) {
             d.support_status = SupportStatus::Unsupported;
             d = d.seal().map_err(|e| e.to_string())?;
             self.evidence
@@ -269,7 +269,8 @@ impl RulesEngine {
         }
         let mut candidate = match change.change {
             Change::Definition(def) => {
-                def.verify_hash().map_err(|e| format!("FPL-SCHEMA: {e}"))?;
+                def.verify_for_registration()
+                    .map_err(|e| format!("FPL-SCHEMA: {e}"))?;
                 if def.card_def_id != id || def.source.rules_text_hash != change.rules_text_hash {
                     return Err("override key mismatch".into());
                 }
@@ -320,7 +321,7 @@ impl RulesEngine {
                 .collect::<Vec<_>>()
                 .join(", "));
         }
-        smoke::run(&candidate)?;
+        smoke::run_with_registry(&candidate, &self.cards)?;
         let mut effective = candidate.clone();
         let mut faults = Vec::new();
         let mut dependencies = BTreeSet::new();
@@ -453,4 +454,46 @@ impl RulesEngine {
         }
         Ok(hashes.into_iter().collect())
     }
+}
+
+/// CR 103.6b, 603.7. The same validation applies in registration
+/// and in pregame. Legacy reveal-only markers carry no action.
+pub(crate) fn opening_reveal(
+    marker: &fineprint_dsl::ability::KeywordInstanceAST,
+) -> Result<Option<fineprint_dsl::ability::TriggeredAbilityAST>, String> {
+    use fineprint_dsl::ability::{StepId, Trigger};
+    use fineprint_dsl::expr::{PlayerGroup, PlayerSelectorAST as Player, ReferenceAST};
+    let Some(parameters) = marker.params.as_ref().filter(|p| !p.is_empty()) else {
+        return Ok(None);
+    };
+    if parameters.len() != 1 {
+        return Err("unsupported opening reveal parameters".into());
+    }
+    let value = parameters.get("delayed").ok_or("missing opening action")?;
+    let AbilityAST::Triggered(t) =
+        AbilityAST::deserialize(value).map_err(|error| format!("opening reveal: {error}"))?
+    else {
+        return Err("expected delayed opening trigger".into());
+    };
+    if t.targets.is_some()
+        || t.modes.is_some()
+        || t.limit.is_some()
+        || t.intervening_if.is_some()
+        || t.base.condition.is_some()
+        || t.base.link_ids.is_some()
+        || t.effect.is_empty()
+        || !matches!(
+            &t.trigger,
+            Trigger::PhaseStep {
+                step: StepId::Upkeep | StepId::PrecombatMain,
+                whose: Player::Ref(ReferenceAST::Controller)
+            } | Trigger::PhaseStep {
+                step: StepId::Upkeep,
+                whose: Player::Players(PlayerGroup::AllPlayers)
+            }
+        )
+    {
+        return Err("unsupported opening trigger".into());
+    }
+    Ok(Some(t))
 }
