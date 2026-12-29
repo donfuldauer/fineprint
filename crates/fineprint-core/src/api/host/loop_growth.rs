@@ -285,6 +285,8 @@ impl World {
             sneak,
             own_symbols,
             cost_actions,
+            items_ahead,
+            previewed,
             activating,
             paying_on_resolution,
             paying_kicker,
@@ -437,6 +439,7 @@ impl World {
             "costs",
             &(
                 (own_symbols, cost_actions, activating, nested_cost, spending),
+                (items_ahead, previewed),
                 (paying_on_resolution, announced_sacrifices, delayed_costs),
             ),
         );
