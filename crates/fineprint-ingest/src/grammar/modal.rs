@@ -122,7 +122,7 @@ pub(super) fn compile(
 // CR 601.2b. Conditions on which modes can be selected use the game
 // state as the spell is announced. Costs and targets are not yet paid
 // or selected, so restrict this grammar to independent state checks.
-fn choice_bounds(header: &str, modes: usize) -> Option<Value> {
+fn choice_bounds(header: &str, modes: usize, triggered: bool) -> Option<Value> {
     let pass = header.strip_prefix("choose one. if ")?;
     let (test, action) = pass.split_once(", ")?;
     let test = test.strip_suffix(" as you cast ~").unwrap_or(test);
@@ -146,6 +146,15 @@ fn choice_bounds(header: &str, modes: usize) -> Option<Value> {
                 && item.as_str() == test
                 && action == "choose both instead."
                 && modes == 2)
+                // The one cost of the card, announced together with both modes.
+                || (item.as_rule() == Rule::printed_cost_test
+                    && item.as_str() == test
+                    && !triggered
+                    && action == "choose both instead."
+                    && modes == 2)
+                // CR 603.3c. The state as the ability is put onto the stack. A
+                // spell in the course of being cast could be counted wrongly.
+                || (triggered && item.as_rule() == Rule::player_test)
         })
     {
         return None;
@@ -292,7 +301,24 @@ fn compile_header(
         }
         (if up_to.is_some() { 0 } else { max }, max)
     } else if header.starts_with("choose one. if ") {
-        conditional = Some(choice_bounds(&header, modes.len())?);
+        conditional = Some(choice_bounds(&header, modes.len(), false)?);
+        (1, 1)
+    } else if let Some((event, rest)) = header.split_once(", choose one. if ") {
+        // CR 700.2b. The event is read as for "choose one —".
+        let plain = format!("{event}, choose one —");
+        let mut fields = Core::parse(Rule::mode_header, &plain)
+            .ok()?
+            .next()?
+            .into_inner();
+        let beginning = fields.next()?;
+        if beginning.as_rule() != Rule::trigger {
+            return None;
+        }
+        immediate = trigger::immediate_subject(&beginning);
+        trigger::apply(beginning, &mut envelope)?;
+        targets.event = true;
+        let bounds = format!("choose one. if {rest}");
+        conditional = Some(choice_bounds(&bounds, modes.len(), true)?);
         (1, 1)
     } else if spree {
         (1, modes.len())

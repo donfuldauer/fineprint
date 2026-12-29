@@ -466,6 +466,12 @@ impl World {
                 "Teamwork (both modes) — tap creatures with total power {power} or more"
             ));
         }
+        if rule.params.contains_key("costInstance") {
+            return Some(format!(
+                "Additional cost (both modes) {}",
+                mode_label(rule.cost.as_deref().unwrap_or_default())
+            ));
+        }
         Some(format!(
             "Entwine (all modes) {}",
             mode_label(rule.cost.as_deref().unwrap_or_default())

@@ -267,29 +267,44 @@ impl World {
     // CR 601.2b, 702.194b. A teamwork cost linked to a mandatory
     // second mode is announced together with that mode, before targets.
     pub(super) fn teamwork_modes(&self, req: &CastRequest) -> bool {
+        self.both_modes_cost(req) == Some("teamwork")
+    }
+
+    /// CR 601.2b, 700.2. The additional cost for which both of two modes must be chosen instead of
+    /// one, by its name in the history of the spell: teamwork, or the link of a printed cost.
+    pub(super) fn both_modes_cost(&self, req: &CastRequest) -> Option<&str> {
         use fineprint_dsl::expr::{Cmp, ValueExpressionAST as V};
-        self.request_face(req).is_some_and(|face| {
-            face.abilities.iter().any(|ability| {
+        self.request_face(req)?
+            .abilities
+            .iter()
+            .find_map(|ability| {
                 let AbilityAST::Spell(spell) = ability else {
-                    return false;
+                    return None;
                 };
-                let Some(set) = &spell.modes else {
-                    return false;
+                let set = spell.modes.as_ref()?;
+                let bounds = set.conditional.as_ref()?;
+                let PredicateAST::Compare {
+                    cmp: Cmp::Ge,
+                    lhs,
+                    rhs,
+                } = &bounds.when
+                else {
+                    return None;
                 };
-                let Some(bounds) = &set.conditional else {
-                    return false;
+                let V::Memory(key) = lhs.as_ref() else {
+                    return None;
                 };
-                set.min == 1
+                let paired = set.min == 1
                     && set.max == 1
                     && set.modes.len() == 2
                     && set.repeats_allowed != Some(true)
                     && bounds.min == 2
                     && bounds.max == 2
-                    && matches!(&bounds.when, PredicateAST::Compare { cmp: Cmp::Ge, lhs, rhs }
-                        if matches!(lhs.as_ref(), V::Memory(key) if key == "costPaid.teamwork")
-                        && matches!(rhs.as_ref(), V::Literal(1)))
+                    && matches!(rhs.as_ref(), V::Literal(1));
+                ["teamwork", "printed"]
+                    .into_iter()
+                    .find(|name| paired && key.strip_prefix("costPaid.") == Some(*name))
             })
-        })
     }
 
     fn request_face(&self, req: &CastRequest) -> Option<&CardFaceDSL> {

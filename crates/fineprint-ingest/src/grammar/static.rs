@@ -3314,6 +3314,7 @@ pub(super) fn apply(
             && (cond.as_str().starts_with("~ is ")
                 || cond.as_str().starts_with("~ isn't ")
                 || cond.as_str().starts_with("~ has ")
+                || cond.as_str().ends_with(" exiled with ~")
                 || cond.as_rule() == Rule::combat_source_stat
                 || cond.as_rule() == Rule::recent_guard)
         {

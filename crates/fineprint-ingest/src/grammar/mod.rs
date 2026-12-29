@@ -30,6 +30,7 @@ mod clauses;
 mod compound;
 mod counters;
 mod digital;
+mod extras;
 mod flow;
 mod forms;
 mod library;
@@ -52,6 +53,8 @@ mod tests;
 mod tests_event_a;
 #[cfg(test)]
 mod tests_event_b;
+#[cfg(test)]
+mod tests_event_c;
 mod tokens;
 #[path = "triggers.rs"]
 mod trigger;
@@ -148,6 +151,7 @@ impl ParsedAbility {
                     | "native.turn.skip"
                     | "native.turn.end_turn"
                     | "native.game.result"
+                    | "native.permanent.become_copy"
                     | "native.turn.end_combat"
                     | "native.digital"
             )

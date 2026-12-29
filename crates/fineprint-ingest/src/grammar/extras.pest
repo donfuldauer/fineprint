@@ -1,0 +1,37 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+// Further whole-clause shapes. Like the rules of clauses.pest and compound.pest, each one covers its
+// complete text up to a sentence boundary.
+further_effect = _{ loyalty_window | form_change | spell_return }
+// CR 606.3.
+loyalty_group = @{ (!(" on any player's turn" | "." | ",") ~ ANY)+ }
+loyalty_window = { "until end of turn, you may activate loyalty abilities of " ~ loyalty_group ~ " on any player's turn any time you could cast an instant" ~ clause_end }
+// CR 707.2, 707.2b.
+form_source = @{ (!(" until end of turn" | "." | "," | " except") ~ ANY)+ }
+form_change = { "~ becomes a copy of target " ~ form_source ~ " until end of turn"? ~ clause_end }
+
+// CR 400.7, 712.8a. The resolving card itself becomes a permanent.
+spell_return = { "if ~ was cast from a graveyard, exile it, then put it onto the battlefield transformed under its owner's control" ~ (" with a " ~ kind ~ " counter on it")? ~ clause_end }
+
+// Conditions.
+further_condition = _{ linked_types_test }
+linked_types_test = { "there are " ~ guard_amount ~ " card types among cards exiled with ~" }
+
+// Static abilities.
+further_static = _{ output_law | split_discount | producer_discount | entry_ban }
+// CR 106.12, 614.1a.
+output_law = { "if a " ~ permanent ~ " is tapped for " ~ number ~ " or more mana, it produces " ~ law_mana ~ " instead of any other type and amount" }
+law_mana = @{ "{" ~ ("w" | "u" | "b" | "r" | "g" | "c") ~ "}" }
+split_discount = { "~ costs {x} less to cast, where x is the number of cards in your graveyard that are " ~ ("instant cards, sorcery cards" | "sorcery cards, instant cards") ~ ", and/or have an adventure" }
+// CR 106.7.
+producer_discount = { "~ costs {" ~ integer ~ "} less to cast for each land your opponents control that could produce {c}" }
+
+// CR 101.2.
+ban_zone = { "graveyards" | "libraries" }
+entry_ban = { spell_kind ~ " cards in " ~ ban_zone ~ (" and " ~ ban_zone)? ~ " can't enter the battlefield" }
+
+// Replacement effects.
+further_replacement = _{ behold_entry }
+behold_entry = { "as ~ enters, you may behold " ~ ("a " | "an ") ~ word ~ ". if you don't, " ~ ("~" | "it") ~ " enters tapped" }

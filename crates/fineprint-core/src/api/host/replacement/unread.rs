@@ -68,6 +68,72 @@ fn saves(instructions: &[Instruction]) -> bool {
     })
 }
 
+/// The first filter of `a` that the reader of its event can't use, for the events that read filters
+/// one by one (`World::zone_rule_runs`, `redirect`, `replace_draw`, `replace_counters`,
+/// `advance_entry`, `Rule::matches` and `matches_player`). Play would drop such a filter and apply
+/// the ability too often, or never apply it (REQ-ING-008).
+fn unknown_filter<'a>(
+    a: &ReplacementAbilityAST,
+    filters: &'a BTreeMap<String, Field>,
+) -> Option<&'a str> {
+    let damaged = |v: &Field| {
+        matches!(v, Field::Bool(true)) || matches!(v, Field::Name(by) if by == "ATTACHED")
+    };
+    let side = |v: &Field| {
+        matches!(v, Field::Any)
+            || matches!(v, Field::Name(p) if matches!(p.as_str(), "CONTROLLER" | "OPPONENT"))
+    };
+    let own = matches!(
+        a.matcher.affected,
+        EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::SelfRef))
+    );
+    let extra = super::super::event_clauses::draw_addition(&a.replace_with).is_some();
+    let copies = a
+        .replace_with
+        .iter()
+        .any(|op| matches!(op, ReplacementOp::CopyEntry { .. }));
+    let known = |key: &str, v: &Field| match a.matcher.event {
+        EventKind::ZoneChange => match key {
+            "from" | "castFrom" => matches!(v, Field::Zone(_) | Field::Any),
+            "to" => {
+                matches!(v, Field::Zone(_) | Field::Any)
+                    || matches!(v, Field::Name(to) if to == "HAND_OR_LIBRARY")
+            }
+            "resolving" => matches!(v, Field::Bool(_) | Field::Any),
+            "opposingDiscard" => own && matches!(v, Field::Bool(true)),
+            "damagedBySourceThisTurn" => damaged(v),
+            _ => false,
+        },
+        EventKind::Drawn => match key {
+            "player" => side(v),
+            // The addition to a whole instruction doesn't look at the single draws.
+            "exceptFirstDraw" => !extra && matches!(v, Field::Bool(_) | Field::Any),
+            _ => false,
+        },
+        EventKind::CountersPut => match key {
+            "kind" => matches!(v, Field::Name(_) | Field::Any),
+            "byPlayer" => matches!(v, Field::Predicate(_) | Field::Any),
+            "player" => of_players(a) && side(v),
+            "damagedBySourceThisTurn" => !of_players(a) && damaged(v),
+            _ => false,
+        },
+        EventKind::Enters => match key {
+            "from" => matches!(v, Field::Zone(_) | Field::Any),
+            "caster" => matches!(v, Field::Name(p) if p == "CONTROLLER"),
+            "fromCasterHand" | "asCreature" => matches!(v, Field::Bool(_) | Field::Any),
+            "controller" => side(v),
+            "ofChoice" => matches!(v, Field::Name(slot) if slot == "chosenType"),
+            "exileCopied" => copies && matches!(v, Field::Bool(_)),
+            _ => false,
+        },
+        _ => true,
+    };
+    filters
+        .iter()
+        .find(|(key, v)| !known(key, v))
+        .map(|(key, _)| key.as_str())
+}
+
 /// Why `World::printed_damage_replacements` passes over `a`.
 fn damage(a: &ReplacementAbilityAST, filters: &BTreeMap<String, Field>) -> Option<&'static str> {
     let change = only_change(a);
@@ -141,7 +207,11 @@ pub(in crate::api::host) fn unread(a: &ReplacementAbilityAST) -> Option<String> 
         }
         // World::replace_draw (CR 121.6, 614.11).
         EventKind::Drawn => {
-            let runs = matches!(ops, [ReplacementOp::Skip | ReplacementOp::Instead { .. }])
+            // World::whole_draw applies an addition by itself, so it can't be declined.
+            let extra = a.optional != Some(true)
+                && super::super::event_clauses::draw_addition(ops).is_some();
+            let runs = extra
+                || matches!(ops, [ReplacementOp::Skip | ReplacementOp::Instead { .. }])
                 || matches!(field(a, "dredge"), Some(Field::Int(1..)))
                 || matches!(field(a, "drawSelection"), Some(Field::Name(v)) if v == "LAND_OR_NONLAND");
             if of_players(a) {
@@ -207,8 +277,12 @@ pub(in crate::api::host) fn unread(a: &ReplacementAbilityAST) -> Option<String> 
         }
         EventKind::DamageDealt => damage(a, filters),
         _ => Some("this event"),
-    }?;
+    };
     let ops: Vec<_> = ops.iter().map(ReplacementOp::name).collect();
+    let what = match what {
+        Some(what) => what.to_owned(),
+        None => format!("the filter {}", unknown_filter(a, filters)?),
+    };
     Some(format!(
         "a match never replaces {} with {}: {what} isn't supported",
         event.as_str(),

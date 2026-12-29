@@ -105,6 +105,7 @@ fn any_of(kinds: &[&str]) -> Option<Value> {
 /// Whether `rule` is one of the whole-clause instructions of clauses.pest.
 pub(super) fn is_effect(rule: Rule) -> bool {
     super::compound::is_effect(rule)
+        || super::extras::is_effect(rule)
         || matches!(
             rule,
             Rule::counter_mixed
@@ -203,6 +204,9 @@ impl Targets {
     ) -> Option<Vec<Value>> {
         if super::compound::is_effect(pair.as_rule()) {
             return self.compound(vocab, &pair);
+        }
+        if super::extras::is_effect(pair.as_rule()) {
+            return self.further(vocab, &pair);
         }
         let text = pair.as_str();
         Some(match pair.as_rule() {
@@ -758,6 +762,7 @@ fn total_return(kind: &Value, limit: &Value) -> Option<Value> {
 /// Whether `rule` is one of the condition atoms of clauses.pest.
 pub(super) fn is_condition(rule: Rule) -> bool {
     super::compound::is_condition(rule)
+        || super::extras::is_condition(rule)
         || matches!(
             rule,
             Rule::printed_cost_test
@@ -798,24 +803,26 @@ pub(super) fn condition(test: &Pair<'_, Rule>) -> Option<Value> {
         // A copy was not cast at all, so it was not cast from a hand either.
         Rule::other_origin_test => Some(json!({"op":"NOT","condition":
             trigger::compare(json!({"MEMORY":"source.castFromHand"}), "1")?})),
+        rule if super::extras::is_condition(rule) => super::extras::condition(test),
         _ => super::compound::condition(test),
     }
 }
 
 /// Whether `rule` is one of the static abilities of clauses.pest.
 pub(super) fn is_static(rule: Rule) -> bool {
-    matches!(
-        rule,
-        Rule::land_of_choice
-            | Rule::named_land_grant
-            | Rule::ordinal_flyer
-            | Rule::priced_history
-            | Rule::priced_offturn
-            | Rule::price_floor
-            | Rule::sorcery_only
-            | Rule::group_ward
-            | Rule::yard_type_discount
-    )
+    super::extras::is_static(rule)
+        || matches!(
+            rule,
+            Rule::land_of_choice
+                | Rule::named_land_grant
+                | Rule::ordinal_flyer
+                | Rule::priced_history
+                | Rule::priced_offturn
+                | Rule::price_floor
+                | Rule::sorcery_only
+                | Rule::group_ward
+                | Rule::yard_type_discount
+        )
 }
 
 /// A whole static ability of clauses.pest.
@@ -831,6 +838,7 @@ pub(super) fn static_ability(
     let integer = || amount(texts(pair, Rule::integer).first()?);
     let effects = match pair.as_rule() {
         // CR 305.7, 607.2d. Linked to the entry choice by `bind_face`.
+        rule if super::extras::is_static(rule) => super::extras::static_effects(pair, envelope)?,
         Rule::land_of_choice => vec![json!({"type":"CHAR","layer":"4","affected":{"ref":"SELF"},
             "modification":{"op":"SET_TYPES","chosenLandType":true}})],
         Rule::named_land_grant => {
@@ -932,15 +940,16 @@ pub(super) fn static_ability(
 
 /// Whether `rule` is one of the replacement effects of clauses.pest.
 pub(super) fn is_replacement(rule: Rule) -> bool {
-    matches!(
-        rule,
-        Rule::whole_draw
-            | Rule::land_type_entry
-            | Rule::early_entry
-            | Rule::named_copy
-            | Rule::cast_loyalty
-            | Rule::color_exile
-    )
+    super::extras::is_replacement(rule)
+        || matches!(
+            rule,
+            Rule::whole_draw
+                | Rule::land_type_entry
+                | Rule::early_entry
+                | Rule::named_copy
+                | Rule::cast_loyalty
+                | Rule::color_exile
+        )
 }
 
 /// A whole replacement effect of clauses.pest.
@@ -951,6 +960,7 @@ pub(super) fn replacement(
 ) -> Option<()> {
     let mut matcher = json!({"event":"ENTERS","affected":{"ref":"SELF"}});
     let ops = match pair.as_rule() {
+        rule if super::extras::is_replacement(rule) => super::extras::entry_change(pair)?,
         // CR 121.2, 614.11. One replacement of the whole instruction, not of each draw.
         Rule::whole_draw => {
             matcher = json!({"event":"DRAWN","affected":me()});

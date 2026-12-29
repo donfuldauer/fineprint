@@ -9,18 +9,24 @@
 //! The targets, modes and effect of the ability become the script of a synthetic spell, which gets
 //! its targets and helpers as any spell of the smoke test does. Before it resolves, it becomes an
 //! ability of a synthetic object with the characteristics of the card, in a zone where the ability
-//! functions. So the costs are paid, and the event and the conditions of a trigger are taken for
-//! granted.
+//! functions. So the costs are paid, and the conditions of a trigger are taken for granted. X is 1,
+//! memory is empty, an object that is attached to something has a creature to be attached to, and the
+//! event of a trigger is synthetic: its subject is an object that the matcher describes.
 //!
-//! Only a definition error is a fault. An ability for which the trial finds no legal target, or that
-//! needs something that only play knows ([`stands_alone`]), isn't judged here.
-use super::{Plan, check_face_with, placement, plan_face, target};
+//! Only a definition error is a fault. An ability for which the trial finds no legal target isn't
+//! judged. One that needs something that only play knows ([`stands_alone`]) is judged by the errors
+//! that no state of a match could avoid ([`Judge`]).
+use super::{Plan, Wanted, check_face_with, placement, plan_face, target};
 use crate::zones::ZoneKind;
-use fineprint_dsl::ability::{AbilityBase, ModeSetAST, SpellAbilityAST, TargetSlotAST};
+use fineprint_dsl::ability::{
+    AbilityBase, EventSubject, ModeSetAST, SpellAbilityAST, TargetSlotAST, Trigger,
+    TriggeredAbilityAST,
+};
 use fineprint_dsl::card::{AbilityAST, CardDefinitionDSL};
 use fineprint_dsl::effect::Instruction;
-use fineprint_dsl::expr::Zone;
+use fineprint_dsl::expr::{ObjectSelectorAST, ReferenceAST, Zone};
 use fineprint_dsl::mana::ManaCostDSL;
+use fineprint_dsl::text::TextTokenStream;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -28,6 +34,54 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) struct Source {
     pub(super) definition: CardDefinitionDSL,
     pub(super) zone: ZoneKind,
+    pub(super) setup: Setup,
+}
+
+/// What the match gives to an ability apart from its script.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Setup {
+    /// What the object is attached to, if the ability names that.
+    pub(crate) host: Option<CardDefinitionDSL>,
+    /// The ability and its event, if it is triggered.
+    pub(crate) event: Option<TrialEvent>,
+}
+
+/// The event of the trial of a triggered ability.
+#[derive(Clone, Debug)]
+pub(crate) struct TrialEvent {
+    pub(crate) ability: TriggeredAbilityAST,
+    /// The subject of the event and whether an opponent controls it. `None` is the object that has
+    /// the ability.
+    pub(crate) subject: Option<(CardDefinitionDSL, bool)>,
+}
+
+impl TrialEvent {
+    fn of(a: &TriggeredAbilityAST, d: &CardDefinitionDSL, text: &TextTokenStream) -> Option<Self> {
+        let selector = match &a.trigger {
+            Trigger::Event(m) => m.subject.as_ref(),
+            Trigger::PhaseStep { .. } | Trigger::State(_) => None,
+        };
+        let subject = match selector {
+            Some(EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::SelfRef))) => None,
+            Some(EventSubject::Object(selector)) => {
+                let mut wanted = Wanted::of(selector, text).unwrap_or_default();
+                if wanted.types.is_empty() {
+                    wanted.types.push("Creature");
+                }
+                let opposing = wanted.opposing;
+                Some((wanted.off_board(d, true).ok()?, opposing))
+            }
+            Some(EventSubject::Players(_)) | None => {
+                let mut wanted = Wanted::default();
+                wanted.types.push("Creature");
+                Some((wanted.off_board(d, true).ok()?, false))
+            }
+        };
+        Some(TrialEvent {
+            ability: a.clone(),
+            subject,
+        })
+    }
 }
 
 /// The parts of an activated or triggered ability that its resolution uses.
@@ -45,8 +99,7 @@ impl<'a> Script<'a> {
             AbilityAST::Triggered(a) => (&a.base, &a.targets, &a.modes, &a.effect),
             _ => return None,
         };
-        // CR 605.3b, 605.4a. A mana ability doesn't use the stack and has its own check.
-        (base.is_mana_ability != Some(true)).then_some(Script {
+        Some(Script {
             base,
             targets,
             modes,
@@ -82,7 +135,8 @@ impl<'a> Script<'a> {
             Some(Zone::Library) => ZoneKind::Library,
             Some(Zone::Exile) => ZoneKind::Exile,
             Some(Zone::Command) => ZoneKind::Command,
-            Some(Zone::Stack | Zone::Ante | Zone::OutsideGame) => return None,
+            Some(Zone::Stack) => ZoneKind::Stack,
+            Some(Zone::Ante | Zone::OutsideGame) => return None,
         };
         // CR 304.4, 307.4.
         let spell = d.faces.first().is_some_and(|f| {
@@ -94,9 +148,9 @@ impl<'a> Script<'a> {
     }
 }
 
-/// Whether the trial knows everything that `script` names. It has no event, no payment, no link, no
-/// attached object, no chosen X and no value from the match, so a part that reads one of them would
-/// fail only here. Natives read such values by their own rules.
+/// Whether the trial knows everything that `script` names. Its event, its attached object and its X
+/// are synthetic, and it has no payment, no link and no value from the match, so a part that reads one
+/// of them could fail only here. Natives read such values by their own rules.
 fn stands_alone(script: &Value) -> bool {
     const KNOWN: [&str; 8] = [
         "SELF",
@@ -140,17 +194,123 @@ fn stands_alone(script: &Value) -> bool {
     read.is_subset(&bound)
 }
 
+/// The variables that the engine itself gives to an effect.
+const GIVEN: [&str; 18] = [
+    "$cascade",
+    "$echoController",
+    "$effectRecipient",
+    "$entryX",
+    "$eventAmount",
+    "$eventPlayer",
+    "$exploit",
+    "$it",
+    "$libraryBatch",
+    "$libraryMatched",
+    "$libraryOther",
+    "$newlyMoved",
+    "$stepEnchanted",
+    "$stepPlayer",
+    "$storm",
+    "$triggerSubject",
+    "$v",
+    "$who",
+];
+
+/// Tells an error of the definition from one of the trial.
+struct Judge {
+    /// The trial lacks something, so only an error that no state of a match avoids counts.
+    lenient: bool,
+    /// The variables that a part of the ability binds.
+    bound: BTreeSet<String>,
+}
+
+impl Judge {
+    fn of(a: &AbilityAST, zone: ZoneKind, script: &Value) -> Judge {
+        // CR 605.3b, 605.4a. A mana ability doesn't use the stack, and play reads its production in a
+        // way of its own. No spell with an ability on the stack is among the entries there.
+        let lenient = a.base().is_mana_ability == Some(true)
+            || zone == ZoneKind::Stack
+            || !stands_alone(script);
+        let mut bound = BTreeSet::new();
+        let root = serde_json::to_value(a).unwrap_or_default();
+        let mut todo = vec![("", &root)];
+        while let Some((key, v)) = todo.pop() {
+            match v {
+                Value::Object(map) => {
+                    // The names that an event and a delayed trigger capture are members.
+                    bound.extend(map.keys().filter(|k| k.starts_with('$')).cloned());
+                    todo.extend(map.iter().map(|(k, v)| (k.as_str(), v)));
+                }
+                Value::Array(items) => todo.extend(items.iter().map(|v| (key, v))),
+                Value::String(name) if name.starts_with('$') && key != "var" => {
+                    bound.insert(name.clone());
+                }
+                _ => {}
+            }
+        }
+        Judge { lenient, bound }
+    }
+
+    /// The name of the variable that `why` says is unbound.
+    fn unbound(why: &str) -> Option<&str> {
+        let rest = why
+            .split_once("unbound variable ")
+            .or_else(|| why.split_once("UnboundVariable(\""))?
+            .1;
+        let end = rest
+            .char_indices()
+            .find(|(i, c)| !(c.is_ascii_alphanumeric() || *c == '_' || (*i == 0 && *c == '$')))
+            .map_or(rest.len(), |(i, _)| i);
+        rest.get(..end)
+    }
+
+    /// Whether the definition error `why` would also stop the ability in play.
+    fn blames(&self, why: &str) -> bool {
+        /// Errors about the form of the definition, which no state changes.
+        const FORM: [&str; 6] = [
+            "unknown text token",
+            "UnknownTextToken(",
+            "` must be ",
+            "unknown token definition",
+            "unknown predefined token",
+            "invalid token: ",
+        ];
+        if !self.lenient {
+            return true;
+        }
+        match Self::unbound(why) {
+            Some(name) => !self.bound.contains(name) && !GIVEN.contains(&name),
+            None => FORM.iter().any(|form| why.contains(form)),
+        }
+    }
+}
+
+/// Whether `v` names the object that the source is attached to.
+fn names_host(v: &Value) -> bool {
+    match v {
+        Value::Object(map) => map.iter().any(|(k, v)| {
+            (k == "ref"
+                && v.as_str()
+                    .is_some_and(|r| matches!(r, "EQUIPPED" | "ENCHANTED" | "ATTACHED_TO")))
+                || (k == "var" && v == "$stepEnchanted")
+                || names_host(v)
+        }),
+        Value::Array(items) => items.iter().any(names_host),
+        _ => false,
+    }
+}
+
 /// The trial of one ability: the spell that has its script, and its object.
 fn trial_of(
     d: &CardDefinitionDSL,
     face: usize,
+    a: &AbilityAST,
     script: &Script<'_>,
-) -> Option<(Plan, CardDefinitionDSL, Source)> {
+) -> Option<(Plan, CardDefinitionDSL, Source, Judge)> {
     let zone = script.zone(d)?;
     let spell = AbilityAST::Spell(script.spell());
-    if !stands_alone(&serde_json::to_value(&spell).ok()?) {
-        return None;
-    }
+    let written = serde_json::to_value(&spell).ok()?;
+    let judge = Judge::of(a, zone, &written);
     // The other abilities have trials of their own.
     let mut bare = d.clone();
     for f in &mut bare.faces {
@@ -161,12 +321,25 @@ fn trial_of(
     let front = card.faces.first_mut()?;
     front.mana_cost = Some(ManaCostDSL::parse("{0}").ok()?);
     // A selector or a value of the ability can name a word of its text.
-    front.text = d.faces.get(face)?.text.clone();
+    let text = &d.faces.get(face)?.text;
+    front.text = text.clone();
     front.abilities.push(spell);
     let card = card.seal().ok()?;
     let plan = plan_face(&card, 0).ok()?;
     let definition = bare.seal().ok()?;
-    Some((plan, card, Source { definition, zone }))
+    let host = (zone == ZoneKind::Battlefield && names_host(&written))
+        .then(|| target(&definition, "Creature").ok())
+        .flatten();
+    let event = match a {
+        AbilityAST::Triggered(a) => TrialEvent::of(a, &definition, text),
+        _ => None,
+    };
+    let source = Source {
+        definition,
+        zone,
+        setup: Setup { host, event },
+    };
+    Some((plan, card, source, judge))
 }
 
 /// REQ-ING-008, REQ-ING-010a. The first activated or triggered ability of `d`, on any face, whose
@@ -185,15 +358,18 @@ pub(super) fn check(
                 }
                 _ => None,
             };
-            let Some(script) = Script::of(granted.as_ref().unwrap_or(a)) else {
+            let own = granted.as_ref().unwrap_or(a);
+            let Some(script) = Script::of(own) else {
                 continue;
             };
-            let Some((mut plan, card, source)) = trial_of(d, face, &script) else {
+            let Some((mut plan, card, source, judge)) = trial_of(d, face, own, &script) else {
                 continue;
             };
             // A trial that can't be set up says nothing about the ability.
             let fault = check_face_with(&card, 0, &mut plan, false, catalog, Some(&source));
-            if let Ok(Some(why)) = fault {
+            if let Ok(Some(why)) = fault
+                && judge.blames(&why)
+            {
                 let id = &a.base().ability_id;
                 return Err(format!("{id}: {} ability {id}: {why}", a.kind()));
             }

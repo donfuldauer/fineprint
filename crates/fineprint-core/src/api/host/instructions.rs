@@ -1585,6 +1585,7 @@ impl World {
         let mut entries = Vec::new();
         let mut refused = BTreeMap::new();
         let mut shuffles = Vec::new();
+        let batch = self.without_banned_entries(batch)?;
         let batch = self.apply_live_replacements(
             choices,
             batch,
@@ -1886,7 +1887,19 @@ impl EffectHost for World {
         choices: &mut ChoiceContext<'_>,
         batch: EventBatch,
     ) -> Result<BusReport, Interrupt> {
-        self.work_scope(|w| w.emit_batch(choices, batch, None))
+        let draws = self.play.hooks.current.is_some()
+            && batch
+                .events()
+                .iter()
+                .any(|e| matches!(e.event(), GameEvent::Draw { .. }));
+        let report = self.work_scope(|w| w.emit_batch(choices, batch, None))?;
+        // REQ-ZONE-001, CR 121.2, 401.5. An instruction to draw several cards draws them one at a
+        // time, so a player who may look at the top card, or who sees it revealed, has seen the next
+        // card before it is drawn. Nothing resolves in the middle of a cast or an activation.
+        if draws {
+            self.refresh_library_look()?;
+        }
+        Ok(report)
     }
     fn emit_unpreventable(
         &mut self,

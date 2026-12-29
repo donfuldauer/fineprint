@@ -17,6 +17,8 @@ enum Lands {
     Opposing,
     Basic,
     Gate,
+    /// One land, whoever controls it.
+    Only(ObjectId),
 }
 
 /// Registration uses exactly the same validation as the live menu.
@@ -108,6 +110,19 @@ impl World {
         Some(choices)
     }
 
+    /// CR 106.7. How many lands of the opponents of `player` could produce colorless mana.
+    pub(in crate::api::host) fn opposing_colorless_lands(&self, player: PlayerId) -> i64 {
+        let could = |&id: &ObjectId| {
+            self.live_controller(id)
+                .is_some_and(|p| self.opponents(player, p))
+                && self
+                    .land_types(player, Lands::Only(id), false)
+                    .contains(&ManaType::Colorless)
+        };
+        let n = self.permanents.ids().iter().filter(|id| could(id)).count();
+        i64::try_from(n).unwrap_or(i64::MAX)
+    }
+
     // Costs, timing restrictions and existing tap status are deliberately
     // ignored. The live layer result accounts for gains, losses, type and
     // control changes. Every player/scope/color-mask tuple is visited once.
@@ -141,6 +156,7 @@ impl World {
                         Lands::Opposing => self.opponents(p, owner),
                         Lands::Gate => owner == p && c.subtypes.contains("Gate"),
                         Lands::Basic => owner == p && c.supertypes.contains("Basic"),
+                        Lands::Only(one) => id == one,
                     }
                 {
                     continue;

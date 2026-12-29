@@ -342,6 +342,9 @@ impl World {
                     self.refresh_statics(&flipped)?;
                 }
             }
+            "native.permanent.become_copy" if call.params.len() == 3 => {
+                self.become_copy_native(&ctx, call.params)?;
+            }
             // CR 701.3. Name the old host so simultaneous reattachment cannot be undone.
             "native.permanent.unattach" if call.params.len() == 1 => {
                 for attachment in objects(self, "objects")? {

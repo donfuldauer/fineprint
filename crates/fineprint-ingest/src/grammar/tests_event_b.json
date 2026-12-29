@@ -99,6 +99,5 @@
   {"type":"Creature","text":"Whenever another creature enters, choose a land card name."},
   {"type":"Land","text":"Lands with the chosen name have \"{T}: Add {C}.\""},
   {"type":"Artifact","text":"{1}, {T}: Harness target artifact."},
-  {"type":"Artifact","text":"∞ — Draw a card."},
-  {"type":"Creature","text":"Whenever ~ enters or attacks, choose one. If you have no cards in hand, choose one or more instead.\n• Draw a card.\n• You gain 1 life."}
+  {"type":"Artifact","text":"∞ — Draw a card."}
 ]}

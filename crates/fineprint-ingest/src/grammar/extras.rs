@@ -1,0 +1,187 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! The shapes of extras.pest (REQ-ING-005, REQ-DSL-013, REQ-DSL-014). `clauses.rs` hands its pairs
+//! over; a word that a shape can't express keeps the whole line as residue.
+
+use super::{
+    clauses::{child, me, owned_in, texts},
+    compound::{all, linked},
+    selection,
+    semantic::{Rule, Targets, quantity},
+    trigger,
+};
+use fineprint_dsl::vocab::RulesVocabulary;
+use pest::iterators::Pair;
+use serde_json::{Value, json};
+
+/// Where a spell that returns as a permanent keeps itself.
+const RETURNED: &str = "action.reentry.exiled.spell";
+
+/// Whether `rule` is one of the whole-clause instructions of extras.pest.
+pub(super) fn is_effect(rule: Rule) -> bool {
+    matches!(
+        rule,
+        Rule::loyalty_window | Rule::form_change | Rule::spell_return
+    )
+}
+
+impl Targets {
+    /// The instructions of one whole-clause rule.
+    pub(super) fn further(
+        &mut self,
+        vocab: &RulesVocabulary,
+        pair: &Pair<'_, Rule>,
+    ) -> Option<Vec<Value>> {
+        let text = pair.as_str();
+        Some(match pair.as_rule() {
+            // CR 606.3. The permission is the player's; the permanents are found as they are when
+            // an ability is activated.
+            Rule::loyalty_window => {
+                let group =
+                    selection::live_filter(texts(pair, Rule::loyalty_group).first()?, false)?;
+                vec![json!({"op":"CREATE_CONTINUOUS_EFFECT",
+                    "duration":{"kind":"UNTIL_END_OF_TURN"},
+                    "effects":[{"type":"RULE","kind":"TIMING_PERMISSION","action":"LOYALTY",
+                        "timing":"INSTANT","players":me(),"objects":group}]})]
+            }
+            // CR 707.2. The target is read exactly as for any other instruction about it.
+            Rule::form_change => {
+                let source = texts(pair, Rule::form_source).first().copied()?;
+                let step = self.single(vocab, &format!("exile target {source}"))?;
+                if step["op"] != "MOVE"
+                    || step["toZone"] != "EXILE"
+                    || step["objects"]["ref"] != "TARGET"
+                {
+                    return None;
+                }
+                let kind = if text.contains(" until end of turn") {
+                    "UNTIL_END_OF_TURN"
+                } else {
+                    "PERMANENT"
+                };
+                vec![
+                    json!({"op":"NATIVE_EFFECT","id":"native.permanent.become_copy","version":1,
+                    "params":{"objects":{"ref":"SELF"},"of":step["objects"],
+                        "duration":{"kind":kind}}}),
+                ]
+            }
+            // CR 400.7. The card is followed into exile as a new object.
+            Rule::spell_return => {
+                if !self.spell {
+                    return None;
+                }
+                let cond = trigger::compare(json!({"MEMORY":"source.castFromGraveyard"}), "1")?;
+                let mut back = json!({"op":"MOVE","objects":{"ref":"REMEMBERED","key":RETURNED},
+                    "toZone":"BATTLEFIELD","transformed":true});
+                if let Some(kind) = texts(pair, Rule::kind).first() {
+                    vocab.counter_kind(kind)?;
+                    back["entryCounters"] = json!({*kind:{"LITERAL":1}});
+                }
+                vec![json!({"op":"IF","cond":cond,"then":[
+                    {"op":"REMEMBER","key":RETURNED,"into":"MEMORY","objects":{"ref":"SELF"}},
+                    {"op":"MOVE","objects":{"ref":"REMEMBERED","key":RETURNED},"toZone":"EXILE"},
+                    back]})]
+            }
+            _ => return None,
+        })
+    }
+}
+
+/// Whether `rule` is one of the condition atoms of extras.pest.
+pub(super) fn is_condition(rule: Rule) -> bool {
+    matches!(rule, Rule::linked_types_test)
+}
+
+/// A condition atom of extras.pest.
+pub(super) fn condition(test: &Pair<'_, Rule>) -> Option<Value> {
+    match test.as_rule() {
+        Rule::linked_types_test => {
+            let mut cards = linked();
+            cards["zones"] = json!(["EXILE"]);
+            trigger::compare(
+                json!({"DISTINCT":{"attr":"CARD_TYPE","selector":cards}}),
+                texts(test, Rule::guard_amount).first()?,
+            )
+        }
+        _ => None,
+    }
+}
+
+/// Whether `rule` is one of the static abilities of extras.pest.
+pub(super) fn is_static(rule: Rule) -> bool {
+    matches!(
+        rule,
+        Rule::output_law | Rule::split_discount | Rule::producer_discount | Rule::entry_ban
+    )
+}
+
+/// The effects of a whole static ability of extras.pest.
+pub(super) fn static_effects(pair: &Pair<'_, Rule>, envelope: &mut Value) -> Option<Vec<Value>> {
+    // CR 113.6, 601.2f. A discount of the spell itself works on the stack.
+    let mut discount = |amount: &Value| {
+        envelope["functionsIn"] = json!(["STACK"]);
+        json!({"type":"RULE","kind":"COST_REDUCTION","genericAmount":amount,
+            "objects":{"ref":"SELF"}})
+    };
+    Some(vec![match pair.as_rule() {
+        Rule::output_law => {
+            let mut group = selection::permanent(texts(pair, Rule::permanent).first()?)?;
+            group["zones"] = json!(["BATTLEFIELD"]);
+            let least = quantity(texts(pair, Rule::number).first()?).filter(|n| *n > 0)?;
+            let mana = child(pair, Rule::law_mana)?.as_str().to_ascii_uppercase();
+            json!({"type":"RULE","kind":"MANA_RULE","action":"PRODUCE_INSTEAD","objects":group,
+                "atLeast":least,"mana":mana})
+        }
+        // One card that is two of these things counts once.
+        Rule::split_discount => {
+            let kinds = json!({"op":"OR","conditions":[selection::typed_card("instant")?,
+                selection::typed_card("sorcery")?,{"pred":"HAS_DESIGNATION","kind":"ADVENTURE"}]});
+            let own = owned_in("GRAVEYARD", &me());
+            let own = json!({"pred":own["pred"],"player":own["player"]});
+            discount(&json!({"COUNT":all(&[own, kinds], &["GRAVEYARD"])}))
+        }
+        Rule::producer_discount => {
+            let each = quantity(texts(pair, Rule::integer).first()?).filter(|n| *n > 0)?;
+            let lands = json!({"MEMORY":"opponent.colorlessLands"});
+            discount(&if each == 1 {
+                lands
+            } else {
+                super::clauses::math("MUL", &json!({"LITERAL":each}), &lands)
+            })
+        }
+        Rule::entry_ban => {
+            let mut group = selection::typed_card(texts(pair, Rule::spell_kind).first()?)?;
+            let zones: Vec<_> = texts(pair, Rule::ban_zone)
+                .into_iter()
+                .map(|zone| {
+                    if zone == "graveyards" {
+                        "GRAVEYARD"
+                    } else {
+                        "LIBRARY"
+                    }
+                })
+                .collect();
+            if zones.len() == 2 && zones[0] == zones[1] {
+                return None;
+            }
+            group["zones"] = json!(zones);
+            json!({"type":"RULE","kind":"PROHIBITION","action":"ENTER_BATTLEFIELD",
+                "objects":group})
+        }
+        _ => return None,
+    }])
+}
+
+/// Whether `rule` is one of the replacement effects of extras.pest.
+pub(super) fn is_replacement(rule: Rule) -> bool {
+    matches!(rule, Rule::behold_entry)
+}
+
+/// CR 614.1c. What a replacement of extras.pest does to the entry of its own permanent.
+pub(super) fn entry_change(pair: &Pair<'_, Rule>) -> Option<Vec<Value>> {
+    let quality = selection::subtype(texts(pair, Rule::word).first()?)?;
+    Some(vec![json!({"op":"MODIFY_EVENT","set":{"tapUnlessBehold":
+        {"pred":"HAS_SUBTYPE","value":{"name":quality}}}})])
+}

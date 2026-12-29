@@ -627,7 +627,9 @@ impl World {
                             }
                             ("tapped", FilterValue::Bool(_)) => true,
                             ("prepared", FilterValue::Bool(flag)) => *flag,
-                            ("tapUnlessReveal", FilterValue::Predicate(_)) => set.len() == 1,
+                            ("tapUnlessReveal" | "tapUnlessBehold", FilterValue::Predicate(_)) => {
+                                set.len() == 1
+                            }
                             ("counterFilter", FilterValue::Predicate(_)) => filtered,
                             ("counterAggregate", FilterValue::Name(s)) => {
                                 filtered && fineprint_dsl::expr::AggregateOp::from_wire(s).is_some()

@@ -711,6 +711,7 @@ fn classify(
         // with a sentence describing how many modes can be chosen.
         let bullets_ok = lines::ends_with_dash(rest)
             || (rest.starts_with("Choose one. If ") && rest.ends_with(" instead."))
+            || (rest.contains(", choose one. If ") && rest.ends_with(" instead."))
             || (rest.starts_with("Choose ")
                 && rest.ends_with(". You may choose the same mode more than once."));
         let mut j = i + 1;

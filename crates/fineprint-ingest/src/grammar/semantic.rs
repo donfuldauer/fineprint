@@ -27,6 +27,7 @@ use serde_json::{Value, json};
 #[grammar = "grammar/modal.pest"]
 #[grammar = "grammar/clauses.pest"]
 #[grammar = "grammar/compound.pest"]
+#[grammar = "grammar/extras.pest"]
 pub(super) struct Core;
 
 pub(super) fn quantity(s: &str) -> Option<u32> {

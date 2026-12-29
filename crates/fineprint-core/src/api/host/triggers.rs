@@ -2716,6 +2716,29 @@ impl World {
         }
     }
 
+    /// CR 603.3c, 700.2b. How many modes can be chosen is settled as the ability is put onto the
+    /// stack. A copy keeps the chosen modes, so the condition isn't read again.
+    fn settle_mode_bounds(&self, trigger: &mut PendingTrigger) {
+        let Some(bounds) = trigger
+            .modes
+            .as_mut()
+            .and_then(|set| set.conditional.take())
+        else {
+            return;
+        };
+        let ctx = trigger.source.map_or_else(
+            || EvalContext::new(trigger.controller),
+            |source| self.linked_context(trigger.controller, source),
+        );
+        if crate::interp::eval_predicate_player(self, &ctx, &bounds.when, trigger.controller)
+            == Ok(true)
+            && let Some(set) = &mut trigger.modes
+        {
+            set.min = bounds.min;
+            set.max = bounds.max;
+        }
+    }
+
     /// Reports the modes of `t` that have a cost, which no step of putting it on the stack could
     /// pay, so they weren't offered (REQ-NET-004, CR 603.3c, 603.3d). Whether there are any.
     fn report_costed_modes(&mut self, t: &PendingTrigger) -> bool {
@@ -2808,6 +2831,7 @@ impl World {
         }
         let mut pending = std::mem::take(&mut self.play.waiting);
         for (trigger, ability) in &mut pending {
+            self.settle_mode_bounds(trigger);
             // CR 107.3f. An X that is chosen on placement gives the total then. A mode with a cost
             // can't be chosen, so its X never is.
             if self.trigger_needs_x(trigger, &[])

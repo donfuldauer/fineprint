@@ -153,6 +153,25 @@ impl World {
             .collect()
     }
 
+    /// The keywords whose costs rules of other objects allow for the exiled card `id` (CR 113.6,
+    /// 118.9). A cost bound to a state of the card, such as being foretold, isn't offered here.
+    pub(in crate::api::host) fn stated_exile_costs(&self, id: ObjectId) -> Vec<String> {
+        let Some(face) = self.face_at(id, 0) else {
+            return vec![];
+        };
+        self.stated_grants(id, face)
+            .into_iter()
+            .filter(|r| {
+                !r.params.contains_key("requires")
+                    && r.params
+                        .get("from")
+                        .and_then(|v| v.as_array())
+                        .is_some_and(|zones| zones.iter().any(|z| z == "EXILE"))
+            })
+            .filter_map(|r| Some(r.params.get("keyword")?.as_str()?.to_owned()))
+            .collect()
+    }
+
     /// Whether the card has an alternative cost for `mode` now, printed or granted.
     pub(in crate::api::host) fn has_cost_for(&self, id: ObjectId, mode: &str) -> bool {
         self.cost_rules(id, 0).iter().any(|r| is_cost_of(r, mode))
