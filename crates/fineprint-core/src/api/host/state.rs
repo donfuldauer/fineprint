@@ -264,9 +264,12 @@ impl StateHost for World {
             })
     }
     fn flip_prohibited(&self, id: ObjectId) -> bool {
+        let controller = self.live_controller(id);
         self.live_rules().is_ok_and(|rules| {
             rules.entries(RuleKind::Prohibition).iter().any(|e| {
                 e.modification.params.get("action").and_then(|v| v.as_str()) == Some("TRANSFORM")
+                    // REQ-DSL-013. `players` names the controllers whose permanents can't.
+                    && controller.is_none_or(|p| e.applies_to(p))
                     && self.combat_selects(e, "objects", id)
             })
         })
