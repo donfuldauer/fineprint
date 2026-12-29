@@ -1373,10 +1373,32 @@ impl World {
                 let Ok(exp) = ALL_KEYWORDS.expand(keyword) else {
                     continue;
                 };
+                // CR 702.169b. SOLVED hands on the ability that it was given, with its condition.
+                // Like a printed one it names the recipients of the damage; the macros of the
+                // other keywords name its sources.
+                if keyword.keyword == "SOLVED" {
+                    self.printed_damage_replacements(
+                        &self.linked_context(controller, id),
+                        &exp.abilities,
+                        &batch_sources,
+                        registry,
+                        &mut next,
+                        &mut ids,
+                    )?;
+                    continue;
+                }
                 for r in exp.replacements() {
-                    // SOLVED hands on the replacement that it was given (CR 702.169b).
                     if r.matcher.event != EventKind::DamageDealt
                         || super::replacement::has_limited_uses(r)
+                    {
+                        continue;
+                    }
+                    // CR 604.2. The ability functions only while its condition holds.
+                    if let Some(condition) = &r.base.condition
+                        && !crate::interp::InterpEnv::object(self, id).is_some_and(|view| {
+                            crate::interp::eval_predicate_object(self, &ctx, condition, &view)
+                                == Ok(true)
+                        })
                     {
                         continue;
                     }

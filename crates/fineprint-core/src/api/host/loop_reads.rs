@@ -136,8 +136,8 @@ impl World {
 
     /// Whether a face-down card is where its printed abilities can still take part in a check:
     /// in a graveyard, or on the battlefield without the characteristics that turning it face
-    /// down gives it (CR 708.2a). By the rules neither exists (CR 404.2, 708.2a), but a MOVE
-    /// instruction can make both. It counts as reading, whatever the card is (REQ-CORE-004).
+    /// down gives it (CR 708.2a). By the rules neither exists (CR 404.2, 708.2a) and no move makes
+    /// one, only a test position. It counts as reading, whatever the card is (REQ-CORE-004).
     fn a_face_down_card_may_function(&self) -> bool {
         let in_a_graveyard = |&p: &PlayerId| {
             let cards = self.zones.contents(ZoneId::Graveyard(p));

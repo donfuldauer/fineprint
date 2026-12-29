@@ -139,6 +139,33 @@ impl Rule {
         crate::interp::select_objects(w, &ctx, &sel).is_ok_and(|set| set.items.contains(&id))
     }
     /// Whether an event affecting player `p` is in this rule's scope.
+    /// CR 614.12, 712.9. Whether this rule applies to the move of `id` onto the battlefield, judged
+    /// by the permanent it would become: `entrant` in the world `after` the move. An explicit zone
+    /// filter still means where `id` is now.
+    fn matches_entrant(&self, w: &World, id: ObjectId, after: &World, entrant: ObjectId) -> bool {
+        let EventSubject::Object(ObjectSelectorAST::Filter(filter)) =
+            &self.ability.matcher.affected
+        else {
+            return self.matches(w, id);
+        };
+        if filter.count.is_some() || filter.ordering.is_some() {
+            return self.matches(w, id);
+        }
+        let resides = |zones: &Vec<fineprint_dsl::expr::Zone>| {
+            let zone = w.zones.object(id).map(|o| o.zone.kind());
+            zones.iter().any(|z| crate::effects::zone_kind(*z) == zone)
+        };
+        if !filter.zones.as_ref().is_none_or(resides) {
+            return false;
+        }
+        let mut rule = self.clone();
+        if let EventSubject::Object(ObjectSelectorAST::Filter(f)) =
+            &mut rule.ability.matcher.affected
+        {
+            f.zones = None;
+        }
+        rule.matches(after, entrant)
+    }
     fn matches_player(&self, w: &World, p: PlayerId) -> bool {
         let affected = match self.ability.matcher.affected {
             EventSubject::Players(group) => match group {
@@ -978,7 +1005,9 @@ impl World {
                     ability,
                 });
             }
-            if (o.zone == ZoneId::Stack && o.face_down)
+            // CR 404.2. No card in a graveyard is face down; one put there by a test position
+            // hides its abilities like a face-down spell.
+            if (o.face_down && matches!(o.zone, ZoneId::Stack | ZoneId::Graveyard(_)))
                 || self
                     .permanents
                     .get(source)
@@ -1142,11 +1171,11 @@ impl World {
                 .any(|(s, _, a)| *s == r.source && a == &r.ability),
             [ReplacementOp::Instead { instructions }] => {
                 instructions.iter().all(super::instructions::supported)
-                    && self.rule_condition_holds(r)
             }
             _ => matches!(r.field("to"), Some(Field::Zone(_))),
         };
-        if !runs {
+        // CR 604.2. Whatever it changes, the ability functions only while its condition holds.
+        if !runs || !self.rule_condition_holds(r) {
             return false;
         }
         // CR 608.2n. Only the last step of a spell that resolved.
@@ -1189,6 +1218,22 @@ impl World {
             .permanents
             .get(id)
             .map_or(object.owner, |p| p.controller());
+        // CR 614.12, 712.9. A card played with its back face shows its front face where it is
+        // (CR 712.6a), so the rules of other objects look at the permanent it would become.
+        let entering = if self.plays_back(id)
+            && request.to == ZoneKind::Battlefield
+            && rules.iter().any(|r| !r.self_only())
+        {
+            let controller = request.controller.unwrap_or(object.owner);
+            let event = GameEvent::ZoneChange {
+                object: id,
+                request,
+                cause,
+            };
+            Some(self.project_entry(id, &event, controller, &Entry::default(), None)?)
+        } else {
+            None
+        };
         loop {
             if signature && request.to != ZoneKind::Stack {
                 return Ok(Some(MoveRequest::new(ZoneKind::Command)));
@@ -1204,7 +1249,13 @@ impl World {
                     let key = (r.source, &r.ability.base.ability_id);
                     if used.contains(&key)
                         || declined.contains(&key)
-                        || !r.matches(self, id)
+                        || !match entering
+                            .as_ref()
+                            .filter(|_| request.to == ZoneKind::Battlefield)
+                        {
+                            Some((after, entrant)) => r.matches_entrant(self, id, after, *entrant),
+                            None => r.matches(self, id),
+                        }
                         || !self.zone_rule_runs(r, Some(id), object.zone.kind())
                     {
                         return false;
@@ -1943,9 +1994,10 @@ impl World {
 
     // CR 702.38a, CR 702.82a. Resolve the choice against this entrant's
     // proposed controller. Only actual sacrifices count toward devour.
-    // CR 614.13a. For a created token, `view` is the projection it is planned in and its id
-    // there: nothing that enters or leaves together with the token can be chosen. For a played
-    // back face, only the entrant is read in `view` (CR 614.12); the candidates are live.
+    // CR 614.12. `view` is the projection the entry is planned in and the id of the entrant there:
+    // the entrant is read as it would exist on the battlefield. The candidates are live, except for
+    // a created `token`: nothing that enters or leaves together with it can be chosen (CR 614.13a).
+    #[allow(clippy::too_many_arguments)]
     fn entry_choice(
         &mut self,
         c: &mut ChoiceContext<'_>,
@@ -1953,7 +2005,8 @@ impl World {
         controller: PlayerId,
         choice: &fineprint_dsl::choice::ChoiceSpec,
         sacrifice: bool,
-        view: Option<(&World, ObjectId)>,
+        token: bool,
+        view: (&World, ObjectId),
     ) -> Result<i64, Interrupt> {
         use crate::interp::InterpEnv;
         let Some(fineprint_dsl::choice::ChoiceCandidates::Selector(selector)) = &choice.candidates
@@ -1961,21 +2014,19 @@ impl World {
             return Err(unsupported("missing entry choice selector"));
         };
         let ctx = self.linked_context(controller, object);
-        let shown = view;
-        let view = view.filter(|_| !self.plays_back(object));
-        let (world, entrant) = view.unwrap_or((&*self, object));
+        let (after, shown) = view;
+        let (world, entrant) = if token { view } else { (&*self, object) };
         let seen = world.linked_context(controller, entrant);
         let mut candidates = crate::interp::select_objects(world, &seen, selector)
             .map_err(|e| broken(format!("entry candidates: {e:?}")))?
             .items;
-        if view.is_some() {
+        if token {
             let card = |w: &World, id| w.zones.object(id).map(|o| o.card);
             candidates.retain(|&id| id != entrant && card(self, id) == card(world, id));
         }
         if !sacrifice {
-            let (after, entrant) = shown.unwrap_or((world, entrant));
             let entrant = after
-                .object(entrant)
+                .object(shown)
                 .ok_or_else(|| failure("missing entrant".into()))?;
             candidates.retain(|id| {
                 world.object(*id).is_some_and(|candidate| {
@@ -2292,22 +2343,34 @@ impl World {
             .map_err(|e| broken(format!("entry counter candidates: {e:?}")))
     }
 
+    /// CR 614.12, 702.155b, 715.2d. `source` is the entrant in this projection, so its chapters are
+    /// those of the face it enters with, of what it copies and of what other effects give it.
     fn choose_chapter(
         &self,
         c: &mut ChoiceContext<'_>,
         source: ObjectId,
         p: PlayerId,
     ) -> Result<i64, Interrupt> {
-        let last = self
-            .entering_face(source)
-            .into_iter()
-            .flat_map(|f| &f.abilities)
-            .filter_map(|a| match a {
+        fn last(abilities: &[AbilityAST]) -> Option<i64> {
+            let chapters = abilities.iter().filter_map(|a| match a {
                 AbilityAST::Triggered(t) => super::sagas::chapter(t),
                 _ => None,
-            })
-            .max()
-            .ok_or_else(|| broken("missing chapter"))?;
+            });
+            chapters.max()
+        }
+        let view = crate::interp::InterpEnv::object(self, source)
+            .ok_or_else(|| failure("missing entrant".into()))?;
+        let last = match last(&view.characteristics.abilities) {
+            Some(n) => n,
+            // An effect took its abilities, so there is nothing to choose.
+            None if self
+                .face(source)
+                .is_some_and(|f| last(&f.abilities).is_some()) =>
+            {
+                1
+            }
+            None => return Err(broken("missing chapter")),
+        };
         if last == 1 {
             return Ok(1);
         }
@@ -2459,6 +2522,13 @@ impl World {
             .zones
             .object_of_card(card)
             .ok_or_else(|| failure("missing entry projection".into()))?;
+        // CR 400.7a. What an effect did to the spell applies to the permanent it becomes.
+        if base.is_none() && record.zone == ZoneId::Stack {
+            projected
+                .game
+                .effects_mut()
+                .spell_became_permanent(object, entrant);
+        }
         if base.is_some() {
             projected.finish_token_copies()?;
         } else if self.play.back_faces.contains(&object) || self.play.play_back == Some(object) {
@@ -2898,10 +2968,15 @@ impl World {
                         {
                             let sacrifice = matches!(rule.field("sacrifice"),Some(Field::Name(key)) if key == store);
                             let held = self.permanents.ids();
-                            let view = (plan.token || self.plays_back(object))
-                                .then_some((&projected, entrant));
-                            let n =
-                                self.entry_choice(c, object, controller, choice, sacrifice, view)?;
+                            let n = self.entry_choice(
+                                c,
+                                object,
+                                controller,
+                                choice,
+                                sacrifice,
+                                plan.token,
+                                (&projected, entrant),
+                            )?;
                             if let Some(base) = base.as_deref_mut() {
                                 base.mirror_departures(self, &held)?;
                             }
@@ -3007,7 +3082,7 @@ impl World {
                                         .and_then(|h| h.x_value)
                                         .unwrap_or_default(),
                                     "CHOSEN_CHAPTER" => {
-                                        self.choose_chapter(c, template, controller)?
+                                        projected.choose_chapter(c, entrant, controller)?
                                     }
                                     _ => return Err(unsupported("unknown counter source")),
                                 };
@@ -3419,7 +3494,7 @@ impl World {
         c: &mut ChoiceContext<'_>,
         before: &World,
         created: Vec<ObjectId>,
-        tapped: bool,
+        enter: &crate::effects::TokenEntry,
     ) -> Result<Vec<(ObjectId, Entry)>, Interrupt> {
         if created.is_empty() {
             return Ok(vec![]);
@@ -3444,9 +3519,12 @@ impl World {
                 .face(id)
                 .map_or_else(Vec::new, |f| own_entry_rules(id, controller, &f.abilities));
             rules.extend(shared.iter().cloned());
-            if tapped || !rules.is_empty() {
+            if !enter.is_plain() || !rules.is_empty() {
                 let mut entry = Planning::new(id, controller, rules, true);
-                entry.plan.tapped = tapped;
+                // CR 603.2e, 603.6d, 614.1c. The instruction that creates it comes first.
+                entry.plan.tapped = enter.tapped;
+                let counters = enter.counters.iter().map(|(k, n)| (k.clone(), *n));
+                entry.plan.counters.extend(counters);
                 waiting.push((i, entry));
             }
         }
@@ -3543,17 +3621,61 @@ impl World {
         kind: String,
         amount: i64,
     ) -> Result<(), Interrupt> {
+        let event = GameEvent::AddCounters {
+            target: CounterTarget::Object(object),
+            kind,
+            amount,
+        };
+        self.place_all_as(c, actor, vec![event])
+    }
+
+    fn place_all_as(
+        &mut self,
+        c: &mut ChoiceContext<'_>,
+        actor: PlayerId,
+        counters: Vec<GameEvent>,
+    ) -> Result<(), Interrupt> {
         let previous = self.play.hooks.counter_actor.replace(actor);
-        let result = self.emit(
-            c,
-            EventBatch::from_events(vec![GameEvent::AddCounters {
-                target: CounterTarget::Object(object),
-                kind,
-                amount,
-            }]),
-        );
+        let result = self.emit(c, EventBatch::from_events(counters));
         self.play.hooks.counter_actor = previous;
         result.map(|_| ())
+    }
+
+    /// [`World::complete_entry`] of the tokens of one creation. Their counters go on together, in
+    /// one batch per run of tokens with the same controller (CR 122.6a).
+    pub(super) fn complete_token_entries(
+        &mut self,
+        c: &mut ChoiceContext<'_>,
+        tokens: Vec<(ObjectId, Entry)>,
+    ) -> Result<(), Interrupt> {
+        let mut placed: Vec<(PlayerId, Vec<GameEvent>)> = Vec::new();
+        for (id, plan) in tokens {
+            if self.permanents.get(id).is_none() {
+                continue;
+            }
+            let counters = self.complete_status(c, id, plan)?;
+            if counters.is_empty() {
+                continue;
+            }
+            let actor = self
+                .live_controller(id)
+                .ok_or_else(|| failure("entry counter controller".into()))?;
+            let events = counters
+                .into_iter()
+                .map(|(kind, amount)| GameEvent::AddCounters {
+                    target: CounterTarget::Object(id),
+                    kind,
+                    amount,
+                });
+            match placed.last_mut() {
+                Some((player, all)) if *player == actor => all.extend(events),
+                _ => placed.push((actor, events.collect())),
+            }
+        }
+        for (actor, counters) in placed {
+            self.place_all_as(c, actor, counters)?;
+        }
+        Ok(())
     }
 
     pub(super) fn complete_entry(
@@ -3562,6 +3684,23 @@ impl World {
         id: ObjectId,
         plan: Entry,
     ) -> Result<(), Interrupt> {
+        for (kind, amount) in self.complete_status(c, id, plan)? {
+            let actor = self
+                .live_controller(id)
+                .ok_or_else(|| failure("entry counter controller".into()))?;
+            self.place_counters_as(c, actor, id, kind, amount)?;
+        }
+        Ok(())
+    }
+
+    /// Carries out `plan` for the entrant `id`, except for the counters that it enters with, which
+    /// are the result.
+    fn complete_status(
+        &mut self,
+        c: &mut ChoiceContext<'_>,
+        id: ObjectId,
+        plan: Entry,
+    ) -> Result<Vec<(String, i64)>, Interrupt> {
         if plan.transformed {
             // CR 701.27h. It enters with its back face up; it does not transform.
             self.permanents
@@ -3644,13 +3783,7 @@ impl World {
                 }
             }
         }
-        for (kind, amount) in counters {
-            let actor = self
-                .live_controller(id)
-                .ok_or_else(|| failure("entry counter controller".into()))?;
-            self.place_counters_as(c, actor, id, kind, amount)?;
-        }
-        Ok(())
+        Ok(counters)
     }
     // CR 310.9a, CR 310.12a. Bind the protector to the new identity
     // before entry observers run. CR 310.11 handles no legal protector.

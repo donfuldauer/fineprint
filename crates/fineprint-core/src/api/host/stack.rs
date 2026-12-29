@@ -22,6 +22,7 @@ pub(super) struct StormSnapshot {
     memory: Option<crate::memory::Memory>,
     announced: Option<crate::view::Announcement>,
     awaken: Option<String>,
+    sneak: Option<Option<crate::permanent::AttackTarget>>,
 }
 
 impl World {
@@ -60,6 +61,7 @@ impl World {
             announced: self.play.announced.get(&id).cloned(),
             memory: self.memories.get(id).cloned(),
             awaken: self.play.awaken.get(&id).cloned(),
+            sneak: self.play.sneak.get(&id).copied(),
         })
     }
 
@@ -358,6 +360,12 @@ impl World {
             self.play.awaken.insert(id, chosen);
         }
         self.play.links.entry_copied(original, id);
+        // CR 707.10. What the creature returned to pay the original's cost was attacking.
+        let sneak = self.play.sneak.get(&original).copied();
+        if let Some(target) = sneak.or_else(|| self.storm_snapshot(original).and_then(|s| s.sneak))
+        {
+            self.play.sneak.insert(id, target);
+        }
         // CR 707.10. The copy has the modes of the original. Who may know them stays the same:
         // its new controller may not know the source.
         let announced = self.play.announced.get(&original).cloned();

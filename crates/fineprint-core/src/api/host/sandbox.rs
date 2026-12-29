@@ -224,6 +224,23 @@ impl World {
                 .stamp_object(id, crate::layers::StampReason::EntersZone)
                 .map_err(reject)?;
         }
+        if matches!(command, SandboxCommand::MutatePermanent { .. }) {
+            self.expire_face_down().map_err(refuse)?;
+        }
+        let edited = match command {
+            SandboxCommand::MutatePermanent { object, .. } => Some(*object),
+            _ => applied.spawned,
+        };
+        // CR 708.2a. A permanent made face down shows nothing of its card.
+        if let Some(id) = edited.filter(|id| !self.play.face_down_effects.contains_key(id))
+            && self
+                .permanents
+                .get(id)
+                .is_some_and(|p| p.status().face_down)
+        {
+            crate::effects::StateHost::set_face_down_profile(self, id, "DEFAULT")
+                .map_err(reject)?;
+        }
         if matches!(
             command,
             SandboxCommand::MutatePermanent { .. } | SandboxCommand::SpawnCard { .. }

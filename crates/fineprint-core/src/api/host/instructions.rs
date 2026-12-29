@@ -1543,7 +1543,7 @@ impl World {
         batch: EventBatch,
         fixed: &BTreeMap<CardId, AttachTarget>,
     ) -> Result<BusReport, Interrupt> {
-        self.emit_proposal(choices, batch, fixed, false, false)
+        self.emit_proposal(choices, batch, fixed, false, &Default::default())
     }
 
     pub(super) fn emit_proposal(
@@ -1552,7 +1552,7 @@ impl World {
         batch: EventBatch,
         fixed: &BTreeMap<CardId, AttachTarget>,
         unpreventable: bool,
-        tapped_tokens: bool,
+        tokens_enter: &crate::effects::TokenEntry,
     ) -> Result<BusReport, Interrupt> {
         // The replacement pass consumes this marker before performing
         // nested actions. Keep it only for the outer batch observer.
@@ -1717,6 +1717,7 @@ impl World {
         self.split_stickers(&before, choices)?;
         self.ninja_entry(&before)?;
         self.finish_token_copies()?;
+        self.hide_entrants(&report)?;
         self.apply_damage_results_with(&before, choices, rewards)?;
         // CR 603.6a, 603.6d, 614.12. Tokens are planned once they exist and complete the same
         // entry as the planned cards, before anything observes it.
@@ -1733,7 +1734,7 @@ impl World {
             self.observe_batches(&before)?;
         } else {
             self.assemble_entry(&before, |w| {
-                let tokens = w.token_entries(choices, &before, created, tapped_tokens)?;
+                let tokens = w.token_entries(choices, &before, created, tokens_enter)?;
                 for (card, plan) in entries {
                     if let Some(id) = w.zones.object_of_card(card)
                         && w.permanents.get(id).is_some()
@@ -1741,12 +1742,7 @@ impl World {
                         w.complete_entry(choices, id, plan)?;
                     }
                 }
-                for (id, plan) in tokens {
-                    if w.permanents.get(id).is_some() {
-                        w.complete_entry(choices, id, plan)?;
-                    }
-                }
-                Ok(())
+                w.complete_token_entries(choices, tokens)
             })?;
         }
         // CR 701.24c. Shuffle after all simultaneous movers arrive and
@@ -1875,7 +1871,9 @@ impl EffectHost for World {
         choices: &mut ChoiceContext<'_>,
         batch: EventBatch,
     ) -> Result<BusReport, Interrupt> {
-        self.work_scope(|w| w.emit_proposal(choices, batch, &BTreeMap::new(), true, false))
+        self.work_scope(|w| {
+            w.emit_proposal(choices, batch, &BTreeMap::new(), true, &Default::default())
+        })
     }
     fn reserve_objects(&self, more: usize) -> Result<(), Interrupt> {
         self.check_objects(more)

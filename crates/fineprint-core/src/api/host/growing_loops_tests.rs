@@ -1206,12 +1206,12 @@ fn req_core_004_no_hidden_card_changes_a_verdict() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-/// REQ-LOOP-001, REQ-CORE-004; CR 104.4b, 404.2, 614.1, 708.2a: a MOVE instruction can put a card
-/// face down into a graveyard, where its replacement ability functions, or onto the battlefield
-/// without the characteristics of a face-down permanent, where it doesn't. At 30 life the ability
-/// in the graveyard ends the chain.
+/// REQ-LOOP-001, REQ-CORE-004; CR 104.4b, 404.2, 614.1, 708.2a: a card that a MOVE instruction puts
+/// face down into a graveyard is face up there, and its replacement ability ends the chain at 30
+/// life. On the battlefield it has the characteristics of a face-down permanent and reads nothing,
+/// so the chain is a draw.
 #[test]
-fn req_loop_001_req_core_004_a_reader_moved_face_down_prevents_the_draw() {
+fn req_loop_001_req_core_004_a_reader_moved_face_down_reads_only_where_it_is_face_up() {
     let exiles = |zone: &str| {
         json!({"kind":"REPLACEMENT","abilityId":"exiles","functionsIn":[zone],
             "isSelfReplacement":true,"condition":compare(my_life(), "GE", 30),
@@ -1220,7 +1220,10 @@ fn req_loop_001_req_core_004_a_reader_moved_face_down_prevents_the_draw() {
             "replaceWith":[{"op":"INSTEAD","instructions":[{"op":"MOVE","toZone":"EXILE",
                 "objects":{"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"}}]}]})
     };
-    for (name, expected) in [("GRAVEYARD", End::Itself), ("BATTLEFIELD", End::Pause)] {
+    for (name, undetected, expected) in [
+        ("GRAVEYARD", End::Itself, End::Itself),
+        ("BATTLEFIELD", End::Pause, End::Draw),
+    ] {
         let (mut w, chain) = hurt(json!([stay(gain(1), json!({}))]));
         let mut def = w.defs.values().next().expect("definition").clone();
         def.faces[0].abilities = serde_json::from_value(json!([exiles(name)])).expect("abilities");
@@ -1237,9 +1240,10 @@ fn req_loop_001_req_core_004_a_reader_moved_face_down_prevents_the_draw() {
             w.clone()
         });
         let id = w.zones.object_of_card(card).expect("moved");
-        assert!(w.is_face_down(id), "{name}");
-        assert!(!w.play.face_down_effects.contains_key(&id), "{name}");
-        assert_eq!(end_undetected(w.clone()), expected, "{name}");
+        let hidden = name == "BATTLEFIELD";
+        assert_eq!(w.is_face_down(id), hidden, "{name}");
+        assert_eq!(w.play.face_down_effects.contains_key(&id), hidden, "{name}");
+        assert_eq!(end_undetected(w.clone()), undetected, "{name}");
         let (over, w) = end(w);
         assert_eq!(over, expected, "{name}");
         assert_eq!(life(&w, P1) == 30, over == End::Itself, "{name}");
