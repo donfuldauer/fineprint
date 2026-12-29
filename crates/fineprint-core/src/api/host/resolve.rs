@@ -814,25 +814,13 @@ impl World {
             let ObjectSelectorAST::Filter(f) = &slot.selector else {
                 return vec![];
             };
-            let controllers = match f.predicate.as_deref() {
-                None => None,
-                Some(PredicateAST::ControlledBy { player }) => {
-                    match interp::resolve_players(self, ctx, player) {
-                        Ok(r) => Some(r.items),
-                        Err(_) => return vec![],
-                    }
-                }
-                Some(_) => return vec![],
-            };
             let mut entries: Vec<_> = self
                 .play
                 .stack
                 .iter()
                 .filter(|entry| {
                     Some(entry.id) != ctx.source
-                        && controllers
-                            .as_ref()
-                            .is_none_or(|ps| ps.contains(&entry.controller))
+                        && self.stack_selector_admits(ctx, entry, f.predicate.as_deref())
                 })
                 .filter(|entry| {
                     slot.stack_targets

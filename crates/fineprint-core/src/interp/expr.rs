@@ -907,6 +907,7 @@ pub fn eval_value(
                 key.as_str(),
                 "game.dayNight"
                     | "controller.startedGame"
+                    | "controller.turnsTaken"
                     | "controller.startingLife"
                     | "controller.permanentLeft"
                     | "controller.descended"

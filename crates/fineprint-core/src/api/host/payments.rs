@@ -278,6 +278,13 @@ fn printed_addition_params(r: &RuleModification) -> bool {
     let Some(key) = r.params.get("costInstance") else {
         return r.params.len() == 2;
     };
+    // The one optional printed addition of its card, read back as "additional cost was paid".
+    if key == "printed" {
+        return r.params.len() == 3
+            && r.params.get("optional").is_some_and(|v| v == true)
+            && r.fallback_cost.is_none()
+            && r.cost.as_ref().is_some_and(|costs| !costs.is_empty());
+    }
     if key == "collectEvidence" {
         return r.params.len() == 3
             && r.params.get("optional").is_some_and(|v| v == true)
@@ -2337,7 +2344,14 @@ impl World {
                 if entry.modification.cost.is_none()
                     && entry.modification.params.contains_key("genericAmount")
                 {
-                    let mut ctx = EvalContext::new(entry.controller);
+                    // CR 601.2f. A price "that player" pays counts what the caster did, not the
+                    // controller of the effect.
+                    let whose = match entry.modification.params.get("amountFor") {
+                        None => entry.controller,
+                        Some(who) if who == "CASTER" => req.caster,
+                        Some(_) => return false,
+                    };
+                    let mut ctx = EvalContext::new(whose);
                     ctx.source = entry.source;
                     entry.modification.cost = self.generic_cost(req, &ctx, &entry.modification);
                     return entry.modification.cost.is_some();

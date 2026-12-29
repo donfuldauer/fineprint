@@ -2842,6 +2842,29 @@ fn group_parts<'a>(
                 return Err(invalid());
             }
             current = &bound;
+        } else if m.params.contains_key("chosenLandType") {
+            // CR 305.7, 607.2d, 613.1d. Setting the land's type to the one chosen as it entered.
+            // Without a choice the ability does nothing.
+            if m.op != "SET_TYPES"
+                || c.layer != Layer::L4
+                || c.is_cda == Some(true)
+                || how.text_pass.is_none()
+                || m.params.len() != 1
+                || m.params["chosenLandType"] != true
+            {
+                return Err(unsupported("STATIC chosen land type"));
+            }
+            bound = c.clone();
+            let subtypes = match known.entry_choice("chosenLandType") {
+                Some(crate::memory::ChoiceValue::CreatureType(name)) => vec![name],
+                _ => {
+                    affected = Affected::Objects(BTreeSet::new());
+                    vec![]
+                }
+            };
+            bound.modification.params =
+                [("subtypes".to_owned(), serde_json::json!(subtypes))].into();
+            current = &bound;
         } else if m.params.contains_key("ofChoice") || m.params.contains_key("chosenSubtype") {
             use crate::memory::ChoiceValue;
             use fineprint_dsl::expr::WordRef;

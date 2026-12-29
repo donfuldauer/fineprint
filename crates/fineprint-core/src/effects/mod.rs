@@ -81,11 +81,11 @@ mod tokens_tests;
 #[cfg(test)]
 mod zones_tests;
 
-pub(crate) use continuous::for_as_long_as_window;
 pub use continuous::{
     ContinuousHost, ExpiryHook, TurnEvent, execute_continuous_instruction, expiry_hook,
     hook_expires,
 };
+pub(crate) use continuous::{for_as_long_as_window, reflexive_on};
 pub(crate) use counters::announced_counters;
 pub use counters::{ensure_counter_rules, execute_counter_instruction, resolve_rad_counters};
 pub(crate) use damage::announced_damage;
@@ -248,6 +248,11 @@ pub trait EffectHost: InterpEnv {
     /// [`ChoiceError::WorkLimit`] if they would be too many (nothing changed).
     fn reserve_objects(&self, _more: usize) -> Result<(), Interrupt> {
         Ok(())
+    }
+    /// How many cards `player` draws when an instruction says `count`, once the replacements of
+    /// drawing "one or more cards" have applied to the whole instruction (CR 121.2, CR 614.11).
+    fn cards_to_draw(&mut self, _player: PlayerId, count: usize) -> usize {
+        count
     }
     /// Whether a replacement effect could apply to a draw of `player` (CR 121.6) while an
     /// instruction draws many cards, whatever its condition is now.
