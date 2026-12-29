@@ -692,16 +692,22 @@ fn req_core_004_default_of_the_costs_does_not_leak() {
 }
 
 /// REQ-DSL-014, REQ-ING-008; CR 702.6a, 702.6e: a granted equip ability is offered and resolves in
-/// both forms. The special actions of cards in hand are read from the printed card only, so a grant
-/// of one does nothing yet; what a grant does never depends on the form.
+/// both forms. So are the special actions of cards in hand (#496; CR 116.2, 113.1a). The grant ends
+/// when the card is exiled (CR 400.7), so a suspended card stays there and a foretold one has no cost
+/// to be cast for; morph and disguise stay with the spell that they allowed (CR 400.7a, 400.7g).
 #[test]
 fn req_dsl_014_granted_short_costs_play_like_long_ones() {
     for (kw, others, long, shorts) in cost_forms() {
         let expected = story(kw, &with(&others, &long), true);
-        if kw == "EQUIP" {
-            let seen = json!({"early":false,"used":true,"left":3,"on":true});
-            assert_eq!(expected.0, seen, "{others}");
-        }
+        let seen = match kw {
+            "EQUIP" => json!({"early":false,"used":true,"left":3,"on":true}),
+            // The counter of a megamorph is put by the action, not by an ability of the permanent.
+            "MORPH" | "DISGUISE" => json!({"cast":true,"early":false,"up":true,"left":3,
+                "counters":if others.get("megamorph").is_some() { json!({"+1/+1":1}) } else { json!({}) }}),
+            "PLOT" => json!({"action":true,"left":3,"cast":true,"after":5,"on":true}),
+            _ => json!({"action":true,"left":3,"cast":false,"after":5,"on":false}),
+        };
+        assert_eq!(expected.0, seen, "{kw} {others}");
         for short in shorts {
             let found = story(kw, &with(&others, &short), true);
             assert_eq!(found.0, expected.0, "{kw} {others} {short}");

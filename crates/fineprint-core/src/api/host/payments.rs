@@ -5,8 +5,16 @@
 //! Payment and activation interfaces over the same world as priority and resolution.
 mod cost_ways;
 mod counter_costs;
+mod durable;
+mod granted;
+mod limits;
+mod mana_costs;
 mod mana_triggers;
 mod spell_benefits;
+
+pub(super) use durable::KeptMana;
+pub(crate) use limits::check_cost_sizes;
+pub(super) use mana_costs::CostFault;
 
 use super::environment::context;
 use super::play::{has_type, keyword};
@@ -367,6 +375,19 @@ pub(super) fn optional_payment(r: &RuleModification) -> bool {
 
 /// CR 113.6b. Whether a cost rule of a card changes the cost of that card itself: a selector
 /// other than SELF describes the spells it applies to once its source is on the battlefield.
+/// Whether paying with `action` takes the objects out of their zone.
+fn moves_objects(action: &CostAction) -> bool {
+    matches!(
+        action,
+        CostAction::Sacrifice
+            | CostAction::Discard { .. }
+            | CostAction::ReturnToHand
+            | CostAction::PutInLibrary { .. }
+            | CostAction::Exile { .. }
+            | CostAction::Behold { exile: true }
+    )
+}
+
 pub(super) fn own_cost(r: &RuleModification) -> bool {
     r.params
         .get("objects")
@@ -698,91 +719,41 @@ impl World {
         let Some(face) = self.face_at(id, index) else {
             return vec![];
         };
-        // CR 400.7g, 702.34, 702.185. Resolve grants against the prior object,
-        // then its last known characteristics once the proposal has moved it.
+        // CR 118.9, 400.7g. Costs that other objects give the card are read from the prior object, or
+        // from its last known characteristics once the proposal has moved it.
         let mut rules = self.face_rules(id, face);
-        let live = match self.zones.object(id).map(|r| r.zone) {
-            Some(ZoneId::Graveyard(_))
-                if self.game.effects().iter().any(|(_, e)| {
-                    matches!(&e.modification, crate::layers::LayerModification::AddAbility(
-                        AbilityAST::Keyword(k)) if k.keyword == "FLASHBACK")
-                }) =>
-            {
-                self.object(id).map(|o| o.characteristics)
-            }
-            Some(ZoneId::Hand(_))
-                if index == 0
-                    && self.game.effects().iter().any(|(_, e)| {
-                        matches!(&e.modification, crate::layers::LayerModification::AddAbility(
-                        AbilityAST::Keyword(k)) if k.keyword == "WARP")
-                    }) =>
-            {
-                self.object(id).map(|o| o.characteristics)
-            }
-            None => self
-                .lki
-                .get(id)
-                .filter(|old| {
-                    matches!(old.zone(), ZoneId::Graveyard(_))
-                        || (index == 0 && matches!(old.zone(), ZoneId::Hand(_)))
-                })
-                .map(|old| old.characteristics().clone()),
-            _ => None,
-        };
-        if let Some(live) = live {
-            let keyword = if matches!(
-                self.zones
-                    .object(id)
-                    .map(|o| o.zone)
-                    .or_else(|| self.lki.get(id).map(|l| l.zone())),
-                Some(ZoneId::Hand(_))
-            ) {
-                "WARP"
-            } else {
-                "FLASHBACK"
-            };
-            let granted: Vec<_> = live
-                .abilities
-                .into_iter()
-                .filter(|a| {
-                    matches!(a, AbilityAST::Keyword(k) if k.keyword == keyword)
-                        && !face.abilities.contains(a)
-                })
-                .collect();
-            if !granted.is_empty() {
-                let mut proposed = face.clone();
-                proposed.abilities = granted;
-                rules.extend(self.face_rules(id, &proposed));
-            }
-        }
+        rules.extend(self.granted_cost_rules(id, index, face));
         rules
     }
 
     fn face_rules(&self, id: ObjectId, face: &CardFaceDSL) -> Vec<RuleModification> {
         let rules = self.stated_rules(id, face).into_iter();
         rules
-            .filter_map(|(_, mut rule)| {
-                if rule.kind == RuleKind::AltCostGrant
-                    && rule.params.get("keyword").is_some_and(|k| k == "FLASHBACK")
-                    && rule
-                        .params
-                        .get("costFromMana")
-                        .is_some_and(|flag| flag == true)
-                {
-                    if !face
-                        .card_types
-                        .iter()
-                        .any(|t| matches!(t.as_str(), "Instant" | "Sorcery"))
-                    {
-                        return None;
-                    }
-                    rule.cost = Some(vec![CostAST::PayMana {
-                        mana: face.mana_cost.clone()?,
-                    }]);
-                }
-                Some(rule)
-            })
+            .filter_map(|(_, rule)| Self::priced(rule, face))
             .collect()
+    }
+
+    /// `rule` for the card with `face`; a flashback cost can be the mana cost of the card.
+    fn priced(mut rule: RuleModification, face: &CardFaceDSL) -> Option<RuleModification> {
+        if rule.kind == RuleKind::AltCostGrant
+            && rule.params.get("keyword").is_some_and(|k| k == "FLASHBACK")
+            && rule
+                .params
+                .get("costFromMana")
+                .is_some_and(|flag| flag == true)
+        {
+            if !face
+                .card_types
+                .iter()
+                .any(|t| matches!(t.as_str(), "Instant" | "Sorcery"))
+            {
+                return None;
+            }
+            rule.cost = Some(vec![CostAST::PayMana {
+                mana: face.mana_cost.clone()?,
+            }]);
+        }
+        Some(rule)
     }
 
     /// The cost rules of the spell that casting `id` with this face and mode makes: those of its
@@ -1477,7 +1448,7 @@ impl World {
         payment: Option<&str>,
     ) -> bool {
         let spec = self.keyword_cost_spec(req);
-        let stages = self.spell_stages(req, req.object);
+        let stages = self.proposed_stages(req);
         let mut proposal = Proposal::default();
         proposal.costs.x = Some(x);
         if let Some(key) = payment {
@@ -1556,7 +1527,7 @@ impl World {
             return first;
         }
         first?;
-        let stages = self.spell_stages(req, req.object);
+        let stages = self.proposed_stages(req);
         let mut proposal = Proposal {
             modes: modes.to_vec(),
             ..Proposal::default()
@@ -1592,7 +1563,7 @@ impl World {
         if spec.additional_costs.is_empty() {
             return vec![];
         }
-        let stages = self.spell_stages(req, req.object);
+        let stages = self.proposed_stages(req);
         if self.target_cost(req).is_none()
             && !self
                 .additional_rules(req)
@@ -1618,6 +1589,27 @@ impl World {
         } else {
             vec![]
         }
+    }
+
+    /// CR 601.2b, 107.4e. The options of the hybrid and similar symbols with which the chosen
+    /// `costs` can be paid, for the default answer: the same search as for the offer, with the same
+    /// limits. `None` if it finds none.
+    pub(super) fn default_symbols(
+        &self,
+        req: &CastRequest,
+        modes: &[u32],
+        spec: &CostSpec,
+        costs: &CostChoice,
+    ) -> Option<Vec<u32>> {
+        let stages = self.proposed_stages(req);
+        let mut proposal = Proposal {
+            modes: modes.to_vec(),
+            costs: costs.clone(),
+            ..Proposal::default()
+        };
+        let mut probes = Probes::default_answer();
+        self.selected_payable(req, &stages, &mut proposal, spec, &mut probes)
+            .then_some(proposal.costs.symbol_options)
     }
 
     /// A required payment with two branches is selectable independently of the
@@ -2462,6 +2454,79 @@ impl World {
         });
     }
 
+    /// [`World::spell_stages`] in the state in which the total cost of `req` is determined: a spell
+    /// is on the stack then, so it counts no more in the zone it leaves, neither for an amount nor
+    /// for a condition, of the spell's own abilities or of another object's (CR 601.2a, 601.2f).
+    /// The state itself doesn't change.
+    pub(super) fn proposed_stages(&self, req: &CastRequest) -> CostStages {
+        let as_it_is = || self.spell_stages(req, req.object);
+        if !matches!(req.kind, CastKind::Spell { .. }) || !self.cost_changes_depend_on_zones(req) {
+            return as_it_is();
+        }
+        let mut board = self.clone();
+        let mut source = req.object;
+        if board
+            .zones
+            .object(source)
+            .is_some_and(|o| o.zone != ZoneId::Stack)
+        {
+            source = board.put_on_stack(req);
+            if source == req.object {
+                return as_it_is();
+            }
+        }
+        match board.live_rules() {
+            Ok(rules) => board.play.rules = rules,
+            Err(_) => return as_it_is(),
+        }
+        board.spell_stages(req, source)
+    }
+
+    /// Whether a change of what `req` costs has a condition or an amount to be counted, so that
+    /// it can matter where the spell is.
+    fn cost_changes_depend_on_zones(&self, req: &CastRequest) -> bool {
+        fn changes(r: &RuleModification) -> bool {
+            matches!(
+                r.kind,
+                RuleKind::CostReduction
+                    | RuleKind::CostIncrease
+                    | RuleKind::CostMinimum
+                    | RuleKind::CostSet
+            )
+        }
+        let counted = |r: &RuleModification| r.params.contains_key("genericAmount");
+        // The cost changes that `a` states, if any, and whether one of them can vary.
+        let stated = |a: &AbilityAST| {
+            let AbilityAST::Static(a) = a else {
+                return None;
+            };
+            let mut rules = a.effects.iter().filter_map(|e| match e {
+                StaticEffect::Rule(r) if changes(r) => Some(r),
+                _ => None,
+            });
+            let first = rules.next()?;
+            Some(a.base.condition.is_some() || counted(first) || rules.any(counted))
+        };
+        let varies = |face: &CardFaceDSL| face.abilities.iter().any(|a| stated(a) == Some(true));
+        if (0..=1).any(|index| self.face_at(req.object, index).is_some_and(varies)) {
+            return true;
+        }
+        let printed = |id: ObjectId| self.face(id).is_some_and(varies);
+        if self.permanents.ids().into_iter().any(printed) {
+            return true;
+        }
+        // A granted ability is known by its rule alone; its condition holds now, but may not then.
+        let states = |id: ObjectId| {
+            self.face(id)
+                .is_some_and(|f| f.abilities.iter().any(|a| stated(a).is_some()))
+        };
+        let stages = self.play.rules.cost_stages(req.caster);
+        [&stages.increases, &stages.reductions, &stages.total_effects]
+            .into_iter()
+            .flatten()
+            .any(|entry| counted(&entry.modification) || entry.source.is_some_and(|id| !states(id)))
+    }
+
     // CR 702.41a-b, 601.2f. Compute after placement for the locked cost and
     // separately for the menu preview. Each instance is a distinct reduction.
     pub(super) fn spell_stages(&self, req: &CastRequest, source: ObjectId) -> CostStages {
@@ -2554,7 +2619,7 @@ impl World {
         &self,
         req: &CastRequest,
         stages: &CostStages,
-        proposal: &Proposal,
+        proposal: &mut Proposal,
         spec: &CostSpec,
         probes: &mut Probes,
     ) -> bool {
@@ -2615,13 +2680,18 @@ impl World {
                     Self::apply_sacrifice_reduction(&mut adjusted, req.caster, pick);
                 }
                 let mut announced = self.clone();
-                if !may_stay {
-                    announced
-                        .play
-                        .announced_sacrifices
-                        .insert(req.object, picks);
-                }
-                if announced.affordable_proposal(req, &adjusted, &mut probe, probes.offer) {
+                announced
+                    .play
+                    .announced_sacrifices
+                    .insert(req.object, picks);
+                if announced.affordable_proposal(req, &adjusted, &mut probe, probes.offer)
+                    || may_stay
+                        && self.affordable_proposal(req, &adjusted, &mut probe, probes.offer)
+                {
+                    proposal
+                        .costs
+                        .symbol_options
+                        .clone_from(&probe.costs.symbol_options);
                     return true;
                 }
             }
@@ -3226,7 +3296,7 @@ impl World {
                         .nth(alternative.unwrap_or(0) as usize)
                         .and_then(|r| r.cost)
                 {
-                    return nodes;
+                    return super::specials::with_listed_mana(nodes);
                 }
                 self.alternative_cost(request.object, cast_mode, *face_index)
                     .map(|mana| vec![CostAST::PayMana { mana }])
@@ -3428,7 +3498,9 @@ impl World {
         Option<&[fineprint_dsl::effect::Instruction]>,
     ) {
         use fineprint_dsl::{ability::EventSubject, effect::Instruction, expr::PlayerSelectorAST};
-        let tap_only = a.cost == [CostAST::TapSource];
+        let costs = Self::mana_cost_items(a);
+        let costs: &[CostAST] = &costs;
+        let tap_only = *costs == [CostAST::TapSource];
         let supported = |last: &Instruction| match last {
             Instruction::DealDamage {
                 unpreventable: None | Some(false),
@@ -3445,7 +3517,7 @@ impl World {
                 count: ValueExpressionAST::Literal(1..),
                 ..
             } => matches!(
-                a.cost.as_slice(),
+                costs,
                 [CostAST::TapSource]
                     | [CostAST::PayMana { .. }, CostAST::TapSource]
                     | [
@@ -3484,7 +3556,7 @@ impl World {
                     },
                 then,
                 otherwise: None,
-            } => matches!(a.cost.as_slice(),
+            } => matches!(costs,
                 [CostAST::TapSource,CostAST::RemoveCounters{kind,from:ObjectSelectorAST::Ref(ReferenceAST::SelfRef),amount:ValueExpressionAST::Literal(1..)}]
                 if matches!(lhs.as_ref(),ValueExpressionAST::Attr{reference:ReferenceAST::SelfRef,attr:fineprint_dsl::expr::ObjectAttr::Counters(name)} if name==kind)
                 && **rhs==ValueExpressionAST::Literal(0)
@@ -3821,17 +3893,11 @@ impl PayState for World {
             .available_mana_abilities(p)
             .into_iter()
             .filter_map(|(id, name)| {
-                // A taxed production cannot count its own payment toward
-                // the next cost. Pool-spending filters require explicit input.
-                let ability=self.activation(id,&name);
-                let costs=ability.as_ref().map_or(&[CostAST::TapSource][..],|a|a.cost.as_slice());
-                let input=costs.iter().find_map(|item| match item {
-                    CostAST::PayMana{mana}=>Some(mana),
-                    _=>None,
-                });
-                if (input.is_some() || self.extra_mana_input(costs,ability.as_ref()))
-                    && !self.mana_input_plans(p,id,&name,input).iter().any(|plan|plan.spent.is_empty())
-                {return None;}
+                // CR 118.3c. Never let automatic payment decide what else to spend.
+                let ability = self.activation(id, &name);
+                if !self.pays_automatically(p, id, &name, ability.as_ref()) {
+                    return None;
+                }
                 // CR-026. A single tap with fixed alternatives is one
                 // source, not a collection of separately tappable sources.
                 if let Some(options) = ability.as_ref().and_then(|a| self.tap_alternatives(p, id, a))
@@ -3858,7 +3924,7 @@ impl PayState for World {
                     source.source_is_snow = self.is_snow(id);
                     return Some(source);
                 }
-                // Never let automatic payment decide which other card to spend.
+                // Nor what to make.
                 if ability.is_some_and(|a| {
                     matches!(
                         a.effect.first(),
@@ -3869,24 +3935,6 @@ impl PayState for World {
                     ) || matches!(a.effect.as_slice(),[fineprint_dsl::effect::Instruction::If{then,otherwise:Some(other),..}]
                         if then.iter().chain(other).any(|item|matches!(item,fineprint_dsl::effect::Instruction::ChooseMode{..})))
                     || Self::mana_instructions(&a).1.is_some()
-                        || a.cost.iter().any(|c| {
-                            matches!(
-                                c,
-                                CostAST::Discard { .. }
-                                    | CostAST::ExertSource
-                                    | CostAST::Detach { .. }
-                                    | CostAST::TapObjects { .. }
-                                    | CostAST::ExileFromZone {..}
-                                    | CostAST::PutInLibrary {..}
-                                    | CostAST::CollectEvidence {..}
-                                    | CostAST::Forage
-                                    | CostAST::UntapSource
-                                    | CostAST::Sacrifice {
-                                        selector: ObjectSelectorAST::Filter(_) | ObjectSelectorAST::Ref(ReferenceAST::GrantSource { .. }),
-                                        ..
-                                    }
-                            )
-                        })
                 }) {
                     return None;
                 }
@@ -3917,18 +3965,8 @@ impl PayState for World {
     }
     fn mana_ability_uses_up_source(&self, _: PlayerId, id: ObjectId, name: &str) -> bool {
         // CR 118.3. A moved source cannot pay a subsequent cost.
-        self.activation(id, name).is_some_and(|a| {
-            a.cost.iter().any(|c| {
-                matches!(
-                    c,
-                    CostAST::Sacrifice { .. }
-                        | CostAST::ExileFromZone { .. }
-                        | CostAST::ReturnToHand { .. }
-                        | CostAST::PutInLibrary { .. }
-                        | CostAST::ReturnManyToHand { .. }
-                )
-            })
-        })
+        self.activation(id, name)
+            .is_some_and(|a| Self::moves_own_source(&a.cost))
     }
     fn activate_mana_ability(
         &mut self,
@@ -3952,6 +3990,14 @@ impl PayState for World {
             return Ok(Err(PayError::Unpayable));
         }
         self.activate_mana_atomically(ctx, p, id, name, Some(output))
+    }
+    // CR 601.2b, 702.48b, 702.119c. The permanent announced for emerge or offering.
+    fn sacrifices_announced(&self, item: &CostAST) -> bool {
+        let CostAST::Sacrifice { selector, .. } = item else {
+            return false;
+        };
+        let picks = self.play.announced_sacrifices.values().flatten();
+        picks.into_iter().any(|pick| pick.selects_with(selector))
     }
     fn cost_is_late(&self, _: PlayerId, item: &CostAST) -> bool {
         cost_node_is_late(item)
@@ -3987,6 +4033,1052 @@ impl PayState for World {
         pay_cost_node(self, p, payer, item)
     }
     fn pay_cost_item_with_choices(
+        &mut self,
+        ctx: &mut ChoiceContext<'_>,
+        p: PlayerId,
+        id: ObjectId,
+        item: &CostAST,
+    ) -> Result<Result<ManaActivation, PayError>, Interrupt> {
+        self.watching_library(|w| w.pay_item_steps(ctx, p, id, item))
+    }
+    fn pay_life(&mut self, p: PlayerId, amount: u64) -> Result<(), PayError> {
+        let n = i64::try_from(amount).map_err(|_| PayError::Unpayable)?;
+        if n == 0 {
+            return Ok(());
+        }
+        if self.life_prohibited(p, -n) || !self.game.player(p).is_some_and(|s| s.life() >= n) {
+            return Err(PayError::Unpayable);
+        }
+        self.execute_one(GameEvent::LifeChange {
+            player: p,
+            delta: -n,
+        })
+        .map_err(|_| PayError::Unpayable)?;
+        if let Some((life, _)) = &mut self.play.hooks.activation_paid {
+            *life = life.saturating_add(n);
+        }
+        Ok(())
+    }
+
+    fn payment_methods(
+        &self,
+        p: PlayerId,
+        id: ObjectId,
+        _: &LockedCost,
+    ) -> Vec<PaymentMethodOffer> {
+        self.methods_for(p, id)
+            .into_iter()
+            .map(|(_, o)| o)
+            .collect()
+    }
+    fn apply_payment_method(
+        &mut self,
+        p: PlayerId,
+        id: ObjectId,
+        offer: &PaymentMethodOffer,
+        objects: &[ObjectId],
+        remaining: &ManaComponent,
+    ) -> Result<ManaComponent, PayError> {
+        let (action, after) = self.method_payment(p, id, offer, objects, remaining)?;
+        self.apply(p, id, &action, objects)?;
+        self.record_convokers(id, offer, objects);
+        Ok(after)
+    }
+    fn apply_payment_method_with_choices(
+        &mut self,
+        ctx: &mut ChoiceContext<'_>,
+        p: PlayerId,
+        id: ObjectId,
+        offer: &PaymentMethodOffer,
+        objects: &[ObjectId],
+        remaining: &ManaComponent,
+    ) -> Result<Result<ManaComponent, PayError>, Interrupt> {
+        let (action, after) = match self.method_payment(p, id, offer, objects, remaining) {
+            Ok(value) => value,
+            Err(error) => return Ok(Err(error)),
+        };
+        Ok(self
+            .apply_with_replacements(p, id, &action, objects, Some(ctx))?
+            .map(|_| {
+                self.record_convokers(id, offer, objects);
+                after
+            }))
+    }
+    fn mana_spent_on_cast(
+        &mut self,
+        p: PlayerId,
+        id: ObjectId,
+        units: &[ManaUnit],
+    ) -> Result<(), Interrupt> {
+        self.consume_spell_prices(p, id)?;
+        self.apply_spell_benefits(p, id, units)
+    }
+
+    fn record_cast(&mut self, p: PlayerId, id: ObjectId, h: SpellHistory) {
+        if let Some((old, card)) = self.play.command.on_stack.remove(&id) {
+            self.play.command.announcing.remove(&old);
+            let n = self.play.command.casts.entry(card).or_default();
+            *n = n.saturating_add(1);
+        }
+        // Only fixed vocabulary crosses the boundary. History also contains
+        // host-defined labels and payment method names.
+        let cost_kinds = h
+            .costs_paid
+            .iter()
+            .filter(|s| {
+                matches!(
+                    s.as_str(),
+                    "mana"
+                        | "life"
+                        | "tap"
+                        | "untap"
+                        | "discard"
+                        | "sacrifice"
+                        | "exile"
+                        | "reveal"
+                        | "remove_counters"
+                        | "add_counters"
+                )
+            })
+            .map(|s| s.to_ascii_uppercase())
+            .collect();
+        let source = self
+            .play
+            .stack
+            .iter()
+            .find(|e| e.id == id)
+            .and_then(|e| e.source)
+            .unwrap_or(id);
+        self.publish(Domain::CostPaid {
+            player: p,
+            source,
+            cost_kinds,
+            objects: vec![],
+        });
+        self.memories.get_mut_or_default(id).set_spell_history(h);
+        if self.zones.object(id).is_some() {
+            self.events
+                .history_mut()
+                .record_spell_cast(self.game.turn().turn_number(), p);
+            if let Some(o) = self.object(id) {
+                self.play.cast.push((p, o));
+            }
+        }
+    }
+    fn queue_cast_triggers(&mut self, p: PlayerId, id: ObjectId) {
+        let (kind, object) = if self.zones.object(id).is_some() {
+            (EventKind::Cast, id)
+        } else {
+            (
+                EventKind::Activated,
+                self.play.stack.last().and_then(|e| e.source).unwrap_or(id),
+            )
+        };
+        let announcement = self.disclose(id);
+        self.publish(if kind == EventKind::Cast {
+            Domain::SpellCast {
+                player: p,
+                object,
+                announcement,
+            }
+        } else {
+            Domain::AbilityActivated {
+                player: p,
+                source: object,
+                stack_object: Some(id),
+                announcement,
+            }
+        });
+        let event = TriggerEvent::new(vec![kind])
+            .with_object(Some(object), Some(object))
+            .with_player(p);
+        let event = if kind == EventKind::Activated {
+            let mut event = self
+                .activation_fields(event, p, object, false)
+                .with_field("stackAbility", crate::triggers::EventField::Object(id));
+            self.announcement_fields(&mut event, id);
+            self.contributor_event(id, event)
+        } else {
+            event
+        };
+        if let Err(e) = self.detect_events(&[event]) {
+            self.play.error = Some(e);
+        } else if kind == EventKind::Cast
+            && let Err(e) = self.expenditure(p, id)
+        {
+            self.play.error = Some(e);
+        }
+    }
+    fn purpose(&self, player: PlayerId, id: ObjectId) -> SpendPurpose {
+        // CR 106.6, 118.12. What is paid during a resolution neither casts nor activates.
+        if self.play.paying_on_resolution {
+            let mut purpose = SpendPurpose::new(["other"]);
+            self.spending_permissions(player, &mut purpose);
+            return purpose;
+        }
+        // CR 106.6, 602.2b. The source of the ability being activated stands for that ability
+        // in every zone.
+        if let Some((source, ability, _)) = &self.play.activating
+            && (*source == id
+                || self.play.stack.iter().any(|entry| {
+                    entry.id == id
+                        && entry.source == Some(*source)
+                        && matches!(entry.kind, crate::resolve::EntryKind::Activated)
+                }))
+        {
+            // During actual payment the caller passes the stack object.
+            // Its activated keyword still comes from the pinned source.
+            return self.activation_purpose(player, *source, &ability.base.ability_id);
+        }
+        // A spell being paid for is never on the battlefield: a permanent stands for its ability.
+        if let Some(record) = self
+            .zones
+            .object(id)
+            .filter(|r| r.zone != ZoneId::Battlefield)
+        {
+            self.spell_purpose(
+                player,
+                id,
+                self.face(id),
+                record.face_down && record.zone != ZoneId::Exile,
+            )
+        } else {
+            let source = self
+                .play
+                .stack
+                .iter()
+                .find(|e| e.id == id && matches!(e.kind, crate::resolve::EntryKind::Activated))
+                .and_then(|e| e.source)
+                .unwrap_or(id);
+            let mut purpose = self.ability_purpose(source);
+            self.spending_permissions(player, &mut purpose);
+            purpose
+        }
+    }
+}
+
+impl World {
+    /// The object that pays the cost of `id`: the source of an ability on the stack, else the
+    /// spell or permanent itself.
+    pub(super) fn cost_source(&self, id: ObjectId) -> ObjectId {
+        self.play
+            .stack
+            .iter()
+            .find(|e| e.id == id)
+            .and_then(|e| e.source)
+            .unwrap_or(id)
+    }
+    /// The permanents with a static ability that gives others a fixed amount of power and
+    /// toughness, if only their leaving changes characteristics that are decided up to layer `top`
+    /// (CR 613). `None` if paying a cost could change some in another way: a static ability can
+    /// have a condition, count objects, look at the status, or function in another zone.
+    fn permanents_that_change_others(&self, p: PlayerId, top: Layer) -> Option<Vec<ObjectId>> {
+        use crate::layers::EffectOrigin;
+        use crate::state::ObjectWorld;
+        use fineprint_dsl::ability::{AbilityAST, Affected, PtValue, StaticEffect};
+        // A resolved effect can end when a permanent leaves.
+        if self.play.hooks.flow.conditions().next().is_some() {
+            return None;
+        }
+        let fixed = |value: &Option<PtValue>| {
+            matches!(
+                value,
+                Some(PtValue::Int(_) | PtValue::Expr(ValueExpressionAST::Literal(_)))
+            )
+        };
+        let simple = |effect: &fineprint_dsl::ability::CharacteristicEffect| {
+            let m = &effect.modification;
+            let affected = match &effect.affected {
+                Affected::Selector(ObjectSelectorAST::Ref(r)) => matches!(
+                    r,
+                    ReferenceAST::SelfRef
+                        | ReferenceAST::Enchanted
+                        | ReferenceAST::Equipped
+                        | ReferenceAST::AttachedTo
+                ),
+                Affected::Selector(selector) => {
+                    casting::reads(selector).is_some() && !casting::reads_status(selector)
+                }
+                Affected::SameAsLayer(_) => false,
+            };
+            // Other changes than of power and toughness don't have both.
+            affected && m.params.is_empty() && fixed(&m.power) && fixed(&m.toughness)
+        };
+        let board = Board::of(self);
+        // A cost looks at the characteristics of objects in these zones.
+        let graveyards = self.zones.players().into_iter().map(ZoneId::Graveyard);
+        let ids = graveyards
+            .chain([ZoneId::Battlefield, ZoneId::Hand(p)])
+            .flat_map(|zone| self.zones.contents(zone));
+        let mut movers = Vec::new();
+        for id in ids {
+            let on_battlefield = self
+                .zones
+                .object(id)
+                .is_some_and(|o| o.zone == ZoneId::Battlefield);
+            for ability in &self.face(id)?.abilities {
+                match ability {
+                    AbilityAST::Static(a) => {
+                        let mut changes = a.effects.iter().filter_map(|effect| match effect {
+                            StaticEffect::Char(c) if c.layer <= top => Some(c),
+                            _ => None,
+                        });
+                        if changes.clone().next().is_none() {
+                            continue;
+                        }
+                        let here = a.base.functions_in.as_ref().is_none_or(|zones| {
+                            zones.iter().all(|zone| *zone == Zone::Battlefield)
+                        });
+                        if !here || a.base.condition.is_some() || !changes.all(simple) {
+                            return None;
+                        }
+                        if on_battlefield {
+                            movers.push(id);
+                        }
+                    }
+                    AbilityAST::Keyword(k) if k.base.condition.is_some() => return None,
+                    _ => {}
+                }
+            }
+            if top >= Layer::L7a
+                && let Some(base) = board.base(id)
+            {
+                let c = &base.characteristics;
+                let literal = |v: &ValueExpressionAST| matches!(v, ValueExpressionAST::Literal(_));
+                if !c.power.iter().chain(&c.toughness).all(literal) {
+                    return None;
+                }
+            }
+        }
+        // Granted abilities, and any that are not printed on their source.
+        let known = |effect: &crate::layers::ContinuousEffect| match effect.origin {
+            EffectOrigin::Static { granted_at } => {
+                granted_at.is_none() && effect.source.is_some_and(|id| movers.contains(&id))
+            }
+            EffectOrigin::Resolved => true,
+        };
+        self.game
+            .effects()
+            .iter()
+            .all(|(_, effect)| effect.layer > top || known(effect))
+            .then_some(movers)
+    }
+    /// Whether an effect may keep an object that a cost moves, taps or untaps where or as it is
+    /// (CR 118.11, 614.6).
+    fn cost_effects_may_be_replaced(&self) -> bool {
+        use crate::replacement::BusEventKind;
+        use fineprint_dsl::ability::{EventKind, ReplacementOp};
+        let kinds = [
+            EventKind::ZoneChange,
+            EventKind::Tapped,
+            EventKind::Untapped,
+        ];
+        let instead =
+            |op: &ReplacementOp| matches!(op, ReplacementOp::Skip | ReplacementOp::Instead { .. });
+        kinds.into_iter().any(|kind| self.replaces(kind, instead))
+            || self.replacements.ids().into_iter().any(|id| {
+                self.replacements.get(id).is_some_and(|e| {
+                    matches!(
+                        e.matcher.kind,
+                        Some(BusEventKind::ZoneChange | BusEventKind::Tap | BusEventKind::Untap)
+                    )
+                })
+            })
+    }
+    /// The X of the instruction whose cost is offered or paid now (CR 118.12).
+    pub(super) fn payment_x(&self) -> Option<i64> {
+        self.play.hooks.current.as_ref().and_then(|ctx| ctx.x)
+    }
+    /// The context for a part of a cost, or `None` for an X that has no value: only an {X} is
+    /// announced for a spell or an ability (CR 107.3a), so its other costs can't use one.
+    fn cost_context(
+        &self,
+        p: PlayerId,
+        source: ObjectId,
+        part: &impl serde::Serialize,
+    ) -> Option<EvalContext> {
+        let mut ctx = self.linked_context(p, source);
+        if self.play.paying_on_resolution {
+            ctx.x = self.payment_x();
+        }
+        (ctx.x.is_some() || !super::undefined_x::uses_x(part)).then_some(ctx)
+    }
+}
+
+impl CostHost for World {
+    fn exert_source(&mut self, p: PlayerId, source: ObjectId) -> Result<ManaActivation, PayError> {
+        if self
+            .permanents
+            .get(source)
+            .is_none_or(|permanent| permanent.status().phased_out)
+        {
+            return Err(PayError::Unpayable);
+        }
+        self.exert_permanent(source, p, None)
+            .map_err(|_| PayError::Unpayable)?;
+        Ok(ManaActivation::default())
+    }
+    fn own_symbols(&self) -> Option<&OwnSymbols> {
+        self.play.own_symbols.as_ref()
+    }
+    fn set_own_symbols(&mut self, symbols: Option<OwnSymbols>) {
+        self.play.own_symbols = symbols;
+    }
+    fn pick_rule(
+        &self,
+        p: PlayerId,
+        payer: ObjectId,
+        source: ObjectId,
+        item: &CostAST,
+        earlier: &dyn Fn() -> usize,
+    ) -> PickRule {
+        self.cost_rule(p, payer, source, item, earlier)
+    }
+    fn movers(&self, p: PlayerId, top: Layer) -> Option<Vec<ObjectId>> {
+        self.permanents_that_change_others(p, top)
+    }
+    fn payments_are_replaced(&self) -> bool {
+        self.cost_effects_may_be_replaced()
+    }
+    fn is_tapped(&self, id: ObjectId) -> bool {
+        self.permanents.get(id).is_some_and(|p| p.status().tapped)
+    }
+    fn counters_on(&self, id: ObjectId, kind: &str) -> i64 {
+        self.object(id)
+            .and_then(|o| o.counters.get(kind).copied())
+            .unwrap_or_default()
+    }
+    fn with_status_changed(&self, p: PlayerId) -> Option<Self> {
+        let mut changed = self.clone();
+        for id in self.permanents.ids() {
+            if self.live_controller(id) == Some(p) {
+                changed
+                    .permanents
+                    .set_tapped(id, !self.is_tapped(id))
+                    .ok()?;
+            }
+        }
+        Some(changed)
+    }
+    fn defers_actions(&self) -> bool {
+        self.play.cost_actions.is_some()
+    }
+    fn act_at_once(&mut self) {
+        self.play.cost_actions = None;
+    }
+    fn remove_selected_counters(
+        &mut self,
+        p: PlayerId,
+        source: ObjectId,
+        from: &ObjectSelectorAST,
+        kind: Option<&str>,
+        amount: u64,
+        among: bool,
+    ) -> Result<ManaActivation, PayError> {
+        let cost = CostAST::RemoveSelectedCounters {
+            from: from.clone(),
+            kind: kind.map(str::to_owned),
+            amount: ValueExpressionAST::Literal(
+                i64::try_from(amount).map_err(|_| PayError::Unpayable)?,
+            ),
+            among,
+        };
+        self.pay_selected_counters(&mut ChoiceContext::auto_default(), p, source, &cost)
+            .map_err(|_| PayError::Unpayable)?
+    }
+    fn mill_cost(
+        &mut self,
+        p: PlayerId,
+        source: ObjectId,
+        n: u64,
+    ) -> Result<ManaActivation, PayError> {
+        let amount =
+            ValueExpressionAST::Literal(i64::try_from(n).map_err(|_| PayError::Unpayable)?);
+        self.pay_cost_item_with_choices(
+            &mut ChoiceContext::auto_default(),
+            p,
+            source,
+            &CostAST::Mill { amount },
+        )
+        .map_err(|_| PayError::Unpayable)?
+    }
+    fn blight_cost(
+        &mut self,
+        p: PlayerId,
+        source: ObjectId,
+        n: u64,
+    ) -> Result<ManaActivation, PayError> {
+        let amount =
+            ValueExpressionAST::Literal(i64::try_from(n).map_err(|_| PayError::Unpayable)?);
+        self.pay_cost_item_with_choices(
+            &mut ChoiceContext::auto_default(),
+            p,
+            source,
+            &CostAST::Blight { amount },
+        )
+        .map_err(|_| PayError::Unpayable)?
+    }
+    fn amount(&self, p: PlayerId, source: ObjectId, e: &ValueExpressionAST) -> Option<i64> {
+        eval_value(self, &self.cost_context(p, source, e)?, e).ok()
+    }
+    fn eligible(
+        &self,
+        p: PlayerId,
+        source: ObjectId,
+        action: &CostAction,
+        selector: Option<&ObjectSelectorAST>,
+    ) -> Vec<ObjectId> {
+        let ids = match selector {
+            // CR 701.59a, 701.61a. Evidence and forage are not
+            // self-exile costs. They use the payer's own graveyard.
+            None if matches!(
+                action,
+                CostAction::Exile {
+                    zone: Zone::Graveyard
+                }
+            ) =>
+            {
+                self.zones.contents(ZoneId::Graveyard(p))
+            }
+            None => vec![source],
+            Some(s) => self
+                .cost_context(p, source, s)
+                .and_then(|ctx| select_objects(self, &ctx, s).ok())
+                .map(|r| r.items)
+                .unwrap_or_default(),
+        };
+        ids.into_iter()
+            .filter(|id| {
+                let uses_up = matches!(
+                    action,
+                    CostAction::Tap
+                        | CostAction::Untap
+                        | CostAction::Sacrifice
+                        | CostAction::ReturnToHand
+                        | CostAction::PutInLibrary {
+                            zone: Zone::Battlefield,
+                            ..
+                        }
+                        | CostAction::Behold { exile: true }
+                        | CostAction::Exile {
+                            zone: Zone::Battlefield
+                        }
+                );
+                if uses_up && self.play.hooks.reserved.contains(id) {
+                    return false;
+                }
+                // CR 116.2. A special action needs its card or permanent where it is.
+                if self.play.hooks.special_object == Some(*id) && moves_objects(action) {
+                    return false;
+                }
+                let Some(obj) = self.object(*id) else {
+                    return false;
+                };
+                match action {
+                    CostAction::Tap | CostAction::Untap => {
+                        // CR 118.3, 303.4e,m. A cost naming the enchanted
+                        // object does not require control of that object.
+                        let attached = matches!(action, CostAction::Tap)
+                            && matches!(
+                                selector,
+                                Some(ObjectSelectorAST::Ref(ReferenceAST::Enchanted))
+                            )
+                            && InterpEnv::attached_to(self, source) == Some(Referent::Object(*id));
+                        let grantor = matches!(action, CostAction::Tap)
+                            && matches!(
+                                selector,
+                                Some(ObjectSelectorAST::Ref(ReferenceAST::GrantSource { .. }))
+                            )
+                            && InterpEnv::attached_to(self, *id) == Some(Referent::Object(source));
+                        (attached || grantor || self.live_controller(*id) == Some(p))
+                            && obj.zone == Zone::Battlefield
+                            && obj.tapped == matches!(action, CostAction::Untap)
+                    }
+                    // CR 118.3, 701.3d. A named attachment may be controlled
+                    // by another player. A grant only applies to its actual host.
+                    CostAction::Detach => {
+                        let host = self.permanents.attached_to(*id);
+                        obj.zone == Zone::Battlefield
+                            && host.is_some()
+                            && (*id == source
+                                || host == Some(crate::permanent::AttachTarget::Permanent(source)))
+                    }
+                    CostAction::Behold { .. } => {
+                        (obj.owner == p && obj.zone == Zone::Hand)
+                            || (obj.zone == Zone::Battlefield
+                                && self.live_controller(*id) == Some(p))
+                    }
+                    CostAction::Discard { .. } | CostAction::Reveal => {
+                        obj.owner == p && obj.zone == Zone::Hand
+                    }
+                    CostAction::PutInLibrary { zone, .. } => {
+                        obj.zone == *zone
+                            && match zone {
+                                Zone::Battlefield => self.live_controller(*id) == Some(p),
+                                Zone::Graveyard | Zone::Hand => obj.owner == p,
+                                _ => false,
+                            }
+                    }
+                    CostAction::Exile { zone } => {
+                        // CR 702.167a. A cost can choose among several zones.
+                        let listed = match selector {
+                            Some(ObjectSelectorAST::Filter(f)) => f.zones.as_deref(),
+                            _ => None,
+                        };
+                        (obj.zone == *zone || listed.is_some_and(|zs| zs.contains(&obj.zone)))
+                            && if obj.zone == Zone::Battlefield {
+                                self.live_controller(*id) == Some(p)
+                            } else {
+                                obj.owner == p
+                            }
+                    }
+                    CostAction::PutCounters { kind, amount } => {
+                        obj.zone == Zone::Battlefield
+                            && self.live_controller(*id) == Some(p)
+                            && (*amount == 0
+                                || self.counter_placement_allowed(CounterTarget::Object(*id), kind))
+                    }
+                    CostAction::RemoveCounters { kind, amount } => obj
+                        .counters
+                        .get(kind)
+                        .is_some_and(|n| u64::try_from(*n).is_ok_and(|n| n >= *amount)),
+                    _ => obj.zone == Zone::Battlefield && self.live_controller(*id) == Some(p),
+                }
+            })
+            .collect()
+    }
+    fn mana_value(&self, id: ObjectId) -> u64 {
+        self.object(id)
+            .and_then(|o| u64::try_from(o.mana_value).ok())
+            .unwrap_or_default()
+    }
+    fn waterbend_tappers(&self, p: PlayerId) -> Vec<ObjectId> {
+        self.permanents
+            .ids()
+            .into_iter()
+            .filter(|id| {
+                self.object(*id).is_some_and(|o| {
+                    o.controller == Some(p)
+                        && !o.tapped
+                        && o.characteristics
+                            .card_types
+                            .iter()
+                            .any(|s| matches!(s.as_str(), "Creature" | "Artifact"))
+                })
+            })
+            .collect()
+    }
+    fn foods(&self, p: PlayerId) -> Vec<ObjectId> {
+        self.permanents
+            .ids()
+            .into_iter()
+            .filter(|id| {
+                self.object(*id).is_some_and(|o| {
+                    o.controller == Some(p)
+                        && !self.play.hooks.reserved.contains(id)
+                        && o.characteristics.subtypes.contains("Food")
+                })
+            })
+            .collect()
+    }
+    fn choose_random(
+        &mut self,
+        _: PlayerId,
+        _: ObjectId,
+        eligible: &[ObjectId],
+        count: u64,
+    ) -> Vec<ObjectId> {
+        let mut v = eligible.to_vec();
+        self.game.prng_mut().shuffle(&mut v);
+        v.truncate(usize::try_from(count).unwrap_or(usize::MAX));
+        v
+    }
+    fn resource(&self, p: PlayerId, source: ObjectId, res: CostResource) -> i64 {
+        match res {
+            CostResource::Life => self.game.player(p).map_or(0, |p| p.life()),
+            CostResource::Energy => self.game.player(p).map_or(0, |p| p.counter("energy")),
+            CostResource::Loyalty => self.events.markers().counter(source, "loyalty"),
+        }
+    }
+    fn can_lose_life(&self, p: PlayerId) -> bool {
+        !self.life_prohibited(p, -1)
+    }
+    fn apply(
+        &mut self,
+        p: PlayerId,
+        source: ObjectId,
+        action: &CostAction,
+        objects: &[ObjectId],
+    ) -> Result<ManaActivation, PayError> {
+        if let Some(actions) = &mut self.play.cost_actions {
+            actions.push((action.clone(), objects.to_vec()));
+            return Ok(ManaActivation::default());
+        }
+        self.apply_with_replacements(p, source, action, objects, None)
+            .map_err(|_| PayError::Unpayable)?
+    }
+    fn adjust_resource(
+        &mut self,
+        p: PlayerId,
+        source: ObjectId,
+        res: CostResource,
+        delta: i64,
+    ) -> Result<(), PayError> {
+        let (target, kind): (_, String) = match res {
+            CostResource::Life => {
+                return self
+                    .execute_one(GameEvent::LifeChange { player: p, delta })
+                    .map_err(|_| PayError::Unpayable);
+            }
+            CostResource::Energy => (CounterTarget::Player(p), "energy".into()),
+            CostResource::Loyalty => (CounterTarget::Object(source), "loyalty".into()),
+        };
+        if delta > 0 && !self.counter_placement_allowed(target, &kind) {
+            return Err(PayError::Unpayable);
+        }
+        self.execute_one(if delta < 0 {
+            GameEvent::RemoveCounters {
+                target,
+                kind,
+                amount: delta.saturating_neg(),
+            }
+        } else {
+            GameEvent::AddCounters {
+                target,
+                kind,
+                amount: delta,
+            }
+        })
+        .map_err(|_| PayError::Unpayable)
+    }
+    fn adjust_resource_with_choices(
+        &mut self,
+        ctx: &mut ChoiceContext<'_>,
+        p: PlayerId,
+        source: ObjectId,
+        res: CostResource,
+        delta: i64,
+    ) -> Result<Result<(), PayError>, Interrupt> {
+        if res != CostResource::Loyalty || delta <= 0 {
+            return Ok(self.adjust_resource(p, source, res, delta));
+        }
+        if !self.counter_placement_allowed(CounterTarget::Object(source), "loyalty") {
+            return Ok(Err(PayError::Unpayable));
+        }
+        // CR 606.4, 118.11. Counters put as a cost go through replacements like any others.
+        self.place_counters_as(ctx, p, source, "loyalty".into(), delta)?;
+        Ok(Ok(()))
+    }
+}
+
+impl World {
+    // CR 601.2b, 602.2. A fixed payment may have one hybrid choice.
+    // Keep each choice intact until the payer commits to an available half.
+    pub(super) fn fixed_input(
+        mana: &fineprint_dsl::mana::ManaCostDSL,
+    ) -> Option<Vec<ManaComponent>> {
+        let mut hybrid = false;
+        for symbol in mana.symbols() {
+            match symbol {
+                ManaSymbol::Hybrid(..)
+                | ManaSymbol::GenericHybrid(..)
+                | ManaSymbol::ColorlessHybrid(..)
+                    if !hybrid =>
+                {
+                    hybrid = true
+                }
+                ManaSymbol::Generic(_)
+                | ManaSymbol::Colored(_)
+                | ManaSymbol::Colorless
+                | ManaSymbol::Snow => {}
+                _ => return None,
+            }
+        }
+        let make = |choices: &[SymbolChoice]| {
+            let cost = CostBasis::from_mana_cost(Some(mana), None, choices, vec![]).ok()?;
+            match cost.mana {
+                ManaPart::Payable(input) => (!input.is_zero()).then_some(input),
+                ManaPart::Unpayable => None,
+            }
+        };
+        Some(if hybrid {
+            vec![
+                make(&[SymbolChoice::First])?,
+                make(&[SymbolChoice::Second])?,
+            ]
+        } else {
+            vec![make(&[])?]
+        })
+    }
+
+    fn mana_input_plans(
+        &self,
+        p: PlayerId,
+        source: ObjectId,
+        name: &str,
+        mana: Option<&fineprint_dsl::mana::ManaCostDSL>,
+    ) -> Vec<crate::mana::PaymentPlan> {
+        // CR 602.2b, 605.3. Immediate mana abilities bypass the stack.
+        // Reuse the same generic price changes and reduction order for
+        // both the available-action check and actual pool spending.
+        let req = CastRequest {
+            caster: p,
+            object: source,
+            kind: CastKind::Ability {
+                ability_id: name.to_owned(),
+            },
+        };
+        let mut stages = self.applicable_stages(&req, source);
+        for entries in [&mut stages.increases, &mut stages.reductions] {
+            entries.retain(|r| {
+                let params = &r.modification.params;
+                params.get("activationOnly").is_some_and(|v| v == true)
+                    && !target_dependent(r)
+                    && !params.get("nonmanaOnly").is_some_and(|v| v == true)
+            });
+        }
+        stages.total_effects.clear();
+        let order = Self::reduction_steps(&stages);
+        let inputs = match mana {
+            None => vec![ManaComponent::default()],
+            Some(mana) => Self::fixed_input(mana).unwrap_or_default(),
+        };
+        inputs
+            .into_iter()
+            .filter_map(|input| {
+                let basis = CostBasis {
+                    mana: ManaPart::Payable(input),
+                    life_payment: 0,
+                    other: vec![],
+                };
+                let total = determine_total_cost(&basis, &[], &stages, &order).ok()?;
+                let ManaPart::Payable(mana) = total.mana() else {
+                    return None;
+                };
+                crate::mana::plan_payment(
+                    self.mana_pool(p),
+                    mana,
+                    &self.activation_purpose(p, source, name),
+                )
+            })
+            .collect()
+    }
+
+    fn extra_mana_input(&self, costs: &[CostAST], ability: Option<&ActivatedAbilityAST>) -> bool {
+        !costs.iter().any(|c| matches!(c, CostAST::PayMana { .. }))
+            && (ability.is_some_and(|a| {
+                a.activation_price.as_ref().is_some_and(|price| {
+                    price.op == fineprint_dsl::ability::PriceOperation::Increase
+                })
+            }) || self
+                .play
+                .rules
+                .entries(RuleKind::CostIncrease)
+                .iter()
+                .any(|entry| {
+                    let params = &entry.modification.params;
+                    params.get("activationOnly").is_some_and(|v| v == true)
+                        && !params.get("nonmanaOnly").is_some_and(|v| v == true)
+                }))
+    }
+
+    // A filter may consume already floating mana, never its own future output.
+    pub(super) fn mana_input_available(
+        &self,
+        p: PlayerId,
+        source: ObjectId,
+        name: &str,
+        ability: Option<&ActivatedAbilityAST>,
+    ) -> bool {
+        let costs = ability.map_or(&[CostAST::TapSource][..], |a| a.cost.as_slice());
+        if self.extra_mana_input(costs, ability)
+            && self.mana_input_plans(p, source, name, None).is_empty()
+        {
+            return false;
+        }
+        if Self::mana_cost_needs_search(costs) {
+            let mana_paid = |item: &CostAST| match item {
+                CostAST::PayMana { mana } => !self
+                    .mana_input_plans(p, source, name, Some(mana))
+                    .is_empty(),
+                _ => true,
+            };
+            return costs.iter().all(mana_paid)
+                && self.mana_cost_is_payable(p, source, name, costs);
+        }
+        costs.iter().all(|item| match item {
+            CostAST::Sacrifice {
+                selector: selector @ ObjectSelectorAST::Filter(_),
+                count: ValueExpressionAST::Literal(count),
+            } => usize::try_from(*count).is_ok_and(|needed| {
+                cost_candidates(self, p, source, &CostAction::Sacrifice, selector).len() >= needed
+            }),
+            CostAST::Discard {
+                selector,
+                count: ValueExpressionAST::Literal(count),
+                ..
+            } => usize::try_from(*count).is_ok_and(|needed| {
+                cost_candidates(
+                    self,
+                    p,
+                    source,
+                    &CostAction::Discard { random: false },
+                    selector,
+                )
+                .len()
+                    >= needed
+            }),
+            CostAST::PayMana { mana } => !self
+                .mana_input_plans(p, source, name, Some(mana))
+                .is_empty(),
+            CostAST::TapObjects {
+                selector,
+                count: ValueExpressionAST::Literal(count),
+            } => {
+                let taps = costs.contains(&CostAST::TapSource);
+                let n = cost_candidates(self, p, source, &CostAction::Tap, selector)
+                    .into_iter()
+                    .filter(|o| !taps || *o != source)
+                    .count();
+                usize::try_from(*count).is_ok_and(|k| n >= k)
+            }
+            CostAST::RemoveSelectedCounters {
+                amount: ValueExpressionAST::Literal(count),
+                ..
+            } => u64::try_from(*count).is_ok_and(|n| self.counter_capacity(p, source, item) >= n),
+            CostAST::RemoveCounters {
+                from,
+                kind,
+                amount: ValueExpressionAST::Literal(count),
+            } => u64::try_from(*count).is_ok_and(|amount| {
+                !cost_candidates(
+                    self,
+                    p,
+                    source,
+                    &CostAction::RemoveCounters {
+                        kind: kind.clone(),
+                        amount,
+                    },
+                    from,
+                )
+                .is_empty()
+            }),
+            CostAST::PayEnergy {
+                amount: ValueExpressionAST::Literal(count),
+            } => self.resource(p, source, CostResource::Energy) >= *count,
+            CostAST::PutInLibrary {
+                zone,
+                selector,
+                bottom,
+            } => !cost_candidates(
+                self,
+                p,
+                source,
+                &CostAction::PutInLibrary {
+                    zone: *zone,
+                    bottom: *bottom,
+                },
+                selector,
+            )
+            .is_empty(),
+            CostAST::ExileFromZone {
+                selector,
+                zone,
+                count: Some(ValueExpressionAST::Literal(n)),
+                ..
+            } => usize::try_from(*n).is_ok_and(|required| {
+                cost_candidates(
+                    self,
+                    p,
+                    source,
+                    &CostAction::Exile { zone: *zone },
+                    selector,
+                )
+                .len()
+                    >= required
+            }),
+            CostAST::PutCounters {
+                on,
+                kind,
+                amount: ValueExpressionAST::Literal(count),
+            } => u64::try_from(*count).is_ok_and(|amount| {
+                !cost_candidates(
+                    self,
+                    p,
+                    source,
+                    &CostAction::PutCounters {
+                        kind: kind.clone(),
+                        amount,
+                    },
+                    on,
+                )
+                .is_empty()
+            }),
+            CostAST::Forage => {
+                self.zones.contents(ZoneId::Graveyard(p)).len() >= 3 || !self.foods(p).is_empty()
+            }
+            CostAST::CollectEvidence {
+                n: ValueExpressionAST::Literal(n),
+            } => u64::try_from(*n).is_ok_and(|required| {
+                let candidates = self.eligible(
+                    p,
+                    source,
+                    &CostAction::Exile {
+                        zone: Zone::Graveyard,
+                    },
+                    None,
+                );
+                candidates
+                    .into_iter()
+                    .map(|id| CostHost::mana_value(self, id))
+                    .fold(0u64, u64::saturating_add)
+                    >= required
+            }),
+            CostAST::UntapSource => self
+                .permanents
+                .get(source)
+                .is_some_and(|perm| perm.status().tapped),
+            CostAST::PayLife {
+                amount: ValueExpressionAST::Literal(n),
+            } => {
+                *n > 0
+                    && !self.life_prohibited(p, -*n)
+                    && self.game.player(p).is_some_and(|s| s.life() >= *n)
+            }
+            _ => true,
+        })
+    }
+
+    /// Whether this mana ability taps or uses up its source while that is chosen to be tapped
+    /// for the waterbend, harmonize or teamwork cost being paid (CR 601.2g, 701.67a, 701.26a).
+    /// Intrinsic abilities tap.
+    fn uses_up_reserved(&self, id: ObjectId, name: &str) -> bool {
+        use fineprint_dsl::expr::ReferenceAST;
+        let own = |s: &ObjectSelectorAST| *s == ObjectSelectorAST::Ref(ReferenceAST::SelfRef);
+        (self.play.hooks.reserved.contains(&id) || self.play.hooks.tapped_for_cost.contains(&id))
+            && self.activation(id, name).is_none_or(|a| {
+                a.cost.iter().any(|c| match c {
+                    CostAST::TapSource | CostAST::UntapSource => true,
+                    CostAST::TapObjects { selector, .. }
+                    | CostAST::Sacrifice { selector, .. }
+                    | CostAST::ReturnToHand { selector }
+                    | CostAST::PutInLibrary {
+                        zone: Zone::Battlefield,
+                        selector,
+                        ..
+                    }
+                    | CostAST::ReturnManyToHand { selector, .. }
+                    | CostAST::ExileFromZone {
+                        zone: Zone::Battlefield,
+                        selector,
+                        ..
+                    } => own(selector),
+                    _ => false,
+                })
+            })
+    }
+    /// Pays one cost item and reports nothing about libraries: [`World::watching_library`] does.
+    fn pay_item_steps(
         &mut self,
         ctx: &mut ChoiceContext<'_>,
         p: PlayerId,
@@ -4330,1028 +5422,7 @@ impl PayState for World {
         }
         Ok(paid)
     }
-    fn pay_life(&mut self, p: PlayerId, amount: u64) -> Result<(), PayError> {
-        let n = i64::try_from(amount).map_err(|_| PayError::Unpayable)?;
-        if n == 0 {
-            return Ok(());
-        }
-        if self.life_prohibited(p, -n) || !self.game.player(p).is_some_and(|s| s.life() >= n) {
-            return Err(PayError::Unpayable);
-        }
-        self.execute_one(GameEvent::LifeChange {
-            player: p,
-            delta: -n,
-        })
-        .map_err(|_| PayError::Unpayable)?;
-        if let Some((life, _)) = &mut self.play.hooks.activation_paid {
-            *life = life.saturating_add(n);
-        }
-        Ok(())
-    }
 
-    fn payment_methods(
-        &self,
-        p: PlayerId,
-        id: ObjectId,
-        _: &LockedCost,
-    ) -> Vec<PaymentMethodOffer> {
-        self.methods_for(p, id)
-            .into_iter()
-            .map(|(_, o)| o)
-            .collect()
-    }
-    fn apply_payment_method(
-        &mut self,
-        p: PlayerId,
-        id: ObjectId,
-        offer: &PaymentMethodOffer,
-        objects: &[ObjectId],
-        remaining: &ManaComponent,
-    ) -> Result<ManaComponent, PayError> {
-        let (action, after) = self.method_payment(p, id, offer, objects, remaining)?;
-        self.apply(p, id, &action, objects)?;
-        self.record_convokers(id, offer, objects);
-        Ok(after)
-    }
-    fn apply_payment_method_with_choices(
-        &mut self,
-        ctx: &mut ChoiceContext<'_>,
-        p: PlayerId,
-        id: ObjectId,
-        offer: &PaymentMethodOffer,
-        objects: &[ObjectId],
-        remaining: &ManaComponent,
-    ) -> Result<Result<ManaComponent, PayError>, Interrupt> {
-        let (action, after) = match self.method_payment(p, id, offer, objects, remaining) {
-            Ok(value) => value,
-            Err(error) => return Ok(Err(error)),
-        };
-        Ok(self
-            .apply_with_replacements(p, id, &action, objects, Some(ctx))?
-            .map(|_| {
-                self.record_convokers(id, offer, objects);
-                after
-            }))
-    }
-    fn mana_spent_on_cast(
-        &mut self,
-        p: PlayerId,
-        id: ObjectId,
-        units: &[ManaUnit],
-    ) -> Result<(), Interrupt> {
-        self.consume_spell_prices(p, id)?;
-        self.apply_spell_benefits(p, id, units)
-    }
-
-    fn record_cast(&mut self, p: PlayerId, id: ObjectId, h: SpellHistory) {
-        if let Some((old, card)) = self.play.command.on_stack.remove(&id) {
-            self.play.command.announcing.remove(&old);
-            let n = self.play.command.casts.entry(card).or_default();
-            *n = n.saturating_add(1);
-        }
-        // Only fixed vocabulary crosses the boundary. History also contains
-        // host-defined labels and payment method names.
-        let cost_kinds = h
-            .costs_paid
-            .iter()
-            .filter(|s| {
-                matches!(
-                    s.as_str(),
-                    "mana"
-                        | "life"
-                        | "tap"
-                        | "untap"
-                        | "discard"
-                        | "sacrifice"
-                        | "exile"
-                        | "reveal"
-                        | "remove_counters"
-                        | "add_counters"
-                )
-            })
-            .map(|s| s.to_ascii_uppercase())
-            .collect();
-        let source = self
-            .play
-            .stack
-            .iter()
-            .find(|e| e.id == id)
-            .and_then(|e| e.source)
-            .unwrap_or(id);
-        self.publish(Domain::CostPaid {
-            player: p,
-            source,
-            cost_kinds,
-            objects: vec![],
-        });
-        self.memories.get_mut_or_default(id).set_spell_history(h);
-        if self.zones.object(id).is_some() {
-            self.events
-                .history_mut()
-                .record_spell_cast(self.game.turn().turn_number(), p);
-            if let Some(o) = self.object(id) {
-                self.play.cast.push((p, o));
-            }
-        }
-    }
-    fn queue_cast_triggers(&mut self, p: PlayerId, id: ObjectId) {
-        let (kind, object) = if self.zones.object(id).is_some() {
-            (EventKind::Cast, id)
-        } else {
-            (
-                EventKind::Activated,
-                self.play.stack.last().and_then(|e| e.source).unwrap_or(id),
-            )
-        };
-        let announcement = self.disclose(id);
-        self.publish(if kind == EventKind::Cast {
-            Domain::SpellCast {
-                player: p,
-                object,
-                announcement,
-            }
-        } else {
-            Domain::AbilityActivated {
-                player: p,
-                source: object,
-                stack_object: Some(id),
-                announcement,
-            }
-        });
-        let event = TriggerEvent::new(vec![kind])
-            .with_object(Some(object), Some(object))
-            .with_player(p);
-        let event = if kind == EventKind::Activated {
-            let mut event = self
-                .activation_fields(event, p, object, false)
-                .with_field("stackAbility", crate::triggers::EventField::Object(id));
-            self.announcement_fields(&mut event, id);
-            self.contributor_event(id, event)
-        } else {
-            event
-        };
-        if let Err(e) = self.detect_events(&[event]) {
-            self.play.error = Some(e);
-        } else if kind == EventKind::Cast
-            && let Err(e) = self.expenditure(p, id)
-        {
-            self.play.error = Some(e);
-        }
-    }
-    fn purpose(&self, player: PlayerId, id: ObjectId) -> SpendPurpose {
-        // CR 106.6, 118.12. What is paid during a resolution neither casts nor activates.
-        if self.play.paying_on_resolution {
-            let mut purpose = SpendPurpose::new(["other"]);
-            self.spending_permissions(player, &mut purpose);
-            return purpose;
-        }
-        // CR 106.6, 602.2b. The source of the ability being activated stands for that ability
-        // in every zone.
-        if let Some((source, ability, _)) = &self.play.activating
-            && (*source == id
-                || self.play.stack.iter().any(|entry| {
-                    entry.id == id
-                        && entry.source == Some(*source)
-                        && matches!(entry.kind, crate::resolve::EntryKind::Activated)
-                }))
-        {
-            // During actual payment the caller passes the stack object.
-            // Its activated keyword still comes from the pinned source.
-            return self.activation_purpose(player, *source, &ability.base.ability_id);
-        }
-        // A spell being paid for is never on the battlefield: a permanent stands for its ability.
-        if let Some(record) = self
-            .zones
-            .object(id)
-            .filter(|r| r.zone != ZoneId::Battlefield)
-        {
-            self.spell_purpose(
-                player,
-                id,
-                self.face(id),
-                record.face_down && record.zone != ZoneId::Exile,
-            )
-        } else {
-            let source = self
-                .play
-                .stack
-                .iter()
-                .find(|e| e.id == id && matches!(e.kind, crate::resolve::EntryKind::Activated))
-                .and_then(|e| e.source)
-                .unwrap_or(id);
-            let mut purpose = self.ability_purpose(source);
-            self.spending_permissions(player, &mut purpose);
-            purpose
-        }
-    }
-}
-
-impl World {
-    /// The object that pays the cost of `id`: the source of an ability on the stack, else the
-    /// spell or permanent itself.
-    fn cost_source(&self, id: ObjectId) -> ObjectId {
-        self.play
-            .stack
-            .iter()
-            .find(|e| e.id == id)
-            .and_then(|e| e.source)
-            .unwrap_or(id)
-    }
-    /// The permanents with a static ability that gives others a fixed amount of power and
-    /// toughness, if only their leaving changes characteristics that are decided up to layer `top`
-    /// (CR 613). `None` if paying a cost could change some in another way: a static ability can
-    /// have a condition, count objects, look at the status, or function in another zone.
-    fn permanents_that_change_others(&self, p: PlayerId, top: Layer) -> Option<Vec<ObjectId>> {
-        use crate::layers::EffectOrigin;
-        use crate::state::ObjectWorld;
-        use fineprint_dsl::ability::{AbilityAST, Affected, PtValue, StaticEffect};
-        // A resolved effect can end when a permanent leaves.
-        if self.play.hooks.flow.conditions().next().is_some() {
-            return None;
-        }
-        let fixed = |value: &Option<PtValue>| {
-            matches!(
-                value,
-                Some(PtValue::Int(_) | PtValue::Expr(ValueExpressionAST::Literal(_)))
-            )
-        };
-        let simple = |effect: &fineprint_dsl::ability::CharacteristicEffect| {
-            let m = &effect.modification;
-            let affected = match &effect.affected {
-                Affected::Selector(ObjectSelectorAST::Ref(r)) => matches!(
-                    r,
-                    ReferenceAST::SelfRef
-                        | ReferenceAST::Enchanted
-                        | ReferenceAST::Equipped
-                        | ReferenceAST::AttachedTo
-                ),
-                Affected::Selector(selector) => {
-                    casting::reads(selector).is_some() && !casting::reads_status(selector)
-                }
-                Affected::SameAsLayer(_) => false,
-            };
-            // Other changes than of power and toughness don't have both.
-            affected && m.params.is_empty() && fixed(&m.power) && fixed(&m.toughness)
-        };
-        let board = Board::of(self);
-        // A cost looks at the characteristics of objects in these zones.
-        let graveyards = self.zones.players().into_iter().map(ZoneId::Graveyard);
-        let ids = graveyards
-            .chain([ZoneId::Battlefield, ZoneId::Hand(p)])
-            .flat_map(|zone| self.zones.contents(zone));
-        let mut movers = Vec::new();
-        for id in ids {
-            let on_battlefield = self
-                .zones
-                .object(id)
-                .is_some_and(|o| o.zone == ZoneId::Battlefield);
-            for ability in &self.face(id)?.abilities {
-                match ability {
-                    AbilityAST::Static(a) => {
-                        let mut changes = a.effects.iter().filter_map(|effect| match effect {
-                            StaticEffect::Char(c) if c.layer <= top => Some(c),
-                            _ => None,
-                        });
-                        if changes.clone().next().is_none() {
-                            continue;
-                        }
-                        let here = a.base.functions_in.as_ref().is_none_or(|zones| {
-                            zones.iter().all(|zone| *zone == Zone::Battlefield)
-                        });
-                        if !here || a.base.condition.is_some() || !changes.all(simple) {
-                            return None;
-                        }
-                        if on_battlefield {
-                            movers.push(id);
-                        }
-                    }
-                    AbilityAST::Keyword(k) if k.base.condition.is_some() => return None,
-                    _ => {}
-                }
-            }
-            if top >= Layer::L7a
-                && let Some(base) = board.base(id)
-            {
-                let c = &base.characteristics;
-                let literal = |v: &ValueExpressionAST| matches!(v, ValueExpressionAST::Literal(_));
-                if !c.power.iter().chain(&c.toughness).all(literal) {
-                    return None;
-                }
-            }
-        }
-        // Granted abilities, and any that are not printed on their source.
-        let known = |effect: &crate::layers::ContinuousEffect| match effect.origin {
-            EffectOrigin::Static { granted_at } => {
-                granted_at.is_none() && effect.source.is_some_and(|id| movers.contains(&id))
-            }
-            EffectOrigin::Resolved => true,
-        };
-        self.game
-            .effects()
-            .iter()
-            .all(|(_, effect)| effect.layer > top || known(effect))
-            .then_some(movers)
-    }
-    /// Whether an effect may keep an object that a cost moves, taps or untaps where or as it is
-    /// (CR 118.11, 614.6).
-    fn cost_effects_may_be_replaced(&self) -> bool {
-        use crate::replacement::BusEventKind;
-        use fineprint_dsl::ability::{EventKind, ReplacementOp};
-        let kinds = [
-            EventKind::ZoneChange,
-            EventKind::Tapped,
-            EventKind::Untapped,
-        ];
-        let instead =
-            |op: &ReplacementOp| matches!(op, ReplacementOp::Skip | ReplacementOp::Instead { .. });
-        kinds.into_iter().any(|kind| self.replaces(kind, instead))
-            || self.replacements.ids().into_iter().any(|id| {
-                self.replacements.get(id).is_some_and(|e| {
-                    matches!(
-                        e.matcher.kind,
-                        Some(BusEventKind::ZoneChange | BusEventKind::Tap | BusEventKind::Untap)
-                    )
-                })
-            })
-    }
-    /// The X of the instruction whose cost is offered or paid now (CR 118.12).
-    pub(super) fn payment_x(&self) -> Option<i64> {
-        self.play.hooks.current.as_ref().and_then(|ctx| ctx.x)
-    }
-    /// The context for a part of a cost, or `None` for an X that has no value: only an {X} is
-    /// announced for a spell or an ability (CR 107.3a), so its other costs can't use one.
-    fn cost_context(
-        &self,
-        p: PlayerId,
-        source: ObjectId,
-        part: &impl serde::Serialize,
-    ) -> Option<EvalContext> {
-        let mut ctx = self.linked_context(p, source);
-        if self.play.paying_on_resolution {
-            ctx.x = self.payment_x();
-        }
-        (ctx.x.is_some() || !super::undefined_x::uses_x(part)).then_some(ctx)
-    }
-}
-
-impl CostHost for World {
-    fn exert_source(&mut self, p: PlayerId, source: ObjectId) -> Result<ManaActivation, PayError> {
-        if self
-            .permanents
-            .get(source)
-            .is_none_or(|permanent| permanent.status().phased_out)
-        {
-            return Err(PayError::Unpayable);
-        }
-        self.exert_permanent(source, p, None)
-            .map_err(|_| PayError::Unpayable)?;
-        Ok(ManaActivation::default())
-    }
-    fn own_symbols(&self) -> Option<&OwnSymbols> {
-        self.play.own_symbols.as_ref()
-    }
-    fn set_own_symbols(&mut self, symbols: Option<OwnSymbols>) {
-        self.play.own_symbols = symbols;
-    }
-    fn pick_rule(
-        &self,
-        p: PlayerId,
-        payer: ObjectId,
-        source: ObjectId,
-        item: &CostAST,
-        earlier: &dyn Fn() -> usize,
-    ) -> PickRule {
-        self.cost_rule(p, payer, source, item, earlier)
-    }
-    fn movers(&self, p: PlayerId, top: Layer) -> Option<Vec<ObjectId>> {
-        self.permanents_that_change_others(p, top)
-    }
-    fn payments_are_replaced(&self) -> bool {
-        self.cost_effects_may_be_replaced()
-    }
-    fn is_tapped(&self, id: ObjectId) -> bool {
-        self.permanents.get(id).is_some_and(|p| p.status().tapped)
-    }
-    fn counters_on(&self, id: ObjectId, kind: &str) -> i64 {
-        self.object(id)
-            .and_then(|o| o.counters.get(kind).copied())
-            .unwrap_or_default()
-    }
-    fn with_status_changed(&self, p: PlayerId) -> Option<Self> {
-        let mut changed = self.clone();
-        for id in self.permanents.ids() {
-            if self.live_controller(id) == Some(p) {
-                changed
-                    .permanents
-                    .set_tapped(id, !self.is_tapped(id))
-                    .ok()?;
-            }
-        }
-        Some(changed)
-    }
-    fn defers_actions(&self) -> bool {
-        self.play.cost_actions.is_some()
-    }
-    fn act_at_once(&mut self) {
-        self.play.cost_actions = None;
-    }
-    fn remove_selected_counters(
-        &mut self,
-        p: PlayerId,
-        source: ObjectId,
-        from: &ObjectSelectorAST,
-        kind: Option<&str>,
-        amount: u64,
-        among: bool,
-    ) -> Result<ManaActivation, PayError> {
-        let cost = CostAST::RemoveSelectedCounters {
-            from: from.clone(),
-            kind: kind.map(str::to_owned),
-            amount: ValueExpressionAST::Literal(
-                i64::try_from(amount).map_err(|_| PayError::Unpayable)?,
-            ),
-            among,
-        };
-        self.pay_selected_counters(&mut ChoiceContext::auto_default(), p, source, &cost)
-            .map_err(|_| PayError::Unpayable)?
-    }
-    fn mill_cost(
-        &mut self,
-        p: PlayerId,
-        source: ObjectId,
-        n: u64,
-    ) -> Result<ManaActivation, PayError> {
-        let amount =
-            ValueExpressionAST::Literal(i64::try_from(n).map_err(|_| PayError::Unpayable)?);
-        self.pay_cost_item_with_choices(
-            &mut ChoiceContext::auto_default(),
-            p,
-            source,
-            &CostAST::Mill { amount },
-        )
-        .map_err(|_| PayError::Unpayable)?
-    }
-    fn blight_cost(
-        &mut self,
-        p: PlayerId,
-        source: ObjectId,
-        n: u64,
-    ) -> Result<ManaActivation, PayError> {
-        let amount =
-            ValueExpressionAST::Literal(i64::try_from(n).map_err(|_| PayError::Unpayable)?);
-        self.pay_cost_item_with_choices(
-            &mut ChoiceContext::auto_default(),
-            p,
-            source,
-            &CostAST::Blight { amount },
-        )
-        .map_err(|_| PayError::Unpayable)?
-    }
-    fn amount(&self, p: PlayerId, source: ObjectId, e: &ValueExpressionAST) -> Option<i64> {
-        eval_value(self, &self.cost_context(p, source, e)?, e).ok()
-    }
-    fn eligible(
-        &self,
-        p: PlayerId,
-        source: ObjectId,
-        action: &CostAction,
-        selector: Option<&ObjectSelectorAST>,
-    ) -> Vec<ObjectId> {
-        let ids = match selector {
-            // CR 701.59a, 701.61a. Evidence and forage are not
-            // self-exile costs. They use the payer's own graveyard.
-            None if matches!(
-                action,
-                CostAction::Exile {
-                    zone: Zone::Graveyard
-                }
-            ) =>
-            {
-                self.zones.contents(ZoneId::Graveyard(p))
-            }
-            None => vec![source],
-            Some(s) => self
-                .cost_context(p, source, s)
-                .and_then(|ctx| select_objects(self, &ctx, s).ok())
-                .map(|r| r.items)
-                .unwrap_or_default(),
-        };
-        ids.into_iter()
-            .filter(|id| {
-                let uses_up = matches!(
-                    action,
-                    CostAction::Tap
-                        | CostAction::Untap
-                        | CostAction::Sacrifice
-                        | CostAction::ReturnToHand
-                        | CostAction::PutInLibrary {
-                            zone: Zone::Battlefield,
-                            ..
-                        }
-                        | CostAction::Behold { exile: true }
-                        | CostAction::Exile {
-                            zone: Zone::Battlefield
-                        }
-                );
-                if uses_up && self.play.hooks.reserved.contains(id) {
-                    return false;
-                }
-                let Some(obj) = self.object(*id) else {
-                    return false;
-                };
-                match action {
-                    CostAction::Tap | CostAction::Untap => {
-                        // CR 118.3, 303.4e,m. A cost naming the enchanted
-                        // object does not require control of that object.
-                        let attached = matches!(action, CostAction::Tap)
-                            && matches!(
-                                selector,
-                                Some(ObjectSelectorAST::Ref(ReferenceAST::Enchanted))
-                            )
-                            && InterpEnv::attached_to(self, source) == Some(Referent::Object(*id));
-                        let grantor = matches!(action, CostAction::Tap)
-                            && matches!(
-                                selector,
-                                Some(ObjectSelectorAST::Ref(ReferenceAST::GrantSource { .. }))
-                            )
-                            && InterpEnv::attached_to(self, *id) == Some(Referent::Object(source));
-                        (attached || grantor || self.live_controller(*id) == Some(p))
-                            && obj.zone == Zone::Battlefield
-                            && obj.tapped == matches!(action, CostAction::Untap)
-                    }
-                    // CR 118.3, 701.3d. A named attachment may be controlled
-                    // by another player. A grant only applies to its actual host.
-                    CostAction::Detach => {
-                        let host = self.permanents.attached_to(*id);
-                        obj.zone == Zone::Battlefield
-                            && host.is_some()
-                            && (*id == source
-                                || host == Some(crate::permanent::AttachTarget::Permanent(source)))
-                    }
-                    CostAction::Behold { .. } => {
-                        (obj.owner == p && obj.zone == Zone::Hand)
-                            || (obj.zone == Zone::Battlefield
-                                && self.live_controller(*id) == Some(p))
-                    }
-                    CostAction::Discard { .. } | CostAction::Reveal => {
-                        obj.owner == p && obj.zone == Zone::Hand
-                    }
-                    CostAction::PutInLibrary { zone, .. } => {
-                        obj.zone == *zone
-                            && match zone {
-                                Zone::Battlefield => self.live_controller(*id) == Some(p),
-                                Zone::Graveyard | Zone::Hand => obj.owner == p,
-                                _ => false,
-                            }
-                    }
-                    CostAction::Exile { zone } => {
-                        // CR 702.167a. A cost can choose among several zones.
-                        let listed = match selector {
-                            Some(ObjectSelectorAST::Filter(f)) => f.zones.as_deref(),
-                            _ => None,
-                        };
-                        (obj.zone == *zone || listed.is_some_and(|zs| zs.contains(&obj.zone)))
-                            && if obj.zone == Zone::Battlefield {
-                                self.live_controller(*id) == Some(p)
-                            } else {
-                                obj.owner == p
-                            }
-                    }
-                    CostAction::PutCounters { kind, amount } => {
-                        obj.zone == Zone::Battlefield
-                            && self.live_controller(*id) == Some(p)
-                            && (*amount == 0
-                                || self.counter_placement_allowed(CounterTarget::Object(*id), kind))
-                    }
-                    CostAction::RemoveCounters { kind, amount } => obj
-                        .counters
-                        .get(kind)
-                        .is_some_and(|n| u64::try_from(*n).is_ok_and(|n| n >= *amount)),
-                    _ => obj.zone == Zone::Battlefield && self.live_controller(*id) == Some(p),
-                }
-            })
-            .collect()
-    }
-    fn mana_value(&self, id: ObjectId) -> u64 {
-        self.object(id)
-            .and_then(|o| u64::try_from(o.mana_value).ok())
-            .unwrap_or_default()
-    }
-    fn waterbend_tappers(&self, p: PlayerId) -> Vec<ObjectId> {
-        self.permanents
-            .ids()
-            .into_iter()
-            .filter(|id| {
-                self.object(*id).is_some_and(|o| {
-                    o.controller == Some(p)
-                        && !o.tapped
-                        && o.characteristics
-                            .card_types
-                            .iter()
-                            .any(|s| matches!(s.as_str(), "Creature" | "Artifact"))
-                })
-            })
-            .collect()
-    }
-    fn foods(&self, p: PlayerId) -> Vec<ObjectId> {
-        self.permanents
-            .ids()
-            .into_iter()
-            .filter(|id| {
-                self.object(*id).is_some_and(|o| {
-                    o.controller == Some(p)
-                        && !self.play.hooks.reserved.contains(id)
-                        && o.characteristics.subtypes.contains("Food")
-                })
-            })
-            .collect()
-    }
-    fn choose_random(
-        &mut self,
-        _: PlayerId,
-        _: ObjectId,
-        eligible: &[ObjectId],
-        count: u64,
-    ) -> Vec<ObjectId> {
-        let mut v = eligible.to_vec();
-        self.game.prng_mut().shuffle(&mut v);
-        v.truncate(usize::try_from(count).unwrap_or(usize::MAX));
-        v
-    }
-    fn resource(&self, p: PlayerId, source: ObjectId, res: CostResource) -> i64 {
-        match res {
-            CostResource::Life => self.game.player(p).map_or(0, |p| p.life()),
-            CostResource::Energy => self.game.player(p).map_or(0, |p| p.counter("energy")),
-            CostResource::Loyalty => self.events.markers().counter(source, "loyalty"),
-        }
-    }
-    fn can_lose_life(&self, p: PlayerId) -> bool {
-        !self.life_prohibited(p, -1)
-    }
-    fn apply(
-        &mut self,
-        p: PlayerId,
-        source: ObjectId,
-        action: &CostAction,
-        objects: &[ObjectId],
-    ) -> Result<ManaActivation, PayError> {
-        if let Some(actions) = &mut self.play.cost_actions {
-            actions.push((action.clone(), objects.to_vec()));
-            return Ok(ManaActivation::default());
-        }
-        self.apply_with_replacements(p, source, action, objects, None)
-            .map_err(|_| PayError::Unpayable)?
-    }
-    fn adjust_resource(
-        &mut self,
-        p: PlayerId,
-        source: ObjectId,
-        res: CostResource,
-        delta: i64,
-    ) -> Result<(), PayError> {
-        let (target, kind): (_, String) = match res {
-            CostResource::Life => {
-                return self
-                    .execute_one(GameEvent::LifeChange { player: p, delta })
-                    .map_err(|_| PayError::Unpayable);
-            }
-            CostResource::Energy => (CounterTarget::Player(p), "energy".into()),
-            CostResource::Loyalty => (CounterTarget::Object(source), "loyalty".into()),
-        };
-        if delta > 0 && !self.counter_placement_allowed(target, &kind) {
-            return Err(PayError::Unpayable);
-        }
-        self.execute_one(if delta < 0 {
-            GameEvent::RemoveCounters {
-                target,
-                kind,
-                amount: delta.saturating_neg(),
-            }
-        } else {
-            GameEvent::AddCounters {
-                target,
-                kind,
-                amount: delta,
-            }
-        })
-        .map_err(|_| PayError::Unpayable)
-    }
-    fn adjust_resource_with_choices(
-        &mut self,
-        ctx: &mut ChoiceContext<'_>,
-        p: PlayerId,
-        source: ObjectId,
-        res: CostResource,
-        delta: i64,
-    ) -> Result<Result<(), PayError>, Interrupt> {
-        if res != CostResource::Loyalty || delta <= 0 {
-            return Ok(self.adjust_resource(p, source, res, delta));
-        }
-        if !self.counter_placement_allowed(CounterTarget::Object(source), "loyalty") {
-            return Ok(Err(PayError::Unpayable));
-        }
-        // CR 606.4, 118.11. Counters put as a cost go through replacements like any others.
-        self.place_counters_as(ctx, p, source, "loyalty".into(), delta)?;
-        Ok(Ok(()))
-    }
-}
-
-impl World {
-    // CR 601.2b, 602.2. A fixed payment may have one hybrid choice.
-    // Keep each choice intact until the payer commits to an available half.
-    pub(super) fn fixed_input(
-        mana: &fineprint_dsl::mana::ManaCostDSL,
-    ) -> Option<Vec<ManaComponent>> {
-        let mut hybrid = false;
-        for symbol in mana.symbols() {
-            match symbol {
-                ManaSymbol::Hybrid(..)
-                | ManaSymbol::GenericHybrid(..)
-                | ManaSymbol::ColorlessHybrid(..)
-                    if !hybrid =>
-                {
-                    hybrid = true
-                }
-                ManaSymbol::Generic(_)
-                | ManaSymbol::Colored(_)
-                | ManaSymbol::Colorless
-                | ManaSymbol::Snow => {}
-                _ => return None,
-            }
-        }
-        let make = |choices: &[SymbolChoice]| {
-            let cost = CostBasis::from_mana_cost(Some(mana), None, choices, vec![]).ok()?;
-            match cost.mana {
-                ManaPart::Payable(input) => (!input.is_zero()).then_some(input),
-                ManaPart::Unpayable => None,
-            }
-        };
-        Some(if hybrid {
-            vec![
-                make(&[SymbolChoice::First])?,
-                make(&[SymbolChoice::Second])?,
-            ]
-        } else {
-            vec![make(&[])?]
-        })
-    }
-
-    fn mana_input_plans(
-        &self,
-        p: PlayerId,
-        source: ObjectId,
-        name: &str,
-        mana: Option<&fineprint_dsl::mana::ManaCostDSL>,
-    ) -> Vec<crate::mana::PaymentPlan> {
-        // CR 602.2b, 605.3. Immediate mana abilities bypass the stack.
-        // Reuse the same generic price changes and reduction order for
-        // both the available-action check and actual pool spending.
-        let req = CastRequest {
-            caster: p,
-            object: source,
-            kind: CastKind::Ability {
-                ability_id: name.to_owned(),
-            },
-        };
-        let mut stages = self.applicable_stages(&req, source);
-        for entries in [&mut stages.increases, &mut stages.reductions] {
-            entries.retain(|r| {
-                let params = &r.modification.params;
-                params.get("activationOnly").is_some_and(|v| v == true)
-                    && !target_dependent(r)
-                    && !params.get("nonmanaOnly").is_some_and(|v| v == true)
-            });
-        }
-        stages.total_effects.clear();
-        let order = Self::reduction_steps(&stages);
-        let inputs = match mana {
-            None => vec![ManaComponent::default()],
-            Some(mana) => Self::fixed_input(mana).unwrap_or_default(),
-        };
-        inputs
-            .into_iter()
-            .filter_map(|input| {
-                let basis = CostBasis {
-                    mana: ManaPart::Payable(input),
-                    life_payment: 0,
-                    other: vec![],
-                };
-                let total = determine_total_cost(&basis, &[], &stages, &order).ok()?;
-                let ManaPart::Payable(mana) = total.mana() else {
-                    return None;
-                };
-                crate::mana::plan_payment(
-                    self.mana_pool(p),
-                    mana,
-                    &self.activation_purpose(p, source, name),
-                )
-            })
-            .collect()
-    }
-
-    fn extra_mana_input(&self, costs: &[CostAST], ability: Option<&ActivatedAbilityAST>) -> bool {
-        !costs.iter().any(|c| matches!(c, CostAST::PayMana { .. }))
-            && (ability.is_some_and(|a| {
-                a.activation_price.as_ref().is_some_and(|price| {
-                    price.op == fineprint_dsl::ability::PriceOperation::Increase
-                })
-            }) || self
-                .play
-                .rules
-                .entries(RuleKind::CostIncrease)
-                .iter()
-                .any(|entry| {
-                    let params = &entry.modification.params;
-                    params.get("activationOnly").is_some_and(|v| v == true)
-                        && !params.get("nonmanaOnly").is_some_and(|v| v == true)
-                }))
-    }
-
-    // A filter may consume already floating mana, never its own future output.
-    pub(super) fn mana_input_available(
-        &self,
-        p: PlayerId,
-        source: ObjectId,
-        name: &str,
-        ability: Option<&ActivatedAbilityAST>,
-    ) -> bool {
-        let costs = ability.map_or(&[CostAST::TapSource][..], |a| a.cost.as_slice());
-        if self.extra_mana_input(costs, ability)
-            && self.mana_input_plans(p, source, name, None).is_empty()
-        {
-            return false;
-        }
-        costs.iter().all(|item| match item {
-            CostAST::Sacrifice {
-                selector: selector @ ObjectSelectorAST::Filter(_),
-                count: ValueExpressionAST::Literal(count),
-            } => usize::try_from(*count).is_ok_and(|needed| {
-                cost_candidates(self, p, source, &CostAction::Sacrifice, selector).len() >= needed
-            }),
-            CostAST::Discard {
-                selector,
-                count: ValueExpressionAST::Literal(count),
-                ..
-            } => usize::try_from(*count).is_ok_and(|needed| {
-                cost_candidates(
-                    self,
-                    p,
-                    source,
-                    &CostAction::Discard { random: false },
-                    selector,
-                )
-                .len()
-                    >= needed
-            }),
-            CostAST::PayMana { mana } => !self
-                .mana_input_plans(p, source, name, Some(mana))
-                .is_empty(),
-            CostAST::TapObjects {
-                selector,
-                count: ValueExpressionAST::Literal(count),
-            } => {
-                let taps = costs.contains(&CostAST::TapSource);
-                let n = cost_candidates(self, p, source, &CostAction::Tap, selector)
-                    .into_iter()
-                    .filter(|o| !taps || *o != source)
-                    .count();
-                usize::try_from(*count).is_ok_and(|k| n >= k)
-            }
-            CostAST::RemoveSelectedCounters {
-                amount: ValueExpressionAST::Literal(count),
-                ..
-            } => u64::try_from(*count).is_ok_and(|n| self.counter_capacity(p, source, item) >= n),
-            CostAST::RemoveCounters {
-                from,
-                kind,
-                amount: ValueExpressionAST::Literal(count),
-            } => u64::try_from(*count).is_ok_and(|amount| {
-                !cost_candidates(
-                    self,
-                    p,
-                    source,
-                    &CostAction::RemoveCounters {
-                        kind: kind.clone(),
-                        amount,
-                    },
-                    from,
-                )
-                .is_empty()
-            }),
-            CostAST::PayEnergy {
-                amount: ValueExpressionAST::Literal(count),
-            } => self.resource(p, source, CostResource::Energy) >= *count,
-            CostAST::PutInLibrary {
-                zone,
-                selector,
-                bottom,
-            } => !cost_candidates(
-                self,
-                p,
-                source,
-                &CostAction::PutInLibrary {
-                    zone: *zone,
-                    bottom: *bottom,
-                },
-                selector,
-            )
-            .is_empty(),
-            CostAST::ExileFromZone {
-                selector,
-                zone,
-                count: Some(ValueExpressionAST::Literal(n)),
-                ..
-            } => usize::try_from(*n).is_ok_and(|required| {
-                cost_candidates(
-                    self,
-                    p,
-                    source,
-                    &CostAction::Exile { zone: *zone },
-                    selector,
-                )
-                .len()
-                    >= required
-            }),
-            CostAST::PutCounters {
-                on,
-                kind,
-                amount: ValueExpressionAST::Literal(count),
-            } => u64::try_from(*count).is_ok_and(|amount| {
-                !cost_candidates(
-                    self,
-                    p,
-                    source,
-                    &CostAction::PutCounters {
-                        kind: kind.clone(),
-                        amount,
-                    },
-                    on,
-                )
-                .is_empty()
-            }),
-            CostAST::Forage => {
-                self.zones.contents(ZoneId::Graveyard(p)).len() >= 3 || !self.foods(p).is_empty()
-            }
-            CostAST::CollectEvidence {
-                n: ValueExpressionAST::Literal(n),
-            } => u64::try_from(*n).is_ok_and(|required| {
-                let candidates = self.eligible(
-                    p,
-                    source,
-                    &CostAction::Exile {
-                        zone: Zone::Graveyard,
-                    },
-                    None,
-                );
-                candidates
-                    .into_iter()
-                    .map(|id| CostHost::mana_value(self, id))
-                    .fold(0u64, u64::saturating_add)
-                    >= required
-            }),
-            CostAST::UntapSource => self
-                .permanents
-                .get(source)
-                .is_some_and(|perm| perm.status().tapped),
-            CostAST::PayLife {
-                amount: ValueExpressionAST::Literal(n),
-            } => {
-                *n > 0
-                    && !self.life_prohibited(p, -*n)
-                    && self.game.player(p).is_some_and(|s| s.life() >= *n)
-            }
-            _ => true,
-        })
-    }
-
-    /// Whether this mana ability taps or uses up its source while that is chosen to be tapped
-    /// for the waterbend, harmonize or teamwork cost being paid (CR 601.2g, 701.67a, 701.26a).
-    /// Intrinsic abilities tap.
-    fn uses_up_reserved(&self, id: ObjectId, name: &str) -> bool {
-        use fineprint_dsl::expr::ReferenceAST;
-        let own = |s: &ObjectSelectorAST| *s == ObjectSelectorAST::Ref(ReferenceAST::SelfRef);
-        (self.play.hooks.reserved.contains(&id) || self.play.hooks.tapped_for_cost.contains(&id))
-            && self.activation(id, name).is_none_or(|a| {
-                a.cost.iter().any(|c| match c {
-                    CostAST::TapSource | CostAST::UntapSource => true,
-                    CostAST::TapObjects { selector, .. }
-                    | CostAST::Sacrifice { selector, .. }
-                    | CostAST::ReturnToHand { selector }
-                    | CostAST::PutInLibrary {
-                        zone: Zone::Battlefield,
-                        selector,
-                        ..
-                    }
-                    | CostAST::ReturnManyToHand { selector, .. }
-                    | CostAST::ExileFromZone {
-                        zone: Zone::Battlefield,
-                        selector,
-                        ..
-                    } => own(selector),
-                    _ => false,
-                })
-            })
-    }
     /// Pays a cost item that asks its payer nothing, with replacements applied to what it does to
     /// objects (CR 118.11). Such an item performs at most one action of its own, as its last step,
     /// so the action can wait until the item has checked and paid the rest. If the action moves
@@ -6028,7 +6099,7 @@ impl World {
         Ok(outcome)
     }
 
-    fn resolve_mana(
+    fn resolve_mana_steps(
         &mut self,
         ctx: &mut ChoiceContext<'_>,
         p: PlayerId,
@@ -6104,6 +6175,12 @@ impl World {
         let ahead = self.play.items_ahead.take();
         let activating = self.activation_with_key(id, name);
         let activating = std::mem::replace(&mut self.play.activating, activating);
+        // CR 601.2h, 602.2b. The picks for one item have to leave the others payable.
+        let others = mana_costs::other_items(&costs);
+        if others.len() > 1 {
+            self.begin_items(p, id, &others);
+        }
+        let mut library_touching = false;
         // CR 118.12. The mana ability's own cost is not the payment it is activated for.
         let on_resolution = std::mem::replace(&mut self.play.paying_on_resolution, false);
         if self.extra_mana_input(&costs, ability.as_ref()) {
@@ -6137,8 +6214,10 @@ impl World {
                 crate::mana::spend(self.mana_pool_mut(p), plan);
                 continue;
             }
-            if let Err(error) = self.pay_cost_item_with_choices(ctx, p, id, item)? {
-                return Ok(Err(error));
+            casting::take_turn(self, item);
+            match self.pay_cost_item_with_choices(ctx, p, id, item)? {
+                Ok(paid) => library_touching |= paid.library_touching,
+                Err(error) => return Ok(Err(error)),
             }
         }
         let captured = std::mem::replace(&mut self.play.hooks.paid_attributes, outer_attributes);
@@ -6321,7 +6400,7 @@ impl World {
             self.mana_pool_mut(p)
                 .add(if snow { unit.snow() } else { unit });
         }
-        let library_touching = reveal.is_some();
+        library_touching |= reveal.is_some();
         for instruction in tail.unwrap_or_default() {
             let context = self.linked_context(p, id);
             self.instruction(ctx, &context, instruction)?;
@@ -6386,6 +6465,16 @@ impl World {
         objects: &[ObjectId],
         choices: Option<&mut ChoiceContext<'_>>,
     ) -> Result<Result<ManaActivation, PayError>, Interrupt> {
+        self.watching_library(|w| w.apply_cost_batch(payer, action, objects, choices))
+    }
+
+    fn apply_cost_batch(
+        &mut self,
+        payer: PlayerId,
+        action: &CostAction,
+        objects: &[ObjectId],
+        choices: Option<&mut ChoiceContext<'_>>,
+    ) -> Result<Result<ManaActivation, PayError>, Interrupt> {
         let batch = match self.cost_batch(action, objects) {
             Ok(batch) => batch,
             Err(e) => return Ok(Err(e)),
@@ -6410,14 +6499,7 @@ impl World {
                 return Ok(Err(PayError::Unpayable));
             }
         }
-        Ok(Ok(ManaActivation {
-            library_touching: matches!(
-                action,
-                CostAction::Exile {
-                    zone: Zone::Library
-                } | CostAction::PutInLibrary { .. }
-            ),
-        }))
+        Ok(Ok(ManaActivation::default()))
     }
 
     fn cost_batch(
@@ -8907,7 +8989,9 @@ mod printed_cost_tests {
         face.abilities.push(serde_json::from_value(json!({"kind":"TRIGGERED","abilityId":"listener","isManaAbility":true,
             "trigger":{"mode":"EVENT","event":{"kind":"ACTIVATED","subject":{"ref":"SELF"}}},
             "effect":[{"op":"NATIVE_EFFECT","id":"native.mana.add","version":1,"params":{"mana":"{R}"}}]})).unwrap());
-        assert_eq!(w.available_pool(PLAYER, None).len(), 2);
+        // CR 118.3c (#449). Life is never spent, or counted as mana, without the player.
+        assert_eq!(w.available_mana_abilities(PLAYER), [(id, "pay".into())]);
+        assert!(w.available_pool(PLAYER, None).is_empty());
         w.activate_mana_ability(PLAYER, id, "pay").unwrap();
         assert_eq!(w.game.player(PLAYER).unwrap().life(), 19);
         assert_eq!(
@@ -8944,7 +9028,7 @@ mod printed_cost_tests {
                     "filters":{"tappedForMana":true,"player":{"pred":"SAME_AS","ref":"CONTROLLER"}}}},
                 "effect":[{"op":"DRAW","player":{"ref":"CONTROLLER"},"count":{"LITERAL":1}}]
             })).unwrap());
-            assert_eq!(w.available_pool(PLAYER, None).len(), 1);
+            assert_eq!(w.available_pool(PLAYER, None).len(), usize::from(tap));
             assert!(w.play.waiting.is_empty());
             w.activate_mana_ability(PLAYER, id, "pay").unwrap();
             assert_eq!(w.play.waiting.len(), usize::from(land && tap));
@@ -11733,11 +11817,13 @@ mod printed_cost_tests {
         w.game.set_turn_number(1);
         w.begin_turn(PLAYER).unwrap();
         w.permanents.set_tapped(id, true).unwrap();
-        assert_eq!(w.mana_sources(PLAYER).len(), 1);
+        // CR 118.3c (#449). The solver leaves it to the player.
+        assert_eq!(w.available_mana_abilities(PLAYER), [(id, "pay".into())]);
+        assert!(w.mana_sources(PLAYER).is_empty());
         w.activate_mana_ability(PLAYER, id, "pay").unwrap();
         assert_eq!(w.events.markers().counter(id, "-0/-1"), 2);
         assert_eq!(w.mana_pool(PLAYER).len(), 2);
-        assert!(w.mana_sources(PLAYER).is_empty());
+        assert!(w.available_mana_abilities(PLAYER).is_empty());
         assert!(w.activate_mana_ability(PLAYER, id, "pay").is_err());
         assert_eq!(w.events.markers().counter(id, "-0/-1"), 2);
         w.begin_turn(PlayerId::new(2)).unwrap();

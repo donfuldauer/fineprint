@@ -8,6 +8,7 @@ mod land_mana;
 use crate::choice::Decided;
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::payments::CostFault;
 use super::*;
 use crate::actions::{
     AbilityCandidate, ActionHost, CastCandidate, LandCandidate, SpecialCandidate, TimingContext,
@@ -70,6 +71,8 @@ pub(in crate::api) enum NoMana<'a> {
     Cost(Option<&'a CostAST>),
     Target,
     Mode,
+    /// It functions where no mana ability is offered.
+    Zone,
     /// The instruction that is the problem, if there is one, and what is wrong.
     Output(Option<&'a fineprint_dsl::effect::Instruction>, &'static str),
 }
@@ -85,6 +88,7 @@ impl NoMana<'_> {
             NoMana::Cost(None) => "can't have this combination of costs".into(),
             NoMana::Target => "can't have a target".into(),
             NoMana::Mode => "can't have a mode".into(),
+            NoMana::Zone => "can't function in this zone".into(),
             NoMana::Output(None, why) => format!("can't run: its output {why}"),
             NoMana::Output(Some(Instruction::NativeEffect(n)), why) => {
                 let key = n.registry_key();
@@ -1036,7 +1040,7 @@ impl World {
             .get(1)
     }
 
-    fn own_definition(&self, id: ObjectId) -> Option<&CardDefinitionDSL> {
+    pub(super) fn own_definition(&self, id: ObjectId) -> Option<&CardDefinitionDSL> {
         let card = self
             .zones
             .object(id)
@@ -1060,8 +1064,13 @@ impl World {
                     .get("castMode")
                     .is_some_and(|m| m == TRANSFORMED || m == "CONVERTED")
         };
-        mode != "NORMAL"
-            && self
+        if mode == "NORMAL" {
+            return false;
+        }
+        // CR 118.9. The alternative cost can come from another object.
+        let front = self.face_at(id, 0);
+        front.is_some_and(|f| self.granted_cost_rules(id, 0, f).iter().any(marks))
+            || self
                 .own_definition(id)
                 .and_then(|d| d.faces.first())
                 .is_some_and(|f| {
@@ -1170,7 +1179,11 @@ impl World {
         live: Option<&crate::layers::Evaluated>,
     ) -> Vec<ActivatedAbilityAST> {
         let marked = self.marked_abilities(id, live);
-        marked.into_iter().map(|(a, _)| a).collect()
+        let listed = |(mut a, _)| {
+            Self::list_mana_cost(&mut a);
+            a
+        };
+        marked.into_iter().map(listed).collect()
     }
 
     /// Whether the activated ability offered as `name`, printed or granted, is an "equip
@@ -1558,8 +1571,8 @@ impl World {
         if !matches!(field, "power" | "toughness" | "manaValue") {
             return None;
         }
-        let mut paid = a
-            .cost
+        let items = Self::mana_cost_items(a);
+        let mut paid = items
             .iter()
             .filter(|c| !matches!(c, CostAST::TapSource | CostAST::PayMana { .. }));
         match (verb, paid.next()?, paid.next()) {
@@ -1641,145 +1654,27 @@ impl World {
         if a.is_loyalty == Some(true) {
             return Err(NoMana::Loyalty);
         }
+        use fineprint_dsl::expr::{ReferenceAST::SelfRef, ValueExpressionAST::Literal};
+        let items = Self::mana_cost_items(a);
+        let costs: &[CostAST] = &items;
         let itself = |cost: &CostAST| {
             matches!(
                 cost,
                 CostAST::Sacrifice {
-                    selector: ObjectSelectorAST::Ref(fineprint_dsl::expr::ReferenceAST::SelfRef),
-                    count: fineprint_dsl::expr::ValueExpressionAST::Literal(1)
-                }
-            )
-        };
-        // A fixed positive number of selected objects is paid through
-        // the ordinary cost picker. Check their availability before offering.
-        use fineprint_dsl::expr::{ReferenceAST::SelfRef, ValueExpressionAST::Literal};
-        let selected = |cost: &CostAST| {
-            matches!(cost,
-            CostAST::Sacrifice { selector:ObjectSelectorAST::Filter(filter), count:Literal(1..) }
-                if filter.predicate.is_some() && filter.zones.as_deref() == Some(&[Zone::Battlefield]))
-                || matches!(cost, CostAST::Discard {selector:ObjectSelectorAST::Filter(filter), count:Literal(1..),random:None|Some(false)}
-                if filter.zones.as_deref()==Some(&[Zone::Hand]))
-                || matches!(cost,CostAST::ExileFromZone{
-                    selector:ObjectSelectorAST::Filter(filter),zone:zone @ (Zone::Hand | Zone::Graveyard),count:Some(Literal(1..)),min_total_mv:None
-                } if filter.zones.as_deref()==Some(&[*zone]))
-                // CR 701.9. Discarding the hand can include zero cards.
-                // A count over any other player's hand is not equivalent.
-                || matches!(cost, CostAST::Discard {
-                    selector: hand @ ObjectSelectorAST::Filter(filter),
-                    count: fineprint_dsl::expr::ValueExpressionAST::Count(counted),
-                    random: None | Some(false),
-                } if counted.as_ref() == hand
-                    && filter.zones.as_deref() == Some(&[Zone::Hand])
-                    && filter.count.is_none() && filter.ordering.is_none()
-                    && matches!(filter.predicate.as_deref(), Some(fineprint_dsl::expr::PredicateAST::OwnedBy {
-                        player: PlayerSelectorAST::Ref(ReferenceAST::Controller)
-                    })))
-        };
-        let spends = |cost: &CostAST| {
-            itself(cost)
-                || matches!(
-                    cost,
-                    CostAST::ReturnToHand {
-                        selector: ObjectSelectorAST::Ref(SelfRef)
-                    }
-                )
-                || matches!(cost,CostAST::Sacrifice {..} if selected(cost))
-        };
-        // CR 122.1, 701.26a. A counted resource or creature payment must be
-        // checked against the live board before offering the mana ability.
-        let resource = |cost: &CostAST| {
-            matches!(
-                cost,
-                CostAST::RemoveSelectedCounters {
-                    amount: Literal(1..),
-                    ..
-                } | CostAST::PutCounters {
-                    on: ObjectSelectorAST::Ref(SelfRef),
-                    amount: Literal(1..),
-                    ..
-                } | CostAST::RemoveCounters {
-                    from: ObjectSelectorAST::Ref(SelfRef),
-                    amount: Literal(1..),
-                    ..
-                } | CostAST::PayEnergy {
-                    amount: Literal(1..)
-                }
-            ) || matches!(cost, CostAST::ExileFromZone {
-                 zone: Zone::Battlefield, selector:ObjectSelectorAST::Ref(SelfRef),
-                 count:Some(Literal(1)), min_total_mv:None,
-             } if a.base.functions_in.as_deref().is_none_or(|zs|zs==[Zone::Battlefield]))
-                || matches!(cost, CostAST::TapObjects{selector:ObjectSelectorAST::Filter(f),count:Literal(1..)} if f.predicate.is_some() && f.zones.as_deref()==Some(&[Zone::Battlefield]))
-        };
-        let exile_self = |cost: &CostAST| {
-            matches!(cost,CostAST::ExileFromZone{
-            zone:zone @ (Zone::Hand|Zone::Graveyard),selector:ObjectSelectorAST::Ref(SelfRef),
-            count:Some(Literal(1)),min_total_mv:None,
-        } if a.base.functions_in.as_deref()==Some(&[*zone]))
-        };
-        let life = |cost: &CostAST| {
-            matches!(
-                cost,
-                CostAST::PayLife {
-                    amount: Literal(1..)
+                    selector: ObjectSelectorAST::Ref(SelfRef),
+                    count: Literal(1)
                 }
             )
         };
         let chosen_counters = matches!(
-            a.cost.as_slice(),
+            costs,
             [first,CostAST::RemoveCounters{from:ObjectSelectorAST::Ref(SelfRef),amount:fineprint_dsl::expr::ValueExpressionAST::X,..}]
             if *first==CostAST::TapSource || matches!(first,CostAST::PayMana{mana} if Self::fixed_input(mana).is_some())
         ) && Self::counter_mana_bonus(a).is_some();
-        match a.cost.as_slice() {
-            _ if chosen_counters => {}
-            [cost] if spends(cost) || selected(cost) || resource(cost) => {}
-            [CostAST::TapSource, cost] if resource(cost) => {}
-            [CostAST::Forage] | [CostAST::TapSource, CostAST::Forage | CostAST::ExertSource] => {}
-            [
-                CostAST::PayMana { mana },
-                CostAST::TapSource,
-                CostAST::ExertSource,
-            ] if Self::fixed_input(mana).is_some() => {}
-            [cost] if exile_self(cost) => {}
-            [
-                CostAST::TapSource,
-                CostAST::CollectEvidence { n: Literal(1..) },
-            ] => {}
-            [CostAST::PayMana { mana }, cost]
-                if Self::fixed_input(mana).is_some()
-                    && (life(cost)
-                        || exile_self(cost)
-                        || resource(cost)
-                        || matches!(cost, CostAST::UntapSource)) => {}
-            [CostAST::PayMana { mana }, CostAST::TapSource, cost]
-                if Self::fixed_input(mana).is_some() && life(cost) => {}
-            [CostAST::PayMana { mana }] if Self::fixed_input(mana).is_some() => {}
-            [
-                CostAST::PayLife {
-                    amount: fineprint_dsl::expr::ValueExpressionAST::Literal(n),
-                },
-            ] if *n > 0 => {}
-            [CostAST::TapSource, cost] if selected(cost) => {}
-            [cost, last] | [CostAST::TapSource, cost, last]
-                if matches!(cost, CostAST::Discard { .. }) && selected(cost) && itself(last) => {}
-            [CostAST::PayMana { mana }, cost]
-                if Self::fixed_input(mana).is_some() && spends(cost) => {}
-            [CostAST::PayMana { mana }, CostAST::TapSource, cost]
-                if Self::fixed_input(mana).is_some()
-                    && (itself(cost) || selected(cost) || resource(cost)) => {}
-            [CostAST::TapSource] => {}
-            [CostAST::PayMana { mana }, CostAST::TapSource]
-                if Self::fixed_input(mana).is_some() => {}
-            [
-                CostAST::TapSource,
-                CostAST::PayLife {
-                    amount: fineprint_dsl::expr::ValueExpressionAST::Literal(n),
-                },
-            ] if *n > 0 => {}
-            [CostAST::TapSource, cost] | [cost, CostAST::TapSource] if itself(cost) => {}
-            costs => {
-                let payable = |cost: &CostAST| *cost == CostAST::TapSource || itself(cost);
-                return Err(NoMana::Cost(costs.iter().find(|cost| !payable(cost))));
-            }
+        match Self::mana_cost_fault(a, chosen_counters) {
+            None => {}
+            Some(CostFault::Item(item)) => return Err(NoMana::Cost(item)),
+            Some(CostFault::Zone) => return Err(NoMana::Zone),
         }
         if a.targets.is_some() {
             return Err(NoMana::Target);
@@ -1799,7 +1694,7 @@ impl World {
             },
         ] = a.effect.as_slice()
         {
-            if a.cost != [CostAST::TapSource] || !Self::mana_guard(cond) {
+            if *costs != [CostAST::TapSource] || !Self::mana_guard(cond) {
                 return Err(NoMana::Mode);
             }
             let first = Self::guarded_units(a, then).ok_or(NoMana::Mode)?;
@@ -1862,13 +1757,13 @@ impl World {
                 _ => false,
             };
             let tapping = matches!(
-                a.cost.as_slice(),
+                costs,
                 [CostAST::TapSource] | [CostAST::PayMana { .. }, CostAST::TapSource]
             );
             // CR 608.2h. Sacrificing the source locks exactly its own
             // pre-departure attributes, not a count over a changed board.
             let sacrificed_source = matches!(
-                a.cost.as_slice(), [cost] | [CostAST::TapSource, cost] if itself(cost)
+                costs, [cost] | [CostAST::TapSource, cost] if itself(cost)
             ) && matches!(
                 times,
                 ValueExpressionAST::Attr {
@@ -2116,7 +2011,10 @@ impl World {
             }
             for a in self.activated_abilities(id, live.as_ref()) {
                 let name = &a.base.ability_id;
-                if (!perm.status().tapped || !a.cost.contains(&CostAST::TapSource))
+                // CR 107.6. A {Q} can untap the source for its {T}.
+                if (!perm.status().tapped
+                    || !a.cost.contains(&CostAST::TapSource)
+                    || a.cost.contains(&CostAST::UntapSource))
                     && Self::fixed_production(&a).is_ok()
                     && self.matches_stored_color(id, &a)
                     && self.mana_input_available(p, id, &a.base.ability_id, Some(&a))
@@ -2149,9 +2047,7 @@ impl World {
                 }
                 for a in self.activated_abilities(id, None) {
                     if a.base.functions_in.as_deref() == Some(&[kind])
-                        && matches!(a.cost.last(),Some(CostAST::ExileFromZone {
-                            zone,selector:ObjectSelectorAST::Ref(fineprint_dsl::expr::ReferenceAST::SelfRef),..
-                        }) if *zone==kind)
+                        && Self::leaves_by_cost(&a.cost, kind)
                         && Self::fixed_production(&a).is_ok()
                         && self.matches_stored_color(id, &a)
                         && self.mana_input_available(p, id, &a.base.ability_id, Some(&a))
@@ -2184,11 +2080,13 @@ impl World {
         // by another ability, unless one ability does both.
         let mut largest = BTreeMap::new();
         for (id, a) in self.available_mana_abilities(p) {
+            let ability = self.activation(id, &a);
             if Some(id) != exclude
+                && self.pays_automatically(p, id, &a, ability.as_ref())
                 && let Some(units) = self.production(id, &a)
             {
-                let taps = self
-                    .activation(id, &a)
+                let taps = ability
+                    .as_ref()
                     .is_none_or(|a| a.cost.contains(&CostAST::TapSource));
                 let [tap, sacrifice, both]: &mut [Vec<_>; 3] = largest.entry(id).or_default();
                 let best = match (taps, self.mana_ability_uses_up_source(p, id, &a)) {
@@ -2376,8 +2274,13 @@ impl World {
                     // CR 608.2h. The cost can remove what the source is attached to.
                     let host = crate::interp::InterpEnv::attached_to(self, *object);
                     let saved_paid = self.play.hooks.activation_paid.replace((0, false));
-                    let outcome =
-                        casting::activate_with(self, choices, &req, Some(World::default_cost));
+                    let outcome = casting::activate_with(
+                        self,
+                        choices,
+                        &req,
+                        Some(World::default_cost),
+                        Some(World::default_symbols),
+                    );
                     self.play.hooks.activation_paid = saved_paid;
                     self.play.own_symbols = None;
                     match outcome? {
@@ -2989,6 +2892,7 @@ impl World {
             entwine: self.entwine_cost(req),
             default: Some(World::default_cost),
             additional: Some(World::default_additional),
+            symbols: Some(World::default_symbols),
         };
         let AnnounceOutcome::Announced {
             stack_object,
@@ -3002,6 +2906,11 @@ impl World {
         };
         txn.state_mut().check_action()?;
         let price_use = self.alternative_usage(req, proposal.costs.alternative);
+        let granted = self.granted_cost_ability(req, proposal.costs.alternative);
+        if let Some(ability) = granted {
+            txn.state_mut()
+                .keep_granted_cost(req, stack_object, ability)?;
+        }
         if matches!(&req.kind,CastKind::Spell{cast_mode,..} if cast_mode=="SNEAK") {
             txn.state_mut().play.sneak.insert(stack_object, None);
         }
@@ -3115,9 +3024,13 @@ impl World {
                 .get_mut_or_default(stack_object)
                 .set_choice("gift", crate::memory::ChoiceValue::Player(player));
         }
+        // CR 601.2a, 601.2f. The rules as they are with the spell on the stack.
+        let live = txn.state().live_rules()?;
+        let before = std::mem::replace(&mut txn.state_mut().play.rules, live);
         let mut stages = txn
             .state()
             .targeted_spell_stages(req, stack_object, &proposal);
+        txn.state_mut().play.rules = before;
         txn.state()
             .apply_harmonize_reduction(&mut stages, req.caster, &proposal.costs);
         txn.state_mut().play.costs = stages;
@@ -3932,6 +3845,11 @@ impl ActionHost for World {
                 {
                     general.push((object, Zone::Exile, "NORMAL", Some(kind.clone())));
                 }
+                continue;
+            }
+            // CR 702.143a. A foretold card is cast for a foretell cost that it has now. A granted
+            // one may not have followed it to exile (CR 400.7).
+            if kind == "FORETELL" && !self.has_cost_for(object, kind) {
                 continue;
             }
             if *player == p

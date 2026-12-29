@@ -12,7 +12,7 @@ use crate::effects::StateHost;
 use crate::mana::{ManaSource, SpendPurpose, preview_auto_tap_with};
 use crate::state::DesignationValue;
 use crate::txn::Transactions;
-use fineprint_dsl::ability::{AbilityAST, CostAST};
+use fineprint_dsl::ability::{AbilityAST, CostAST, KeywordInstanceAST};
 use fineprint_dsl::mana::ManaCostDSL;
 
 pub(super) struct Route {
@@ -56,6 +56,77 @@ impl Route {
             },
         }
     }
+}
+
+/// The keywords whose cost is that of a special action, or of the cast that one allows.
+const SPECIAL: [&str; 5] = ["MORPH", "DISGUISE", "SUSPEND", "PLOT", "FORETELL"];
+
+/// `costs` item by item: all parts of a COMPOSITE are paid.
+fn flat(costs: Vec<CostAST>) -> Vec<CostAST> {
+    fn add(cost: CostAST, out: &mut Vec<CostAST>) {
+        match cost {
+            CostAST::Composite { costs } => costs.into_iter().for_each(|c| add(c, out)),
+            item => out.push(item),
+        }
+    }
+    let mut out = vec![];
+    costs.into_iter().for_each(|cost| add(cost, &mut out));
+    out
+}
+
+/// `costs` with the mana parts where the total cost of a spell finds them (CR 601.2f), not inside a
+/// COMPOSITE. Other costs stay as they are.
+pub(super) fn with_listed_mana(costs: Vec<CostAST>) -> Vec<CostAST> {
+    fn has_mana(cost: &CostAST) -> bool {
+        match cost {
+            CostAST::Composite { costs } => costs.iter().any(has_mana),
+            cost => matches!(cost, CostAST::PayMana { .. }),
+        }
+    }
+    let nested = |c: &CostAST| matches!(c, CostAST::Composite { .. }) && has_mana(c);
+    if costs.iter().any(nested) {
+        flat(costs)
+    } else {
+        costs
+    }
+}
+
+/// The cost of a keyword with a special action, item by item.
+fn keyword_costs(k: &KeywordInstanceAST) -> Option<Vec<CostAST>> {
+    let k = crate::keywords::normalized(k);
+    let value = k.params.as_ref()?.get("cost")?;
+    let costs = match serde_json::from_value::<CostAST>(value.clone()) {
+        Ok(one) => vec![one],
+        Err(_) => serde_json::from_value::<Vec<CostAST>>(value.clone()).ok()?,
+    };
+    let out = flat(costs);
+    (!out.is_empty()).then_some(out)
+}
+
+/// The first of `costs` that nobody can ever pay for a special action or for a spell. `permanent`:
+/// the source is on the battlefield then, so its own symbols can be paid.
+fn fault_in(costs: &[CostAST], permanent: bool) -> Option<&'static str> {
+    costs.iter().find_map(|cost| match cost {
+        CostAST::PayOneOf { .. } => Some("PAY_ONE_OF"),
+        CostAST::Loyalty { .. } => Some("LOYALTY"),
+        CostAST::TapSource if !permanent => Some("TAP_SOURCE"),
+        CostAST::UntapSource if !permanent => Some("UNTAP_SOURCE"),
+        CostAST::ExertSource if !permanent => Some("EXERT_SOURCE"),
+        _ => None,
+    })
+}
+
+/// REQ-ING-008. Why the special action of `k`, printed or granted, could never be taken, or what it
+/// allows could never be cast: a cost that can't be paid there. The engine offers all the others.
+pub(super) fn special_fault(k: &KeywordInstanceAST) -> Option<String> {
+    if !SPECIAL.contains(&k.keyword.as_str()) {
+        return None;
+    }
+    // Its macro refuses a cost that can't be read.
+    let costs = keyword_costs(k)?;
+    let permanent = matches!(k.keyword.as_str(), "MORPH" | "DISGUISE");
+    let cost = fault_in(&costs, permanent)?;
+    Some(format!("the cost {cost} of {} can't be paid", k.keyword))
 }
 
 impl World {
@@ -113,6 +184,15 @@ impl World {
         let Some(face) = self.face(id) else {
             return vec![];
         };
+        // CR 113.1a, 116.2. Abilities that effects give count like the printed ones.
+        let wanted: &[&str] = match kind {
+            "TURN_FACE_UP" => &["MORPH", "DISGUISE"],
+            "FORETELL" => &["FORETELL"],
+            "PLOT" => &["PLOT"],
+            "SUSPEND" => &["SUSPEND"],
+            _ => &[],
+        };
+        let granted = self.granted_keywords(id, wanted);
         if let Some(half) = crate::layouts::actions::parse_unlock_kind(kind) {
             return self
                 .may_unlock(id, p, half)
@@ -148,22 +228,22 @@ impl World {
         {
             return routes;
         }
-        for a in &face.abilities {
+        for a in face.abilities.iter().chain(&granted) {
             let AbilityAST::Keyword(k) = a else {
                 continue;
             };
-            if if up {
-                !matches!(k.keyword.as_str(), "MORPH" | "DISGUISE")
-            } else {
-                k.keyword != kind
-            } {
+            if !wanted.contains(&k.keyword.as_str()) {
                 continue;
             }
             let Some(params) = &k.params else {
                 continue;
             };
+            let Some(costs) = keyword_costs(k) else {
+                continue;
+            };
             if kind == "FORETELL" {
-                if self.special_cost(id, kind).is_some()
+                // CR 702.143a. The action costs {2}; the foretell cost is paid for the cast.
+                if fault_in(&costs, false).is_none()
                     && let Ok(m) = ManaCostDSL::parse("{2}")
                 {
                     routes.push(Route::mana(kind, m));
@@ -188,24 +268,6 @@ impl World {
             } else {
                 None
             };
-            let Some(value) = params.get("cost") else {
-                continue;
-            };
-            let costs = if let Some(text) = value.as_str() {
-                let Ok(mana) = ManaCostDSL::parse(text) else {
-                    continue;
-                };
-                vec![CostAST::PayMana { mana }]
-            } else if let Ok(nodes) = serde_json::from_value::<Vec<CostAST>>(value.clone()) {
-                nodes
-            } else if let Ok(node) = serde_json::from_value::<CostAST>(value.clone()) {
-                vec![node]
-            } else {
-                continue;
-            };
-            if costs.is_empty() {
-                continue;
-            }
             let minimum_x = if kind == "SUSPEND"
                 && params.get("counterCountFromX").is_some_and(|v| v == true)
             {
@@ -273,6 +335,7 @@ impl World {
         purpose: &SpendPurpose,
     ) -> bool {
         let mut board = self.clone();
+        board.play.hooks.special_object = Some(id);
         if cost.life_payment() > 0 && board.pay_life(p, cost.life_payment()).is_err() {
             return false;
         }
@@ -333,7 +396,21 @@ impl World {
         cut
     }
 
+    /// Pays for the special action `kind` with `id`. `None` if the payment was undone.
     pub(super) fn pay_special(
+        &mut self,
+        p: PlayerId,
+        id: ObjectId,
+        kind: &str,
+        ctx: &mut ChoiceContext<'_>,
+    ) -> Result<Option<Route>, Interrupt> {
+        let outer = self.play.hooks.special_object.replace(id);
+        let result = self.pay_special_steps(p, id, kind, ctx);
+        self.play.hooks.special_object = outer;
+        result
+    }
+
+    fn pay_special_steps(
         &mut self,
         p: PlayerId,
         id: ObjectId,

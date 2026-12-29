@@ -2138,7 +2138,14 @@ impl World {
         Ok(())
     }
 
+    /// CR 509.1, 734.1. Asks for blockers until a declaration is made, as [`World::attack_step`].
     fn block_step(&mut self, choices: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
+        while !self.block_declared(choices)? {}
+        Ok(())
+    }
+
+    /// Asks for blockers once. False if the declaration was taken back while its cost was paid.
+    fn block_declared(&mut self, choices: &mut ChoiceContext<'_>) -> Result<bool, Interrupt> {
         let options = combat::block_options(self);
         let id = choices.next_request_id();
         let blocks = if options.blockers.is_empty() {
@@ -2146,7 +2153,7 @@ impl World {
         } else {
             self.restore_edit(id.get());
             if self.has_lost(self.defending_player()) {
-                return Ok(());
+                return Ok(true);
             }
             let options = combat::block_options(self);
             let answer = ask_declaration(
@@ -2179,7 +2186,14 @@ impl World {
                         .into_iter()
                         .map(|id| combat_event(EventKind::AttackerUnblocked, id)),
                 );
-                Ok(())
+                Ok(true)
+            }
+            // CR 734.1. The mana abilities that can't be reversed stay.
+            BlockOutcome::Cancelled(_) => {
+                *self = txn
+                    .into_state()
+                    .map_err(|e| failure(format!("block: {e:?}")))?;
+                Ok(false)
             }
             other => Err(ChoiceError::Invalid {
                 request_id: id,

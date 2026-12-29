@@ -133,7 +133,7 @@ pub(crate) use announce::{CostHints, announce_with};
 #[cfg(test)]
 pub(crate) use assign::BOARDS;
 pub(crate) use assign::{
-    Budget, Mana, Outlook, Usable, outlook, payable, reads, reads_status, usable,
+    Budget, Mana, Outlook, Usable, outlook, payable, reads, reads_status, take_turn, usable,
 };
 pub use assign::{ItemsAhead, PickRule};
 pub(crate) use copies::change_targets_with_requirement;

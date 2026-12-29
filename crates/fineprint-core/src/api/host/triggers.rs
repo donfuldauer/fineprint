@@ -166,6 +166,14 @@ impl TriggerScan {
         {
             granted = world.granted_cast_triggers(rules, id, spell.controller);
         }
+        // CR 702.62b. A suspend ability that an effect gives a card in exile works there.
+        if world
+            .zones
+            .object(id)
+            .is_some_and(|object| object.zone == ZoneId::Exile)
+        {
+            granted = world.granted_keywords(id, &["SUSPEND"]);
+        }
         // CR 310.12b. Without continuous effects the printed type line is the evaluated one.
         let siege = world.permanents.get(id).is_some()
             && printed.first().is_some_and(|face| {
@@ -1301,6 +1309,7 @@ impl World {
     // CR 701.24. Even an empty library can be shuffled. A randomized
     // order for some cards on top or bottom is a separate action.
     pub(super) fn library_shuffled(&mut self, player: PlayerId) -> Result<(), Interrupt> {
+        self.note_library_touched();
         self.detect_events(&[
             TriggerEvent::new(vec![fineprint_dsl::ability::EventKind::Shuffled])
                 .with_player(player),
@@ -2292,7 +2301,8 @@ impl World {
         let Some(face) = self.face(id) else {
             return Ok(BTreeMap::new());
         };
-        for a in face.abilities.clone() {
+        let grant = self.kept_granted_cost(id, history);
+        for a in face.abilities.clone().into_iter().chain(grant) {
             let AbilityAST::Keyword(ref k) = a else {
                 continue;
             };
@@ -2363,26 +2373,6 @@ impl World {
     }
 
     // CR 608.3g. Create the delayed ability during permanent resolution.
-    // CR 400.7g, 608.3g. Only the granted casting ability actually
-    // used follows its spell. Use the original object's last known
-    // information, even if the provider left while the spell waited.
-    pub(super) fn granted_warp(&self, stack: ObjectId) -> Option<AbilityAST> {
-        let (ZoneId::Hand(_), old) = self.recorded_cast_move(stack)? else {
-            return None;
-        };
-        let original = self.lki.get(old)?;
-        let warp = |a: &AbilityAST| matches!(a, AbilityAST::Keyword(k) if k.keyword == "WARP");
-        if self.face(stack)?.abilities.iter().any(warp) {
-            return None;
-        }
-        original
-            .characteristics()
-            .abilities
-            .iter()
-            .find(|a| warp(a))
-            .cloned()
-    }
-
     #[cfg(test)]
     pub(super) fn cost_entry(
         &mut self,

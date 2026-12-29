@@ -336,25 +336,25 @@ impl Zones {
         Arc::make_mut(&mut self.cards).remove(&record.card);
     }
 
-    /// Takes the library card `id` out of every zone while something happens that has to go as
-    /// if it were elsewhere (CR 734.1), and returns its record for [`Zones::put_back`]. This is
+    /// Takes the card `id`, which is in a zone a spell can be cast from, out of every zone while
+    /// something happens that has to go as if it were elsewhere (CR 734.1), and returns its record for [`Zones::put_back`]. This is
     /// no zone change: no id is issued and none is retired.
     pub(crate) fn set_aside(&mut self, id: ObjectId) -> Option<ObjectRecord> {
         let record = self.record(id).ok()?;
-        if !matches!(record.zone, ZoneId::Library(_)) {
+        if matches!(record.zone, ZoneId::Battlefield | ZoneId::Stack) {
             return None;
         }
         self.remove_object(record);
         Some(record)
     }
 
-    /// Puts a card that [`Zones::set_aside`] took out on top of its library again, as the same
-    /// object.
-    pub(crate) fn put_back(&mut self, record: ObjectRecord) {
+    /// Puts a card that [`Zones::set_aside`] took out into its zone again, as the same object.
+    /// `position` matters only in a library and a graveyard.
+    pub(crate) fn put_back(&mut self, record: ObjectRecord, position: Position) {
         let req = MoveRequest {
-            position: Position::Top,
+            position,
             face_down: record.face_down,
-            ..MoveRequest::new(ZoneKind::Library)
+            ..MoveRequest::new(record.zone.kind())
         };
         self.place(
             record.id,
