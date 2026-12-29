@@ -319,7 +319,9 @@ pub trait IRulesEngine {
     /// For VERIFIED cards or client overrides, first register the matching
     /// compiled database with its evidence or reproduce the original verification
     /// via `register_card_overrides`. Pass the exact registered definitions,
-    /// including provenance. Matching replay hashes alone cannot establish trust.
+    /// including provenance. One whose registration trial failed is compared as the
+    /// engine keeps it, so the definition that was submitted then will do. Matching
+    /// replay hashes alone cannot establish trust.
     ///
     /// # Errors
     /// Rejects malformed logs, bad indices, rejected actions and divergent hashes.
@@ -359,6 +361,7 @@ enum Terminal {
 type Chunk = ChoiceSession<World, (), Procedure>;
 
 /// A game around the current one (CR 730.1a).
+#[derive(Debug)]
 struct Parent {
     chunk: Chunk,
     /// Its match checkpoint as the child started (CR-098). It doesn't change until the child ends.
@@ -395,6 +398,9 @@ struct Journal {
 /// One match.
 struct Session {
     parents: Vec<Parent>,
+    /// The parents as they were before the first change of the session. The first tick was
+    /// recorded before a determinized fork has its parents.
+    opened_in: Option<Vec<Arc<Parent>>>,
     root: Option<Arc<fork::Root>>,
     sandbox: crate::sandbox::SandboxMode<Arc<World>>,
     edits: Vec<(usize, String)>,
@@ -722,6 +728,7 @@ impl Session {
             .map_err(internal)?;
         let mut session = Session {
             parents: Vec::new(),
+            opened_in: None,
             root,
             sandbox: crate::sandbox::SandboxMode::with_default_capacity(),
             edits: Vec::new(),
@@ -761,6 +768,8 @@ impl Session {
         &mut self,
         f: impl FnOnce(&mut Self) -> Result<T, ApiError>,
     ) -> Result<T, ApiError> {
+        self.opened_in
+            .get_or_insert_with(|| sandbox::share(&self.parents));
         let saved = Saved {
             parents: self.parents.iter().map(Parent::snapshot).collect(),
             chunk: self.chunk.as_ref().map(Chunk::snapshot),
@@ -1795,6 +1804,7 @@ impl RulesEngine {
 
 #[path = "sandbox.rs"]
 mod sandbox;
+pub(crate) use sandbox::Resume;
 
 #[path = "fork.rs"]
 mod fork;

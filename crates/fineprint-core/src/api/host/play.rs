@@ -364,7 +364,7 @@ pub(crate) struct Play {
     pub(crate) told_injections: Option<Digest>,
     pub(crate) interventions: Vec<Intervention>,
     pub(crate) checkpoints: BTreeMap<u64, Arc<World>>,
-    pub(crate) resume: Option<Arc<(World, Vec<ChoiceResponse>)>>,
+    pub(crate) resume: Option<Arc<crate::api::engine::Resume>>,
     // Ephemeral markers within one resumable chunk. Never included in canonical state.
     pub(crate) domain: Vec<crate::api::domain::Marker>,
     pub(crate) back_faces: BTreeSet<ObjectId>,
@@ -766,6 +766,12 @@ impl Play {
         }
         self.links.encode(out);
         self.encode_live(out);
+        // REQ-NFR-006, CR 103.5. Who kept or takes another hand is public, but until the cards move
+        // only this cursor has it.
+        if let Some(opening) = &self.opening {
+            out.extend_from_slice(b"opening-round");
+            opening.encode_canonical(out);
+        }
     }
 
     /// CR-098, REQ-NFR-006, REQ-CORE-006. The parts of the live state that change how the match

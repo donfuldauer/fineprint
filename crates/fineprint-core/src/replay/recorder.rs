@@ -319,6 +319,11 @@ impl<E: IRulesEngine> IRulesEngine for ReplayRecorder<E> {
         session: MatchSessionId,
         request: &crate::sandbox::SandboxRequest,
     ) -> Result<StepResult, ApiError> {
+        // R12. The text is written before the engine sees the command.
+        request
+            .command
+            .check_nesting()
+            .map_err(|e| ApiError::IllegalResponse(e.to_string()))?;
         let json =
             serde_json::to_string(request).map_err(|e| ApiError::IllegalResponse(e.to_string()))?;
         let result = self.inner.execute_sandbox_command(session, request)?;
