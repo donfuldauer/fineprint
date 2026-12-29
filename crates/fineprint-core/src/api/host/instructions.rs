@@ -352,6 +352,8 @@ impl World {
                 zones: self.zones.clone(),
                 permanents: self.permanents.clone(),
                 knowledge: self.play.knowledge.clone(),
+                defs: Arc::clone(&self.defs),
+                restarts: self.play.restarts,
             });
         }
     }

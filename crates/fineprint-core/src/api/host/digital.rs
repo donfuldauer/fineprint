@@ -40,6 +40,20 @@ impl Digital {
             ..Digital::default()
         }
     }
+    /// REQ-API-004. The same digital state after each card got the id `of` gives for it.
+    pub(super) fn rename(&mut self, of: impl Fn(CardId) -> CardId) {
+        fn keys<V>(
+            map: &mut BTreeMap<CardId, V>,
+            of: &impl Fn(CardId) -> CardId,
+        ) -> BTreeMap<CardId, V> {
+            let old = std::mem::take(map).into_iter();
+            old.map(|(card, value)| (of(card), value)).collect()
+        }
+        self.base = keys(&mut self.base, &of);
+        self.edits = keys(&mut self.edits, &of);
+        self.changed = keys(&mut self.changed, &of);
+        self.specialized = self.specialized.iter().map(|&card| of(card)).collect();
+    }
     pub(super) fn encode(&self, out: &mut Vec<u8>) {
         if self.changed.is_empty() {
             return;

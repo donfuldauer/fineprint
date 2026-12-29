@@ -605,6 +605,13 @@ impl EventInstance {
         &self.event
     }
 
+    /// Names the object of a zone change `to`; any other event stays as it is.
+    pub(super) fn rename_moved(&mut self, to: ObjectId) {
+        if let GameEvent::ZoneChange { object, .. } = &mut self.event {
+            *object = to;
+        }
+    }
+
     /// The effects that already modified the event (CR 614.5).
     #[must_use]
     pub fn applied_effects(&self) -> &AppliedEffects {

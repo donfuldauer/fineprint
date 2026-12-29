@@ -347,3 +347,51 @@ fn req_core_004_no_view_or_error_names_a_checkpoint() {
         }
     }
 }
+
+/// Player 2 has found the `index`th card, unseen by player 1.
+fn search(t: &mut Table, index: usize) {
+    cast_until(t, |t| {
+        matches!(
+            t.request().payload,
+            ChoicePayload::SelectObjectsFromZone { .. }
+        )
+    });
+    let q = t.request();
+    let ChoicePayload::SelectObjectsFromZone { candidates } = &q.payload else {
+        unreachable!()
+    };
+    assert_eq!(q.chooser, P2);
+    let objects = Vec::from([candidates[index]]);
+    t.answer(R::SubmitObjectSelection { objects });
+}
+
+/// REQ-API-004, REQ-CORE-004: which card another seat found in its library, unseen, earlier in
+/// the same resolution.
+#[test]
+fn req_api_004_hidden_answer_in_the_same_resolution() {
+    let build = |second| {
+        let effect = json!([opponent_searches(), may(gain(3))]);
+        let mut t = deal(effect, P2, false, 6, 7);
+        search(&mut t, if second { 5 } else { 0 });
+        assert!(offered(&t));
+        assert_eq!(t.request().chooser, P1);
+        t
+    };
+    assert_silent(build, P1);
+}
+
+/// REQ-API-004, REQ-CORE-004: a hidden answer in the parent's resolution before the subgame.
+#[test]
+fn req_api_004_hidden_answer_in_the_parent_of_a_subgame() {
+    let start = native("native.subgame.start", json!({}));
+    let build = |second| {
+        let effect = json!([opponent_searches(), start, gain(1)]);
+        let mut t = deal(effect, P2, false, 6, 7);
+        // Both cards found have the same name, so the subgames are alike.
+        let index = if second { 1 } else { 0 };
+        search(&mut t, index);
+        assert_eq!(depth(&t), 1);
+        t
+    };
+    assert_silent(build, P1);
+}

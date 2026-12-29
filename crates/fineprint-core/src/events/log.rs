@@ -111,6 +111,19 @@ impl EventLog {
         levels.push(vec![full]);
     }
 
+    /// The log with `change` applied to every batch before `end`. A batch keeps its index.
+    pub(super) fn mapped(&self, end: usize, mut change: impl FnMut(&mut ExecutedBatch)) -> Self {
+        let mut out = EventLog::default();
+        for (at, batch) in self.batches().iter().enumerate() {
+            let mut batch = batch.clone();
+            if at < end {
+                change(&mut batch);
+            }
+            out.push(batch);
+        }
+        out
+    }
+
     /// The batch at `index`.
     fn get(&self, index: usize) -> Option<&ExecutedBatch> {
         let Some(mut at) = index.checked_sub(self.sealed) else {

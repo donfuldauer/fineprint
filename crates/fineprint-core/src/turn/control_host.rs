@@ -137,9 +137,13 @@ impl RestartHost for World {
         let departures = std::mem::take(&mut self.play.nested_departures);
         // REQ-API-004. A determinized fork stays one.
         let viewers = self.play.viewers.take();
+        let mut deals = std::mem::take(&mut self.play.deals);
+        deals.restarted = true;
         self.play = Play {
             nested_departures: departures,
             viewers,
+            restarts: self.play.restarts.saturating_add(1),
+            deals,
             digital: self.play.digital.restarted(),
             ..Play::default()
         };

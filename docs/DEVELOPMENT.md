@@ -317,9 +317,15 @@ documentation is the specification.
   opponent's from the prior's supplementary entries; without enough of them they stay
   undefined). A face-down card in the command zone is drawn only from list entries with a
   secretly chosen name, and such cards never enter a hand or library; its names are redrawn from
-  the registered card names. A sideboard is kept for its owner, or for all with open lists. A search inside a cast or resolution replays the unfinished action against
-  the sampled cards. If the sample cannot reproduce that decision, the fork fails without
-  changing the original. See `docs/DECISIONS.md` for resumable decisions and portability.
+  the registered card names. A sideboard is kept for its owner, or for all with open lists. Before
+  the sample is drawn, library and hand cards that the viewer cannot identify get ids that do not
+  tell which card they are (`api/host/veil.rs`). A fork inside a cast, a resolution or another open
+  action samples the game before the action, with the cards that the viewer has seen since, and
+  carries out the action again (`api/fork/action.rs`). Secret picks and orders of other players are
+  made by the sample; only their size and what the viewer saw of them come from the match. If the
+  sample cannot reproduce the open question, the fork fails without changing the original. While
+  the opening deal is unfinished, or if a sandbox edit belongs to the action, the recorded world is
+  sampled instead and the ids stay. See `docs/DECISIONS.md` for resumable decisions and portability.
 
 ## Interactive API host (#334 FP-193)
 

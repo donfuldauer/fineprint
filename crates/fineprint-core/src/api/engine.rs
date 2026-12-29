@@ -268,9 +268,8 @@ pub trait IRulesEngine {
     ///
     /// The save of a determinized fork refers to the sample in this engine by a key, which has no
     /// more of the abilities on the stack than the checkpoint (CR-098, REQ-API-004). It names the
-    /// players for whom the fork was sampled. Two forks for the same players can share a key and
-    /// still go on differently. The engine then opens the later one from the saves of both, or
-    /// refuses a save whose recorded state doesn't fit.
+    /// players for whom the fork was sampled. If a fork would have the key of an earlier one that
+    /// goes on differently, it gets a key of its own, so each save opens the game it was made of.
     ///
     /// # Errors
     /// [`ApiError::UnknownSession`], [`ApiError::Internal`].

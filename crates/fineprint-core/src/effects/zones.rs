@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use fineprint_base::ids::{ObjectId, PlayerId};
+use fineprint_base::ids::{CardId, ObjectId, PlayerId};
 use fineprint_dsl::choice::{ChoiceCandidates, ChoiceSpec};
 use fineprint_dsl::effect::{DurationAST, Instruction, Position as DslPosition};
 use fineprint_dsl::expr::{ObjectSelectorAST, PlayerSelectorAST, ValueExpressionAST, Zone};
@@ -641,7 +641,56 @@ fn move_objects<H: EffectHost>(
             fineprint_dsl::expr::PlayerGroup::AllPlayers
         ))
     );
-    transfer(host, choices, ids, request, reveal)
+    let seen = seen_picks(host, ctx, spec, &ids)?;
+    transfer(host, choices, ids, request, reveal)?;
+    keep_seen_picks(host, &seen)
+}
+
+/// The cards among `ids` whose pick `spec` shows to some players, with those of these players who
+/// know the card (REQ-CORE-004).
+fn seen_picks<H: EffectHost>(
+    host: &H,
+    ctx: &EvalContext,
+    spec: Option<&ChoiceSpec>,
+    ids: &[ObjectId],
+) -> Result<Vec<(CardId, Vec<PlayerId>)>, Interrupt> {
+    let to = super::reveal_to_of(host, ctx, spec)?;
+    if to.is_empty() {
+        return Ok(Vec::new());
+    }
+    let zones = host.zones();
+    let knows = |id, p| host.knowledge().can_identify(zones, p, id).unwrap_or(false);
+    let seen = ids.iter().filter_map(|&id| {
+        let players = to.iter().copied().filter(|&p| knows(id, p)).collect();
+        Some((zones.object(id)?.card, players))
+    });
+    Ok(seen.collect())
+}
+
+/// A move from a hidden zone makes everybody forget the card who didn't watch it. Whoever was
+/// shown the pick knows which card moved, so they still know it where it is now.
+fn keep_seen_picks<H: EffectHost>(
+    host: &mut H,
+    seen: &[(CardId, Vec<PlayerId>)],
+) -> Result<(), Interrupt> {
+    if seen.is_empty() {
+        return Ok(());
+    }
+    let zones = host.zones().clone();
+    for (card, players) in seen {
+        let Some(id) = zones.object_of_card(*card) else {
+            continue;
+        };
+        if zones.is_public_info(id) != Some(false) {
+            continue;
+        }
+        for &player in players {
+            host.knowledge_mut()
+                .add_known(&zones, id, player)
+                .map_err(knowledge_err)?;
+        }
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -970,7 +1019,9 @@ fn search_library<H: EffectHost>(
         .flat_map(|(_, _, found)| found)
         .filter(|id| host.zones().object(*id).is_some())
         .collect::<Vec<_>>();
-    transfer(host, choices, found, request, s.reveal)
+    let seen = seen_picks(host, ctx, s.choice, &found)?;
+    transfer(host, choices, found, request, s.reveal)?;
+    keep_seen_picks(host, &seen)
 }
 
 fn reveal_search_cards<H: EffectHost>(host: &mut H, found: &[ObjectId]) -> Result<(), Interrupt> {

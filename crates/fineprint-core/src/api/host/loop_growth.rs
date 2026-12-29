@@ -230,6 +230,8 @@ impl World {
             // Bookkeeping of the session, the answers and the published events, which no check
             // reads, or which follows from the rest.
             child_checkpoint: _,
+            restarts: _,
+            deals: _,
             unfinished: _,
             decision: _,
             // Which question the run came from, and what a recorded world adds for the match
