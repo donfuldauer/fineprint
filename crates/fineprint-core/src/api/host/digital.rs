@@ -1190,13 +1190,14 @@ Ok::<(),Interrupt>(())
             "effect":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":1}}]
         })).unwrap();
         Arc::make_mut(&mut w.defs).get_mut(&source).unwrap().faces[0].abilities = vec![listener];
-        with_choices(w, move |w, c| {
+        use crate::choice::{ChoiceSession, ChoiceType, Status};
+        let run = move |w: &mut World, c: &mut ChoiceContext<'_>| {
             let original = [P1, P2].map(|p| w.zones.contents(ZoneId::Hand(p)));
             let params = json!({"kind":"SEEK","player":{"players":"ALL_PLAYERS"},"count":{"LITERAL":5},"thenMoveTo":"GRAVEYARD"});
             let conflicting =
                 json!({"kind":"SEEK","putOntoBattlefield":"TAPPED","thenMoveTo":"EXILE"});
             assert!(left_out(w, |w| act(w, c, id, P1, conflicting)));
-            act(w, c, id, P1, params.clone()).unwrap();
+            act(w, c, id, P1, params.clone())?;
             for (p, prior) in [P1, P2].into_iter().zip(original) {
                 assert_eq!(w.zones.contents(ZoneId::Hand(p)), prior);
                 assert!(w.library(p).is_empty());
@@ -1210,9 +1211,27 @@ Ok::<(),Interrupt>(())
                 .map(|(t, _)| t.bindings[crate::triggers::BATCH_PLAYER].clone())
                 .collect::<Vec<_>>();
             assert_eq!(players, [P1, P2].map(crate::triggers::EventField::Player));
-            act(w, c, id, P1, params).unwrap();
+            act(w, c, id, P1, params)?;
             assert_eq!(w.play.waiting.len(), 2);
-        });
+            Ok::<(), Interrupt>(())
+        };
+        let mut session = ChoiceSession::start(w.clone(), run).unwrap();
+        // CR 404.3. Both owners order the simultaneous graveyard moves.
+        for owner in [P1, P2] {
+            let order = session.pending().expect("owner orders the cards");
+            assert_eq!(
+                (order.chooser, order.choice_type, order.min, order.max),
+                (owner, ChoiceType::OrderCards, 3, 3)
+            );
+            session.submit_default(order.request_id).unwrap();
+        }
+        let Status::Done { state, .. } = session.status() else {
+            panic!("extra seek prompt")
+        };
+        let replay = ChoiceSession::replay(w, run, session.answers()).unwrap();
+        assert!(
+            matches!(replay.status(),Status::Done{state:r,..} if r.state_hash()==state.state_hash())
+        );
     }
     /// REQ-FMT-004. Multiple cards from one definition are distinct
     /// physical cards. A ONE_OR_MORE listener fires once per instruction.
@@ -1309,6 +1328,7 @@ Ok::<(),Interrupt>(())
     #[test]
     fn req_fmt_004_conjure_tapped_group_entry() {
         let (mut w, id) = world(2, 0);
+        w.permanents.set_tapped(id, false).unwrap();
         w.format = Arc::new(crate::format::digital_1::preset());
         let mut def = w.defs[&w.zones.object(id).unwrap().card].clone();
         def.card_def_id = "entry.sample".into();

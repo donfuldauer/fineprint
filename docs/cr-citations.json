@@ -9123,6 +9123,7 @@
       "sha256": "126dfbfc08c9ed4763681d1aa5167ae514328c5a797c6d1dd841ea5bc5efa8cc",
       "locations": [
         "crates/fineprint-core/src/api/fork_resolution_tests.rs:833",
+        "crates/fineprint-core/src/api/host/digital.rs:1219",
         "crates/fineprint-core/src/effects/zones_tests.rs:964",
         "crates/fineprint-core/src/events/error.rs:39",
         "crates/fineprint-core/src/events/exec.rs:219",
