@@ -241,6 +241,7 @@ impl World {
             decided: _,
             viewers: _,
             trigger_modes: _,
+            announced: _,
             child_seed: _,
             inline_subgames: _,
             returned_children: _,

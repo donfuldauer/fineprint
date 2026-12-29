@@ -175,6 +175,17 @@ export interface CardView extends Data {
   counters: Record<string, number>;
   memory?: Record<string, { kind: string; value: string }>;
   summoningSick: boolean;
+  /** Only on the stack, and only if the viewer may know the source. */
+  announcement?: Announcement;
+}
+/** What was announced for a spell or ability on the stack. Events have it, or `null`, too. */
+export interface Announcement extends Data {
+  /** `null` for a spell. */
+  abilityId: string | null;
+  /** The ids of the chosen modes. */
+  modes: string[];
+  /** `id` is `null` if the viewer can't see the object. */
+  targets: { slot: Integer; target: { kind: "OBJECT" | "PLAYER"; id: string | null } }[];
 }
 export interface PlayerView extends Data {
   playerId: string;

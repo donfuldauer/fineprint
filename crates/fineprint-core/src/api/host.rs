@@ -30,6 +30,7 @@ use fineprint_dsl::vocab::RulesVocabulary;
 mod ability_copies;
 mod action_native;
 mod activated_keywords;
+mod announced;
 pub(crate) use activated_keywords::names_activated_keyword;
 pub(crate) use inline_tokens::check_inline_tokens;
 pub(crate) use keyword_grants::unplayable_keyword;

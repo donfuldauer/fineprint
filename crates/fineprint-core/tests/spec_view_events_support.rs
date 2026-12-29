@@ -28,8 +28,8 @@ use std::collections::BTreeSet;
 use fineprint_base::ids::{EffectId, ObjectId, PlayerId};
 use fineprint_core::knowledge::HandView;
 use fineprint_core::view::{
-    DesignationValueView, EngineDomainEvent, EventZone, Holder, HolderKind, HolderView,
-    OmniscientEvent, PlayerLeftReason, TriggerRemovedReason, Viewer,
+    Announcement, AnnouncementView, DesignationValueView, EngineDomainEvent, EventZone, Holder,
+    HolderKind, HolderView, OmniscientEvent, PlayerLeftReason, TriggerRemovedReason, Viewer,
 };
 #[cfg(any(debug_assertions, feature = "rules-trace"))]
 use fineprint_core::view::{
@@ -269,6 +269,12 @@ fn trace_eff(o: &EvOracle, e: &TraceEffect) -> Option<String> {
     }
 }
 
+/// The generated events have no announcement: `spec_api_public_state_announced.rs` tests those.
+fn unannounced(announcement: Option<&Announcement>) -> Option<AnnouncementView> {
+    assert_eq!(announcement, None);
+    None
+}
+
 /// The event the brief's policy gives viewer `o` for `ev`.
 pub fn model(o: &EvOracle, ev: &OmniscientEvent) -> EngineDomainEvent {
     match ev {
@@ -283,16 +289,26 @@ pub fn model(o: &EvOracle, ev: &OmniscientEvent) -> EngineDomainEvent {
         OmniscientEvent::TokenCreated { object } => EngineDomainEvent::TokenCreated {
             object_id: vis_id(o, *object),
         },
-        OmniscientEvent::SpellCast { player, object } => EngineDomainEvent::SpellCast {
+        OmniscientEvent::SpellCast {
+            player,
+            object,
+            announcement,
+        } => EngineDomainEvent::SpellCast {
             player_id: pstr(*player),
             object_id: vis_id(o, *object),
+            announcement: unannounced(announcement.as_ref()),
         },
-        OmniscientEvent::AbilityActivated { player, source } => {
-            EngineDomainEvent::AbilityActivated {
-                player_id: pstr(*player),
-                source_id: vis_id(o, *source),
-            }
-        }
+        OmniscientEvent::AbilityActivated {
+            player,
+            source,
+            stack_object,
+            announcement,
+        } => EngineDomainEvent::AbilityActivated {
+            player_id: pstr(*player),
+            source_id: vis_id(o, *source),
+            stack_object_id: stack_object.and_then(|id| vis_id(o, id)),
+            announcement: unannounced(announcement.as_ref()),
+        },
         OmniscientEvent::StackResolved { controller, object } => EngineDomainEvent::StackResolved {
             controller_id: pstr(*controller),
             object_id: vis_id(o, *object),
@@ -341,11 +357,13 @@ pub fn model(o: &EvOracle, ev: &OmniscientEvent) -> EngineDomainEvent {
             source,
             stack_object,
             ability_id,
+            announcement,
         } => EngineDomainEvent::TriggerPutOnStack {
             controller_id: pstr(*controller),
             source_id: vis_id(o, *source),
             stack_object_id: vis_id(o, *stack_object),
             ability_id: o.idf(*source).then(|| ability_id.clone()),
+            announcement: unannounced(announcement.as_ref()),
         },
         OmniscientEvent::TriggerRemoved {
             controller,
@@ -727,6 +745,7 @@ pub fn rand_event(
             source: rand_obj(g, all),
             stack_object: rand_obj(g, all),
             ability_id: ability_token(i),
+            announcement: None,
         },
         1 => OmniscientEvent::TriggerRemoved {
             controller: g.pick(ps),

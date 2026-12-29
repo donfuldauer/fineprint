@@ -245,6 +245,9 @@ pub(crate) struct Play {
     /// (CR 603.3c). A determinized fork has only those of which its checkpoint may tell. Never in
     /// the state hash, which has the chosen instructions.
     pub(super) trigger_modes: BTreeMap<ObjectId, (PlayerId, Vec<u32>)>,
+    /// What was announced for the spells and abilities on the stack, for views and events; the
+    /// stack has the targets. Never in a hash.
+    pub(in crate::api) announced: BTreeMap<ObjectId, crate::view::Announcement>,
     pub(crate) inline_subgames: bool,
     pub(crate) returned_children: std::collections::VecDeque<BTreeSet<CardId>>,
     /// How much of the log and of `domain` precedes the last child that returned in this
@@ -435,12 +438,15 @@ impl Play {
     }
 
     /// REQ-API-004. This is the world of a determinized fork for `viewer` now. No view and no event
-    /// tells of the sandbox commands of the match, or of the mode that somebody else chose for a
-    /// trigger, so its checkpoint doesn't either.
+    /// tells of the sandbox commands of the match, so its checkpoint doesn't either. It leaves out
+    /// the mode that somebody else chose for a trigger, too, though the views tell it if the source
+    /// is known. What `viewer` may not know of an announcement isn't in the fork at all.
     pub(in crate::api) fn begin_sample(&mut self, viewer: PlayerId) {
         self.viewers.get_or_insert_default().insert(viewer);
         self.trigger_modes
             .retain(|_, (decider, _)| *decider == viewer);
+        let subjects = BTreeSet::from([viewer]);
+        self.announced.retain(|_, a| a.known_by(&subjects));
         self.told_injections = None;
         for edit in &mut self.interventions {
             edit.of_match = true;

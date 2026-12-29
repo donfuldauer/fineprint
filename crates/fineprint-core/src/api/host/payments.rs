@@ -4234,12 +4234,19 @@ impl PayState for World {
                 self.play.stack.last().and_then(|e| e.source).unwrap_or(id),
             )
         };
+        let announcement = self.disclose(id);
         self.publish(if kind == EventKind::Cast {
-            Domain::SpellCast { player: p, object }
+            Domain::SpellCast {
+                player: p,
+                object,
+                announcement,
+            }
         } else {
             Domain::AbilityActivated {
                 player: p,
                 source: object,
+                stack_object: Some(id),
+                announcement,
             }
         });
         let event = TriggerEvent::new(vec![kind])
@@ -5952,9 +5959,12 @@ impl World {
             cost_kinds,
             objects: vec![id],
         });
+        let announcement = Some(self.mana_announcement(p, id, name));
         self.publish(Domain::AbilityActivated {
             player: p,
             source: id,
+            stack_object: None,
+            announcement,
         });
         self.detect_events(&[event])?;
         Ok(Ok(ManaActivation { library_touching }))
