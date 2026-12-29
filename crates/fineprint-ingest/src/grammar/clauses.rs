@@ -104,39 +104,40 @@ fn any_of(kinds: &[&str]) -> Option<Value> {
 
 /// Whether `rule` is one of the whole-clause instructions of clauses.pest.
 pub(super) fn is_effect(rule: Rule) -> bool {
-    super::compound::is_effect(rule) || matches!(
-        rule,
-        Rule::counter_mixed
-            | Rule::tiered_removal
-            | Rule::rescaled_damage
-            | Rule::exile_marked
-            | Rule::energy_sweep
-            | Rule::energy_burn
-            | Rule::graded_look
-            | Rule::three_ways
-            | Rule::hand_exchange
-            | Rule::hand_bottom
-            | Rule::field_and_yard
-            | Rule::name_purge
-            | Rule::name_search
-            | Rule::total_return
-            | Rule::color_priced
-            | Rule::strip_destroy
-            | Rule::land_exchange
-            | Rule::shield_spells
-            | Rule::shared_ward
-            | Rule::colored_target
-            | Rule::small_target
-            | Rule::return_either
-            | Rule::gain_draw_discard
-            | Rule::spare_airbend
-            | Rule::hand_only_casting
-            | Rule::attacker_exile
-            | Rule::power_draw
-            | Rule::target_yards
-            | Rule::colored_sacrifice
-            | Rule::burn_opposition
-    )
+    super::compound::is_effect(rule)
+        || matches!(
+            rule,
+            Rule::counter_mixed
+                | Rule::tiered_removal
+                | Rule::rescaled_damage
+                | Rule::exile_marked
+                | Rule::energy_sweep
+                | Rule::energy_burn
+                | Rule::graded_look
+                | Rule::three_ways
+                | Rule::hand_exchange
+                | Rule::hand_bottom
+                | Rule::field_and_yard
+                | Rule::name_purge
+                | Rule::name_search
+                | Rule::total_return
+                | Rule::color_priced
+                | Rule::strip_destroy
+                | Rule::land_exchange
+                | Rule::shield_spells
+                | Rule::shared_ward
+                | Rule::colored_target
+                | Rule::small_target
+                | Rule::return_either
+                | Rule::gain_draw_discard
+                | Rule::spare_airbend
+                | Rule::hand_only_casting
+                | Rule::attacker_exile
+                | Rule::power_draw
+                | Rule::target_yards
+                | Rule::colored_sacrifice
+                | Rule::burn_opposition
+        )
 }
 
 /// A second paragraph that replaces the limit of the first (CR 608.2c).
@@ -756,13 +757,14 @@ fn total_return(kind: &Value, limit: &Value) -> Option<Value> {
 
 /// Whether `rule` is one of the condition atoms of clauses.pest.
 pub(super) fn is_condition(rule: Rule) -> bool {
-    super::compound::is_condition(rule) || matches!(
-        rule,
-        Rule::printed_cost_test
-            | Rule::yard_pair_test
-            | Rule::opponent_color_test
-            | Rule::other_origin_test
-    )
+    super::compound::is_condition(rule)
+        || matches!(
+            rule,
+            Rule::printed_cost_test
+                | Rule::yard_pair_test
+                | Rule::opponent_color_test
+                | Rule::other_origin_test
+        )
 }
 
 /// A condition atom of clauses.pest.

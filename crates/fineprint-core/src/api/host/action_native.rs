@@ -199,10 +199,11 @@ impl World {
             _ => return Err(invalid()),
         };
         let word = effects::choose_word(self, choices, ctx, &spec, ctx.controller)?;
-        if let Some(source) = ctx
-            .source
-            .filter(|id| self.zones.object(*id).is_some_and(|o| o.zone == ZoneId::Battlefield))
-        {
+        if let Some(source) = ctx.source.filter(|id| {
+            self.zones
+                .object(*id)
+                .is_some_and(|o| o.zone == ZoneId::Battlefield)
+        }) {
             self.memories
                 .get_mut_or_default(source)
                 .set_choice(key, stored(word));

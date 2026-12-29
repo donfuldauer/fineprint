@@ -92,8 +92,8 @@ pub(crate) use damage::announced_damage;
 pub(crate) use damage::subject_parts;
 pub use damage::{REGENERATION_SHIELD, execute_damage_instruction};
 pub(crate) use flow::MAX_REPEAT;
-pub(crate) use flow::{ask_yes_no, choose_word};
 pub use flow::{FlowHost, Remembered, VoteChoice, execute_flow_instruction};
+pub(crate) use flow::{ask_yes_no, choose_word};
 pub use state::{DoubleFaced, KeywordAction, StateHost, execute_state_instruction};
 #[cfg(test)]
 pub(crate) use tokens::inline_spec;

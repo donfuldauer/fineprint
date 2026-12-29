@@ -50,6 +50,8 @@ pub(crate) use statics::defined_stats;
 mod tests;
 #[cfg(test)]
 mod tests_event_a;
+#[cfg(test)]
+mod tests_event_b;
 mod tokens;
 #[path = "triggers.rs"]
 mod trigger;
@@ -511,7 +513,10 @@ impl<'a> Grammar<'a> {
             }
             // CR 702.186a. The symbol is a keyword only together with its ability.
             if lines.iter().all(|line| line.residue.is_empty())
-                && lines.iter().flat_map(|line| &line.ast).any(compound::is_infinity)
+                && lines
+                    .iter()
+                    .flat_map(|line| &line.ast)
+                    .any(compound::is_infinity)
             {
                 keywords.unsupported.remove("INFINITY");
             }

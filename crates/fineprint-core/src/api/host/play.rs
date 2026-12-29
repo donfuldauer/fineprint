@@ -1435,7 +1435,14 @@ impl World {
         // CR 607.2a. The cards that the source itself has exiled.
         let exiled = |s: &ObjectSelectorAST| {
             use fineprint_dsl::expr::ReferenceAST::Linked;
-            let linked = |p: &P| matches!(p, P::SameAs { reference: Linked { .. } });
+            let linked = |p: &P| {
+                matches!(
+                    p,
+                    P::SameAs {
+                        reference: Linked { .. }
+                    }
+                )
+            };
             matches!(s, ObjectSelectorAST::Filter(filter)
                 if filter.zones.as_deref() == Some(&[Zone::Exile])
                     && filter.predicate.as_deref().is_some_and(|p| linked(p)

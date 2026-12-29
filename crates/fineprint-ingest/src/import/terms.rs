@@ -484,9 +484,11 @@ fn luminary_modifier(after: &str) -> bool {
 // A card or a beheld object is described by its subtype alone. The label is capitalized, so an
 // ordinary word never matches.
 fn luminary_noun(output: &str, after: &str) -> bool {
-    let card = after
-        .strip_prefix(" card")
-        .is_some_and(|rest| !rest.trim_start_matches('s').starts_with(char::is_alphanumeric));
+    let card = after.strip_prefix(" card").is_some_and(|rest| {
+        !rest
+            .trim_start_matches('s')
+            .starts_with(char::is_alphanumeric)
+    });
     let before = output
         .strip_suffix(" a ")
         .or_else(|| output.strip_suffix(" an "));
@@ -573,8 +575,8 @@ pub(super) fn rules_text(text: &str, name: &str) -> String {
             rest = after;
             continue;
         }
-        let noun = luminary_modifier(&rest[base.len()..])
-            || luminary_noun(&output, &rest[base.len()..]);
+        let noun =
+            luminary_modifier(&rest[base.len()..]) || luminary_noun(&output, &rest[base.len()..]);
         if noun && beacon(base) != base {
             output.push_str(beacon(base));
             rest = &rest[base.len()..];
@@ -689,6 +691,24 @@ mod tests {
             let node = serde_json::to_value(&parsed.abilities[0][0].ast[0]).unwrap();
             assert_eq!(node["trigger"]["event"]["subject"]["ref"], "SELF");
             assert_eq!(node["effect"][0]["op"], "DRAW");
+        }
+    }
+
+    // REQ-ING-002: a subtype that stands for a card, a beheld object or a land kind is translated.
+    #[test]
+    fn req_ing_002_nouns_and_possessives_use_the_shared_labels() {
+        for (source, target) in [
+            ("Reveal an Ajani card.", "Reveal an Beacon001 card."),
+            ("You may behold an Ajani.", "You may behold an Beacon001."),
+            (
+                "If you control an Urza's Mine",
+                "If you control an Inventor’s Mine",
+            ),
+            ("Urza's Minefield", "Urza's Minefield"),
+            ("Ajani cardinal", "Ajani cardinal"),
+            ("You see an Ajani.", "You see an Ajani."),
+        ] {
+            assert_eq!(super::rules_text(source, "Quartz"), target);
         }
     }
 

@@ -61,7 +61,8 @@ fn census(key: &str, zone: &str) -> Value {
 /// The objects of `zone` that match `more` and that the census `key` did not find (CR 400.7: an
 /// object that changed zones is a new one). Only the instructions between both ran since.
 fn arrivals(key: &str, zone: &str, more: &[Value]) -> Value {
-    let mut conditions = vec![json!({"op":"NOT","condition":{"pred":"SAME_AS","ref":"REMEMBERED","key":key}})];
+    let mut conditions =
+        vec![json!({"op":"NOT","condition":{"pred":"SAME_AS","ref":"REMEMBERED","key":key}})];
     conditions.extend_from_slice(more);
     all(&conditions, &[zone])
 }
@@ -169,9 +170,7 @@ pub(super) fn is_condition(rule: Rule) -> bool {
 /// A condition atom of compound.pest.
 pub(super) fn condition(test: &Pair<'_, Rule>) -> Option<Value> {
     Some(match test.as_rule() {
-        Rule::linked_test => {
-            at_least(&json!({"COUNT":all(&[linked()], &["EXILE"])}), &one())
-        }
+        Rule::linked_test => at_least(&json!({"COUNT":all(&[linked()], &["EXILE"])}), &one()),
         // The spell or permanent that asks may itself have been cast this turn.
         Rule::another_spell_test => at_least(
             &json!({"HISTORY":{"SPELLS_CAST_THIS_TURN":{"player":me(),
@@ -503,9 +502,6 @@ impl Targets {
                     return None;
                 }
                 let other = put.clone();
-                if !matches!(kinds[1], "+1/+1" | "-1/-1") {
-                    vocab.counter_kind(kinds[1])?;
-                }
                 put["kind"] = json!(kinds[1]);
                 put["count"] = number(counts[1])?;
                 vec![other, put]
@@ -867,15 +863,22 @@ impl Targets {
         })
     }
 
-    fn linked_forms(&mut self, vocab: &RulesVocabulary, pair: &Pair<'_, Rule>) -> Option<Vec<Value>> {
+    fn linked_forms(
+        &mut self,
+        vocab: &RulesVocabulary,
+        pair: &Pair<'_, Rule>,
+    ) -> Option<Vec<Value>> {
         let kind = *texts(pair, Rule::kind).first()?;
         vocab.counter_kind(kind)?;
         let sort = selection::typed_card(texts(pair, Rule::spell_kind).first()?)?;
         let subtype = selection::subtype(texts(pair, Rule::word).first()?)?;
-        if !vocab.is_subtype_of("Creature", subtype) || !selection::entails_type(&sort, "creature") {
+        if !vocab.is_subtype_of("Creature", subtype) || !selection::entails_type(&sort, "creature")
+        {
             return None;
         }
-        let (p, t) = texts(pair, Rule::token_copy_stats).first()?.split_once('/')?;
+        let (p, t) = texts(pair, Rule::token_copy_stats)
+            .first()?
+            .split_once('/')?;
         let (p, t): (u32, u32) = (p.parse().ok()?, t.parse().ok()?);
         let key = "action.entered.linked";
         let those = json!({"ref":"REMEMBERED","key":key});
@@ -894,7 +897,11 @@ impl Targets {
     }
 
     // CR 603.12. The number of targets is fixed by the cards that were really discarded.
-    fn discard_burst(&mut self, vocab: &RulesVocabulary, pair: &Pair<'_, Rule>) -> Option<Vec<Value>> {
+    fn discard_burst(
+        &mut self,
+        vocab: &RulesVocabulary,
+        pair: &Pair<'_, Rule>,
+    ) -> Option<Vec<Value>> {
         let discard = self.single(vocab, pair.as_str().split_once(". when ")?.0)?;
         if discard["op"] != "DISCARD" {
             return None;
@@ -920,7 +927,11 @@ impl Targets {
         )])
     }
 
-    fn fetched_land(&mut self, vocab: &RulesVocabulary, pair: &Pair<'_, Rule>) -> Option<Vec<Value>> {
+    fn fetched_land(
+        &mut self,
+        vocab: &RulesVocabulary,
+        pair: &Pair<'_, Rule>,
+    ) -> Option<Vec<Value>> {
         let mut body = self.piece(vocab, child(pair, Rule::fetched_search)?.as_str())?;
         let key = "action.cohort.sought";
         body.insert(0, census(key, "BATTLEFIELD"));
@@ -975,7 +986,11 @@ impl Targets {
     }
 
     // CR 205.2a. A card of several types can be the card of only one of them.
-    fn type_spread(&mut self, vocab: &RulesVocabulary, pair: &Pair<'_, Rule>) -> Option<Vec<Value>> {
+    fn type_spread(
+        &mut self,
+        vocab: &RulesVocabulary,
+        pair: &Pair<'_, Rule>,
+    ) -> Option<Vec<Value>> {
         let n = *texts(pair, Rule::number).first()?;
         let mut steps = self.piece(
             vocab,
@@ -1008,7 +1023,11 @@ impl Targets {
     }
 
     // CR 603.7. The creature is remembered; the effect of the turn's next combat finds it.
-    fn postponed_theft(&mut self, vocab: &RulesVocabulary, pair: &Pair<'_, Rule>) -> Option<Vec<Value>> {
+    fn postponed_theft(
+        &mut self,
+        vocab: &RulesVocabulary,
+        pair: &Pair<'_, Rule>,
+    ) -> Option<Vec<Value>> {
         let before = self.slots.len();
         let (damage, _) = pair.as_str().split_once(". at the beginning of ")?;
         let damage = self.single(vocab, damage)?;
@@ -1032,7 +1051,11 @@ impl Targets {
         ])
     }
 
-    fn bounded_purge(&mut self, vocab: &RulesVocabulary, pair: &Pair<'_, Rule>) -> Option<Vec<Value>> {
+    fn bounded_purge(
+        &mut self,
+        vocab: &RulesVocabulary,
+        pair: &Pair<'_, Rule>,
+    ) -> Option<Vec<Value>> {
         let before = self.slots.len();
         let limit = number(texts(pair, Rule::number).first()?)?;
         let mut steps = self.piece(
@@ -1092,7 +1115,11 @@ fn reflexive(guard: Option<&Value>, (effect, slots): (Vec<Value>, Vec<Value>)) -
 fn counter_text(pair: &Pair<'_, Rule>) -> Option<String> {
     let n = texts(pair, Rule::quantity).last().copied()?;
     let kind = texts(pair, Rule::kind).last().copied()?;
-    let s = if matches!(n, "a" | "an" | "one") { "" } else { "s" };
+    let s = if matches!(n, "a" | "an" | "one") {
+        ""
+    } else {
+        "s"
+    };
     Some(format!("{n} {kind} counter{s}"))
 }
 

@@ -1260,7 +1260,9 @@ pub(super) fn compile(
     if envelope["kind"] == "ACTIVATED"
         && envelope["isManaAbility"].is_null()
         && (envelope["isLoyalty"] == true || envelope.get("targets").is_some())
-        && envelope["effect"].to_string().contains("\"native.mana.add\"")
+        && envelope["effect"]
+            .to_string()
+            .contains("\"native.mana.add\"")
     {
         envelope["isManaAbility"] = json!(false);
     }

@@ -388,7 +388,8 @@ fn name_marks(text: &str, names: &[NamePattern]) -> Vec<(usize, usize, Mark)> {
                 }
             }
             if whole_word(text, i, end)
-                && (!p.inferred || short_reference(&text[..i], &text[end..])
+                && (!p.inferred
+                    || short_reference(&text[..i], &text[end..])
                     || joint_reference(&p.text, &text[..i], &text[end..]))
             {
                 let mark = p.other.clone().map_or(Mark::SelfRef, Mark::Other);
