@@ -20,6 +20,9 @@ use fineprint_dsl::vocab::RulesVocabulary;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+#[path = "ability_trials.rs"]
+mod ability_trials;
+
 /// An isolated two-player, single-subject scenario with costs already paid.
 pub const FORMAT: &str = "fineprint-smoke-v1";
 
@@ -492,6 +495,13 @@ pub fn plan(d: &CardDefinitionDSL) -> Result<Plan, String> {
 /// CR 712.6b, 712.8a, 305.9. Whether `a` is an ability of the spell that casting the nonmodal
 /// double-faced card `d` transformed makes. A land back face is never a spell.
 fn back_spell_has(d: &CardDefinitionDSL, a: &AbilityAST) -> Result<bool, String> {
+    if d.layout == LayoutBehavior::Room {
+        // CR 709.3b. On the stack only the half being cast exists.
+        let right = RoomQuery::new(ZoneKind::Stack).with_cast(SplitHalf::Right);
+        let vocabulary = RulesVocabulary::bundled().map_err(|e| e.to_string())?;
+        let half = RoomLayout.base_characteristics(d, &right, vocabulary);
+        return Ok(half.map_err(|e| e.to_string())?.abilities.contains(a));
+    }
     if !matches!(
         d.layout,
         LayoutBehavior::DfcNonmodal | LayoutBehavior::Adventurer | LayoutBehavior::Omen
@@ -522,12 +532,36 @@ fn alternate_permanent_has(d: &CardDefinitionDSL, a: &AbilityAST) -> Result<bool
                 .with_doors(RoomDoors::on_enter(Some(SplitHalf::Right)));
             RoomLayout.base_characteristics(d, &room, vocab)
         }
+        // A double-faced token turned over (CR 707.8a), and the combined back face that a melded
+        // permanent has (CR 713.5c).
+        LayoutBehavior::DfcToken | LayoutBehavior::Meld => {
+            let kind = if d.layout == LayoutBehavior::Meld {
+                FaceKind::MeldResult
+            } else {
+                FaceKind::Back
+            };
+            let Some(face) = d.faces.iter().find(|f| f.face_kind == kind) else {
+                return Ok(false);
+            };
+            Characteristics::from_face(face, vocab).map_err(Into::into)
+        }
         _ => return Ok(false),
     }
     .map_err(|e| e.to_string())?;
     Ok(!result.card_types.contains("Instant")
         && !result.card_types.contains("Sorcery")
         && result.abilities.contains(a))
+}
+
+/// CR 723.3b, 723.3c. Whether `a` is an ability of the prepare spell of `d`, whose copy is created in
+/// exile and cast from there. The card itself never has it.
+fn prepare_spell_has(d: &CardDefinitionDSL, a: &AbilityAST) -> Result<bool, String> {
+    if d.layout != LayoutBehavior::Preparation {
+        return Ok(false);
+    }
+    let vocab = RulesVocabulary::bundled().map_err(|e| e.to_string())?;
+    let copy = crate::layouts::prepare_spell_characteristics(d, vocab);
+    Ok(copy.map_err(|e| e.to_string())?.abilities.contains(a))
 }
 
 fn plan_face(d: &CardDefinitionDSL, index: u32) -> Result<Plan, String> {
@@ -631,6 +665,7 @@ fn plan_face(d: &CardDefinitionDSL, index: u32) -> Result<Plan, String> {
             };
             if !chars(zone)?.abilities.contains(a)
                 && !(zone == ZoneKind::Stack && back_spell_has(d, a)?)
+                && !(matches!(zone, ZoneKind::Stack | ZoneKind::Exile) && prepare_spell_has(d, a)?)
                 && !(zone == ZoneKind::Battlefield && alternate_permanent_has(d, a)?)
             {
                 return Err(format!("{} unavailable in {zone:?}", a.base().ability_id));
@@ -1394,6 +1429,7 @@ fn check(
         }
         return Ok(());
     }
+    crate::api::check_mode_counts(d)?;
     crate::api::check_chosen_x(d)?;
     crate::api::check_event_subjects(d)?;
     let modal = matches!(
@@ -1413,7 +1449,7 @@ fn check(
     if modal {
         check_face(d, 1, &mut plan_face(d, 1)?, false, catalog)?;
     }
-    Ok(())
+    ability_trials::check(d, catalog)
 }
 
 fn check_face(
@@ -1423,6 +1459,19 @@ fn check_face(
     preview: bool,
     catalog: &BTreeMap<String, CardDefinitionDSL>,
 ) -> Result<(), String> {
+    check_face_with(d, face_index, plan, preview, catalog, None).map(drop)
+}
+
+/// [`check_face`], or with an `ability` the trial of that ability, whose script the spell `d` has.
+/// The result is then its fault, if there is one, and an error is no fault of the ability.
+fn check_face_with(
+    d: &CardDefinitionDSL,
+    face_index: u32,
+    plan: &mut Plan,
+    preview: bool,
+    catalog: &BTreeMap<String, CardDefinitionDSL>,
+    ability: Option<&ability_trials::Source>,
+) -> Result<Option<String>, String> {
     let expected = plan.destination;
     let player = PlayerId::new(1);
     let mut game = GameState::new(1, 2, 20).map_err(|e| e.to_string())?;
@@ -1438,7 +1487,7 @@ fn check_face(
         zones
             .create_object(&mut ids, card, player, MoveRequest::new(expected))
             .map_err(|e| e.to_string())?;
-        return Ok(());
+        return Ok(None);
     }
     let object = zones
         .create_object(&mut ids, card, player, MoveRequest::new(ZoneKind::Hand))
@@ -1462,7 +1511,7 @@ fn check_face(
             // mana ability as soon as it enters.
             apply_entry(plan, trial, card)?;
         }
-        return Ok(());
+        return Ok(None);
     }
     let id = zones
         .move_object(&mut ids, object, MoveRequest::new(ZoneKind::Stack))
@@ -1503,6 +1552,9 @@ fn check_face(
                 },
             )
             .map_err(|e| e.to_string())?;
+        // CR 613.7d. An effect can give a helper a static ability, which needs its timestamp.
+        game.stamp_object(id, crate::layers::StampReason::EntersZone)
+            .map_err(|e| e.to_string())?;
         permanents
             .enter(id, helper.controller, u64::from(helper.entered_this_turn))
             .map_err(|e| e.to_string())?;
@@ -1532,6 +1584,21 @@ fn check_face(
     }
     plan.combat_setup(&mut permanents, &objects)?;
     defs.insert(card, d.clone());
+    let source = ability
+        .map(|a| {
+            let other = game.issue_card_id().map_err(|e| e.to_string())?;
+            defs.insert(other, a.definition.clone());
+            let id = zones
+                .create_object(&mut ids, other, player, MoveRequest::new(a.zone))
+                .map_err(|e| e.to_string())?;
+            game.stamp_object(id, crate::layers::StampReason::EntersZone)
+                .map_err(|e| e.to_string())?;
+            if a.zone == ZoneKind::Battlefield {
+                permanents.enter(id, player, 0).map_err(|e| e.to_string())?;
+            }
+            Ok::<_, String>(id)
+        })
+        .transpose()?;
     let trial = SpellTrial {
         game,
         zones,
@@ -1542,8 +1609,12 @@ fn check_face(
         lki: Default::default(),
         events,
         replacements: Default::default(),
+    };
+    if let Some(source) = source {
+        let helpers = objects.into_iter().zip(plan.helpers());
+        return Ok(trial.resolve_ability(source, catalog, helpers));
     }
-    .resolve_face(
+    let trial = trial.resolve_face(
         false,
         face_index,
         catalog,
@@ -1568,7 +1639,7 @@ fn check_face(
     if preview {
         apply_entry(plan, trial, card)?;
     }
-    Ok(())
+    Ok(None)
 }
 
 fn apply_entry(
