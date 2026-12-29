@@ -218,6 +218,7 @@ const TABLE: &[Row] = &[
         &["702.193a", "702.193b"],
         &[
             ("cost", ParamKind::Cost, true),
+            ("effect", ParamKind::Instructions, false),
             ("ability", ParamKind::Instructions, false),
         ],
     ),
@@ -691,6 +692,27 @@ fn req_dsl_014_power_up_with_activation() {
         let mut bad = body.clone();
         bad[field] = value;
         let _ = err("POWER_UP", params(&bad));
+    }
+}
+
+/// REQ-DSL-014, CR 702.193a (#387). The parameter `effect`, as EXHAUST has it. It is not empty,
+/// has a mana cost, and excludes `ability`.
+#[test]
+fn req_dsl_014_power_up_with_effect() {
+    let cost = mana("{7}{R}");
+    let w = wire(&ex("POWER_UP", json!({"cost":cost,"effect":draw_one()})));
+    assert_eq!(w[0]["cost"], json!([cost]));
+    assert_eq!(w[0]["effect"], draw_one());
+    assert_eq!(w[0]["limits"], json!([{"perGame": 1}]));
+    assert_eq!(w[0]["abilityId"], w[1]["effects"][0]["ability"]);
+    let body = json!({"kind":"ACTIVATED","abilityId":"test.body","cost":[cost],
+        "effect":draw_one()});
+    for bad in [
+        json!({"cost":cost,"effect":[]}),
+        json!({"cost":cost,"effect":draw_one(),"ability":body}),
+        json!({"cost":{"cost":"TAP_SOURCE"},"effect":draw_one()}),
+    ] {
+        let _ = err("POWER_UP", bad);
     }
 }
 

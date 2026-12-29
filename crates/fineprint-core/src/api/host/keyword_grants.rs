@@ -88,7 +88,8 @@ fn anonymous(v: &Value) -> Value {
 }
 
 fn playable_power_up(params: Option<&Value>) -> bool {
-    let Some(params) = params.filter(|p| p.get("ability").is_some()) else {
+    let given = |p: &&Value| p.get("ability").or_else(|| p.get("effect")).is_some();
+    let Some(params) = params.filter(given) else {
         return false;
     };
     let mut k = KeywordInstanceAST::new(AbilityBase::new("check".to_owned()), "POWER_UP");
@@ -194,7 +195,7 @@ impl Search {
     fn keyword(&mut self, name: &str, params: Option<&Value>, depth: usize) -> Option<String> {
         let id = id_of(name);
         if let Some(fault) = fault(&id) {
-            // CR-127. Only the validated typed body supplies a playable
+            // #387, CR-127. Only a validated effect or typed body supplies a playable
             // activation. Still scan it recursively for unsupported grants.
             if id != "POWER_UP" || !playable_power_up(params) {
                 return Some(fault);
