@@ -6,14 +6,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use fineprint_dsl::card::CardDefinitionDSL;
+use fineprint_dsl::card::{CardDefinitionDSL, SupportStatus};
 
 use super::codec::validate;
 use super::derived::is_derived_id;
 use super::types::{
     DriftEntry, DriftReport, ReplayAction, ReplayError, ReplayLoadResult, ReplayLog, format_hash,
 };
-use crate::api::{IRulesEngine, MatchConfig, MatchSessionId, PlayerAction};
+use crate::api::{IRulesEngine, MatchConfig, MatchSessionId, PlayerAction, RulesEngine};
 
 /// Loads `log` on `engine` with the card `database` (SRS 13.2 `loadReplayLog`, REQ-API-005).
 ///
@@ -21,7 +21,9 @@ use crate::api::{IRulesEngine, MatchConfig, MatchSessionId, PlayerAction};
 /// 2. `up_to_action_index`: `None` replays every action; `Some(n)` replays exactly the first
 ///    `n` (`Some(0)`: only the created match); `n` beyond the actions is
 ///    [`ReplayError::IndexOutOfRange`]. Checked before drift.
-/// 3. The header is compared with `engine.engine_info()` and `database` (SRS 13.5). On any
+/// 3. The header is compared with `engine.engine_info()` and `database` (SRS 13.5). A definition
+///    whose registration trial fails is kept as `UNSUPPORTED`, with another hash. It is compared as
+///    the engine keeps it, so the host supplies the definition that it registered. On any
 ///    drift the result carries the [`DriftReport`], `session: None` and `applied_actions: 0`,
 ///    and the engine is left untouched (no definition registered, no match created). There is
 ///    no non-strict mode: strict replay runs only on the exact pinned database. Definitions the
@@ -29,8 +31,8 @@ use crate::api::{IRulesEngine, MatchConfig, MatchSessionId, PlayerAction};
 ///    during the match (inline tokens, copies) are left out here, because no host can supply
 ///    them: their id is `inline.` and 64 lowercase hex digits, `database` does not have it and no
 ///    deck of the log names it.
-/// 4. Otherwise `database` is registered (any refused definition is
-///    [`ReplayError::DatabaseRejected`]), the match is created ([`ReplayError::Api`] on error)
+/// 4. Otherwise any definition of `database` that the engine refuses to register is
+///    [`ReplayError::DatabaseRejected`], the match is created ([`ReplayError::Api`] on error)
 ///    and the actions are applied; the omniscient state hash is compared with the recorded
 ///    checkpoint after creation and after every action ([`ReplayError::Diverged`]); an action
 ///    the engine refuses is [`ReplayError::ActionRejected`].
@@ -82,11 +84,18 @@ pub(crate) fn stage_replay(
         Some(n) => return Err(ReplayError::IndexOutOfRange { index: n, len }),
     };
     let derived = derived_pins(log, database);
+    // The registry is a staged copy, which a refused load drops. One that the engine has already
+    // lowered is registered: its own hash would now conflict with the kept one.
+    let known = |def: &&CardDefinitionDSL| {
+        let kept = engine.card_definition(&def.card_def_id);
+        kept.is_some_and(|kept| lowered(def, kept))
+    };
+    let new = database.iter().filter(|d| !known(d)).cloned().collect();
+    let report = engine.register_card_definitions(new);
     let drift = drift(engine, log, database, &derived)?;
     if !drift.is_empty() {
         return Ok(refused(drift));
     }
-    let report = engine.register_card_definitions(database.to_vec());
     if !report.rejected.is_empty() {
         return Err(ReplayError::DatabaseRejected(report.rejected));
     }
@@ -104,9 +113,16 @@ pub(crate) fn stage_replay(
     let mut hash = checkpoint(engine, session, log, 0)?;
     for (index, action) in log.actions.iter().take(n).enumerate() {
         let applied = match action {
-            ReplayAction::ProposeShortcut { player, sequence } => {
-                engine.propose_shortcut(session, *player, sequence.clone())
-            }
+            ReplayAction::ProposeShortcut {
+                player,
+                sequence,
+                until: None,
+            } => engine.propose_shortcut(session, *player, sequence.clone()),
+            ReplayAction::ProposeShortcut {
+                player,
+                sequence,
+                until: Some(until),
+            } => engine.propose_shortcut_until(session, *player, sequence.clone(), *until),
             ReplayAction::Respond {
                 player,
                 request_id,
@@ -278,10 +294,25 @@ fn checkpoint<E: IRulesEngine + ?Sized>(
     Ok(actual)
 }
 
+/// Whether `kept` is `def` as the engine keeps it after its registration trial failed: the same
+/// definition, sealed again as unsupported (REQ-ING-008). Any other difference is a real change.
+fn lowered(def: &CardDefinitionDSL, kept: &CardDefinitionDSL) -> bool {
+    if kept.support_status != SupportStatus::Unsupported
+        || def.definition_hash == kept.definition_hash
+        || def.verify_for_registration().is_err()
+    {
+        return false;
+    }
+    let mut def = def.clone();
+    def.support_status = SupportStatus::Unsupported;
+    def.seal().is_ok_and(|def| def == *kept)
+}
+
 /// The drift of `log` against `engine` and `database` (SRS 13.5), in the documented order. The
-/// `derived` pins are left out: [`confirm`] compares them after playback.
-fn drift<E: IRulesEngine + ?Sized>(
-    engine: &E,
+/// `derived` pins are left out: [`confirm`] compares them after playback. `database` is registered
+/// already.
+fn drift(
+    engine: &RulesEngine,
     log: &ReplayLog,
     database: &[CardDefinitionDSL],
     derived: &BTreeMap<&str, &str>,
@@ -321,11 +352,14 @@ fn drift<E: IRulesEngine + ?Sized>(
         });
     }
     // The first definition of an id in the database is the one the engine keeps.
-    let mut loaded: BTreeMap<&str, &str> = BTreeMap::new();
+    // With each supplied hash, the one it has there.
+    let mut loaded: BTreeMap<&str, (&str, &str)> = BTreeMap::new();
     for def in database {
-        loaded
-            .entry(def.card_def_id.as_str())
-            .or_insert(def.definition_hash.as_str());
+        loaded.entry(def.card_def_id.as_str()).or_insert_with(|| {
+            let kept = engine.card_definition(&def.card_def_id);
+            let kept = kept.filter(|kept| lowered(def, kept)).unwrap_or(def);
+            (def.definition_hash.as_str(), kept.definition_hash.as_str())
+        });
     }
     for (id, recorded) in &h.definition_hashes {
         if derived.contains_key(id.as_str()) {
@@ -336,12 +370,13 @@ fn drift<E: IRulesEngine + ?Sized>(
                 card_def_id: id.clone(),
                 recorded: recorded.clone(),
             }),
-            Some(hash) if *hash != recorded => entries.push(DriftEntry::DefinitionChanged {
+            Some((_, kept)) if kept == recorded => {}
+            Some((supplied, kept)) => entries.push(DriftEntry::DefinitionChanged {
                 card_def_id: id.clone(),
                 recorded: recorded.clone(),
-                loaded: (*hash).to_owned(),
+                // The supplied one, unless only the trial made the difference.
+                loaded: if supplied == recorded { kept } else { supplied }.to_string(),
             }),
-            Some(_) => {}
         }
     }
     Ok(DriftReport { entries })
