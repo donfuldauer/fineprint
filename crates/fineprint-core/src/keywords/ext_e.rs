@@ -429,6 +429,8 @@ fn activated(
         timing,
         limits,
         activate_only_if: None,
+        activation_price: None,
+        activators: None,
         is_loyalty: None,
         targets: None,
         modes: None,
@@ -579,14 +581,22 @@ fn expand_exhaust(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
 /// POWER-UP — [cost] (CR 702.193), parameter `cost`: k0 ACTIVATED `{cost: [cost], limits:
 /// [{"perGame": 1}], effect: []}`; k1 STATIC [COST_REDUCTION `{ability: <k0 id>,
 /// reduceByManaCostOf: {"ref":"SELF"}}`] with condition "this permanent entered this turn"
-/// (`ENTERED_THIS_TURN` of SELF on the battlefield). The effect is not an interface parameter:
-/// k0's `effect` is empty (seam gap).
+/// (`ENTERED_THIS_TURN` of SELF on the battlefield). CR-127: optional
+/// `ability` supplies the complete activation. Legacy cost-only instances
+/// retain an empty k0 and are rejected by the live host.
 const POWER_UP: KeywordMacro = KeywordMacro {
     id: "POWER_UP",
     name: "Power-up",
     cr_ref: "702.193",
     cr_rules: &["702.193a", "702.193b"],
-    params: COST_ONLY,
+    params: &[
+        COST_REQ,
+        ParamSpec {
+            name: ABILITY,
+            kind: ParamKind::Instructions,
+            required: false,
+        },
+    ],
     multiplicity: Multiplicity::Independent,
     expand: expand_power_up,
 };
@@ -596,7 +606,31 @@ const POWER_UP: KeywordMacro = KeywordMacro {
 /// the mana types (the cost calculator's job, keyed by `reduceByManaCostOf`).
 fn expand_power_up(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     let cost = cost_req(a)?;
-    let k0 = activated(a, 0, vec![cost], None, once(), Vec::new());
+    let k0 = if a.raw(ABILITY).is_some() {
+        let AbilityAST::Activated(mut activation) = ability_req(a)? else {
+            return Err(a.bad(ABILITY, "expected an activated ability"));
+        };
+        if !matches!(cost, CostAST::PayMana { .. })
+            || activation.cost.as_slice() != std::slice::from_ref(&cost)
+            || activation.limits.is_some()
+            || activation.base.functions_in.is_some()
+            || activation.base.is_mana_ability == Some(true)
+            || activation.is_loyalty == Some(true)
+            || activation.effect.is_empty()
+        {
+            return Err(a.bad(
+                ABILITY,
+                "power-up needs one matching mana cost and a nonempty battlefield activation",
+            ));
+        }
+        let condition = activation.base.condition.take();
+        activation.base = a.base(0);
+        activation.base.condition = condition;
+        activation.limits = once();
+        AbilityAST::Activated(activation)
+    } else {
+        activated(a, 0, vec![cost], None, once(), Vec::new())
+    };
     let reduction = keyword_rule(
         a,
         RuleKind::CostReduction,
@@ -653,6 +687,8 @@ fn expand_station(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         count: literal(1),
     };
     let counters = Instruction::PutCounters {
+        maximum_total: None,
+        divided: None,
         objects: self_ref(),
         kind: CHARGE.to_owned(),
         count: ValueExpressionAST::Memory(STATION_AMOUNT_KEY.to_owned()),
@@ -1157,6 +1193,7 @@ fn expand_mobilize(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         choice: None,
     };
     let delayed = Instruction::CreateDelayedTrigger {
+        targets: None,
         trigger: Trigger::PhaseStep {
             step: StepId::End,
             whose: PlayerSelectorAST::Players(PlayerGroup::AllPlayers),
@@ -1167,6 +1204,8 @@ fn expand_mobilize(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             remembered_in(Zone::Battlefield, MOBILIZE_TOKENS_KEY),
         )])),
         one_shot: true,
+        this_turn: None,
+        duration: None,
     };
     checked(
         a,
@@ -1292,6 +1331,7 @@ const PARADIGM: KeywordMacro = KeywordMacro {
 /// mana cost" and "Exile this spell."
 fn expand_paradigm(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     let copy = Instruction::CreateCopyToken {
+        count: None,
         of: bound(PARADIGM_VAR),
         except: Some(BTreeMap::from([
             ("zone".to_owned(), json(a, PARADIGM_VAR, &Zone::Exile)?),
@@ -1302,8 +1342,15 @@ fn expand_paradigm(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         ])),
     };
     let cast = Instruction::May {
+        bind: None,
         player: controller(),
         body: vec![Instruction::CastFrom {
+            max_spells: None,
+            max_mana_value: None,
+            offer: None,
+            spell_filter: None,
+            exile_on_graveyard: None,
+            spend_as: None,
             objects: remembered_in(Zone::Exile, PARADIGM_COPY_KEY),
             without_paying: Some(true),
             alt_cost: None,
@@ -1311,6 +1358,7 @@ fn expand_paradigm(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         }],
     };
     let delayed = Instruction::CreateDelayedTrigger {
+        targets: None,
         trigger: Trigger::PhaseStep {
             step: StepId::PrecombatMain,
             whose: controller(),
@@ -1318,6 +1366,8 @@ fn expand_paradigm(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         effect: vec![copy, cast],
         captures: Some(BTreeMap::from([(PARADIGM_VAR.to_owned(), self_ref())])),
         one_shot: false,
+        this_turn: None,
+        duration: None,
     };
     let first_time = compare(
         Cmp::Eq,
@@ -1339,6 +1389,9 @@ fn expand_paradigm(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         targets: None,
         modes: None,
         effect: vec![Instruction::Move {
+            attached_to: None,
+            entry_counters: None,
+            attacking: None,
             objects: self_ref(),
             to_zone: Zone::Exile,
             position: None,

@@ -259,6 +259,7 @@ fn check_resolved(input: &PredicateAST, out: &PredicateAST, s: &Stream) {
             assert_eq!(b, &WordRef::Name(resolve_word_ref(s, a).expect("resolves")));
         }
         WordRef::Name(_) => assert_eq!(a, b),
+        WordRef::Chosen(_) => panic!("unbound choices must fail text resolution"),
     };
     match (input, out) {
         (PredicateAST::And(x), PredicateAST::And(y))

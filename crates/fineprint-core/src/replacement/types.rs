@@ -280,7 +280,7 @@ impl CanonicalEncode for AmountOp {
 /// A rewrite of an event (REQ-EVENT-001, CR 614.6).
 ///
 /// Canonical tags: `SetDestination` 0, `SetController` 1, `SetFaceDown` 2, `Amount` 3,
-/// `EntersAsCopyOf` 4, then the operand.
+/// `EntersAsCopyOf` 4, `SetDamageTarget` 5, then the operand.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Modification {
     /// `ZoneChange`: the destination zone kind; the rest of the request is kept, except that
@@ -297,6 +297,9 @@ pub enum Modification {
     /// copy as part of its entry; the `BecomeCopy` is executed right after the entry, as its
     /// own batch, without replacement collection.
     EntersAsCopyOf(ObjectId),
+    /// `Damage`: redirect to another player or damageable permanent (CR 614.9).
+    /// The registering host must exclude players who have left the game.
+    SetDamageTarget(DamageTarget),
 }
 
 impl CanonicalEncode for Modification {
@@ -318,6 +321,10 @@ impl CanonicalEncode for Modification {
             Modification::Amount(op) => {
                 put_variant(out, 3);
                 op.encode_canonical(out);
+            }
+            Modification::SetDamageTarget(target) => {
+                put_variant(out, 5);
+                target.encode_canonical(out);
             }
             Modification::EntersAsCopyOf(o) => {
                 put_variant(out, 4);
@@ -378,7 +385,7 @@ impl CanonicalEncode for Action {
 pub enum Shield {
     /// One use per application; the effect is removed from the registry at 0.
     Uses(u32),
-    /// With [`Action::Prevent`] only: prevents up to this much damage in all; removed at 0.
+    /// Total prevention or damage redirection remaining. Removed at zero.
     Pool(i64),
 }
 
@@ -612,9 +619,14 @@ impl ReplacementEffect {
                 if n <= 0 {
                     return Some(format!("effect {id}: a pool shield needs at least 1"));
                 }
-                if !is_damage || !matches!(self.action, Action::Prevent { .. }) {
+                if !is_damage
+                    || !matches!(
+                        self.action,
+                        Action::Prevent { .. } | Action::Modify(Modification::SetDamageTarget(_))
+                    )
+                {
                     return Some(format!(
-                        "effect {id}: a pool shield needs a DAMAGE matcher and a PREVENT action"
+                        "effect {id}: a pool shield needs a DAMAGE matcher and prevention or redirection"
                     ));
                 }
             }
@@ -627,6 +639,7 @@ impl ReplacementEffect {
                 Modification::SetDestination(_) | Modification::SetFaceDown(_) => {
                     kind == BusEventKind::ZoneChange
                 }
+                Modification::SetDamageTarget(_) => kind == BusEventKind::Damage,
                 Modification::SetController(_) | Modification::EntersAsCopyOf(_) => zone_or_token,
                 Modification::Amount(op) => {
                     if let AmountOp::Mul(n) = op
@@ -667,6 +680,10 @@ pub struct ReplacementRegistry {
     pub(crate) command_choices: BTreeMap<ObjectId, (PlayerId, bool)>,
     // Transient filter for effects installed on a single proposed damage batch.
     pub(crate) damage_sources: BTreeMap<EffectId, std::collections::BTreeSet<ObjectId>>,
+    // Chosen sources retain their identity and a quality rechecked
+    // before each damage batch. See CR 609.7.
+    pub(crate) chosen_sources:
+        BTreeMap<EffectId, (ObjectId, Option<fineprint_dsl::expr::ObjectSelectorAST>)>,
     // Transient zone-change abilities offered on one state-based-action batch.
     pub(crate) redirects: BTreeMap<EffectId, Redirect>,
     // Leaders among the components of a merged permanent, asked one by one when it leaves.
@@ -714,6 +731,7 @@ impl ReplacementRegistry {
     /// Removes and returns the effect `id`, if registered.
     pub fn remove(&mut self, id: EffectId) -> Option<ReplacementEffect> {
         self.damage_sources.remove(&id);
+        self.chosen_sources.remove(&id);
         self.redirects.remove(&id);
         self.effects.remove(&id)
     }
@@ -764,6 +782,15 @@ impl CanonicalEncode for ReplacementRegistry {
     /// The count, then each id and effect ascending (REQ-NFR-006).
     fn encode_canonical(&self, out: &mut Vec<u8>) {
         self.effects.encode_canonical(out);
+        if !self.chosen_sources.is_empty() {
+            out.extend_from_slice(b"chosenDamageSources");
+            (self.chosen_sources.len() as u64).encode_canonical(out);
+            for (id, (object, quality)) in &self.chosen_sources {
+                id.encode_canonical(out);
+                object.encode_canonical(out);
+                crate::layers::put_typed(out, quality);
+            }
+        }
     }
 }
 

@@ -514,6 +514,7 @@ impl TokenHost for THost {
                 CopyException::SetCardTypes(s) => c.card_types = s.clone(),
                 CopyException::SetSubtypes(s) => c.subtypes = s.clone(),
                 CopyException::AddSupertypes(s) => c.supertypes.extend(s.iter().cloned()),
+                CopyException::RemoveSupertypes(s) => c.supertypes.retain(|name| !s.contains(name)),
                 CopyException::AddCardTypes(s) => c.card_types.extend(s.iter().cloned()),
                 CopyException::AddSubtypes(s) => c.subtypes.extend(s.iter().cloned()),
                 CopyException::SetPower(v) => c.power = Some(v.clone()),
@@ -659,6 +660,8 @@ pub(super) fn ctx_refs(controller: u64, refs: Vec<Referent>) -> EvalContext {
 
 fn put(kind: &str, n: i64) -> Instruction {
     Instruction::PutCounters {
+        maximum_total: None,
+        divided: None,
         objects: objs(),
         kind: kind.to_owned(),
         count: lit(n),
@@ -844,6 +847,8 @@ fn put_with_filter_selector() {
     let a = h.creature(1);
     let b = h.creature(2);
     let ins = Instruction::PutCounters {
+        maximum_total: None,
+        divided: None,
         objects: ObjectSelectorAST::Filter(SelectorFilter {
             zones: None,
             count: None,

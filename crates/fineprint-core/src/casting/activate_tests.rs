@@ -158,6 +158,7 @@ fn facts() -> ActivationFacts {
         limits: None,
         uses_this_turn: 0,
         uses_this_game: 0,
+        permitted_activators: None,
         only_if_met: true,
         is_loyalty: false,
         loyalty_activated_this_turn: false,
@@ -592,10 +593,15 @@ impl CostHost for Fake {
                     Some(_) => pick(self.battlefield.iter().copied().filter(|x| ok(x)).collect()),
                 }
             }
+            CostAction::Detach => vec![], // This fixture has no attachments.
             CostAction::Sacrifice | CostAction::ReturnToHand | CostAction::PutCounters { .. } => {
                 pick(self.battlefield.iter().copied().collect())
             }
+            CostAction::Behold { .. } => {
+                pick(self.hand.iter().chain(&self.battlefield).copied().collect())
+            }
             CostAction::Discard { .. } | CostAction::Reveal => pick(self.hand.clone()),
+            CostAction::PutInLibrary { zone, .. } => pick(self.zone_list(*zone)),
             CostAction::Exile { zone } => match selector {
                 None if *zone == Zone::Graveyard => self.graveyard.clone(),
                 None => Vec::new(),
@@ -704,9 +710,30 @@ impl CostHost for Fake {
                     let n = self.counters.entry((*x, kind.clone())).or_insert(0);
                     *n += i64::try_from(*amount).unwrap_or(0);
                 }
+                CostAction::PutInLibrary { zone, bottom } => {
+                    self.remove_from(*zone, *x);
+                    if *bottom {
+                        self.library.push(*x);
+                    } else {
+                        self.library.insert(0, *x);
+                    }
+                }
+                CostAction::Detach => unreachable!("no attached objects"),
                 CostAction::ReturnToHand => {
                     self.remove_from(Zone::Battlefield, *x);
                     self.hand.push(*x);
+                }
+                CostAction::Behold { exile } => {
+                    let zone = if self.hand.contains(x) {
+                        self.revealed.insert(*x);
+                        Zone::Hand
+                    } else {
+                        Zone::Battlefield
+                    };
+                    if *exile {
+                        self.remove_from(zone, *x);
+                        self.exile.push(*x);
+                    }
                 }
                 CostAction::Reveal => {
                     self.revealed.insert(*x);
@@ -851,7 +878,7 @@ fn refusal_not_controller() {
     assert_eq!(check_activation(&request(), &facts()), None);
 }
 
-/// REQ-CAST-001, CR 602.5d-e, 307.5, 117.1a: all five timings inside and outside their windows.
+/// REQ-CAST-001, CR 602.5d-e, 307.5, 117.1a: activation timings inside and outside their windows.
 #[test]
 fn timings_in_and_out_of_window() {
     let main_own = timing(1, Phase::PrecombatMain, true);
@@ -859,7 +886,50 @@ fn timings_in_and_out_of_window() {
     let combat_own = timing(1, Phase::Combat, true);
     let main_opp = timing(2, Phase::PrecombatMain, true);
     let combat_opp = timing(2, Phase::Combat, false);
+    use crate::events::Step;
+    let step = |n, phase, step| TimingContext {
+        step: Some(step),
+        ..timing(n, phase, false)
+    };
+    let upkeep = step(1, Phase::Beginning, Step::Upkeep);
+    let opponent = step(2, Phase::Beginning, Step::Upkeep);
+    let start = step(1, Phase::Combat, Step::BeginningOfCombat);
+    let attackers = step(1, Phase::Combat, Step::DeclareAttackers);
+    let blockers = step(2, Phase::Combat, Step::DeclareBlockers);
+    let end = step(2, Phase::Combat, Step::EndOfCombat);
     let cases = [
+        (ActivationTiming::YourUpkeep, upkeep, true),
+        (
+            ActivationTiming::YourDraw,
+            step(1, Phase::Beginning, Step::Draw),
+            true,
+        ),
+        (
+            ActivationTiming::YourDraw,
+            step(2, Phase::Beginning, Step::Draw),
+            false,
+        ),
+        (ActivationTiming::YourDraw, upkeep, false),
+        (ActivationTiming::YourUpkeep, opponent, false),
+        (ActivationTiming::OpponentUpkeep, opponent, true),
+        (ActivationTiming::OpponentUpkeep, upkeep, false),
+        (ActivationTiming::Upkeep, opponent, true),
+        (ActivationTiming::Upkeep, main_own, false),
+        (ActivationTiming::YourTurnBeforeAttackers, main_own, true),
+        (ActivationTiming::YourTurnBeforeAttackers, start, true),
+        (ActivationTiming::YourTurnBeforeAttackers, attackers, false),
+        (ActivationTiming::YourTurnBeforeAttackers, main_opp, false),
+        (
+            ActivationTiming::YourTurnBeforeAttackers,
+            main_own_busy,
+            false,
+        ),
+        (ActivationTiming::DeclareAttackers, attackers, true),
+        (ActivationTiming::DeclareAttackers, blockers, false),
+        (ActivationTiming::DeclareBlockers, attackers, false),
+        (ActivationTiming::DeclareBlockers, blockers, true),
+        (ActivationTiming::EndOfCombat, end, true),
+        (ActivationTiming::EndOfCombat, blockers, false),
         (ActivationTiming::Instant, main_own, true),
         (ActivationTiming::Instant, combat_opp, true),
         (ActivationTiming::Sorcery, main_own, true),
@@ -1002,6 +1072,7 @@ fn check_order() {
         }),
         uses_this_turn: 1,
         uses_this_game: 1,
+        permitted_activators: None,
         only_if_met: false,
         is_loyalty: true,
         loyalty_activated_this_turn: true,
@@ -2364,6 +2435,10 @@ fn activate_not_started() {
 fn activate_announce_rollback() {
     let mut fake = Fake::new();
     fake.slots = vec![TargetSlotSpec {
+        distinct_groups: false,
+        constraint: None,
+        previous: None,
+        groups: Vec::new(),
         min: 1,
         max: 1,
         candidates: Vec::new(),

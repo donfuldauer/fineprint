@@ -155,7 +155,7 @@ impl<W: ObjectWorld> StateInterpEnv<'_, W> {
 
 fn referent(target: AttachTarget) -> Referent {
     match target {
-        AttachTarget::Permanent(o) => Referent::Object(o),
+        AttachTarget::Permanent(o) | AttachTarget::Card(o) => Referent::Object(o),
         AttachTarget::Player(p) => Referent::Player(p),
     }
 }
@@ -262,6 +262,9 @@ impl<W: ObjectWorld> InterpEnv for StateInterpEnv<'_, W> {
     fn has_max_speed(&self, p: PlayerId) -> bool {
         self.player_stat(p, &PlayerStat::Speed)
             .is_some_and(|n| n >= 4)
+    }
+    fn event_log(&self) -> Option<&crate::events::EventLog> {
+        Some(self.events.log())
     }
     fn history(&self) -> &History {
         self.events.history()

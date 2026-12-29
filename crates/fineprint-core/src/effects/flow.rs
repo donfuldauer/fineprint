@@ -68,6 +68,26 @@ pub enum Remembered {
 /// [`ContinuousHost`] that can also run a nested instruction of any family and write to
 /// Memory or the Linked Store. The integration unit implements it on the real state.
 pub trait FlowHost: ContinuousHost {
+    /// Public domain for a resolution decision (CR 201.4, 205.3).
+    /// The registered vocabulary must be independent of hidden zones.
+    fn resolution_words(&self, _kind: ChoiceKind) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Registered face names meeting a card-type requirement (CR 201.4).
+    fn card_names_of_type(&self, _kind: &str, _required: bool) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Can this bound card be announced under the specified cast instruction?
+    /// A host without an integrated casting pipeline cannot offer the option.
+    ///
+    /// # Errors
+    /// Propagates errors from the live cast preflight.
+    fn offer_bound_cast(&self, _ctx: &EvalContext, _cast: &Instruction) -> Result<bool, Interrupt> {
+        Ok(false)
+    }
+
     /// Runs one nested instruction of ANY family (the integration unit routes it to the six entry points; the spec host routes to the real functions).
     ///
     /// # Errors
@@ -78,6 +98,41 @@ pub trait FlowHost: ContinuousHost {
         ctx: &EvalContext,
         instruction: &Instruction,
     ) -> Result<(), Interrupt>;
+    /// Report one completed die roll or coin flip (CR 705, 706).
+    ///
+    /// # Errors
+    /// Propagates trigger detection failures from the live match.
+    fn record_trial(
+        &mut self,
+        _occurrence: crate::triggers::TriggerEvent,
+    ) -> Result<(), Interrupt> {
+        Ok(())
+    }
+    /// CR 120.8. Distinct permanent recipients of positive damage
+    /// actually dealt since this action began, after replacements.
+    fn damage_recipients(&self, _mark: u64) -> Option<Vec<ObjectId>> {
+        None
+    }
+    /// CR 400.7j, 701.17c. Resolve the cards a movement brought to
+    /// public destinations. None means no event journal is available.
+    fn movement_cards(&self, _mark: u64, _action: &Instruction) -> Option<Vec<ObjectId>> {
+        None
+    }
+    /// CR 400.7j. A departed permanent and its new public card identity,
+    /// if any. Hidden destinations and tokens have no destination binding.
+    fn departures(
+        &self,
+        _mark: u64,
+        _action: &Instruction,
+    ) -> Option<Vec<(ObjectId, Option<ObjectId>)>> {
+        None
+    }
+    /// CR 608.2c. Read a completed adjacent action in this body only.
+    /// A host without an executed-event log cannot supply these measurements.
+    fn measured_result(&self, _mark: u64, _action: &Instruction, _key: &str) -> Option<i64> {
+        None
+    }
+
     /// Writes to the source's Memory (`MemoryStore::Memory`) or Linked Store (`MemoryStore::Linked`) under `key`.
     ///
     /// # Errors
@@ -132,14 +187,62 @@ fn dispatch<H: FlowHost>(
             bind,
             body,
         } => for_each(host, choices, ctx, iterator, bind.as_deref(), body),
-        Instruction::Repeat { times, body } => repeat(host, choices, ctx, times, body),
+        Instruction::Repeat {
+            times,
+            body,
+            with_x,
+        } => repeat(host, choices, ctx, times, body, with_x.as_ref()),
         Instruction::RepeatWhile {
             cond,
             max_iter,
             body,
         } => repeat_while(host, choices, ctx, cond, max_iter.get(), body),
-        Instruction::May { player, body } => may(host, choices, ctx, player, body),
-        Instruction::Unless { payer, cost, body } => unless(host, choices, ctx, payer, cost, body),
+        Instruction::May {
+            player,
+            bind: None,
+            body,
+        } => may(host, choices, ctx, player, body),
+        Instruction::May {
+            player,
+            bind: Some(var),
+            body,
+        } => {
+            // CR 101.4, 701.23i. Take all decisions before running the
+            // shared action. Replay reconstructs exactly this local group.
+            let mut agreed = Vec::new();
+            for p in players_of(host, ctx, player)? {
+                if ask_yes_no(choices, ctx, p, "CR 608.2d")? {
+                    agreed.push(Referent::Player(p));
+                }
+            }
+            if agreed.is_empty() {
+                return Ok(());
+            }
+            let mut inner = ctx.clone();
+            inner.bindings.insert(var.clone(), agreed);
+            run_body(host, choices, &inner, body)
+        }
+        Instruction::Unless {
+            cost_x: Some(_), ..
+        } => Err(unsupported("costX")),
+        Instruction::Unless {
+            first_payer: Some(_),
+            ..
+        } => Err(unsupported("firstPayer")),
+        Instruction::Unless {
+            unpaid_bind: Some(_),
+            ..
+        } => Err(unsupported("unpaidBind")),
+        Instruction::Unless {
+            if_paid: Some(_), ..
+        } => Err(unsupported("ifPaid")),
+        Instruction::Unless {
+            mandatory: Some(true),
+            ..
+        } => Err(unsupported("mandatory")),
+        Instruction::Unless {
+            payer, cost, body, ..
+        } => unless(host, choices, ctx, payer, cost, body),
         Instruction::ChooseMode {
             chooser,
             min,
@@ -150,7 +253,16 @@ fn dispatch<H: FlowHost>(
             voters,
             choice,
             store,
-        } => vote(host, choices, ctx, voters, choice, store),
+            controller_first,
+        } => vote(
+            host,
+            choices,
+            ctx,
+            voters,
+            choice,
+            store,
+            *controller_first == Some(true),
+        ),
         Instruction::Remember { key, into, source } => remember(host, ctx, key, *into, source),
         other => Err(wrong_family("flow", other.name())),
     }
@@ -313,11 +425,22 @@ fn repeat<H: FlowHost>(
     ctx: &EvalContext,
     times: &ValueExpressionAST,
     body: &[Instruction],
+    with_x: Option<&ValueExpressionAST>,
 ) -> Result<(), Interrupt> {
     let n = value_of(host, ctx, times)?;
     if n > MAX_REPEAT {
         return Err(above_limit(WorkLimitKind::RepeatCount, "REPEAT", n));
     }
+    // CR 107.3c, 608.2h. Determine the shared X before the first
+    // action. Nested scopes can shadow it without changing their caller.
+    let mut scoped;
+    let ctx = if let Some(value) = with_x.filter(|_| n > 0) {
+        scoped = ctx.clone();
+        scoped.x = Some(value_of(host, ctx, value)?.max(0));
+        &scoped
+    } else {
+        ctx
+    };
     for _ in 0..n.max(0) {
         if host.work_exhausted() {
             break;
@@ -628,8 +751,8 @@ fn cast_vote<H: FlowHost>(
     }
 }
 
-/// VOTE (CR 701.38a, 701.38b, 701.38c, 701.38d): each voter, in APNAP order (the active
-/// player first), makes one decision of the spec's kind; the votes, in voting order, are
+/// VOTE (CR 701.38a, 701.38b, 701.38c, 701.38d): each voter, in turn order from
+/// the specified player, makes one decision of the spec's kind; the votes, in voting order, are
 /// stored in the source's Memory under `store`. The chooser of each request is the voter.
 fn vote<H: FlowHost>(
     host: &mut H,
@@ -638,15 +761,42 @@ fn vote<H: FlowHost>(
     voters: &PlayerSelectorAST,
     choice: &ChoiceSpec,
     store: &str,
+    controller_first: bool,
 ) -> Result<(), Interrupt> {
-    // CR 701.38a: starting with the active player, in turn order.
-    let voters = players_of(host, ctx, voters)?;
+    // CR 701.38a: rotate before filtering so a nonvoting controller
+    // still determines the starting seat.
+    let mut voters = players_of(host, ctx, voters)?;
+    if controller_first {
+        let mut seats = apnap(env(host));
+        if let Some(at) = seats.iter().position(|p| *p == ctx.controller) {
+            seats.rotate_left(at);
+            seats.retain(|p| voters.contains(p));
+            voters = seats;
+        }
+    }
     let ballot = ballot_of(host, ctx, choice)?;
     let reveal_to = reveal_to_of(host, ctx, Some(choice))?;
     let mut votes = Vec::with_capacity(voters.len());
     for voter in voters {
         if let Some(v) = cast_vote(host, choices, ctx, choice, &ballot, voter, &reveal_to)? {
             votes.push((voter, v));
+        }
+    }
+    // Index by printed order and overwrite zeroes on every vote, even
+    // when an earlier vote on the same object used different labels.
+    if controller_first && let Ballot::Labels(labels) = &ballot {
+        for (index, label) in labels.iter().enumerate() {
+            let count = votes
+                .iter()
+                .filter(|(_, v)| matches!(v,VoteChoice::Mode(name) if name==label))
+                .count();
+            host.remember(
+                ctx.source,
+                &format!("{store}.count.{index}"),
+                MemoryStore::Memory,
+                Remembered::Value(i64::try_from(count).unwrap_or(i64::MAX)),
+            )
+            .map_err(Interrupt::Error)?;
         }
     }
     host.remember(

@@ -655,6 +655,7 @@ fn at_next_end_step(var: &str, then: impl FnOnce(ObjectSelectorAST) -> Instructi
         var: var.to_owned(),
     });
     Instruction::CreateDelayedTrigger {
+        targets: None,
         trigger: Trigger::PhaseStep {
             step: StepId::End,
             whose: PlayerSelectorAST::Players(PlayerGroup::AllPlayers),
@@ -662,12 +663,17 @@ fn at_next_end_step(var: &str, then: impl FnOnce(ObjectSelectorAST) -> Instructi
         effect: vec![then(bound)],
         captures: Some(BTreeMap::from([(var.to_owned(), self_ref())])),
         one_shot: true,
+        this_turn: None,
+        duration: None,
     }
 }
 
 /// `MOVE{objects, toZone}`.
 const fn move_to(objects: ObjectSelectorAST, to_zone: Zone) -> Instruction {
     Instruction::Move {
+        attached_to: None,
+        entry_counters: None,
+        attacking: None,
         objects,
         to_zone,
         position: None,
@@ -854,6 +860,7 @@ fn expand_casualty(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     let copy = Instruction::CopySpellOrAbility {
         objects: self_ref(),
         new_targets: Some(true),
+        copier: None,
     };
     let k1 = triggered(
         a,
@@ -894,8 +901,10 @@ fn expand_squad(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         ],
     )?;
     let copies = Instruction::Repeat {
+        with_x: None,
         times: paid_count(a.keyword()),
         body: vec![Instruction::CreateCopyToken {
+            count: None,
             of: self_ref(),
             except: None,
         }],
@@ -1080,6 +1089,7 @@ fn expand_offspring(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     let cost = cost_param(a)?;
     let k0 = additional_cost(a, Some(cost), vec![("optional", Value::Bool(true))])?;
     let token = Instruction::CreateCopyToken {
+        count: None,
         of: self_ref(),
         except: Some(BTreeMap::from([
             ("power".to_owned(), Value::from(1)),
@@ -1190,20 +1200,56 @@ const FLASHBACK: KeywordMacro = KeywordMacro {
     name: "Flashback",
     cr_ref: "702.34",
     cr_rules: &["702.34a"],
-    params: COST_ONLY,
+    params: &[
+        ParamSpec {
+            required: false,
+            ..COST_PARAM
+        },
+        ParamSpec {
+            name: "costFromMana",
+            kind: ParamKind::Flag,
+            required: false,
+        },
+        ParamSpec {
+            name: "discountByGreatestManaValue",
+            kind: ParamKind::Selector,
+            required: false,
+        },
+    ],
     multiplicity: Multiplicity::Independent,
     expand: expand_flashback,
 };
 
 /// CR 702.34a.
 fn expand_flashback(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
-    let k0 = alt_cost(
-        a,
-        vec![
-            (FROM, zones(a, &[Zone::Graveyard])?),
-            ("spellTypes", Value::from(vec!["Instant", "Sorcery"])),
-        ],
-    )?;
+    // CR 118.6, 702.34a. A granted price equal to the mana cost
+    // is determined from the proposed face. No mana cost is unpayable.
+    let cost = a.cost_list(COST)?;
+    let mut extra = vec![
+        (FROM, zones(a, &[Zone::Graveyard])?),
+        ("spellTypes", Value::from(vec!["Instant", "Sorcery"])),
+    ];
+    match (cost.is_some(), a.flag("costFromMana")?) {
+        (true, None) => {}
+        (false, Some(true)) => extra.push(("costFromMana", Value::Bool(true))),
+        (false, None) => return Err(a.missing(COST)),
+        _ => return Err(a.bad("costFromMana", "expected true in place of cost")),
+    }
+    let key = "discountByGreatestManaValue";
+    if let Some(selector) = a.selector(key)? {
+        if !matches!(&selector, ObjectSelectorAST::Filter(f)
+            if f.count.is_none() && f.ordering.is_none()
+            && f.zones.as_ref().is_some_and(|zones| zones.iter().all(|zone|
+                matches!(zone, Zone::Battlefield | Zone::Command | Zone::Graveyard))))
+        {
+            return Err(a.bad(key, "expected an unrestricted set in public zones"));
+        }
+        extra.push((key, json(a, key, &selector)?));
+    }
+    let k0 = static_rule(
+        a.base(0),
+        keyword_rule(a, RuleKind::AltCostGrant, cost, extra)?,
+    );
     Ok(expansion(vec![k0, leave_stack_exile(a, 1)]))
 }
 
@@ -1255,8 +1301,15 @@ fn expand_madness(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         None,
         vec![
             Instruction::May {
+                bind: None,
                 player: PlayerSelectorAST::Ref(ReferenceAST::Owner),
                 body: vec![Instruction::CastFrom {
+                    max_spells: None,
+                    max_mana_value: None,
+                    offer: None,
+                    spell_filter: None,
+                    exile_on_graveyard: None,
+                    spend_as: None,
                     objects: self_ref(),
                     without_paying: None,
                     alt_cost: Some(cost),

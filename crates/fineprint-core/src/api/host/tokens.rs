@@ -74,7 +74,13 @@ impl World {
                             pending.extend(then);
                             pending.extend(otherwise.iter().flatten());
                         }
-                        ForEach { body, .. }
+                        DealDamageGroup { body }
+                        | LibraryUntil { body, .. }
+                        | RandomTrial { body, .. }
+                        | FollowDamage { body, .. }
+                        | FollowMove { body, .. }
+                        | ChooseFrom { body, .. }
+                        | ForEach { body, .. }
                         | Repeat { body, .. }
                         | RepeatWhile { body, .. }
                         | May { body, .. }
@@ -86,6 +92,7 @@ impl World {
                         ReflexiveTrigger {
                             if_action_taken,
                             effect,
+                            ..
                         } => {
                             pending.extend(if_action_taken);
                             pending.extend(effect);
@@ -279,6 +286,7 @@ fn definition(
         leader_eligibility: None,
         legalities: BTreeMap::new(),
         digital_only: false,
+        sticker_sheet: None,
         related_tokens: None,
     };
     if let Some(mut other) = back {
@@ -549,6 +557,53 @@ impl World {
         }
     }
 
+    // CR 109.4c, 114.2–5. Reuse the generated definition store for
+    // deterministic identity, with no token marker or token creation event.
+    // Each command object gets its own timestamp, controller and abilities.
+    pub(super) fn give_emblems(
+        &mut self,
+        players: &[PlayerId],
+        abilities: &[AbilityAST],
+    ) -> Result<(), Interrupt> {
+        if players.is_empty() {
+            return Ok(());
+        }
+        let face = CardFaceDSL {
+            face_kind: FaceKind::Main,
+            name: String::new(),
+            mana_cost: None,
+            color_indicator: None,
+            card_types: vec![],
+            supertypes: vec![],
+            subtypes: vec![],
+            text: Default::default(),
+            abilities: abilities.to_vec(),
+            power: None,
+            toughness: None,
+            loyalty: None,
+            defense: None,
+            hand_modifier: None,
+            life_modifier: None,
+        };
+        let def = definition(LayoutBehavior::Normal, face, None)?;
+        for &owner in players {
+            let key = self.issue_token(def.clone())?;
+            let id = self
+                .zones
+                .create_object(
+                    &mut self.ids,
+                    key,
+                    owner,
+                    MoveRequest::new(ZoneKind::Command),
+                )
+                .map_err(|e| failure(e.to_string()))?;
+            self.game
+                .stamp_object(id, crate::layers::StampReason::EntersZone)
+                .map_err(|e| failure(e.to_string()))?;
+        }
+        self.rebuild_statics()
+    }
+
     fn issue_token(&mut self, def: CardDefinitionDSL) -> Result<CardId, ChoiceError> {
         let card = self
             .game
@@ -612,6 +667,7 @@ mod tests {
                 targets: None,
                 modes: None,
                 effect: vec![Instruction::Repeat {
+                    with_x: None,
                     times: ValueExpressionAST::Literal(2),
                     body: vec![Instruction::CreateToken {
                         token: TokenSource::Def("test.a".into()),
@@ -663,6 +719,7 @@ mod tests {
                     c,
                     &ctx,
                     &Instruction::CreateCopyToken {
+                        count: None,
                         of: ObjectSelectorAST::Ref(fineprint_dsl::expr::ReferenceAST::SelfRef),
                         except: None,
                     },
@@ -701,6 +758,7 @@ mod tests {
                 c,
                 &ctx,
                 &Instruction::CreateCopyToken {
+                    count: None,
                     of: ObjectSelectorAST::Ref(fineprint_dsl::expr::ReferenceAST::SelfRef),
                     except: None,
                 },

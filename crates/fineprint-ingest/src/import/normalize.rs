@@ -150,6 +150,8 @@ pub struct NormalizedCardRecord {
     pub mana_value: u64,
     /// Sorted copy of the source `keywords` (a cross-check set, never behavior).
     pub keywords: Vec<String>,
+    /// Sorted printed die faces for a Venue, absent if unspecified.
+    pub venue_lights: Option<Vec<u8>>,
     /// The raw `all_parts` entries.
     pub all_parts: Vec<RelatedPart>,
     /// Format → legality string, copied raw.
@@ -217,7 +219,7 @@ impl NormalizedCardRecord {
     /// order).
     #[must_use]
     pub fn to_json_value(&self) -> Value {
-        json!({
+        let mut record = json!({
             "cardDefId": self.card_def_id,
             "name": self.name,
             "layout": self.layout,
@@ -238,7 +240,11 @@ impl NormalizedCardRecord {
             "digitalOnly": self.digital_only,
             "rulesTextHash": self.rules_text_hash,
             "diagnostics": self.diagnostics.iter().map(|d| d.as_str()).collect::<Vec<_>>(),
-        })
+        });
+        if let Some(lights) = &self.venue_lights {
+            record["venueLights"] = json!(lights);
+        }
+        record
     }
 }
 
@@ -730,6 +736,33 @@ pub fn normalize_card(v: &Value) -> Result<NormalizedCardRecord, RejectReason> {
         diagnostics.insert(Diagnostic::ColorsMismatch);
     }
 
+    // CR 718. Printed lights belong to a single Venue, not to its
+    // rules text. Reject duplicate or invalid faces rather than emitting
+    // extra triggers or making an unlit number behave as lit.
+    let mut venue_lights = None;
+    if matches!(faces.as_slice(), [face] if face.card_types.iter().any(|t| t == "Artifact")
+        && face.subtypes.iter().any(|t| t == "Venue"))
+        && let Some(value) = o.get("attraction_lights").filter(|v| !v.is_null())
+    {
+        let invalid = || RejectReason::FieldType("attraction_lights");
+        let values = value
+            .as_array()
+            .filter(|v| (1..=6).contains(&v.len()))
+            .ok_or_else(invalid)?;
+        let mut lights = Vec::with_capacity(values.len());
+        for value in values {
+            let face = value
+                .as_u64()
+                .filter(|n| (1..=6).contains(n))
+                .ok_or_else(invalid)?;
+            lights.push(u8::try_from(face).map_err(|_| invalid())?);
+        }
+        lights.sort_unstable();
+        if lights.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(invalid());
+        }
+        venue_lights = Some(lights);
+    }
     let rules_text_hash = rules_text_hash(&faces);
     let digital_only = digital_only(digital, games.as_deref());
 
@@ -742,6 +775,7 @@ pub fn normalize_card(v: &Value) -> Result<NormalizedCardRecord, RejectReason> {
         source_color_identity,
         mana_value,
         keywords,
+        venue_lights,
         all_parts,
         legalities,
         game_changer,

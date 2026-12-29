@@ -287,6 +287,15 @@ impl World {
             && cast_mode == "BESTOW"
         {
             out.slots.push(TargetSlotAST {
+                x_bound: None,
+                single_graveyard: None,
+                per_opponent: None,
+                group: None,
+                total: None,
+                previous: None,
+                stack_kind: None,
+                stack_targets: None,
+                if_cost: None,
                 slot: 0,
                 min: 1,
                 max: 1,
@@ -316,6 +325,15 @@ impl World {
                 })
         {
             out.slots.push(TargetSlotAST {
+                x_bound: None,
+                single_graveyard: None,
+                per_opponent: None,
+                group: None,
+                total: None,
+                previous: None,
+                stack_kind: None,
+                stack_targets: None,
+                if_cost: None,
                 slot: 0,
                 min: 1,
                 max: 1,
@@ -1286,6 +1304,10 @@ impl CastState for World {
             .slots
             .iter()
             .map(|s| TargetSlotSpec {
+                distinct_groups: false,
+                constraint: None,
+                previous: None,
+                groups: Vec::new(),
                 min: s.min.into(),
                 max: s.max.into(),
                 candidates: self.script_candidates(&ctx, s, &script.effect, spell),
@@ -1562,6 +1584,9 @@ impl World {
         // CR 702.21a. The trigger refers to its original spell or ability.
         // Ability objects are cardless and so cannot be found by a zones query.
         if let Instruction::CounterSpell {
+            abilities: None,
+            destination: None,
+            generic_unless: None,
             objects: ObjectSelectorAST::Ref(ReferenceAST::Bound { var }),
             unless,
         } = &e.instructions[index]
@@ -1630,6 +1655,8 @@ impl World {
         }
         use fineprint_dsl::expr::ValueExpressionAST;
         if let Instruction::PutCounters {
+            maximum_total: None,
+            divided: None | Some(false),
             objects,
             kind,
             count: ValueExpressionAST::Memory(key),
@@ -1645,6 +1672,8 @@ impl World {
                 choices,
                 &ctx,
                 &Instruction::PutCounters {
+                    maximum_total: None,
+                    divided: None,
                     objects: objects.clone(),
                     kind: kind.clone(),
                     count: ValueExpressionAST::Literal(count),

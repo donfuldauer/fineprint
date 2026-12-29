@@ -302,6 +302,7 @@ fn req_dsl_015_registry_builtin_holds_frozen_ids() {
             key("native.copy.cast_copy_of_card", 1),
             key("native.damage.remove_all", 1),
             key("native.digital", 1),
+            key("native.game.result", 1),
             key("native.mana.add", 1),
             key("native.permanent.unattach", 1),
             key("native.subgame.start", 1),

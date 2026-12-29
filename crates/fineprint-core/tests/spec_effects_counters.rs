@@ -21,6 +21,8 @@ const COUNTER: Family = Family::Counter;
 
 fn put(objects: ObjectSelectorAST, kind: &str, n: i64) -> Instruction {
     Instruction::PutCounters {
+        maximum_total: None,
+        divided: None,
         objects,
         kind: kind.to_string(),
         count: lit(n),
@@ -185,6 +187,8 @@ fn req_dsl_010_cr_608_2h_put_counters_count_read_once() {
         attr: PlayerAttr::Counters("test.kind".to_string()),
     };
     let instr = Instruction::PutCounters {
+        maximum_total: None,
+        divided: None,
         objects: sel("x"),
         kind: "test.kind".to_string(),
         count,
@@ -1151,7 +1155,13 @@ fn req_dsl_010_counter_entry_rejects_other_families() {
             "CREATE_PREDEFINED_TOKEN",
         ),
         (Instruction::Populate, "POPULATE"),
-        (Instruction::Amass { n: lit(1) }, "AMASS"),
+        (
+            Instruction::Amass {
+                n: lit(1),
+                subtype: None,
+            },
+            "AMASS",
+        ),
         (Instruction::Incubate { n: lit(1) }, "INCUBATE"),
         (
             Instruction::Draw {

@@ -67,6 +67,7 @@ fn inline(v: Value, count: i64, modifiers: Option<Value>) -> Instruction {
 
 fn copy_of(except: Option<Value>) -> Instruction {
     Instruction::CreateCopyToken {
+        count: None,
         of: objs(),
         except: except.map(map),
     }
@@ -414,6 +415,7 @@ fn property_random_maps_never_panic() {
                 controller: None,
             },
             Instruction::CreateCopyToken {
+                count: None,
                 of: objs(),
                 except: Some(except),
             },
@@ -762,7 +764,10 @@ fn populate_several_asks() {
 // ---------------------------------------------------------------------------------------------
 
 fn amass(n: i64) -> Instruction {
-    Instruction::Amass { n: lit(n) }
+    Instruction::Amass {
+        n: lit(n),
+        subtype: None,
+    }
 }
 
 /// REQ-DSL-010 (CR 701.47a, CR 701.47d): without an Army, a 0/0 black Zombie Army token is
@@ -924,6 +929,8 @@ fn incubate_creates_incubator() {
 fn wrong_family_error_text() {
     let h = THost::new();
     let ins = Instruction::PutCounters {
+        maximum_total: None,
+        divided: None,
         objects: objs(),
         kind: "test.kind".to_owned(),
         count: lit(1),

@@ -89,7 +89,28 @@ pub(super) fn request(q: &PendingChoiceRequest) -> Value {
             slots,
             may_keep_illegal,
         } => {
-            json!({"mayKeepIllegal":may_keep_illegal,"slots":slots.iter().map(|s|json!({"min":s.min,"max":s.max,"legal":s.legal.iter().map(target).collect::<Vec<_>>(),"current":s.current.iter().map(target).collect::<Vec<_>>() })).collect::<Vec<_>>()})
+            json!({"mayKeepIllegal":may_keep_illegal,"slots":slots.iter().map(|s|{
+                let mut slot=json!({"min":s.min,"max":s.max,"legal":s.legal.iter().map(target).collect::<Vec<_>>(),"current":s.current.iter().map(target).collect::<Vec<_>>() });
+                use fineprint_core::choice::TargetConstraint;
+                match &s.constraint {
+                    Some(TargetConstraint::Group(kind)) => slot["group"]=json!(kind),
+                    Some(TargetConstraint::Total{metric,max,values}) => {
+                        slot["total"]=json!({"metric":metric,"max":max,"values":values.iter().map(|(t,n)|
+                            json!({"target":target(t),"value":n})).collect::<Vec<_>>()});
+                    }
+                    None => {}
+                }
+                if let Some(previous)=s.previous {
+                    slot["previous"] = json!(previous);
+                }
+                if s.distinct_groups {
+                    slot["distinctGroups"] = json!(true);
+                }
+                if !s.groups.is_empty() {
+                    slot["groups"]=json!(s.groups.iter().map(|g|g.iter().map(target).collect::<Vec<_>>()).collect::<Vec<_>>());
+                }
+                slot
+            }).collect::<Vec<_>>()})
         }
         P::DivideValue {
             total,

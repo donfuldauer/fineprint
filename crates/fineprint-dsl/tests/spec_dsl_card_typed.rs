@@ -135,6 +135,7 @@ fn definition(faces: Vec<CardFaceDSL>) -> CardDefinitionDSL {
         leader_eligibility: None,
         legalities,
         digital_only: false,
+        sticker_sheet: None,
         related_tokens: None,
     }
 }

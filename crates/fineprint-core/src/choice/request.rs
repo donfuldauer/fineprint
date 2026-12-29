@@ -256,6 +256,45 @@ impl CanonicalEncode for OrderDestination {
     }
 }
 
+/// An extra condition across the objects in a single target slot.
+/// Only public labels and values of offered targets reach the chooser.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum TargetConstraint {
+    /// Groups describe objects with this characteristic in common
+    /// (or distinct mana values when distinct_groups is true).
+    Group(fineprint_dsl::ability::TargetGroup),
+    /// The sum of the selected values may not exceed the maximum.
+    Total {
+        /// What each target contributes.
+        metric: fineprint_dsl::ability::TargetMetric,
+        /// Inclusive maximum evaluated at the announcement.
+        max: i64,
+        /// Numeric contribution of each offered target.
+        values: BTreeMap<ChoiceTarget, i64>,
+    },
+}
+
+impl CanonicalEncode for TargetConstraint {
+    fn encode_canonical(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::Group(g) => {
+                0u8.encode_canonical(out);
+                g.as_str().to_owned().encode_canonical(out);
+            }
+            Self::Total {
+                metric,
+                max,
+                values,
+            } => {
+                1u8.encode_canonical(out);
+                metric.as_str().to_owned().encode_canonical(out);
+                max.encode_canonical(out);
+                values.encode_canonical(out);
+            }
+        }
+    }
+}
+
 /// One target slot of a `CHOOSE_TARGETS` request (CR 601.2c).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TargetSlot {
@@ -267,14 +306,226 @@ pub struct TargetSlot {
     pub legal: Vec<ChoiceTarget>,
     /// The slot's current targets (for a copy that may keep them, CR 707.10c); empty otherwise.
     pub current: Vec<ChoiceTarget>,
+    /// When nonempty, a complete answer must fit in one of these groups.
+    pub groups: Vec<Vec<ChoiceTarget>>,
+    /// Require at most one selection from each group instead of one
+    /// common group for all selections.
+    pub distinct_groups: bool,
+    /// A shared characteristic, distinct mana values or a maximum total.
+    pub constraint: Option<TargetConstraint>,
+    /// The required relation to the preceding selection. Ownership
+    /// and control groups start with their player, then the objects.
+    pub previous: Option<fineprint_dsl::ability::PreviousTarget>,
 }
 
-fineprint_base::impl_canonical_struct!(TargetSlot {
-    min,
-    max,
-    legal,
-    current
-});
+impl CanonicalEncode for TargetSlot {
+    fn encode_canonical(&self, out: &mut Vec<u8>) {
+        self.min.encode_canonical(out);
+        self.max.encode_canonical(out);
+        if self.constraint.is_some()
+            || self.previous.is_some()
+            || self.distinct_groups
+            || !self.groups.is_empty()
+        {
+            // CR-138. A length escape followed by zero cannot prefix a
+            // normal vector. All ungrouped encodings remain unchanged.
+            u32::MAX.encode_canonical(out);
+            // CR-206. Both values are below the smallest length
+            // that uses the escape. Preserve CR-138's zero tag.
+            use fineprint_dsl::ability::PreviousTarget;
+            // CR-243. Keep both earlier tags exactly when absent.
+            let tag = match self.previous {
+                None => u64::from(self.distinct_groups),
+                Some(PreviousTarget::Different) => 2,
+                Some(PreviousTarget::OwnedBy) => 3,
+                Some(PreviousTarget::ControlledBy) => 4,
+            };
+            if let Some(constraint) = &self.constraint {
+                // CR-337. Tag 5 extends the grouped slot header. Leave
+                // previous requests byte-for-byte identical.
+                5u64.encode_canonical(out);
+                constraint.encode_canonical(out);
+            }
+            tag.encode_canonical(out);
+            self.groups.encode_canonical(out);
+        }
+        self.legal.encode_canonical(out);
+        self.current.encode_canonical(out);
+    }
+}
+
+impl TargetSlot {
+    /// CR 115.3, 601.2c. Check the final joint selection, after all
+    /// changes, using only the candidates provided with the request.
+    #[must_use]
+    pub fn follows(&self, prior: Option<&[ChoiceTarget]>, chosen: &[ChoiceTarget]) -> bool {
+        use fineprint_dsl::ability::PreviousTarget;
+        let Some(link) = self.previous else {
+            return self.compatible(chosen);
+        };
+        let Some([first]) = prior else {
+            return false;
+        };
+        if link == PreviousTarget::Different {
+            return !chosen.contains(first);
+        }
+        matches!(first, ChoiceTarget::Player(_))
+            && (chosen.is_empty()
+                || self
+                    .groups
+                    .iter()
+                    .any(|g| g.first() == Some(first) && chosen.iter().all(|t| g[1..].contains(t))))
+    }
+
+    /// Find a minimum joint choice. Dependent pairs never overlap,
+    /// so each anchor only needs to be tried against its own follower.
+    pub(crate) fn minimum_answer(slots: &[Self]) -> Option<Vec<Vec<ChoiceTarget>>> {
+        let mut answer = Vec::with_capacity(slots.len());
+        for (i, s) in slots.iter().enumerate() {
+            if s.previous.is_none() {
+                let v = s.minimum_targets();
+                if v.len() as u64 != s.min {
+                    return None;
+                }
+                answer.push(v);
+                continue;
+            }
+            let anchor = slots.get(i.checked_sub(1)?)?;
+            if anchor.min != 1 || anchor.max != 1 || anchor.previous.is_some() {
+                return None;
+            }
+            let (a, b) = anchor.legal.iter().find_map(|&t| {
+                let chosen: Vec<_> = s
+                    .legal
+                    .iter()
+                    .copied()
+                    .filter(|v| s.follows(Some(&[t]), &[*v]))
+                    .take(usize::try_from(s.min).unwrap_or(usize::MAX))
+                    .collect();
+                (chosen.len() as u64 == s.min && s.follows(Some(&[t]), &chosen))
+                    .then_some((t, chosen))
+            })?;
+            answer[i - 1] = vec![a];
+            answer.push(b);
+        }
+        Some(answer)
+    }
+
+    /// Whether these targets meet the joint restriction. Membership in
+    /// legal or current and the cardinality limits are checked separately.
+    #[must_use]
+    pub fn compatible(&self, chosen: &[ChoiceTarget]) -> bool {
+        if let Some(TargetConstraint::Total { max, values, .. }) = &self.constraint {
+            // Signed sums must preserve negative power (CR 107.1b).
+            let sum = chosen
+                .iter()
+                .try_fold(0i128, |sum, t| Some(sum + i128::from(*values.get(t)?)));
+            if sum.is_none_or(|n| n > i128::from(*max)) {
+                return false;
+            }
+        }
+        if self.distinct_groups {
+            let mut used = BTreeSet::new();
+            return chosen.iter().all(|target| {
+                self.groups
+                    .iter()
+                    .position(|g| g.contains(target))
+                    .is_some_and(|group| used.insert(group))
+            });
+        }
+        self.groups.is_empty()
+            || self
+                .groups
+                .iter()
+                .any(|g| chosen.iter().all(|t| g.contains(t)))
+    }
+
+    /// Remove prohibited and hidden candidates from the chooser's groups.
+    /// A group that cannot supply the minimum offers no legal targets.
+    pub(crate) fn constrain(mut self) -> Self {
+        if let Some(TargetConstraint::Total { values, max, .. }) = &mut self.constraint {
+            let permitted: BTreeSet<_> = self.legal.iter().chain(&self.current).copied().collect();
+            values.retain(|key, _| permitted.contains(key));
+            // A large positive value may still be selected with negative
+            // power. Reserve one slot for the candidate under test.
+            let mut negative: Vec<i64> = values.values().copied().filter(|n| *n < 0).collect();
+            negative.sort_unstable();
+            let other = negative
+                .into_iter()
+                .take(usize::try_from(self.max.saturating_sub(1)).unwrap_or(usize::MAX))
+                .map(i128::from)
+                .sum::<i128>();
+            self.legal.retain(|t| {
+                values
+                    .get(t)
+                    .is_some_and(|n| i128::from(*n) + other <= i128::from(*max))
+            });
+            let visible: BTreeSet<_> = self.legal.iter().chain(&self.current).copied().collect();
+            values.retain(|key, _| visible.contains(key));
+        }
+        if self.previous.is_some() {
+            let visible: BTreeSet<_> = self.legal.iter().chain(&self.current).copied().collect();
+            for group in &mut self.groups {
+                group.retain(|t| matches!(t, ChoiceTarget::Player(_)) || visible.contains(t));
+            }
+            self.groups.retain(|g| g.len() > 1);
+            return self;
+        }
+        if self.groups.is_empty() && !self.distinct_groups {
+            return self;
+        }
+        let visible: BTreeSet<_> = self.legal.iter().chain(&self.current).copied().collect();
+        for group in &mut self.groups {
+            group.retain(|t| visible.contains(t));
+            group.sort_unstable();
+            group.dedup();
+        }
+        self.groups
+            .retain(|g| !g.is_empty() && (self.distinct_groups || g.len() as u64 >= self.min));
+        self.groups.sort_unstable();
+        self.groups.dedup();
+        let viable: BTreeSet<_> = self.groups.iter().flatten().copied().collect();
+        self.legal.retain(|t| viable.contains(t));
+        let largest = if self.distinct_groups {
+            self.groups.len()
+        } else {
+            self.groups.iter().map(Vec::len).max().unwrap_or(0)
+        };
+        self.max = self.max.min(largest as u64);
+        if self.distinct_groups && self.max < self.min {
+            self.legal.clear();
+        }
+        self
+    }
+
+    /// Smallest legal selection in deterministic order for timeout.
+    #[must_use]
+    pub fn minimum_targets(&self) -> Vec<ChoiceTarget> {
+        if let Some(TargetConstraint::Total { values, .. }) = &self.constraint {
+            let mut sorted = self.legal.clone();
+            sorted.sort_by_key(|t| values.get(t).copied().unwrap_or(i64::MAX));
+            sorted.truncate(usize::try_from(self.min).unwrap_or(usize::MAX));
+            return sorted;
+        }
+        if self.distinct_groups {
+            return self
+                .groups
+                .iter()
+                .filter_map(|g| g.first().copied())
+                .take(usize::try_from(self.min).unwrap_or(usize::MAX))
+                .collect();
+        }
+        let pool = if self.previous.is_some() {
+            &self.legal
+        } else {
+            self.groups.first().unwrap_or(&self.legal)
+        };
+        pool.iter()
+            .take(usize::try_from(self.min).unwrap_or(usize::MAX))
+            .copied()
+            .collect()
+    }
+}
 
 /// The value domain of a `CHOOSE_OPTION_OR_VALUE` request.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -1042,6 +1293,17 @@ impl PendingChoiceRequest {
                     let mut allowed = slot.legal.clone();
                     if *may_keep_illegal {
                         allowed.extend(slot.current.iter().copied());
+                    }
+                    let prior = i.checked_sub(1).map(|j| targets[j].as_slice());
+                    let unchanged = *may_keep_illegal
+                        && slot.previous.is_some()
+                        && *chosen == slot.current
+                        && i > 0
+                        && targets[i - 1] == slots[i - 1].current;
+                    if !unchanged && !slot.follows(prior, chosen) {
+                        return Err(format!(
+                            "slot {i}: the chosen targets do not belong to one group"
+                        ));
                     }
                     check_distinct_subset(chosen, &allowed, |t| t.to_string(), "legal targets")
                         .map_err(|e| format!("slot {i}: {e}"))?;

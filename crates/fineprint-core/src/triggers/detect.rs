@@ -90,6 +90,13 @@ pub trait TriggerEnv {
         *reference == ReferenceAST::Controller && player == reg.controller
     }
 
+    /// Whether this source actually dealt positive damage to this particular
+    /// object earlier this turn (CR 120.8, 400.7). Events without history
+    /// cannot witness a match.
+    fn damaged_by_this_turn(&self, _view: StateView, _source: ObjectId, _object: ObjectId) -> bool {
+        false
+    }
+
     /// Does a [`FilterValue::Predicate`] filter hold? `field` is the event field under test
     /// (`None` if the event lacks it).
     fn predicate_holds(
@@ -220,6 +227,8 @@ fn is_player_reference(sel: &ObjectSelectorAST) -> bool {
                 | R::ActivePlayer
                 | R::DefendingPlayer
                 | R::ThatPlayer
+                | R::ControllerOf { .. }
+                | R::OwnerOf { .. }
                 | R::EachOpponent
         )
     )
@@ -271,6 +280,13 @@ fn matches(
     };
     filters.iter().all(|(key, want)| match want {
         FilterValue::Any => true,
+        FilterValue::Bool(true)
+            if key == "withoutDying" && matcher.kind == EventKind::LeavesBattlefield =>
+        {
+            use fineprint_dsl::expr::Zone;
+            matches!(event.fields.get("to"), Some(EventField::Value(FilterValue::Zone(to)))
+                if !matches!(to, Zone::Battlefield | Zone::Graveyard))
+        }
         FilterValue::Predicate(p) => env.predicate_holds(view, reg, p, event.fields.get(key)),
         FilterValue::Bool(_)
         | FilterValue::Int(_)
@@ -529,6 +545,10 @@ pub(crate) fn detect_in_scope(
                 let player = match er.matcher.batch_by {
                     None => None,
                     // CR 603.2c: "a player ..." is no event of an occurrence without a player.
+                    Some(BatchBy::AttackingPlayer) => match event.fields.get("attackingPlayer") {
+                        Some(EventField::Player(player)) => Some(*player),
+                        _ => continue,
+                    },
                     Some(BatchBy::Player) => match event.affected_player() {
                         Some(p) => Some(p),
                         None => continue,

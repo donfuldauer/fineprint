@@ -306,6 +306,7 @@ mod tests {
         let mut deck = DeckSubmission {
             main: vec![],
             sideboard: vec![],
+            sticker_sheets: Vec::new(),
             command_zone: catalog.0.keys().cloned().collect(),
         };
         assert!(ext_carnival::validate(&deck, &catalog).is_ok());

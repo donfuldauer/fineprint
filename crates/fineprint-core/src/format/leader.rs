@@ -307,6 +307,7 @@ mod tests {
                 })
                 .collect(),
             sideboard: vec![],
+            sticker_sheets: Vec::new(),
             command_zone: vec!["test.a".into(), "test.b".into()],
         };
         data.0[0].color_identity = ColorBitmask::RED;

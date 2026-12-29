@@ -35,6 +35,42 @@ impl TimingContext {
         self.active_player == Some(self.player)
     }
 
+    /// CR 117.1b, 602.1b, 602.5d–e, 605.3a. The action menu and
+    /// the activation itself enforce the same printed timing restrictions.
+    pub(crate) fn activation_requirement(
+        &self,
+        timing: ActivationTiming,
+    ) -> Option<TimingRequirement> {
+        use ActivationTiming as T;
+        use TimingRequirement as R;
+        let own = self.is_own_turn();
+        // CR 800.4j. A departed active player leaves no opponent's turn.
+        let opponent = self.active_player.is_some() && !own;
+        let upkeep = self.phase == Some(Phase::Beginning) && self.step == Some(Step::Upkeep);
+        let combat = |step| self.in_combat() && self.step == Some(step);
+        let allowed = match timing {
+            T::Instant => return None,
+            T::Sorcery => return (!self.sorcery_timing()).then_some(R::SorceryTiming),
+            T::YourTurn => return (!own).then_some(R::OwnTurn),
+            T::OpponentTurn => return (!opponent).then_some(R::OpponentTurn),
+            T::CombatOnly => return (!self.in_combat()).then_some(R::Combat),
+            T::YourUpkeep => own && upkeep,
+            T::YourDraw => {
+                own && self.phase == Some(Phase::Beginning) && self.step == Some(Step::Draw)
+            }
+            T::OpponentUpkeep => opponent && upkeep,
+            T::Upkeep => upkeep,
+            T::YourTurnBeforeAttackers => {
+                own && (matches!(self.phase, Some(Phase::Beginning | Phase::PrecombatMain))
+                    || combat(Step::BeginningOfCombat))
+            }
+            T::DeclareAttackers => combat(Step::DeclareAttackers),
+            T::DeclareBlockers => combat(Step::DeclareBlockers),
+            T::EndOfCombat => combat(Step::EndOfCombat),
+        };
+        (!allowed).then_some(R::ActivationWindow(timing))
+    }
+
     /// Whether the phase is a main phase (precombat or postcombat).
     #[must_use]
     pub fn is_main_phase(&self) -> bool {
@@ -192,6 +228,13 @@ pub struct SpecialCandidate {
 pub trait ActionHost {
     /// The rule set of pass B (the rule effects in force).
     fn rule_set(&self) -> &RuleSet;
+    /// Whether the proposed ability specifically costs the tap symbol
+    /// (CR 107.5, 602.5). Summoning sickness also checks the untap symbol,
+    /// so `requires_tap_symbol` alone cannot answer this narrower question.
+    /// A host without access to the ability cost cannot apply that filter.
+    fn activation_has_tap(&self, _candidate: &AbilityCandidate) -> bool {
+        false
+    }
     /// Whether the optional `"objects"` selector of a cast or play permission admits playing
     /// `object` with this face: as a spell cast in `cast_mode`, or as a land when that is `None`
     /// (CR 601.3b). A host without characteristics cannot judge a selector and admits only
@@ -285,6 +328,8 @@ pub enum TimingRequirement {
     OpponentTurn,
     /// The combat phase.
     Combat,
+    /// A printed upkeep or combat activation window (CR 602.1b).
+    ActivationWindow(ActivationTiming),
     /// The card could begin to be cast (CR 116.2f).
     CouldBeginToCast,
 }

@@ -225,6 +225,8 @@ fn req_api_002_instructions_and_cleanup() {
         for (ins, n) in [
             (
                 Instruction::PutCounters {
+                    maximum_total: None,
+                    divided: None,
                     objects: objects.clone(),
                     kind: "charge".into(),
                     count: count.clone(),
@@ -251,6 +253,11 @@ fn req_api_002_instructions_and_cleanup() {
             recipients: None,
             amount: Some(ValueExpressionAST::Literal(1)),
             combat_only: None,
+            choose_source: None,
+            next_time: None,
+            live_groups: None,
+            include_controller: None,
+            gain_prevented_life: None,
         };
         w.instruction(c, &ctx, &prevent).expect("prevent");
         assert_eq!(w.replacements.len(), 1);
@@ -264,6 +271,7 @@ fn req_api_002_instructions_and_cleanup() {
         let exiled = w.zones.contents(ZoneId::Exile)[0];
         face_mut(w, exiled).card_types = vec!["Land".into()];
         let grant = Instruction::PlayPermissionGrant {
+            exile_on_graveyard: None,
             objects: serde_json::from_value(json!({"zones":["EXILE"]})).expect("selector"),
             duration: DurationAST::UntilEndOfTurn,
             who: PlayerSelectorAST::Ref(ReferenceAST::Controller),
@@ -733,6 +741,7 @@ fn req_sub_001_copy_tokens_and_amass() {
             c,
             &ctx,
             &Instruction::Amass {
+                subtype: None,
                 n: ValueExpressionAST::Literal(2),
             },
         )
@@ -746,6 +755,7 @@ fn req_sub_001_copy_tokens_and_amass() {
         );
         assert_eq!(w.events.markers().counter(id, "+1/+1"), 2);
         let copy = Instruction::CreateCopyToken {
+            count: None,
             of: ObjectSelectorAST::Ref(ReferenceAST::SelfRef),
             except: Some(
                 [
@@ -825,6 +835,8 @@ fn req_sub_002_live_move_and_proliferate() {
                 c,
                 &ctx,
                 &Instruction::PutCounters {
+                    maximum_total: None,
+                    divided: None,
                     objects: from,
                     kind: "charge".into(),
                     count: ValueExpressionAST::Literal(3),
@@ -1008,6 +1020,9 @@ fn req_api_002_counter_unless_paid() {
     let mut ctx = environment::context(P2, source);
     ctx.targets.push(Some(Referent::Object(spell)));
     let counter = Instruction::CounterSpell {
+        abilities: None,
+        destination: None,
+        generic_unless: None,
         objects: ObjectSelectorAST::Ref(ReferenceAST::Target { slot: 0 }),
         unless: Some(vec![CostAST::PayLife {
             amount: ValueExpressionAST::Literal(2),
@@ -1114,6 +1129,7 @@ fn req_layer_001_token_copy_face_down_profile() {
             c,
             &environment::context(P1, id),
             &Instruction::CreateCopyToken {
+                count: None,
                 of: ObjectSelectorAST::Ref(ReferenceAST::SelfRef),
                 except: None,
             },
@@ -1164,6 +1180,7 @@ fn req_dsl_010_link_created_tokens() {
             c,
             &ctx,
             &Instruction::CreateCopyToken {
+                count: None,
                 of: ObjectSelectorAST::Ref(ReferenceAST::SelfRef),
                 except: Some([("rememberAs".into(), json!("made"))].into()),
             },

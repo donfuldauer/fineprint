@@ -192,6 +192,7 @@ pub(super) fn candidate(
             })
             .collect(),
         digital_only: record.digital_only,
+        sticker_sheet: None,
         related_tokens: None,
     };
     Ok(Parsed {

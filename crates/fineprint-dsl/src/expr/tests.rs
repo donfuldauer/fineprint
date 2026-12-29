@@ -244,7 +244,7 @@ pub(crate) fn gen_pred(rng: &mut Pcg64Dxsm, depth: u32) -> PredicateAST {
 /// A generated history query of at most `depth` nested levels.
 pub(crate) fn gen_history(rng: &mut Pcg64Dxsm, depth: u32) -> HistoryQuery {
     let d = depth.saturating_sub(1);
-    match pick(rng, 6) {
+    match pick(rng, 8) {
         0 => HistoryQuery::SpellsCastThisTurn {
             player: (pick(rng, 2) == 0).then(|| gen_player(rng)),
             condition: (pick(rng, 2) == 0).then(|| gen_pred(rng, d)),
@@ -259,6 +259,12 @@ pub(crate) fn gen_history(rng: &mut Pcg64Dxsm, depth: u32) -> HistoryQuery {
             player: gen_player(rng),
         },
         4 => HistoryQuery::CreaturesDiedThisTurn {
+            condition: (pick(rng, 2) == 0).then(|| gen_pred(rng, d)),
+        },
+        5 => HistoryQuery::PermanentsEnteredThisTurn {
+            condition: (pick(rng, 2) == 0).then(|| gen_pred(rng, d)),
+        },
+        6 => HistoryQuery::PermanentsSacrificedThisTurn {
             condition: (pick(rng, 2) == 0).then(|| gen_pred(rng, d)),
         },
         _ => HistoryQuery::ManaSpentToCast {
@@ -668,6 +674,14 @@ fn req_dsl_003_player_selector_forms() {
     assert_eq!(
         accept::<PlayerSelectorAST>(r#"{"players":"TEAMMATES"}"#),
         PlayerSelectorAST::Players(PlayerGroup::Teammates)
+    );
+    assert_eq!(
+        accept::<PlayerSelectorAST>(r#"{"players":"PLAYER_ON_LEFT"}"#),
+        PlayerSelectorAST::Players(PlayerGroup::PlayerOnLeft)
+    );
+    assert_eq!(
+        accept::<PlayerSelectorAST>(r#"{"players":"PLAYER_ON_RIGHT"}"#),
+        PlayerSelectorAST::Players(PlayerGroup::PlayerOnRight)
     );
     for doc in [
         r#"{}"#,
@@ -1119,10 +1133,42 @@ fn req_dsl_003_value_variants() {
             "{{\"MATH\":{{\"op\":\"{op}\",\"lhs\":\"X\",\"rhs\":{{\"LITERAL\":2}}}}}}"
         ));
     }
+    for op in AggregateOp::ALL {
+        for attr in AggregateAttr::ALL {
+            let mut doc = serde_json::json!({"AGGREGATE":{"op":op,"attr":attr,"selector":{"zones":["GRAVEYARD"]}}});
+            if doc["AGGREGATE"]["attr"] == "MANA_SYMBOLS" {
+                doc["AGGREGATE"]["color"] = json!({"name":"blue"});
+            }
+            let v: ValueExpressionAST = accept(&doc.to_string());
+            assert_eq!(v.name(), "AGGREGATE");
+        }
+    }
     for attr in DistinctAttr::ALL {
         accept::<ValueExpressionAST>(&format!(
             "{{\"DISTINCT\":{{\"attr\":\"{attr}\",\"selector\":{{\"pred\":\"IS_CARD_OR_TOKEN\"}}}}}}"
         ));
+    }
+}
+
+/// REQ-DSL-003. A counter name is optional only for a counter aggregate.
+#[test]
+fn req_dsl_003_counter_aggregate_round_trip() {
+    let doc = serde_json::json!({"AGGREGATE":{"op":"SUM","attr":"COUNTERS","counterKind":"test","selector":{"zones":["BATTLEFIELD"]}}});
+    let mut value: ValueExpressionAST = accept(&doc.to_string());
+    assert_eq!(serde_json::to_value(&value).unwrap(), doc);
+    if let ValueExpressionAST::Aggregate { attr, .. } = &mut value {
+        *attr = AggregateAttr::Power;
+    }
+    assert!(serde_json::to_value(value).is_err());
+    for (attr, kind) in [
+        ("POWER", serde_json::json!("test")),
+        ("COUNTERS", serde_json::json!("")),
+        ("COUNTERS", serde_json::Value::Null),
+    ] {
+        let mut bad = doc.clone();
+        bad["AGGREGATE"]["attr"] = serde_json::json!(attr);
+        bad["AGGREGATE"]["counterKind"] = kind;
+        reject::<ValueExpressionAST>(&bad.to_string());
     }
 }
 
@@ -1136,6 +1182,7 @@ fn req_dsl_003_value_attrs() {
         (r#""LOYALTY""#, ObjectAttr::Loyalty),
         (r#""DEFENSE""#, ObjectAttr::Defense),
         (r#""COLOR_COUNT""#, ObjectAttr::ColorCount),
+        (r#""BLOCKER_COUNT""#, ObjectAttr::BlockerCount),
         (
             r#"{"COUNTERS":"test_counter"}"#,
             ObjectAttr::Counters("test_counter".into()),
@@ -1217,6 +1264,14 @@ fn req_dsl_003_history_variants() {
             r#"{"CARDS_DRAWN_THIS_TURN":{"player":{"players":"ALL_PLAYERS"}}}"#,
         ),
         (
+            "PERMANENTS_SACRIFICED_THIS_TURN",
+            r#"{"PERMANENTS_SACRIFICED_THIS_TURN":{}}"#,
+        ),
+        (
+            "PERMANENTS_SACRIFICED_THIS_TURN",
+            r#"{"PERMANENTS_SACRIFICED_THIS_TURN":{"where":{"pred":"IS_TOKEN"}}}"#,
+        ),
+        (
             "CREATURES_DIED_THIS_TURN",
             r#"{"CREATURES_DIED_THIS_TURN":{}}"#,
         ),
@@ -1247,6 +1302,8 @@ fn req_dsl_003_history_variants() {
         r#"{"SPELLS_CAST_THIS_TURN":{"player":null}}"#,
         r#"{"SPELLS_CAST_THIS_TURN":{"where":null}}"#,
         r#"{"SPELLS_CAST_THIS_TURN":{"condition":{"pred":"TAPPED"}}}"#,
+        r#"{"PERMANENTS_SACRIFICED_THIS_TURN":{"player":{"ref":"CONTROLLER"}}}"#,
+        r#"{"PERMANENTS_SACRIFICED_THIS_TURN":{"where":null}}"#,
         r#"{"CREATURES_DIED_THIS_TURN":{"player":{"ref":"CONTROLLER"}}}"#,
         r#"{"LIFE_LOST_THIS_TURN":{"player":{"ref":"CONTROLLER"},"where":{"pred":"TAPPED"}}}"#,
         r#"{"SPELLS_CAST_THIS_TURN":null}"#,
@@ -1285,6 +1342,11 @@ fn req_dsl_003_value_rejections() {
         r#"{"MATH":{"op":"POW","lhs":"X","rhs":"X"}}"#,
         r#"{"MATH":{"op":"DIV","lhs":"X","rhs":"X"}}"#,
         r#"{"MATH":{"op":"ADD","lhs":"X","rhs":"X","extra":"X"}}"#,
+        r#"{"AGGREGATE":{"attr":"LIFE","op":"MAX","selector":{"zones":["HAND"]}}}"#,
+        r#"{"AGGREGATE":{"attr":"POWER","op":"AVG","selector":{"zones":["HAND"]}}}"#,
+        r#"{"AGGREGATE":{"attr":"POWER","op":"MAX"}}"#,
+        r#"{"AGGREGATE":{"attr":"POWER","selector":{"zones":["HAND"]}}}"#,
+        r#"{"AGGREGATE":{"attr":"POWER","op":"MAX","selector":{"zones":["HAND"]},"extra":1}}"#,
         r#"{"DISTINCT":{"attr":"LIFE","selector":{"zones":["HAND"]}}}"#,
         r#"{"DISTINCT":{"attr":"COLOR"}}"#,
         r#"{"HISTORY":{}}"#,
@@ -1577,4 +1639,122 @@ fn req_dsl_003_mutated_documents_never_panic() {
             }
         }
     }
+}
+
+/// REQ-DSL-003. Object relations retain the complete reference, at a bounded depth.
+#[test]
+fn req_dsl_003_related_player() {
+    let who = accept::<ReferenceAST>(r#"{"ref":"CONTROLLER_OF","of":{"ref":"TARGET","slot":3}}"#);
+    assert_eq!(
+        who,
+        ReferenceAST::ControllerOf {
+            of: Box::new(ReferenceAST::Target { slot: 3 })
+        }
+    );
+    let owner = accept::<ReferenceAST>(r#"{"ref":"OWNER_OF","of":{"ref":"BOUND","var":"$x"}}"#);
+    assert_eq!(
+        owner,
+        ReferenceAST::OwnerOf {
+            of: Box::new(ReferenceAST::Bound { var: "$x".into() })
+        }
+    );
+    for invalid in [
+        json!({"ref":"OWNER_OF"}),
+        json!({"ref":"OWNER_OF","of":null}),
+        json!({"ref":"CONTROLLER_OF","of":{"ref":"TARGET"}}),
+        json!({"ref":"CONTROLLER_OF","of":{"ref":"CONTROLLER"}}),
+        json!({"ref":"CONTROLLER_OF","of":{"ref":"OWNER_OF","of":{"ref":"SELF"}}}),
+        json!({"ref":"OWNER_OF","of":{"ref":"TARGET","slot":2,"extra":0}}),
+    ] {
+        assert!(serde_json::from_value::<ReferenceAST>(invalid).is_err());
+    }
+    assert!(serde_json::to_value(ReferenceAST::OwnerOf { of: Box::new(who) }).is_err());
+}
+
+/// REQ-DSL-003. Attack destinations apply to an individual object.
+#[test]
+fn req_dsl_003_attack_target_of() {
+    let recipient = accept::<ReferenceAST>(
+        r#"{"ref":"ATTACK_TARGET_OF","of":{"ref":"BOUND","var":"$attacker"}}"#,
+    );
+    assert_eq!(
+        recipient,
+        ReferenceAST::AttackTargetOf {
+            of: Box::new(ReferenceAST::Bound {
+                var: "$attacker".into()
+            })
+        }
+    );
+    for invalid in [
+        json!({"ref":"ATTACK_TARGET_OF"}),
+        json!({"ref":"ATTACK_TARGET_OF","of":{"ref":"CONTROLLER"}}),
+        json!({"ref":"ATTACK_TARGET_OF","of":{"ref":"ATTACK_TARGET_OF","of":{"ref":"SELF"}}}),
+    ] {
+        assert!(serde_json::from_value::<ReferenceAST>(invalid).is_err());
+    }
+}
+
+/// REQ-DSL-003. A blocking relation requires an object.
+#[test]
+fn req_dsl_003_blocked_and_participants() {
+    assert_eq!(
+        accept::<PredicateAST>(r#"{"pred":"BLOCKED"}"#),
+        PredicateAST::Blocked
+    );
+    for (name, expected) in [
+        (
+            "BLOCKS",
+            PredicateAST::Blocks {
+                reference: ReferenceAST::SelfRef,
+            },
+        ),
+        (
+            "BLOCKED_BY",
+            PredicateAST::BlockedBy {
+                reference: ReferenceAST::SelfRef,
+            },
+        ),
+    ] {
+        let v = json!({"pred":name,"ref":"SELF"});
+        assert_eq!(
+            serde_json::from_value::<PredicateAST>(v.clone()).unwrap(),
+            expected
+        );
+        assert_eq!(serde_json::to_value(expected).unwrap(), v);
+        assert!(
+            serde_json::from_value::<PredicateAST>(json!({"pred":name,"ref":"CONTROLLER"}))
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn req_dsl_003_attack_subject_requires_a_player_selector() {
+    for name in ["ATTACKING_PLAYER", "ATTACKING_LUMINARY"] {
+        let input = json!({"pred":name,"player":{"ref":"EACH_OPPONENT"}});
+        accept::<PredicateAST>(&input.to_string());
+        for bad in [
+            json!({"pred":name}),
+            json!({"pred":name, "player":{"ref":"NOT_A_REFERENCE"}}),
+            json!({"pred":name, "player":{"ref":"CONTROLLER"}, "target":true}),
+        ] {
+            reject::<PredicateAST>(&bad.to_string());
+        }
+    }
+}
+
+#[test]
+fn req_dsl_003_mana_symbol_filters_keep_qualifiers_typed() {
+    for symbol in ["{X}", "{U}", "{U/R}", "{2/R}", "{R/P}"] {
+        accept::<PredicateAST>(&json!({"pred":"HAS_MANA_SYMBOL","symbol":symbol}).to_string());
+    }
+    for bad in ["", "{U}{R}", "{T}", " U ", "blue", "{01}"] {
+        reject::<PredicateAST>(&json!({"pred":"HAS_MANA_SYMBOL","symbol":bad}).to_string());
+    }
+    let mut doc = json!({"AGGREGATE":{"op":"SUM","attr":"MANA_SYMBOLS","selector":{"zones":["BATTLEFIELD"]}}});
+    reject::<ValueExpressionAST>(&doc.to_string());
+    doc["AGGREGATE"]["color"] = json!({"name":"red"});
+    accept::<ValueExpressionAST>(&doc.to_string());
+    doc["AGGREGATE"]["attr"] = json!("MANA_VALUE");
+    reject::<ValueExpressionAST>(&doc.to_string());
 }

@@ -208,10 +208,33 @@ pub(super) fn drive_native(
             })?;
         }
         "native.turn.extra_phase" if has(&["after", "phase"]) => {
-            let after = serde_json::from_value(params["after"].clone()).map_err(|_| invalid())?;
+            use crate::events::Phase;
             let phase = serde_json::from_value(params["phase"].clone()).map_err(|_| invalid())?;
+            let relative = params["after"]
+                .as_str()
+                .filter(|s| matches!(*s, "CURRENT" | "THIS_MAIN" | "THIS_COMBAT"));
+            let concrete = if relative.is_none() {
+                Some(serde_json::from_value(params["after"].clone()).map_err(|_| invalid())?)
+            } else {
+                None
+            };
             choices.edit_turn(|plan, _| {
-                plan.add_extra_phase(after, phase, Some(call.controller));
+                if let Some(after) = concrete {
+                    plan.add_extra_phase(after, phase, Some(call.controller));
+                } else if let Some(current) = plan.current_phase() {
+                    // CR 500.8, 500.10a. “There is” adds to the current
+                    // turn, even on another player's turn. Never look ahead.
+                    let here = match relative {
+                        Some("THIS_MAIN") => {
+                            matches!(current, Phase::PrecombatMain | Phase::PostcombatMain)
+                        }
+                        Some("THIS_COMBAT") => current == Phase::Combat,
+                        _ => true,
+                    };
+                    if here {
+                        plan.add_extra_phase(current, phase, None);
+                    }
+                }
                 Ok(())
             })?;
         }

@@ -256,6 +256,22 @@ fn req_dsl_014_hexproof_opponent_scope() {
     );
 }
 
+/// REQ-DSL-014. CR 702.11d. A restriction by ability kind leaves
+/// the source characteristics unconstrained.
+#[test]
+fn req_dsl_014_hexproof_from_abilities_only() {
+    let e = expand(&kw(
+        "test.shy_1_1",
+        "HEXPROOF",
+        json!({"abilitiesOnly":true}),
+    ));
+    assert_eq!(
+        rules_json(&e),
+        vec![json!({"kind":"TARGETING_RULE","keyword":"HEXPROOF",
+            "sources":"OPPONENTS","sourceKind":"ABILITY"})]
+    );
+}
+
 /// REQ-DSL-014; CR 702.11d, 702.11f, 702.11h: hexproof from two qualities is two separate
 /// abilities, each restricted to its quality (canonical selector text); a repeated quality is
 /// redundant.
@@ -456,6 +472,9 @@ fn req_dsl_014_ward_trigger() {
     assert_eq!(
         t.effect,
         vec![Instruction::CounterSpell {
+            abilities: None,
+            destination: None,
+            generic_unless: None,
             objects: ObjectSelectorAST::Ref(ReferenceAST::Bound {
                 var: "$wardTarget".to_owned()
             }),

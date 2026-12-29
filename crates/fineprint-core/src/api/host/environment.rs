@@ -159,6 +159,9 @@ impl InterpEnv for World {
     fn has_max_speed(&self, p: PlayerId) -> bool {
         self.interp_env().has_max_speed(p)
     }
+    fn event_log(&self) -> Option<&crate::events::EventLog> {
+        Some(self.events.log())
+    }
     fn history(&self) -> &History {
         self.events.history()
     }

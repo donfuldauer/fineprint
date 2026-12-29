@@ -68,10 +68,12 @@ fn dispatch<H: EffectHost>(
     instruction: &Instruction,
 ) -> Result<(), Interrupt> {
     match instruction {
+        Instruction::DealDamageGroup { body } => damage_group(host, choices, ctx, body),
         Instruction::DealDamage {
             source,
             recipients,
             amount,
+            unpreventable,
             divided,
             choice,
         } => deal_damage(
@@ -81,6 +83,7 @@ fn dispatch<H: EffectHost>(
             source,
             recipients,
             amount,
+            *unpreventable == Some(true),
             *divided == Some(true),
             choice.as_ref(),
         ),
@@ -93,12 +96,26 @@ fn dispatch<H: EffectHost>(
             change_life(host, choices, ctx, player, amount, -1)
         }
         Instruction::SetLife { player, amount } => set_life(host, choices, ctx, player, amount),
+        Instruction::RedirectDamage {
+            from,
+            to,
+            duration,
+            amount,
+        } => redirect_damage(host, ctx, from, to, duration, amount.as_ref()),
+        Instruction::ExchangeLife { first, second } => {
+            exchange_life(host, choices, ctx, first, second)
+        }
         Instruction::Prevent {
             duration,
             source,
             recipients,
             amount,
             combat_only,
+            choose_source: _,
+            next_time: _,
+            live_groups: _,
+            include_controller: _,
+            gain_prevented_life: _,
         } => prevent(
             host,
             ctx,
@@ -119,9 +136,9 @@ fn dispatch<H: EffectHost>(
             choice,
         } => sacrifice(host, choices, ctx, player, selector, count, choice.as_ref()),
         Instruction::Regenerate { objects } => regenerate(host, ctx, objects),
-        Instruction::CounterSpell { objects, unless } => {
-            counter_spell(host, choices, ctx, objects, unless.as_deref())
-        }
+        Instruction::CounterSpell {
+            objects, unless, ..
+        } => counter_spell(host, choices, ctx, objects, unless.as_deref()),
         other => Err(wrong_family("damage, life and removal", other.name())),
     }
 }
@@ -316,6 +333,7 @@ fn deal_damage<H: EffectHost>(
     source: &ObjectSelectorAST,
     recipients: &EventSubject,
     amount: &ValueExpressionAST,
+    unpreventable: bool,
     divided: bool,
     spec: Option<&ChoiceSpec>,
 ) -> Result<(), Interrupt> {
@@ -331,7 +349,7 @@ fn deal_damage<H: EffectHost>(
     if amount <= 0 || targets.is_empty() {
         return Ok(());
     }
-    let events = if divided {
+    let events: Vec<GameEvent> = if divided {
         let total = u64::try_from(amount).unwrap_or(0);
         // CR 601.2d: each recipient receives at least 1, so at most `amount` recipients.
         targets.truncate(usize::try_from(total).unwrap_or(usize::MAX));
@@ -365,7 +383,73 @@ fn deal_damage<H: EffectHost>(
             .map(|t| damage_event(&src, controller, t, amount))
             .collect()
     };
-    emit_events(host, choices, events)?;
+    if unpreventable && !events.is_empty() {
+        host.emit_unpreventable(choices, EventBatch::from_events(events))?;
+    } else {
+        emit_events(host, choices, events)?;
+    }
+    Ok(())
+}
+
+/// CR 120.2b, 608.2h, 700.1. Determine every part before applying
+/// replacements or changing the state. Keep the order of first appearance
+/// while combining simultaneous damage from the same source to one target.
+fn damage_group<H: EffectHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    body: &[Instruction],
+) -> Result<(), Interrupt> {
+    let unpreventable = matches!(
+        body.first(),
+        Some(Instruction::DealDamage {
+            unpreventable: Some(true),
+            ..
+        })
+    );
+    if body.len() < 2 {
+        return Err(super::unsupported("incomplete grouped damage"));
+    }
+    let mut events: Vec<GameEvent> = Vec::new();
+    let mut indices = std::collections::BTreeMap::new();
+    for part in body {
+        let Instruction::DealDamage {
+            source,
+            recipients,
+            amount,
+            divided: None | Some(false),
+            choice: None,
+            unpreventable: forced,
+        } = part
+        else {
+            return Err(super::unsupported("invalid grouped assignment"));
+        };
+        if (*forced == Some(true)) != unpreventable {
+            return Err(super::unsupported("mixed grouped prevention"));
+        }
+        let Some(src) = first_view(host, ctx, source)? else {
+            continue;
+        };
+        let damage = value_of(host, ctx, amount)?;
+        if damage <= 0 {
+            continue;
+        }
+        let controller = src.controller.unwrap_or(ctx.controller);
+        for target in damage_recipients(host, ctx, recipients)? {
+            let index = indices.entry((src.id, target)).or_insert_with(|| {
+                events.push(damage_event(&src, controller, target, 0));
+                events.len() - 1
+            });
+            if let GameEvent::Damage { amount, .. } = &mut events[*index] {
+                *amount = amount.saturating_add(damage);
+            }
+        }
+    }
+    if unpreventable && !events.is_empty() {
+        host.emit_unpreventable(choices, EventBatch::from_events(events))?;
+    } else {
+        emit_events(host, choices, events)?;
+    }
     Ok(())
 }
 
@@ -518,6 +602,60 @@ fn change_life<H: EffectHost>(
     Ok(())
 }
 
+/// CR 701.12a,c. Test both directions before creating either event.
+/// Replacements then apply normally to the simultaneous gain and loss.
+fn exchange_life<H: EffectHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    first: &PlayerSelectorAST,
+    second: &PlayerSelectorAST,
+) -> Result<(), Interrupt> {
+    use fineprint_dsl::expr::ReferenceAST;
+    let a = players_of(host, ctx, first)?;
+    let b = players_of(host, ctx, second)?;
+    let participants = match (a.as_slice(), b.as_slice()) {
+        ([x], [y]) => in_apnap_order(env(host), &[*x, *y]),
+        ([_, _], _)
+            if first == second
+                && matches!(first, PlayerSelectorAST::Ref(ReferenceAST::Target { .. })) =>
+        {
+            a
+        }
+        _ => return Ok(()),
+    };
+    let [x, y] = participants.as_slice() else {
+        return Ok(());
+    };
+    let (Some(a), Some(b)) = (
+        host.player_stat(*x, &PlayerStat::Life),
+        host.player_stat(*y, &PlayerStat::Life),
+    ) else {
+        return Ok(());
+    };
+    let (Some(dx), Some(dy)) = (b.checked_sub(a), a.checked_sub(b)) else {
+        return Ok(());
+    };
+    if dx == 0 || life_change_forbidden(host, *x, dx) || life_change_forbidden(host, *y, dy) {
+        return Ok(());
+    }
+    emit_events(
+        host,
+        choices,
+        vec![
+            GameEvent::LifeChange {
+                player: *x,
+                delta: dx,
+            },
+            GameEvent::LifeChange {
+                player: *y,
+                delta: dy,
+            },
+        ],
+    )?;
+    Ok(())
+}
+
 /// SET_LIFE (CR 119.5, CR 119.7, CR 119.8): each player gains or loses the difference to the
 /// new total; no difference is no event; a forbidden direction emits nothing for that player.
 fn set_life<H: EffectHost>(
@@ -546,6 +684,55 @@ fn set_life<H: EffectHost>(
 // ---------------------------------------------------------------------------------------------
 // PREVENT
 // ---------------------------------------------------------------------------------------------
+
+/// CR 614.9. Lock in identities now. The replacement bus rechecks
+/// whether each object or player can still be dealt damage on application.
+fn redirect_damage<H: EffectHost>(
+    host: &mut H,
+    ctx: &EvalContext,
+    from: &EventSubject,
+    to: &EventSubject,
+    duration: &DurationAST,
+    amount: Option<&ValueExpressionAST>,
+) -> Result<(), Interrupt> {
+    use crate::replacement::Modification;
+    let (original, destination) = (
+        damage_recipients(host, ctx, from)?,
+        damage_recipients(host, ctx, to)?,
+    );
+    let ([original], [destination]) = (original.as_slice(), destination.as_slice()) else {
+        return Ok(());
+    };
+    if original == destination {
+        return Ok(());
+    }
+    let mut matcher = EventMatcher::new(BusEventKind::Damage);
+    match original {
+        DamageTarget::Player(player) => matcher.affected_player = Some(*player),
+        DamageTarget::Object(id) => matcher.affected_object = Some(*id),
+    }
+    let pool = amount.map(|v| value_of(host, ctx, v)).transpose()?;
+    if pool.is_some_and(|n| n <= 0) {
+        return Ok(());
+    }
+    let id = host.next_effect_id();
+    let mut effect = ReplacementEffect::new(
+        id,
+        matcher,
+        Action::Modify(Modification::SetDamageTarget(*destination)),
+    )
+    .with_description("damage redirection");
+    if let Some(source) = ctx.source {
+        effect = effect.with_source(source);
+    }
+    if let Some(n) = pool {
+        effect = effect.with_shield(Shield::Pool(n));
+    }
+    host.registry_mut()
+        .add(effect)
+        .map_err(|e| broken(format!("registering damage redirection: {e}")))?;
+    host.expire_effect(id, duration).map_err(host_err)
+}
 
 /// PREVENT (CR 615, CR 614.1): registers prevention effects that last for `duration`; one per
 /// named recipient (or one for all damage), each with its own pool when `amount` is given. No

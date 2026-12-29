@@ -121,10 +121,13 @@ impl Fixing<'_> {
                 compare: Some((_, value)),
                 ..
             }
+            | PredicateAST::ZonePosition { value, .. }
             | PredicateAST::ManaValue { value, .. }
             | PredicateAST::Power { value, .. }
             | PredicateAST::Toughness { value, .. } => self.value(value),
-            PredicateAST::ControlledBy { player }
+            PredicateAST::AttackingPlayer { player }
+            | PredicateAST::AttackingLuminary { player }
+            | PredicateAST::ControlledBy { player }
             | PredicateAST::OwnedBy { player }
             | PredicateAST::PlayerHasMaxSpeed { player } => self.players(player),
             PredicateAST::SameAs { reference } => self.reference(reference),
@@ -150,15 +153,15 @@ impl Fixing<'_> {
             ValueExpressionAST::X | ValueExpressionAST::Memory(_) => true,
             ValueExpressionAST::Attr { reference, .. }
             | ValueExpressionAST::PlayerAttr { reference, .. } => !open_group(reference),
-            ValueExpressionAST::Count(s) | ValueExpressionAST::Distinct { selector: s, .. } => {
-                match &mut **s {
-                    ObjectSelectorAST::Ref(_) => true,
-                    ObjectSelectorAST::Filter(f) => {
-                        self.filter(f);
-                        false
-                    }
+            ValueExpressionAST::Aggregate { selector: s, .. }
+            | ValueExpressionAST::Count(s)
+            | ValueExpressionAST::Distinct { selector: s, .. } => match &mut **s {
+                ObjectSelectorAST::Ref(_) => true,
+                ObjectSelectorAST::Filter(f) => {
+                    self.filter(f);
+                    false
                 }
-            }
+            },
             ValueExpressionAST::Math { lhs, rhs, .. } => {
                 self.value(lhs);
                 self.value(rhs);
@@ -174,6 +177,8 @@ impl Fixing<'_> {
                     ..
                 } if of_players(player) => true,
                 HistoryQuery::SpellsCastThisTurn { condition, .. }
+                | HistoryQuery::PermanentsSacrificedThisTurn { condition }
+                | HistoryQuery::PermanentsEnteredThisTurn { condition }
                 | HistoryQuery::CreaturesDiedThisTurn { condition } => {
                     if let Some(p) = condition {
                         self.predicate(p);

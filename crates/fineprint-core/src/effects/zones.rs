@@ -62,6 +62,9 @@ fn dispatch<H: EffectHost>(
             choice,
         } => discard(host, choices, ctx, player, count, choice.as_ref()),
         Instruction::Move {
+            attached_to: _,
+            entry_counters: _,
+            attacking: _,
             objects,
             to_zone,
             position,
@@ -82,12 +85,31 @@ fn dispatch<H: EffectHost>(
             move_objects(host, choices, ctx, objects, &spec, choice.as_ref())
         }
         Instruction::SearchLibrary {
+            tapped: Some(_), ..
+        }
+        | Instruction::SearchLibrary {
+            reveal: Some(_), ..
+        }
+        | Instruction::SearchLibrary {
+            include_graveyard: Some(true),
+            ..
+        }
+        | Instruction::SearchLibrary {
+            include_hand: Some(true),
+            ..
+        }
+        | Instruction::SearchLibrary {
+            under_control_of: Some(_),
+            ..
+        } => Err(unsupported("search options")),
+        Instruction::SearchLibrary {
             player,
             selector,
             count,
             to_zone,
             position,
             choice,
+            ..
         } => search_library(
             host,
             choices,
@@ -130,7 +152,16 @@ fn dispatch<H: EffectHost>(
             duration,
             who,
             also_as,
-        } => play_permission_grant(host, ctx, objects, duration, who, also_as.as_ref()),
+            exile_on_graveyard,
+        } => play_permission_grant(
+            host,
+            ctx,
+            objects,
+            duration,
+            who,
+            also_as.as_ref(),
+            *exile_on_graveyard == Some(true),
+        ),
         other => Err(wrong_family("zone", other.name())),
     }
 }
@@ -815,6 +846,7 @@ fn play_permission_grant<H: EffectHost>(
     duration: &DurationAST,
     who: &PlayerSelectorAST,
     also_as: Option<&String>,
+    exile_on_graveyard: bool,
 ) -> Result<(), Interrupt> {
     let ids = objects_of(host, ctx, objects)?;
     let players = players_of(host, ctx, who)?;
@@ -825,6 +857,7 @@ fn play_permission_grant<H: EffectHost>(
                     object: id,
                     who: *p,
                     also_as: also_as.cloned(),
+                    exile_on_graveyard,
                     source: ctx.source,
                     granted_by: ctx.controller,
                 },

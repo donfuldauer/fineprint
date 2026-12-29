@@ -930,6 +930,10 @@ impl World {
                     }),
                     payload: ChoicePayload::ChooseTargets {
                         slots: vec![TargetSlot {
+                            distinct_groups: false,
+                            constraint: None,
+                            previous: None,
+                            groups: Vec::new(),
                             min: 1,
                             max: 1,
                             legal,

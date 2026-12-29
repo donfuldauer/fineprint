@@ -80,8 +80,8 @@ pub use schema::{
     AbilityDescriptorView, AnteCardView, CombatStateView, DesignationValueView,
     EvaluatedCharacteristicsView, HandEntryView, HiddenCardView, LibraryView, MAX_VIEW_BYTES,
     MAX_VIEW_DEPTH, ManaPoolEntryView, MemoryChoiceView, ObjectEntryView, OmniscientGameState,
-    OmniscientZonesView, PlayerDesignationsView, PlayerView, RedactedGameStateView,
-    RedactedZonesView, StatusView, TurnInfoView,
+    OmniscientZonesView, PlacedStickerView, PlayerDesignationsView, PlayerView,
+    RedactedGameStateView, RedactedZonesView, StatusView, TurnInfoView,
 };
 
 /// Who a view is for (REQ-NET-002).

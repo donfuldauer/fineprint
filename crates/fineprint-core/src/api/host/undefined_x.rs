@@ -91,9 +91,19 @@ fn needs_x(i: &Instruction) -> bool {
     use Instruction::*;
     match i {
         If { cond, .. } | RepeatWhile { cond, .. } => uses_x(cond),
+        LibraryUntil {
+            player,
+            filter,
+            count,
+            ..
+        } => uses_x(player) || uses_x(filter) || uses_x(count),
+        RandomTrial {
+            player, modifier, ..
+        } => uses_x(player) || uses_x(modifier),
+        ChooseFrom { choice, .. } => uses_x(choice),
         ForEach { iterator, .. } => uses_x(iterator),
         Repeat { times, .. } => uses_x(times),
-        May { .. } => false,
+        FollowDamage { .. } | FollowMove { .. } | May { .. } => false,
         Unless { cost, .. } => uses_x(cost),
         ChooseMode { modes, .. } => modes.iter().any(|m| uses_x(&m.targets)),
         // CR 603.12. The reflexive ability uses the X of the object that creates it.

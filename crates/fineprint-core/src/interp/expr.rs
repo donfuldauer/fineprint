@@ -78,6 +78,10 @@ fn resolve_word(
 ) -> Result<String, InterpError> {
     match w {
         WordRef::Name(s) => Ok(s.clone()),
+        WordRef::Chosen(key) => match ctx.chosen.get(key) {
+            Some(super::ChosenValue::Word(word)) => Ok(word.clone()),
+            _ => Err(InterpError::UnboundVariable(key.clone())),
+        },
         WordRef::TextToken(id) => ctx
             .source
             .and_then(|src| env.text_token_value(src, id))
@@ -125,6 +129,102 @@ pub(crate) fn symbol_has_color(symbol: &str, word: &str) -> bool {
     symbol.contains(letter)
 }
 
+// CR 120.1, 400.7, 614.6. Query executed events, including damage
+// that caused no marks, using exact identities on both sides.
+fn damage_this_turn(
+    env: &dyn InterpEnv,
+    ctx: &EvalContext,
+    candidate: ObjectId,
+    role: &fineprint_dsl::expr::DamageRole,
+    combat: Option<bool>,
+) -> Result<bool, InterpError> {
+    use crate::events::{DamageTarget, GameEvent};
+    use fineprint_dsl::expr::DamageRole;
+
+    let log = env
+        .event_log()
+        .ok_or_else(|| InterpError::UnboundVariable("turn.damage".into()))?;
+    let batches = log.batches();
+    let records = batches
+        .iter()
+        .rev()
+        .take_while(|batch| batch.turn == env.turn_number())
+        .flat_map(|batch| &batch.events);
+    for record in records {
+        let GameEvent::Damage {
+            source,
+            target,
+            amount,
+            combat: actual,
+            ..
+        } = *record.instance.event()
+        else {
+            continue;
+        };
+        if amount <= 0 || combat.is_some_and(|expected| expected != actual) {
+            continue;
+        }
+        let dealt = source == Some(candidate);
+        let received = target == DamageTarget::Object(candidate);
+        let matched = match role {
+            DamageRole::Dealt => dealt,
+            DamageRole::Received => received,
+            DamageRole::DealtToController => {
+                dealt && target == DamageTarget::Player(ctx.controller)
+            }
+            DamageRole::DealtToOpponent => {
+                dealt
+                    && matches!(target, DamageTarget::Player(p) if env.opponents(ctx.controller,p))
+            }
+            DamageRole::DealtToPlayer => dealt && matches!(target, DamageTarget::Player(_)),
+            DamageRole::DealtToSource => {
+                dealt
+                    && ctx
+                        .source
+                        .is_some_and(|id| target == DamageTarget::Object(id))
+            }
+            DamageRole::ReceivedFromSource => received && source.is_some() && source == ctx.source,
+        };
+        if matched {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+// CR 105.2, 201.2, 205.2, 205.3. An empty set shares nothing,
+// even with another empty set. Only subtypes of the requested class
+// participate, regardless of the combination of card types.
+fn shares(a: &ObjectView, b: &ObjectView, attr: fineprint_dsl::expr::SharedAttr) -> bool {
+    use fineprint_dsl::expr::SharedAttr as A;
+    let x = &a.characteristics;
+    let y = &b.characteristics;
+    match attr {
+        A::Name => !x.names.is_disjoint(&y.names),
+        A::Color => x.colors.bits() & y.colors.bits() != 0,
+        A::CardType => !x.card_types.is_disjoint(&y.card_types),
+        A::PermanentType => x.card_types.intersection(&y.card_types).any(|t| {
+            matches!(
+                t.as_str(),
+                "Artifact" | "Battle" | "Creature" | "Enchantment" | "Land" | "Luminary"
+            )
+        }),
+        A::CreatureType | A::LandType => {
+            let Ok(vocab) = fineprint_dsl::vocab::RulesVocabulary::bundled() else {
+                return false;
+            };
+            let kind = if attr == A::CreatureType {
+                "Creature"
+            } else {
+                "Land"
+            };
+            x.subtypes
+                .intersection(&y.subtypes)
+                .any(|name| vocab.is_subtype_of(kind, name))
+        }
+    }
+}
+
 fn eval_pred(
     env: &dyn InterpEnv,
     ctx: &EvalContext,
@@ -159,7 +259,9 @@ fn eval_pred(
         // CR 110.1
         PredicateAST::IsPermanent => obj(&|s| s.zone == Zone::Battlefield),
         PredicateAST::IsPlayer => matches!(subject, Subject::Player(_)),
-        PredicateAST::IsCardOrToken => matches!(subject, Subject::Object(_)),
+        PredicateAST::IsCardOrToken => {
+            obj(&|s| s.zone != Zone::Command || !s.characteristics.emblem_profile())
+        }
         PredicateAST::IsToken => obj(&|s| s.is_token),
         PredicateAST::IsColorless => obj(&|s| s.characteristics.colors.bits() == 0),
         PredicateAST::IsMulticolored => obj(&|s| s.characteristics.colors.bits().count_ones() >= 2),
@@ -178,14 +280,45 @@ fn eval_pred(
         PredicateAST::Attacking => obj(&|s| s.attacking),
         // CR 509.1g, 506.4
         PredicateAST::Blocking => obj(&|s| s.blocking),
+        PredicateAST::Blocked => obj(&|s| env.blocked(s.id)),
+        PredicateAST::Unblocked => obj(&|s| env.unblocked(s.id)),
+        PredicateAST::Blocks { reference } | PredicateAST::BlockedBy { reference } => match subject
+        {
+            Subject::Object(candidate) => resolve_reference(env, ctx, reference)?
+                .items
+                .into_iter()
+                .any(|other| {
+                    let Referent::Object(other) = other else {
+                        return false;
+                    };
+                    if matches!(p, PredicateAST::Blocks { .. }) {
+                        env.blocks(candidate.id, other)
+                    } else {
+                        env.blocks(other, candidate.id)
+                    }
+                }),
+            Subject::Player(_) => false,
+        },
         PredicateAST::EnteredThisTurn => obj(&|s| s.entered_this_turn),
+        PredicateAST::DamageThisTurn { role, combat } => match subject {
+            Subject::Object(s) => damage_this_turn(env, ctx, s.id, role, *combat)?,
+            Subject::Player(_) => false,
+        },
         PredicateAST::WasCast => obj(&|s| s.was_cast),
-        PredicateAST::HasCardType { value }
+        PredicateAST::HasManaSymbol { symbol } => obj(&|s| {
+            s.characteristics
+                .mana_cost
+                .as_ref()
+                .is_some_and(|cost| cost.symbols().contains(symbol))
+        }),
+        PredicateAST::HasName { value }
+        | PredicateAST::HasCardType { value }
         | PredicateAST::HasSubtype { value }
         | PredicateAST::HasSupertype { value } => match subject {
             Subject::Object(s) => {
                 let word = resolve_word(env, ctx, value)?;
                 let set = match p {
+                    PredicateAST::HasName { .. } => &s.characteristics.names,
                     PredicateAST::HasCardType { .. } => &s.characteristics.card_types,
                     PredicateAST::HasSubtype { .. } => &s.characteristics.subtypes,
                     _ => &s.characteristics.supertypes,
@@ -213,6 +346,26 @@ fn eval_pred(
             }
             Subject::Player(_) => false,
         },
+        // CR 508.1b, 508.4. A defending player may control a Luminary
+        // under attack or protect a Battle without being attacked directly.
+        PredicateAST::AttackingPlayer { player } | PredicateAST::AttackingLuminary { player } => {
+            let who = resolve_players(env, ctx, player)?.items;
+            obj(&|s| {
+                s.attacking
+                    && match (p, env.attack_target(s.id)) {
+                        (PredicateAST::AttackingPlayer { .. }, Some(Referent::Player(id))) => {
+                            who.contains(&id)
+                        }
+                        (PredicateAST::AttackingLuminary { .. }, Some(Referent::Object(id))) => {
+                            env.object(id).is_some_and(|target| {
+                                target.characteristics.card_types.contains("Luminary")
+                                    && target.controller.is_some_and(|c| who.contains(&c))
+                            })
+                        }
+                        _ => false,
+                    }
+            })
+        }
         PredicateAST::ControlledBy { player } => match subject {
             Subject::Object(s) => {
                 let who = resolve_players(env, ctx, player)?.items;
@@ -223,6 +376,14 @@ fn eval_pred(
         PredicateAST::OwnedBy { player } => match subject {
             Subject::Object(s) => resolve_players(env, ctx, player)?.items.contains(&s.owner),
             Subject::Player(_) => false,
+        },
+        PredicateAST::ZonePosition { cmp, value } => match subject {
+            Subject::Object(s) if matches!(s.zone, Zone::Library | Zone::Graveyard) => compare(
+                *cmp,
+                i64::from(s.zone_position),
+                eval_value(env, ctx, value)?,
+            ),
+            _ => false,
         },
         PredicateAST::ManaValue { cmp, value } => match subject {
             Subject::Object(s) => compare(*cmp, s.mana_value, eval_value(env, ctx, value)?),
@@ -240,6 +401,16 @@ fn eval_pred(
                     own.is_some_and(|n| compare(*cmp, n, rhs))
                 }
                 Subject::Player(_) => false,
+            }
+        }
+        PredicateAST::Shares { attr, with } => {
+            let sources = information_sources(env, ctx, with)?;
+            match (subject, sources.as_slice()) {
+                (Subject::Object(candidate), [Referent::Object(id)]) => {
+                    reference_view(env, ctx, matches!(with, ReferenceAST::SourceLki), *id)
+                        .is_some_and(|other| shares(candidate, &other, *attr))
+                }
+                _ => false,
             }
         }
         PredicateAST::SameAs { reference } => {
@@ -321,7 +492,7 @@ pub fn eval_value(
             Ok(sat_sum(items.into_iter().map(|item| {
                 match item {
                     Referent::Object(id) => reference_view(env, ctx, source_lki, id)
-                        .map_or(0, |view| object_attr(&view, attr)),
+                        .map_or(0, |view| object_attr(env, &view, attr)),
                     Referent::Player(_) => 0,
                 }
             })))
@@ -360,6 +531,50 @@ pub fn eval_value(
             let l = eval_value(env, ctx, lhs)?;
             let r = eval_value(env, ctx, rhs)?;
             math(*op, l, r).or_else(|e| env.undetermined().ok_or(e))
+        }
+        ValueExpressionAST::Aggregate {
+            op,
+            attr,
+            color,
+            counter_kind,
+            selector,
+        } => {
+            use fineprint_dsl::expr::{AggregateAttr, AggregateOp};
+            let color = color
+                .as_ref()
+                .map(|word| resolve_word(env, ctx, word))
+                .transpose()?;
+            let source_lki = matches!(&**selector, ObjectSelectorAST::Ref(ReferenceAST::SourceLki));
+            // Absent power and toughness are not numeric observations. In particular,
+            // a land does not raise the greatest negative power to zero.
+            let values = select_objects(env, ctx, selector)?
+                .items
+                .into_iter()
+                .filter_map(|id| reference_view(env, ctx, source_lki, id))
+                .filter_map(|v| match attr {
+                    AggregateAttr::Power => v.power,
+                    AggregateAttr::Toughness => v.toughness,
+                    AggregateAttr::ManaValue => Some(v.mana_value),
+                    // CR 107.4, 700.5. A hybrid symbol is one matching symbol,
+                    // even when two colored components appear on it.
+                    AggregateAttr::ManaSymbols => color.as_ref().map(|color| {
+                        v.characteristics.mana_cost.as_ref().map_or(0, |cost| {
+                            cost.symbols()
+                                .iter()
+                                .filter(|symbol| symbol_has_color(&symbol.to_string(), color))
+                                .fold(0_i64, |n, _| n.saturating_add(1))
+                        })
+                    }),
+                    AggregateAttr::Counters => Some(match counter_kind {
+                        Some(kind) => v.counters.get(kind).copied().unwrap_or(0),
+                        None => sat_sum(v.counters.values().copied()),
+                    }),
+                });
+            Ok(match op {
+                AggregateOp::Sum => sat_sum(values),
+                AggregateOp::Max => values.max().unwrap_or(0),
+                AggregateOp::Min => values.min().unwrap_or(0),
+            })
         }
         ValueExpressionAST::Distinct { attr, selector } => {
             // The same lookup policy as ATTR: a SOURCE_LKI selector reads the captured view of
@@ -591,7 +806,7 @@ fn former_host(
 
 /// One characteristic of an object as an integer (a missing power or toughness counts as 0,
 /// CR 208.5).
-fn object_attr(view: &ObjectView, attr: &ObjectAttr) -> i64 {
+fn object_attr(env: &dyn InterpEnv, view: &ObjectView, attr: &ObjectAttr) -> i64 {
     match attr {
         // CR 208.5: a missing value counts as 0.
         ObjectAttr::Power => view.power.unwrap_or(0),
@@ -599,6 +814,7 @@ fn object_attr(view: &ObjectView, attr: &ObjectAttr) -> i64 {
         ObjectAttr::Loyalty => view.loyalty.unwrap_or(0),
         ObjectAttr::Defense => view.defense.unwrap_or(0),
         ObjectAttr::ManaValue => view.mana_value,
+        ObjectAttr::BlockerCount => env.blocker_count(view.id),
         ObjectAttr::ColorCount => i64::from(view.characteristics.colors.bits().count_ones()),
         ObjectAttr::Counters(kind) => view.counters.get(kind).copied().unwrap_or(0),
     }
@@ -751,6 +967,30 @@ fn eval_history(
         HistoryAST::LifeLostThisTurn { player } => per_player(HistoryStat::LifeLost, player),
         HistoryAST::LifeGainedThisTurn { player } => per_player(HistoryStat::LifeGained, player),
         HistoryAST::CardsDrawnThisTurn { player } => per_player(HistoryStat::CardsDrawn, player),
+        HistoryAST::PermanentsSacrificedThisTurn { condition } => {
+            let mut count = 0_i64;
+            for view in env.permanents_sacrificed_this_turn() {
+                if let Some(pred) = condition
+                    && !eval_predicate_object(env, ctx, pred, view)?
+                {
+                    continue;
+                }
+                count = count.saturating_add(1);
+            }
+            Ok(count)
+        }
+        HistoryAST::PermanentsEnteredThisTurn { condition } => {
+            let mut count = 0_i64;
+            for view in env.permanents_entered_this_turn() {
+                if let Some(pred) = condition
+                    && !eval_predicate_object(env, ctx, pred, view)?
+                {
+                    continue;
+                }
+                count = count.saturating_add(1);
+            }
+            Ok(count)
+        }
         HistoryAST::CreaturesDiedThisTurn { condition } => {
             let mut n = 0_i64;
             for view in env.creatures_died_this_turn() {

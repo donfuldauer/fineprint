@@ -62,6 +62,13 @@ pub enum ExpiryHook {
         /// The turn number when the effect was created.
         after_turn: u64,
     },
+    /// At cleanup of the first subsequent turn this player takes.
+    CleanupOfNextTurnOf {
+        /// The player whose turn is observed.
+        player: PlayerId,
+        /// Turn on which the effect began.
+        after_turn: u64,
+    },
     /// FOR_AS_LONG_AS{predicate}: the host re-checks the predicate; [`hook_expires`] is false
     /// for it (CR 611.2b).
     WhilePredicateHolds(PredicateAST),
@@ -84,6 +91,13 @@ pub enum ExpiryHook {
 pub enum TurnEvent {
     /// The cleanup step's simultaneous actions (CR 514.2).
     CleanupStep,
+    /// The cleanup of a specific turn, including each active teammate.
+    PlayerCleanup {
+        /// Active players on this turn.
+        active: Vec<PlayerId>,
+        /// The turn now ending.
+        turn: u64,
+    },
     /// The combat phase ends (CR 500.5a).
     CombatPhaseEnds,
     /// A step or main phase begins (CR 500.4).
@@ -142,6 +156,10 @@ fn hook_of<H: EffectHost>(
         DurationAST::UntilEndOfTurn => ExpiryHook::EndOfTurnCleanup,
         // No CR rule states this end point; DECISIONS "#63 FP-061 - UNTIL_YOUR_NEXT_TURN end
         // point" (nearest: CR 724.1, CR 701.15a).
+        DurationAST::UntilEndOfYourNextTurn => ExpiryHook::CleanupOfNextTurnOf {
+            player: ctx.controller,
+            after_turn: host.turn_number(),
+        },
         DurationAST::UntilYourNextTurn => ExpiryHook::BeginningOfNextTurnOf {
             player: ctx.controller,
             after_turn: host.turn_number(),
@@ -191,7 +209,14 @@ fn hook_of<H: EffectHost>(
 pub fn hook_expires(hook: &ExpiryHook, event: &TurnEvent) -> bool {
     match (hook, event) {
         // CR 514.2.
-        (ExpiryHook::EndOfTurnCleanup, TurnEvent::CleanupStep) => true,
+        (
+            ExpiryHook::EndOfTurnCleanup,
+            TurnEvent::CleanupStep | TurnEvent::PlayerCleanup { .. },
+        ) => true,
+        (
+            ExpiryHook::CleanupOfNextTurnOf { player, after_turn },
+            TurnEvent::PlayerCleanup { active, turn },
+        ) => turn > after_turn && active.contains(player),
         // CR 500.5a.
         (ExpiryHook::EndOfCombatPhase, TurnEvent::CombatPhaseEnds) => true,
         // CR 500.4.
@@ -231,6 +256,21 @@ pub trait ContinuousHost: StateHost {
         parts: Vec<(EffectId, ContinuousEffect)>,
         window: Option<ForAsLongAsWindow>,
     ) -> Result<bool, ChoiceError>;
+    /// End a resolving grant when the source is cast from exile
+    /// (CR 601.2i). A source that already left exile cannot be cast
+    /// from that incarnation.
+    ///
+    /// # Errors
+    /// A host without cast-linked duration support.
+    fn expire_on_source_cast(
+        &mut self,
+        _effect: EffectId,
+        _source: ObjectId,
+    ) -> Result<(), ChoiceError> {
+        Err(ChoiceError::Procedure(
+            "cast-linked grant unsupported".into(),
+        ))
+    }
     /// Registers a player effect applied in pass A (CR 613.10).
     ///
     /// # Errors
@@ -333,14 +373,26 @@ fn dispatch<H: FlowHost>(
             lock_affected_set.unwrap_or(true),
         ),
         Instruction::CreateDelayedTrigger {
+            this_turn: Some(true),
+            ..
+        } => Err(super::unsupported("turn-limited delayed trigger")),
+        Instruction::CreateDelayedTrigger {
+            targets: Some(_), ..
+        }
+        | Instruction::ReflexiveTrigger {
+            targets: Some(_), ..
+        } => Err(super::unsupported("nested targets")),
+        Instruction::CreateDelayedTrigger {
             trigger,
             effect,
             captures,
             one_shot,
+            ..
         } => create_delayed(host, ctx, trigger, effect, captures.as_ref(), *one_shot),
         Instruction::ReflexiveTrigger {
             if_action_taken,
             effect,
+            ..
         } => reflexive(host, choices, ctx, if_action_taken, effect),
         other => Err(wrong_family("continuous", other.name())),
     }

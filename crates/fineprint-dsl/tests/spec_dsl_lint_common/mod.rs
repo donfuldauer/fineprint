@@ -335,6 +335,7 @@ pub fn def_of(layout: LayoutBehavior, faces: Vec<CardFaceDSL>) -> CardDefinition
         leader_eligibility: None,
         legalities,
         digital_only: false,
+        sticker_sheet: None,
         related_tokens: None,
     }
 }

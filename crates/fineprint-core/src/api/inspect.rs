@@ -97,14 +97,19 @@ fn operation(m: &LayerModification) -> &'static str {
         M::AddTypes { .. } => "ADD_TYPES",
         M::SetTypes { .. } => "SET_TYPES",
         M::RemoveSubtypes(_) => "REMOVE_SUBTYPES",
+        M::RemoveCardTypes(_) => "REMOVE_CARD_TYPES",
         M::SetColors(_) => "SET_COLORS",
         M::AddColors(_) => "ADD_COLORS",
         M::AddAbility(_) => "ADD_ABILITY",
         M::RemoveAllAbilities => "REMOVE_ALL_ABILITIES",
         M::RemoveKeyword(_) => "REMOVE_KEYWORD",
+        M::ForbidKeyword(_) => "FORBID_KEYWORD",
+        M::RemoveAbility { .. } => "REMOVE_ABILITY",
         M::SetPt { .. } => "SET_BASE_PT",
         M::ModifyPt { .. } => "MODIFY_PT",
         M::SwitchPt => "SWITCH_PT",
+        M::GrantScavengeAtManaCost => "GRANT_SCAVENGE_AT_MANA_COST",
+        M::SetSourceController => "SET_SOURCE_CONTROLLER",
     }
 }
 
@@ -443,6 +448,7 @@ fn failure_wire(reason: &Reason) -> Value {
         }
         Reason::Timing(t) => json!({"kind":"TIMING","required": match t {
             T::SorceryTiming=>"SORCERY_TIMING",T::OwnTurn=>"OWN_TURN",T::OwnTurnStackEmpty=>"OWN_TURN_STACK_EMPTY",
+            T::ActivationWindow(timing)=>timing.as_str(),
             T::OpponentTurn=>"OPPONENT_TURN",T::Combat=>"COMBAT",T::CouldBeginToCast=>"COULD_BEGIN_TO_CAST"
         }}),
         Reason::FaceUp(f) => json!({"kind":"FACE_UP","reason":match f {
@@ -760,6 +766,13 @@ mod tests {
         ] {
             assert_eq!(failure_wire(&reason)["kind"], code);
         }
+        let window = TimingRequirement::ActivationWindow(
+            fineprint_dsl::ability::ActivationTiming::YourUpkeep,
+        );
+        assert_eq!(
+            failure_wire(&Reason::Timing(window))["required"],
+            "YOUR_UPKEEP"
+        );
         assert_eq!(
             failure_wire(&Reason::Timing(TimingRequirement::OwnTurnStackEmpty))["required"],
             "OWN_TURN_STACK_EMPTY"

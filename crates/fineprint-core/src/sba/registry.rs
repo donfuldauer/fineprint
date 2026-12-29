@@ -993,6 +993,7 @@ pub(super) fn target_self_or_gone(
 ) -> bool {
     match target {
         AttachTarget::Permanent(x) => x == id || !on_battlefield(x),
+        AttachTarget::Card(x) => x == id,
         AttachTarget::Player(pl) => !remaining(pl),
     }
 }
@@ -1009,6 +1010,14 @@ fn illegal_aura(view: &SbaView<'_>) -> Vec<SbaSubject> {
             None => true,
             // CR 702.26b: an attachment to a phased-out permanent is not checked.
             Some(AttachTarget::Permanent(x)) if view.phased_out(x) => false,
+            Some(AttachTarget::Card(x))
+                if !view
+                    .zones
+                    .object(x)
+                    .is_some_and(|card| matches!(card.zone, ZoneId::Graveyard(_))) =>
+            {
+                true
+            }
             Some(target) => {
                 let bad_target =
                     target_self_or_gone(id, target, &|x| view.on_battlefield(x), &|pl| {
@@ -1039,7 +1048,7 @@ fn illegal_equipment(view: &SbaView<'_>) -> Vec<SbaSubject> {
             }
             match *target {
                 // CR 704.5n: attached to a player.
-                AttachTarget::Player(_) => true,
+                AttachTarget::Player(_) | AttachTarget::Card(_) => true,
                 // CR 301.5c: an Equipment can't equip itself; nor a nonexistent permanent.
                 AttachTarget::Permanent(_)
                     if target_self_or_gone(*id, *target, &|x| view.on_battlefield(x), &|_| {

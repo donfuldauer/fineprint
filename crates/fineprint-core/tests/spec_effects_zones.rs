@@ -108,6 +108,9 @@ fn discard(player: PlayerSelectorAST, n: i64, choice: Option<ChoiceSpec>) -> Ins
 
 fn mv(objects: ObjectSelectorAST, to: Zone) -> Instruction {
     Instruction::Move {
+        attached_to: None,
+        entry_counters: None,
+        attacking: None,
         objects,
         to_zone: to,
         position: None,
@@ -125,6 +128,15 @@ fn creatures_in_library() -> ObjectSelectorAST {
 
 fn search(count: i64, to: Zone, choice: Option<ChoiceSpec>) -> Instruction {
     Instruction::SearchLibrary {
+        different_names: None,
+        remainder_zone: None,
+        split_chooser: None,
+        shuffle_first: None,
+        include_graveyard: None,
+        include_hand: None,
+        under_control_of: None,
+        tapped: None,
+        reveal: None,
         player: you(),
         selector: creatures_in_library(),
         count: lit(count),
@@ -162,6 +174,15 @@ fn owners(r: &Run, events: &[GameEvent]) -> Vec<PlayerId> {
 /// Every player searches their own library.
 fn search_all(count: i64, to: Zone, position: Option<DslPosition>) -> Instruction {
     Instruction::SearchLibrary {
+        different_names: None,
+        remainder_zone: None,
+        split_chooser: None,
+        shuffle_first: None,
+        include_graveyard: None,
+        include_hand: None,
+        under_control_of: None,
+        tapped: None,
+        reveal: None,
         player: all_players(),
         selector: creatures_in_library(),
         count: lit(count),
@@ -1365,6 +1386,15 @@ fn zone_property_all_players_batch_equals_one_player_after_another() {
                 discard(player, n, Some(s))
             }
             _ => Instruction::SearchLibrary {
+                different_names: None,
+                remainder_zone: None,
+                split_chooser: None,
+                shuffle_first: None,
+                include_graveyard: None,
+                include_hand: None,
+                under_control_of: None,
+                tapped: None,
+                reveal: None,
                 player,
                 selector: creatures_in_library(),
                 count: lit(n),
@@ -1893,6 +1923,7 @@ fn z11_play_permission_grant_one_call_per_pair() {
     let e2 = h.add(ZoneKind::Exile, P1, Card::Land);
     let cx = bind(ctx_src(P1, src), "o", ro(&[e1, e2]));
     let instr = Instruction::PlayPermissionGrant {
+        exile_on_graveyard: None,
         objects: sel("o"),
         duration: eot(),
         who: all_players(),

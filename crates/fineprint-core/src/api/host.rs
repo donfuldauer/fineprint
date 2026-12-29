@@ -957,6 +957,17 @@ impl GameStartHost for World {
 
     fn set_starting_player(&mut self, player: PlayerId) -> Result<(), Interrupt> {
         self.starting_player = Some(player);
+        // CR 103.2d, 123.2. No RNG consumption in a game without
+        // constructed sheets. Distinct limited copies keep separate slots.
+        for (&owner, sheets) in &self.play.sticker_sheets {
+            let mut chosen = sheets.clone();
+            if !self.format.deck.limited {
+                self.game.prng_mut().shuffle(&mut chosen);
+                chosen.truncate(3);
+                chosen.sort();
+            }
+            self.play.chosen_sheets.insert(owner, chosen);
+        }
         Ok(())
     }
 
@@ -1653,7 +1664,17 @@ impl TurnHost for World {
                 .map_err(|e| failure(format!("saddle cleanup: {e:?}")))?;
         }
         self.events.markers_mut().clear_all_damage();
-        self.fire_hooks(crate::effects::TurnEvent::CleanupStep)?;
+        let active = self
+            .game
+            .turn_order()
+            .iter()
+            .copied()
+            .filter(|&p| crate::interp::InterpEnv::is_active(self, p))
+            .collect();
+        self.fire_hooks(crate::effects::TurnEvent::PlayerCleanup {
+            active,
+            turn: self.game.turn().turn_number(),
+        })?;
         self.return_exiled_unprompted()
     }
 

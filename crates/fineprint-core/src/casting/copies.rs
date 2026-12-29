@@ -377,6 +377,10 @@ pub fn change_targets<S: CopyState>(
         .map(|(spec, cur)| {
             let n = usize_to_u64(cur.len());
             TargetSlot {
+                distinct_groups: false,
+                constraint: None,
+                previous: None,
+                groups: Vec::new(),
                 min: n,
                 max: n,
                 legal: ascending(&spec.candidates)
@@ -469,6 +473,10 @@ fn choose_new_targets<S: CopyState>(
         .map(|(spec, cur)| {
             let n = usize_to_u64(cur.len());
             TargetSlot {
+                distinct_groups: false,
+                constraint: None,
+                previous: None,
+                groups: Vec::new(),
                 min: n,
                 max: n,
                 legal: ascending(&spec.candidates),
@@ -645,7 +653,7 @@ fn legal_for_every_slot(specs: &[TargetSlotSpec], t: ChoiceTarget) -> bool {
     !specs.is_empty()
         && specs
             .iter()
-            .all(|s| s.max >= 1 && s.min <= 1 && s.candidates.contains(&t))
+            .all(|s| s.previous.is_none() && s.max >= 1 && s.min <= 1 && s.candidates.contains(&t))
 }
 
 /// CR 707.10d, 707.10e, 707.2: the original's decisions with `t` as the only target of each of
@@ -722,6 +730,10 @@ fn ask_next_copy(
 ) -> Result<ChoiceTarget, Interrupt> {
     let first = remaining.first().copied();
     let slot = TargetSlot {
+        distinct_groups: false,
+        constraint: None,
+        previous: None,
+        groups: Vec::new(),
         min: 1,
         max: 1,
         legal: remaining.to_vec(),

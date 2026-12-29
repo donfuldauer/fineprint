@@ -344,6 +344,21 @@ pub trait PayState: crate::txn::Transactional {
     /// CR 601.2i: the spell becomes cast; records `history` in its Memory (SRS 2.6).
     fn record_cast(&mut self, player: PlayerId, stack_object: ObjectId, history: SpellHistory);
 
+    /// CR 106.6a, 601.2h. Apply effects carried by the actual spent
+    /// units after all costs succeed and before detecting cast triggers.
+    /// A state without such effects needs no extra work.
+    ///
+    /// # Errors
+    /// Propagates the host's interruption before the transaction commits.
+    fn mana_spent_on_cast(
+        &mut self,
+        _player: PlayerId,
+        _stack_object: ObjectId,
+        _spent: &[ManaUnit],
+    ) -> Result<(), Interrupt> {
+        Ok(())
+    }
+
     /// CR 601.2i, 603.3: puts the abilities that trigger on the cast or on the spell being put
     /// onto the stack into the waiting queue (not onto the stack).
     fn queue_cast_triggers(&mut self, player: PlayerId, stack_object: ObjectId);
@@ -737,6 +752,7 @@ fn pay_in_place<S: PayState>(
             *n = n.saturating_add(1);
         }
         let state = txn.state_mut();
+        state.mana_spent_on_cast(player, stack_object, &spent)?;
         state.record_cast(player, stack_object, history);
         // CR 603.3: the cast triggers wait for the next time a player would receive priority.
         state.queue_cast_triggers(player, stack_object);

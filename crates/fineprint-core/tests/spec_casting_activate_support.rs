@@ -153,6 +153,7 @@ pub fn ok_facts() -> ActivationFacts {
         limits: None,
         uses_this_turn: 0,
         uses_this_game: 0,
+        permitted_activators: None,
         only_if_met: true,
         is_loyalty: false,
         loyalty_activated_this_turn: false,
@@ -440,6 +441,7 @@ impl Fake {
         };
         let on_bf_controlled = o.zone == Zone::Battlefield && o.controller == player;
         match action {
+            CostAction::Detach => false, // This fixture has no attachments.
             CostAction::Tap => on_bf_controlled && !o.tapped,
             CostAction::Untap => on_bf_controlled && o.tapped,
             CostAction::Sacrifice | CostAction::ReturnToHand | CostAction::PutCounters { .. } => {
@@ -448,8 +450,19 @@ impl Fake {
             CostAction::RemoveCounters { kind, amount } => {
                 on_bf_controlled && o.counter(kind) >= *amount
             }
+            CostAction::Behold { .. } => {
+                on_bf_controlled || (o.zone == Zone::Hand && o.owner == player)
+            }
             CostAction::Discard { .. } | CostAction::Reveal => {
                 o.zone == Zone::Hand && o.owner == player
+            }
+            CostAction::PutInLibrary { zone, .. } => {
+                o.zone == *zone
+                    && if *zone == Zone::Battlefield {
+                        on_bf_controlled
+                    } else {
+                        o.owner == player
+                    }
             }
             CostAction::Exile { zone } => o.zone == *zone && o.owner == player,
         }
@@ -651,6 +664,7 @@ impl CostHost for Fake {
         for &id in &ids {
             let o = self.objects.get_mut(&id).expect("checked");
             match action {
+                CostAction::Detach => unreachable!("no attached objects"),
                 CostAction::Tap => o.tapped = true,
                 CostAction::Untap => o.tapped = false,
                 CostAction::Sacrifice | CostAction::Discard { .. } => {
@@ -669,9 +683,21 @@ impl CostHost for Fake {
                     let c = o.counters.entry(kind.clone()).or_insert(0);
                     *c = c.saturating_add(*amount);
                 }
+                CostAction::PutInLibrary { .. } => {
+                    o.zone = Zone::Library;
+                    o.tapped = false;
+                }
                 CostAction::ReturnToHand => {
                     o.zone = Zone::Hand;
                     o.tapped = false;
+                }
+                CostAction::Behold { exile } => {
+                    if o.zone == Zone::Hand {
+                        o.revealed = true;
+                    }
+                    if *exile {
+                        o.zone = Zone::Exile;
+                    }
                 }
                 CostAction::Reveal => o.revealed = true,
             }

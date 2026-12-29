@@ -1017,6 +1017,15 @@ impl EventContext<'_> {
         self.require_permanent(attachment)?;
         match target {
             AttachTarget::Permanent(host) => self.require_permanent(host)?,
+            AttachTarget::Card(host) => {
+                if !self
+                    .zones
+                    .object(host)
+                    .is_some_and(|card| matches!(card.zone, ZoneId::Graveyard(_)))
+                {
+                    return Err(EventError::UnknownObject(host));
+                }
+            }
             AttachTarget::Player(p) => self.require_player(p)?,
         }
         let previous = self.permanents.attached_to(attachment);

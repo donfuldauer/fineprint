@@ -38,7 +38,7 @@ impl CanonicalEncode for Status {
     }
 }
 
-/// What a permanent is attached to: a permanent or a player (REQ-ZONE-001 item 3).
+/// What a permanent is attached to: an object or a player (REQ-ZONE-001 item 3).
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
 )]
@@ -48,14 +48,21 @@ pub enum AttachTarget {
     Permanent(ObjectId),
     /// Attached to this player.
     Player(PlayerId),
+    /// A public card in a graveyard. A zone change ends this link.
+    Card(ObjectId),
 }
 
 impl CanonicalEncode for AttachTarget {
     /// `Permanent(id)`: `0x00` then the id; `Player(id)`: `0x01` then the id.
+    /// `Card(id)`: `0x02` then the id.
     fn encode_canonical(&self, out: &mut Vec<u8>) {
         match self {
             AttachTarget::Permanent(id) => {
                 put_variant(out, 0x00);
+                id.encode_canonical(out);
+            }
+            AttachTarget::Card(id) => {
+                put_variant(out, 0x02);
                 id.encode_canonical(out);
             }
             AttachTarget::Player(id) => {

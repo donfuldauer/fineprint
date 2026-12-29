@@ -191,6 +191,19 @@ pub enum XAnnouncement {
 /// The game state as seen by trigger placement (REQ-EVENT-002, REQ-ARCH-002). The integration
 /// unit implements it on the real state; tests implement it with fakes.
 pub trait PlacementEnv {
+    /// Legal groups for a target slot. The ordinary host groups by
+    /// graveyard. Without such information allow only singleton choices.
+    fn target_groups(
+        &self,
+        slot: &TargetSlotAST,
+        legal: &[ChoiceTarget],
+    ) -> Vec<Vec<ChoiceTarget>> {
+        if slot.single_graveyard == Some(true) {
+            legal.iter().copied().map(|t| vec![t]).collect()
+        } else {
+            vec![]
+        }
+    }
     /// Chooses the X that the targets or the division of `trigger` need and nothing defines: of
     /// the ability itself for no `modes`, otherwise of these chosen modes too (CR 107.3f, 603.3d).
     ///
@@ -203,6 +216,12 @@ pub trait PlacementEnv {
         _modes: &[u32],
     ) -> Result<XAnnouncement, Interrupt> {
         Ok(XAnnouncement::NotNeeded)
+    }
+
+    /// Was this mode of this triggered ability already chosen within the
+    /// mode set's period, before the current placement began?
+    fn mode_already_chosen(&self, _trigger: &PendingTrigger, _mode: u32) -> bool {
+        false
     }
 
     /// Whether some X opens a mode that has too few legal targets without one (CR 603.3c).
@@ -367,6 +386,10 @@ impl SlotChoice<'_> {
 
     fn request_slot(&self) -> TargetSlot {
         TargetSlot {
+            distinct_groups: false,
+            constraint: None,
+            previous: None,
+            groups: Vec::new(),
             min: u64::from(self.ast.min),
             max: u64::from(self.ast.max).min(to_u64(self.legal.len())),
             legal: self.legal.clone(),
@@ -616,7 +639,13 @@ fn ask_targets(
             .zip(&indices)
             .map(|(s, ii)| ii.iter().map(|&i| s.legal[i]).collect())
             .collect();
-        if valid(&candidate) {
+        if request_slots
+            .iter()
+            .zip(&candidate)
+            .enumerate()
+            .all(|(i, (s, ts))| s.follows(i.checked_sub(1).map(|j| candidate[j].as_slice()), ts))
+            && valid(&candidate)
+        {
             break candidate;
         }
         if !request_slots

@@ -392,6 +392,9 @@ fn is_flow(i: &Instruction) -> bool {
     matches!(
         i,
         Instruction::If { .. }
+            | Instruction::FollowDamage { .. }
+            | Instruction::FollowMove { .. }
+            | Instruction::ChooseFrom { .. }
             | Instruction::ForEach { .. }
             | Instruction::Repeat { .. }
             | Instruction::RepeatWhile { .. }

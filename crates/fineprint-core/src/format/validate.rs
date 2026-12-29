@@ -79,6 +79,9 @@ pub struct DeckEntry {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DeckSubmission {
+    /// Registered supplementary sheet ids, independent of deck size (CR 123.2).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sticker_sheets: Vec<String>,
     /// Ids of cards already counted in main. For community decks, list leader/signature pairs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub command_zone: Vec<String>,
@@ -248,6 +251,49 @@ pub fn validate_deck(
         ));
         return finish(all);
     }
+    // CR 123.2. A player submits catalog ids only. Identical sheets
+    // registered under different ids are still duplicates in constructed.
+    if !deck.sticker_sheets.is_empty() {
+        let n = deck.sticker_sheets.len();
+        let mut seen = BTreeSet::new();
+        if (format.deck.limited && n > 3) || (!format.deck.limited && !(10..=4096).contains(&n)) {
+            all.push(issue(DeckIssueCode::InvalidCount, IssueSeverity::Error, None,
+                "select up to three limited sheets or at least ten constructed sheets (engine limit 4096)".into()));
+        } else {
+            for id in &deck.sticker_sheets {
+                let Some(def) = catalog.definition(id) else {
+                    all.push(issue(
+                        DeckIssueCode::UnknownCard,
+                        IssueSeverity::Error,
+                        Some(id),
+                        "unknown sticker sheet".into(),
+                    ));
+                    continue;
+                };
+                let valid = def.card_def_id == *id
+                    && def.valid_sticker_sheet()
+                    && def.sticker_sheet.is_some()
+                    && matches!(
+                        def.support_status,
+                        SupportStatus::Verified | SupportStatus::AutoParsed
+                    )
+                    && (def.support_status == SupportStatus::Verified
+                        || format.card_policy.min_support_status != SupportStatus::Verified)
+                    && (!def.digital_only
+                        || format.digital_extensions.enabled
+                            && format.card_policy.allow_digital_only)
+                    && (format.deck.limited || seen.insert(def.faces[0].name.to_lowercase()));
+                if !valid {
+                    all.push(issue(
+                        DeckIssueCode::NotLegal,
+                        IssueSeverity::Error,
+                        Some(id),
+                        "invalid, unsupported or duplicate sticker sheet".into(),
+                    ));
+                }
+            }
+        }
+    }
     if !super::persona_intrigue::valid(deck, format, catalog) {
         all.push(issue(
             DeckIssueCode::NotLegal,
@@ -361,6 +407,17 @@ pub fn validate_deck(
                 Some(Legality::Restricted) => restricted = true,
                 Some(Legality::Legal) | None => {}
             }
+        }
+        if catalog
+            .definition(id)
+            .is_some_and(|c| c.sticker_sheet.is_some())
+        {
+            all.push(issue(
+                DeckIssueCode::NotLegal,
+                IssueSeverity::Error,
+                Some(id),
+                "submit sheets in stickerSheets, outside the regular deck".into(),
+            ));
         }
         if (main.contains_key(id) || side.contains_key(id))
             && catalog.definition(id).is_some_and(|c| {

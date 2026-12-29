@@ -246,6 +246,8 @@ impl World {
                 ..
             },
             Instruction::PutCounters {
+                maximum_total: None,
+                divided: None | Some(false),
                 objects: ObjectSelectorAST::Ref(ReferenceAST::SelfRef),
                 kind,
                 count: fineprint_dsl::expr::ValueExpressionAST::Literal(1),

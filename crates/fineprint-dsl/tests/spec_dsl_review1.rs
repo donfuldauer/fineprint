@@ -93,6 +93,7 @@ fn minimal() -> CardDefinitionDSL {
         leader_eligibility: None,
         legalities,
         digital_only: false,
+        sticker_sheet: None,
         related_tokens: None,
     }
 }
@@ -159,6 +160,7 @@ fn rich() -> CardDefinitionDSL {
         }),
         legalities,
         digital_only: true,
+        sticker_sheet: None,
         related_tokens: Some(vec!["test.token_1_1".to_string()]),
     }
 }

@@ -71,7 +71,7 @@ pub fn encode_signed(
 }
 
 /// Usage for the offline build subcommand.
-pub const USAGE: &str = "build --out <file.fpdb> [--cache <dir>] [--overrides <dir>] [--previous <file.fpdb>] [--report <file.json>]";
+pub const USAGE: &str = "build --out <file.fpdb> [--cache <dir>] [--overrides <dir>] [--previous <file.fpdb>] [--spellbooks <AtomicCards.json>] [--report <file.json>]";
 
 fn options(args: &[OsString]) -> Result<BTreeMap<&str, PathBuf>, String> {
     let mut out = BTreeMap::new();

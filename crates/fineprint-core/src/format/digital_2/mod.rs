@@ -15,6 +15,7 @@ use std::collections::BTreeMap;
 pub(crate) enum Action {
     Conjure {
         definition: String,
+        count: Option<fineprint_dsl::expr::ValueExpressionAST>,
         zone: Option<Destination>,
     },
     Duplicate {
@@ -22,7 +23,20 @@ pub(crate) enum Action {
         zone: Option<Destination>,
     },
     Seek {
+        top: Option<std::num::NonZeroU32>,
         objects: Option<ObjectSelectorAST>,
+        player: Option<PlayerSelectorAST>,
+        count: Option<fineprint_dsl::expr::ValueExpressionAST>,
+        #[serde(rename = "putOntoBattlefield")]
+        put_onto_battlefield: Option<Entry>,
+        #[serde(rename = "thenMoveTo")]
+        then_move_to: Option<AfterSeek>,
+    },
+    ConjureFromBook {
+        spellbook: String,
+        pool: Vec<String>,
+        random: bool,
+        zone: Option<Destination>,
     },
     Draft {
         spellbook: String,
@@ -39,6 +53,10 @@ pub(crate) enum Action {
         objects: ObjectSelectorAST,
         power: i32,
         toughness: i32,
+        #[serde(rename = "powerChange")]
+        power_change: Option<fineprint_dsl::expr::ValueExpressionAST>,
+        #[serde(rename = "toughnessChange")]
+        toughness_change: Option<fineprint_dsl::expr::ValueExpressionAST>,
     },
     Incorporate {
         objects: ObjectSelectorAST,
@@ -62,7 +80,23 @@ pub(crate) enum Destination {
     #[default]
     Hand,
     Library,
+    RandomTop(std::num::NonZeroU32),
     Battlefield,
+    BattlefieldTapped,
     Graveyard,
     Exile,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub(crate) enum Entry {
+    Tapped,
+    Untapped,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub(crate) enum AfterSeek {
+    Exile,
+    Graveyard,
 }

@@ -136,6 +136,10 @@ impl World {
                         data.push(1);
                         rank(&target).encode_canonical(&mut data);
                     }
+                    Some(AttachTarget::Card(target)) => {
+                        data.push(3);
+                        rank(&target).encode_canonical(&mut data);
+                    }
                     Some(AttachTarget::Player(target)) => {
                         data.push(2);
                         target.encode_canonical(&mut data);
@@ -502,6 +506,11 @@ impl World {
                 Action::Modify(change) => {
                     key.push(0);
                     match change {
+                        Modification::SetDamageTarget(crate::events::DamageTarget::Object(id)) => {
+                            Modification::SetDamageTarget(crate::events::DamageTarget::Object(
+                                ObjectId::new(rank(*id)),
+                            ))
+                        }
                         Modification::EntersAsCopyOf(id) => {
                             Modification::EntersAsCopyOf(ObjectId::new(rank(*id)))
                         }
@@ -849,7 +858,13 @@ fn effect_conditions<'a>(effect: &'a [Instruction], out: &mut Vec<&'a PredicateA
                 out.push(cond);
                 effect_conditions(body, out);
             }
-            Instruction::ForEach { body, .. }
+            Instruction::DealDamageGroup { body }
+            | Instruction::LibraryUntil { body, .. }
+            | Instruction::RandomTrial { body, .. }
+            | Instruction::FollowDamage { body, .. }
+            | Instruction::FollowMove { body, .. }
+            | Instruction::ChooseFrom { body, .. }
+            | Instruction::ForEach { body, .. }
             | Instruction::Repeat { body, .. }
             | Instruction::May { body, .. }
             | Instruction::Unless { body, .. } => effect_conditions(body, out),
@@ -869,6 +884,7 @@ fn effect_conditions<'a>(effect: &'a [Instruction], out: &mut Vec<&'a PredicateA
             Instruction::ReflexiveTrigger {
                 if_action_taken,
                 effect,
+                ..
             } => {
                 effect_conditions(if_action_taken, out);
                 effect_conditions(effect, out);

@@ -73,6 +73,15 @@ fn if_pred() -> PredicateAST {
 
 fn tslot(slot: u32, min: u32, max: u32) -> TargetSlotAST {
     TargetSlotAST {
+        x_bound: None,
+        single_graveyard: None,
+        per_opponent: None,
+        group: None,
+        total: None,
+        previous: None,
+        stack_kind: None,
+        stack_targets: None,
+        if_cost: None,
         slot,
         selector: ObjectSelectorAST::Ref(ReferenceAST::SelfRef),
         min,
@@ -354,6 +363,9 @@ fn req_event_002_pending_from_waiting_and_description() {
     a.optional = Some(true);
     a.targets = Some(vec![tslot(0, 1, 1)]);
     a.modes = Some(ModeSetAST {
+        once_per: None,
+        conditional: None,
+        repeats_allowed: None,
         min: 1,
         max: 1,
         modes: vec![mode("m0", None)],
@@ -1264,7 +1276,14 @@ fn req_event_002_no_legal_target_removal() {
 
 fn modal(source: u64, id: &str, min: u32, max: u32, modes: Vec<ModeAST>) -> PendingTrigger {
     PendingTrigger {
-        modes: Some(ModeSetAST { min, max, modes }),
+        modes: Some(ModeSetAST {
+            min,
+            max,
+            once_per: None,
+            conditional: None,
+            repeats_allowed: None,
+            modes,
+        }),
         ..pt(source, 1, id)
     }
 }

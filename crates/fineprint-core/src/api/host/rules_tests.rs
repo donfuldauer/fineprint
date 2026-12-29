@@ -409,6 +409,7 @@ fn req_core_005_grant_digest_includes_expiry() {
             source: Some(source),
             granted_by: P1,
             also_as: None,
+            exile_on_graveyard: false,
         },
         ExpiryHook::EndOfTurnCleanup,
     ));

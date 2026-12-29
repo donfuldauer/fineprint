@@ -360,7 +360,7 @@ fn check(p: &Permanents, m: &Model, ctx: &str) {
         let mut steps = 0usize;
         loop {
             match p.attached_to(cur) {
-                None | Some(AttachTarget::Player(_)) => break,
+                None | Some(AttachTarget::Player(_) | AttachTarget::Card(_)) => break,
                 Some(AttachTarget::Permanent(next)) => {
                     assert!(
                         seen.insert(next),

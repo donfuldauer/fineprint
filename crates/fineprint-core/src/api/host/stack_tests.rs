@@ -69,6 +69,7 @@ fn req_cast_003_copy_choices_and_division_are_independent() {
             &Instruction::CopySpellOrAbility {
                 objects: ObjectSelectorAST::Ref(fineprint_dsl::expr::ReferenceAST::SelfRef),
                 new_targets: None,
+                copier: None,
             },
         )
         .expect("copy");
@@ -239,6 +240,12 @@ fn req_cast_002_cast_from_replaces_printed_mana_and_pays_alt_cost() {
                 c,
                 &ctx,
                 &Instruction::CastFrom {
+                    max_spells: None,
+                    max_mana_value: None,
+                    offer: None,
+                    spell_filter: None,
+                    exile_on_graveyard: None,
+                    spend_as: None,
                     objects: ObjectSelectorAST::Ref(ReferenceAST::SelfRef),
                     without_paying: Some(free),
                     alt_cost: (!free).then(|| {

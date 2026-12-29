@@ -94,6 +94,7 @@ fn def_of(faces: Vec<CardFaceDSL>, identity: ColorBitmask) -> CardDefinitionDSL 
         leader_eligibility: None,
         legalities: BTreeMap::from([("test_format".to_owned(), Legality::Legal)]),
         digital_only: false,
+        sticker_sheet: None,
         related_tokens: None,
     }
 }
@@ -1836,6 +1837,13 @@ fn mana_findings(a: &Value, n: usize) {
         n,
         "{a}: {report:#?}"
     );
+}
+
+/// REQ-ING-009, CR 605.1a. Milling as a cost moves cards from the library.
+#[test]
+fn req_ing_009_mill_cost_disqualifies_an_activated_mana_ability() {
+    let ability = activated(json!({"cost": [{"cost": "MILL", "amount": {"LITERAL": 1}}]}));
+    mana_findings(&ability, 1);
 }
 
 /// REQ-ING-009 (CR 605.1a, gate 06-turn F50): an `EXILE_UNTIL` whose `objects` selector takes

@@ -281,6 +281,9 @@ impl<'a> Builder<'a> {
                     _ => None,
                 };
                 PlayerView {
+                    sticker_sheets: Vec::new(),
+                    chosen_sheets: Vec::new(),
+                    placed_stickers: Vec::new(),
                     player_id: player_wire(p),
                     life: s.life(),
                     in_game: s.designation(LOST_THE_GAME).is_none(),
@@ -1018,7 +1021,7 @@ fn color_letters(bits: u8) -> Vec<String> {
 
 fn attach_wire(t: AttachTarget) -> String {
     match t {
-        AttachTarget::Permanent(o) => object_wire(o),
+        AttachTarget::Permanent(o) | AttachTarget::Card(o) => object_wire(o),
         AttachTarget::Player(p) => player_wire(p),
     }
 }

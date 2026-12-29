@@ -114,6 +114,7 @@ fn e(id: &str, n: u32) -> DeckEntry {
 
 fn deck(main: &[(&str, u32)], side: &[(&str, u32)]) -> DeckSubmission {
     DeckSubmission {
+        sticker_sheets: Vec::new(),
         command_zone: Vec::new(),
         main: main.iter().map(|(i, n)| e(i, *n)).collect(),
         sideboard: side.iter().map(|(i, n)| e(i, *n)).collect(),
@@ -377,6 +378,7 @@ fn req_fmt_001_main_min_and_max() {
             .insert(x.card_def_id.clone(), facts(SupportStatus::Verified));
     }
     let d = DeckSubmission {
+        sticker_sheets: Vec::new(),
         command_zone: Vec::new(),
         main: big,
         sideboard: vec![],
@@ -599,6 +601,7 @@ fn req_fmt_001_invalid_count_format_and_merge() {
     assert!(r.errors[0].card_def_id.is_none());
     // Duplicates merge.
     let d = DeckSubmission {
+        sticker_sheets: Vec::new(),
         command_zone: Vec::new(),
         main: vec![
             e("test.card_a", 2),
@@ -636,6 +639,7 @@ fn req_fmt_001_ordering_determinism_and_huge_counts() {
     assert_eq!(r, run(&rev, &f));
     // Overflow safety: many u32::MAX entries.
     let huge = DeckSubmission {
+        sticker_sheets: Vec::new(),
         command_zone: Vec::new(),
         main: (0..5)
             .map(|_| e("test.card_a", u32::MAX))
@@ -690,6 +694,7 @@ fn req_fmt_001_nfr_008_property_valid_matches_errors() {
                 .collect()
         };
         let d = DeckSubmission {
+            sticker_sheets: Vec::new(),
             command_zone: Vec::new(),
             main: mk(12),
             sideboard: mk(5),

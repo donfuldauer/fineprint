@@ -43,8 +43,8 @@ fn all_players() -> PlayerAffected {
 }
 
 /// In [`TestEnv`], `TEAMMATES` matches exactly the effect's controller.
-fn teammates() -> PlayerAffected {
-    PlayerAffected::Selector(PlayerSelectorAST::Players(PlayerGroup::Teammates))
+fn your_team() -> PlayerAffected {
+    PlayerAffected::Selector(PlayerSelectorAST::Players(PlayerGroup::YourTeam))
 }
 
 const STATIC: EffectOrigin = EffectOrigin::Static { granted_at: None };
@@ -86,7 +86,12 @@ impl PostLayerEnvironment for TestEnv {
     ) -> bool {
         match selector {
             PlayerSelectorAST::Players(PlayerGroup::AllPlayers) => true,
-            PlayerSelectorAST::Players(PlayerGroup::Teammates) => candidate == controller,
+            PlayerSelectorAST::Players(PlayerGroup::Teammates) => false,
+            PlayerSelectorAST::Players(PlayerGroup::OtherPlayers) => candidate != controller,
+            PlayerSelectorAST::Players(PlayerGroup::YourTeam) => candidate == controller,
+            PlayerSelectorAST::Players(PlayerGroup::PlayerOnLeft | PlayerGroup::PlayerOnRight) => {
+                candidate != controller
+            }
             PlayerSelectorAST::Ref(_) => false,
         }
     }
@@ -318,7 +323,7 @@ fn req_layer_004_pass_a_fixed_and_selector() {
     let fx = reg_players(vec![
         (1, player_effect(1, players([1, 99]), "FIXED")),
         (2, player_effect(2, all_players(), "ALL")),
-        (3, player_effect(3, teammates(), "TEAM")),
+        (3, player_effect(3, your_team(), "TEAM")),
     ]);
     let props = compute_player_properties(&fx, &TestEnv::new());
     assert_eq!(applied_ids(&props, 1), vec![1, 2]);

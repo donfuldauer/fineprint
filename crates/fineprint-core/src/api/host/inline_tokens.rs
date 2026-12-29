@@ -351,7 +351,8 @@ fn unrunnable(v: &Value) -> Option<String> {
         AbilityAST::Replacement(a) => {
             first_unsupported(a.replace_with.iter().flat_map(|op| match op {
                 ReplacementOp::Instead { instructions } => instructions.as_slice(),
-                ReplacementOp::ModifyEvent { .. }
+                ReplacementOp::CopyEntry { .. }
+                | ReplacementOp::ModifyEvent { .. }
                 | ReplacementOp::Skip
                 | ReplacementOp::Prevent { .. }
                 | ReplacementOp::Choose { .. } => &[],

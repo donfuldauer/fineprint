@@ -57,6 +57,7 @@ fn supported(p: &PredicateAST) -> bool {
             .is_none_or(|(_, value)| matches!(value.as_ref(), ValueExpressionAST::Literal(_))),
         P::IsCreature
         | P::IsLand
+        | P::HasName { .. }
         | P::HasCardType { .. }
         | P::HasSubtype { .. }
         | P::HasSupertype { .. }
@@ -713,6 +714,36 @@ fn compile_with(
                 .map(LayerModification::AddAbility)
                 .map_err(|why| unsupported(format!("STATIC modification {}: {why}", m.op)))
         }
+        "REMOVE_ABILITY" if part.layer == Layer::L6 && only(&["abilityId", "endCost"]) => {
+            let ability_id = m
+                .params
+                .get("abilityId")
+                .and_then(|v| v.as_str())
+                .filter(|id| !id.trim().is_empty())
+                .ok_or_else(invalid)?;
+            let end_cost = m
+                .params
+                .get("endCost")
+                .map(|v| {
+                    use fineprint_dsl::mana::{ManaCostDSL, ManaSymbol};
+                    let mana = ManaCostDSL::parse(v.as_str().ok_or_else(invalid)?)
+                        .map_err(|_| invalid())?;
+                    if mana.symbols().is_empty()
+                        || mana
+                            .symbols()
+                            .iter()
+                            .any(|s| matches!(s, ManaSymbol::Variable(_)))
+                    {
+                        return Err(invalid());
+                    }
+                    Ok(mana)
+                })
+                .transpose()?;
+            Ok(LayerModification::RemoveAbility {
+                ability_id: ability_id.into(),
+                end_cost,
+            })
+        }
         "REMOVE_ALL_ABILITIES" if m.params.is_empty() => Ok(LayerModification::RemoveAllAbilities),
         "SET_BASE_PT" | "MODIFY_PT" if m.params.is_empty() => {
             let named = |why: String| format!("{}: {why}", m.op);
@@ -882,7 +913,7 @@ fn install(
     for text_pass in [true, false] {
         let before = game.clone();
         let env = GameEnvironment::new(&before, board.world);
-        // CR 901.7, 904.8. Only public supplementary objects function from command.
+        // CR 114.4, 901.7, 904.8. Public supplementary objects and emblems.
         let commands = board
             .zones
             .contents(crate::zones::ZoneId::Command)
@@ -891,12 +922,13 @@ fn install(
                 !strict
                     && board.zones.object(id).is_some_and(|o| !o.face_down)
                     && board.world.base(id).is_some_and(|b| {
-                        b.characteristics.card_types.iter().any(|ty| {
-                            matches!(
-                                ty.as_str(),
-                                "Plane" | "Phenomenon" | "Scheme" | "Persona" | "Intrigue"
-                            )
-                        })
+                        b.characteristics.emblem_profile()
+                            || b.characteristics.card_types.iter().any(|ty| {
+                                matches!(
+                                    ty.as_str(),
+                                    "Plane" | "Phenomenon" | "Scheme" | "Persona" | "Intrigue"
+                                )
+                            })
                     })
             });
         for source in board.permanents.ids().into_iter().chain(commands) {

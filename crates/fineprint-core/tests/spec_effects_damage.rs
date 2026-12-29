@@ -25,6 +25,7 @@ const ZONE: Family = Family::Zone;
 
 fn deal(amount: i64, divided: Option<bool>, choice: Option<ChoiceSpec>) -> Instruction {
     Instruction::DealDamage {
+        unpreventable: None,
         source: self_sel(),
         recipients: EventSubject::Object(sel("r")),
         amount: lit(amount),
@@ -117,6 +118,9 @@ fn sacrifice(player: PlayerSelectorAST, n: i64, choice: Option<ChoiceSpec>) -> I
 
 fn counter(var: &str, unless: Option<Vec<CostAST>>) -> Instruction {
     Instruction::CounterSpell {
+        abilities: None,
+        destination: None,
+        generic_unless: None,
         objects: sel(var),
         unless,
     }
@@ -129,6 +133,11 @@ fn prevent(amount: Option<i64>, combat_only: Option<bool>) -> Instruction {
         recipients: None,
         amount: amount.map(lit),
         combat_only,
+        choose_source: None,
+        next_time: None,
+        live_groups: None,
+        include_controller: None,
+        gain_prevented_life: None,
     }
 }
 
@@ -770,6 +779,11 @@ fn d6_prevent_with_source_is_unsupported() {
         recipients: None,
         amount: None,
         combat_only: None,
+        choose_source: None,
+        next_time: None,
+        live_groups: None,
+        include_controller: None,
+        gain_prevented_life: None,
     };
     let r = run(h, DAMAGE, &cx, &instr);
     assert!(

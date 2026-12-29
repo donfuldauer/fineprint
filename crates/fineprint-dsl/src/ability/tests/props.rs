@@ -112,6 +112,15 @@ fn gen_targets(rng: &mut Pcg64Dxsm) -> Option<Vec<TargetSlotAST>> {
             .map(|i| {
                 let min = u32::try_from(pick(rng, 3)).expect("small");
                 TargetSlotAST {
+                    x_bound: None,
+                    single_graveyard: None,
+                    per_opponent: None,
+                    group: None,
+                    total: None,
+                    previous: None,
+                    stack_kind: None,
+                    stack_targets: None,
+                    if_cost: None,
                     slot: u32::try_from(i * 3 + pick(rng, 3)).expect("small"),
                     selector: gen_selector(rng, 1),
                     min,
@@ -137,6 +146,9 @@ fn gen_modes(rng: &mut Pcg64Dxsm) -> Option<ModeSetAST> {
         let max = pick(rng, n + 1);
         let min = pick(rng, max + 1);
         ModeSetAST {
+            once_per: None,
+            conditional: None,
+            repeats_allowed: None,
             min: u32::try_from(min).expect("small"),
             max: u32::try_from(max).expect("small"),
             modes,
@@ -154,7 +166,7 @@ fn gen_mana(rng: &mut Pcg64Dxsm) -> ManaCostDSL {
 fn gen_cost(rng: &mut Pcg64Dxsm, depth: u32) -> CostAST {
     let v = |rng: &mut Pcg64Dxsm| gen_value(rng, 1);
     let s = |rng: &mut Pcg64Dxsm| gen_selector(rng, 1);
-    match pick(rng, if depth == 0 { 17 } else { 18 }) {
+    match pick(rng, if depth == 0 { 25 } else { 26 }) {
         0 => CostAST::PayMana {
             mana: gen_mana(rng),
         },
@@ -195,6 +207,10 @@ fn gen_cost(rng: &mut Pcg64Dxsm, depth: u32) -> CostAST {
             amount: v(rng),
         },
         10 => CostAST::ReturnToHand { selector: s(rng) },
+        11 if pick(rng, 2) == 0 => CostAST::RevealMany {
+            selector: s(rng),
+            count: v(rng),
+        },
         11 => CostAST::Reveal { selector: s(rng) },
         12 => CostAST::PayEnergy { amount: v(rng) },
         13 => CostAST::CollectEvidence { n: v(rng) },
@@ -203,6 +219,34 @@ fn gen_cost(rng: &mut Pcg64Dxsm, depth: u32) -> CostAST {
             mana: gen_mana(rng),
         },
         16 => CostAST::Loyalty { delta: v(rng) },
+        17 => CostAST::Blight { amount: v(rng) },
+        18 => CostAST::Mill { amount: v(rng) },
+        19 => CostAST::RemoveSelectedCounters {
+            from: s(rng),
+            kind: (pick(rng, 2) == 0).then(|| "charge".to_owned()),
+            amount: v(rng),
+            among: pick(rng, 2) == 0,
+        },
+        20 => CostAST::ReturnManyToHand {
+            selector: s(rng),
+            count: v(rng),
+        },
+        21 => CostAST::ExertSource,
+        22 => CostAST::Behold {
+            selector: serde_json::from_str(
+                r#"{"zones":["HAND","BATTLEFIELD"],"pred":"IS_CREATURE"}"#,
+            )
+            .unwrap(),
+            exile: pick(rng, 2) == 0,
+        },
+        24 => CostAST::Detach {
+            object: crate::expr::ReferenceAST::SelfRef,
+        },
+        23 => CostAST::PutInLibrary {
+            selector: serde_json::from_str(r#"{"zones":["HAND"]}"#).unwrap(),
+            zone: Zone::Hand,
+            bottom: pick(rng, 2) == 0,
+        },
         _ => CostAST::Composite {
             costs: (0..1 + pick(rng, 3))
                 .map(|_| gen_cost(rng, depth - 1))
@@ -344,6 +388,7 @@ fn gen_rule(rng: &mut Pcg64Dxsm) -> RuleModification {
     RuleModification {
         kind: RuleKind::ALL[pick(rng, RuleKind::ALL.len())],
         cost: (pick(rng, 3) == 0).then(|| gen_costs(rng)),
+        fallback_cost: None,
         params: gen_params(rng),
     }
 }
@@ -480,6 +525,15 @@ fn gen_ability(rng: &mut Pcg64Dxsm, kind: usize) -> AbilityAST {
             limits: (pick(rng, 2) == 0)
                 .then(|| (0..1 + pick(rng, 2)).map(|_| gen_limit(rng)).collect()),
             activate_only_if: (pick(rng, 3) == 0).then(|| gen_pred(rng, 2)),
+            activation_price: (pick(rng, 3) == 0).then(|| {
+                Box::new(ActivationPrice {
+                    op: PriceOperation::ALL[pick(rng, 2)],
+                    on_target: None,
+                    amount: gen_value(rng, 1),
+                    condition: (pick(rng, 2) == 0).then(|| gen_pred(rng, 2)),
+                })
+            }),
+            activators: None,
             is_loyalty: flag(rng),
             targets: gen_targets(rng),
             modes: gen_modes(rng),
@@ -635,10 +689,28 @@ fn req_dsl_005_009_property_mutations_rejected() {
             .map(String::as_str)
             .collect();
         assert_mutations_rejected::<Trigger>(&t, &t_required);
-        let c = gen_cost(&mut rng, 1);
+        let c = if i % 23 == 0 {
+            CostAST::PayOneOf {
+                options: vec![
+                    CostAST::PayLife {
+                        amount: ValueExpressionAST::Literal(1),
+                    },
+                    CostAST::PayLife {
+                        amount: ValueExpressionAST::Literal(2),
+                    },
+                ],
+            }
+        } else {
+            gen_cost(&mut rng, 1)
+        };
         if !matches!(c, CostAST::ExileFromZone { .. }) {
             let cv = serde_json::to_value(&c).expect("encode");
-            let optional = ["random"];
+            let optional: &[&str] = match c {
+                CostAST::RemoveSelectedCounters { .. } => &["kind"],
+                // Omitting count selects the original single-object form.
+                CostAST::ReturnManyToHand { .. } | CostAST::RevealMany { .. } => &["count"],
+                _ => &["random"],
+            };
             let c_required: Vec<&str> = cv
                 .as_object()
                 .expect("object")

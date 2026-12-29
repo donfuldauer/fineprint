@@ -1162,6 +1162,7 @@ impl World {
                             item,
                             CostAST::Discard { .. }
                                 | CostAST::Reveal { .. }
+                                | CostAST::RevealMany { .. }
                                 | CostAST::ExileFromZone { .. }
                         )
                     })
@@ -1267,8 +1268,37 @@ impl World {
                     .is_some_and(|o| zs.contains(&super::environment::zone(o.zone.kind())))
             })
             && self.keyword_step_allows(id, &a.base.ability_id);
+        let controller = self.live_controller(id).unwrap_or(p);
+        let permitted_activators = a.activators.map(|who| {
+            use fineprint_dsl::ability::ActivationPermission;
+            InterpEnv::players(self)
+                .into_iter()
+                .filter(|&player| {
+                    perm.is_some_and(|o| !o.status().phased_out)
+                        && match who {
+                            ActivationPermission::AnyPlayer => true,
+                            ActivationPermission::Opponents => self.opponents(controller, player),
+                            ActivationPermission::Owner => {
+                                self.zones.object(id).is_some_and(|o| o.owner == player)
+                            }
+                            ActivationPermission::EnchantedController => {
+                                let Some(crate::permanent::AttachTarget::Permanent(target)) =
+                                    self.permanents.attached_to(id)
+                                else {
+                                    return false;
+                                };
+                                self.live_controller(target) == Some(player)
+                                    && self.combat_object(target).is_some_and(|object| {
+                                        object.characteristics.card_types.contains("Creature")
+                                    })
+                            }
+                        }
+                })
+                .collect()
+        });
         ActivationFacts {
-            controller: self.live_controller(id).unwrap_or(p),
+            controller,
+            permitted_activators,
             timing: a.timing,
             limits,
             uses_this_turn: self.play.used_turn.get(&key).copied().unwrap_or_default(),
@@ -1374,6 +1404,7 @@ impl ActivateState for World {
         }
         ActivationFacts {
             controller: req.caster,
+            permitted_activators: None,
             timing: None,
             limits: None,
             uses_this_turn: 0,
@@ -1665,8 +1696,24 @@ impl PayState for World {
                 };
                 (action, on, &one)
             }
+            CostAST::PutInLibrary {
+                zone,
+                selector,
+                bottom,
+            } => (
+                CostAction::PutInLibrary {
+                    zone: *zone,
+                    bottom: *bottom,
+                },
+                selector,
+                &one,
+            ),
             CostAST::ReturnToHand { selector } => (CostAction::ReturnToHand, selector, &one),
+            CostAST::Behold { selector, exile } => {
+                (CostAction::Behold { exile: *exile }, selector, &one)
+            }
             CostAST::Reveal { selector } => (CostAction::Reveal, selector, &one),
+            CostAST::RevealMany { selector, count } => (CostAction::Reveal, selector, count),
             CostAST::Composite { costs } => {
                 return pay_composite_with_choices(self, ctx, p, id, source, costs);
             }
@@ -1981,6 +2028,10 @@ impl CostHost for World {
                         | CostAction::Untap
                         | CostAction::Sacrifice
                         | CostAction::ReturnToHand
+                        | CostAction::PutInLibrary {
+                            zone: Zone::Battlefield,
+                            ..
+                        }
                         | CostAction::Exile {
                             zone: Zone::Battlefield
                         }
@@ -1997,8 +2048,17 @@ impl CostHost for World {
                             && obj.zone == Zone::Battlefield
                             && obj.tapped == matches!(action, CostAction::Untap)
                     }
+                    CostAction::Detach | CostAction::Behold { .. } => false,
                     CostAction::Discard { .. } | CostAction::Reveal => {
                         obj.owner == p && obj.zone == Zone::Hand
+                    }
+                    CostAction::PutInLibrary { zone, .. } => {
+                        obj.zone == *zone
+                            && match zone {
+                                Zone::Battlefield => self.live_controller(*id) == Some(p),
+                                Zone::Graveyard | Zone::Hand => obj.owner == p,
+                                _ => false,
+                            }
                     }
                     CostAction::Exile { zone } => {
                         // CR 702.167a. A cost can choose among several zones.
@@ -2159,6 +2219,11 @@ impl World {
                     CostAST::TapObjects { selector, .. }
                     | CostAST::Sacrifice { selector, .. }
                     | CostAST::ReturnToHand { selector }
+                    | CostAST::PutInLibrary {
+                        zone: Zone::Battlefield,
+                        selector,
+                        ..
+                    }
                     | CostAST::ExileFromZone {
                         zone: Zone::Battlefield,
                         selector,
@@ -2213,6 +2278,7 @@ impl World {
         let selector = match item {
             CostAST::Sacrifice { selector, .. }
             | CostAST::ReturnToHand { selector }
+            | CostAST::PutInLibrary { selector, .. }
             | CostAST::ExileFromZone { selector, .. } => Some(selector),
             _ => None,
         };
@@ -2468,7 +2534,7 @@ impl World {
                 action,
                 CostAction::Exile {
                     zone: Zone::Library
-                }
+                } | CostAction::PutInLibrary { .. }
             ),
         }))
     }
@@ -2494,6 +2560,17 @@ impl World {
                 }
                 CostAction::Exile { .. } => movement(ZoneKind::Exile, ZoneChangeCause::Exile),
                 CostAction::ReturnToHand => movement(ZoneKind::Hand, ZoneChangeCause::Other),
+                CostAction::PutInLibrary { bottom, .. } => {
+                    let mut request = MoveRequest::new(ZoneKind::Library);
+                    if *bottom {
+                        request.position = crate::zones::Position::Bottom;
+                    }
+                    GameEvent::ZoneChange {
+                        object,
+                        request,
+                        cause: ZoneChangeCause::Other,
+                    }
+                }
                 CostAction::PutCounters { kind, amount } => GameEvent::AddCounters {
                     target: CounterTarget::Object(object),
                     kind: kind.clone(),
@@ -2504,6 +2581,7 @@ impl World {
                     kind: kind.clone(),
                     amount: i64::try_from(*amount).map_err(|_| PayError::Unpayable)?,
                 },
+                CostAction::Detach | CostAction::Behold { .. } => return Err(PayError::Unpayable),
                 CostAction::Reveal => {
                     self.play
                         .knowledge

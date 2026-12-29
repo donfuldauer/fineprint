@@ -55,6 +55,7 @@ fn start(e: &mut RulesEngine, cards: &[&CardDefinitionDSL]) -> MatchSessionId {
     f.deck.max_sideboard = 0;
     f.banlist_ref = None;
     let deck = DeckSubmission {
+        sticker_sheets: Vec::new(),
         command_zone: vec![],
         main: cards
             .iter()

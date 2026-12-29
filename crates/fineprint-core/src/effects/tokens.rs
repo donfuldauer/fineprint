@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use fineprint_base::ids::{CardId, ObjectId, PlayerId};
 use fineprint_dsl::canonical::MAX_SAFE_INTEGER;
-use fineprint_dsl::card::ColorBitmask;
+use fineprint_dsl::card::{AbilityAST, ColorBitmask};
 use fineprint_dsl::effect::{Instruction, TokenSource};
 use fineprint_dsl::expr::{ObjectSelectorAST, PlayerSelectorAST, ReferenceAST, ValueExpressionAST};
 use fineprint_dsl::vocab::{COLOR_WORDS, PredefinedToken, RulesVocabulary, TokenFace};
@@ -68,6 +68,49 @@ pub struct TokenSpec {
 /// characteristic bookkeeping a token needs. The integration unit implements it on the real
 /// state.
 pub trait TokenHost: EffectHost {
+    /// CR 603.2e, 614.12. If the host plans entry replacements, seed
+    /// their projection with the requested orientation. Returning None
+    /// without changing state selects the existing separate tap batch.
+    ///
+    /// # Errors
+    /// An interrupted choice or invalid token entry.
+    fn emit_tapped_tokens(
+        &mut self,
+        _choices: &mut ChoiceContext<'_>,
+        _events: &[GameEvent],
+        _attachment: Option<ObjectId>,
+    ) -> Result<Option<crate::replacement::BusReport>, Interrupt> {
+        Ok(None)
+    }
+
+    /// Create Aura tokens attached to the specified permanent (CR 303.4f,
+    /// 303.4g, 701.7b). Only the supplied token events and their duplicates
+    /// share the specified host.
+    ///
+    /// # Errors
+    /// An interrupted entry procedure, or unsupported by this host.
+    fn emit_attached_tokens(
+        &mut self,
+        _choices: &mut ChoiceContext<'_>,
+        _events: Vec<GameEvent>,
+        _target: ObjectId,
+    ) -> Result<crate::replacement::BusReport, Interrupt> {
+        Err(unsupported("tokens that enter attached"))
+    }
+    /// After all entry events and their replacements, attach the source to
+    /// one of the resulting objects (CR 301.5c, 303.4d, 701.3).
+    ///
+    /// # Errors
+    /// An interrupted choice or a host without attachment support.
+    fn attach_source_to_created(
+        &mut self,
+        _choices: &mut ChoiceContext<'_>,
+        _ctx: &EvalContext,
+        _created: &[ObjectId],
+        _optional: bool,
+    ) -> Result<(), Interrupt> {
+        Err(unsupported("attach source to created objects"))
+    }
     /// Store the result of creation after replacement and prevention.
     fn remember_tokens(
         &mut self,
@@ -123,6 +166,19 @@ pub trait TokenHost: EffectHost {
     /// # Errors
     /// A host failure.
     fn register_token_card(&mut self, spec: &TokenSpec) -> Result<CardId, ChoiceError>;
+    /// Register a token with additional compiled, copiable abilities on its front.
+    ///
+    /// # Errors
+    /// A host unable to install the abilities must refuse the entire creation.
+    fn register_compiled_token(
+        &mut self,
+        _spec: &TokenSpec,
+        _abilities: &[AbilityAST],
+    ) -> Result<CardId, ChoiceError> {
+        Err(ChoiceError::Procedure(
+            "compiled token abilities are unsupported by this host".into(),
+        ))
+    }
     /// A fresh card id carrying the copiable values of `source` with `exceptions` applied
     /// (CR 707.2, CR 707.9), for one token. A `source` that left its zone gives its last known
     /// copiable values (CR 608.2h); `Ok(None)` when `source` cannot be copied (CR 111.12).
@@ -229,11 +285,17 @@ fn dispatch<H: TokenHost>(
         Instruction::CreatePredefinedToken { kind, count } => {
             create_predefined(host, choices, ctx, kind, count.as_ref())
         }
-        Instruction::CreateCopyToken { of, except } => {
-            create_copy(host, choices, ctx, of, except.as_ref())
+        Instruction::CreateCopyToken { of, count, except } => {
+            create_copy(host, choices, ctx, of, count.as_ref(), except.as_ref())
         }
         Instruction::Populate => populate(host, choices, ctx),
-        Instruction::Amass { n } => amass(host, choices, ctx, n),
+        Instruction::Amass { n, subtype } => amass(
+            host,
+            choices,
+            ctx,
+            n,
+            subtype.as_deref().unwrap_or(AMASS_SUBTYPE),
+        ),
         Instruction::Incubate { n } => incubate(host, choices, ctx, n),
         other => Err(wrong_family("token", other.name())),
     }
@@ -747,7 +809,7 @@ fn create_predefined<H: TokenHost>(
     Ok(())
 }
 
-/// Creates one copy token of each source (CR 707.2, CR 707.5, CR 111.5, CR 111.12): a source
+/// Creates copy tokens of each source (CR 707.2, CR 707.5, CR 111.5, CR 111.12): a source
 /// that is an instant or sorcery gives none, and so does a source the host cannot copy; all
 /// tokens go in one batch.
 fn create_copies<H: TokenHost>(
@@ -755,6 +817,7 @@ fn create_copies<H: TokenHost>(
     choices: &mut ChoiceContext<'_>,
     ctx: &EvalContext,
     sources: &[ObjectId],
+    per_source: usize,
     exceptions: &[CopyException],
     extras: &Extras,
 ) -> Result<Vec<ObjectId>, Interrupt> {
@@ -771,9 +834,21 @@ fn create_copies<H: TokenHost>(
         })
         .collect();
     // Before a definition or a card id is registered: a limit leaves no trace.
-    host.reserve_objects(copied.len())?;
-    let mut cards = Vec::new();
-    for src in copied {
+    let total = copied.len().saturating_mul(per_source);
+    let amount = i64::try_from(total).unwrap_or(i64::MAX);
+    if amount > MAX_REPEATED_EVENTS {
+        return Err(super::above_limit(
+            crate::choice::WorkLimitKind::TokenCount,
+            "CREATE_COPY_TOKEN",
+            amount,
+        ));
+    }
+    host.reserve_objects(total)?;
+    let mut cards = Vec::with_capacity(total);
+    for src in copied
+        .into_iter()
+        .flat_map(|id| std::iter::repeat_n(id, per_source))
+    {
         // CR 707.2: the host copies the copiable values only (no counters, status, damage).
         if let Some(card) = host
             .copy_token_card(src, exceptions)
@@ -788,8 +863,8 @@ fn create_copies<H: TokenHost>(
     create_cards(host, choices, ctx, None, cards, extras)
 }
 
-/// CREATE_COPY_TOKEN (CR 707.2, CR 707.9, CR 707.9e, CR 111.5, CR 111.12, CR 701.7a): one token
-/// that is a copy of each object `of` names now (distinct, ascending id), with the copy
+/// CREATE_COPY_TOKEN (CR 707.2, CR 707.9, CR 707.9e, CR 111.5, CR 111.12, CR 701.7a): `count` copies
+/// of each object `of` names now (distinct, ascending id), with the copy
 /// exceptions of `except`. An object `of` references that has left its zone is copied from its
 /// last known information (CR 608.2h, CR 113.7a); a filter finds only present objects.
 fn create_copy<H: TokenHost>(
@@ -797,6 +872,7 @@ fn create_copy<H: TokenHost>(
     choices: &mut ChoiceContext<'_>,
     ctx: &EvalContext,
     of: &ObjectSelectorAST,
+    count: Option<&ValueExpressionAST>,
     except: Option<&BTreeMap<String, Value>>,
 ) -> Result<(), Interrupt> {
     let (exceptions, extras) = exceptions_of(except)?;
@@ -808,14 +884,18 @@ fn create_copy<H: TokenHost>(
     {
         return Ok(());
     }
-    // One token per object, in ascending object order (docs/DECISIONS.md, "#60 FP-058 -
-    // Copy tokens in ascending object order").
+    // CR 608.2h. Evaluate once before creating anything. Make all copies
+    // of each distinct source in ascending object order (FP-058).
+    let n = token_count(host, ctx, count, "CREATE_COPY_TOKEN")?;
+    if n == 0 {
+        return Ok(());
+    }
     let mut sources = select_objects(env(host), ctx, of)
         .map_err(interp_err)?
         .items;
     sources.sort_unstable();
     sources.dedup();
-    let mut made = create_copies(host, choices, ctx, &sources, &exceptions, &extras)?;
+    let mut made = create_copies(host, choices, ctx, &sources, n, &exceptions, &extras)?;
     if let Some(player) = &extras.must_attack
         && !made.is_empty()
     {
@@ -882,22 +962,23 @@ fn populate<H: TokenHost>(
             cr: "CR 701.36a",
         },
     )?;
-    create_copies(host, choices, ctx, &chosen, &[], &Extras::default())?;
+    create_copies(host, choices, ctx, &chosen, 1, &[], &Extras::default())?;
     Ok(())
 }
 
 /// The subtype of the Army an `AMASS{n}` instruction without a subtype creates (CR 701.47d).
 const AMASS_SUBTYPE: &str = "Zombie";
 
-/// AMASS{n} (CR 701.47a, CR 701.47b, CR 701.47c, CR 701.47d): if the controller controls no
-/// Army creature, they create a 0/0 black Zombie Army creature token; they choose an Army
-/// creature they control, put `n` +1/+1 counters on it (a separate batch) and, if it isn't a
-/// Zombie, it becomes one in addition to its other types.
+/// AMASS{n,subtype?} (CR 701.47a, CR 701.47b, CR 701.47c, CR 701.47d): if the controller controls no
+/// Army creature, they create a 0/0 black Army creature token; they choose an Army
+/// creature they control, put `n` +1/+1 counters on it (a separate batch) and, if it lacks the
+/// specified subtype, it gains it in addition to its other types.
 fn amass<H: TokenHost>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
     ctx: &EvalContext,
     n: &ValueExpressionAST,
+    subtype: &str,
 ) -> Result<(), Interrupt> {
     let n = value_of(host, ctx, n)?.max(0);
     let is_army =
@@ -907,11 +988,19 @@ fn amass<H: TokenHost>(
         // CR 701.47a: a 0/0 black [subtype] Army creature token.
         let spec = TokenSpec {
             front: TokenFaceSpec {
-                name: format!("{AMASS_SUBTYPE} Army Token"),
+                name: if subtype == "Army" {
+                    "Army Token".to_owned()
+                } else {
+                    format!("{subtype} Army Token")
+                },
                 colors: vec!["black".to_owned()],
                 supertypes: Vec::new(),
                 card_types: vec!["Creature".to_owned()],
-                subtypes: vec![AMASS_SUBTYPE.to_owned(), "Army".to_owned()],
+                subtypes: if subtype == "Army" {
+                    vec![subtype.to_owned()]
+                } else {
+                    vec![subtype.to_owned(), "Army".to_owned()]
+                },
                 power: Some(0),
                 toughness: Some(0),
                 abilities: Vec::new(),
@@ -957,9 +1046,9 @@ fn amass<H: TokenHost>(
     }
     // CR 701.47a: if it isn't a [subtype], it becomes a [subtype] in addition to its other types.
     if let Some(view) = host.object(army)
-        && !view.characteristics.subtypes.contains(AMASS_SUBTYPE)
+        && !view.characteristics.subtypes.contains(subtype)
     {
-        host.grant_subtype(army, AMASS_SUBTYPE)
+        host.grant_subtype(army, subtype)
             .map_err(Interrupt::Error)?;
     }
     Ok(())

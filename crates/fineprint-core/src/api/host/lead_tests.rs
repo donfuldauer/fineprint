@@ -168,7 +168,7 @@ fn req_fmt_003_departure_reports_each_ended_link_once() {
         w.permanents.attach(attachment, host).expect("attach");
         w.lose_seat(P1).expect("exit");
         let host = match host {
-            AttachTarget::Permanent(o) => Holder::Object(o),
+            AttachTarget::Permanent(o) | AttachTarget::Card(o) => Holder::Object(o),
             AttachTarget::Player(p) => Holder::Player(p),
         };
         assert_eq!(ended(&w), [(attachment, host)], "{case:?}");
@@ -314,7 +314,7 @@ fn req_fmt_003_every_ended_link_is_reported_once_on_any_board() {
                 (
                     id,
                     match host {
-                        AttachTarget::Permanent(o) => Holder::Object(o),
+                        AttachTarget::Permanent(o) | AttachTarget::Card(o) => Holder::Object(o),
                         AttachTarget::Player(p) => Holder::Player(p),
                     },
                 )
@@ -328,6 +328,7 @@ fn req_fmt_003_every_ended_link_is_reported_once_on_any_board() {
             let gone = match host {
                 AttachTarget::Player(p) => w.has_lost(*p),
                 AttachTarget::Permanent(o) => w.permanents.get(*o).is_none(),
+                AttachTarget::Card(o) => w.zones.object(*o).is_none(),
             };
             let ended = gone || w.permanents.get(*id).is_none();
             assert_eq!(ended, w.permanents.attached_to(*id).is_none());

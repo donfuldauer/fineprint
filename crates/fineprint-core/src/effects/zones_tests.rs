@@ -802,6 +802,9 @@ fn hand(h: &mut Host, owner: u64, n: usize) -> Vec<ObjectId> {
 
 fn move_ins(to: Zone) -> Instruction {
     Instruction::Move {
+        attached_to: None,
+        entry_counters: None,
+        attacking: None,
         objects: objs(),
         to_zone: to,
         position: None,
@@ -1234,6 +1237,9 @@ fn move_happy_path() {
     );
 
     let ins = Instruction::Move {
+        attached_to: None,
+        entry_counters: None,
+        attacking: None,
         objects: objs(),
         to_zone: Zone::Exile,
         position: None,
@@ -1253,6 +1259,9 @@ fn move_happy_path() {
     let lib = library(&mut h, 1, 2);
     let ctx = ctx_with(1, &[lib[0]], &[]);
     let ins = Instruction::Move {
+        attached_to: None,
+        entry_counters: None,
+        attacking: None,
         objects: objs(),
         to_zone: Zone::Library,
         position: Some(DslPosition::Bottom),
@@ -1274,6 +1283,9 @@ fn move_under_control_of() {
     let c = h.card_of(gy);
     let ctx = ctx_with(1, &[gy], &[]);
     let ins = Instruction::Move {
+        attached_to: None,
+        entry_counters: None,
+        attacking: None,
         objects: objs(),
         to_zone: Zone::Battlefield,
         position: None,
@@ -1301,6 +1313,9 @@ fn move_with_choice_spec() {
         ..spec(opponents(), ChoiceKind::Objects)
     };
     let ins = Instruction::Move {
+        attached_to: None,
+        entry_counters: None,
+        attacking: None,
         objects: objs(),
         to_zone: Zone::Exile,
         position: None,
@@ -1418,6 +1433,15 @@ fn req_dsl_010_nothing_moves_to_a_zone_that_is_no_destination() {
 
 fn search(selector: ObjectSelectorAST, count: i64, choice: Option<ChoiceSpec>) -> Instruction {
     Instruction::SearchLibrary {
+        different_names: None,
+        remainder_zone: None,
+        split_chooser: None,
+        shuffle_first: None,
+        include_graveyard: None,
+        include_hand: None,
+        under_control_of: None,
+        tapped: None,
+        reveal: None,
         player: controller(),
         selector,
         count: lit(count),
@@ -1436,6 +1460,15 @@ fn search_each_player_is_one_batch() {
     let l1 = library(&mut h, 1, 3);
     let l2 = library(&mut h, 2, 3);
     let ins = Instruction::SearchLibrary {
+        different_names: None,
+        remainder_zone: None,
+        split_chooser: None,
+        shuffle_first: None,
+        include_graveyard: None,
+        include_hand: None,
+        under_control_of: None,
+        tapped: None,
+        reveal: None,
         player: all_players(),
         selector: filter(&[Zone::Library], None),
         count: lit(2),
@@ -1843,6 +1876,7 @@ fn play_permission_grant_records_permissions() {
     let src = h.creature(1, 1, 1);
     ctx.source = Some(src);
     let ins = Instruction::PlayPermissionGrant {
+        exile_on_graveyard: None,
         objects: objs(),
         duration: DurationAST::UntilEndOfTurn,
         who: controller(),
@@ -1879,6 +1913,8 @@ fn zone_entry_rejects_other_families() {
         err_text(direct(zone_exec, &h, &ctx1(), &gain).1).starts_with("wrong instruction family: ")
     );
     let counters = Instruction::PutCounters {
+        maximum_total: None,
+        divided: None,
         objects: objs(),
         kind: "test.counter".to_owned(),
         count: lit(1),
@@ -1923,6 +1959,9 @@ fn malformed_spec_fails_cleanly() {
     let a = h.card(1, ZoneKind::Graveyard);
     let ctx = ctx_with(1, &[a], &[]);
     let ins = Instruction::Move {
+        attacking: None,
+        attached_to: None,
+        entry_counters: None,
         objects: objs(),
         to_zone: Zone::Exile,
         position: None,
@@ -1973,6 +2012,15 @@ fn search_by_reference_reveal_to_and_unsupported_destination() {
     let out = zrun(&h, &ctx, &ins, &[select(&[lib[2]])]).done();
     assert_eq!(out.zone(ZoneId::Hand(p(1))).len(), 1);
     let bad = Instruction::SearchLibrary {
+        different_names: None,
+        remainder_zone: None,
+        split_chooser: None,
+        shuffle_first: None,
+        include_graveyard: None,
+        include_hand: None,
+        under_control_of: None,
+        tapped: None,
+        reveal: None,
         player: controller(),
         selector: objs(),
         count: lit(1),

@@ -86,6 +86,12 @@ fn nested_decoder(op: &str) -> Option<TakeFn> {
         "REFLEXIVE_TRIGGER" => take_reflexive_trigger,
         "IF" => take_if,
         "FOR_EACH" => take_for_each,
+        "CHOOSE_FROM" => take_choose_from,
+        "FOLLOW_MOVE" => take_follow_move,
+        "FOLLOW_DAMAGE" => take_follow_damage,
+        "LIBRARY_UNTIL" => take_library_until,
+        "RANDOM_TRIAL" => take_random_trial,
+        "DEAL_DAMAGE_GROUP" => take_damage_group,
         "REPEAT" => take_repeat,
         "REPEAT_WHILE" => take_repeat_while,
         "MAY" => take_may,
@@ -106,17 +112,30 @@ fn take_op(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
 /// `CREATE_DELAYED_TRIGGER` (CR 603.7).
 fn take_delayed_trigger(o: &mut Obj<'_>) -> JResult<Instruction> {
     Ok(Instruction::CreateDelayedTrigger {
+        targets: crate::ability::opt_targets(o)?,
         trigger: req(o, "trigger")?,
         effect: instrs(o, "effect")?,
         captures: o.opt("captures")?.map(captures).transpose()?,
         one_shot: bool_of(o.req("oneShot")?, "oneShot")?,
+        this_turn: opt_bool(o, "thisTurn")?,
+        duration: opt(o, "duration")?,
     })
 }
 
 /// `REFLEXIVE_TRIGGER` (CR 603.12).
 fn take_reflexive_trigger(o: &mut Obj<'_>) -> JResult<Instruction> {
+    let payment = opt_costs(o, "payment")?;
+    // Leave a conflicting ifActionTaken unconsumed so strict decoding
+    // rejects both fields together, even when one list is empty.
+    let if_action_taken = if payment.is_some() {
+        vec![]
+    } else {
+        instrs(o, "ifActionTaken")?
+    };
     Ok(Instruction::ReflexiveTrigger {
-        if_action_taken: instrs(o, "ifActionTaken")?,
+        targets: crate::ability::opt_targets(o)?,
+        payment,
+        if_action_taken,
         effect: instrs(o, "effect")?,
     })
 }
@@ -133,9 +152,82 @@ fn take_if(o: &mut Obj<'_>) -> JResult<Instruction> {
     })
 }
 
-/// `FOR_EACH`.
-fn take_for_each(o: &mut Obj<'_>) -> JResult<Instruction> {
-    let iterator = req(o, "iterator")?;
+/// `DEAL_DAMAGE_GROUP`.
+fn take_damage_group(o: &mut Obj<'_>) -> JResult<Instruction> {
+    Ok(Instruction::DealDamageGroup {
+        body: instrs(o, "body")?,
+    })
+}
+
+/// `RANDOM_TRIAL`.
+fn take_random_trial(o: &mut Obj<'_>) -> JResult<Instruction> {
+    Ok(Instruction::RandomTrial {
+        player: req(o, "player")?,
+        action: req(o, "action")?,
+        sides: o
+            .opt("sides")?
+            .map(|v| {
+                NonZeroU32::new(u32_of(v, "sides")?)
+                    .ok_or_else(|| "sides must be positive".to_owned())
+            })
+            .transpose()?,
+        modifier: opt(o, "modifier")?,
+        body: o
+            .opt("body")?
+            .map(|b| instr_list(b, "body"))
+            .transpose()?
+            .unwrap_or_default(),
+    })
+}
+
+/// `LIBRARY_UNTIL`.
+fn take_library_until(o: &mut Obj<'_>) -> JResult<Instruction> {
+    Ok(Instruction::LibraryUntil {
+        combined: opt_bool(o, "combined")?,
+        player: req(o, "player")?,
+        filter: req(o, "filter")?,
+        count: opt(o, "count")?,
+        exile: opt_bool(o, "exile")?,
+        body: instrs(o, "body")?,
+    })
+}
+
+/// `FOLLOW_DAMAGE`.
+fn take_follow_damage(o: &mut Obj<'_>) -> JResult<Instruction> {
+    Ok(Instruction::FollowDamage {
+        bind: string(o, "bind")?,
+        body: instrs(o, "body")?,
+    })
+}
+
+/// `FOLLOW_MOVE`.
+fn take_follow_move(o: &mut Obj<'_>) -> JResult<Instruction> {
+    Ok(Instruction::FollowMove {
+        before: opt(o, "before")?,
+        controller_bind: opt_string(o, "controllerBind")?,
+        previous_bind: opt_string(o, "previousBind")?,
+        bind: string(o, "bind")?,
+        body: instrs(o, "body")?,
+    })
+}
+
+/// `CHOOSE_FROM`.
+fn take_choose_from(o: &mut Obj<'_>) -> JResult<Instruction> {
+    Ok(Instruction::ChooseFrom {
+        each_chooser: opt_string(o, "eachChooser")?,
+        also_choose: o
+            .opt("alsoChoose")?
+            .map(|v| non_empty_vec(v, "alsoChoose"))
+            .transpose()?,
+        start_with_controller: opt_bool(o, "startWithController")?,
+        pile_chooser: opt(o, "pileChooser")?,
+        choice: req(o, "choice")?,
+        bind: string(o, "bind")?,
+        body: instrs(o, "body")?,
+    })
+}
+
+fn optional_binding(o: &mut Obj<'_>) -> JResult<Option<String>> {
     let bind = match o.opt("bind")? {
         Some(b) => {
             let s = str_of(b, "bind")?;
@@ -144,6 +236,13 @@ fn take_for_each(o: &mut Obj<'_>) -> JResult<Instruction> {
         }
         None => None,
     };
+    Ok(bind)
+}
+
+/// `FOR_EACH`.
+fn take_for_each(o: &mut Obj<'_>) -> JResult<Instruction> {
+    let iterator = req(o, "iterator")?;
+    let bind = optional_binding(o)?;
     Ok(Instruction::ForEach {
         iterator,
         bind,
@@ -154,6 +253,7 @@ fn take_for_each(o: &mut Obj<'_>) -> JResult<Instruction> {
 /// `REPEAT`.
 fn take_repeat(o: &mut Obj<'_>) -> JResult<Instruction> {
     Ok(Instruction::Repeat {
+        with_x: opt(o, "withX")?,
         times: req(o, "times")?,
         body: instrs(o, "body")?,
     })
@@ -172,6 +272,7 @@ fn take_repeat_while(o: &mut Obj<'_>) -> JResult<Instruction> {
 fn take_may(o: &mut Obj<'_>) -> JResult<Instruction> {
     Ok(Instruction::May {
         player: req(o, "player")?,
+        bind: optional_binding(o)?,
         body: instrs(o, "body")?,
     })
 }
@@ -179,10 +280,20 @@ fn take_may(o: &mut Obj<'_>) -> JResult<Instruction> {
 /// `UNLESS`: "\[A\] unless \[B\]" counts as mandatory for loop detection only if no player
 /// chooses to pay B (CR 733.6).
 fn take_unless(o: &mut Obj<'_>) -> JResult<Instruction> {
+    let if_paid = o
+        .opt("ifPaid")?
+        .map(|items| instr_list(items, "ifPaid"))
+        .transpose()?;
+    let body = crate::ability::vec_of(o.req("body")?, "body", if_paid.is_none())?;
     Ok(Instruction::Unless {
+        mandatory: opt_bool(o, "mandatory")?,
+        unpaid_bind: opt_string(o, "unpaidBind")?,
+        first_payer: opt_string(o, "firstPayer")?,
+        cost_x: opt(o, "costX")?,
         payer: req(o, "payer")?,
         cost: costs(o, "cost")?,
-        body: instrs(o, "body")?,
+        body,
+        if_paid,
     })
 }
 
@@ -216,6 +327,21 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             choice: opt(o, "choice")?,
         },
         "MOVE" => I::Move {
+            attached_to: opt(o, "attachedTo")?,
+            entry_counters: o
+                .opt("entryCounters")?
+                .map(|v| {
+                    let map = v
+                        .as_object()
+                        .ok_or_else(|| "entryCounters must be an object".to_owned())?;
+                    map.iter()
+                        .map(|(k, v)| {
+                            Ok((k.clone(), crate::expr::ValueExpressionAST::from_json(v)?))
+                        })
+                        .collect::<JResult<BTreeMap<_, _>>>()
+                })
+                .transpose()?,
+            attacking: opt_bool(o, "attacking")?,
             objects: req(o, "objects")?,
             to_zone: req(o, "toZone")?,
             position: opt(o, "position")?,
@@ -226,6 +352,15 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             choice: opt(o, "choice")?,
         },
         "SEARCH_LIBRARY" => I::SearchLibrary {
+            different_names: opt_bool(o, "differentNames")?,
+            remainder_zone: opt(o, "remainderZone")?,
+            split_chooser: opt(o, "splitChooser")?,
+            shuffle_first: opt_bool(o, "shuffleFirst")?,
+            include_graveyard: opt_bool(o, "includeGraveyard")?,
+            include_hand: opt_bool(o, "includeHand")?,
+            under_control_of: opt(o, "underControlOf")?,
+            tapped: opt_bool(o, "tapped")?,
+            reveal: opt_bool(o, "reveal")?,
             player: req(o, "player")?,
             selector: req(o, "selector")?,
             count: req(o, "count")?,
@@ -260,12 +395,14 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             duration: req(o, "duration")?,
             who: req(o, "who")?,
             also_as: opt_string(o, "alsoAs")?,
+            exile_on_graveyard: opt_bool(o, "exileOnGraveyard")?,
         },
         // Damage and life
         "DEAL_DAMAGE" => I::DealDamage {
             source: req(o, "source")?,
             recipients: req(o, "recipients")?,
             amount: req(o, "amount")?,
+            unpreventable: opt_bool(o, "unpreventable")?,
             divided: opt_bool(o, "divided")?,
             choice: opt(o, "choice")?,
         },
@@ -295,6 +432,11 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             recipients: opt(o, "recipients")?,
             amount: opt(o, "amount")?,
             combat_only: opt_bool(o, "combatOnly")?,
+            choose_source: opt_bool(o, "chooseSource")?,
+            next_time: opt_bool(o, "nextTime")?,
+            live_groups: opt_bool(o, "liveGroups")?,
+            include_controller: opt_bool(o, "includeController")?,
+            gain_prevented_life: opt_bool(o, "gainPreventedLife")?,
         },
         "DESTROY" => I::Destroy {
             objects: req(o, "objects")?,
@@ -306,15 +448,43 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             count: req(o, "count")?,
             choice: opt(o, "choice")?,
         },
+        "REDIRECT_DAMAGE" => I::RedirectDamage {
+            from: req(o, "from")?,
+            to: req(o, "to")?,
+            duration: req(o, "duration")?,
+            amount: opt(o, "amount")?,
+        },
+        "EXCHANGE_LIFE" => I::ExchangeLife {
+            first: req(o, "first")?,
+            second: req(o, "second")?,
+        },
+        "REMOVE_FROM_COMBAT" => I::RemoveFromCombat {
+            objects: req(o, "objects")?,
+        },
+        "BECOME_BLOCKED" => I::BecomeBlocked {
+            objects: req(o, "objects")?,
+        },
+        "PUT_STICKER" => I::PutSticker {
+            objects: req(o, "objects")?,
+            kind: opt(o, "kind")?,
+        },
         "REGENERATE" => I::Regenerate {
             objects: req(o, "objects")?,
         },
         "COUNTER_SPELL" => I::CounterSpell {
+            abilities: opt_bool(o, "abilities")?,
+            destination: opt(o, "destination")?,
+            generic_unless: opt(o, "genericUnless")?,
             objects: req(o, "objects")?,
             unless: opt_costs(o, "unless")?,
         },
         // Counters and tokens
         "PUT_COUNTERS" => I::PutCounters {
+            maximum_total: o
+                .opt("maximumTotal")?
+                .map(|n| u32_of(n, "maximumTotal"))
+                .transpose()?,
+            divided: opt_bool(o, "divided")?,
             objects: req(o, "objects")?,
             kind: string(o, "kind")?,
             count: req(o, "count")?,
@@ -323,6 +493,17 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             objects: req(o, "objects")?,
             kind: string(o, "kind")?,
             count: req(o, "count")?,
+        },
+        "REMOVE_SELECTED_COUNTERS" => I::RemoveSelectedCounters {
+            objects: req(o, "objects")?,
+            kind: opt_string(o, "kind")?,
+            count: opt(o, "count")?,
+            up_to: opt_bool(o, "upTo")?,
+        },
+        "COPY_COUNTERS" => I::CopyCounters {
+            from: opt(o, "from")?,
+            objects: req(o, "objects")?,
+            kind: opt_string(o, "kind")?,
         },
         "MOVE_COUNTERS" => I::MoveCounters {
             from: req(o, "from")?,
@@ -339,27 +520,42 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             modifiers: opt_opaque(o, "modifiers")?,
             controller: opt(o, "controller")?,
         },
+        "CREATE_EMBLEM" => I::CreateEmblem {
+            player: req(o, "player")?,
+            abilities: non_empty_vec(o.req("abilities")?, "abilities")?,
+        },
         "CREATE_PREDEFINED_TOKEN" => I::CreatePredefinedToken {
             kind: string(o, "kind")?,
             count: opt(o, "count")?,
         },
         "CREATE_COPY_TOKEN" => I::CreateCopyToken {
+            count: opt(o, "count")?,
             of: req(o, "of")?,
             except: opt_opaque(o, "except")?,
         },
         "POPULATE" => I::Populate,
-        "AMASS" => I::Amass { n: req(o, "n")? },
+        "AMASS" => I::Amass {
+            n: req(o, "n")?,
+            subtype: opt_string(o, "subtype")?,
+        },
         "INCUBATE" => I::Incubate { n: req(o, "n")? },
         // Stack
         "COPY_SPELL_OR_ABILITY" => I::CopySpellOrAbility {
             objects: req(o, "objects")?,
             new_targets: opt_bool(o, "newTargets")?,
+            copier: opt(o, "copier")?,
         },
         "CHANGE_TARGETS" => I::ChangeTargets {
             objects: req(o, "objects")?,
             choice: opt(o, "choice")?,
         },
         "CAST_FROM" => I::CastFrom {
+            max_spells: opt(o, "maxSpells")?,
+            max_mana_value: opt(o, "maxManaValue")?,
+            offer: opt(o, "offer")?,
+            spell_filter: opt(o, "spellFilter")?,
+            exile_on_graveyard: opt_bool(o, "exileOnGraveyard")?,
+            spend_as: opt(o, "spendAs")?,
             objects: req(o, "objects")?,
             without_paying: opt_bool(o, "withoutPaying")?,
             alt_cost: opt_costs(o, "altCost")?,
@@ -408,6 +604,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             value: req(o, "value")?,
             to: opt(o, "to")?,
         },
+        "CHAOS_ENSUES" => I::ChaosEnsues,
         "VENTURE" => I::Venture,
         "RING_TEMPTS" => I::RingTempts,
         "INCREASE_SPEED" => I::IncreaseSpeed {
@@ -455,6 +652,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             }
         }
         "VOTE" => I::Vote {
+            controller_first: opt_bool(o, "controllerFirst")?,
             voters: req(o, "voters")?,
             choice: req(o, "choice")?,
             store: string(o, "store")?,
