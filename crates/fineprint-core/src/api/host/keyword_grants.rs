@@ -23,7 +23,7 @@ const WITHOUT_ABILITY: [(&str, &str); 2] = [
     ("INFINITY", "it needs the ability it grants as a parameter"),
 ];
 
-/// The card types of the objects that can be on the battlefield (CR 110.4).
+/// The card types of the objects that can be on the battlefield.
 const PERMANENT_TYPES: [&str; 6] = [
     "Artifact",
     "Battle",
