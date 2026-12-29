@@ -33,11 +33,11 @@ fn bound(var: &str) -> Value {
     json!({"pred":"SAME_AS","ref":"BOUND","var":var})
 }
 
-fn all(conditions: &[Value], zones: &[&str]) -> Value {
+pub(super) fn all(conditions: &[Value], zones: &[&str]) -> Value {
     json!({"zones":zones,"op":"AND","conditions":conditions})
 }
 
-fn at_least(lhs: &Value, n: &Value) -> Value {
+pub(super) fn at_least(lhs: &Value, n: &Value) -> Value {
     json!({"pred":"COMPARE","cmp":"GE","lhs":lhs,"rhs":n})
 }
 
@@ -68,7 +68,7 @@ fn arrivals(key: &str, zone: &str, more: &[Value]) -> Value {
 }
 
 /// The cards exiled with the source, wherever `bind_shared_exile` finds their one producer.
-fn linked() -> Value {
+pub(super) fn linked() -> Value {
     json!({"pred":"SAME_AS","ref":"LINKED","linkId":SHARED})
 }
 
