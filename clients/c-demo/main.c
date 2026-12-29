@@ -36,6 +36,21 @@ static _Noreturn void fail(const char *reason) {
   exit(EXIT_FAILURE);
 }
 
+// The string of a required field: never null.
+static const char *required(Value *v) {
+  const char *value = string(v);
+  if (!value)
+    fail("Missing text field");
+  return value;
+}
+
+// A request written by yyjson, which returns null when out of memory.
+static char *written(char *json) {
+  if (!json)
+    fail("Cannot write request");
+  return json;
+}
+
 static Doc *decode(FpResult result, int retry) {
   Doc *doc = NULL;
   if (result.code == FP_OK) {
@@ -90,7 +105,7 @@ static uint64_t start(FpEngine *engine, const char *pack, const char *mode,
   if (!input)
     fail("Invalid deck file");
   if (!mode)
-    mode = string(get(root(input), "formatId"));
+    mode = required(get(root(input), "formatId"));
   Doc *formats = call(engine, "getFormats", "[]");
   size_t i, n;
   Value *v;
@@ -98,7 +113,7 @@ static uint64_t start(FpEngine *engine, const char *pack, const char *mode,
   yyjson_mut_val *format = NULL;
   uint64_t min_players = 0, max_players = 0;
   yyjson_arr_foreach(root(formats), i, n, v) {
-    if (mode && !strcmp(mode, string(get(v, "formatId")))) {
+    if (!strcmp(mode, required(get(v, "formatId")))) {
       format = yyjson_val_mut_copy(d, v);
       min_players = number(get(get(v, "players"), "min"));
       max_players = number(get(get(v, "players"), "max"));
@@ -125,7 +140,7 @@ static uint64_t start(FpEngine *engine, const char *pack, const char *mode,
     yyjson_mut_val *validation = yyjson_mut_arr(d);
     yyjson_mut_arr_append(validation, yyjson_val_mut_copy(d, deck));
     yyjson_mut_arr_append(validation, yyjson_mut_val_mut_copy(d, format));
-    char *args = yyjson_mut_val_write(validation, 0, NULL);
+    char *args = written(yyjson_mut_val_write(validation, 0, NULL));
     Doc *check = call(engine, "validateDeck", args);
     free(args);
     if (!yyjson_get_bool(get(root(check), "valid")))
@@ -138,7 +153,7 @@ static uint64_t start(FpEngine *engine, const char *pack, const char *mode,
   yyjson_mut_obj_add_val(d, config, "decks", decks);
   yyjson_mut_arr_append(args, config);
   yyjson_mut_arr_add_uint(d, args, seed);
-  char *request = yyjson_mut_val_write(args, 0, NULL);
+  char *request = written(yyjson_mut_val_write(args, 0, NULL));
   Doc *response = call(engine, "createMatch", request);
   uint64_t session = number(root(response));
   free(request);
@@ -246,7 +261,7 @@ int main(int argc, char **argv) {
       size_t j, n;
       Value *v;
       yyjson_arr_foreach(root(formats), j, n, v)
-          puts(string(get(v, "formatId")));
+          puts(required(get(v, "formatId")));
       yyjson_doc_free(formats);
       fp_engine_free(engine);
       return 0;
@@ -342,7 +357,7 @@ int main(int argc, char **argv) {
       show("Result ", result);
       snprintf(args, sizeof args, "[%" PRIu64 ",\"SPECTATOR\"]", session);
       Doc *view = call(engine, "getPlayerView", args);
-      printf("Hash %s\n", string(get(root(view), "stateHash")));
+      printf("Hash %s\n", required(get(root(view), "stateHash")));
       yyjson_doc_free(view);
       yyjson_doc_free(step);
       yyjson_doc_free(players);
