@@ -42,6 +42,7 @@
 
 #![deny(missing_docs)]
 
+mod announce;
 mod build;
 mod events;
 mod ids;
@@ -68,6 +69,7 @@ use crate::permanent::Permanents;
 use crate::state::GameState;
 use crate::zones::Zones;
 
+pub use announce::{AnnouncedTargetView, Announcement, AnnouncementView};
 pub use events::{
     EngineDomainEvent, EventZone, Holder, HolderKind, HolderView, OmniscientEvent,
     PlayerLeftReason, TraceEffect, TraceLayerStep, TraceReplacementChoice, TriggerRemovedReason,
@@ -137,6 +139,7 @@ pub struct ViewSource<'a> {
     activations: Vec<(PlayerId, fineprint_base::ids::ObjectId, String)>,
     planar: Option<(fineprint_base::ids::ObjectId, PlayerId)>,
     stack: &'a [crate::resolve::StackEntry],
+    announced: Option<&'a BTreeMap<fineprint_base::ids::ObjectId, Announcement>>,
     command_damage: Option<&'a BTreeMap<PlayerId, BTreeMap<CardId, i64>>>,
     // For evaluating public characteristics. Never project the card map.
     leaders: Option<&'a BTreeMap<CardId, PlayerId>>,
@@ -219,6 +222,7 @@ impl<'a> ViewSource<'a> {
             defs,
             events: None,
             stack: &[],
+            announced: None,
             activations: Vec::new(),
             planar: None,
             command_damage: None,
@@ -243,6 +247,15 @@ impl<'a> ViewSource<'a> {
     }
     pub(crate) fn with_stack(mut self, stack: &'a [crate::resolve::StackEntry]) -> Self {
         self.stack = stack;
+        self
+    }
+
+    /// What was announced for the entries of the stack (CR 603.3c, 700.2b).
+    pub(crate) fn with_announced(
+        mut self,
+        announced: &'a BTreeMap<fineprint_base::ids::ObjectId, Announcement>,
+    ) -> Self {
+        self.announced = Some(announced);
         self
     }
 

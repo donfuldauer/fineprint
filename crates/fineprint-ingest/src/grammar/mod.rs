@@ -26,6 +26,7 @@ mod activated;
 pub(crate) use activated::{equipment_terms, keyword_payments};
 mod actors;
 mod amounts;
+mod clauses;
 mod counters;
 mod digital;
 mod flow;
@@ -46,13 +47,15 @@ mod statics;
 pub(crate) use statics::defined_stats;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_event_a;
 mod tokens;
 #[path = "triggers.rs"]
 mod trigger;
 mod zones;
 
 /// Bump when changing accepted syntax or semantic actions. Embedded in parserVersion.
-pub const GRAMMAR_VERSION: &str = "12";
+pub const GRAMMAR_VERSION: &str = "13";
 
 /// Stage 5 output. Each entry in `abilities[face]` corresponds to one tokenized line
 /// (including structured abilities with several physical lines).
@@ -384,6 +387,9 @@ impl<'a> Grammar<'a> {
                         residue: ability.original.clone(),
                     },
                 });
+            }
+            if let Some(printed) = record.faces.get(f) {
+                clauses::bind_face(&printed.name, &face.abilities, &mut lines);
             }
             // A malformed payment in a structured section invalidates
             // that section before it is lowered into granted abilities.

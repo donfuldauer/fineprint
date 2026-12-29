@@ -33,6 +33,7 @@ fn batch(fx: &Fixture) -> Vec<O> {
             source: fx.h1,
             stack_object: fx.l1,
             ability_id: "test.abil_w1".into(),
+            announcement: None,
         },
         O::TriggerRemoved {
             controller: P1,
@@ -101,7 +102,13 @@ fn batch(fx: &Fixture) -> Vec<O> {
 const SHAPES: [(&str, &[&str]); 14] = [
     (
         "TriggerPutOnStackEvent",
-        &["controllerId", "sourceId", "stackObjectId", "abilityId"],
+        &[
+            "controllerId",
+            "sourceId",
+            "stackObjectId",
+            "abilityId",
+            "announcement",
+        ],
     ),
     (
         "TriggerRemovedEvent",

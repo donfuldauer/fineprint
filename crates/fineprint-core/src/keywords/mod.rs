@@ -56,6 +56,7 @@ use crate::combat::damage::Trample;
 mod actions;
 mod combat;
 mod costs;
+mod counter_variant;
 mod deferred;
 mod evergreen;
 mod ext_a;

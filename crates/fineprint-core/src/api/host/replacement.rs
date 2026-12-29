@@ -22,6 +22,8 @@ mod cohort;
 pub(super) use cohort::valid_extra_tokens;
 mod sba;
 pub(super) use sba::LiveRedirects;
+mod unread;
+pub(super) use unread::{unread, unread_entry_grant};
 
 struct MoveChanges<'a> {
     by: Option<PlayerId>,
@@ -191,8 +193,27 @@ pub(super) fn ask_with_reason(
     default: ChoiceResponse,
     cr: &str,
 ) -> Result<ChoiceResponse, Interrupt> {
-    c.ask(PendingChoiceRequest {
-        request_id: c.next_request_id(),
+    c.ask(value_request(
+        c.next_request_id(),
+        p,
+        source,
+        payload,
+        default,
+        cr,
+    ))
+}
+
+/// The open request for one answer that `payload` allows.
+fn value_request(
+    request_id: crate::choice::RequestId,
+    p: PlayerId,
+    source: ObjectId,
+    payload: ChoicePayload,
+    default: ChoiceResponse,
+    cr: &str,
+) -> PendingChoiceRequest {
+    PendingChoiceRequest {
+        request_id,
         chooser: p,
         choice_type: default.choice_type(),
         reason: ChoiceReason {
@@ -210,7 +231,7 @@ pub(super) fn ask_with_reason(
             rule: ValidatorRule::Payload,
         }),
         payload,
-    })
+    }
 }
 
 pub(super) fn text(
@@ -242,6 +263,60 @@ pub(super) fn text(
         } => Ok(t),
         _ => Err(failure("expected replacement value".into())),
     }
+}
+
+/// CR 614.12a. Asks `p` for one of the creature `types` as `source` enters. A `hidden` choice is
+/// disclosed to no other player (REQ-CORE-004, REQ-DSL-011).
+fn creature_type(
+    c: &mut ChoiceContext<'_>,
+    p: PlayerId,
+    source: ObjectId,
+    types: Vec<String>,
+    hidden: bool,
+) -> Result<String, Interrupt> {
+    if !hidden {
+        return text(c, p, source, "CREATURE_TYPE", types);
+    }
+    let first = types.first().ok_or_else(|| broken("empty choice domain"))?;
+    let default = ChoiceResponse::SubmitChoiceValue {
+        value: ChoiceValue::Text(first.clone()),
+    };
+    let mut request = value_request(
+        c.next_request_id(),
+        p,
+        source,
+        ChoicePayload::ChooseOptionOrValue {
+            option_type: "CREATURE_TYPE".into(),
+            allowed: AllowedValues::Texts(types),
+        },
+        default,
+        "CR 616.1",
+    );
+    request.hidden = true;
+    match c.ask(request)? {
+        ChoiceResponse::SubmitChoiceValue {
+            value: ChoiceValue::Text(t),
+        } => Ok(t),
+        _ => Err(failure("expected replacement value".into())),
+    }
+}
+
+/// Why play can't ask for the creature type that `choice` describes as a permanent enters, if it
+/// can't (REQ-ING-008). The controller picks one type of all; the choice can be hidden. No other
+/// member has an effect, so a definition that sets one is refused.
+pub(super) fn entry_type_fault(choice: &fineprint_dsl::choice::ChoiceSpec) -> Option<&'static str> {
+    use fineprint_dsl::{
+        choice::{ChoiceKind, ChoiceSpec},
+        expr::PlayerSelectorAST,
+    };
+    let mut expected = ChoiceSpec::new(
+        PlayerSelectorAST::Ref(ReferenceAST::Controller),
+        ChoiceKind::CreatureType,
+    );
+    expected.hidden = choice.hidden;
+    (*choice != expected).then_some(
+        "an entry choice of a creature type has the CONTROLLER as chooser and can only set hidden",
+    )
 }
 
 // CR 616.1a–e. Filter to the first available tier, then ask the affected
@@ -455,7 +530,8 @@ pub(super) struct Entry {
     copy: Option<(ObjectId, crate::layers::CopiableValues)>,
     /// It enters with its back face up.
     transformed: bool,
-    values: Vec<(String, crate::memory::ChoiceValue)>,
+    /// The chosen values. One chosen in secret comes with the player who chose it.
+    values: Vec<(String, crate::memory::ChoiceValue, Option<PlayerId>)>,
     counters: Vec<(String, i64)>,
     counts: BTreeMap<String, i64>,
     /// It enters tapped (CR 110.5b, 614.1d).
@@ -463,6 +539,8 @@ pub(super) struct Entry {
     /// CR 723.3a. It enters with its prepare spell available.
     prepared: bool,
     begin_day: bool,
+    /// CR 603.12. The card it copied is exiled by a reflexive trigger.
+    exile_copied: bool,
     grants: Vec<String>,
     /// It is a created token: only a card type among its copiable values gives it intrinsic
     /// counters. For a card, the evaluated types decide alone.
@@ -480,6 +558,7 @@ impl Entry {
             && !self.tapped
             && !self.prepared
             && !self.begin_day
+            && !self.exile_copied
             && self.grants.is_empty()
             && self.values.is_empty()
             && self.counters.is_empty()
@@ -527,6 +606,13 @@ enum Advance {
 impl World {
     fn rules_for(&self, event: EventKind) -> Vec<Rule> {
         self.rules_for_entrant(event, None, false)
+    }
+    /// Whether a replacement of `event` functions now that does one of `ops`.
+    pub(super) fn replaces(&self, event: EventKind, ops: impl Fn(&ReplacementOp) -> bool) -> bool {
+        let rules = self.rules_for(event);
+        rules
+            .iter()
+            .any(|r| r.ability.replace_with.iter().any(&ops))
     }
     /// The keyword abilities that replace `event` from the one zone they function in, read from
     /// the live characteristics of the objects there (CR 113.6b, 702.52a, 702.88a, 702.89a).
@@ -850,6 +936,7 @@ impl World {
                 | EventKind::ZoneChange
                 | EventKind::TokenCreated
                 | EventKind::Drawn
+                | EventKind::Destroyed
         ) && !self.game.effects().is_empty())
         .then(|| self.evaluated_permanents(&sources));
         sources.extend(self.zones.contents(ZoneId::Stack));
@@ -1243,6 +1330,20 @@ impl World {
                 .rules_for(EventKind::Drawn)
                 .iter()
                 .any(|r| r.matches_player(self, p))
+    }
+
+    /// CR 121.2, 614.11. How many cards `player` draws when an instruction says `count`: each
+    /// replacement of "one or more cards" applies once to the instruction, before its first
+    /// draw. The draws themselves stay individual and individually replaceable.
+    pub(super) fn whole_draw(&self, player: PlayerId, count: usize) -> usize {
+        if count == 0 {
+            return 0;
+        }
+        self.rules_for(EventKind::Drawn)
+            .iter()
+            .filter(|rule| rule.matches_player(self, player) && self.rule_condition_holds(rule))
+            .filter_map(|rule| super::event_clauses::draw_addition(&rule.ability.replace_with))
+            .fold(count, usize::saturating_add)
     }
 
     // CR 121.2, 121.6, 504.1. A skipped draw is not a drawn card.
@@ -2728,6 +2829,9 @@ impl World {
                             let Some(&source) = picked.first() else {
                                 continue;
                             };
+                            // CR 603.12. "When you do" needs the copy to have been chosen.
+                            plan.exile_copied =
+                                matches!(rule.filter("exileCopied"), Some(Field::Bool(true)));
                             let world = base.as_deref().unwrap_or(self);
                             let board = Board::of(world);
                             let env = GameEnvironment::new(&world.game, &board);
@@ -3005,6 +3109,16 @@ impl World {
                                         )
                                         .map_err(|e| failure(e.to_string()))?
                                     }
+                                    Some(Field::Name(key)) if key == "SPELLS_CAST_THIS_TURN" => {
+                                        let Some(Field::Predicate(filter)) =
+                                            set.get("counterFilter")
+                                        else {
+                                            return Err(unsupported(
+                                                "missing entry counter filter",
+                                            ));
+                                        };
+                                        self.spells_cast_matching(controller, object, filter)?
+                                    }
                                     Some(Field::Name(key)) if key == "CREATURES_DIED" => {
                                         crate::interp::InterpEnv::creatures_died_this_turn(self)
                                             .len() as i64
@@ -3098,21 +3212,31 @@ impl World {
                             }
                         }
                         ReplacementOp::Choose { choice, store }
-                            if choice.kind == fineprint_dsl::choice::ChoiceKind::CreatureType =>
+                            if super::event_clauses::land_type_domain(choice).is_some()
+                                && choice.kind
+                                    == fineprint_dsl::choice::ChoiceKind::CreatureType =>
                         {
-                            let value = text(
-                                c,
-                                controller,
-                                rule.source,
-                                "CREATURE_TYPE",
-                                self.vocabulary
-                                    .subtypes_of("Creature")
-                                    .map(str::to_owned)
-                                    .collect(),
-                            )?;
+                            let value = Self::entry_land_type(c, controller, rule.source, choice)?;
                             plan.values.push((
                                 store.clone(),
                                 crate::memory::ChoiceValue::CreatureType(value),
+                                None,
+                            ));
+                        }
+                        ReplacementOp::Choose { choice, store }
+                            if choice.kind == fineprint_dsl::choice::ChoiceKind::CreatureType =>
+                        {
+                            if let Some(why) = entry_type_fault(choice) {
+                                return Err(unsupported(why));
+                            }
+                            let types = self.vocabulary.subtypes_of("Creature");
+                            let types = types.map(str::to_owned).collect();
+                            let hidden = choice.hidden == Some(true);
+                            let value = creature_type(c, controller, rule.source, types, hidden)?;
+                            plan.values.push((
+                                store.clone(),
+                                crate::memory::ChoiceValue::CreatureType(value),
+                                hidden.then_some(controller),
                             ));
                         }
                         ReplacementOp::Choose { choice, store }
@@ -3143,8 +3267,11 @@ impl World {
                                 _ => return Err(broken("invalid entry colors")),
                             };
                             let value = text(c, controller, rule.source, "COLOR", colors)?;
-                            plan.values
-                                .push((store.clone(), crate::memory::ChoiceValue::Color(value)));
+                            plan.values.push((
+                                store.clone(),
+                                crate::memory::ChoiceValue::Color(value),
+                                None,
+                            ));
                         }
                         ReplacementOp::Choose { choice, store }
                             if choice.kind == fineprint_dsl::choice::ChoiceKind::CardName =>
@@ -3184,8 +3311,11 @@ impl World {
                                     "expected an eligible registered card name",
                                 ));
                             }
-                            plan.values
-                                .push((store.clone(), crate::memory::ChoiceValue::CardName(name)));
+                            plan.values.push((
+                                store.clone(),
+                                crate::memory::ChoiceValue::CardName(name),
+                                None,
+                            ));
                         }
                         _ => return Err(unsupported("unsupported entry replacement")),
                     }
@@ -3451,6 +3581,9 @@ impl World {
             if self.zones.object(copied).is_some() {
                 self.execute_one(GameEvent::BecomeCopy { object: id, copied })?;
             }
+            if plan.exile_copied {
+                self.exile_copied_card(id, copied)?;
+            }
         }
         // CR 614.12, 732.1. Commit the designation only if the
         // permanent entered. Simultaneous entries cannot restart day.
@@ -3466,8 +3599,12 @@ impl World {
         if plan.prepared {
             self.prepare_permanent(id, false)?;
         }
-        for (key, value) in plan.values {
-            self.memories.get_mut_or_default(id).set_choice(&key, value);
+        for (key, value, secret) in plan.values {
+            let memory = self.memories.get_mut_or_default(id);
+            match secret {
+                Some(p) => memory.set_private_choice(&key, value, [p].into()),
+                None => memory.set_choice(&key, value),
+            }
         }
         for (key, n) in plan.counts {
             // CR 702.136a. Each instance that declined a counter grants haste.

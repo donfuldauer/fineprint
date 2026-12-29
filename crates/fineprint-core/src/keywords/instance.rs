@@ -111,11 +111,16 @@ fn deeper_than(value: &Value, levels: usize) -> bool {
 /// - A cost as a compact mana string: ward, equip, and the special actions morph, disguise,
 ///   suspend, plot and foretell (CR 116.2).
 /// - The cost of a special action as one cost or a list, whichever the macro doesn't take.
+/// - The keyword that a counter of a keyword variant gives (CR 122.1b).
 ///
 /// Cloning a parameter recurses over its nesting. A definition can't be deeper than
 /// [`MAX_DEPTH`] (hash, decoder), but a caller of a public function such as
 /// `support::smoke::plan` can pass a value of its own: such an instance stays as it is.
 pub(crate) fn normalized(k: &KeywordInstanceAST) -> Cow<'_, KeywordInstanceAST> {
+    // CR 122.1b, 702.11d.
+    if let Some(printed) = super::counter_variant::printed_form(k) {
+        return Cow::Owned(printed);
+    }
     let Some(params) = &k.params else {
         return Cow::Borrowed(k);
     };

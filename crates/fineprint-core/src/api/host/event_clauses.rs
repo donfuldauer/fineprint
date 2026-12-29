@@ -1,0 +1,160 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! Small host queries behind printed clauses: mixed stack targets, the size of a whole draw
+//! instruction, a basic land type chosen on entry and prices that depend on the caster.
+use super::*;
+use crate::choice::ChoiceContext;
+use crate::interp::{self, EvalContext};
+use crate::resolve::{EntryKind, StackEntry};
+use fineprint_dsl::ability::{FilterValue as Field, ReplacementOp};
+use fineprint_dsl::choice::{ChoiceCandidates, ChoiceSpec};
+use fineprint_dsl::expr::PredicateAST;
+
+/// The designation of a triggered ability on the stack in a mixed stack selector (CR 113.9).
+const TRIGGERED: &str = "TRIGGERED_ABILITY";
+/// The replacement field: how many cards an instruction draws beyond its own number.
+const DRAW_EXTRA: &str = "drawExtra";
+
+impl World {
+    /// Whether the stack `entry` meets a mixed selector (CR 113.9, 115.5, 405.4). An ability on
+    /// the stack has a controller but no card characteristics, so of the other predicates it
+    /// meets none: only a spell is ever tested against them. `None` is an unreadable predicate
+    /// and matches nothing.
+    fn stack_entry_is(
+        &self,
+        ctx: &EvalContext,
+        entry: &StackEntry,
+        pred: &PredicateAST,
+    ) -> Option<bool> {
+        match pred {
+            PredicateAST::And(parts) => parts.iter().try_fold(true, |met, part| {
+                Some(self.stack_entry_is(ctx, entry, part)? && met)
+            }),
+            PredicateAST::Or(parts) => parts.iter().try_fold(false, |met, part| {
+                Some(self.stack_entry_is(ctx, entry, part)? || met)
+            }),
+            PredicateAST::HasDesignation { kind } if kind == TRIGGERED => {
+                Some(matches!(entry.kind, EntryKind::Triggered(_)))
+            }
+            PredicateAST::ControlledBy { player } => interp::resolve_players(self, ctx, player)
+                .ok()
+                .map(|found| found.items.contains(&entry.controller)),
+            _ if matches!(entry.kind, EntryKind::Spell(_)) => {
+                let view = interp::InterpEnv::object(self, entry.id)?;
+                interp::eval_predicate_object(self, ctx, pred, &view).ok()
+            }
+            _ => Some(false),
+        }
+    }
+
+    /// Whether a stack slot's selector admits `entry`. No predicate admits every entry.
+    pub(super) fn stack_selector_admits(
+        &self,
+        ctx: &EvalContext,
+        entry: &StackEntry,
+        pred: Option<&PredicateAST>,
+    ) -> bool {
+        pred.is_none_or(|p| self.stack_entry_is(ctx, entry, p) == Some(true))
+    }
+
+    /// CR 603.12, 614.12. "When you do, exile that card": the reflexive trigger of a permanent
+    /// that entered as a copy of a card, about that card and no later object of it.
+    pub(super) fn exile_copied_card(
+        &mut self,
+        entered: ObjectId,
+        copied: ObjectId,
+    ) -> Result<(), Interrupt> {
+        let controller = self
+            .live_controller(entered)
+            .ok_or_else(|| failure("missing entrant".into()))?;
+        let effect = serde_json::from_value::<fineprint_dsl::effect::Instruction>(
+            serde_json::json!({"op":"MOVE","objects":{"ref":"BOUND","var":"$copied"},"toZone":"EXILE"}),
+        )
+        .map_err(|e| failure(e.to_string()))?;
+        let pending = crate::effects::reflexive_on(entered, controller, &[effect], copied);
+        crate::effects::ContinuousHost::queue_triggers(self, pending).map_err(Interrupt::from)
+    }
+
+    /// CR 614.12. The spells `player` has cast this turn that match `filter`, as they were cast.
+    pub(super) fn spells_cast_matching(
+        &self,
+        player: PlayerId,
+        object: ObjectId,
+        filter: &PredicateAST,
+    ) -> Result<i64, Interrupt> {
+        use fineprint_dsl::expr::{
+            HistoryQuery, PlayerSelectorAST, ReferenceAST, ValueExpressionAST,
+        };
+        let history = HistoryQuery::SpellsCastThisTurn {
+            player: Some(PlayerSelectorAST::Ref(ReferenceAST::Controller)),
+            condition: Some(filter.clone()),
+        };
+        interp::eval_value(
+            self,
+            &self.linked_context(player, object),
+            &ValueExpressionAST::History(Box::new(history)),
+        )
+        .map_err(|e| failure(e.to_string()))
+    }
+
+    /// CR 614.12, 305.6. The basic land type chosen as `source` enters. The choice names its
+    /// closed domain; any other domain is not an entry choice of a land type.
+    pub(super) fn entry_land_type(
+        c: &mut ChoiceContext<'_>,
+        player: PlayerId,
+        source: ObjectId,
+        choice: &ChoiceSpec,
+    ) -> Result<String, Interrupt> {
+        let names = land_type_domain(choice)
+            .filter(|names| {
+                !names.is_empty()
+                    && names
+                        .iter()
+                        .all(|name| super::play::BASIC_LAND_TYPES.contains(&name.as_str()))
+            })
+            .ok_or_else(|| unsupported("invalid entry land types"))?;
+        super::replacement::text(c, player, source, "BASIC_LAND_TYPE", names.to_vec())
+    }
+}
+
+/// The scope of a stack-only selector that names triggered abilities as one of its
+/// alternatives. Such a selector states its own kinds, so its slot has no `stackKind`.
+pub(super) fn mixed_scope(
+    selector: &fineprint_dsl::expr::ObjectSelectorAST,
+) -> Option<fineprint_dsl::ability::StackTargetKind> {
+    use fineprint_dsl::expr::{ObjectSelectorAST, Zone};
+    let ObjectSelectorAST::Filter(f) = selector else {
+        return None;
+    };
+    let Some(PredicateAST::Or(parts)) = f.predicate.as_deref() else {
+        return None;
+    };
+    (f.zones.as_deref() == Some(&[Zone::Stack])
+        && f.count.is_none()
+        && f.ordering.is_none()
+        && parts
+            .iter()
+            .any(|p| matches!(p, PredicateAST::HasDesignation { kind } if kind == TRIGGERED)))
+    .then_some(fineprint_dsl::ability::StackTargetKind::SpellOrAbility)
+}
+
+/// The closed subtype domain of an entry choice, if it has one.
+pub(super) fn land_type_domain(choice: &ChoiceSpec) -> Option<&[String]> {
+    match &choice.candidates {
+        Some(ChoiceCandidates::Enum(names)) => Some(names),
+        _ => None,
+    }
+}
+
+/// The cards a rule adds to a whole draw instruction.
+pub(super) fn draw_addition(ops: &[ReplacementOp]) -> Option<usize> {
+    let [ReplacementOp::ModifyEvent { set }] = ops else {
+        return None;
+    };
+    match set.get(DRAW_EXTRA) {
+        Some(Field::Int(n)) if set.len() == 1 && *n > 0 => usize::try_from(*n).ok(),
+        _ => None,
+    }
+}

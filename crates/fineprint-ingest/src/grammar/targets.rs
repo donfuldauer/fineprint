@@ -81,6 +81,7 @@ pub(crate) fn subtype(word: &str) -> Option<&'static str> {
                         "fungus" => "fungi".into(),
                         "child" => "children".into(),
                         "goose" => "geese".into(),
+                        "hero" => "heroes".into(),
                         _ if singular.ends_with('y')
                             && singular
                                 .as_bytes()
@@ -986,6 +987,9 @@ impl Targets {
             | Rule::exile
             | Rule::bounce
             | Rule::move_library
+            | Rule::counter_mixed
+            | Rule::colored_target
+            | Rule::small_target
             | Rule::counter_spell => {
                 self.recent_object = Some(start);
                 self.recent_moved = true;

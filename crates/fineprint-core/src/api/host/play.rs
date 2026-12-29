@@ -245,6 +245,9 @@ pub(crate) struct Play {
     /// (CR 603.3c). A determinized fork has only those of which its checkpoint may tell. Never in
     /// the state hash, which has the chosen instructions.
     pub(super) trigger_modes: BTreeMap<ObjectId, (PlayerId, Vec<u32>)>,
+    /// What was announced for the spells and abilities on the stack, for views and events; the
+    /// stack has the targets. Never in a hash.
+    pub(in crate::api) announced: BTreeMap<ObjectId, crate::view::Announcement>,
     pub(crate) inline_subgames: bool,
     pub(crate) returned_children: std::collections::VecDeque<BTreeSet<CardId>>,
     /// How much of the log and of `domain` precedes the last child that returned in this
@@ -278,6 +281,11 @@ pub(crate) struct Play {
     /// While one cost item is paid with choices: the actions it performs, which are proposed to
     /// the replacement effects afterwards (CR 118.11). Never encoded or hashed.
     pub(super) cost_actions: Option<Vec<(casting::CostAction, Vec<ObjectId>)>>,
+    /// What is still to be paid of the cost being paid. Never encoded or hashed.
+    pub(super) items_ahead: Option<casting::ItemsAhead>,
+    /// On the scratch board of an offer: the cast or activation that is looked at. What announcing
+    /// it would store about its costs is read from it. Never encoded or hashed.
+    pub(super) previewed: Option<Arc<CastRequest>>,
     /// The ability being activated, as it was announced: paying its costs can remove it from its
     /// source. Set only during the activation: never encoded or hashed.
     /// With its [`World::uses_key`].
@@ -421,6 +429,11 @@ impl Play {
     pub(in crate::api) fn open_answers(&self) -> &[ChoiceResponse] {
         &self.open.answers
     }
+
+    /// Whether nothing is there that is kept only while a cost is paid or looked at.
+    pub(in crate::api) fn no_cost_is_being_paid(&self) -> bool {
+        self.items_ahead.is_none() && self.previewed.is_none()
+    }
 }
 
 impl Play {
@@ -435,12 +448,15 @@ impl Play {
     }
 
     /// REQ-API-004. This is the world of a determinized fork for `viewer` now. No view and no event
-    /// tells of the sandbox commands of the match, or of the mode that somebody else chose for a
-    /// trigger, so its checkpoint doesn't either.
+    /// tells of the sandbox commands of the match, so its checkpoint doesn't either. It leaves out
+    /// the mode that somebody else chose for a trigger, too, though the views tell it if the source
+    /// is known. What `viewer` may not know of an announcement isn't in the fork at all.
     pub(in crate::api) fn begin_sample(&mut self, viewer: PlayerId) {
         self.viewers.get_or_insert_default().insert(viewer);
         self.trigger_modes
             .retain(|_, (decider, _)| *decider == viewer);
+        let subjects = BTreeSet::from([viewer]);
+        self.announced.retain(|_, a| a.known_by(&subjects));
         self.told_injections = None;
         for edit in &mut self.interventions {
             edit.of_match = true;
@@ -911,7 +927,7 @@ pub(super) fn encode_expiry(expiry: &crate::effects::ExpiryHook, out: &mut Vec<u
 /// The cast mode of a `CAST_FROM` that casts a card "transformed" or "converted" (CR 712.8a).
 pub(super) const TRANSFORMED: &str = "TRANSFORMED";
 
-const BASIC_LAND_TYPES: [&str; 5] = ["Plains", "Island", "Swamp", "Mountain", "Forest"];
+pub(super) const BASIC_LAND_TYPES: [&str; 5] = ["Plains", "Island", "Swamp", "Mountain", "Forest"];
 
 /// The zone whose alternative costs a permission to cast from `zone` allows besides the unbound
 /// ones. Those bound to the graveyard or to exile are permissions of their own.
@@ -3633,6 +3649,13 @@ impl ActionHost for World {
         spell: Option<(u32, &str)>,
     ) -> bool {
         use crate::interp::InterpEnv;
+        // CR 307.5, 601.3. "Only any time they could cast a sorcery" prohibits casting at every
+        // other time. A malformed value prohibits nothing (R12).
+        if let Some(window) = entry.modification.params.get("exceptTiming")
+            && (window != "SORCERY" || self.timing(player).sorcery_timing())
+        {
+            return false;
+        }
         if !crate::actions::describes_objects(entry) {
             return true;
         }
@@ -4162,20 +4185,13 @@ impl ActionHost for World {
                 {
                     continue;
                 }
-                // CR 107.5, 107.6. The first symbol decides: {T} makes a later {Q} payable. In a
-                // cost with too many symbols each has to be payable now.
+                // CR 107.5, 107.6, 118.3. Only a {Q} of the cost can untap a source for its {T}, and
+                // only a permanent can pay either. Everything else the search for a payment decides.
                 let own = casting::OwnSymbols::of(object, &a.cost);
-                let mut symbols = a
-                    .cost
-                    .iter()
-                    .filter(|c| matches!(c, CostAST::TapSource | CostAST::UntapSource))
-                    .take(if own.over_limit() { usize::MAX } else { 1 });
-                if symbols.any(|symbol| {
-                    perm.is_none_or(|p| p.status().tapped == (*symbol == CostAST::TapSource))
-                }) {
+                if own.is_due() && perm.is_none_or(|p| p.status().tapped && !own.untaps()) {
                     continue;
                 }
-                if !self.activatable(&req, &a) {
+                if !self.activatable(&req) {
                     continue;
                 }
                 out.push(AbilityCandidate {

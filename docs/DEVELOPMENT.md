@@ -377,6 +377,15 @@ It also refuses a printed replacement ability with a limited number of uses
 (`shield`), which nothing counts (`docs/DECISIONS.md`, "#451 — A printed
 replacement with a limited number of uses is refused").
 
+Costs that pick objects are paid by the first choice of objects that pays all
+their items (`casting/assign.rs`; `docs/DECISIONS.md`, "#448 — A cost is payable
+if some choice of objects pays all of it"). A known limit is the order of the
+items: with "sacrifice a creature" listed before "tap an untapped creature" on a
+printed ability and only one creature, the cost stays unpayable unless that
+creature is the source (#385). Another is time: a cost of several
+items takes seconds on boards of about 100 permanents if an earlier item can move
+a permanent that changes others.
+
 The two-seat sessions in `tests/spec_api_live_matrix.rs` exercise the following
 operations through the public API.
 
@@ -546,8 +555,10 @@ span when present, `keyword` the keyword id, `grantedBy` the `EFF_<n>` of the la
 that added it, `isActivatableNow` (`ACTIVATED` only) `false` for the object's controller and in
 the omniscient state, absent for everyone else. No rules text. `memory` holds the remembered
 choices (`{kind, value}` with `kind` `COLOR`, `CREATURE_TYPE`, `CARD_NAME`, `PLAYER`, `NUMBER`,
-`MODE`, `ANCHOR`) of identifiable objects only; spell history and Linked Store references are
-never exposed.
+`MODE`, `ANCHOR`) of identifiable objects only; a choice made in secret as the permanent entered
+is shown only to the player who made it and in the omniscient state; spell history and Linked
+Store references are never exposed. An entry of the stack has `announcement` when the viewer may
+know it (see "Domain event stream").
 
 **Id strings**: `PLAYER_<n>`, `OBJ_<n>`, `CARD_<n>`, `EFF_<n>` with `n` the numeric id
 (`fineprint_base` ids define no display form). Opaque hand slots: `HAND_<owner>_<slot>`.
@@ -608,7 +619,9 @@ No floats; enum values are UPPER_SNAKE. `HolderView` is `{kind: "OBJECT" | "PLAY
 
 | `type` | members |
 |---|---|
-| `TriggerPutOnStackEvent` | `controllerId`, `sourceId`, `stackObjectId`, `abilityId` |
+| `TriggerPutOnStackEvent` | `controllerId`, `sourceId`, `stackObjectId`, `abilityId`, `announcement` |
+| `SpellCastEvent` | `playerId`, `objectId`, `announcement` |
+| `AbilityActivatedEvent` | `playerId`, `sourceId`, `stackObjectId` (`null` for a mana ability), `announcement` |
 | `TriggerRemovedEvent` | `controllerId`, `sourceId`, `abilityId`, `reason` (`INTERVENING_IF_FALSE`, `NO_LEGAL_TARGETS`) |
 | `CostPaidEvent` | `playerId`, `sourceId`, `costKinds`, `objectIds`, `withheldObjectCount` |
 | `DesignationChangedEvent` | `designation`, `holder`, `value` (`true`, an integer or a text) |
@@ -633,6 +646,7 @@ the command zone), and *identified* iff visible with its card. Player ids are al
 | event | policy |
 |---|---|
 | TriggerPutOnStack, TriggerRemoved | controller and reason always; `sourceId` / `stackObjectId` iff visible; `abilityId` iff the source is identified |
+| `announcement` of an event or of a stack entry in a view: `{abilityId, modes, targets: [{slot, target: HolderView}]}` | everybody if the source was public information when the announcement was complete, else only the players who could identify the source and the controller; otherwise `null` in an event and omitted in a view. `abilityId` is `null` for a spell; a target's `id` is `null` if the object isn't visible. Never for what a sandbox command injected or put on the stack |
 | CostPaid | player and cost kinds always; `sourceId` iff visible; `objectIds` the visible ones in order, `withheldObjectCount` the rest |
 | DesignationChanged | player holder: all shown; visible object: all shown; hidden object: `designation` and `value` null, `holder` `{OBJECT, null}` |
 | Transform | `objectId` iff visible; `faceIndex` iff identified |

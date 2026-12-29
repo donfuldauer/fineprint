@@ -3224,6 +3224,9 @@ pub(super) fn apply(
 ) -> Option<()> {
     let mut parts = pair.into_inner();
     let mut rule = parts.next()?;
+    if super::clauses::is_static(rule.as_rule()) {
+        return super::clauses::static_ability(&rule, id, envelope, vocab);
+    }
     let gate = if rule.as_rule() == Rule::gate {
         let gate = rule;
         rule = parts.next()?;

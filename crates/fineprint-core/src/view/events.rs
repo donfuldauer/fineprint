@@ -26,7 +26,7 @@
 //! **Debug gate.** [`OmniscientEvent::RulesTrace`] and [`EngineDomainEvent::RulesTrace`] exist
 //! only in debug builds and with the `rules-trace` feature.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Cursor;
 
 use fineprint_base::ids::{EffectId, ObjectId, PlayerId};
@@ -37,7 +37,7 @@ use super::build::spectator_projection;
 use super::ids::effect_wire;
 use super::ids::{object_wire, player_wire};
 use super::schema::{DesignationValueView, MAX_VIEW_BYTES, MAX_VIEW_DEPTH};
-use super::{ViewError, ViewSource, Viewer};
+use super::{Announcement, AnnouncementView, ViewError, ViewSource, Viewer};
 use crate::knowledge::{HandView, ObjectView, ZonesView};
 
 // -------------------------------------------------------------------------------------------
@@ -160,6 +160,8 @@ pub enum OmniscientEvent {
         player: PlayerId,
         /// The object.
         object: ObjectId,
+        /// Its modes and its targets.
+        announcement: Option<Announcement>,
     },
     /// An ability was activated, including mana abilities.
     AbilityActivated {
@@ -167,6 +169,10 @@ pub enum OmniscientEvent {
         player: PlayerId,
         /// The ability source.
         source: ObjectId,
+        /// The ability's object on the stack; `None` for a mana ability.
+        stack_object: Option<ObjectId>,
+        /// The ability, its modes and its targets.
+        announcement: Option<Announcement>,
     },
     /// Resolution of the top stack entry finished.
     StackResolved {
@@ -242,6 +248,8 @@ pub enum OmniscientEvent {
         stack_object: ObjectId,
         /// The ability's id in the source's definition.
         ability_id: String,
+        /// The ability, its modes and its targets; `None` for one that a sandbox command made.
+        announcement: Option<Announcement>,
     },
     /// A triggered ability was removed instead of being put on the stack.
     TriggerRemoved {
@@ -436,6 +444,9 @@ pub enum EngineDomainEvent {
         player_id: String,
         /// The object.
         object_id: Option<String>,
+        /// What the viewer may know of its announcement (CR 603.3c, 700.2b); `null` when withheld.
+        #[serde(default)]
+        announcement: Option<AnnouncementView>,
     },
     /// An ability was activated, including mana abilities.
     #[serde(rename = "AbilityActivatedEvent", rename_all = "camelCase")]
@@ -444,6 +455,12 @@ pub enum EngineDomainEvent {
         player_id: String,
         /// The ability source.
         source_id: Option<String>,
+        /// `OBJ_<n>` iff the ability is on the stack; `null` for a mana ability.
+        #[serde(default)]
+        stack_object_id: Option<String>,
+        /// What the viewer may know of its announcement (CR 603.3c, 700.2b); `null` when withheld.
+        #[serde(default)]
+        announcement: Option<AnnouncementView>,
     },
     /// Resolution of the top stack entry finished.
     #[serde(rename = "StackResolvedEvent", rename_all = "camelCase")]
@@ -529,6 +546,9 @@ pub enum EngineDomainEvent {
         stack_object_id: Option<String>,
         /// The ability id iff the source is identified.
         ability_id: Option<String>,
+        /// What the viewer may know of its announcement (CR 603.3c, 700.2b); `null` when withheld.
+        #[serde(default)]
+        announcement: Option<AnnouncementView>,
     },
     /// `TriggerRemovedEvent`.
     #[serde(rename = "TriggerRemovedEvent", rename_all = "camelCase")]
@@ -678,14 +698,29 @@ pub enum EngineDomainEvent {
 // -------------------------------------------------------------------------------------------
 
 /// What one viewer can see: visible object ids, each with whether it is identified.
-struct Sight {
+pub(super) struct Sight {
     /// The viewer, `None` for a spectator.
     viewer: Option<PlayerId>,
+    /// The players whose information the viewer sees (CR 724.4); none for a spectator.
+    subjects: BTreeSet<PlayerId>,
     /// Visible object id to identified.
     objects: BTreeMap<ObjectId, bool>,
 }
 
 impl Sight {
+    /// The sight of `viewer` with the projection `zv` of `src`.
+    pub(super) fn of(src: &ViewSource<'_>, viewer: Option<PlayerId>, zv: &ZonesView) -> Sight {
+        let mut sight = Sight::new(viewer, zv);
+        if let (Some(p), Some(control)) = (viewer, src.control) {
+            sight.subjects = control.viewing_players(p);
+        }
+        // A cardless stack entry has a public ID but never identifies its source.
+        for entry in src.stack {
+            sight.objects.entry(entry.id).or_insert(false);
+        }
+        sight
+    }
+
     /// The objects listed as objects by the projection `zv` (REQ-CORE-004): the viewer's own
     /// hand, every graveyard, the battlefield, the stack, exile and the command zone. Libraries
     /// and other players' hands list no object (CR 400.2: they are hidden zones).
@@ -706,10 +741,26 @@ impl Sight {
         add(&zv.stack);
         add(&zv.exile);
         add(&zv.command);
-        Sight { viewer, objects }
+        Sight {
+            viewer,
+            subjects: viewer.into_iter().collect(),
+            objects,
+        }
     }
 
-    fn visible(&self, id: ObjectId) -> bool {
+    /// Whether the viewer may know what was announced.
+    pub(super) fn told(&self, announcement: &Announcement) -> bool {
+        announcement.known_by(&self.subjects)
+    }
+
+    /// What the viewer may know of an announcement.
+    fn announcement(&self, announcement: Option<&Announcement>) -> Option<AnnouncementView> {
+        announcement
+            .filter(|a| self.told(a))
+            .map(|a| a.shown(|o| self.visible(o)))
+    }
+
+    pub(super) fn visible(&self, id: ObjectId) -> bool {
         self.objects.contains_key(&id)
     }
 
@@ -771,16 +822,26 @@ impl Sight {
             OmniscientEvent::TokenCreated { object } => EngineDomainEvent::TokenCreated {
                 object_id: self.id(*object),
             },
-            OmniscientEvent::SpellCast { player, object } => EngineDomainEvent::SpellCast {
+            OmniscientEvent::SpellCast {
+                player,
+                object,
+                announcement,
+            } => EngineDomainEvent::SpellCast {
                 player_id: player_wire(*player),
                 object_id: self.id(*object),
+                announcement: self.announcement(announcement.as_ref()),
             },
-            OmniscientEvent::AbilityActivated { player, source } => {
-                EngineDomainEvent::AbilityActivated {
-                    player_id: player_wire(*player),
-                    source_id: self.id(*source),
-                }
-            }
+            OmniscientEvent::AbilityActivated {
+                player,
+                source,
+                stack_object,
+                announcement,
+            } => EngineDomainEvent::AbilityActivated {
+                player_id: player_wire(*player),
+                source_id: self.id(*source),
+                stack_object_id: stack_object.and_then(|o| self.id(o)),
+                announcement: self.announcement(announcement.as_ref()),
+            },
             OmniscientEvent::StackResolved { controller, object } => {
                 EngineDomainEvent::StackResolved {
                     controller_id: player_wire(*controller),
@@ -838,11 +899,13 @@ impl Sight {
                 source,
                 stack_object,
                 ability_id,
+                announcement,
             } => EngineDomainEvent::TriggerPutOnStack {
                 controller_id: player_wire(*controller),
                 source_id: self.id(*source),
                 stack_object_id: self.id(*stack_object),
                 ability_id: self.identified(*source).then(|| ability_id.clone()),
+                announcement: self.announcement(announcement.as_ref()),
             },
             OmniscientEvent::TriggerRemoved {
                 controller,
@@ -1033,14 +1096,10 @@ pub fn redact_events(
     events: &[OmniscientEvent],
     viewer: Viewer,
 ) -> Result<Vec<EngineDomainEvent>, ViewError> {
-    let mut sight = match viewer {
-        Viewer::Player(p) => Sight::new(Some(p), &super::build::player_projection(src, p)?),
-        Viewer::Spectator => Sight::new(None, &spectator_projection(src)?),
+    let sight = match viewer {
+        Viewer::Player(p) => Sight::of(src, Some(p), &super::build::player_projection(src, p)?),
+        Viewer::Spectator => Sight::of(src, None, &spectator_projection(src)?),
     };
-    // A cardless stack entry has a public ID but never identifies its source.
-    for entry in src.stack {
-        sight.objects.entry(entry.id).or_insert(false);
-    }
     Ok(events.iter().map(|e| sight.redact(e)).collect())
 }
 
@@ -1256,6 +1315,7 @@ mod tests {
                 controller: P2,
                 source: f.p2_face_down,
                 stack_object: f.p2_stack,
+                announcement: None,
                 ability_id: "ab.hidden_trigger".to_owned(),
             },
             OmniscientEvent::TriggerRemoved {
@@ -1362,6 +1422,7 @@ mod tests {
             controller: P2,
             source: f.p2_face_down,
             stack_object: f.p2_stack,
+            announcement: None,
             ability_id: "ab.t".to_owned(),
         };
         for viewer in VIEWERS {
@@ -1372,6 +1433,7 @@ mod tests {
                     controller_id: "PLAYER_2".to_owned(),
                     source_id: o(f.p2_face_down),
                     stack_object_id: o(f.p2_stack),
+                    announcement: None,
                     ability_id: ability,
                 },
                 "{viewer:?}"
@@ -1382,6 +1444,7 @@ mod tests {
             controller: P1,
             source: f.p1_hand[0],
             stack_object: f.p1_lib[0],
+            announcement: None,
             ability_id: "ab.h".to_owned(),
         };
         for viewer in VIEWERS {
@@ -1392,6 +1455,7 @@ mod tests {
                     controller_id: "PLAYER_1".to_owned(),
                     source_id: mine.then(|| ow(f.p1_hand[0])),
                     stack_object_id: None,
+                    announcement: None,
                     ability_id: mine.then(|| "ab.h".to_owned()),
                 },
                 "{viewer:?}"
@@ -1969,6 +2033,7 @@ mod tests {
                 controller: PlayerId::new(77),
                 source: u,
                 stack_object: u,
+                announcement: None,
                 ability_id: "ab.u".to_owned(),
             },
             OmniscientEvent::CostPaid {
@@ -2395,6 +2460,7 @@ mod tests {
                         controller: pl,
                         source: a,
                         stack_object: b,
+                        announcement: None,
                         ability_id: ab,
                     },
                     1 => OmniscientEvent::TriggerRemoved {

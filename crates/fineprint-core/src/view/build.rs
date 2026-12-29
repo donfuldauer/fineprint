@@ -18,6 +18,7 @@ use fineprint_dsl::card::{AbilityAST, CardDefinitionDSL};
 use fineprint_dsl::expr::ObjectSelectorAST;
 use fineprint_dsl::vocab::RulesVocabulary;
 
+use super::events::Sight;
 use super::ids::{card_wire, effect_wire, hand_slot_wire, object_wire, player_wire};
 use super::memory::choices_of;
 use super::schema::{
@@ -26,7 +27,7 @@ use super::schema::{
     OmniscientGameState, OmniscientZonesView, PlayerDesignationsView, PlayerView,
     RedactedGameStateView, RedactedZonesView, StatusView, TurnInfoView,
 };
-use super::{ViewError, ViewSource, Viewer};
+use super::{Announcement, ViewError, ViewSource, Viewer};
 use crate::designations::{CITYS_BLESSING, DayNight, INITIATIVE, MONARCH, RING_TEMPT_COUNT};
 use crate::events::{GameEvent, Outcome, Phase, Step};
 use crate::format::RULES_BASELINE;
@@ -628,6 +629,7 @@ impl<'a> Builder<'a> {
             combat_state,
             attached_to: permanent.and_then(|p| p.attached_to()).map(attach_wire),
             attachments,
+            announcement: None,
         };
         if let Some(card) = card {
             // R11: the support status is the loaded definition's, never set or upgraded here.
@@ -643,7 +645,19 @@ impl<'a> Builder<'a> {
             entry.support_status = def.map(|d| d.support_status.as_str().to_owned());
             entry.evaluated_characteristics = self.characteristics(id, on_battlefield, activatable);
             entry.summoning_sick = on_battlefield && self.summoning_sick(id);
-            entry.memory = src.memories.get(id).map(choices_of).unwrap_or_default();
+            let subjects = match audience {
+                Audience::Omniscient => None,
+                Audience::Player(p) => Some(
+                    src.control
+                        .map_or_else(|| BTreeSet::from([p]), |control| control.viewing_players(p)),
+                ),
+                Audience::Spectator => Some(BTreeSet::new()),
+            };
+            entry.memory = src
+                .memories
+                .get(id)
+                .map(|m| choices_of(m, subjects.as_ref()))
+                .unwrap_or_default();
         }
         Some(entry)
     }
@@ -752,6 +766,31 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// Adds what was announced for the entries of the stack; `sight` is `None` for the omniscient
+    /// view. Whoever may not know the source is told nothing (R12).
+    fn announce(&self, stack: &mut [ObjectEntryView], sight: Option<&Sight>) {
+        let Some(announced) = self.src.announced else {
+            return;
+        };
+        for item in self.src.stack {
+            let Some(known) = announced.get(&item.id) else {
+                continue;
+            };
+            if sight.is_some_and(|s| !s.told(known)) {
+                continue;
+            }
+            let id = object_wire(item.id);
+            if let Some(entry) = stack.iter_mut().find(|e| e.object_id == id) {
+                // An effect can have changed the targets since (CR 115.7).
+                let known = Announcement {
+                    targets: item.targets.iter().map(|t| (t.slot, t.target)).collect(),
+                    ..known.clone()
+                };
+                entry.announcement = Some(known.shown(|o| sight.is_none_or(|s| s.visible(o))));
+            }
+        }
+    }
+
     /// The zone projection already enforces card visibility. Keep its entries intact and
     /// interleave public ability objects in top-first order. Cards still being announced
     /// can precede the completed entries without having a resolution record yet.
@@ -783,6 +822,7 @@ impl<'a> Builder<'a> {
                 combat_state: CombatStateView::default(),
                 attached_to: None,
                 attachments: Vec::new(),
+                announcement: None,
             });
         }
         let mut pending = Vec::new();
@@ -809,9 +849,15 @@ impl<'a> Builder<'a> {
             libraries.insert(player_wire(p), self.library(p, pz, audience));
             graveyards.insert(player_wire(p), self.entries(&pz.graveyard, audience));
         }
+        let viewer = match audience {
+            Audience::Player(p) => Some(p),
+            Audience::Omniscient | Audience::Spectator => None,
+        };
+        let mut stack = self.stack(self.entries(&zv.stack, audience));
+        self.announce(&mut stack, Some(&Sight::of(self.src, viewer, zv)));
         RedactedZonesView {
             battlefield: self.entries(&zv.battlefield, audience),
-            stack: self.stack(self.entries(&zv.stack, audience)),
+            stack,
             hands,
             libraries,
             graveyards,
@@ -948,6 +994,8 @@ pub(super) fn omniscient(src: &ViewSource<'_>) -> OmniscientGameState {
         libraries.insert(player_wire(p), b.all_entries(ZoneId::Library(p)));
         graveyards.insert(player_wire(p), b.all_entries(ZoneId::Graveyard(p)));
     }
+    let mut stack = b.stack(b.all_entries(ZoneId::Stack));
+    b.announce(&mut stack, None);
     OmniscientGameState {
         match_id: src.match_id.clone(),
         state_version: src.state_version,
@@ -958,7 +1006,7 @@ pub(super) fn omniscient(src: &ViewSource<'_>) -> OmniscientGameState {
         players: b.players(),
         zones: OmniscientZonesView {
             battlefield: b.all_entries(ZoneId::Battlefield),
-            stack: b.stack(b.all_entries(ZoneId::Stack)),
+            stack,
             hands,
             libraries,
             graveyards,

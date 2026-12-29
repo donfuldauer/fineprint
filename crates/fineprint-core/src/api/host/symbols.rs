@@ -542,22 +542,6 @@ impl World {
         extra
     }
 
-    // CR 601.2b, 602.2b. Preview the announced quantities just as
-    // in payment. Crew and saddle derive X from the contributors.
-    pub(super) fn preview_amounts<'a>(
-        &self,
-        req: &CastRequest,
-        costs: &'a [CostAST],
-        x: u64,
-    ) -> Option<std::borrow::Cow<'a, [CostAST]>> {
-        if !costs.iter().any(counted_x) || self.counts_contributors(req) {
-            return Some(std::borrow::Cow::Borrowed(costs));
-        }
-        let mut locked = costs.to_vec();
-        lock_amounts(&mut locked, Some(x))?;
-        Some(std::borrow::Cow::Owned(locked))
-    }
-
     // CR 702.122a, 702.171a. Crew and saddle use a count placeholder:
     // the selected contributors set that count, not an announced X.
     fn counts_contributors(&self, req: &CastRequest) -> bool {

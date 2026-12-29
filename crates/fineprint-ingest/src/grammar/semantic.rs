@@ -25,6 +25,7 @@ use serde_json::{Value, json};
 #[grammar = "grammar/static.pest"]
 #[grammar = "grammar/replacement.pest"]
 #[grammar = "grammar/modal.pest"]
+#[grammar = "grammar/clauses.pest"]
 pub(super) struct Core;
 
 pub(super) fn quantity(s: &str) -> Option<u32> {
@@ -239,6 +240,10 @@ impl Targets {
         pair: Pair<'_, Rule>,
     ) -> Option<Value> {
         let rule = pair.as_rule();
+        if super::clauses::is_effect(rule) {
+            let body = self.extra_effect(vocab, pair)?;
+            return Some(json!({"op":"REPEAT","times":{"LITERAL":1},"body":body}));
+        }
         if rule == Rule::group_selection {
             return super::selection::gather(pair);
         }
@@ -1277,6 +1282,9 @@ impl Targets {
                 return None;
             }
             match pair.as_rule() {
+                rule if super::clauses::is_effect(rule) => {
+                    effect.extend(self.extra_effect(vocab, pair)?);
+                }
                 Rule::sacrifice_link => effect.push(self.sacrifice_link(vocab, pair)?),
                 Rule::chain_copy => effect.extend(self.chain_copy(vocab, pair)?),
                 Rule::first_offer => effect.push(self.first_offer(vocab, pair)?),

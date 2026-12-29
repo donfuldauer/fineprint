@@ -12,7 +12,7 @@ use crate::interp::{self, EvalContext, InterpEnv, Referent};
 use crate::layers::{RuleEntry, RuleSet};
 use crate::resolve::*;
 use fineprint_dsl::ability::{
-    AbilityAST, ActivatedAbilityAST, KeywordInstanceAST, ModeSetAST, SpellAbilityAST, TargetSlotAST,
+    AbilityAST, KeywordInstanceAST, ModeSetAST, SpellAbilityAST, TargetSlotAST,
 };
 use fineprint_dsl::card::CardFaceDSL;
 use fineprint_dsl::effect::Instruction;
@@ -807,22 +807,13 @@ impl World {
         ctx: &EvalContext,
         slot: &TargetSlotAST,
     ) -> Vec<ChoiceTarget> {
-        if let Some(scope) = slot.stack_kind {
+        let mixed = super::event_clauses::mixed_scope(&slot.selector);
+        if let Some(scope) = slot.stack_kind.or(mixed) {
             // CR 113.9, 115.5, 405.4. These are stack identities, not
             // the permanents that generated the abilities.
             use fineprint_dsl::ability::StackTargetKind as K;
             let ObjectSelectorAST::Filter(f) = &slot.selector else {
                 return vec![];
-            };
-            let controllers = match f.predicate.as_deref() {
-                None => None,
-                Some(PredicateAST::ControlledBy { player }) => {
-                    match interp::resolve_players(self, ctx, player) {
-                        Ok(r) => Some(r.items),
-                        Err(_) => return vec![],
-                    }
-                }
-                Some(_) => return vec![],
             };
             let mut entries: Vec<_> = self
                 .play
@@ -830,9 +821,7 @@ impl World {
                 .iter()
                 .filter(|entry| {
                     Some(entry.id) != ctx.source
-                        && controllers
-                            .as_ref()
-                            .is_none_or(|ps| ps.contains(&entry.controller))
+                        && self.stack_selector_admits(ctx, entry, f.predicate.as_deref())
                 })
                 .filter(|entry| {
                     slot.stack_targets
@@ -1331,32 +1320,12 @@ impl World {
     }
     /// CR 602.2b. Whether the activation `req` of `a` has an announcement that is legal and
     /// payable.
-    pub(super) fn activatable(&self, req: &CastRequest, a: &ActivatedAbilityAST) -> bool {
+    pub(super) fn activatable(&self, req: &CastRequest) -> bool {
         self.offered(
             req,
-            |x, modes| self.activation_items(req, a, x) && self.affordable_with(req, x, modes),
+            |x, modes| self.affordable_with(req, x, modes),
             |x| self.announce_at(req, x),
         )
-    }
-    /// Whether each item of the cost of `a` can be paid by itself.
-    fn activation_items(&self, req: &CastRequest, a: &ActivatedAbilityAST, x: u64) -> bool {
-        let mut scratch = self.clone();
-        scratch.play.own_symbols = self.request_symbols(req);
-        let Some(costs) = self.preview_amounts(req, &a.cost, x) else {
-            return false;
-        };
-        costs.iter().all(|c| {
-            // Mana costs, waterbend included, wait for the mana abilities (CR 601.2g):
-            // `affordable_with` checks them.
-            // CR 601.2b. The full-cost probe also checks each alternative
-            // together with its common costs, after locking one branch.
-            matches!(
-                c,
-                fineprint_dsl::ability::CostAST::PayMana { .. }
-                    | fineprint_dsl::ability::CostAST::PayOneOf { .. }
-            ) || super::symbols::has_waterbend(std::slice::from_ref(c))
-                || scratch.preview_activation_cost(req, c)
-        })
     }
     pub(super) fn finish_entry(
         &mut self,
@@ -1371,9 +1340,14 @@ impl World {
             .get(&id)
             .cloned()
             .or_else(|| self.awaken_instance(req, proposal.costs.alternative));
-        let mut script = self
-            .script_with(req, awaken.as_deref())
-            .select(&proposal.modes);
+        let script = self.script_with(req, awaken.as_deref());
+        let ability = match &req.kind {
+            CastKind::Ability { ability_id } => Some(ability_id.as_str()),
+            CastKind::Spell { .. } => None,
+        };
+        let modes = super::announced::mode_ids(script.modes.as_ref(), &proposal.modes);
+        self.note_announcement(id, ability, modes);
+        let mut script = script.select(&proposal.modes);
         if let CastKind::Spell { cast_mode, .. } = &req.kind
             && matches!(cast_mode.as_str(), "OVERLOAD" | "BESTOW" | "CLEAVE")
         {
@@ -1873,6 +1847,7 @@ impl World {
         self.play.slots.remove(&id);
         self.play.target_controllers.remove(&id);
         self.play.trigger_modes.remove(&id);
+        self.play.announced.remove(&id);
         self.play.flip_snapshot.remove(&id);
         self.play.proposals.remove(&id);
     }

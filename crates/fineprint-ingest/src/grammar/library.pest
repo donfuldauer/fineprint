@@ -42,7 +42,7 @@ inspect_end = _{ library_join ~ (divide_cards | opponent_pick | reorder_cards | 
 reorder_cards = { "put " ~ ("them" | "those cards") ~ " back in any order" ~ (". you may shuffle" | ". " ~ offer_shuffle)? }
 offer_shuffle = { "you may " ~ "then "? ~ "have " ~ ("that player" | "that opponent") ~ " shuffle" ~ (" that library" | " their library")? }
 keep_cards = { "you may "? ~ "put " ~ "up to "? ~ number ~ (" of them" | " of those cards")? ~ " back" ~ (" on top of your library" | " on top of that player's library")? ~ " in any order"? ~ (". put " | " and " | ", then put ") ~ "the rest into " ~ top_yard }
-keep_selected = { "you may "? ~ (("reveal " ~ ("a " | "an ") ~ library_filter ~ " card" ~ quality? ~ " from among them and put " ~ seen_card) | "put one of " ~ ("them" | "those cards")) ~ " on top of your library" ~ leftover_cards }
+keep_selected = { "you may "? ~ (("reveal " ~ ("a " | "an ") ~ library_filter ~ " card" ~ quality? ~ " from among them and put " ~ seen_card) | "put one of " ~ ("them" | "those cards")) ~ " back"? ~ " on top of your library" ~ leftover_cards }
 cast_selected = { "you may cast " ~ ("a " | "an ") ~ (library_filter ~ " ")? ~ "card" ~ quality? ~ " from among " ~ ("them" | "those cards") ~ " without paying its mana cost" ~ leftover_cards? }
 // CR 601.3, 608.2g. A spell's type is checked on the prospective face.
 ordered_cast = { "you may cast " ~ (one_cast | many_casts) ~ spend_clause? ~ (other_cast_rest | leftover_cards | cast_remainder)? }

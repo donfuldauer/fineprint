@@ -929,6 +929,7 @@ impl Session {
         .with_priority(self.pending())
         .with_planar(w.play.variants.planar())
         .with_stack(w.stack_entries())
+        .with_announced(&w.play.announced)
         .with_command_state(&w.play.command.damage, w.command_leaders())
         .with_control(&w.play.control)
         .with_events(&w.events)

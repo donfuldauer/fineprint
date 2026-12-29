@@ -30,9 +30,11 @@ use fineprint_dsl::vocab::RulesVocabulary;
 mod ability_copies;
 mod action_native;
 mod activated_keywords;
+mod announced;
 pub(crate) use activated_keywords::names_activated_keyword;
 pub(crate) use inline_tokens::check_inline_tokens;
 pub(crate) use keyword_grants::unplayable_keyword;
+pub(crate) use silent_shapes::check_mode_counts;
 mod awaken;
 mod carnival;
 mod casual;
@@ -57,6 +59,7 @@ pub(crate) use undefined_x_limits::check_chosen_x;
 mod control_host;
 mod designation;
 mod environment;
+mod event_clauses;
 mod fixed_refs;
 mod flow;
 #[cfg(test)]
@@ -82,6 +85,7 @@ mod rules_tests;
 mod sagas;
 mod sandbox;
 mod sba_facts;
+mod silent_shapes;
 pub(crate) mod smoke;
 mod specials;
 mod spell_keywords;
@@ -1781,12 +1785,14 @@ impl TurnHost for World {
         if self.game_over.is_some() || self.has_lost(player) {
             return Ok(());
         }
-        crate::effects::EffectHost::emit(
-            self,
-            choices,
-            EventBatch::from_events(vec![GameEvent::Draw { player }]),
-        )
-        .map(|_| ())
+        for _ in 0..self.whole_draw(player, 1) {
+            crate::effects::EffectHost::emit(
+                self,
+                choices,
+                EventBatch::from_events(vec![GameEvent::Draw { player }]),
+            )?;
+        }
+        Ok(())
     }
 
     fn hand(&self, player: PlayerId) -> Vec<ObjectId> {
@@ -2134,6 +2140,9 @@ mod lead_tests;
 mod symbols_tests;
 
 #[cfg(test)]
+mod event_clauses_tests;
+
+#[cfg(test)]
 mod interaction_tests;
 
 #[cfg(test)]
@@ -2155,6 +2164,8 @@ mod back_face_entry_tests;
 mod casting_leads_tests;
 #[cfg(test)]
 mod cost_default_tests;
+#[cfg(test)]
+mod cost_work_tests;
 #[cfg(test)]
 mod definition_tests;
 #[cfg(test)]

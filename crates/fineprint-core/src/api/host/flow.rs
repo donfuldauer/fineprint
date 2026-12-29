@@ -993,6 +993,21 @@ impl ContinuousHost for World {
                 *amount = serde_json::json!({"LITERAL": value.max(0)});
             }
         }
+        // CR 611.2c, 702.11b. "You gain hexproof" protects the player who controlled the
+        // resolving effect, whoever controls anything later.
+        if effect.modification.kind == fineprint_dsl::ability::RuleKind::TargetingRule
+            && effect
+                .modification
+                .params
+                .get("target_player")
+                .is_some_and(|raw| raw.get("ref").is_some_and(|r| r == "CONTROLLER"))
+        {
+            let player = ctx.controller.get();
+            effect
+                .modification
+                .params
+                .insert("target_player".into(), player.into());
+        }
         self.bind_rule_references(ctx, &mut effect.modification);
         self.play
             .hooks

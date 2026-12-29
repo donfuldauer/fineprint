@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use fineprint_base::hash::{Digest, sha256};
 use fineprint_base::ids::{EffectId, ObjectId, PlayerId, Timestamp};
 use fineprint_base::prng::Pcg64Dxsm;
+use fineprint_dsl::ability::Layer;
 use fineprint_dsl::ability::{
     ActivationLimit, ActivationTiming, CostAST, RuleKind, RuleModification,
 };
@@ -192,11 +193,22 @@ impl std::fmt::Debug for Scratches {
     }
 }
 
+/// What is still to be paid. It isn't part of the state either.
+#[derive(Clone, Default)]
+struct Ahead(Option<ItemsAhead>);
+
+impl std::fmt::Debug for Ahead {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Ahead")
+    }
+}
+
 /// The synthetic host. Player 1 controls the battlefield objects 11 (the source, a creature),
 /// 12 (a creature), 13 (an artifact) and 14 (a Food); hand 20-22; graveyard 30-32 (mana values
 /// 1, 2, 3); library 40-41.
 #[derive(Clone, Debug)]
-struct Fake {
+pub(super) struct Fake {
+    ahead: Ahead,
     rules: RuleSet,
     priority: Option<PlayerId>,
     facts: ActivationFacts,
@@ -206,7 +218,7 @@ struct Fake {
     slots: Vec<TargetSlotSpec>,
     stack: Vec<ObjectId>,
     next_object: u64,
-    battlefield: BTreeSet<ObjectId>,
+    pub(super) battlefield: BTreeSet<ObjectId>,
     tapped: BTreeSet<ObjectId>,
     creatures: BTreeSet<ObjectId>,
     tappers: BTreeSet<ObjectId>,
@@ -224,6 +236,10 @@ struct Fake {
     pool: ManaPool,
     prng: Pcg64Dxsm,
     fail_apply: bool,
+    /// Actions on these objects fail, although they are listed.
+    pub(super) refused: BTreeSet<ObjectId>,
+    /// Whether an effect may keep what a payment moves.
+    pub(super) replaced: bool,
     /// Paying a cost item fails with this error.
     fault: Option<ChoiceError>,
     noted: Vec<ChoiceError>,
@@ -235,15 +251,21 @@ struct Fake {
     symbols: Option<OwnSymbols>,
     /// While set, actions are only recorded here.
     deferred: Option<Vec<(CostAction, Vec<ObjectId>)>>,
+    /// What the host says about the permanents that change others.
+    movers: Option<Vec<ObjectId>>,
+    /// An item, and the only object that pays it.
+    announced: Option<(CostAST, ObjectId)>,
     /// How often a pick looked at a scratch copy, over all clones of this host.
     scratches: Scratches,
+    /// How often a selector was evaluated, over all clones of this host.
+    evaluated: Scratches,
     history: Option<SpellHistory>,
     recorded: u32,
     log: Vec<String>,
 }
 
 impl Fake {
-    fn new() -> Fake {
+    pub(super) fn new() -> Fake {
         let mut counters = BTreeMap::new();
         counters.insert((o(SOURCE), "loyalty".to_owned()), 3);
         counters.insert((o(12), "charge".to_owned()), 2);
@@ -252,6 +274,7 @@ impl Fake {
             mana_values.insert(o(id), mv);
         }
         Fake {
+            ahead: Ahead::default(),
             rules: RuleSet::default(),
             priority: Some(p(1)),
             facts: facts(),
@@ -279,6 +302,8 @@ impl Fake {
             pool: ManaPool::new(),
             prng: Pcg64Dxsm::from_u64_seed(5),
             fail_apply: false,
+            refused: BTreeSet::new(),
+            replaced: false,
             fault: None,
             noted: Vec::new(),
             random_repeat: false,
@@ -286,7 +311,10 @@ impl Fake {
             tracks: false,
             symbols: None,
             deferred: None,
+            movers: None,
+            announced: None,
             scratches: Scratches::default(),
+            evaluated: Scratches::default(),
             history: None,
             recorded: 0,
             log: Vec::new(),
@@ -321,13 +349,72 @@ impl Fake {
             None => false,
             Some(ObjectSelectorAST::Ref(ReferenceAST::SelfRef)) => x == source,
             Some(ObjectSelectorAST::Ref(_)) => false,
-            Some(ObjectSelectorAST::Filter(f)) => match f.predicate.as_deref() {
-                Some(PredicateAST::IsCreature) => self.creatures.contains(&x),
-                Some(PredicateAST::Tapped) => self.tapped.contains(&x),
-                Some(PredicateAST::Untapped) => !self.tapped.contains(&x),
-                _ => true,
-            },
+            Some(ObjectSelectorAST::Filter(f)) => {
+                f.predicate.as_deref().is_none_or(|p| self.holds(p, x))
+            }
         }
+    }
+
+    fn holds(&self, predicate: &PredicateAST, x: ObjectId) -> bool {
+        match predicate {
+            PredicateAST::And(all) => all.iter().all(|p| self.holds(p, x)),
+            PredicateAST::Not(p) => !self.holds(p, x),
+            PredicateAST::IsCreature => self.creatures.contains(&x),
+            PredicateAST::Tapped => self.tapped.contains(&x),
+            PredicateAST::Untapped => !self.tapped.contains(&x),
+            PredicateAST::HasCounter { kind, .. } => self.counter(x.get(), kind) > 0,
+            _ => true,
+        }
+    }
+
+    /// The same board for a search that may assume nothing about it (`None`), or that only these
+    /// permanents change others.
+    pub(super) fn with_movers(&self, movers: Option<Vec<ObjectId>>) -> Fake {
+        let mut fake = self.clone();
+        fake.movers = movers;
+        fake
+    }
+
+    /// The host tracks the own symbols of `items`, or doesn't.
+    pub(super) fn tracking(mut self, items: Option<&[CostAST]>) -> Fake {
+        self.tracks = items.is_some();
+        self.symbols = items.map(|items| OwnSymbols::of(o(SOURCE), items));
+        self
+    }
+
+    /// What is still to be paid, which the host then keeps.
+    pub(super) fn looking_ahead(mut self, ahead: ItemsAhead) -> Fake {
+        self.ahead = Ahead(Some(ahead));
+        self
+    }
+
+    /// Some permanents tapped, some counters of two kinds, some resources and mana. `below` draws
+    /// a number less than its argument.
+    pub(super) fn shuffled(below: &mut dyn FnMut(u64) -> u64) -> Fake {
+        let mut fake = Fake::new();
+        for id in [11, 12, 13, 14] {
+            if below(4) == 0 {
+                fake.tapped.insert(o(id));
+            }
+            if below(3) == 0 {
+                fake.creatures.insert(o(id));
+            }
+            for kind in ["a", "b"] {
+                let n = i64::try_from(below(4)).expect("small") - 1;
+                fake.counters.insert((o(id), kind.to_owned()), n.max(0));
+            }
+        }
+        if below(4) == 0 {
+            fake.foods.insert(o(11));
+        }
+        let life = [0, 3, 6, 20];
+        fake.life = life[usize::try_from(below(4)).expect("small")];
+        fake.can_lose_life = below(5) > 0;
+        for i in 0..below(3) {
+            let unit = ManaUnit::new(ManaType::Colorless, o(60 + i));
+            fake.pool.add(unit);
+        }
+        fake
     }
 
     fn zone_list(&self, zone: Zone) -> Vec<ObjectId> {
@@ -463,6 +550,17 @@ impl PayState for Fake {
         cost_node_is_late(item)
     }
 
+    fn items_ahead(&self) -> Option<&ItemsAhead> {
+        self.ahead.0.as_ref()
+    }
+
+    /// Only if the test began to look ahead.
+    fn set_items_ahead(&mut self, ahead: Option<ItemsAhead>) {
+        if self.ahead.0.is_some() {
+            self.ahead = Ahead(ahead);
+        }
+    }
+
     fn pay_cost_item(
         &mut self,
         player: PlayerId,
@@ -539,6 +637,10 @@ impl PayState for Fake {
 }
 
 impl CostHost for Fake {
+    fn payments_are_replaced(&self) -> bool {
+        self.replaced
+    }
+
     fn own_symbols(&self) -> Option<&OwnSymbols> {
         self.symbols.as_ref()
     }
@@ -547,6 +649,38 @@ impl CostHost for Fake {
         if self.tracks {
             self.symbols = symbols;
         }
+    }
+
+    fn pick_rule(
+        &self,
+        _: PlayerId,
+        _: ObjectId,
+        _: ObjectId,
+        item: &CostAST,
+        _: &dyn Fn() -> usize,
+    ) -> PickRule {
+        match &self.announced {
+            Some((announced, id)) if announced == item => PickRule::Only(vec![*id]),
+            _ => PickRule::Any,
+        }
+    }
+
+    fn movers(&self, _: PlayerId, _: Layer) -> Option<Vec<ObjectId>> {
+        self.movers.clone()
+    }
+
+    fn is_tapped(&self, object: ObjectId) -> bool {
+        self.tapped.contains(&object)
+    }
+
+    fn counters_on(&self, object: ObjectId, kind: &str) -> i64 {
+        self.counter(object.get(), kind)
+    }
+
+    fn with_status_changed(&self, _: PlayerId) -> Option<Fake> {
+        let mut fake = self.clone();
+        fake.tapped = self.battlefield.difference(&self.tapped).copied().collect();
+        Some(fake)
     }
 
     fn defers_actions(&self) -> bool {
@@ -577,6 +711,7 @@ impl CostHost for Fake {
         action: &CostAction,
         selector: Option<&ObjectSelectorAST>,
     ) -> Vec<ObjectId> {
+        self.evaluated.0.fetch_add(1, Ordering::Relaxed);
         let pick = |list: Vec<ObjectId>| -> Vec<ObjectId> {
             list.into_iter()
                 .filter(|x| self.matches(source, selector, *x))
@@ -673,7 +808,7 @@ impl CostHost for Fake {
         action: &CostAction,
         objects: &[ObjectId],
     ) -> Result<ManaActivation, PayError> {
-        if self.fail_apply {
+        if self.fail_apply || objects.iter().any(|id| self.refused.contains(id)) {
             return Err(PayError::Illegal("refused".to_owned()));
         }
         if let Some(actions) = &mut self.deferred {
@@ -1689,8 +1824,8 @@ fn own_symbol_is_paid_before_the_source_moves() {
     }
 }
 
-/// REQ-DSL-007, CR 601.2h: the source comes last while its symbol is unpaid, and in id order once
-/// it is paid. A minimum total mana value and a Food are taken in the same order.
+/// REQ-DSL-007, CR 601.2h: the source comes last while its symbol is unpaid, and also once it is
+/// paid (#448). A minimum total mana value and a Food are taken in the same order.
 #[test]
 fn own_symbol_puts_the_source_last() {
     let mut fake = Fake::new();
@@ -1711,7 +1846,7 @@ fn own_symbol_puts_the_source_last() {
         ),
         (
             vec![tap(), sacrifice(creature_sel(), 1)],
-            vec!["Tap 11", "Sacrifice 11"],
+            vec!["Tap 11", "Sacrifice 12"],
         ),
         (
             vec![sacrifice(creature_sel(), 2), tap()],
@@ -1774,8 +1909,13 @@ fn own_symbol_keeps_the_source_from_tap_picks() {
         assert!(r.is_ok());
         assert_eq!(s.log, ["Tap 12", "Tap 11"]);
     }
-    let all = vec![sacrifice(creature_sel(), 1), tap_one(), CostAST::TapSource];
-    assert_unpayable(&fake, &composite(all));
+    // One other creature is enough for both picks if the source is sacrificed (#448).
+    let all = || vec![sacrifice(creature_sel(), 1), tap_one(), CostAST::TapSource];
+    let (s, r) = pay(&fake, &composite(all()));
+    assert!(r.is_ok());
+    assert_eq!(s.log, ["Tap 11", "Sacrifice 11", "Tap 12"]);
+    fake.battlefield.remove(&o(12));
+    assert_unpayable(&fake, &composite(all()));
 }
 
 /// REQ-DSL-007, CR 601.2h, 107.5, 107.6: the source fits the pick as it is once its symbols are
@@ -1842,7 +1982,8 @@ fn own_symbols_are_paid_early_up_to_a_limit() {
         let sequence: Vec<_> = ["Tap 11", "Untap 11"].into_iter().cycle().take(n).collect();
         let cost = |first: CostAST| composite([vec![first], symbols(n)].concat());
         // The source alone.
-        let fake = alone();
+        let mut fake = alone();
+        fake.movers = Some(vec![]);
         let (s, r) = pay(&fake, &cost(sacrifice(any_sel(), 1)));
         assert_eq!(r.is_ok(), within, "{n}");
         if within {
@@ -1974,8 +2115,10 @@ fn own_symbols_paid_in_full_leave_the_source_last() {
     for action in moves {
         assert_eq!(list(2, false, action.clone()), ids(&[12, SOURCE]));
         assert_eq!(list(6, false, action.clone()), ids(&[12, SOURCE]));
-        assert_eq!(list(1, true, action.clone()), ids(&[SOURCE, 12]));
-        assert_eq!(list(3, true, action), ids(&[SOURCE, 12]));
+        // Also if they left it tapped (#448). Above the limit it keeps its place.
+        assert_eq!(list(1, true, action.clone()), ids(&[12, SOURCE]));
+        assert_eq!(list(3, true, action.clone()), ids(&[12, SOURCE]));
+        assert_eq!(list(5, true, action), ids(&[SOURCE, 12]));
     }
     assert_eq!(list(2, false, CostAction::Tap), ids(&[12, SOURCE]));
     let put = CostAction::PutCounters {
@@ -1983,13 +2126,8 @@ fn own_symbols_paid_in_full_leave_the_source_last() {
         amount: 1,
     };
     assert_eq!(list(2, false, put), ids(&[SOURCE, 12]));
-    // Early payments count like listed ones, also if a replacement keeps the source in play:
-    // the last early one decides, or the last listed one if none was left to pay early.
-    for (n, listed, expected) in [
-        (1, 0, [SOURCE, 12]),
-        (2, 0, [12, SOURCE]),
-        (1, 1, [SOURCE, 12]),
-    ] {
+    // Early payments count like listed ones, also if a replacement keeps the source in play.
+    for (n, listed) in [(1, 0), (2, 0), (1, 1)] {
         let mut fake = Fake::new();
         fake.tracks = true;
         fake.symbols = Some(OwnSymbols::of(o(SOURCE), &symbols(n)));
@@ -2001,7 +2139,7 @@ fn own_symbols_paid_in_full_leave_the_source_last() {
         assert_eq!(early.len(), n - listed);
         let action = CostAction::Sacrifice;
         let list = cost_candidates(&fake, p(1), o(SOURCE), &action, &creature_sel());
-        assert_eq!(list, ids(&expected), "{n} {listed}");
+        assert_eq!(list, ids(&[12, SOURCE]), "{n} {listed}");
     }
 }
 
@@ -2763,5 +2901,383 @@ fn activate_with_a_fault_of_its_cost_is_reversed() {
         assert_eq!((s.recorded, s.stack.len()), (0, 0));
         assert!(s.tapped.is_empty());
         assert_eq!(s.state_hash(), before);
+    }
+}
+
+/// REQ-CAST-001, REQ-DSL-007, CR 601.2h, 118.3: the parts of a COMPOSITE get the first objects that
+/// pay all of them, whatever the host says about its board: that nothing changes others, that one
+/// permanent might, or that it doesn't know.
+#[test]
+fn composite_picks_leave_later_parts_their_objects() {
+    let exile = |count: Option<i64>, total: Option<i64>| CostAST::ExileFromZone {
+        zone: Zone::Graveyard,
+        selector: any_sel(),
+        count: count.map(lit),
+        min_total_mv: total.map(lit),
+    };
+    let tap_two = || CostAST::TapObjects {
+        selector: creature_sel(),
+        count: lit(2),
+    };
+    let bend = |text| CostAST::Waterbend { mana: mana(text) };
+    let evidence = CostAST::CollectEvidence { n: lit(3) };
+    let graveyard = "Exile { zone: Graveyard }";
+    for (costs, log) in [
+        (
+            vec![sacrifice(any_sel(), 3), sacrifice(creature_sel(), 1)],
+            vec!["Sacrifice 11,13,14".to_owned(), "Sacrifice 12".to_owned()],
+        ),
+        // The exile takes the third card, because the first two leave one.
+        (
+            vec![exile(None, Some(3)), exile(Some(2), None)],
+            vec![format!("{graveyard} 32"), format!("{graveyard} 30,31")],
+        ),
+        (vec![CostAST::Forage, sacrifice(any_sel(), 4)], {
+            let all = "Sacrifice 11,12,13,14".to_owned();
+            vec![format!("{graveyard} 30,31,32"), all]
+        }),
+        (
+            vec![bend("{1}"), tap_two()],
+            vec!["Tap 13".to_owned(), "Tap 11,12".to_owned()],
+        ),
+        // A tapped creature can still be sacrificed.
+        (
+            vec![tap_two(), sacrifice(creature_sel(), 2)],
+            vec!["Tap 11,12".to_owned(), "Sacrifice 11,12".to_owned()],
+        ),
+    ] {
+        for movers in [None, Some(vec![]), Some(ids(&[13])), Some(ids(&[30, 12]))] {
+            let mut fake = Fake::new();
+            fake.movers = movers.clone();
+            let (s, r) = pay(&fake, &composite(costs.clone()));
+            assert!(r.is_ok(), "{movers:?} {costs:?}");
+            assert_eq!(s.log, log, "{movers:?} {costs:?}");
+        }
+    }
+    for costs in [
+        vec![sacrifice(any_sel(), 4), sacrifice(creature_sel(), 1)],
+        vec![evidence, exile(Some(3), None)],
+        vec![bend("{2}"), tap_two()],
+        vec![CostAST::Forage, CostAST::Forage, CostAST::Forage],
+        vec![sacrifice(creature_sel(), 2), tap_two()],
+    ] {
+        for movers in [None, Some(vec![]), Some(ids(&[13]))] {
+            let mut fake = Fake::new();
+            fake.movers = movers;
+            assert_unpayable(&fake, &composite(costs.clone()));
+        }
+    }
+}
+
+/// REQ-CAST-001, REQ-CORE-004, CR 601.2h: a pick from a library lists every candidate, also one
+/// that would leave the next item without a card, because the payer doesn't see which it is. The
+/// default is still one that pays all.
+#[test]
+fn req_core_004_a_pick_from_a_library_tells_nothing() {
+    let exile = |selector| CostAST::ExileFromZone {
+        zone: Zone::Library,
+        selector,
+        count: Some(lit(1)),
+        min_total_mv: None,
+    };
+    let costs = [exile(any_sel()), exile(creature_sel())];
+    let items: Vec<&CostAST> = costs.iter().collect();
+    let mut fake = Fake::new();
+    fake.creatures.insert(o(40));
+    fake.movers = Some(vec![]);
+    let mut ahead = ItemsAhead::new(&fake, p(1), o(SOURCE), o(SOURCE), &items);
+    ahead = ahead.after_first();
+    let asked = fake.looking_ahead(ahead);
+    let usable = usable(&asked, p(1), &costs[0], ids(&[40, 41]), ids(&[40])).expect("payable");
+    assert_eq!((usable.listed, usable.first), (ids(&[40, 41]), ids(&[41])));
+}
+
+/// REQ-CORE-006, REQ-CAST-001, CR 601.2h: where only scratch boards tell, a cost that some 260 of
+/// them show to be unpayable isn't payable. With one more creature it is.
+#[test]
+fn req_core_006_some_hundred_scratch_boards_are_looked_at() {
+    let mut costs = vec![sacrifice(any_sel(), 1); 3];
+    costs.push(sacrifice(creature_sel(), 2));
+    let items: Vec<&CostAST> = costs.iter().collect();
+    for (creatures, expected) in [(&[13][..], false), (&[13, 14], true)] {
+        let mut fake = Fake::new();
+        fake.battlefield = (11..18).map(o).collect();
+        fake.creatures = set(creatures);
+        fake.movers = None;
+        let source = o(SOURCE);
+        let got = payable(&fake, p(1), source, source, &items, &mut Budget::new());
+        assert_eq!(got, expected, "{creatures:?}");
+    }
+}
+
+/// REQ-CAST-001, REQ-API-002, CR 601.2h: with one object that changes others, a question about a
+/// hundred objects looks at a few scratch boards, not at some for each object.
+#[test]
+fn req_cast_001_a_question_looks_at_few_scratch_boards() {
+    let mut fake = Fake::new();
+    fake.battlefield.extend((200..300).map(o));
+    fake.creatures = (290..300).map(o).collect();
+    fake.movers = Some(ids(&[12]));
+    let costs = [sacrifice(any_sel(), 1), sacrifice(creature_sel(), 1)];
+    let items: Vec<&CostAST> = costs.iter().collect();
+    let ahead = ItemsAhead::new(&fake, p(1), o(SOURCE), o(SOURCE), &items).after_first();
+    let asked = fake.clone().looking_ahead(ahead);
+    let all: Vec<ObjectId> = (11..15).chain(200..300).map(o).collect();
+    let before = fake.scratches.0.load(Ordering::Relaxed);
+    let got = usable(&asked, p(1), &costs[0], all.clone(), all[..1].to_vec());
+    let boards = fake.scratches.0.load(Ordering::Relaxed) - before;
+    let first = all[..1].to_vec();
+    assert_eq!(got, Some(Usable { listed: all, first }));
+    assert!((1..=4).contains(&boards), "{boards}");
+}
+
+/// REQ-CORE-006, REQ-CAST-001, CR 601.2h: a cost that the search can't decide counts as payable for
+/// an offer and as not payable for a default answer. A cost that it decides is the same for both.
+#[test]
+fn req_core_006_an_undecided_cost_is_no_proof() {
+    let source = o(SOURCE);
+    let has = |kind: &str| {
+        let selector = ObjectSelectorAST::Filter(SelectorFilter {
+            zones: None,
+            count: None,
+            ordering: None,
+            predicate: Some(Box::new(PredicateAST::HasCounter {
+                kind: kind.to_owned(),
+                compare: None,
+            })),
+        });
+        sacrifice(selector, 1)
+    };
+    // On scratch boards, and in the model: twelve items with their own sets of objects. With an
+    // object that changes others the model looks first.
+    let all = vec![sacrifice(any_sel(), 1); 4];
+    let own: Vec<CostAST> = (0..12).map(|i| has(&format!("k{i}"))).collect();
+    for (mut costs, movers) in [
+        (all, None),
+        (own.clone(), Some(vec![])),
+        (own, Some(ids(&[13]))),
+    ] {
+        costs.push(sacrifice(creature_sel(), 2));
+        for (creatures, both) in [(&[13][..], false), (&[13, 14], true)] {
+            let mut fake = Fake::new();
+            fake.battlefield = (11..25).map(o).collect();
+            fake.creatures = set(creatures);
+            fake.movers = movers.clone();
+            for (i, k) in (11..25).flat_map(|i| (0..12).map(move |k| (i, k))) {
+                if i != 11 + k {
+                    fake.counters.insert((o(i), format!("k{k}")), 1);
+                }
+            }
+            let answer = |costs: &[CostAST], if_unknown| {
+                let items: Vec<&CostAST> = costs.iter().collect();
+                let mut budget = Budget::answering(if_unknown);
+                payable(&fake, p(1), source, source, &items, &mut budget)
+            };
+            if both {
+                assert!(answer(&costs, true) && answer(&costs, false), "{movers:?}");
+            } else {
+                assert!(answer(&costs, true), "undecided: {movers:?}");
+                assert!(!answer(&costs, false), "undecided: {movers:?}");
+            }
+            let short = &costs[costs.len() - 1..];
+            assert_eq!((answer(short, true), answer(short, false)), (both, both));
+        }
+    }
+}
+
+/// REQ-CAST-001, CR 601.2b, 601.2h: an object announced for a later item is not listed for this one,
+/// although the later one's selector finds enough others.
+#[test]
+fn req_cast_001_an_announced_object_is_kept_for_its_item() {
+    let costs = [sacrifice(any_sel(), 1), sacrifice(creature_sel(), 1)];
+    let items: Vec<&CostAST> = costs.iter().collect();
+    let mut fake = Fake::new();
+    fake.battlefield.extend((200..210).map(o));
+    fake.creatures = fake.battlefield.iter().copied().collect();
+    fake.movers = Some(vec![]);
+    fake.announced = Some((costs[1].clone(), o(203)));
+    let ahead = ItemsAhead::new(&fake, p(1), o(SOURCE), o(SOURCE), &items).after_first();
+    let asked = fake.looking_ahead(ahead);
+    let all = ids(&[202, 203, 204]);
+    let usable = usable(&asked, p(1), &costs[0], all, ids(&[202])).expect("payable");
+    assert_eq!(
+        (usable.listed, usable.first),
+        (ids(&[202, 204]), ids(&[202]))
+    );
+}
+
+/// REQ-CAST-001, CR 606.5, 601.2h: loyalty counts for an offer although it picks nothing: it is
+/// paid before the parts whose objects are searched.
+#[test]
+fn req_cast_001_loyalty_counts_in_a_search() {
+    let remove = CostAST::RemoveCounters {
+        from: any_sel(),
+        kind: "loyalty".to_owned(),
+        amount: lit(1),
+    };
+    for (delta, other, payable_now) in [
+        (-3, sacrifice(any_sel(), 1), true),
+        (-4, sacrifice(any_sel(), 1), false),
+        (-2, remove.clone(), true),
+        (-3, remove, false),
+    ] {
+        let cost = composite(vec![other, CostAST::Loyalty { delta: lit(delta) }]);
+        for movers in [None, Some(vec![])] {
+            let mut fake = Fake::new();
+            fake.movers = movers;
+            let got = payable(
+                &fake,
+                p(1),
+                o(SOURCE),
+                o(SOURCE),
+                &[&cost],
+                &mut Budget::new(),
+            );
+            assert_eq!(got, payable_now, "{delta} {cost:?}");
+        }
+    }
+}
+
+/// REQ-CAST-001, CR 701.67a: a host that doesn't look ahead answers for the waterbend items alone,
+/// which share the pool and the permanents.
+#[test]
+fn req_cast_001_a_pool_for_two_waterbend_items() {
+    let bend = CostAST::Waterbend { mana: mana("{2}") };
+    let life = CostAST::PayLife { amount: lit(50) };
+    let mut fake = Fake::new();
+    let pays = |fake: &Fake, items: &[&CostAST]| fake.pool_pays_items(p(1), o(SOURCE), items);
+    assert!(pays(&fake, &[&bend, &life]));
+    assert!(!pays(&fake, &[&bend, &bend]));
+    fake.pool.add(ManaUnit::new(ManaType::Colorless, o(60)));
+    assert!(pays(&fake, &[&bend, &bend]));
+}
+
+/// REQ-CAST-001, CR 118.3, 118.11, 601.2h: an offer counts only what the host really performs. If it
+/// refuses to move the objects with the lowest ids, others may do; if it refuses all, nothing pays.
+#[test]
+fn req_cast_001_an_offer_is_paid_on_a_scratch_board() {
+    let cost = composite(vec![sacrifice(any_sel(), 1), sacrifice(creature_sel(), 1)]);
+    for movers in [Some(vec![]), Some(ids(&[12])), Some(ids(&[11, 12])), None] {
+        for (refused, payable_now) in [
+            (vec![], true),
+            (vec![13], true),
+            (vec![13, 14], true),
+            (vec![12, 13, 14], false),
+            (vec![11, 12], false),
+        ] {
+            let mut fake = Fake::new();
+            fake.movers = movers.clone();
+            fake.refused = set(&refused);
+            let got = payable(
+                &fake,
+                p(1),
+                o(SOURCE),
+                o(SOURCE),
+                &[&cost],
+                &mut Budget::new(),
+            );
+            assert_eq!(got, payable_now, "{movers:?} {refused:?}");
+        }
+    }
+}
+
+/// REQ-CAST-001, CR 601.2h, 118.3: "remove an a counter, {T}, remove two a counters from a tapped
+/// permanent" with two a counters on the source and on another permanent. Taking the first counter
+/// from the source and taking it from the other one leave the same counters on the board, but only
+/// the source is tapped, so only the second pays.
+#[test]
+fn req_cast_001_the_source_is_not_like_another_object() {
+    let remove = |from, amount| CostAST::RemoveCounters {
+        from,
+        kind: "a".to_owned(),
+        amount: lit(amount),
+    };
+    let tapped = status_sel(PredicateAST::Tapped);
+    let costs = [remove(any_sel(), 1), CostAST::TapSource, remove(tapped, 2)];
+    let items: Vec<&CostAST> = costs.iter().collect();
+    for movers in [Some(vec![]), None] {
+        let mut fake = Fake::new();
+        fake.movers = movers;
+        for id in [SOURCE, 13] {
+            fake.counters.insert((o(id), "a".to_owned()), 2);
+        }
+        let source = o(SOURCE);
+        assert!(payable(
+            &fake,
+            p(1),
+            source,
+            source,
+            &items,
+            &mut Budget::new()
+        ));
+        fake.counters.insert((o(13), "a".to_owned()), 0);
+        assert!(!payable(
+            &fake,
+            p(1),
+            source,
+            source,
+            &items,
+            &mut Budget::new()
+        ));
+    }
+}
+
+/// REQ-CAST-001, CR 601.2h: the work for the questions of one payment grows with the
+/// number of its items, not with its square: each selector is evaluated once for the payment, and
+/// a question looks again only at the items that can run short.
+#[test]
+fn req_cast_001_a_question_does_not_evaluate_every_later_item() {
+    let selector = |i: usize| {
+        let tests = vec![PredicateAST::Not(Box::new(PredicateAST::IsCreature)); i];
+        status_sel(PredicateAST::And(tests))
+    };
+    let evaluations = |n: usize, scarce: bool, reveal: bool| {
+        let mut costs: Vec<CostAST> = (1..=n)
+            .map(|i| match reveal {
+                true => CostAST::Reveal {
+                    selector: selector(i),
+                },
+                false => sacrifice(selector(i), 1),
+            })
+            .collect();
+        if scarce {
+            costs.push(sacrifice(status_sel(PredicateAST::IsCreature), 1));
+        }
+        costs.push(CostAST::PayLife { amount: lit(1) });
+        let items: Vec<&CostAST> = costs.iter().collect();
+        let mut fake = Fake::new();
+        fake.movers = Some(vec![]);
+        fake.battlefield.extend((200..400).map(o));
+        fake.creatures = set(&[12]);
+        let ahead = ItemsAhead::new(&fake, p(1), o(SOURCE), o(SOURCE), &items);
+        fake = fake.looking_ahead(ahead);
+        for (i, item) in costs.iter().enumerate().take(n + usize::from(scarce)) {
+            assign::take_turn(&mut fake, item);
+            let all = match (reveal, i < n) {
+                (_, false) => ids(&[12]),
+                (true, true) => ids(&[20, 21, 22]),
+                (false, true) => (200..400).map(o).skip(i).collect(),
+            };
+            let got = usable(&fake, p(1), item, all.clone(), vec![all[0]]);
+            let want = Usable {
+                first: vec![all[0]],
+                listed: all.clone(),
+            };
+            assert_eq!(got, Some(want), "{n} {i}");
+            if !reveal {
+                fake.battlefield.remove(&all[0]);
+            }
+        }
+        fake.evaluated.0.load(Ordering::Relaxed)
+    };
+    for scarce in [false, true] {
+        for reveal in [false, true] {
+            for n in [10, 40, 80] {
+                let count = evaluations(n, scarce, reveal);
+                // If nothing can run short, no question has anything to look at.
+                let most = if scarce { 4 * n + 4 } else { n };
+                assert!(count <= most, "{n} {scarce} {reveal}: {count}");
+            }
+        }
     }
 }

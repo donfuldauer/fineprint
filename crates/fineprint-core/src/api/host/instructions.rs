@@ -1880,6 +1880,9 @@ impl EffectHost for World {
     fn reserve_objects(&self, more: usize) -> Result<(), Interrupt> {
         self.check_objects(more)
     }
+    fn cards_to_draw(&mut self, player: PlayerId, count: usize) -> usize {
+        self.whole_draw(player, count)
+    }
     fn draw_could_be_replaced(&mut self, player: PlayerId) -> bool {
         World::draw_could_be_replaced(self, player)
     }
