@@ -16,6 +16,8 @@
 //! functions that play uses and has no rules of its own about what a token, a modification, a keyword
 //! or a destination may say, or which instructions and mana abilities the host runs.
 //!
+//! `silent_shapes` judges the shapes that play reads and then carries out wrongly without a word.
+//!
 //! [`check`] walks over the JSON of an ability. [`build`] reads what a token instruction says and
 //! [`refused`] what an effect or a modification says. [`misplaced`] reads where an instruction or a
 //! replacement sends a card, and [`unrunnable`] whether the host can run an ability. A check of
@@ -24,6 +26,7 @@ use super::World;
 use super::instructions::{first_unsupported, unsupported_in_script};
 use super::play::NoMana;
 use super::replacement::has_limited_uses;
+use super::silent_shapes::{silent, silent_face};
 use super::tokens::{check_copy, compiled_token_card};
 use crate::choice::{DefinitionError, Interrupt};
 use crate::effects::{
@@ -461,6 +464,8 @@ pub(super) struct Faults {
     refused: Option<String>,
     /// An ability or an instruction that the live host can never run.
     unrunnable: Option<String>,
+    /// A shape that play would pass over in silence.
+    silent: Option<String>,
 }
 
 /// Reads every token instruction, every modification, every destination and every ability that
@@ -521,6 +526,7 @@ pub(super) fn check(
         }
         let scope = scopes.enter(&v, around);
         faults.unrunnable = faults.unrunnable.or_else(|| unrunnable(&v));
+        faults.silent = faults.silent.or_else(|| silent(&v, installed));
         match v {
             Value::Object(mut map) => {
                 if map.contains_key("ifCost")
@@ -584,6 +590,12 @@ pub(crate) fn check_inline_tokens(d: &CardDefinitionDSL) -> Result<(), String> {
         let faults = check(f, a, &mut seen).map_err(named)?;
         first.refused = first.refused.or_else(|| faults.refused.map(named));
         first.unrunnable = first.unrunnable.or_else(|| faults.unrunnable.map(named));
+        first.silent = first.silent.or_else(|| faults.silent.map(named));
     }
-    first.refused.or(first.unrunnable).map_or(Ok(()), Err)
+    first
+        .refused
+        .or(first.unrunnable)
+        .or(first.silent)
+        .or_else(|| d.faces.iter().find_map(silent_face))
+        .map_or(Ok(()), Err)
 }

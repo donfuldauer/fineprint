@@ -1,0 +1,199 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! Shapes that the DSL reads and play would carry out wrongly or not at all without saying so
+//! (REQ-ING-008, REQ-ING-010a): a definition that has one is UNSUPPORTED with a fault, and an
+//! override that has one is refused.
+//!
+//! - a replacement ability that no reader of its event takes ([`super::replacement::unread`]);
+//! - a static ability granted in layer 6 with an effect in an earlier layer;
+//! - targets of a mode of CHOOSE_MODE, which nothing announces;
+//! - target slots with one number, of which only the last one would keep its target;
+//! - a delayed trigger with a STATE trigger, which never triggers;
+//! - a printed power or toughness that can't be worked out.
+//!
+//! [`check_mode_counts`] keeps the work of all this in bounds (REQ-NFR-006, R12).
+//!
+//! `inline_tokens` walks over the definition and calls [`silent`] at every node, so this module
+//! looks at one node at a time.
+use super::replacement::{unread, unread_entry_grant};
+use crate::layers::statics::{check_printed_size, grant_too_late};
+use fineprint_dsl::ability::{ModeSetAST, StaticEffect, TargetSlotAST};
+use fineprint_dsl::card::{AbilityAST, CardDefinitionDSL, CardFaceDSL};
+use serde::Deserialize;
+use serde_json::{Map, Value};
+use std::collections::BTreeSet;
+
+/// Why play would pass over a part of `v` in silence, if `v` is an ability or an instruction with
+/// such a part. `installed` is `false` for the ability that a keyword stands for, which the host
+/// carries out by itself.
+pub(super) fn silent(v: &Value, installed: bool) -> Option<String> {
+    let map = v.as_object()?;
+    if map.contains_key("abilityId") {
+        // Nothing reads an ability that the DSL can't read, and its holder is refused for it.
+        let ability = AbilityAST::deserialize(v).ok()?;
+        let why = in_ability(&ability, installed)?;
+        return Some(format!(
+            "{} ability {}: {why}",
+            ability.kind(),
+            ability.base().ability_id
+        ));
+    }
+    match map.get("op")?.as_str()? {
+        "ADD_ABILITY" | "ADD_ABILITIES" => late_grant(map),
+        "CHOOSE_MODE" => mode_targets(map),
+        "CREATE_DELAYED_TRIGGER" => {
+            let mode = map.get("trigger")?.get("mode")?;
+            (mode == "STATE")
+                .then(|| "CREATE_DELAYED_TRIGGER: a delayed STATE trigger never triggers".into())
+        }
+        "CREATE_CONTINUOUS_EFFECT" => {
+            let effects = map.get("effects")?.clone();
+            let effects: Vec<StaticEffect> = serde_json::from_value(effects).ok()?;
+            unread_entry_grant(&effects, false)
+        }
+        _ => None,
+    }
+}
+
+/// The most modes that a spell or an ability can have. To announce one looks at every mode and, for
+/// each, at the whole ability again, so the work grows with the square of their number. Definitions
+/// are untrusted, and the limit is far above what a printed card needs.
+pub(crate) const MAX_MODES: usize = 256;
+
+/// The modes of a spell ability, an activated or a triggered ability.
+fn modes_of(a: &AbilityAST) -> Option<&ModeSetAST> {
+    match a {
+        AbilityAST::Spell(a) => a.modes.as_ref(),
+        AbilityAST::Activated(a) => a.modes.as_ref(),
+        AbilityAST::Triggered(a) => a.modes.as_ref(),
+        AbilityAST::Static(_) | AbilityAST::Replacement(_) | AbilityAST::Keyword(_) => None,
+    }
+}
+
+fn too_many_modes(a: &AbilityAST) -> Option<String> {
+    let count = modes_of(a)?.modes.len();
+    (count > MAX_MODES).then(|| format!("{count} modes are above the limit of {MAX_MODES}"))
+}
+
+/// REQ-ING-008, REQ-NFR-006, R12. Refuses a definition with an ability of more than [`MAX_MODES`]
+/// modes, before anything looks at every mode.
+pub(crate) fn check_mode_counts(d: &CardDefinitionDSL) -> Result<(), String> {
+    let mut abilities = d.faces.iter().flat_map(|f| &f.abilities);
+    let why = abilities.find_map(|a| {
+        let why = too_many_modes(a)?;
+        let id = &a.base().ability_id;
+        Some(format!("{id}: {} ability {id}: {why}", a.kind()))
+    });
+    why.map_or(Ok(()), Err)
+}
+
+fn in_ability(a: &AbilityAST, installed: bool) -> Option<String> {
+    let shared = |targets: &Option<Vec<TargetSlotAST>>, modes: &Option<ModeSetAST>| {
+        too_many_modes(a).or_else(|| shared_slot(targets.as_deref(), modes.as_ref()))
+    };
+    match a {
+        AbilityAST::Replacement(a) if installed => unread(a),
+        AbilityAST::Static(a) if installed => unread_entry_grant(&a.effects, true),
+        AbilityAST::Spell(a) => shared(&a.targets, &a.modes),
+        AbilityAST::Activated(a) => shared(&a.targets, &a.modes),
+        AbilityAST::Triggered(a) => shared(&a.targets, &a.modes),
+        AbilityAST::Replacement(_) | AbilityAST::Static(_) | AbilityAST::Keyword(_) => None,
+    }
+}
+
+/// CR 613.1. A granted static ability with an effect in a layer before the one that grants it.
+fn late_grant(map: &Map<String, Value>) -> Option<String> {
+    let one = map.get("ability").into_iter();
+    let many = map.get("abilities").and_then(Value::as_array);
+    one.chain(many.into_iter().flatten())
+        .filter(|a| a.get("kind").is_some_and(|k| k == "STATIC"))
+        .find_map(|a| {
+            let AbilityAST::Static(a) = AbilityAST::deserialize(a).ok()? else {
+                return None;
+            };
+            let why = grant_too_late(&a)?;
+            Some(format!("STATIC ability {}: {why}", a.base.ability_id))
+        })
+}
+
+/// REQ-DSL-010, docs/DECISIONS.md "#63 FP-061". CHOOSE_MODE chooses while it resolves, when no
+/// target is announced any more (CR 601.2c, 603.3d).
+fn mode_targets(map: &Map<String, Value>) -> Option<String> {
+    let mode = map.get("modes")?.as_array()?.iter().find(|m| {
+        m.get("targets")
+            .and_then(Value::as_array)
+            .is_some_and(|t| !t.is_empty())
+    })?;
+    let id = mode.get("id").and_then(Value::as_str).unwrap_or_default();
+    Some(format!(
+        "CHOOSE_MODE: mode {id} has targets, which a choice on resolution can't announce"
+    ))
+}
+
+/// The slot numbers of the modes of `set`, or the first one that two modes chosen together share.
+/// Modes that can only be chosen one at a time may share a number. A mode that is chosen again gets
+/// new numbers (`Script::select`).
+fn mode_slots(set: &ModeSetAST) -> Result<BTreeSet<u32>, u32> {
+    let most = set.conditional.as_ref().map_or(0, |b| b.max).max(set.max);
+    let mut all = BTreeSet::new();
+    for slot in set.modes.iter().flat_map(|m| m.targets.iter().flatten()) {
+        // The numbers in one list are distinct, so a repeated one is of another mode.
+        if !all.insert(slot.slot) && most > 1 {
+            return Err(slot.slot);
+        }
+    }
+    Ok(all)
+}
+
+fn collision(slot: u32) -> String {
+    format!("two of its targets have slot {slot}, so they can't be told apart")
+}
+
+/// REQ-ING-008, REQ-DSL-005, CR 601.2c. A slot number that the ability with `targets` and `modes`
+/// gives to two targets of one announcement.
+fn shared_slot(targets: Option<&[TargetSlotAST]>, modes: Option<&ModeSetAST>) -> Option<String> {
+    let chosen = match modes.map(mode_slots)? {
+        Ok(chosen) => chosen,
+        Err(slot) => return Some(collision(slot)),
+    };
+    let own = targets.into_iter().flatten().map(|t| t.slot);
+    own.into_iter()
+        .find(|slot| chosen.contains(slot))
+        .map(collision)
+}
+
+/// REQ-ING-008. What is wrong with the face `f` as a whole: a printed power or toughness that has no
+/// value in play (CR 208.1, 613.4a), or a slot number that two of its spell abilities use, whose
+/// targets are announced together (CR 601.2c).
+pub(super) fn silent_face(f: &CardFaceDSL) -> Option<String> {
+    for (name, value) in [("power", &f.power), ("toughness", &f.toughness)] {
+        if let Some(value) = value
+            && let Err(why) = check_printed_size(value, &f.text)
+        {
+            return Some(format!("{name} of {}: {why}", f.name));
+        }
+    }
+    let mut used = BTreeSet::new();
+    for a in &f.abilities {
+        let AbilityAST::Spell(a) = a else {
+            continue;
+        };
+        let own = a.targets.iter().flatten().map(|t| t.slot);
+        let modes = a.modes.iter().flat_map(|set| &set.modes);
+        let chosen = modes
+            .flat_map(|m| m.targets.iter().flatten())
+            .map(|t| t.slot);
+        let slots: BTreeSet<u32> = own.chain(chosen).collect();
+        if let Some(slot) = slots.intersection(&used).next() {
+            let id = &a.base.ability_id;
+            return Some(format!(
+                "{id}: SPELL ability {id}: another spell ability of this face also has a target \
+                 with slot {slot}, so they can't be told apart"
+            ));
+        }
+        used.extend(slots);
+    }
+    None
+}

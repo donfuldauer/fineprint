@@ -22,6 +22,8 @@ mod cohort;
 pub(super) use cohort::valid_extra_tokens;
 mod sba;
 pub(super) use sba::LiveRedirects;
+mod unread;
+pub(super) use unread::{unread, unread_entry_grant};
 
 struct MoveChanges<'a> {
     by: Option<PlayerId>,
@@ -850,6 +852,7 @@ impl World {
                 | EventKind::ZoneChange
                 | EventKind::TokenCreated
                 | EventKind::Drawn
+                | EventKind::Destroyed
         ) && !self.game.effects().is_empty())
         .then(|| self.evaluated_permanents(&sources));
         sources.extend(self.zones.contents(ZoneId::Stack));
