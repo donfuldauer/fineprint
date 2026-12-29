@@ -945,6 +945,13 @@ pub(super) fn has_type(face: &CardFaceDSL, kind: &str) -> bool {
     face.card_types.iter().any(|t| t == kind)
 }
 
+/// CR 710.1b, 710.2. Whether `p`, or its component with the card `def`, has the text of the
+/// flipped half.
+pub(super) fn shows_flipped(p: &crate::permanent::Permanent, def: &CardDefinitionDSL) -> bool {
+    let status = p.status();
+    status.flipped && !status.face_down && def.layout == fineprint_dsl::card::LayoutBehavior::Flip
+}
+
 pub(super) fn keyword(face: &CardFaceDSL, k: &str) -> bool {
     face.abilities
         .iter()
@@ -1000,6 +1007,9 @@ impl World {
         }
         if index == 0 && p.is_some_and(|p| p.transformed || p.melded) {
             return def.faces.get(1).or_else(|| def.faces.first());
+        }
+        if index == 0 && p.is_some_and(|p| shows_flipped(p, def)) {
+            return def.faces.get(1);
         }
         if index > 0
             && (index != 1

@@ -278,6 +278,31 @@ impl World {
                     self.events.markers_mut().heal(id);
                 }
             }
+            // CR 710.2, 710.4. Only a flip card has another half to show, and a permanent never
+            // becomes unflipped again.
+            "native.permanent.flip" if call.params.len() == 1 => {
+                let mut flipped = vec![];
+                for id in objects(self, "objects")? {
+                    let flips = self.parts(id).iter().any(|card| {
+                        self.defs
+                            .get(card)
+                            .is_some_and(|d| d.layout == fineprint_dsl::card::LayoutBehavior::Flip)
+                    });
+                    let unflipped = self.permanents.get(id).is_some_and(|p| {
+                        let status = p.status();
+                        !status.flipped && !status.phased_out
+                    });
+                    if flips && unflipped {
+                        self.permanents
+                            .set_flipped(id, true)
+                            .map_err(|e| failure(e.to_string()))?;
+                        flipped.push(id);
+                    }
+                }
+                if !flipped.is_empty() {
+                    self.refresh_statics(&flipped)?;
+                }
+            }
             // CR 701.3. Name the old host so simultaneous reattachment cannot be undone.
             "native.permanent.unattach" if call.params.len() == 1 => {
                 for attachment in objects(self, "objects")? {
