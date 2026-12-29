@@ -526,16 +526,19 @@ fn run<S: CastState>(
             ))
             .into());
         }
-        slots.push(TargetSlot {
-            distinct_groups: false,
-            constraint: None,
-            previous: None,
-            groups: Vec::new(),
-            min: slot.min,
-            max: slot.max.min(usize_to_u64(legal.len())),
-            legal,
-            current: Vec::new(),
-        });
+        slots.push(
+            TargetSlot {
+                distinct_groups: slot.distinct_groups,
+                constraint: slot.constraint.clone(),
+                previous: slot.previous,
+                groups: slot.groups.clone(),
+                min: slot.min,
+                max: slot.max.min(usize_to_u64(legal.len())),
+                legal,
+                current: Vec::new(),
+            }
+            .constrain(),
+        );
     }
     let targets = if slots.is_empty() {
         Vec::new()
