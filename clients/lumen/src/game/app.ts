@@ -23,7 +23,7 @@ import { deckLibrary } from "./deckLibrary";
 import { decksFor, describe, seatDecks } from "./formats";
 import { identify, narrate, SILENT, Sources } from "./narrate";
 import { faceOf, homeOf, printed, readPack, words, type Collection } from "./pack";
-import { abilityText, parseTrigger, UNKNOWN, type Ability } from "./reading";
+import { abilityText, chosenModes, parseTrigger, UNKNOWN, type Ability } from "./reading";
 import { restore, save } from "./store";
 import { Table } from "./table";
 import { isTall } from "./layout";
@@ -745,7 +745,12 @@ export class App {
     return this.line(this.find(object), abilityId);
   }
   /** What a stack entry does. Without an id only the one ability of its kind can be meant. */
-  private entryText(c: CardView, kind: string, abilityId: string | undefined): string {
+  private entryText(c: CardView, kind: string, abilityId: string | undefined, modes: string[]): string {
+    const said = c.cardDefId && !c.status?.faceDown ? chosenModes(this.collection.pack.cards?.[c.cardDefId]?.description ?? "", modes) : [];
+    const chosen = said.length ? "Chosen: " + said.join(" / ") : "";
+    return [kind === "spell" ? "" : this.abilityLine(c, kind, abilityId), chosen].filter(Boolean).join("\n");
+  }
+  private abilityLine(c: CardView, kind: string, abilityId: string | undefined): string {
     if (abilityId) return this.line(c, abilityId);
     const same = ((c.evaluatedCharacteristics?.abilities ?? []) as Ability[]).filter((a) => a.kind === kind.toUpperCase());
     return same.length === 1 && same[0].abilityId ? this.line(c, same[0].abilityId) : "";
@@ -823,7 +828,7 @@ export class App {
         return {
           key: shown?.objectId ?? source, title: named ? capital(this.label(shown?.objectId ?? source)) : `A${s.kind === "activated" ? "n" : ""} ${s.kind} ability`, kind: s.kind, controller: match.names.get(s.controller) ?? "A player",
           mine: s.controller === match.viewer, face: c ? faceOf(c, this.collection.pack) : null,
-          text: s.kind === "spell" || !c ? "" : this.entryText(c, s.kind, match.sources.ability(shown?.objectId ?? "")),
+          text: c ? this.entryText(c, s.kind, shown?.announcement?.abilityId ?? match.sources.ability(shown?.objectId ?? ""), shown?.announcement?.modes ?? []) : "",
           targets: s.targets.filter((t) => t !== null).map((t) => this.label(/^STACK_/.test(t) ? zones.stack[Number(t.slice(6))]?.objectId ?? t : t)),
         };
       }),

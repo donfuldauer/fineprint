@@ -99,9 +99,14 @@ static func _entry(state: MatchState, i: int) -> UiTypes.StackItem:
 	out.controller = state.name_of(entry.controller)
 	out.mine = state.is_mine(entry.controller)
 	out.face = state.pack.face_of(card)
-	var id_of_ability := state.sources.ability(out.key)
+	var announced: Dictionary = shown.announcement if shown.get("announcement") is Dictionary else {}
+	var id_of_ability := TableView.text(announced, "abilityId")
+	if id_of_ability == "": id_of_ability = state.sources.ability(out.key)
 	if entry.kind != "spell" and id_of_ability:
 		for id: String in [TableView.text(entry, "source"), out.key]: if out.text == "" and id: out.text = state.ability(id, id_of_ability)
+	if card.get("cardDefId") and not TableView.is_face_down(card):
+		var said := CardReading.chosen_modes(state.pack.description(card.cardDefId), announced.get("modes", []))
+		if said: out.text = "\n".join(PackedStringArray([out.text, "Chosen: " + " / ".join(said)]) if out.text else PackedStringArray(["Chosen: " + " / ".join(said)]))
 	for target: Variant in entry.targets:
 		if target == null: continue
 		var id: String = target

@@ -88,3 +88,23 @@ export function abilityText(text: string, abilities: readonly Ability[], id: str
   const line = at >= 0 && count === lines.length ? lines[at] : "";
   return line && (!shape || shape.test(line)) ? line : "";
 }
+
+/**
+ * The words of the chosen modes of a card, from the ids the engine announces ("a1.m0" is the first
+ * one). They stand behind bullets. With more than one list on the card only the number is certain.
+ */
+export function chosenModes(text: string, ids: readonly string[]): string[] {
+  const lists: string[][] = [];
+  let open = false;
+  for (const line of text.split("\n").map((l) => l.trim())) {
+    const bullet = line.startsWith("•");
+    if (bullet && !open) lists.push([]);
+    if (bullet) lists.at(-1)!.push(line.slice(1).trim());
+    open = bullet;
+  }
+  return ids.flatMap((id) => {
+    const at = /\.m(\d+)$/.exec(id)?.[1];
+    if (at === undefined) return [];
+    return [(lists.length === 1 ? lists[0][Number(at)] : undefined) ?? `Option ${Number(at) + 1}`];
+  });
+}

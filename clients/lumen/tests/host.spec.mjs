@@ -487,6 +487,15 @@ test("REQ-API-002: trigger labels are read without showing an id", async () => {
   expect(abilityText(text, abilities, "absent")).toBe("");
 });
 
+test("REQ-API-002: chosen modes are told in the words of the card", async () => {
+  const { chosenModes } = await server.ssrLoadModule("/src/game/reading.ts");
+  const text = "Choose one or both:\n• Draw a card.\n• Gain 2 life.";
+  expect(chosenModes(text, ["a1.m1"])).toEqual(["Gain 2 life."]);
+  expect(chosenModes(text, ["a1.m0", "a1.m1"])).toEqual(["Draw a card.", "Gain 2 life."]);
+  expect(chosenModes(text + "\nVigilance\n• Another.", ["a2.m0"])).toEqual(["Option 1"]);
+  expect(chosenModes(text, ["a1.m9", "odd"])).toEqual(["Option 10"]);
+});
+
 test("REQ-CORE-004: the history tells more and stays silent about unseen cards", async () => {
   const { narrate } = await server.ssrLoadModule("/src/game/narrate.ts");
   const { UNKNOWN } = await server.ssrLoadModule("/src/game/reading.ts");

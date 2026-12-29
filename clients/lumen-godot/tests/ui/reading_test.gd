@@ -79,6 +79,9 @@ func _state(zones := {}) -> MatchState:
 	return out
 
 func _abilities() -> void:
+	var modal := "Choose one or both:\n• Draw a card.\n• Gain 2 life."
+	_check("chosen modes", ", ".join(CardReading.chosen_modes(modal, ["a1.m1", "a1.m0"])), "Gain 2 life., Draw a card.")
+	_check("two lists", ", ".join(CardReading.chosen_modes(modal + "\nVigilance\n• Another.", ["a2.m0", "odd"])), "Option 1")
 	var state := _state({"battlefield": [_herald(5)]})
 	_check("by id and place", state.ability("OBJ_5", "come"), "When this creature enters, draw a card.")
 	_check("not by order", state.ability("OBJ_5", "hit"), "Whenever this creature attacks, you gain 1 life.")
