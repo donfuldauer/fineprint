@@ -302,7 +302,10 @@ fn req_nfr_002_all_payloads_have_a_portable_representation() {
         P::ChooseUntapSet {
             permanents: vec![o],
         },
-        P::ShortcutResponse { sequence: vec![] },
+        P::ShortcutResponse {
+            sequence: vec![],
+            until: None,
+        },
         P::MulliganDecision {
             hand: vec![o],
             mulligans_taken: 0,

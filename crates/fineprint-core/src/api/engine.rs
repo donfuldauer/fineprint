@@ -29,7 +29,8 @@ use super::types::{
 };
 use super::wire::{AnswerWire, FORMAT_VERSION, MAGIC, SessionWire, TerminalWire};
 use crate::choice::{
-    ChoiceError, ChoiceResponse, ChoiceSession, ChoiceType, PendingChoiceRequest, RequestId, Status,
+    ChoiceError, ChoiceResponse, ChoiceSession, ChoiceType, PendingChoiceRequest, RequestId,
+    ShortcutUntil, Status,
 };
 use crate::events::{EventState, ExecutedEvent};
 use crate::format::{
@@ -214,6 +215,28 @@ pub trait IRulesEngine {
         player: PlayerId,
         sequence: Vec<(PlayerId, ChoiceResponse)>,
     ) -> Result<StepResult, ApiError>;
+
+    /// As [`IRulesEngine::propose_shortcut`], but the agreed play goes no further than `until`
+    /// (CR 733.2a). The sequence has only passes, starting with the caller's, in the order in which
+    /// the players would get priority. With [`ShortcutUntil::EndOfTurn`] play stops when the turn
+    /// ends, however many passes are left, and as soon as the stack has a new object that another
+    /// player than the caller controls. It also stops where any shortcut does. An engine without
+    /// support refuses.
+    ///
+    /// # Errors
+    /// As for [`IRulesEngine::propose_shortcut`], and a sequence with something else than passes.
+    fn propose_shortcut_until(
+        &mut self,
+        session: MatchSessionId,
+        player: PlayerId,
+        sequence: Vec<(PlayerId, ChoiceResponse)>,
+        until: ShortcutUntil,
+    ) -> Result<StepResult, ApiError> {
+        let _ = (session, player, sequence, until);
+        Err(ApiError::Internal(
+            "engine does not implement shortcuts until a point in time".into(),
+        ))
+    }
 
     /// `setPlayerYields`: stores `player`'s yield settings. A client convenience: in this
     /// version it does not change the engine's behaviour, and every pass is still a recorded
@@ -1706,13 +1729,14 @@ impl RulesEngine {
             Session::open(origin).map_err(|e| e.to_string())?
         };
         let restore_proposal = |session: &mut Session, proposal: super::wire::ShortcutWire| {
+            let until = proposal.until;
             let sequence = proposal
                 .sequence
                 .into_iter()
                 .map(|(p, a)| (PlayerId::new(p), ChoiceResponse::from(a)))
                 .collect::<Vec<_>>();
             session
-                .propose(PlayerId::new(proposal.player), &sequence)
+                .propose(PlayerId::new(proposal.player), &sequence, until)
                 .map(|_| ())
                 .map_err(|e| e.to_string())
         };
@@ -2219,13 +2243,32 @@ impl IRulesEngine for RulesEngine {
         sequence: Vec<(PlayerId, ChoiceResponse)>,
     ) -> Result<StepResult, ApiError> {
         let s = self.playing(session, player)?;
-        let result = s.propose(player, &sequence)?;
-        s.accepted(
-            session,
+        let result = s.propose(player, &sequence, None)?;
+        let until = None;
+        let action = ReplayAction::ProposeShortcut {
             player,
-            ReplayAction::ProposeShortcut { player, sequence },
-            result,
-        )
+            sequence,
+            until,
+        };
+        s.accepted(session, player, action, result)
+    }
+
+    fn propose_shortcut_until(
+        &mut self,
+        session: MatchSessionId,
+        player: PlayerId,
+        sequence: Vec<(PlayerId, ChoiceResponse)>,
+        until: ShortcutUntil,
+    ) -> Result<StepResult, ApiError> {
+        let s = self.playing(session, player)?;
+        let until = Some(until);
+        let result = s.propose(player, &sequence, until)?;
+        let action = ReplayAction::ProposeShortcut {
+            player,
+            sequence,
+            until,
+        };
+        s.accepted(session, player, action, result)
     }
 
     fn submit_action(

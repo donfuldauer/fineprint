@@ -61,6 +61,13 @@ export type Answer =
   | { shorten: { at_index: Integer } }
   | { keepHand: { bottom: Integer[] } }
   | { submitPregame: { objects: Integer[] } };
+/** Where a proposed shortcut ends at the latest. The proposal then has only passes. */
+export type ShortcutUntil = "END_OF_TURN";
+/** The object form of the proposal that `proposeShortcut` takes. */
+export type ShortcutProposal = {
+  sequence: { player: PlayerId; response: Answer }[];
+  until?: ShortcutUntil;
+};
 export type PlayerAction = { requestId: Integer; response: Answer };
 export interface Payloads {
   PRIORITY_ACTION: {
@@ -115,7 +122,7 @@ export interface Payloads {
   CHOOSE_OPTION_OR_VALUE: { optionType: string; allowed: string[] | null };
   CHOOSE_CARD_NAME: Record<string, never>;
   CHOOSE_UNTAP_SET: { permanents: Integer[] };
-  SHORTCUT_RESPONSE: { sequence: string[] };
+  SHORTCUT_RESPONSE: { sequence: string[]; until?: ShortcutUntil };
   MULLIGAN_DECISION: {
     hand: Integer[];
     mulligansTaken: Integer;
@@ -601,7 +608,7 @@ export class RulesEngine {
   setPlayerYields(s: SessionId, p: PlayerId, yields: Data): void {
     this.#call("setPlayerYields", s, p, yields);
   }
-  proposeShortcut(s: SessionId, p: PlayerId, proposal: Data): StepResult {
+  proposeShortcut(s: SessionId, p: PlayerId, proposal: ShortcutProposal | Data): StepResult {
     return this.#call("proposeShortcut", s, p, proposal);
   }
   executeSandboxCommand(s: SessionId, command: Data): StepResult {

@@ -156,7 +156,13 @@ pub(super) fn request(q: &PendingChoiceRequest) -> Value {
         }
         P::ChooseCardName => json!({}),
         P::ChooseUntapSet { permanents } => json!({"permanents":ids(permanents)}),
-        P::ShortcutResponse { sequence } => json!({"sequence":sequence}),
+        P::ShortcutResponse { sequence, until } => {
+            let mut out = json!({"sequence":sequence});
+            if let Some(until) = until {
+                out["until"] = json!(until);
+            }
+            out
+        }
         P::MulliganDecision {
             hand,
             mulligans_taken,

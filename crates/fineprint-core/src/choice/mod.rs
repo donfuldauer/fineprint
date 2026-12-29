@@ -52,6 +52,7 @@ mod limit;
 mod request;
 mod response;
 mod session;
+mod until;
 
 #[cfg(test)]
 mod tests;
@@ -75,6 +76,7 @@ pub use request::{
 pub use response::{ChoiceResponse, ChoiceValue};
 pub use session::{ChoiceContext, ChoiceSession, Interrupt, Status};
 pub(crate) use session::{ChoiceTrace, Decided};
+pub use until::ShortcutUntil;
 
 /// The option-count threshold of SRS 15.3 (REQ-NET-003): a request whose number of distinct
 /// valid answers is below this lists them as [`ChoiceOptions::Enumerated`]; at or above it the

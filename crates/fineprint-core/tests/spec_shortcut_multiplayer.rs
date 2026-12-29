@@ -175,7 +175,7 @@ fn timeout_after_shortening(policy: TimeoutPolicy) {
     let last = vote(e.as_ref(), id, P3);
     assert_ne!(last.request_id, q.request_id);
     assert!(
-        matches!(&last.payload, ChoicePayload::ShortcutResponse{sequence} if sequence.len()==1)
+        matches!(&last.payload, ChoicePayload::ShortcutResponse{sequence, ..} if sequence.len()==1)
     );
     // Only the proposer's step remains. P3 cannot shorten at zero or
     // restore a step that was already removed from the proposal.

@@ -73,6 +73,8 @@ pub(super) struct ShortcutWire {
     pub(super) cancelled_by_departure: Option<usize>,
     pub(super) player: u64,
     pub(super) sequence: Vec<(u64, AnswerWire)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) until: Option<crate::choice::ShortcutUntil>,
 }
 
 /// The serialized session.

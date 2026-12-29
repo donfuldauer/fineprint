@@ -3,17 +3,21 @@
 // https://mozilla.org/MPL/2.0/.
 
 //! Match-level shortcut protocol (REQ-LOOP-001, REQ-API-002).
-use fineprint_base::ids::PlayerId;
+use std::collections::BTreeSet;
+
+use fineprint_base::ids::{ObjectId, PlayerId};
 
 use super::super::wire::ShortcutWire;
 use super::{
     AnswerWire, ApiError, ChoiceResponse, ExecutedEvent, PendingChoiceRequest, RequestId, Session,
     StepResult,
 };
-use crate::choice::{ChoiceOption, ChoiceOptions, ChoicePayload, ChoiceReason, ChoiceType};
+use crate::choice::{
+    ChoiceOption, ChoiceOptions, ChoicePayload, ChoiceReason, ChoiceType, ShortcutUntil,
+};
 use crate::loops::{
-    RoundStatus, ShortcutCursor, ShortcutItem, ShortcutResponse, ShortcutRound, ShortcutStep,
-    propose_shortcut,
+    RoundStatus, ShortcutCursor, ShortcutItem, ShortcutProposal, ShortcutResponse, ShortcutRound,
+    ShortcutStep, propose_shortcut,
 };
 use crate::view::OmniscientEvent;
 
@@ -23,11 +27,49 @@ fn invalid(e: impl std::fmt::Display) -> ApiError {
     ApiError::IllegalResponse(e.to_string())
 }
 
+/// Where an agreed shortcut ends at the latest ([`ShortcutUntil`]), as facts of its first step.
+struct LatestEnd {
+    until: Option<ShortcutUntil>,
+    proposer: PlayerId,
+    turn: u64,
+    /// How many games are around the one it was proposed in (CR 730.1a).
+    games: usize,
+    stack: BTreeSet<ObjectId>,
+}
+
+impl LatestEnd {
+    fn of(session: &Session, proposal: &ShortcutProposal) -> Self {
+        Self {
+            until: proposal.until(),
+            proposer: proposal.proposer(),
+            turn: session.live.game.turn().turn_number(),
+            games: session.parents.len(),
+            stack: session.live.stack_entries().iter().map(|e| e.id).collect(),
+        }
+    }
+
+    /// Whether the turn ended, another game goes on, or the stack has a new object that another
+    /// player than the proposer controls.
+    fn reached(&self, session: &Session) -> bool {
+        match self.until {
+            None => false,
+            Some(ShortcutUntil::EndOfTurn) => {
+                let stack = session.live.stack_entries();
+                session.parents.len() != self.games
+                    || session.live.game.turn().turn_number() != self.turn
+                    || stack
+                        .iter()
+                        .any(|e| e.controller != self.proposer && !self.stack.contains(&e.id))
+            }
+        }
+    }
+}
+
 impl Session {
     pub(super) fn facade_request(&self, request_id: RequestId) -> Option<PendingChoiceRequest> {
         if let Some(round) = &self.shortcut {
             let mut payload = round.proposal().to_payload(LIMIT).ok()?;
-            if let ChoicePayload::ShortcutResponse { sequence } = &mut payload {
+            if let ChoicePayload::ShortcutResponse { sequence, .. } = &mut payload {
                 sequence.truncate(usize::try_from(round.current_end()).ok()?);
             }
             // CR 733.2b. Only offer earlier choices made by this responder.
@@ -108,6 +150,7 @@ impl Session {
         &mut self,
         player: PlayerId,
         sequence: &[(PlayerId, ChoiceResponse)],
+        until: Option<ShortcutUntil>,
     ) -> Result<StepResult, ApiError> {
         let request = self.pending().ok_or(ApiError::NoPendingChoice)?;
         if request.chooser != player || self.control.check_answerer(&request, player).is_err() {
@@ -144,12 +187,17 @@ impl Session {
             if response.choice_type() != ChoiceType::PriorityAction {
                 return Err(invalid("expected a priority action"));
             }
+            if until.is_some() && *response != ChoiceResponse::PassPriority {
+                return Err(invalid("a shortcut until a point in time has only passes"));
+            }
             items.push(ShortcutItem::Step(ShortcutStep {
                 player: *p,
                 choice: serde_json::to_string(response).map_err(super::internal)?,
             }));
         }
-        let proposal = propose_shortcut(player, items, None).map_err(invalid)?;
+        let proposal = propose_shortcut(player, items, None)
+            .map_err(invalid)?
+            .with_until(until);
         let (first, response) = sequence.first().ok_or_else(|| invalid("empty shortcut"))?;
         if *first != player {
             return Err(ApiError::NotYourChoice);
@@ -167,6 +215,7 @@ impl Session {
                     .iter()
                     .map(|(p, a)| (p.get(), AnswerWire::from(a)))
                     .collect(),
+                until,
             },
         ));
         self.delta = vec![OmniscientEvent::ChoiceMade { player }];
@@ -196,9 +245,14 @@ impl Session {
         let mut delta = std::mem::take(&mut self.delta);
         let mut events = Vec::new();
         let mut iterations = 0;
+        let latest = LatestEnd::of(self, round.proposal());
         // Only inspect the next actual menu after agreement. No speculative
         // validation of opponents' private menus. Keep the completed prefix.
         while let Some(step) = cursor.next_step() {
+            if latest.reached(self) {
+                cursor.interrupt();
+                break;
+            }
             let answer: ChoiceResponse =
                 serde_json::from_str(&step.choice).map_err(super::internal)?;
             if !self
@@ -219,7 +273,9 @@ impl Session {
             iterations += 1;
             delta.append(&mut self.delta);
         }
+        // CR 733.2c. After the latest end, the place that a player named was not reached.
         if iterations == outcome.end_index
+            && !latest.reached(self)
             && let Some(different) = outcome.must_differ
         {
             let answer: ChoiceResponse =

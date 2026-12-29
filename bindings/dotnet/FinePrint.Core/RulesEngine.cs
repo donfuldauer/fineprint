@@ -67,7 +67,7 @@ public interface IRulesEngine : IDisposable
     StepResult SubmitTimeout(ulong session, ulong player);
     /// <summary>Set auto-pass preferences for one seat.</summary>
     void SetPlayerYields(ulong session, ulong player, JsonObject yields);
-    /// <summary>Propose a shortcut for the other players to consider.</summary>
+    /// <summary>Propose a shortcut for the other players to consider. With "until": "END_OF_TURN", passes stop when the turn ends.</summary>
     StepResult ProposeShortcut(ulong session, ulong player, JsonObject proposal);
     /// <summary>Run a command in a sandbox session.</summary>
     StepResult ExecuteSandboxCommand(ulong session, JsonObject command);
