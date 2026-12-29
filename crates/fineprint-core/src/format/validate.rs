@@ -535,7 +535,7 @@ pub fn validate_deck(
             for (entries, section) in [(&deck.main, "main deck"), (&deck.sideboard, "sideboard")] {
                 let listed = |e: &DeckEntry| e.count > 0 && e.card_def_id == id;
                 if let Some(slot) = entries.iter().position(listed)
-                    && outside_deck(def, section == "sideboard")
+                    && outside_deck(def, section == "sideboard", &format.format_id)
                 {
                     all.push(issue(
                         DeckIssueCode::NotLegal,
@@ -556,11 +556,20 @@ pub fn validate_deck(
 
 /// Whether `def` can't be a card of a main deck, or of a sideboard if `sideboard`: a token, an
 /// emblem or a dungeon (CR 111.1, 309.2), another card that starts outside the deck, or one that
-/// has no characteristics in a library, so that no match could start with it (REQ-ING-008).
-/// Personas and cards of the intrigue variant are submitted in the sideboard, where
+/// has no characteristics in a library, so that no match could start with it (REQ-ING-008). The
+/// personas and intrigue cards of their own `format` are submitted in the sideboard, where
 /// `persona_intrigue` judges them.
-fn outside_deck(def: &fineprint_dsl::card::CardDefinitionDSL, sideboard: bool) -> bool {
-    !(sideboard && super::persona_intrigue::supplementary(def))
+fn outside_deck(
+    def: &fineprint_dsl::card::CardDefinitionDSL,
+    sideboard: bool,
+    format: &str,
+) -> bool {
+    use fineprint_dsl::card::LayoutBehavior::{Intrigue, Persona};
+    let selected = matches!(
+        (def.layout, format),
+        (Persona, "persona") | (Intrigue, "intrigue")
+    );
+    !(sideboard && selected)
         && crate::support::smoke::characteristics(def, crate::zones::ZoneKind::Library).is_err()
 }
 
