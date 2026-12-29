@@ -31,7 +31,7 @@ use crate::state::{GameEnvironment, GameState, ObjectWorld};
 use crate::zones::{ZoneId, ZoneKind, Zones};
 use fineprint_base::ids::{EffectId, ObjectId, PlayerId, Timestamp};
 use fineprint_dsl::{card::AbilityAST, expr::ObjectSelectorAST};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// CR 103.4. Only the live match has the format and pregame modifiers.
 /// A position without that metadata cannot invent a starting total.
@@ -1081,6 +1081,27 @@ pub(crate) fn off_board_value(
     .ok()
 }
 
+/// REQ-ING-008, CR 208.1, 613.4a. Why play can't work out `value` as the printed power or toughness
+/// of an object with `text`, whose value would then be 0. A count over the battlefield or the
+/// graveyards has its own procedure ([`crate::state::ObjectWorld::eval_value_with_view`]).
+pub(crate) fn check_printed_size(
+    value: &ValueExpressionAST,
+    text: &TextTokenStream,
+) -> Result<(), String> {
+    if let ValueExpressionAST::Count(s) = value
+        && let ObjectSelectorAST::Filter(f) = s.as_ref()
+        && matches!(
+            f.zones.as_deref(),
+            None | Some([Zone::Battlefield | Zone::Graveyard])
+        )
+        && f.count.is_none()
+        && f.ordering.is_none()
+    {
+        return Ok(());
+    }
+    expression(value, text).map(drop)
+}
+
 fn pt(
     board: &Board<'_>,
     ctx: &EvalContext,
@@ -1632,31 +1653,22 @@ fn granted_ability(
     if let AbilityAST::Keyword(k) = &ability {
         crate::keywords::check_instance(k)?;
     }
-    if let AbilityAST::Static(a) = &ability {
-        // The live grant pass is intentionally bounded. Refuse nested
-        // grants of static abilities instead of silently truncating them.
-        for part in &a.effects {
-            let StaticEffect::Char(c) = part else {
-                continue;
-            };
-            let params = &c.modification.params;
-            if params
-                .get("ability")
-                .into_iter()
-                .chain(
-                    params
-                        .get("abilities")
-                        .and_then(|v| v.as_array())
-                        .into_iter()
-                        .flatten(),
-                )
-                .any(|a| a.get("kind").is_some_and(|kind| kind == "STATIC"))
-            {
-                return Err(unsupported("nested static grant"));
-            }
-        }
-    }
     Ok(ability)
+}
+
+/// REQ-ING-008, CR 613.1, 613.1f. Why the characteristic effects of a static ability that an effect
+/// adds in layer 6 can't apply: one of them belongs to an earlier layer, which is over before the
+/// object has the ability. What such an effect does isn't settled, so it is reported instead of
+/// ignored.
+pub(crate) fn grant_too_late(a: &StaticAbilityAST) -> Option<String> {
+    a.effects.iter().find_map(|part| match part {
+        StaticEffect::Char(c) if c.layer < Layer::L6 => Some(unsupported(format!(
+            "{} in layer {} of an ability granted in layer 6",
+            c.modification.op,
+            c.layer.as_str()
+        ))),
+        _ => None,
+    })
 }
 
 /// What `part` does in its layer, in play. The registry also checks that each operation belongs
@@ -2177,10 +2189,18 @@ fn installed_by_host(game: &GameState, id: EffectId, effect: &ContinuousEffect) 
     }
 }
 
+/// The most static abilities installed that effects of other granted static abilities add. Abilities
+/// that n objects give each other through d grants number n to the power of d, and a definition is
+/// untrusted, so the rest is left out with a fault.
+const MAX_NESTED_GRANTS: usize = 256;
+
+/// The static abilities that effects in layer 6 add to each object, with the effect that adds each
+/// one and its timestamp (CR 613.1f, 613.7a). An ability of `known` isn't listed again.
 fn granted_characteristics<'a>(
     game: &'a GameState,
     env: &GameEnvironment<'_>,
-) -> BTreeMap<ObjectId, Vec<(&'a AbilityAST, Option<Timestamp>)>> {
+    known: &BTreeSet<(ObjectId, EffectId)>,
+) -> BTreeMap<ObjectId, Vec<(&'a AbilityAST, Option<(EffectId, Timestamp)>)>> {
     let mut grants = BTreeMap::<ObjectId, Vec<_>>::new();
     let Some(end) = Layer::ALL.iter().position(|l| *l == Layer::L6) else {
         return grants;
@@ -2198,9 +2218,13 @@ fn granted_characteristics<'a>(
                 && let super::OrderItem::Effect(eid) = step.item
                 && let Some(e) = game.effects().get(eid)
                 && grants_characteristics(e)
+                && !known.contains(&(id, eid))
                 && let LayerModification::AddAbility(a) = &e.modification
             {
-                grants.entry(id).or_default().push((a, Some(e.timestamp)));
+                grants
+                    .entry(id)
+                    .or_default()
+                    .push((a, Some((eid, e.timestamp))));
             }
         }
     }
@@ -2404,9 +2428,12 @@ fn install(
     });
     // CR 612.1: read later selectors from the text after all layer 3 changes. No
     // earlier-layer operations or text-dependent layer 3 selectors are supported.
-    // A single extra pass expands grants. Never feed the results of
-    // this pass back into the grant scan, including adversarial input.
-    for (text_pass, grant_pass) in [(true, false), (false, false), (false, true)] {
+    // Each later pass installs the static abilities that the effects of the pass before it add. An
+    // ability is larger than one that it grants, so the passes end; `nested` bounds their work.
+    let mut passes = VecDeque::from([(true, false), (false, false), (false, true)]);
+    let mut expanded = BTreeSet::new();
+    let (mut generation, mut nested) = (0, 0);
+    while let Some((text_pass, grant_pass)) = passes.pop_front() {
         if grant_pass
             && !game
                 .effects()
@@ -2415,13 +2442,15 @@ fn install(
         {
             continue;
         }
+        let mut again = false;
         let before = game.clone();
         let env = GameEnvironment::new(&before, board.world);
         let grants = if grant_pass {
-            let grants = granted_characteristics(&before, &env);
+            let grants = granted_characteristics(&before, &env, &expanded);
             if grants.is_empty() {
                 continue;
             }
+            generation += 1;
             grants
         } else {
             BTreeMap::new()
@@ -2494,10 +2523,14 @@ fn install(
                 .filter(|_| !grant_pass)
                 .map(|a| (a, None));
             let granted = grants.get(&source).into_iter().flatten().copied();
-            for (ability, granted_at) in printed.chain(granted) {
+            for (ability, grant) in printed.chain(granted) {
                 let AbilityAST::Static(a) = ability else {
                     continue;
                 };
+                let granted_at = grant.map(|(_, at)| at);
+                if let Some((by, _)) = grant {
+                    expanded.insert((source, by));
+                }
                 // CR 113.6b. A static ability expressly limited to another
                 // zone is inactive here, including in strict scenario runs.
                 if a.base
@@ -2524,6 +2557,17 @@ fn install(
                     skipped.insert((source, a.base.ability_id.clone()), why);
                     Ok(())
                 };
+                if grant.is_some() {
+                    if let Some(why) = grant_too_late(a) {
+                        leave_out(why)?;
+                        continue;
+                    }
+                    nested += usize::from(generation > 1);
+                    if nested > MAX_NESTED_GRANTS {
+                        leave_out(unsupported("too many nested grants of static abilities"))?;
+                        continue;
+                    }
+                }
                 let gate = gate(a);
                 if (a.base.condition.is_some() && (gate.is_none() || source_zone == Zone::Command))
                     || a.base
@@ -2613,10 +2657,19 @@ fn install(
                     game.register_effect_group(&env, parts)
                         .map_err(|e| unsupported(format!("STATIC group: {e}")))
                 });
-                if let Err(why) = registered {
-                    leave_out(why)?;
+                match registered {
+                    Ok(ids) => {
+                        again |= grant_pass
+                            && ids.iter().any(|id| {
+                                game.effects().get(*id).is_some_and(grants_characteristics)
+                            })
+                    }
+                    Err(why) => leave_out(why)?,
                 }
             }
+        }
+        if again {
+            passes.push_back((false, true));
         }
     }
     Ok((game, skipped))

@@ -24,6 +24,38 @@ pub(crate) struct SpellTrial {
     pub(crate) defs: Arc<BTreeMap<CardId, CardDefinitionDSL>>,
 }
 
+/// Why a trial ended without a result.
+enum TrialError {
+    /// Play would leave out a part of the definition, or stop at a work limit.
+    Fault {
+        /// The part can't be carried out at all ([`DEFINITION_ERROR`]).
+        definition: bool,
+        why: String,
+    },
+    /// Anything else, a state that the trial can't set up included.
+    Other(String),
+}
+
+impl TrialError {
+    fn text(self) -> String {
+        match self {
+            TrialError::Fault { why, .. } | TrialError::Other(why) => why,
+        }
+    }
+}
+
+impl From<String> for TrialError {
+    fn from(why: String) -> Self {
+        TrialError::Other(why)
+    }
+}
+
+impl From<&str> for TrialError {
+    fn from(why: &str) -> Self {
+        TrialError::Other(why.to_owned())
+    }
+}
+
 impl SpellTrial {
     /// Run once with instructions, or as a negative control with the same cast and
     /// targets but no effect. A control still makes the same final zone change.
@@ -39,6 +71,71 @@ impl SpellTrial {
         helpers: impl IntoIterator<Item = (ObjectId, &'a crate::support::smoke::TrialPermanent)>,
         check_state: bool,
     ) -> Result<Self, String> {
+        let world = self.staged(face_index, catalog, helpers, check_state)?;
+        let prepared = |x| {
+            let mut ready = world.clone();
+            ready
+                .prepare_trial(control, face_index, x)
+                .map(|undefined| (ready, undefined))
+        };
+        // CR 601.2b, 107.3a. An effect does something with X = 1; a target may need X = 0.
+        let (ready, announced) = prepared(1).or_else(|error| {
+            prepared(0)
+                .or_else(|_| {
+                    prepared(MAX_CHOSEN_X)
+                        .and_then(|(w, free)| free.then_some((w, free)).ok_or(String::new()))
+                })
+                .map_err(|_| error)
+        })?;
+        let (state, asked) =
+            Self::run_trial(ready, &mut 1, check_state).map_err(TrialError::text)?;
+        // CR 107.3f. A live match has to be able to carry out every X that a player can choose.
+        if (announced || asked)
+            && let Ok((ready, _)) = prepared(MAX_CHOSEN_X)
+        {
+            let mut x = MAX_CHOSEN_X;
+            let result = Self::run_trial(ready, &mut x, check_state);
+            result.map_err(|e| format!("with X = {x}: {}", e.text()))?;
+        }
+        Ok(Self::capture(&state))
+    }
+
+    /// REQ-ING-010a, CR 602.2, 603.3. Resolves the script of the spell of this trial as an activated or
+    /// triggered ability of the object `source`, its costs paid and its condition met. Gives the
+    /// fault if play can't carry out its definition, and nothing if it can or if the trial has no
+    /// legal target or another state that the ability needs.
+    pub(crate) fn resolve_ability<'a>(
+        self,
+        source: ObjectId,
+        catalog: &BTreeMap<String, CardDefinitionDSL>,
+        helpers: impl IntoIterator<Item = (ObjectId, &'a crate::support::smoke::TrialPermanent)>,
+    ) -> Option<String> {
+        let mut world = self.staged(0, catalog, helpers, false).ok()?;
+        world.prepare_trial(false, 0, 1).ok()?;
+        // What went wrong before has nothing to do with this ability.
+        if world.work_fault().is_some() {
+            return None;
+        }
+        let entry = world.play.stack.last_mut()?;
+        entry.source = Some(source);
+        entry.kind = EntryKind::Activated;
+        match Self::run_trial(world, &mut 1, false) {
+            Err(TrialError::Fault {
+                definition: true,
+                why,
+            }) => Some(why),
+            _ => None,
+        }
+    }
+
+    /// The live world with the spell of this trial on the stack and every helper as its test needs it.
+    fn staged<'a>(
+        self,
+        face_index: u32,
+        catalog: &BTreeMap<String, CardDefinitionDSL>,
+        helpers: impl IntoIterator<Item = (ObjectId, &'a crate::support::smoke::TrialPermanent)>,
+        check_state: bool,
+    ) -> Result<World, String> {
         let [spell] = self.zones.contents(ZoneId::Stack)[..] else {
             return Err("expected one spell".into());
         };
@@ -80,31 +177,7 @@ impl SpellTrial {
         world.trial_name_catalog(card, face_index)?;
         world.trial_supplements(card)?;
         world.play.inline_subgames = true;
-        let prepared = |x| {
-            let mut ready = world.clone();
-            ready
-                .prepare_trial(control, face_index, x)
-                .map(|undefined| (ready, undefined))
-        };
-        // CR 601.2b, 107.3a. An effect does something with X = 1; a target may need X = 0.
-        let (ready, announced) = prepared(1).or_else(|error| {
-            prepared(0)
-                .or_else(|_| {
-                    prepared(MAX_CHOSEN_X)
-                        .and_then(|(w, free)| free.then_some((w, free)).ok_or(String::new()))
-                })
-                .map_err(|_| error)
-        })?;
-        let (state, asked) = Self::run_trial(ready, &mut 1, check_state)?;
-        // CR 107.3f. A live match has to be able to carry out every X that a player can choose.
-        if (announced || asked)
-            && let Ok((ready, _)) = prepared(MAX_CHOSEN_X)
-        {
-            let mut x = MAX_CHOSEN_X;
-            let result = Self::run_trial(ready, &mut x, check_state);
-            result.map_err(|e| format!("with X = {x}: {e}"))?;
-        }
-        Ok(Self::capture(&state))
+        Ok(world)
     }
 
     fn capture(state: &World) -> Self {
@@ -215,7 +288,11 @@ impl SpellTrial {
 
     /// Resolves the prepared spell, and whether that asked for an X, which is `x` then, or the
     /// nearest value that is offered.
-    fn run_trial(world: World, x: &mut u64, check_state: bool) -> Result<(World, bool), String> {
+    fn run_trial(
+        world: World,
+        x: &mut u64,
+        check_state: bool,
+    ) -> Result<(World, bool), TrialError> {
         let mut asked = false;
         // Each choice replay needs its own turn plan, just as in live resolution.
         let mut session = ChoiceSession::start(world, move |world, choices| {
@@ -288,12 +365,15 @@ impl SpellTrial {
             return Err("spell failed to resolve within the trial budget".into());
         };
         if let Some(err) = &state.play.error {
-            return Err(format!("resolution failed: {err:?}"));
+            return Err(format!("resolution failed: {err:?}").into());
         }
         // REQ-ING-008. A match leaves out what exceeds a work limit or can't be carried out;
         // registration refuses it.
-        if let Some(fault) = state.work_fault() {
-            return Err(fault.to_owned());
+        if let Some((definition, why)) = state.left_out() {
+            return Err(TrialError::Fault {
+                definition,
+                why: why.to_owned(),
+            });
         }
         if !matches!(output, ResolveOutcome::Resolved { .. }) {
             return Err("spell failed to resolve within the trial budget".into());

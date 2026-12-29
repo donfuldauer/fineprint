@@ -2206,6 +2206,11 @@ pub(super) fn fault_of(held: &Value) -> Option<String> {
     fault(&card("test.maker", kind, json!([held])))
 }
 
+/// Whether `held` is refused because an EXILE_UNTIL takes an object from the stack.
+fn leaves_stack(held: &Value) -> bool {
+    fault_of(held).is_some_and(|why| why.contains("EXILE_UNTIL from STACK"))
+}
+
 /// REQ-ING-007, REQ-ING-008, REQ-DSL-010, CR 112.1, 405.1, 601.2a: no instruction puts a card onto the
 /// stack, into the ante or outside the game, whatever holds it. Registration and an override are
 /// refused with a fault that names the ability, the instruction and the zone.
@@ -2485,7 +2490,8 @@ fn req_ing_007_target_slots_are_those_in_scope() {
         // Nothing declares it.
         (modal(json!([stack(1)]), go.clone(), json!([plain])), false),
     ] {
-        assert_eq!(fault_of(&held).is_some(), refused, "{held}");
+        // Another shape of these can be a fault too: slots with one number (#474).
+        assert_eq!(leaves_stack(&held), refused, "{held}");
     }
 
     // The same for a mode that is chosen on resolution, below other instructions.
@@ -2497,7 +2503,9 @@ fn req_ing_007_target_slots_are_those_in_scope() {
         for nested in nestings(&choose(json!([inner]))) {
             let mut held = activated("held", nested);
             held["targets"] = json!([outer]);
-            assert_eq!(fault_of(&held).is_some(), refused, "{held}");
+            // The targets of the mode themselves are a fault (#473), reported after this one.
+            assert!(fault_of(&held).is_some(), "{held}");
+            assert_eq!(leaves_stack(&held), refused, "{held}");
         }
     }
 
@@ -2576,7 +2584,7 @@ fn req_ing_008_nested_target_slots_are_bounded() {
         }
         let mut held = activated("held", i);
         held["targets"] = json!([slot(0, &[zone])]);
-        assert_eq!(fault_of(&held).is_some(), zone == "STACK");
+        assert_eq!(leaves_stack(&held), zone == "STACK");
     }
 }
 

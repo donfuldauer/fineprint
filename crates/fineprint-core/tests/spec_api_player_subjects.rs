@@ -1337,7 +1337,7 @@ fn places(trigger: &Value) -> Vec<(&'static str, CardDefinitionDSL)> {
     };
     let token_with = |ability: &Value| token(you(), std::slice::from_ref(ability));
     let instead = json!({"kind": "REPLACEMENT", "abilityId": "r", "functionsIn": ["BATTLEFIELD"],
-        "match": {"event": "LIFE_GAINED", "affected": you()},
+        "match": {"event": "DRAWN", "affected": you()},
         "replaceWith": [{"op": "INSTEAD", "instructions": [later]}]});
     vec![
         ("an ability", one(ability.clone())),

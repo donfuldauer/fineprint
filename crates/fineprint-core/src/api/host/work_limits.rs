@@ -258,9 +258,14 @@ impl World {
     /// The details of the first fault after which the match went on, of those published since the
     /// last decision.
     pub(super) fn work_fault(&self) -> Option<&str> {
+        self.left_out().map(|(_, details)| details)
+    }
+
+    /// [`World::work_fault`], and whether a definition caused it and not a work limit.
+    pub(super) fn left_out(&self) -> Option<(bool, &str)> {
         self.play.domain.iter().find_map(|(_, event)| match event {
             OmniscientEvent::EngineFault { kind, details } if goes_on(kind) => {
-                Some(details.as_str())
+                Some((kind == DEFINITION_ERROR, details.as_str()))
             }
             _ => None,
         })
