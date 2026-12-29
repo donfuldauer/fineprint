@@ -471,6 +471,7 @@ fn opponent_resource(test: Pair<'_, Rule>) -> Option<Value> {
 fn atom(test: Pair<'_, Rule>) -> Option<Value> {
     let text = test.as_str();
     match test.as_rule() {
+        rule if super::clauses::is_condition(rule) => super::clauses::condition(&test),
         Rule::source_stat_test => {
             let (attr, n) = text.strip_prefix("~'s ")?.split_once(" is ")?;
             let n = n

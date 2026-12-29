@@ -2745,6 +2745,9 @@ impl World {
                             let Some(&source) = picked.first() else {
                                 continue;
                             };
+                            // CR 603.12. "When you do" needs the copy to have been chosen.
+                            plan.exile_copied =
+                                matches!(rule.filter("exileCopied"), Some(Field::Bool(true)));
                             let world = base.as_deref().unwrap_or(self);
                             let board = Board::of(world);
                             let env = GameEnvironment::new(&world.game, &board);
@@ -2866,10 +2869,6 @@ impl World {
                                     self.pay_life(controller, *n as u64)
                                         .map_err(|_| failure("entry payment failed".into()))?;
                                 }
-                            }
-                            // CR 603.12. "When you do" needs the copy to have been made.
-                            if matches!(set.get("exileCopied"), Some(Field::Bool(true))) {
-                                plan.exile_copied = plan.copy.is_some();
                             }
                             if matches!(set.get("beginDayIfNeither"), Some(Field::Bool(true))) {
                                 plan.begin_day = true;

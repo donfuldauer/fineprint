@@ -1156,6 +1156,9 @@ fn spell_sequel(first: &str, second: &str) -> bool {
     }
     let joined = format!("{first} {second}");
     let text = joined.trim_end_matches('.');
+    if super::clauses::is_sequel(text) {
+        return true;
+    }
     super::semantic::Core::parse(Rule::guarded, text)
         .ok()
         .and_then(|mut pairs| pairs.next())

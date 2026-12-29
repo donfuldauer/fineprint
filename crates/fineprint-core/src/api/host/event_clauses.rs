@@ -119,6 +119,27 @@ impl World {
     }
 }
 
+/// The scope of a stack-only selector that names triggered abilities as one of its
+/// alternatives. Such a selector states its own kinds, so its slot has no `stackKind`.
+pub(super) fn mixed_scope(
+    selector: &fineprint_dsl::expr::ObjectSelectorAST,
+) -> Option<fineprint_dsl::ability::StackTargetKind> {
+    use fineprint_dsl::expr::{ObjectSelectorAST, Zone};
+    let ObjectSelectorAST::Filter(f) = selector else {
+        return None;
+    };
+    let Some(PredicateAST::Or(parts)) = f.predicate.as_deref() else {
+        return None;
+    };
+    (f.zones.as_deref() == Some(&[Zone::Stack])
+        && f.count.is_none()
+        && f.ordering.is_none()
+        && parts
+            .iter()
+            .any(|p| matches!(p, PredicateAST::HasDesignation { kind } if kind == TRIGGERED)))
+    .then_some(fineprint_dsl::ability::StackTargetKind::SpellOrAbility)
+}
+
 /// The closed subtype domain of an entry choice, if it has one.
 pub(super) fn land_type_domain(choice: &ChoiceSpec) -> Option<&[String]> {
     match &choice.candidates {

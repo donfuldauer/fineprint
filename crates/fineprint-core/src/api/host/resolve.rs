@@ -807,7 +807,8 @@ impl World {
         ctx: &EvalContext,
         slot: &TargetSlotAST,
     ) -> Vec<ChoiceTarget> {
-        if let Some(scope) = slot.stack_kind {
+        let mixed = super::event_clauses::mixed_scope(&slot.selector);
+        if let Some(scope) = slot.stack_kind.or(mixed) {
             // CR 113.9, 115.5, 405.4. These are stack identities, not
             // the permanents that generated the abilities.
             use fineprint_dsl::ability::StackTargetKind as K;

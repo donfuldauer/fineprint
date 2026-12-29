@@ -543,6 +543,9 @@ pub(super) fn apply(
     vocab: &RulesVocabulary,
 ) -> Option<()> {
     let replacement = pair.into_inner().next()?;
+    if super::clauses::is_replacement(replacement.as_rule()) {
+        return super::clauses::replacement(&replacement, envelope, vocab);
+    }
     if replacement.as_rule() == Rule::opposing_discard {
         let mut set = json!({"to":"BATTLEFIELD"});
         let mut fields = replacement.into_inner();

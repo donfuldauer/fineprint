@@ -2888,7 +2888,11 @@ fn group_parts<'a>(
                     ("chosenColor", Some(ChoiceValue::Color(c))) => Some(PredicateAST::HasColor {
                         value: WordRef::Name(c.clone()),
                     }),
-                    ("chosenType" | "chosenColor", _) => None,
+                    // CR 201.4. "With the chosen name", the name chosen as the source entered.
+                    ("chosenName", Some(ChoiceValue::CardName(n))) => Some(PredicateAST::HasName {
+                        value: WordRef::Name(n.clone()),
+                    }),
+                    ("chosenType" | "chosenColor" | "chosenName", _) => None,
                     _ => return Err(invalid()),
                 };
                 if let Some(test) = test {
