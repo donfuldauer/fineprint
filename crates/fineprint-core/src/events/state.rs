@@ -403,6 +403,30 @@ impl EventState {
         players
     }
 
+    /// REQ-API-004. Replaces the object ids on both sides of every zone change in the first `end`
+    /// batches: `id` gets the id of one side with its zone.
+    pub(crate) fn relabel_moves(
+        &mut self,
+        end: usize,
+        mut id: impl FnMut(crate::zones::ZoneId, ObjectId) -> ObjectId,
+    ) {
+        self.log = self.log.mapped(end, |batch| {
+            for event in &mut batch.events {
+                let super::Outcome::ZoneChange(moved) = &mut event.outcome else {
+                    continue;
+                };
+                let same = moved.old == moved.new;
+                moved.old = id(moved.from, moved.old);
+                moved.new = if same {
+                    moved.old
+                } else {
+                    id(moved.to, moved.new)
+                };
+                event.instance.rename_moved(moved.old);
+            }
+        });
+    }
+
     pub(super) fn log_mut(&mut self) -> &mut EventLog {
         &mut self.log
     }

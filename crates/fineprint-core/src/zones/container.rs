@@ -667,6 +667,29 @@ impl Zones {
         Ok(())
     }
 
+    /// REQ-API-004, REQ-CORE-004. Gives library and hand objects other ids, each with the card it
+    /// represents from now on: `new` has the new object and card per old object. No object moves,
+    /// and no id is issued. The caller passes unused object ids and only cards of these objects.
+    pub(crate) fn relabel(&mut self, new: &BTreeMap<ObjectId, (ObjectId, CardId)>) {
+        let of = |id: ObjectId| new.get(&id).map_or(id, |n| n.0);
+        for pz in Arc::make_mut(&mut self.players).values_mut() {
+            pz.library = Arc::new(pz.library.iter().copied().map(of).collect());
+            pz.hand = Arc::new(pz.hand.iter().copied().map(of).collect());
+        }
+        let objects = Arc::make_mut(&mut self.objects);
+        let cards = Arc::make_mut(&mut self.cards);
+        let old: Vec<_> = new
+            .iter()
+            .filter_map(|(id, n)| Some((n, objects.remove(id)?)))
+            .collect();
+        for (&(id, card), record) in old {
+            objects.insert(id, ObjectRecord { id, card, ..record });
+            cards.insert(card, id);
+        }
+        self.layer_change
+            .mark(crate::layers::Invalidation::ZoneChange);
+    }
+
     /// The record of the object `id`, if it is in a zone.
     #[must_use]
     pub fn object(&self, id: ObjectId) -> Option<&ObjectRecord> {

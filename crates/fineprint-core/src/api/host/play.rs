@@ -218,10 +218,27 @@ pub(in crate::api) struct Unfinished {
     pub(in crate::api) zones: Zones,
     pub(in crate::api) permanents: Permanents,
     pub(in crate::api) knowledge: crate::knowledge::Knowledge,
+    pub(in crate::api) defs: Arc<BTreeMap<CardId, CardDefinitionDSL>>,
+    pub(in crate::api) restarts: u64,
+}
+
+/// The opening hands that a player of a determinized fork has seen since the game was restarted
+/// in the open action, for the fork to deal them again (REQ-API-004, CR 728.2): per player the
+/// definitions of each hand, oldest first, in the order the cards were drawn.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(in crate::api) struct Deals {
+    pub(in crate::api) hands: BTreeMap<PlayerId, std::collections::VecDeque<Vec<String>>>,
+    /// Whether the restart has happened, so that the next shuffles are those of the new game.
+    pub(in crate::api) restarted: bool,
 }
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Play {
+    /// How often this game was restarted (CR 728.1). Every card has a new id since the last one.
+    /// Never encoded or hashed.
+    pub(in crate::api) restarts: u64,
+    /// Set only where a determinized fork begins. In its key, never in the state hash.
+    pub(in crate::api) deals: Deals,
     pub(super) child_checkpoint: Option<Tap>,
     /// The world of a suspended resolution, recorded as the run unwinds: the resolution itself
     /// runs on a clone it then drops. Each run has its own cell. Read by sandbox edits and
@@ -485,6 +502,13 @@ impl Play {
         if answers.iter().any(|a| !a.is_empty()) {
             out.extend_from_slice(b"sampled-answers");
             answers.encode_canonical(out);
+        }
+        if !self.deals.hands.is_empty() {
+            out.extend_from_slice(b"sampled-deals");
+            for (player, hands) in &self.deals.hands {
+                player.encode_canonical(out);
+                Vec::from_iter(hands.iter().cloned()).encode_canonical(out);
+            }
         }
         if !self.nested_departures.is_empty() {
             out.extend_from_slice(b"sampled-departures");

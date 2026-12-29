@@ -99,7 +99,9 @@ mod trigger_keywords;
 mod triggers;
 mod undefined_x;
 mod undefined_x_limits;
+mod veil;
 mod work_limits;
+
 use super::types::{GameOver, GameOverReason};
 use crate::choice::{ChoiceContext, ChoiceError, ChoiceResponse, Interrupt};
 use crate::events::{
@@ -127,6 +129,7 @@ use crate::turn::{
 use crate::txn::Transactional;
 use crate::view::OmniscientEvent as Domain;
 use crate::zones::{MoveRequest, Position, ZoneId, ZoneKind, Zones};
+pub(in crate::api) use play::Deals;
 use play::Play;
 use work_limits::fault_in;
 pub(in crate::api) use work_limits::goes_on;
@@ -962,7 +965,7 @@ impl GameStartHost for World {
                 "the new library order is not a permutation".to_owned(),
             ));
         }
-        for object in order {
+        for object in self.deal_again(player, order) {
             let request = MoveRequest {
                 position: Position::Bottom,
                 ..MoveRequest::new(ZoneKind::Library)

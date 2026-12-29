@@ -1377,12 +1377,7 @@ fn req_api_004_observed_picks_are_kept_in_a_fork() {
             let real = picks(&t);
             for salt in 0..3 {
                 let kept = sampled(&mut t, salt).2;
-                if op["choice"]["revealTo"].is_null() {
-                    assert_eq!(kept, real, "{op} {index} {known}");
-                } else {
-                    // The match doesn't record that this viewer knows the card, only the pick.
-                    assert_eq!(kept[0].0, real[0].0, "{op} {index} {known}");
-                }
+                assert_eq!(kept, real, "{op} {index} {known}");
             }
         }
     }
@@ -3313,13 +3308,11 @@ fn req_api_004_checkpoint_and_key_of_a_fork_have_the_same_digest() {
     }
 }
 
-/// REQ-API-004, REQ-API-005. Two forks that differ only in what their viewer isn't told have the
-/// same key, also if they go on differently. The engine has only the later one for the saves of
-/// both (#494): the save of the earlier one opens the later one, with the edits of the earlier one
-/// if it had any, or is refused once the recorded game has gone another way. Nothing else happens
-/// to either of them.
+/// REQ-API-004, REQ-API-005. Two forks whose checkpoints are equal can still go on differently.
+/// Then they have different keys (#494), so the save of each opens the game that it was made of,
+/// with its own edits, whichever fork was made last.
 #[test]
-fn req_api_004_forks_with_the_same_key_share_their_saves() {
+fn req_api_004_forks_that_go_on_differently_have_their_own_saves() {
     let mut t = trigger_with_mode(None, false, true, false);
     let other = trigger_with_mode(None, true, true, false);
     let first = t.id;
@@ -3343,14 +3336,14 @@ fn req_api_004_forks_with_the_same_key_share_their_saves() {
 
     t.id = second;
     into_fork(&mut t, 3);
-    assert_eq!(key(&t), earlier);
+    assert_ne!(key(&t), earlier);
     let later = t.id;
     let saved = t.save(later);
     let theirs = end(&mut t);
     assert_ne!(theirs, own);
     t.id = t.e.deserialize_state(&before).unwrap();
-    assert_eq!(end(&mut t), theirs);
-    // With an edit it is the later fork after the same edit.
+    assert_eq!(end(&mut t), own);
+    // With an edit it is the same fork after the edit.
     let edited = [fork_before_edit, t.e.deserialize_state(&saved).unwrap()].map(|id| {
         t.id = id;
         gain_life(&mut t, false);
@@ -3360,10 +3353,11 @@ fn req_api_004_forks_with_the_same_key_share_their_saves() {
         t.id = t.e.deserialize_state(&save).unwrap();
         end(&mut t)
     });
-    assert_eq!(edited[0], edited[1]);
-    assert_ne!(edited[0], theirs);
-    let refused = t.e.deserialize_state(&after);
-    assert!(matches!(refused, Err(ApiError::CorruptState(_))));
+    assert_ne!(edited[0], edited[1]);
+    assert_ne!(edited[0], own);
+    assert_ne!(edited[1], theirs);
+    t.id = t.e.deserialize_state(&after).unwrap();
+    assert_eq!([P1, P2, P3].map(|p| t.life(p)), own);
 
     // Both forks are as they were.
     for (id, lives) in [(fork, own), (later, theirs)] {
@@ -3372,9 +3366,10 @@ fn req_api_004_forks_with_the_same_key_share_their_saves() {
     }
     t.id = later;
     into_restored(&mut t);
-    // A new fork of the first match makes its saves usable again.
+    // The same fork again has the same key.
     t.id = first;
     into_fork(&mut t, 3);
+    assert_eq!(key(&t), earlier);
     t.id = t.e.deserialize_state(&after).unwrap();
     assert_eq!([P1, P2, P3].map(|p| t.life(p)), own);
 }
