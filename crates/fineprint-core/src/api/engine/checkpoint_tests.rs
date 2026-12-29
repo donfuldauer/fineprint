@@ -4074,3 +4074,137 @@ fn req_api_004_answers_of_the_match_are_counted_once() {
     assert_eq!(left, [total - 3, total - 2, total - 1].map(|n| n as u64));
     t.answer(R::No);
 }
+
+/// Three items of a cost that share their objects: two creatures, one creature, and one with power
+/// 3 or more.
+fn shared_cost() -> Value {
+    let having = |more: &[Value]| {
+        let conditions = [&[json!({"pred": "IS_CREATURE"})], more].concat();
+        json!({"zones": ["BATTLEFIELD"], "op": "AND", "conditions": conditions})
+    };
+    let sacrifice = |selector: Value, n: i64| json!({"cost": "SACRIFICE", "selector": selector, "count": {"LITERAL": n}});
+    let strong = json!({"pred": "POWER", "cmp": "GE", "value": {"LITERAL": 3}});
+    json!([
+        sacrifice(having(&[]), 2),
+        sacrifice(having(&[]), 1),
+        sacrifice(having(&[strong]), 1)
+    ])
+}
+
+/// Player 1 with a permanent and a spell that have [`shared_cost`], four 3/3 creatures, four 1/1
+/// ones and another 1/1 that gives all creatures +1/+1.
+fn shared_cost_table() -> Table {
+    let sized = |id: &str, power: i64, abilities: Value| {
+        let mut d = card(id, "Creature", abilities);
+        (d.faces[0].power, d.faces[0].toughness) = (
+            Some(fineprint_dsl::expr::ValueExpressionAST::Literal(power)),
+            Some(fineprint_dsl::expr::ValueExpressionAST::Literal(power)),
+        );
+        d.seal().unwrap()
+    };
+    let creatures = json!({"zones": ["BATTLEFIELD"], "pred": "IS_CREATURE"});
+    let boost = json!([{"kind": "STATIC", "abilityId": "b", "effects": [{"type": "CHAR",
+        "layer": "7c", "affected": creatures,
+        "modification": {"op": "MODIFY_PT", "power": 1, "toughness": 1}}]}]);
+    let more = json!({"kind": "STATIC", "abilityId": "more", "functionsIn": ["STACK"],
+        "effects": [{"type": "RULE", "kind": "ADDITIONAL_COST_REQUIRE", "keyword": "more",
+            "optional": false, "cost": shared_cost()}]});
+    let cast = json!([{"kind": "SPELL", "abilityId": "run", "effect": [gain(1)]}, more]);
+    let use_it = json!([{"kind": "ACTIVATED", "abilityId": "go", "cost": shared_cost(),
+        "effect": [gain(1)]}]);
+    let others = [
+        permanent(use_it),
+        sized("test.live_small", 1, json!([])),
+        sized("test.live_large", 3, json!([])),
+        sized("test.live_leader", 1, boost),
+    ];
+    let mut t = Table::new(&[card(SPELL, "Instant", cast)], &others, 2);
+    t.spawn(UNIT, P1);
+    let names = [
+        "large", "large", "small", "leader", "small", "large", "small", "large", "small",
+    ];
+    for name in names {
+        t.spawn(&format!("test.live_{name}"), P1);
+    }
+    t
+}
+
+/// The usual answer, or with `last` the highest ids that a question for objects lists.
+fn pick(q: &Q, last: bool) -> R {
+    match &q.payload {
+        ChoicePayload::SelectObjectsFromZone { candidates } if last => {
+            let n = usize::try_from(q.min).unwrap();
+            let objects = candidates[candidates.len() - n..].to_vec();
+            R::SubmitObjectSelection { objects }
+        }
+        _ => usual(q),
+    }
+}
+
+/// What the rest of a payment shows, question by question, until the stack is empty again: the
+/// question with its default, the checkpoint and the hash of the state.
+fn rest_of_payment(t: &mut Table, last: bool) -> Vec<(String, String, String)> {
+    let mut seen = vec![];
+    loop {
+        let q = t.question();
+        let hash = format!("{:?}", t.live().state_hash());
+        assert!(t.live().play.no_cost_is_being_paid(), "live state at {q:?}");
+        let (default, bounds) = (&q.default_on_timeout, (q.min, q.max));
+        let shown = format!("{:?} {:?} {bounds:?} {default:?}", q.chooser, q.payload);
+        seen.push((shown, t.session().match_checkpoint(), hash));
+        if is_priority(&q) && q.chooser == P1 && t.stack().is_empty() {
+            return seen;
+        }
+        let answer = pick(&q, last);
+        t.answer(answer);
+    }
+}
+
+/// REQ-NFR-006, REQ-API-005, REQ-API-002, REQ-CORE-006, CR 601.2h, 602.2b: a match that is saved
+/// and restored at any question of a payment, or forked there, goes on like the one that wasn't:
+/// the same questions and defaults, checkpoints and hashes until the ability or spell has
+/// resolved. What the payment keeps only while it is made is never there at a question.
+#[test]
+fn req_nfr_006_payment_goes_on_after_a_restore_and_in_a_fork() {
+    for ability in [Some("go"), None] {
+        for last in [false, true] {
+            let begin = || {
+                let mut t = shared_cost_table();
+                t.act(P1, ability.map_or(SPELL, |_| UNIT), ability);
+                t
+            };
+            let mut whole = begin();
+            let life = whole.life(P1);
+            let expected = rest_of_payment(&mut whole, last);
+            assert_eq!(
+                whole.life(P1),
+                life + 1,
+                "{ability:?} was paid and resolved"
+            );
+            let asked = |(q, ..): &&(String, String, String)| q.contains("candidates");
+            assert_eq!(
+                expected.iter().filter(asked).count(),
+                3,
+                "{ability:?} {last}"
+            );
+            whole.verify_replay();
+            for at in 0..expected.len() - 1 {
+                for fork in [false, true] {
+                    let mut t = begin();
+                    // The earlier questions, answered as before.
+                    for _ in 0..at {
+                        let answer = pick(&t.question(), last);
+                        t.answer(answer);
+                    }
+                    if fork {
+                        t.id = t.fork(None);
+                    } else {
+                        into_restored(&mut t);
+                    }
+                    let rest = rest_of_payment(&mut t, last);
+                    assert_eq!(rest, expected[at..], "{ability:?} {last} {at} fork {fork}");
+                }
+            }
+        }
+    }
+}

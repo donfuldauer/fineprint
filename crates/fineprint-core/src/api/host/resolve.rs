@@ -12,7 +12,7 @@ use crate::interp::{self, EvalContext, InterpEnv, Referent};
 use crate::layers::{RuleEntry, RuleSet};
 use crate::resolve::*;
 use fineprint_dsl::ability::{
-    AbilityAST, ActivatedAbilityAST, KeywordInstanceAST, ModeSetAST, SpellAbilityAST, TargetSlotAST,
+    AbilityAST, KeywordInstanceAST, ModeSetAST, SpellAbilityAST, TargetSlotAST,
 };
 use fineprint_dsl::card::CardFaceDSL;
 use fineprint_dsl::effect::Instruction;
@@ -1331,32 +1331,12 @@ impl World {
     }
     /// CR 602.2b. Whether the activation `req` of `a` has an announcement that is legal and
     /// payable.
-    pub(super) fn activatable(&self, req: &CastRequest, a: &ActivatedAbilityAST) -> bool {
+    pub(super) fn activatable(&self, req: &CastRequest) -> bool {
         self.offered(
             req,
-            |x, modes| self.activation_items(req, a, x) && self.affordable_with(req, x, modes),
+            |x, modes| self.affordable_with(req, x, modes),
             |x| self.announce_at(req, x),
         )
-    }
-    /// Whether each item of the cost of `a` can be paid by itself.
-    fn activation_items(&self, req: &CastRequest, a: &ActivatedAbilityAST, x: u64) -> bool {
-        let mut scratch = self.clone();
-        scratch.play.own_symbols = self.request_symbols(req);
-        let Some(costs) = self.preview_amounts(req, &a.cost, x) else {
-            return false;
-        };
-        costs.iter().all(|c| {
-            // Mana costs, waterbend included, wait for the mana abilities (CR 601.2g):
-            // `affordable_with` checks them.
-            // CR 601.2b. The full-cost probe also checks each alternative
-            // together with its common costs, after locking one branch.
-            matches!(
-                c,
-                fineprint_dsl::ability::CostAST::PayMana { .. }
-                    | fineprint_dsl::ability::CostAST::PayOneOf { .. }
-            ) || super::symbols::has_waterbend(std::slice::from_ref(c))
-                || scratch.preview_activation_cost(req, c)
-        })
     }
     pub(super) fn finish_entry(
         &mut self,

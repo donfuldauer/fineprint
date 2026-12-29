@@ -278,6 +278,11 @@ pub(crate) struct Play {
     /// While one cost item is paid with choices: the actions it performs, which are proposed to
     /// the replacement effects afterwards (CR 118.11). Never encoded or hashed.
     pub(super) cost_actions: Option<Vec<(casting::CostAction, Vec<ObjectId>)>>,
+    /// What is still to be paid of the cost being paid. Never encoded or hashed.
+    pub(super) items_ahead: Option<casting::ItemsAhead>,
+    /// On the scratch board of an offer: the cast or activation that is looked at. What announcing
+    /// it would store about its costs is read from it. Never encoded or hashed.
+    pub(super) previewed: Option<Arc<CastRequest>>,
     /// The ability being activated, as it was announced: paying its costs can remove it from its
     /// source. Set only during the activation: never encoded or hashed.
     /// With its [`World::uses_key`].
@@ -420,6 +425,11 @@ impl Play {
     /// The answers since the last ordinary decision.
     pub(in crate::api) fn open_answers(&self) -> &[ChoiceResponse] {
         &self.open.answers
+    }
+
+    /// Whether nothing is there that is kept only while a cost is paid or looked at.
+    pub(in crate::api) fn no_cost_is_being_paid(&self) -> bool {
+        self.items_ahead.is_none() && self.previewed.is_none()
     }
 }
 
@@ -4162,20 +4172,13 @@ impl ActionHost for World {
                 {
                     continue;
                 }
-                // CR 107.5, 107.6. The first symbol decides: {T} makes a later {Q} payable. In a
-                // cost with too many symbols each has to be payable now.
+                // CR 107.5, 107.6, 118.3. Only a {Q} of the cost can untap a source for its {T}, and
+                // only a permanent can pay either. Everything else the search for a payment decides.
                 let own = casting::OwnSymbols::of(object, &a.cost);
-                let mut symbols = a
-                    .cost
-                    .iter()
-                    .filter(|c| matches!(c, CostAST::TapSource | CostAST::UntapSource))
-                    .take(if own.over_limit() { usize::MAX } else { 1 });
-                if symbols.any(|symbol| {
-                    perm.is_none_or(|p| p.status().tapped == (*symbol == CostAST::TapSource))
-                }) {
+                if own.is_due() && perm.is_none_or(|p| p.status().tapped && !own.untaps()) {
                     continue;
                 }
-                if !self.activatable(&req, &a) {
+                if !self.activatable(&req) {
                     continue;
                 }
                 out.push(AbilityCandidate {

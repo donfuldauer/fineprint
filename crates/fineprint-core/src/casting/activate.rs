@@ -37,8 +37,8 @@
 //! second group of CR 601.2h.
 //!
 //! While the source's own {T} or {Q} is unpaid ([`OwnSymbols`]), a pick that taps leaves the
-//! source out, and a pick that moves permanents lists it last. If it is picked, its symbols are
-//! paid immediately before it moves (CR 601.2h; `docs/DECISIONS.md`, "#385"). A cost with more
+//! source out, and a pick that moves permanents lists it last, also once they are paid. If it is
+//! picked, its unpaid symbols are paid immediately before it moves (CR 601.2h; `docs/DECISIONS.md`, "#385"). A cost with more
 //! than `MAX_EARLY_SYMBOLS` of them pays each when its item comes, never earlier.
 //!
 //! # Determinism
@@ -49,13 +49,16 @@
 
 use fineprint_base::hash::Digest;
 use fineprint_base::ids::{ObjectId, PlayerId};
-use fineprint_dsl::ability::{ActivationLimit, ActivationTiming, CostAST};
+use fineprint_dsl::ability::{ActivationLimit, ActivationTiming, CostAST, Layer};
 use fineprint_dsl::expr::{ObjectSelectorAST, ValueExpressionAST, Zone};
+use fineprint_dsl::mana::ManaCostDSL;
 
+use super::assign::{self, enter_composite, foraged, take_turn};
 use super::{
-    AnnounceOutcome, CastKind, CastRequest, CastState, CastStep, CostBasis, LockedCost,
+    AnnounceOutcome, CastKind, CastRequest, CastState, CastStep, CostBasis, ItemsAhead, LockedCost,
     ManaActivation, ManaComponent, ManaPart, PayError, PayOutcome, PayState, PayStopReason,
-    Proposal, ReductionStep, StopReason, announce_with, determine_total_cost, pay_total_cost,
+    PickRule, Proposal, ReductionStep, StopReason, announce_with, determine_total_cost,
+    pay_total_cost,
 };
 use crate::actions::TimingContext;
 use crate::choice::{ChoiceContext, ChoiceError, Interrupt};
@@ -313,9 +316,96 @@ impl OwnSymbols {
         }
     }
 
-    /// Whether the cost lists more than [`MAX_EARLY_SYMBOLS`], so that none is paid early.
-    pub(crate) fn over_limit(&self) -> bool {
-        self.over_limit
+    /// Whether these are the symbols of `source`.
+    pub(crate) fn is_of(&self, source: ObjectId) -> bool {
+        self.source == source
+    }
+
+    /// Whether a {Q} is among them, unpaid.
+    pub(crate) fn untaps(&self) -> bool {
+        self.due.contains(&CostAction::Untap)
+    }
+
+    /// The unpaid symbols, in listed order.
+    pub(super) fn unpaid(&self) -> &[CostAction] {
+        &self.due
+    }
+
+    /// Whether the next listed item `symbol` was paid early.
+    pub(super) fn was_paid_early(&self, symbol: &CostAction) -> bool {
+        self.early.contains(symbol)
+    }
+
+    /// Numbers that are equal for two payments of the same symbols if they are equally far.
+    pub(super) fn progress(&self) -> Vec<u64> {
+        let number = |symbol: &CostAction| u64::from(*symbol == CostAction::Untap);
+        let mut out = vec![usize_to_u64(self.due.len()), usize_to_u64(self.early.len())];
+        out.extend(self.early.iter().chain(&self.last_paid).map(number));
+        out
+    }
+
+    /// Where the source comes among the candidates of a pick with `action` (CR 601.2h, 118.3).
+    /// `payable`: whether it can pay a symbol now.
+    ///
+    /// While a symbol is unpaid, the source comes last in a pick that moves permanents, and is left
+    /// out of one that taps, because it has to pay the symbol itself. Afterwards it comes last where
+    /// the pick would use it up: another object may do. A cost without symbols lists it by id, and
+    /// one with more than [`MAX_EARLY_SYMBOLS`] never pays them early.
+    pub(super) fn place(
+        &self,
+        action: &CostAction,
+        payable: impl FnOnce(&CostAction) -> bool,
+    ) -> Place {
+        if moves(action) && !self.over_limit && self.is_due() {
+            return Place::OnceSymbolsArePaid;
+        }
+        if uses_up(action) || moves(action) && self.is_due() {
+            if self.ready_again() {
+                return Place::Last;
+            }
+            if self.due.first().is_some_and(payable) {
+                return Place::LeftOut;
+            }
+        }
+        if moves(action) && !self.over_limit && self.first.is_some() {
+            return Place::Last;
+        }
+        Place::ById
+    }
+
+    /// `ids`, among them the source where [`OwnSymbols::place`] puts it. For a list that no
+    /// selector decides, so that the source is in it whether its symbols are paid or not.
+    pub(super) fn placed<S: CostHost>(
+        &self,
+        state: &S,
+        player: PlayerId,
+        action: &CostAction,
+        mut ids: Vec<ObjectId>,
+    ) -> Vec<ObjectId> {
+        let payable = |symbol: &CostAction| symbol_payable(state, player, self.source, symbol);
+        let place = self.place(action, payable);
+        if place != Place::ById
+            && let Some(index) = ids.iter().position(|id| *id == self.source)
+        {
+            ids.remove(index);
+            if place != Place::LeftOut {
+                ids.push(self.source);
+            }
+        }
+        ids
+    }
+
+    /// Whether the source can pay all its unpaid symbols now, one after the other (CR 118.3).
+    pub(super) fn payable_now<S: CostHost>(&self, state: &S, player: PlayerId) -> bool {
+        let alternate = self.due.windows(2).all(|pair| match pair {
+            [a, b] => a != b,
+            _ => true,
+        });
+        alternate
+            && self
+                .due
+                .first()
+                .is_none_or(|symbol| symbol_payable(state, player, self.source, symbol))
     }
 
     /// Whether all symbols are paid and left the source ready for the first of them again, as
@@ -325,7 +415,7 @@ impl OwnSymbols {
     }
 
     /// The listed item `symbol` is paid now.
-    fn paid(&mut self, symbol: &CostAction) {
+    pub(super) fn paid(&mut self, symbol: &CostAction) {
         remove_first(&mut self.due, symbol);
         self.last_paid = Some(symbol.clone());
     }
@@ -338,7 +428,8 @@ impl OwnSymbols {
 
     /// The payments due immediately before `action` is performed on `objects`: every unpaid
     /// symbol if that moves the source, which can't be tapped or untapped afterwards. They count
-    /// as paid from now on. Nothing if the cost is [`OwnSymbols::over_limit`].
+    /// as paid from now on. Nothing if the cost lists more than
+    /// [`MAX_EARLY_SYMBOLS`].
     pub(crate) fn pay_early(
         &mut self,
         action: &CostAction,
@@ -355,9 +446,22 @@ impl OwnSymbols {
     }
 
     /// Whether the listed item `symbol` was paid early. Each early payment covers one item.
-    fn skip(&mut self, symbol: &CostAction) -> bool {
+    pub(super) fn skip(&mut self, symbol: &CostAction) -> bool {
         remove_first(&mut self.early, symbol)
     }
+}
+
+/// Where the source comes among the candidates of a pick.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Place {
+    /// By its id, like any other object.
+    ById,
+    /// After all others.
+    Last,
+    /// Not at all.
+    LeftOut,
+    /// After all others, if its symbols can be paid now and it fits once they are.
+    OnceSymbolsArePaid,
 }
 
 /// Removes the first `item` of `list`; whether there was one.
@@ -368,13 +472,14 @@ fn remove_first(list: &mut Vec<CostAction>, item: &CostAction) -> bool {
 
 /// Whether `action` moves its objects to another zone (CR 701.21a, 701.13a, 400.3). An EXILE
 /// counts whatever zone it names, because its filter can list the battlefield too.
-fn moves(action: &CostAction) -> bool {
+pub(super) fn moves(action: &CostAction) -> bool {
     matches!(
         action,
         CostAction::Sacrifice
             | CostAction::ReturnToHand
             | CostAction::Exile { .. }
             | CostAction::PutInLibrary { .. }
+            | CostAction::Behold { exile: true }
     )
 }
 
@@ -464,6 +569,55 @@ pub trait CostHost {
 
     /// Makes [`CostHost::apply`] act at once from now on. Called on scratch copies.
     fn act_at_once(&mut self) {}
+
+    /// What decides, besides the selector of `item`, which objects pay it. `payer` is the spell or
+    /// ability whose cost is paid. `earlier` counts the items before it that pick with an equal
+    /// selector: each has its own announced sacrifice.
+    fn pick_rule(
+        &self,
+        _player: PlayerId,
+        _payer: ObjectId,
+        _source: ObjectId,
+        _item: &CostAST,
+        _earlier: &dyn Fn() -> usize,
+    ) -> PickRule {
+        PickRule::Any
+    }
+
+    /// The permanents that change which objects match a selector if a cost moves them: one with a
+    /// static ability that changes characteristics up to `top` of others, the last layer the
+    /// selector reads (CR 613). `None` (the default, always safe) if paying can change more than
+    /// that, apart from the status and the counters of an object itself: the search for an
+    /// assignment then looks at scratch boards.
+    fn movers(&self, _player: PlayerId, _top: Layer) -> Option<Vec<ObjectId>> {
+        None
+    }
+
+    /// Whether an effect may replace what a cost does to an object, so that it can stay where it is
+    /// or as it is (CR 118.11).
+    fn payments_are_replaced(&self) -> bool {
+        false
+    }
+
+    /// Whether `object` is tapped. Only the objects of the lists of this trait are asked about.
+    fn is_tapped(&self, _object: ObjectId) -> bool {
+        false
+    }
+
+    /// How many counters of `kind` are on `object` (CR 122.1).
+    fn counters_on(&self, _object: ObjectId, _kind: &str) -> i64 {
+        0
+    }
+
+    /// A copy of the state in which every tapped permanent of `player` is untapped and every
+    /// untapped one tapped, to see which selectors read the status. `None` (the default) if the
+    /// host can't make one: they are then taken not to.
+    fn with_status_changed(&self, _player: PlayerId) -> Option<Self>
+    where
+        Self: Sized,
+    {
+        None
+    }
 
     /// Evaluates a cost amount; `None` when it cannot be evaluated. The result may be negative
     /// (loyalty deltas); every other node treats a negative or `None` amount as unpayable.
@@ -867,7 +1021,7 @@ fn net_loyalty_payable<H: CostHost>(
 
 /// CR 606.5: the sum of every LOYALTY delta in `items`, recursing into COMPOSITE; `Some(0)` when
 /// there is none; `None` if a delta can't be evaluated or the sum overflows.
-fn loyalty_net<H: CostHost>(
+pub(super) fn loyalty_net<H: CostHost>(
     host: &H,
     player: PlayerId,
     source: ObjectId,
@@ -881,7 +1035,7 @@ fn loyalty_net<H: CostHost>(
 }
 
 /// Whether `node` is or contains a LOYALTY node.
-fn has_loyalty(node: &CostAST) -> bool {
+pub(super) fn has_loyalty(node: &CostAST) -> bool {
     match node {
         CostAST::Loyalty { .. } => true,
         CostAST::Composite { costs } => costs.iter().any(has_loyalty),
@@ -1018,6 +1172,33 @@ impl<S: PayState + CostHost> PayState for LoyaltyMerge<S> {
 
     fn cost_is_late(&self, player: PlayerId, item: &CostAST) -> bool {
         self.inner.cost_is_late(player, item)
+    }
+
+    // The items ahead leave LOYALTY out, so they are the same with and without the merge.
+    fn begin_items(&mut self, player: PlayerId, stack_object: ObjectId, items: &[&CostAST]) {
+        self.inner.begin_items(player, stack_object, items);
+    }
+
+    fn items_ahead(&self) -> Option<&ItemsAhead> {
+        self.inner.items_ahead()
+    }
+
+    fn set_items_ahead(&mut self, ahead: Option<ItemsAhead>) {
+        self.inner.set_items_ahead(ahead);
+    }
+
+    fn pool_pays_items(
+        &self,
+        player: PlayerId,
+        stack_object: ObjectId,
+        items: &[&CostAST],
+    ) -> bool {
+        let rest: Vec<CostAST> = items
+            .iter()
+            .filter_map(|item| strip_loyalty(item))
+            .collect();
+        let rest: Vec<&CostAST> = rest.iter().collect();
+        self.inner.pool_pays_items(player, stack_object, &rest)
     }
 
     fn pay_cost_item(
@@ -1185,8 +1366,10 @@ pub fn cost_node_is_late(node: &CostAST) -> bool {
 
 /// Pays ONE non-mana cost node (REQ-DSL-007; CR 601.2h, 118.3). The host's
 /// [`PayState::pay_cost_item`] delegates here. Object selection is deterministic: "pick k"
-/// takes the `k` lowest ids of [`CostHost::eligible`], the source last while its own {T} or {Q}
-/// is unpaid. Zero amounts are payable and do nothing (CR 118.5, 118.3b).
+/// takes the `k` lowest ids of [`CostHost::eligible`], the source last if the cost has its own {T}
+/// or {Q}. If those leave a later item without its objects, the picks are those of the first
+/// assignment that pays everything still ahead (see [`PayState::items_ahead`]; the parts of a
+/// `COMPOSITE` always count). Zero amounts are payable and do nothing (CR 118.5, 118.3b).
 ///
 /// # Errors
 /// [`PayError::Unpayable`] when the node cannot be paid in full (CR 118.3);
@@ -1201,7 +1384,15 @@ pub fn pay_cost_node<S: CostHost + PayState>(
 ) -> Result<ManaActivation, PayError> {
     let saved = state.clone();
     let (mut own, tracked) = symbols_for(state, source, std::slice::from_ref(node));
-    let result = pay_node(state, player, source, node, &mut own);
+    let untouched = own.clone();
+    let mut result = pay_node(state, player, source, node, &mut own);
+    if result.is_err() && matches!(node, CostAST::Composite { .. }) && saved.items_ahead().is_none()
+    {
+        // The first picks don't pay all parts; others may.
+        *state = saved.clone();
+        own = untouched;
+        result = assign::pay_composite_assigned(state, player, source, node, &mut own);
+    }
     if result.is_err() {
         *state = saved;
     } else if tracked {
@@ -1222,7 +1413,7 @@ fn symbols_for<S: CostHost>(state: &S, source: ObjectId, costs: &[CostAST]) -> (
 }
 
 /// The payment of one node, without the restore-on-error wrapper.
-fn pay_node<S: CostHost + PayState>(
+pub(super) fn pay_node<S: CostHost + PayState>(
     state: &mut S,
     player: PlayerId,
     source: ObjectId,
@@ -1230,6 +1421,7 @@ fn pay_node<S: CostHost + PayState>(
     own: &mut OwnSymbols,
 ) -> Result<ManaActivation, PayError> {
     let done = ManaActivation::default();
+    let planned = assign::planned(state, player, node)?;
     match node {
         CostAST::PayMana { .. } => Err(PayError::Illegal(
             "PAY_MANA is part of the mana cost and is never paid as a cost node".to_owned(),
@@ -1267,7 +1459,8 @@ fn pay_node<S: CostHost + PayState>(
         // CR 701.26a, 118.3 (302.6 does not restrict tapping other objects).
         CostAST::TapObjects { selector, count } => {
             let k = count_amount(state, player, source, count)?;
-            pick_and_apply(state, player, source, &CostAction::Tap, selector, k, own)
+            let action = CostAction::Tap;
+            pick_and_apply(state, player, source, &action, selector, k, planned, own)
         }
         // CR 701.21a.
         CostAST::Sacrifice { selector, count } => {
@@ -1279,6 +1472,7 @@ fn pay_node<S: CostHost + PayState>(
                 &CostAction::Sacrifice,
                 selector,
                 k,
+                planned,
                 own,
             )
         }
@@ -1292,7 +1486,7 @@ fn pay_node<S: CostHost + PayState>(
             let random = *random == Some(true);
             let action = CostAction::Discard { random };
             if !random {
-                return pick_and_apply(state, player, source, &action, selector, k, own);
+                return pick_and_apply(state, player, source, &action, selector, k, planned, own);
             }
             if k == 0 {
                 return Ok(done);
@@ -1323,14 +1517,18 @@ fn pay_node<S: CostHost + PayState>(
             let mut paid = match (count, min_total_mv) {
                 (Some(c), None) => {
                     let k = count_amount(state, player, source, c)?;
-                    pick_and_apply(state, player, source, &action, selector, k, own)?
+                    pick_and_apply(state, player, source, &action, selector, k, planned, own)?
                 }
                 (None, Some(mv)) => {
                     let n = count_amount(state, player, source, mv)?;
                     let from = Some(selector);
-                    let enough = |ids: &[ObjectId]| reach_total_mv(state, ids, n).is_ok();
-                    let order = candidates(state, player, source, &action, from, own, enough);
-                    let chosen = reach_total_mv(state, &order, n)?;
+                    let chosen = if let Some(picked) = planned {
+                        picked
+                    } else {
+                        let enough = |ids: &[ObjectId]| reach_total_mv(state, ids, n).is_ok();
+                        let order = candidates(state, player, source, &action, from, own, enough);
+                        reach_total_mv(state, &order, n)?
+                    };
                     act_on_picked(state, player, source, &action, from, &chosen, own)?
                 }
                 _ => return Err(PayError::Unpayable),
@@ -1349,7 +1547,7 @@ fn pay_node<S: CostHost + PayState>(
                 kind: kind.clone(),
                 amount: a,
             };
-            pick_and_apply(state, player, source, &action, from, 1, own)
+            pick_and_apply(state, player, source, &action, from, 1, planned, own)
         }
         // CR 122.1, 601.2h. Choose the full set before removing any counter.
         CostAST::RemoveSelectedCounters {
@@ -1386,7 +1584,7 @@ fn pay_node<S: CostHost + PayState>(
                 kind: kind.clone(),
                 amount: a,
             };
-            pick_and_apply(state, player, source, &action, on, 1, own)
+            pick_and_apply(state, player, source, &action, on, 1, planned, own)
         }
         // CR 400.3: to its owner's hand.
         CostAST::ReturnManyToHand { selector, count } => {
@@ -1398,6 +1596,7 @@ fn pay_node<S: CostHost + PayState>(
                 &CostAction::ReturnToHand,
                 selector,
                 k,
+                planned,
                 own,
             )
         }
@@ -1416,6 +1615,7 @@ fn pay_node<S: CostHost + PayState>(
                 },
                 selector,
                 1,
+                planned,
                 own,
             )?;
             // CR 734.1. This move survives reversal of a later payment.
@@ -1429,6 +1629,7 @@ fn pay_node<S: CostHost + PayState>(
             &CostAction::ReturnToHand,
             selector,
             1,
+            planned,
             own,
         ),
         // CR 701.20a-b: the card stays where it is.
@@ -1439,6 +1640,7 @@ fn pay_node<S: CostHost + PayState>(
             &CostAction::Behold { exile: *exile },
             selector,
             1,
+            planned,
             own,
         ),
         CostAST::RevealMany { selector, count } => {
@@ -1450,11 +1652,13 @@ fn pay_node<S: CostHost + PayState>(
                 &CostAction::Reveal,
                 selector,
                 required,
+                planned,
                 own,
             )
         }
         CostAST::Reveal { selector } => {
-            pick_and_apply(state, player, source, &CostAction::Reveal, selector, 1, own)
+            let action = CostAction::Reveal;
+            pick_and_apply(state, player, source, &action, selector, 1, planned, own)
         }
         // CR 701.59a-b: exile cards from the graveyard with total mana value n or greater.
         CostAST::CollectEvidence { n } => {
@@ -1462,8 +1666,12 @@ fn pay_node<S: CostHost + PayState>(
             let action = CostAction::Exile {
                 zone: Zone::Graveyard,
             };
-            let eligible = sorted(state.eligible(player, source, &action, None));
-            let chosen = reach_total_mv(state, &eligible, n)?;
+            let chosen = if let Some(picked) = planned {
+                picked
+            } else {
+                let eligible = sorted(state.eligible(player, source, &action, None));
+                reach_total_mv(state, &eligible, n)?
+            };
             if chosen.is_empty() {
                 return Ok(done);
             }
@@ -1478,14 +1686,17 @@ fn pay_node<S: CostHost + PayState>(
             &CostAction::Detach,
             &ObjectSelectorAST::Ref(object.clone()),
             1,
+            planned,
             own,
         ),
         // CR 601.2b. Only the announced branch may enter payment.
         CostAST::PayOneOf { .. } => Err(PayError::Unpayable),
         CostAST::Forage => {
-            let action = CostAction::Exile {
-                zone: Zone::Graveyard,
-            };
+            if let Some(picked) = planned {
+                let action = foraged(picked.len());
+                return act_on_picked(state, player, source, &action, None, &picked, own);
+            }
+            let action = foraged(3);
             let graveyard = sorted(state.eligible(player, source, &action, None));
             if let Some(three) = graveyard.get(..3) {
                 return apply(state, player, source, &action, three);
@@ -1498,14 +1709,8 @@ fn pay_node<S: CostHost + PayState>(
         }
         // CR 701.67a-b.
         CostAST::Waterbend { mana } => {
-            let component = CostBasis::from_mana_cost(Some(mana), None, &[], Vec::new())
-                .ok()
-                .and_then(|b| match b.mana {
-                    ManaPart::Payable(c) if b.life_payment == 0 => Some(c),
-                    _ => None,
-                })
-                .ok_or(PayError::Unpayable)?;
-            waterbend(state, player, source, &component, own)
+            let component = waterbend_component(mana)?;
+            waterbend(state, player, source, &component, planned, own)
         }
         // CR 606.4, 606.6.
         CostAST::Loyalty { delta } => {
@@ -1518,6 +1723,17 @@ fn pay_node<S: CostHost + PayState>(
         // CR 601.2h, 606.5, 118.3: all or nothing.
         CostAST::Composite { costs } => pay_composite(state, player, source, costs, own),
     }
+}
+
+/// The mana of a WATERBEND item.
+pub(super) fn waterbend_component(mana: &ManaCostDSL) -> Result<ManaComponent, PayError> {
+    CostBasis::from_mana_cost(Some(mana), None, &[], Vec::new())
+        .ok()
+        .and_then(|b| match b.mana {
+            ManaPart::Payable(c) if b.life_payment == 0 => Some(c),
+            _ => None,
+        })
+        .ok_or(PayError::Unpayable)
 }
 
 /// One part of a COMPOSITE in payment order.
@@ -1567,10 +1783,12 @@ fn pay_composite<S: CostHost + PayState>(
 ) -> Result<ManaActivation, PayError> {
     let parts = composite_parts(state, player, source, costs).ok_or(PayError::Unpayable)?;
     let mut done = ManaActivation::default();
+    enter_composite(state, costs);
     for part in parts {
         match part {
             Part::LoyaltyNet(d) => pay_loyalty(state, player, source, d)?,
             Part::Node(node) => {
+                take_turn(state, &node);
                 let paid = pay_node(state, player, source, &node, own)?;
                 done.library_touching |= paid.library_touching;
             }
@@ -1599,6 +1817,16 @@ pub(crate) fn pay_composite_with_choices<S: CostHost + PayState>(
     if !tracked {
         state.set_own_symbols(Some(own));
     }
+    // The parts are ahead by themselves if nothing larger is being paid.
+    let alone = state.items_ahead().is_none();
+    if alone {
+        let whole = CostAST::Composite {
+            costs: costs.to_vec(),
+        };
+        state.begin_items(player, stack_object, &[&whole]);
+    } else {
+        enter_composite(state, costs);
+    }
     let mut done = ManaActivation::default();
     for part in parts {
         let paid = match part {
@@ -1610,6 +1838,7 @@ pub(crate) fn pay_composite_with_choices<S: CostHost + PayState>(
                 pay_loyalty(state, player, source, d).map(|()| ManaActivation::default())
             }
             Part::Node(node) => {
+                take_turn(state, &node);
                 state.pay_cost_item_with_choices(ctx, player, stack_object, &node)?
             }
         };
@@ -1624,12 +1853,15 @@ pub(crate) fn pay_composite_with_choices<S: CostHost + PayState>(
     if !tracked {
         state.set_own_symbols(outer);
     }
+    if alone {
+        state.set_items_ahead(None);
+    }
     Ok(Ok(done))
 }
 
 /// CR 606.4, 606.6: adds `d` loyalty counters to the source (a negative `d` removes them, which
 /// needs at least `-d` counters).
-fn pay_loyalty<S: CostHost>(
+pub(super) fn pay_loyalty<S: CostHost>(
     state: &mut S,
     player: PlayerId,
     source: ObjectId,
@@ -1648,20 +1880,29 @@ fn pay_loyalty<S: CostHost>(
 }
 
 /// CR 701.67a-b: the pool pays as much as it can; each generic mana it can't pay is paid by
-/// tapping an untapped artifact or creature (lowest ids first). Colored, colorless and snow mana
-/// can never be paid by tapping.
+/// tapping an untapped artifact or creature (lowest ids first, or those `planned` for the rest of
+/// the cost). Colored, colorless and snow mana can never be paid by tapping.
 fn waterbend<S: CostHost + PayState>(
     state: &mut S,
     player: PlayerId,
     source: ObjectId,
     component: &ManaComponent,
+    planned: Option<Vec<ObjectId>>,
     own: &OwnSymbols,
 ) -> Result<ManaActivation, PayError> {
     let purpose = state.purpose(player, source);
-    let mut tappers = sorted(state.waterbend_tappers(player));
-    leave_for_symbol(state, player, own, &mut tappers);
-    let max_taps = component.generic.min(usize_to_u64(tappers.len()));
     let mut taps: u64 = 0;
+    let tappers = match planned {
+        Some(picked) => {
+            taps = usize_to_u64(picked.len());
+            picked
+        }
+        None => {
+            let tappers = sorted(state.waterbend_tappers(player));
+            own.placed(state, player, &CostAction::Tap, tappers)
+        }
+    };
+    let max_taps = component.generic.min(usize_to_u64(tappers.len()));
     let plan = loop {
         let mut rest = *component;
         rest.generic = component.generic.saturating_sub(taps);
@@ -1707,7 +1948,7 @@ fn reach_total_mv<S: CostHost>(
 
 /// CR 107.5, 107.6, 701.26a-b: {T} / {Q} on the source itself. Nothing is left to do if it was
 /// paid early.
-fn source_action<S: CostHost>(
+pub(super) fn source_action<S: CostHost>(
     state: &mut S,
     player: PlayerId,
     source: ObjectId,
@@ -1752,40 +1993,14 @@ fn listed<S: CostHost>(
     })
 }
 
-/// CR 601.2h: takes the source out of `ids` while it can pay its next own symbol, for which the
-/// pick would use it up. Once all are paid and it is ready for the first again, it comes last: a
-/// later part of the cost may need it more than another object.
-fn leave_for_symbol<S: CostHost>(
-    state: &S,
-    player: PlayerId,
-    own: &OwnSymbols,
-    ids: &mut Vec<ObjectId>,
-) {
-    if own.ready_again() {
-        if let Some(index) = ids.iter().position(|id| *id == own.source) {
-            ids.remove(index);
-            ids.push(own.source);
-        }
-    } else if own
-        .due
-        .first()
-        .is_some_and(|symbol| symbol_payable(state, player, own.source, symbol))
-    {
-        ids.retain(|id| *id != own.source);
-    }
-}
-
 /// The candidates of a pick in the order in which defaults and automatic payment take them: the
 /// one rule for offers, previews and payment, also inside COMPOSITE (CR 601.2h, 118.3).
 ///
-/// Ascending ids, except that the source comes last once "{T}, {Q}" is paid
-/// ([`leave_for_symbol`]), and while an own {T} or {Q} is unpaid:
-/// - a pick that taps leaves it out ([`leave_for_symbol`]);
-/// - a pick that moves permanents lists it last, and only if all its unpaid symbols can be paid
-///   now and it fits the pick once they are, which one scratch copy finds out. If the others are
-///   `enough`, it is left out unchecked: the pick would not get to it. With more than
-///   [`MAX_EARLY_SYMBOLS`] symbols it is left out as for a pick that taps.
-fn candidates<S: CostHost + Clone>(
+/// Ascending ids, the source where [`OwnSymbols::place`] puts it. While an own {T} or {Q} is
+/// unpaid, a pick that moves permanents lists it only if all its unpaid symbols can be paid now
+/// and it fits the pick once they are, which one scratch copy finds out. If the others are
+/// `enough`, it is left out unchecked: the pick would not get to it.
+pub(super) fn candidates<S: CostHost + Clone>(
     state: &S,
     player: PlayerId,
     source: ObjectId,
@@ -1795,22 +2010,22 @@ fn candidates<S: CostHost + Clone>(
     enough: impl FnOnce(&[ObjectId]) -> bool,
 ) -> Vec<ObjectId> {
     let mut ids = listed(state, player, source, action, selector);
-    if moves(action) && own.is_due() && !own.over_limit {
-        ids.retain(|id| *id != own.source);
-        if enough(&ids) {
-            return ids;
-        }
-        let mut scratch = state.clone();
-        scratch.act_at_once();
-        let paid = own.due.iter().all(|symbol| {
-            symbol_payable(&scratch, player, own.source, symbol)
-                && apply(&mut scratch, player, own.source, symbol, &[own.source]).is_ok()
-        });
-        if paid && listed(&scratch, player, source, action, selector).contains(&own.source) {
-            ids.push(own.source);
-        }
-    } else if uses_up(action) || moves(action) && own.is_due() {
-        leave_for_symbol(state, player, own, &mut ids);
+    let payable = |symbol: &CostAction| symbol_payable(state, player, own.source, symbol);
+    if own.place(action, payable) != Place::OnceSymbolsArePaid {
+        return own.placed(state, player, action, ids);
+    }
+    ids.retain(|id| *id != own.source);
+    if enough(&ids) {
+        return ids;
+    }
+    let mut scratch = state.clone();
+    scratch.act_at_once();
+    let paid = own.due.iter().all(|symbol| {
+        symbol_payable(&scratch, player, own.source, symbol)
+            && apply(&mut scratch, player, own.source, symbol, &[own.source]).is_ok()
+    });
+    if paid && listed(&scratch, player, source, action, selector).contains(&own.source) {
+        ids.push(own.source);
     }
     ids
 }
@@ -1846,6 +2061,11 @@ pub(crate) fn still_payable<S: CostHost>(
 }
 
 /// CR 118.3: performs `action` on the first `k` [`candidates`]; unpayable if there are fewer.
+/// `planned`: on these instead, which leave the rest of the cost payable.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the parts of one cost item and of its payment"
+)]
 fn pick_and_apply<S: CostHost + Clone>(
     state: &mut S,
     player: PlayerId,
@@ -1853,12 +2073,16 @@ fn pick_and_apply<S: CostHost + Clone>(
     action: &CostAction,
     selector: &ObjectSelectorAST,
     k: u64,
+    planned: Option<Vec<ObjectId>>,
     own: &mut OwnSymbols,
 ) -> Result<ManaActivation, PayError> {
     if k == 0 {
         return Ok(ManaActivation::default());
     }
     let from = Some(selector);
+    if let Some(picked) = planned {
+        return act_on_picked(state, player, source, action, from, &picked, own);
+    }
     let k = u64_to_usize(k)?;
     let enough = |ids: &[ObjectId]| ids.len() >= k;
     let order = candidates(state, player, source, action, from, own, enough);
@@ -1868,7 +2092,7 @@ fn pick_and_apply<S: CostHost + Clone>(
 
 /// Performs `action` on the picked objects. If the source is among them and moves, its unpaid own
 /// symbols are paid immediately before (CR 601.2h), and what was picked must still be there.
-fn act_on_picked<S: CostHost>(
+pub(super) fn act_on_picked<S: CostHost>(
     state: &mut S,
     player: PlayerId,
     source: ObjectId,
@@ -1895,7 +2119,7 @@ fn act_on_picked<S: CostHost>(
 }
 
 /// [`CostHost::apply`], every host error made [`PayError::Unpayable`].
-fn apply<S: CostHost>(
+pub(super) fn apply<S: CostHost>(
     state: &mut S,
     player: PlayerId,
     source: ObjectId,
@@ -1921,12 +2145,19 @@ fn adjust<S: CostHost>(
 }
 
 /// A non-negative amount as `i64`; `None` or negative is unpayable.
-fn signed_amount<S: CostHost>(
+pub(super) fn signed_amount<S: CostHost>(
     state: &S,
     player: PlayerId,
     source: ObjectId,
     expr: &ValueExpressionAST,
 ) -> Result<i64, PayError> {
+    if let ValueExpressionAST::Literal(a) = expr {
+        return if *a >= 0 {
+            Ok(*a)
+        } else {
+            Err(PayError::Unpayable)
+        };
+    }
     match state.amount(player, source, expr) {
         Some(a) if a >= 0 => Ok(a),
         _ => Err(PayError::Unpayable),
@@ -1934,7 +2165,7 @@ fn signed_amount<S: CostHost>(
 }
 
 /// A non-negative amount as `u64`; `None` or negative is unpayable.
-fn count_amount<S: CostHost>(
+pub(super) fn count_amount<S: CostHost>(
     state: &S,
     player: PlayerId,
     source: ObjectId,
@@ -1945,7 +2176,7 @@ fn count_amount<S: CostHost>(
 }
 
 /// Ascending, without duplicates (R3: a stable order, whatever the host returned).
-fn sorted(mut ids: Vec<ObjectId>) -> Vec<ObjectId> {
+pub(super) fn sorted(mut ids: Vec<ObjectId>) -> Vec<ObjectId> {
     ids.sort();
     ids.dedup();
     ids
