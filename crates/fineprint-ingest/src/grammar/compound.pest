@@ -4,7 +4,7 @@
 
 // Whole-clause shapes of triggered and activated abilities, chapters included. Like the rules of
 // clauses.pest, each one covers its complete text up to a sentence boundary.
-compound_effect = _{ lasting_quote | priced_search | linked_entry | linked_forms | linked_yard | linked_hand | hand_imprint | discard_burst | yard_pick | basic_type_search | source_copy | discard_unless | milestone_trigger | created_trigger | fetched_land | other_counter | exact_sweep | yard_cast_grant | gaze_exile | surveil_recall | gain_energy | paired_counters | discard_tally | mirrored_form | color_gate | search_cast | spell_choice | typed_entry | owned_return | timed_discount | sorted_impulse | opponent_toll | type_spread | tribe_grant | counter_strike | history_return | colored_recall | half_library | joint_return | burn_them | bottom_exile | entry_form | counter_tokens | yard_choice | land_trade | bounce_bonus | random_impulse | postponed_theft | attack_wave | colored_yards | bounded_purge | repeated_entry | sized_lock }
+compound_effect = _{ stored_choice | offered_form | lasting_quote | priced_search | linked_entry | linked_forms | linked_yard | linked_hand | hand_imprint | discard_burst | yard_pick | basic_type_search | source_copy | discard_unless | milestone_trigger | created_trigger | fetched_land | other_counter | exact_sweep | yard_cast_grant | gaze_exile | surveil_recall | gain_energy | paired_counters | discard_tally | mirrored_form | color_gate | search_cast | spell_choice | typed_entry | owned_return | timed_discount | sorted_impulse | opponent_toll | type_spread | tribe_grant | counter_strike | history_return | colored_recall | half_library | joint_return | burn_them | bottom_exile | entry_form | counter_tokens | yard_choice | land_trade | bounce_bonus | random_impulse | postponed_theft | attack_wave | colored_yards | bounded_purge | repeated_entry | sized_lock }
 
 a_an = _{ "an " | "a " }
 literal_price = @{ "{" ~ ASCII_DIGIT+ ~ "}" }
@@ -32,6 +32,10 @@ counter_strike = { "you may remove a counter from " ~ ("~" | "it" | "him" | "her
 
 yard_pick = { "you may return " ~ a_an ~ spell_kind ~ " card or " ~ a_an ~ spell_kind ~ " card from your graveyard to your hand" ~ clause_end }
 basic_type_search = { "that player may search their library for a land card with a basic land type, put it onto the battlefield" ~ " tapped"? ~ ", then shuffle" ~ clause_end }
+// CR 607.2d. The choice of an ability that other abilities of the object read.
+stored_choice = { choose_word ~ &("."? ~ EOI) }
+offered_form = { "you may pay " ~ (!". " ~ ANY)+ ~ ". when you do, put " ~ (!". " ~ ANY)+ ~ offered_type ~ clause_end }
+offered_type = { ". it becomes " ~ a_an ~ word ~ " in addition to its other types" }
 source_copy = { "copy ~" ~ new_targets? ~ clause_end }
 discard_unless = { "discard " ~ quantity ~ " cards unless you discard " ~ a_an ~ spell_kind ~ " card or " ~ a_an ~ spell_kind ~ " card with " ~ static_keyword ~ clause_end }
 

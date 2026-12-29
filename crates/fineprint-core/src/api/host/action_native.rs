@@ -175,6 +175,41 @@ impl World {
         Ok(())
     }
 
+    // CR 607.2d. A permanent keeps the word that one of its triggered abilities chose, where
+    // its other abilities find an entry choice. CR 400.7: one that left has nothing to keep.
+    fn store_word(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        params: &std::collections::BTreeMap<String, serde_json::Value>,
+    ) -> Result<(), Interrupt> {
+        use crate::memory::ChoiceValue as Stored;
+        use fineprint_dsl::choice::ChoiceKind;
+        let spec: fineprint_dsl::choice::ChoiceSpec =
+            serde_json::from_value(params.get("choice").ok_or_else(invalid)?.clone())
+                .map_err(|_| invalid())?;
+        let key = params
+            .get("store")
+            .and_then(|v| v.as_str())
+            .ok_or_else(invalid)?;
+        let stored: fn(String) -> Stored = match (spec.kind, key) {
+            (ChoiceKind::CardName, "chosenName") => Stored::CardName,
+            (ChoiceKind::Color, "chosenColor") => Stored::Color,
+            (ChoiceKind::CreatureType, "chosenType") => Stored::CreatureType,
+            _ => return Err(invalid()),
+        };
+        let word = effects::choose_word(self, choices, ctx, &spec, ctx.controller)?;
+        if let Some(source) = ctx
+            .source
+            .filter(|id| self.zones.object(*id).is_some_and(|o| o.zone == ZoneId::Battlefield))
+        {
+            self.memories
+                .get_mut_or_default(source)
+                .set_choice(key, stored(word));
+        }
+        Ok(())
+    }
+
     pub(super) fn run_action_native(
         &mut self,
         call: &NativeCall<'_>,
@@ -207,6 +242,9 @@ impl World {
         }
         match id {
             "native.digital" => self.digital_action(&mut out, choices, &ctx, call.params)?,
+            "native.choice.store" if call.params.len() == 2 => {
+                self.store_word(choices, &ctx, call.params)?;
+            }
             "native.game.result" if call.params.len() == 2 => {
                 let win = match call.params.get("outcome").and_then(|v| v.as_str()) {
                     Some("WIN") => true,

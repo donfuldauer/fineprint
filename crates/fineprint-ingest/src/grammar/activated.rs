@@ -1706,6 +1706,14 @@ pub(super) fn spending_groups(text: &str) -> Option<Value> {
             }
             (_, "outlaw" | "outlaws") => "outlaw".into(),
             ("ability", "colorless") => "colorless".into(),
+            // Both qualities belong to the one spell or source.
+            _ if noun.starts_with("colorless ") => {
+                let kind = spending_type(noun.strip_prefix("colorless ")?)?;
+                if !kind.starts_with("subtype:") {
+                    return None;
+                }
+                format!("colorless:{kind}")
+            }
             _ => spending_type(noun)?,
         };
         let tag = format!("{purpose}:{kind}");
@@ -3171,6 +3179,8 @@ pub(super) fn keyword_action(
             "pred":"OWNED_BY","player":{"ref":"CONTROLLER"}}}))
         }
         "goad" => Some(json!({"op":"GOAD","objects":targets.reference(tail)?})),
+        // CR 701.64a.
+        "harness" if tail == "~" => action("HARNESS", json!({"objects":{"ref":"SELF"}})),
         "exert" | "suspect" | "detain" | "airbend" | "heal" => {
             action(&keyword, json!({"objects":targets.reference(tail)?}))
         }

@@ -3649,7 +3649,12 @@ impl World {
                 || tag
                     .strip_prefix("spell:")
                     .or_else(|| tag.strip_prefix("ability:"))
-                    .is_some_and(kind)
+                    .is_some_and(|name| {
+                        kind(name)
+                            || name
+                                .strip_prefix("colorless:")
+                                .is_some_and(|rest| rest.starts_with("subtype:") && kind(rest))
+                    })
         };
         match (
             n.params.get("spendOnly"),
@@ -5570,6 +5575,11 @@ impl World {
         if let Some(view) = self.object(source).or_else(|| self.lki(source)) {
             if view.characteristics.colors.bits() == 0 {
                 purpose.tags.insert("ability:colorless".into());
+                purpose
+                    .tags
+                    .extend(view.characteristics.subtypes.iter().map(|subtype| {
+                        format!("ability:colorless:subtype:{}", subtype.to_ascii_lowercase())
+                    }));
             }
             let creature = view.characteristics.card_types.contains("Creature");
             for subtype in &view.characteristics.subtypes {
@@ -5736,6 +5746,13 @@ impl World {
             }
             if colors.bits() == 0 {
                 purpose.tags.insert("spell:colorless".into());
+                let both = purpose
+                    .tags
+                    .iter()
+                    .filter_map(|tag| tag.strip_prefix("spell:subtype:"))
+                    .map(|subtype| format!("spell:colorless:subtype:{subtype}"))
+                    .collect::<Vec<_>>();
+                purpose.tags.extend(both);
             } else {
                 purpose
                     .tags

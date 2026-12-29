@@ -398,7 +398,7 @@ fn inferred_names(
             || alias.chars().count() < 2
             || !alias
                 .chars()
-                .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '\''))
+                .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '\'' | '&'))
             || !rules.contains(alias)
             || matches!(
                 alias,

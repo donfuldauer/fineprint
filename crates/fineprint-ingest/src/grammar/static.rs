@@ -4251,8 +4251,12 @@ pub(super) fn bind_soulbond(lines: &mut [super::ParsedAbility]) {
 // CR 607.1. A reference to a choice names a unique entry ability on this face.
 pub(super) fn stores_choice(lines: &[super::ParsedAbility], key: &str) -> bool {
     use fineprint_dsl::ability::{AbilityAST, ReplacementOp};
+    use fineprint_dsl::effect::Instruction;
     lines.iter().flat_map(|line|&line.ast).filter(|ability|{
         matches!(ability,AbilityAST::Replacement(a) if matches!(a.replace_with.as_slice(),[ReplacementOp::Choose{store,..}] if store==key))
+            // CR 607.2d. An entry trigger can make the choice as well.
+            || matches!(ability,AbilityAST::Triggered(a) if matches!(a.effect.as_slice(),[Instruction::NativeEffect(n)]
+                if n.id == "native.choice.store" && n.params.get("store").is_some_and(|s| s == key)))
     }).count()==1
 }
 

@@ -120,6 +120,8 @@ pub(super) fn is_effect(rule: Rule) -> bool {
             | Rule::surveil_recall
             | Rule::gain_energy
             | Rule::paired_counters
+            | Rule::stored_choice
+            | Rule::offered_form
             | Rule::discard_tally
             | Rule::mirrored_form
             | Rule::color_gate
@@ -380,10 +382,15 @@ impl Targets {
             }
             // CR 707.10. The copy of a permanent spell becomes a token as it resolves.
             Rule::source_copy => {
-                if !self.event_self {
+                if !self.event_self && !self.source_cast {
                     return None;
                 }
-                self.piece(vocab, &text.replacen("copy ~", "copy it", 1))?
+                // A condition of the trigger hides what "it" means. The name does not need it.
+                let old = (self.event_self, self.immediate_subject);
+                (self.event_self, self.immediate_subject) = (true, true);
+                let steps = self.piece(vocab, &text.replacen("copy ~", "copy it", 1));
+                (self.event_self, self.immediate_subject) = old;
+                steps?
             }
             Rule::discard_unless => {
                 let (head, _) = text.split_once(" unless ")?;
@@ -452,6 +459,32 @@ impl Targets {
                 steps
             }
             // CR 122.1. Both kinds are put on the one recipient.
+            Rule::stored_choice => {
+                if self.event && !self.event_self {
+                    return None;
+                }
+                let mut params = super::replacement::choice(text)?;
+                params.as_object_mut()?.remove("op");
+                vec![
+                    json!({"op":"NATIVE_EFFECT","id":"native.choice.store","version":1,"params":params}),
+                ]
+            }
+            // CR 603.12a. Both sentences after the payment are one reflexive ability.
+            Rule::offered_form => {
+                let (offer, form) = text.split_once(". it becomes ")?;
+                let mut step = self.single(vocab, offer)?;
+                let slots = step["targets"].as_array()?;
+                if step["op"] != "REFLEXIVE_TRIGGER" || slots.len() != 1 || slots[0]["max"] != 1 {
+                    return None;
+                }
+                let (change, chosen) =
+                    self.nested(vocab, &format!("target creature becomes {form}"), false)?;
+                if chosen.len() != 1 {
+                    return None;
+                }
+                step["effect"].as_array_mut()?.extend(change);
+                vec![step]
+            }
             Rule::paired_counters => {
                 let to = child(pair, Rule::paired_recipient)?;
                 let kinds = texts(pair, Rule::kind);
@@ -1158,4 +1191,38 @@ pub(super) fn bind_thrifty(envelope: &mut Value) -> Option<()> {
     }
     envelope["interveningIf"] = thrifty();
     Some(())
+}
+
+/// "∞ — [ability]" (CR 702.186a, 702.186b): the ability is there while the permanent is harnessed.
+/// The host plays the grant itself, as it does for "max speed", and not the keyword macro.
+pub(super) fn infinity(
+    vocab: &RulesVocabulary,
+    id: &str,
+    span: (u32, u32),
+    text: &str,
+    printed: (Option<&str>, Option<&str>),
+) -> Option<fineprint_dsl::ability::AbilityAST> {
+    use fineprint_dsl::ability::AbilityAST;
+    let grant = format!("{id}.infinity");
+    let body = super::semantic::compile(vocab, &grant, span, None, text, printed)?;
+    let elsewhere = body
+        .base()
+        .functions_in
+        .as_deref()
+        .is_some_and(|zones| zones != [fineprint_dsl::expr::Zone::Battlefield]);
+    if elsewhere || matches!(body, AbilityAST::Spell(_)) {
+        return None;
+    }
+    serde_json::from_value(json!({"kind":"STATIC","abilityId":id,"textSpan":span,
+        "condition":{"pred":"HAS_DESIGNATION","kind":"Harnessed"},
+        "effects":[{"type":"CHAR","layer":"6","affected":{"ref":"SELF"},
+            "modification":{"op":"ADD_ABILITY","ability":body}}]}))
+    .ok()
+}
+
+/// Whether `node` is what [`infinity`] makes.
+pub(super) fn is_infinity(node: &fineprint_dsl::ability::AbilityAST) -> bool {
+    use fineprint_dsl::{ability::AbilityAST, expr::PredicateAST};
+    matches!(node, AbilityAST::Static(s)
+        if matches!(&s.base.condition, Some(PredicateAST::HasDesignation { kind }) if kind == "Harnessed"))
 }

@@ -1278,6 +1278,18 @@ fn subject(event: &mut Value, subject: Pair<'_, Rule>) -> Option<Value> {
             rest.as_object_mut()?.remove("zones");
             Some(json!({"op":"OR","conditions":[{"pred":"SAME_AS","ref":"SELF"},rest]}))
         }
+        _ if name.ends_with(" spell you control") => {
+            // Without a zone the event subject matches on the
+            // battlefield and on the stack alike.
+            let mut nouns = subject.into_inner().next()?.into_inner();
+            let (first, second) = (nouns.next()?.as_str(), nouns.next()?.as_str());
+            if first != second {
+                return None;
+            }
+            let mut filter = selection::live_filter(&format!("{first} you control"), false)?;
+            filter.as_object_mut()?.remove("zones");
+            Some(filter)
+        }
         _ => {
             let prefix = subject.into_inner().next()?;
             if prefix.as_rule() == Rule::batch {
@@ -1474,6 +1486,14 @@ fn event(pair: Pair<'_, Rule>) -> Option<Value> {
         }
     }
     if kind == "BECAME_TARGET" {
+        // CR 109.2. A bare type names a permanent. A spell of that
+        // type on the stack counts only when the text says so.
+        if m["subject"].get("ref").is_none()
+            && !object_text.starts_with("~ or ")
+            && !object_text.ends_with(" spell you control")
+        {
+            m["subject"] = restrict(m["subject"].take(), json!({"pred":"IS_PERMANENT"}));
+        }
         let verb = if let Some(base) = verb.strip_suffix(" for the first time each turn") {
             if !base.ends_with(" or ability you control") {
                 return None;
@@ -1862,6 +1882,29 @@ fn attached_activation(host: &str) -> Option<Value> {
     ))
 }
 
+// CR 603.2c. "One or more" players dealt damage at the same time are
+// one occurrence, however many of them are hit.
+fn grouped_damage(actor: &str, verb: &str) -> Option<Value> {
+    let combat = match verb {
+        "are dealt damage" => None,
+        "are dealt combat damage" => Some(true),
+        "are dealt noncombat damage" => Some(false),
+        _ => return None,
+    };
+    let recipient = if actor == "one or more opponents" {
+        json!({"pred":"SAME_AS","ref":"EACH_OPPONENT"})
+    } else {
+        json!({"pred":"IS_PLAYER"})
+    };
+    let mut filters = json!({"recipient":recipient});
+    if let Some(combat) = combat {
+        filters["combat"] = json!(combat);
+    }
+    Some(
+        json!({"mode":"EVENT","event":{"kind":"DAMAGE_DEALT","batch":"ONE_OR_MORE","filters":filters}}),
+    )
+}
+
 fn player_event(pair: Pair<'_, Rule>, envelope: &mut Value) -> Option<Value> {
     let mut parts = pair.into_inner();
     let actor = parts.next()?.as_str();
@@ -1871,6 +1914,9 @@ fn player_event(pair: Pair<'_, Rule>, envelope: &mut Value) -> Option<Value> {
         "an opponent" => Some("EACH_OPPONENT"),
         "a player" => None,
         "enchanted player" => Some("ENCHANTED"),
+        "one or more opponents" | "one or more players" => {
+            return grouped_damage(actor, action.as_str());
+        }
         _ => return None,
     };
     let verb = action.as_str();

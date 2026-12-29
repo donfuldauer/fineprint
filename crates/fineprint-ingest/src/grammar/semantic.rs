@@ -101,6 +101,8 @@ pub(super) struct Targets {
     pub(super) spell: bool,
     pub(super) event: bool,
     pub(super) event_self: bool,
+    /// The trigger event is the casting of the source itself.
+    pub(super) source_cast: bool,
     pub(super) trial_value: bool,
     pub(super) departure: bool,
     pub(super) event_dies: bool,
@@ -1191,6 +1193,8 @@ pub(super) fn compile(
             targets.event = true;
             targets.event_self = targets.immediate_subject
                 && (prepared_check || envelope["trigger"]["event"]["subject"]["ref"] == "SELF");
+            targets.source_cast = envelope["trigger"]["event"]["kind"] == "CAST"
+                && envelope["trigger"]["event"]["subject"]["ref"] == "SELF";
             targets.event_dies = envelope["trigger"]["event"]["kind"] == "DIES"
                 && envelope["trigger"]["event"]["batch"] != "ONE_OR_MORE";
             targets.departure = matches!(
@@ -1252,6 +1256,14 @@ pub(super) fn compile(
         envelope["targets"] = Value::Array(targets.slots);
     }
     envelope["effect"] = Value::Array(effect);
+    // CR 605.1a. A loyalty ability or one with a target that adds mana uses the stack.
+    if envelope["kind"] == "ACTIVATED"
+        && envelope["isManaAbility"].is_null()
+        && (envelope["isLoyalty"] == true || envelope.get("targets").is_some())
+        && envelope["effect"].to_string().contains("\"native.mana.add\"")
+    {
+        envelope["isManaAbility"] = json!(false);
+    }
     super::trigger::bind_resolution_ordinal(&mut envelope, text, id)?;
     super::trigger::finish(&mut envelope, text)?;
     let result = serde_json::from_value(envelope).ok()?;

@@ -15,6 +15,7 @@ keyword_action = {
     | ("discover " | "incubate " | "blight " | "monstrosity " | "bolster " | "adapt " | "support " | "endure ") ~ number
     | "amass " ~ (!number ~ word ~ " ")? ~ number
     | ("exert " | "detain " | "suspect " | "airbend " | "heal " | "goad ") ~ subject
+    | "harness ~"
     | subject ~ (" explores" | " connives" | " endures " ~ number)
 }
 effect = _{ computed | basic_effect }

@@ -152,6 +152,12 @@ impl ParsedAbility {
         }) || (self
             .required_native
             .iter()
+            .all(|id| id == "native.choice.store")
+            // CR 607.2d. Only an ability of a permanent has a place to keep its choice.
+            && self.ast.iter().all(|node| matches!(node, AbilityAST::Triggered(_))))
+            || (self
+            .required_native
+            .iter()
             .all(|id| id == "native.mana.add")
             && self.ast.iter().all(|node| match node {
                 // CR 605.1a. A disqualifying cost, effect or target means
@@ -503,6 +509,12 @@ impl<'a> Grammar<'a> {
                     .unsupported
                     .retain(|k| !k.eq_ignore_ascii_case("visit"));
             }
+            // CR 702.186a. The symbol is a keyword only together with its ability.
+            if lines.iter().all(|line| line.residue.is_empty())
+                && lines.iter().flat_map(|line| &line.ast).any(compound::is_infinity)
+            {
+                keywords.unsupported.remove("INFINITY");
+            }
             abilities.push(lines);
         }
         ParsedCard {
@@ -720,6 +732,10 @@ impl<'a> Grammar<'a> {
         }
         if matches!(line.kind, AbilityKind::Chapter { .. }) {
             return modal::chapters(self.vocab, line, id, span);
+        }
+        if let Some(text) = render_tokens(&line.body.tokens, "~").strip_prefix("∞ — ") {
+            let text = text.to_ascii_lowercase();
+            return compound::infinity(self.vocab, id, span, &text, printed).map(|a| vec![a]);
         }
         if matches!(line.kind, AbilityKind::Modal { .. }) {
             return modal::compile(self.vocab, line, id, span, mode_costs);
