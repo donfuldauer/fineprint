@@ -668,7 +668,7 @@ pub(crate) fn choose_objects<H: EffectHost>(
         candidates: ResolvedCandidates::Objects(cands.clone()),
         min: u64_of(min),
         max: u64_of(max),
-        reveal_to,
+        reveal_to: reveal_to.clone(),
         division: None,
         default: None,
         reason: ChoiceReason {
@@ -695,11 +695,36 @@ pub(crate) fn choose_objects<H: EffectHost>(
                 if out.len() < min || out.len() > max || out.iter().any(|o| !cands.contains(o)) {
                     return Err(failure("the object selection is not a valid answer"));
                 }
+                pick_shown(host, &reveal_to, &out)?;
                 Ok(out)
             }
             _ => Err(failure("expected an object selection")),
         },
     }
+}
+
+/// REQ-CORE-004, REQ-API-004. A question shows its answer to the players that `revealTo` names, so
+/// they know the picked cards from now on, also those in a hidden zone.
+fn pick_shown<H: EffectHost>(
+    host: &mut H,
+    to: &[PlayerId],
+    picked: &[ObjectId],
+) -> Result<(), Interrupt> {
+    if to.is_empty() {
+        return Ok(());
+    }
+    let zones = host.zones().clone();
+    for &id in picked {
+        if zones.is_public_info(id) != Some(false) {
+            continue;
+        }
+        for &player in to {
+            host.knowledge_mut()
+                .add_known(&zones, id, player)
+                .map_err(knowledge_err)?;
+        }
+    }
+    Ok(())
 }
 
 /// Asks the `DIVISION` choice (CR 601.2d, CR 608.2d): `total` divided among `recipients`, each
