@@ -3625,6 +3625,10 @@ impl ActionHost for World {
         {
             return false;
         }
+        // CR 118.9. A permission with a price covers only the cast for that price.
+        if super::payments::library_price(entry).is_some() && cast_mode != Some("ALTERNATIVE") {
+            return false;
+        }
         if !entry.modification.params.contains_key("objects") {
             return true;
         }

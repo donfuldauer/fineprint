@@ -11,7 +11,8 @@
 //! - targets of a mode of CHOOSE_MODE, which nothing announces;
 //! - target slots with one number, of which only the last one would keep its target;
 //! - a delayed trigger with a STATE trigger, which never triggers;
-//! - a printed power or toughness that can't be worked out.
+//! - a printed power or toughness that can't be worked out;
+//! - a permission to cast from the library for a cost that isn't one fixed payment.
 //!
 //! [`check_mode_counts`] keeps the work of all this in bounds (REQ-NFR-006, R12).
 //!
@@ -95,7 +96,12 @@ fn in_ability(a: &AbilityAST, installed: bool) -> Option<String> {
     };
     match a {
         AbilityAST::Replacement(a) if installed => unread(a),
-        AbilityAST::Static(a) if installed => unread_entry_grant(&a.effects, true),
+        AbilityAST::Static(a) if installed => unread_entry_grant(&a.effects, true).or_else(|| {
+            a.effects.iter().find_map(|e| match e {
+                StaticEffect::Rule(rule) => super::payments::library_price_fault(rule),
+                StaticEffect::Char(_) | StaticEffect::Player(_) => None,
+            })
+        }),
         AbilityAST::Spell(a) => shared(&a.targets, &a.modes),
         AbilityAST::Activated(a) => shared(&a.targets, &a.modes),
         AbilityAST::Triggered(a) => shared(&a.targets, &a.modes),
