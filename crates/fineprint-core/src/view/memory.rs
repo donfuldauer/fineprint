@@ -5,18 +5,26 @@
 //! The remembered choices of one object, for the `memory` member of a view (REQ-NET-002,
 //! REQ-CORE-007).
 //!
-//! Only choices are public for identifiable objects. Spell history and the linked store
+//! Only choices are public for identifiable objects, except those made in secret. Spell history and the linked store
 //! may contain references to hidden objects.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+use fineprint_base::ids::PlayerId;
 
 use super::ids::player_wire;
 use super::schema::MemoryChoiceView;
 use crate::memory::{ChoiceValue, Memory};
 
-pub(super) fn choices_of(memory: &Memory) -> BTreeMap<String, MemoryChoiceView> {
+/// The choices of `memory` that a viewer who sees what `subjects` see may know: a choice made in
+/// secret only if one of them knows it. `None` is the omniscient state.
+pub(super) fn choices_of(
+    memory: &Memory,
+    subjects: Option<&BTreeSet<PlayerId>>,
+) -> BTreeMap<String, MemoryChoiceView> {
     memory
         .choices()
+        .filter(|(key, _)| subjects.is_none_or(|s| memory.knows_choice(key, s)))
         .map(|(key, choice)| {
             let (kind, value) = match choice {
                 ChoiceValue::Color(s) => ("COLOR", s.clone()),
@@ -65,7 +73,7 @@ mod tests {
         }
         assert_eq!(keys, ["a", "aa", "b", "c"]);
         assert_eq!(
-            serde_json::to_string(&choices_of(&memory)).expect("json"),
+            serde_json::to_string(&choices_of(&memory, None)).expect("json"),
             r#"{"a":{"kind":"ANCHOR","value":"east"},"aa":{"kind":"COLOR","value":"U"},"b":{"kind":"MODE","value":"3"},"c":{"kind":"NUMBER","value":"-4"}}"#
         );
     }

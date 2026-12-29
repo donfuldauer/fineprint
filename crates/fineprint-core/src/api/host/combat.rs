@@ -1776,16 +1776,24 @@ impl World {
         self.detect_events(&[event])
     }
 
+    /// CR 508.1, 734.1. Asks for attackers until a declaration is made. A player who cancels the
+    /// payment of its cost takes the whole declaration back and declares again.
     fn attack_step(&mut self, choices: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
+        while !self.attack_declared(choices)? {}
+        Ok(())
+    }
+
+    /// Asks for attackers once. False if the declaration was taken back while its cost was paid.
+    fn attack_declared(&mut self, choices: &mut ChoiceContext<'_>) -> Result<bool, Interrupt> {
         self.play.combat.rules = self.live_rules()?;
         let options = combat::attack_options(self);
         if options.attackers.is_empty() {
-            return Ok(());
+            return Ok(true);
         }
         let id = choices.next_request_id();
         self.restore_edit(id.get());
         if self.has_lost(self.attacking_player()) {
-            return Ok(());
+            return Ok(true);
         }
         let options = combat::attack_options(self);
         let answer = ask_declaration(
@@ -1822,7 +1830,17 @@ impl World {
                 *self = txn
                     .into_state()
                     .map_err(|e| failure(format!("attack: {e:?}")))?;
-                Ok(())
+                Ok(true)
+            }
+            // CR 734.1. The mana abilities that can't be reversed stay; the bands announced for
+            // this declaration (CR 508.1e) go with it.
+            AttackOutcome::Cancelled(_) => {
+                let bands = std::mem::take(&mut self.play.combat.bands);
+                *self = txn
+                    .into_state()
+                    .map_err(|e| failure(format!("attack: {e:?}")))?;
+                self.play.combat.bands = bands;
+                Ok(false)
             }
             other => Err(ChoiceError::Invalid {
                 request_id: id,

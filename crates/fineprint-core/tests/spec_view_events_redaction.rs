@@ -85,6 +85,7 @@ fn events_row_a_trigger_put_on_stack() {
         controller_id: pstr(P1),
         source_id: src,
         stack_object_id: st,
+        announcement: None,
         ability_id: ab.map(str::to_string),
     };
     // Face-down source controlled by P1.
@@ -94,6 +95,7 @@ fn events_row_a_trigger_put_on_stack() {
             controller: P1,
             source: fx.bf1_down,
             stack_object: fx.st,
+            announcement: None,
             ability_id: "test.abil_fd1".into(),
         },
         [
@@ -109,6 +111,7 @@ fn events_row_a_trigger_put_on_stack() {
             controller: P1,
             source: fx.h1,
             stack_object: fx.l2,
+            announcement: None,
             ability_id: "test.abil_hand".into(),
         },
         [
@@ -124,6 +127,7 @@ fn events_row_a_trigger_put_on_stack() {
             controller: P1,
             source: fx.bf2_down,
             stack_object: fx.st,
+            announcement: None,
             ability_id: "test.abil_fd2".into(),
         },
         [
@@ -139,6 +143,7 @@ fn events_row_a_trigger_put_on_stack() {
             controller: P1,
             source: fx.gy,
             stack_object: fx.st,
+            announcement: None,
             ability_id: "test.abil_gy".into(),
         },
         [
@@ -154,6 +159,7 @@ fn events_row_a_trigger_put_on_stack() {
             controller: P1,
             source: fx.h2,
             stack_object: UNKNOWN_A,
+            announcement: None,
             ability_id: "test.abil_h2".into(),
         },
         [
@@ -809,6 +815,7 @@ fn mixed_batch(fx: &Fixture) -> Vec<O> {
             controller: P1,
             source: fx.bf1_down,
             stack_object: fx.st,
+            announcement: None,
             ability_id: "test.abil_mx1".into(),
         },
         O::EngineFault {
@@ -949,6 +956,7 @@ fn events_unknown_object_ids_are_not_visible() {
             controller: P1,
             source: u,
             stack_object: UNKNOWN_B,
+            announcement: None,
             ability_id: "test.abil_unk".into(),
         },
         O::TriggerRemoved {

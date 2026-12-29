@@ -191,8 +191,27 @@ pub(super) fn ask_with_reason(
     default: ChoiceResponse,
     cr: &str,
 ) -> Result<ChoiceResponse, Interrupt> {
-    c.ask(PendingChoiceRequest {
-        request_id: c.next_request_id(),
+    c.ask(value_request(
+        c.next_request_id(),
+        p,
+        source,
+        payload,
+        default,
+        cr,
+    ))
+}
+
+/// The open request for one answer that `payload` allows.
+fn value_request(
+    request_id: crate::choice::RequestId,
+    p: PlayerId,
+    source: ObjectId,
+    payload: ChoicePayload,
+    default: ChoiceResponse,
+    cr: &str,
+) -> PendingChoiceRequest {
+    PendingChoiceRequest {
+        request_id,
         chooser: p,
         choice_type: default.choice_type(),
         reason: ChoiceReason {
@@ -210,7 +229,7 @@ pub(super) fn ask_with_reason(
             rule: ValidatorRule::Payload,
         }),
         payload,
-    })
+    }
 }
 
 pub(super) fn text(
@@ -242,6 +261,60 @@ pub(super) fn text(
         } => Ok(t),
         _ => Err(failure("expected replacement value".into())),
     }
+}
+
+/// CR 614.12a. Asks `p` for one of the creature `types` as `source` enters. A `hidden` choice is
+/// disclosed to no other player (REQ-CORE-004, REQ-DSL-011).
+fn creature_type(
+    c: &mut ChoiceContext<'_>,
+    p: PlayerId,
+    source: ObjectId,
+    types: Vec<String>,
+    hidden: bool,
+) -> Result<String, Interrupt> {
+    if !hidden {
+        return text(c, p, source, "CREATURE_TYPE", types);
+    }
+    let first = types.first().ok_or_else(|| broken("empty choice domain"))?;
+    let default = ChoiceResponse::SubmitChoiceValue {
+        value: ChoiceValue::Text(first.clone()),
+    };
+    let mut request = value_request(
+        c.next_request_id(),
+        p,
+        source,
+        ChoicePayload::ChooseOptionOrValue {
+            option_type: "CREATURE_TYPE".into(),
+            allowed: AllowedValues::Texts(types),
+        },
+        default,
+        "CR 616.1",
+    );
+    request.hidden = true;
+    match c.ask(request)? {
+        ChoiceResponse::SubmitChoiceValue {
+            value: ChoiceValue::Text(t),
+        } => Ok(t),
+        _ => Err(failure("expected replacement value".into())),
+    }
+}
+
+/// Why play can't ask for the creature type that `choice` describes as a permanent enters, if it
+/// can't (REQ-ING-008). The controller picks one type of all; the choice can be hidden. No other
+/// member has an effect, so a definition that sets one is refused.
+pub(super) fn entry_type_fault(choice: &fineprint_dsl::choice::ChoiceSpec) -> Option<&'static str> {
+    use fineprint_dsl::{
+        choice::{ChoiceKind, ChoiceSpec},
+        expr::PlayerSelectorAST,
+    };
+    let mut expected = ChoiceSpec::new(
+        PlayerSelectorAST::Ref(ReferenceAST::Controller),
+        ChoiceKind::CreatureType,
+    );
+    expected.hidden = choice.hidden;
+    (*choice != expected).then_some(
+        "an entry choice of a creature type has the CONTROLLER as chooser and can only set hidden",
+    )
 }
 
 // CR 616.1a–e. Filter to the first available tier, then ask the affected
@@ -455,7 +528,8 @@ pub(super) struct Entry {
     copy: Option<(ObjectId, crate::layers::CopiableValues)>,
     /// It enters with its back face up.
     transformed: bool,
-    values: Vec<(String, crate::memory::ChoiceValue)>,
+    /// The chosen values. One chosen in secret comes with the player who chose it.
+    values: Vec<(String, crate::memory::ChoiceValue, Option<PlayerId>)>,
     counters: Vec<(String, i64)>,
     counts: BTreeMap<String, i64>,
     /// It enters tapped (CR 110.5b, 614.1d).
@@ -3107,19 +3181,17 @@ impl World {
                         ReplacementOp::Choose { choice, store }
                             if choice.kind == fineprint_dsl::choice::ChoiceKind::CreatureType =>
                         {
-                            let value = text(
-                                c,
-                                controller,
-                                rule.source,
-                                "CREATURE_TYPE",
-                                self.vocabulary
-                                    .subtypes_of("Creature")
-                                    .map(str::to_owned)
-                                    .collect(),
-                            )?;
+                            if let Some(why) = entry_type_fault(choice) {
+                                return Err(unsupported(why));
+                            }
+                            let types = self.vocabulary.subtypes_of("Creature");
+                            let types = types.map(str::to_owned).collect();
+                            let hidden = choice.hidden == Some(true);
+                            let value = creature_type(c, controller, rule.source, types, hidden)?;
                             plan.values.push((
                                 store.clone(),
                                 crate::memory::ChoiceValue::CreatureType(value),
+                                hidden.then_some(controller),
                             ));
                         }
                         ReplacementOp::Choose { choice, store }
@@ -3150,8 +3222,11 @@ impl World {
                                 _ => return Err(broken("invalid entry colors")),
                             };
                             let value = text(c, controller, rule.source, "COLOR", colors)?;
-                            plan.values
-                                .push((store.clone(), crate::memory::ChoiceValue::Color(value)));
+                            plan.values.push((
+                                store.clone(),
+                                crate::memory::ChoiceValue::Color(value),
+                                None,
+                            ));
                         }
                         ReplacementOp::Choose { choice, store }
                             if choice.kind == fineprint_dsl::choice::ChoiceKind::CardName =>
@@ -3191,8 +3266,11 @@ impl World {
                                     "expected an eligible registered card name",
                                 ));
                             }
-                            plan.values
-                                .push((store.clone(), crate::memory::ChoiceValue::CardName(name)));
+                            plan.values.push((
+                                store.clone(),
+                                crate::memory::ChoiceValue::CardName(name),
+                                None,
+                            ));
                         }
                         _ => return Err(unsupported("unsupported entry replacement")),
                     }
@@ -3473,8 +3551,12 @@ impl World {
         if plan.prepared {
             self.prepare_permanent(id, false)?;
         }
-        for (key, value) in plan.values {
-            self.memories.get_mut_or_default(id).set_choice(&key, value);
+        for (key, value, secret) in plan.values {
+            let memory = self.memories.get_mut_or_default(id);
+            match secret {
+                Some(p) => memory.set_private_choice(&key, value, [p].into()),
+                None => memory.set_choice(&key, value),
+            }
         }
         for (key, n) in plan.counts {
             // CR 702.136a. Each instance that declined a counter grants haste.

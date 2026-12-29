@@ -1185,7 +1185,7 @@ fn req_core_004_cycled_into_a_library_stays_hidden() {
         assert!(resolved, "the trigger resolved: {:?}", t.asked);
         assert!(
             events.contains(
-                r#"{"abilityId":null,"controllerId":"PLAYER_1","sourceId":null,"stackObjectId""#
+                r#"{"abilityId":null,"announcement":null,"controllerId":"PLAYER_1","sourceId":null,"stackObjectId""#
             ),
             "{events}"
         );

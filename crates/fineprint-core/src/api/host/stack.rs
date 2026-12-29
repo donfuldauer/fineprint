@@ -20,6 +20,7 @@ pub(super) struct StormSnapshot {
     back: bool,
     mode: Option<String>,
     memory: Option<crate::memory::Memory>,
+    announced: Option<crate::view::Announcement>,
     awaken: Option<String>,
 }
 
@@ -56,6 +57,7 @@ impl World {
             card: record.card,
             back: self.play.back_faces.contains(&id),
             mode: self.play.cost_layers.get(&id).map(|(mode, _)| mode.clone()),
+            announced: self.play.announced.get(&id).cloned(),
             memory: self.memories.get(id).cloned(),
             awaken: self.play.awaken.get(&id).cloned(),
         })
@@ -356,6 +358,15 @@ impl World {
             self.play.awaken.insert(id, chosen);
         }
         self.play.links.entry_copied(original, id);
+        // CR 707.10. The copy has the modes of the original. Who may know them stays the same:
+        // its new controller may not know the source.
+        let announced = self.play.announced.get(&original).cloned();
+        if let Some(announced) = announced.or_else(|| {
+            self.storm_snapshot(original)
+                .and_then(|s| s.announced.clone())
+        }) {
+            self.play.announced.insert(id, announced);
+        }
         entry.targets.clear();
         entry.id = id;
         entry.controller = p;

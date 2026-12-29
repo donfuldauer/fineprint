@@ -1657,7 +1657,7 @@ impl World {
 
     /// CR 611.3a. Installs the static abilities of the current objects. One that can't be carried
     /// out is left out alone and reported.
-    pub(super) fn rebuild_statics(&mut self) -> Result<(), Interrupt> {
+    pub(in crate::api) fn rebuild_statics(&mut self) -> Result<(), Interrupt> {
         self.sync_sticker_timestamps()?;
         let (game, skipped) =
             crate::layers::statics::rebuild(&Board::of(self).static_inputs(), false)
@@ -2951,12 +2951,22 @@ impl World {
             if let (Some(source), Some(ability)) = (t.source, a) {
                 self.begin_trigger_reveal(source, ability, id)?;
             }
+            // REQ-NET-004. No view and no event tells what a sandbox command injected.
+            let injected = |r: &TriggerRegistration| {
+                t.source == Some(r.source) && r.ability.base.ability_id == t.ability_id
+            };
+            if !self.play.injected.iter().any(injected) {
+                let modes = super::announced::mode_ids(t.modes.as_ref(), &s.modes);
+                self.note_announcement(id, Some(&t.ability_id), modes);
+            }
+            let announcement = self.disclose(id);
             if let Some(source) = t.source {
                 self.publish(Domain::TriggerPutOnStack {
                     controller: t.controller,
                     source,
                     stack_object: id,
                     ability_id: t.ability_id.clone(),
+                    announcement,
                 });
             }
         }

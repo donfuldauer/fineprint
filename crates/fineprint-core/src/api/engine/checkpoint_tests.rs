@@ -2585,32 +2585,21 @@ fn req_api_004_answers_of_another_player_stay_out_of_the_checkpoint_of_a_fork() 
                 "min": {"LITERAL": 1}, "max": {"LITERAL": 1}}})
     };
     // The questions before player 1 is asked, and whether the last of them is hidden. Only a vote
-    // can be. The question for the type is asked openly even if its definition says otherwise
-    // (#504), so nothing is asserted there.
-    let cases: [(&str, Op, usize, Option<bool>); 8] = [
-        ("mode", mode, 1, Some(false)),
-        ("may", may_gain, 1, Some(false)),
-        ("vote", |who| vote(who, "YES_NO", false), 1, Some(false)),
-        (
-            "hidden vote",
-            |who| vote(who, "YES_NO", true),
-            1,
-            Some(true),
-        ),
-        (
-            "vote on a mode",
-            |who| vote(who, "MODE", false),
-            1,
-            Some(false),
-        ),
+    // and the type can be (#504).
+    let cases: [(&str, Op, usize, bool); 8] = [
+        ("mode", mode, 1, false),
+        ("may", may_gain, 1, false),
+        ("vote", |who| vote(who, "YES_NO", false), 1, false),
+        ("hidden vote", |who| vote(who, "YES_NO", true), 1, true),
+        ("vote on a mode", |who| vote(who, "MODE", false), 1, false),
         (
             "hidden vote on a mode",
             |who| vote(who, "MODE", true),
             1,
-            Some(true),
+            true,
         ),
-        ("type", enter, 2, Some(false)),
-        ("hidden type", enter, 2, None),
+        ("type", enter, 2, false),
+        ("hidden type", enter, 2, true),
     ];
     for (name, op, count, hidden) in cases {
         for chooser in [P1, P2] {
@@ -2618,12 +2607,12 @@ fn req_api_004_answers_of_another_player_stay_out_of_the_checkpoint_of_a_fork() 
             let build = |second: bool| {
                 let op = op(&who);
                 let effect = json!([op, may(gain(1)), op, may(gain(1))]);
-                let unit = enters_with_a_type(hidden.is_none());
+                let unit = enters_with_a_type(hidden);
                 let main = [spell(SPELL, effect), unit];
                 let mut t = Table::with(&main, &[], 2, |c| c.format.starting_hand_size = 8);
                 t.act(P1, SPELL, None);
                 let asked = give(&mut t, count, second);
-                assert!(hidden.is_none_or(|hidden| asked == hidden), "{name}");
+                assert_eq!(asked, hidden, "{name}");
                 t
             };
             let real = [false, true].map(|second| open_part(&build(second)));

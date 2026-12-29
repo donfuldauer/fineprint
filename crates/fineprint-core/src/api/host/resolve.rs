@@ -1351,9 +1351,14 @@ impl World {
             .get(&id)
             .cloned()
             .or_else(|| self.awaken_instance(req, proposal.costs.alternative));
-        let mut script = self
-            .script_with(req, awaken.as_deref())
-            .select(&proposal.modes);
+        let script = self.script_with(req, awaken.as_deref());
+        let ability = match &req.kind {
+            CastKind::Ability { ability_id } => Some(ability_id.as_str()),
+            CastKind::Spell { .. } => None,
+        };
+        let modes = super::announced::mode_ids(script.modes.as_ref(), &proposal.modes);
+        self.note_announcement(id, ability, modes);
+        let mut script = script.select(&proposal.modes);
         if let CastKind::Spell { cast_mode, .. } = &req.kind
             && matches!(cast_mode.as_str(), "OVERLOAD" | "BESTOW" | "CLEAVE")
         {
@@ -1853,6 +1858,7 @@ impl World {
         self.play.slots.remove(&id);
         self.play.target_controllers.remove(&id);
         self.play.trigger_modes.remove(&id);
+        self.play.announced.remove(&id);
         self.play.flip_snapshot.remove(&id);
         self.play.proposals.remove(&id);
     }
