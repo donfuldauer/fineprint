@@ -1034,7 +1034,16 @@ fn req_ing_008_phrases_that_need_a_parameter_are_refused() {
 /// ability of a predefined token stay accepted as phrases.
 #[test]
 fn req_ing_008_phrases_that_work_stay_accepted() {
-    let unplayable = ["INFINITY", "MAX_SPEED", "POWER_UP", "AURA_SWAP"];
+    // Flashback takes either a printed cost or a grant using the card's
+    // mana cost. Neither individual argument is unconditionally required.
+    let bare_flashback = activated("held", token("flashback"));
+    let reason =
+        fault(&card("test.maker", "Artifact", json!([bare_flashback]))).expect("missing price");
+    assert!(
+        reason.contains("FLASHBACK") && reason.contains("cost"),
+        "{reason}"
+    );
+    let unplayable = ["INFINITY", "MAX_SPEED", "POWER_UP", "FLASHBACK"];
     let mut phrases = vec!["x".to_owned(), "test ability".into(), "Flying".into()];
     let macros = super::combat::ALL_KEYWORDS.iter();
     let alone = macros.filter(|m| m.params.iter().all(|p| !p.required));

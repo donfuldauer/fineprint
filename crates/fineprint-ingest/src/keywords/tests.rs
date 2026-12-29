@@ -36,6 +36,7 @@ fn sample(id: &str, name: &str, params: &[ParamSpec]) -> String {
         "COMPANION" => "—Synthetic restriction",
         "CRAFT" => "with artifact {2}",
         "ENCHANT" => "creature",
+        "FLASHBACK" => "{2}{U}",
         "FORECAST" | "INFINITY" | "MAX_SPEED" | "SOLVED" => "—{T}: Draw a card.",
         "GIFT" => "a Food",
         "LANDWALK" => return "Islandwalk".to_owned(),

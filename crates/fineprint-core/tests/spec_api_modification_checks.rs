@@ -1242,15 +1242,24 @@ fn req_dsl_014_ing_008_control_registered_keywords() {
     // Keywords the trial refuses without a fault allowance, with the fault it accepts.
     const REFUSED_BY_TRIAL: &[(&str, &str)] = &[("READ_AHEAD", "missing chapter")];
     let mut tally = Tally::default();
-    for name in names {
-        let k = || keyword(OWN, name, Value::Null);
+    for keyword_id in names {
+        // Flashback requires one of two alternative price parameters. Exercise
+        // all five printed and granted cases with an explicit mana cost.
+        let k = || {
+            let params = if keyword_id == "FLASHBACK" {
+                json!({"cost":[{"cost":"PAY_MANA","mana":"{2}{U}"}]})
+            } else {
+                Value::Null
+            };
+            keyword(OWN, keyword_id, params)
+        };
         for kind in ["Creature", "Artifact"] {
             let d = card(THING, kind, &[], "{0}", json!([k()]));
-            let result = match REFUSED_BY_TRIAL.iter().find(|(id, _)| *id == name) {
+            let result = match REFUSED_BY_TRIAL.iter().find(|(id, _)| *id == keyword_id) {
                 Some((_, fault)) => is_accepted_or(&d, fault),
                 None => is_accepted(&d),
             };
-            tally.note(|| format!("{name} on a {kind}"), result);
+            tally.note(|| format!("{keyword_id} on a {kind}"), result);
         }
         let mut held = k();
         held["abilityId"] = json!(INNER);
@@ -1260,7 +1269,7 @@ fn req_dsl_014_ing_008_control_registered_keywords() {
             in_spell(continuous(&nodes)),
             in_activated(continuous(&nodes)),
         ] {
-            let what = || format!("{name} granted by a {}", d["kind"]);
+            let what = || format!("{keyword_id} granted by a {}", d["kind"]);
             tally.note(what, is_accepted(&built(d.clone())));
         }
     }
