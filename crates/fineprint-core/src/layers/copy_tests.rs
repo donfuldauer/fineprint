@@ -555,6 +555,96 @@ fn req_layer_001_copies_prune_only_orphaned_subtypes() {
     assert_eq!(result.characteristics.subtypes, set(&["Bear"]));
 }
 
+/// REQ-ING-008, REQ-OBJ-002. CR 205.3d, 707.9b. An invalid explicit
+/// subtype must reach validation even when inserting it did not change the set.
+#[test]
+fn explicit_copy_subtypes_survive_for_validation() {
+    use CopyException::{AddSubtypes, SetCardTypes, SetSubtypes};
+    let source = CopiableValues::plain(creature("test.source", 1, 2));
+    let copier = other("test.copier");
+    let artifact = SetCardTypes(set(&["Artifact"]));
+    let copied = |exceptions: &[CopyException]| {
+        source
+            .copy_with(&copier, exceptions)
+            .characteristics
+            .subtypes
+    };
+
+    let mixed = [AddSubtypes(set(&["Equipment", "Frog"])), artifact.clone()];
+    assert_eq!(copied(&mixed), set(&["Equipment", "Frog"]));
+    assert_eq!(
+        source.modified(&mixed).characteristics.subtypes,
+        set(&["Bear", "Equipment", "Frog"])
+    );
+    for explicit in [SetSubtypes(set(&["Bear"])), AddSubtypes(set(&["Bear"]))] {
+        assert_eq!(
+            copied(&[artifact.clone(), explicit.clone()]),
+            set(&["Bear"])
+        );
+        assert_eq!(copied(&[explicit, artifact.clone()]), set(&["Bear"]));
+    }
+}
+
+/// REQ-OBJ-002. CR 707.9b-c. Replacing or retaining a subtype set
+/// supersedes prior additions. Only later additions augment that set.
+#[test]
+fn copy_subtype_writes_follow_exception_order() {
+    use CopyException::{AddSubtypes, NotCopied, SetCardTypes, SetSubtypes};
+    let source = CopiableValues::plain(creature("test.source", 1, 2));
+    let copier = other("test.copier");
+    let mut exceptions = vec![
+        SetCardTypes(set(&["Artifact"])),
+        AddSubtypes(set(&["Bear", "Golem"])),
+        SetSubtypes(set(&["Frog"])),
+        AddSubtypes(set(&["Equipment"])),
+    ];
+    let copied = |exceptions: &[CopyException]| {
+        source
+            .copy_with(&copier, exceptions)
+            .characteristics
+            .subtypes
+    };
+    assert_eq!(copied(&exceptions), set(&["Frog", "Equipment"]));
+    exceptions.push(NotCopied(CopiedCharacteristic::Subtypes));
+    assert!(copied(&exceptions).is_empty());
+    exceptions.push(AddSubtypes(set(&["Golem"])));
+    assert_eq!(copied(&exceptions), set(&["Golem"]));
+}
+
+/// REQ-LAYER-001, REQ-CORE-001. CR 205.3d, 707.9b. A later restored
+/// parent retains the inherited subtype. Check cache hits and invalidation
+/// against an independent full evaluation at each registry version.
+#[test]
+fn restored_copy_parent_agrees_with_full_recomputation() {
+    let target = o(1);
+    let copier = other("test.copier");
+    let env = Env::default().with(target, copier.clone());
+    let source = CopiableValues::plain(creature("test.source", 1, 2));
+    let mut exceptions = vec![
+        CopyException::SetCardTypes(set(&["Artifact"])),
+        CopyException::AddSubtypes(set(&["Equipment"])),
+    ];
+    let mut effects = ContinuousEffects::new();
+    let mut cache = LayerCache::new();
+    for (stamp, expected) in [(1, set(&["Equipment"])), (2, set(&["Bear", "Equipment"]))] {
+        if stamp == 2 {
+            exceptions.push(CopyException::AddCardTypes(set(&["Creature"])));
+        }
+        let values = source.copy_with(&copier, &exceptions);
+        assert_eq!(values.characteristics.subtypes, expected);
+        effects
+            .register(e(stamp), copy_eff(&values, target, stamp))
+            .unwrap();
+        let fresh = evaluate_all(&effects, &env).unwrap();
+        assert_eq!(fresh[&target].characteristics.subtypes, expected);
+        for _ in 0..2 {
+            let cached = cache.evaluate_all(&effects, &env).unwrap();
+            assert_eq!(cached, fresh);
+            assert_eq!(evaluated_digest(&cached), evaluated_digest(&fresh));
+        }
+    }
+}
+
 // REQ-OBJ-002; CR 707.9a: a gained ability is appended to the copied abilities.
 #[test]
 fn exception_gain_ability() {
