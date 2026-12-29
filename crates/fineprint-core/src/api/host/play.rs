@@ -3833,6 +3833,18 @@ impl ActionHost for World {
             {
                 self_cast.push((object, Zone::Exile, "NORMAL", Some("OWN_EXILE".into())));
             }
+            // CR 118.9, 601.3. The rule of another object names the zone and the cost.
+            if self
+                .zones
+                .object(object)
+                .is_some_and(|o| o.owner == p && !o.face_down)
+            {
+                for name in self.stated_exile_costs(object) {
+                    if let Some(mode) = registry.get(&name).map(|m| m.id) {
+                        origins.push((object, Zone::Exile, mode, Some(mode.into())));
+                    }
+                }
+            }
             if self.prepared_cast_source(object, p).is_some() {
                 origins.push((object, Zone::Exile, "NORMAL", Some("PREPARED".into())));
             }

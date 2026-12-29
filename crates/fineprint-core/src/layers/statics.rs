@@ -2762,6 +2762,38 @@ struct Part<'a> {
     modification: LayerModification,
 }
 
+/// The zone in which cards can use the ability that a static ability adds with `m`: the hand or the
+/// graveyard for a keyword whose alternative cost or special action the host offers there (CR 116.2,
+/// 118.9), otherwise the battlefield. Madness isn't one: the exiled card no longer has a grant.
+fn granted_domain(m: &fineprint_dsl::ability::Modification) -> Zone {
+    let name = match m.op.as_str() {
+        "GRANT_SCAVENGE_AT_MANA_COST" if !m.params.contains_key("keyword") => {
+            return Zone::Graveyard;
+        }
+        "ADD_KEYWORD" => m.params.get("keyword"),
+        "ADD_ABILITY" => m
+            .params
+            .get("ability")
+            .filter(|a| a.get("kind").is_some_and(|kind| kind == "KEYWORD"))
+            .and_then(|a| a.get("keyword")),
+        _ => None,
+    };
+    match name.and_then(serde_json::Value::as_str) {
+        Some(
+            "SCAVENGE" | "UNEARTH" | "FLASHBACK" | "DISTURB" | "ESCAPE" | "HARMONIZE" | "MAYHEM",
+        ) => Zone::Graveyard,
+        Some("CYCLING" | "MORPH" | "SUSPEND") => Zone::Hand,
+        Some(name)
+            if name != "MADNESS"
+                && crate::keywords::cost_kind(name)
+                    == Some(crate::keywords::CostKind::Alternative) =>
+        {
+            Zone::Hand
+        }
+        _ => Zone::Battlefield,
+    }
+}
+
 /// The parts of a group in the layers (CR 611.3, 613.6, 613.7a), or why it can't be carried out.
 fn group_parts<'a>(
     known: &impl Known,
@@ -2842,18 +2874,7 @@ fn group_parts<'a>(
                 // explicitly function outside the battlefield.
                 let zone =
                     if c.layer == Layer::L6 && how.text_pass.is_some() && c.is_cda != Some(true) {
-                        match (
-                            c.modification.op.as_str(),
-                            c.modification
-                                .params
-                                .get("keyword")
-                                .and_then(|v| v.as_str()),
-                        ) {
-                            ("GRANT_SCAVENGE_AT_MANA_COST", None)
-                            | ("ADD_KEYWORD", Some("SCAVENGE" | "UNEARTH")) => Zone::Graveyard,
-                            ("ADD_KEYWORD", Some("CYCLING" | "WARP")) => Zone::Hand,
-                            _ => Zone::Battlefield,
-                        }
+                        granted_domain(&c.modification)
                     } else {
                         Zone::Battlefield
                     };

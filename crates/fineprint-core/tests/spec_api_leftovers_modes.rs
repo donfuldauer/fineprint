@@ -24,9 +24,15 @@ fn req_ing_007_008_one_modal_spell_ability_per_face() {
     let sorcery = |abilities: Value| card(THING, "Sorcery", &[], "{0}", abilities);
     refused(
         &sorcery(json!([modal("first"), modal("second")])),
-        &["second", "another spell ability of this face also has modes"],
+        &[
+            "second",
+            "another spell ability of this face also has modes",
+        ],
     );
-    for one in [json!([modal("first"), plain]), json!([plain, modal("last")])] {
+    for one in [
+        json!([modal("first"), plain]),
+        json!([plain, modal("last")]),
+    ] {
         accepted(&sorcery(one));
     }
 }

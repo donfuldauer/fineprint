@@ -768,7 +768,20 @@ impl World {
 
     fn face_rules(&self, id: ObjectId, face: &CardFaceDSL) -> Vec<RuleModification> {
         let rules = self.stated_rules(id, face).into_iter();
+        // CR 113.6. An alternative cost bound to other zones is no cost of a card in exile.
+        let zone = self.zones.object(id).map(|r| r.zone);
+        let exiled = zone.or_else(|| self.lki.get(id).map(|old| old.zone())) == Some(ZoneId::Exile);
+        let bound_elsewhere = move |rule: &RuleModification| {
+            exiled
+                && rule.kind == RuleKind::AltCostGrant
+                && rule
+                    .params
+                    .get("from")
+                    .and_then(|v| v.as_array())
+                    .is_some_and(|zones| !zones.iter().any(|z| z == "EXILE"))
+        };
         rules
+            .filter(|(_, rule)| !bound_elsewhere(rule))
             .filter_map(|(_, rule)| Self::priced(rule, face))
             .collect()
     }
