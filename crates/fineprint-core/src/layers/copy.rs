@@ -334,8 +334,24 @@ pub(super) fn apply_exceptions(
             .iter()
             .any(|ex| matches!(ex, CopyException::SetCardTypes(_)))
     {
-        c.subtypes
-            .retain(|s| super::pipeline::accepts_subtype(s, &c.card_types));
+        c.subtypes.retain(|subtype| {
+            if super::pipeline::accepts_subtype(subtype, &c.card_types) {
+                return true;
+            }
+            // REQ-ING-008. Keep an incompatible explicit exception visible to
+            // validation. The last write wins, even when adding a subtype
+            // already present in the inherited set. Keeping the copier's own
+            // subtypes replaces all earlier writes with inherited values.
+            for exception in exceptions.iter().rev() {
+                match exception {
+                    CopyException::AddSubtypes(added) if added.contains(subtype) => return true,
+                    CopyException::SetSubtypes(_) => return true,
+                    CopyException::NotCopied(CopiedCharacteristic::Subtypes) => return false,
+                    _ => {}
+                }
+            }
+            false
+        });
     }
     colors_pinned
 }
