@@ -526,6 +526,28 @@ pub(super) fn counter_modes(
     Some((choice, labels, *n as u64))
 }
 
+/// The replacement abilities that the SOLVED keywords among `abilities` hand on, each with the
+/// condition that the permanent is solved (CR 702.169b). The bus takes those of damage.
+fn solved_replacements(abilities: &[AbilityAST], event: EventKind) -> Vec<AbilityAST> {
+    let solved = |a: &AbilityAST| matches!(a, AbilityAST::Keyword(k) if k.keyword == "SOLVED");
+    let mut found = vec![];
+    let mut todo: Vec<_> = abilities.iter().filter(|a| solved(a)).cloned().collect();
+    while let Some(AbilityAST::Keyword(k)) = todo.pop() {
+        let Ok(expansion) = combat::ALL_KEYWORDS.expand(&k) else {
+            continue;
+        };
+        for a in expansion.abilities {
+            match &a {
+                AbilityAST::Replacement(r) if r.matcher.event == event => found.push(a),
+                // An ability inside itself is smaller each time, so this ends.
+                _ if solved(&a) => todo.push(a),
+                _ => {}
+            }
+        }
+    }
+    found
+}
+
 /// The replacements among `abilities` of `source` that modify how that permanent itself enters
 /// (CR 614.1c, 614.12), those its keywords stand for included.
 fn own_entry_rules(source: ObjectId, controller: PlayerId, abilities: &[AbilityAST]) -> Vec<Rule> {
@@ -1022,6 +1044,7 @@ impl World {
                     .or_else(|| self.combat_object(source))
             {
                 let mut abilities = card.characteristics.abilities;
+                abilities.extend(solved_replacements(&abilities, event));
                 if event == EventKind::ZoneChange {
                     abilities.extend(self.unearthed_replacement(source));
                 }
@@ -1079,6 +1102,9 @@ impl World {
             }
             if event == EventKind::ZoneChange {
                 extra.extend(self.unearthed_replacement(source));
+            }
+            if o.zone == ZoneId::Battlefield {
+                extra.extend(solved_replacements(&face.abilities, event));
             }
             for a in face.abilities.iter().chain(&extra) {
                 let AbilityAST::Replacement(a) = a else {
@@ -1438,22 +1464,23 @@ impl World {
         let mut pool: Vec<_> = rules
             .iter()
             .filter(|r| {
+                // CR 604.2. Whatever it does, it functions only while its condition holds.
                 if !r.matches_player(self, p)
+                    || !self.rule_condition_holds(r)
                     || (matches!(r.filter("exceptFirstDraw"), Some(Field::Bool(true)))
                         && self.first_in_own_draw_step(p))
                 {
                     return false;
                 }
                 if matches!(r.ability.replace_with.as_slice(), [ReplacementOp::Skip]) {
-                    return self.rule_condition_holds(r);
+                    return true;
                 }
                 if let Some(Field::Int(n)) = r.field("dredge") {
                     return *n > 0 && usize::try_from(*n).is_ok_and(|n| library.len() >= n);
                 }
                 if let [ReplacementOp::Instead { instructions }] = r.ability.replace_with.as_slice()
                 {
-                    return instructions.iter().all(super::instructions::supported)
-                        && self.rule_condition_holds(r);
+                    return instructions.iter().all(super::instructions::supported);
                 }
                 matches!(r.field("drawSelection"), Some(Field::Name(v)) if v == "LAND_OR_NONLAND")
             })
