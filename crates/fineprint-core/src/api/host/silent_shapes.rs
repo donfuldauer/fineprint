@@ -9,6 +9,7 @@
 //! - a replacement ability that no reader of its event takes ([`super::replacement::unread`]);
 //! - a static ability granted in layer 6 with an effect in an earlier layer;
 //! - targets of a mode of CHOOSE_MODE, which nothing announces;
+//! - a second modal spell ability on one face, which would take the place of the first one's modes;
 //! - target slots with one number, of which only the last one would keep its target;
 //! - a delayed trigger with a STATE trigger, which never triggers;
 //! - a printed power or toughness that can't be worked out;
@@ -183,8 +184,9 @@ fn shared_slot(targets: Option<&[TargetSlotAST]>, modes: Option<&ModeSetAST>) ->
 }
 
 /// REQ-ING-008. What is wrong with the face `f` as a whole: a printed power or toughness that has no
-/// value in play (CR 208.1, 613.4a), or a slot number that two of its spell abilities use, whose
-/// targets are announced together (CR 601.2c).
+/// value in play (CR 208.1, 613.4a), a second spell ability with modes, of which the announcement
+/// takes one set (CR 601.2b), or a slot number that two of its spell abilities use, whose targets are
+/// announced together (CR 601.2c).
 pub(super) fn silent_face(f: &CardFaceDSL) -> Option<String> {
     for (name, value) in [("power", &f.power), ("toughness", &f.toughness)] {
         if let Some(value) = value
@@ -194,10 +196,18 @@ pub(super) fn silent_face(f: &CardFaceDSL) -> Option<String> {
         }
     }
     let mut used = BTreeSet::new();
+    let mut modal = false;
     for a in &f.abilities {
         let AbilityAST::Spell(a) = a else {
             continue;
         };
+        if a.modes.is_some() && std::mem::replace(&mut modal, true) {
+            let id = &a.base.ability_id;
+            return Some(format!(
+                "{id}: SPELL ability {id}: another spell ability of this face also has modes, and \
+                 only one of them can be announced"
+            ));
+        }
         let own = a.targets.iter().flatten().map(|t| t.slot);
         let modes = a.modes.iter().flat_map(|set| &set.modes);
         let chosen = modes
