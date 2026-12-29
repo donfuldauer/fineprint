@@ -1850,6 +1850,13 @@ impl World {
                         }
                         None
                     }
+                    // CR 611.3b, 708.8. The static abilities of the face now up start to apply.
+                    crate::events::Outcome::Applied => {
+                        if let GameEvent::TurnFaceUp { object } = *event.instance.event() {
+                            attached.push(object);
+                        }
+                        None
+                    }
                     _ => None,
                 };
                 if let Some(id) = entered

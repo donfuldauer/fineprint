@@ -157,19 +157,16 @@ impl World {
                 continue;
             };
             self.sba_env.saga_final_chapter.insert(id, n);
-            let pending = |t: &PendingTrigger| {
-                t.source == Some(id)
-                    && saga
-                        .abilities
-                        .iter()
-                        .any(|(_, a)| a.base.ability_id == t.ability_id)
+            // CR 704.5s. Only a chapter ability defers the sacrifice. Another trigger of the
+            // Saga can carry the same ability id, so the ability itself decides.
+            let pending = |t: &PendingTrigger, a: Option<&TriggeredAbilityAST>| {
+                t.source == Some(id) && a.is_some_and(|a| chapter(a).is_some())
             };
-            if self.play.waiting.iter().any(|(t, _)| pending(t))
-                || self
-                    .play
-                    .stack
-                    .iter()
-                    .any(|entry| matches!(&entry.kind,EntryKind::Triggered(t) if pending(t)))
+            if self.play.waiting.iter().any(|(t, a)| pending(t, Some(a)))
+                || self.play.stack.iter().any(|entry| {
+                    matches!(&entry.kind, EntryKind::Triggered(t)
+                        if pending(t, t.snapshot.as_deref()))
+                })
             {
                 self.sba_env.chapter_pending.insert(id);
             }
