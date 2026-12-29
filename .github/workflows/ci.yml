@@ -846,7 +846,12 @@ jobs:
           mkdir -p bindings/dotnet/native/${{ matrix.rid }}
           cp target/release/${{ matrix.lib }} bindings/dotnet/native/${{ matrix.rid }}/
       - name: Exercise native API and enforce managed coverage
-        run: dotnet test bindings/dotnet/FinePrint.Tests -c Release -p:CollectCoverage=true -p:Threshold=75 -p:ThresholdType=line
+        # The collector writes its hits before the test host exits, unlike coverlet's
+        # MSBuild integration (#472). It has no threshold, so the script checks the report.
+        shell: bash
+        run: |
+          dotnet test bindings/dotnet/FinePrint.Tests -c Release --collect "XPlat Code Coverage" --results-directory target/dotnet-coverage
+          python scripts/dotnet_coverage.py target/dotnet-coverage FinePrint.Core 75
       - uses: actions/upload-artifact@v4.6.2
         with:
           name: dotnet-runtime-${{ matrix.rid }}

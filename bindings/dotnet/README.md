@@ -28,8 +28,11 @@ Run `cargo build --locked --release -p fineprint-ffi` at the repository root. St
 From this directory run
 
 ```sh
-dotnet test FinePrint.Tests -c Release -p:CollectCoverage=true -p:Threshold=75 -p:ThresholdType=line
+dotnet test FinePrint.Tests -c Release --collect "XPlat Code Coverage" --results-directory ../../target/dotnet-coverage
+python ../../scripts/dotnet_coverage.py ../../target/dotnet-coverage FinePrint.Core 75
 dotnet pack FinePrint.Core -c Release -o packages
 ```
+
+The script requires 75% line coverage. Empty the results directory before another run, because it accepts only one report.
 
 The release package requires all three libraries. For local testing with a single architecture use `-p:LocalNativeOnly=true` on a clean staging directory. CI installs the package into a fresh console project and calls the engine on every target.
