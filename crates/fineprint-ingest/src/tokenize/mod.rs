@@ -384,6 +384,16 @@ fn inferred_names(
         let Some((alias, _)) = name.split_once(delimiter) else {
             continue;
         };
+        // CR 201.5c, 712.8a. Both faces of one legend can print the same short name. In the
+        // text of either face it is the object itself.
+        let two_faced = matches!(record.layout.as_str(), "transform" | "modal_dfc");
+        let family = |other: &str| {
+            two_faced
+                && delimiter == ", "
+                && other
+                    .split_once(delimiter)
+                    .is_some_and(|(short, _)| short == alias)
+        };
         if !alias.starts_with(char::is_uppercase)
             || alias.chars().count() < 2
             || !alias
@@ -426,16 +436,29 @@ fn inferred_names(
             || rules.contains(&format!("create {alias},"))
             || rules.contains(&format!("Create {alias},"))
             || record.faces.iter().any(|other| {
-                other.name != face.name && normalize::normalize(&other.name).starts_with(alias)
+                other.name != face.name
+                    && !family(&normalize::normalize(&other.name))
+                    && normalize::normalize(&other.name).starts_with(alias)
             })
             || record.all_parts.iter().any(|part| {
                 let Some(other) = part.name.as_deref() else {
                     return false;
                 };
-                if other == face.name {
+                if other == face.name || two_faced && other == record.name {
                     return false;
                 }
                 let other = normalize::normalize(other);
+                if part.component.as_deref() == Some("combo_piece")
+                    && record.faces.iter().any(|f| {
+                        f.name != face.name
+                            && f.card_types.iter().any(|ty| ty == "Luminary")
+                            && family(&normalize::normalize(&f.name))
+                            && other.strip_suffix(" Emblem")
+                                == Some(normalize::normalize(&f.name).as_str())
+                    })
+                {
+                    return false;
+                }
                 if !other.starts_with(alias) {
                     return false;
                 }

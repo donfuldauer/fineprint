@@ -807,12 +807,20 @@ impl<'a> Grammar<'a> {
         }
         // A recognized keyword anchor with invalid arguments must not be
         // discarded as a flavor word when its suffix happens to be a spell.
+        // CR 207.2c. An ability word has no arguments: a keyword action that it introduces
+        // ("double the power of ...") is read by the instruction grammar instead.
+        let action = |id: &str| {
+            let name = id.replace('_', " ");
+            self.vocab
+                .keyword_actions
+                .iter()
+                .any(|k| k.name.eq_ignore_ascii_case(&name))
+        };
         if line.anchor.is_some()
-            && fragments.iter().any(|p| {
-                matches!(
-                    p.binding,
-                    Binding::InvalidParameters(_) | Binding::Unsupported(_)
-                )
+            && fragments.iter().any(|p| match &p.binding {
+                Binding::InvalidParameters(id) => !action(id),
+                Binding::Unsupported(_) => true,
+                _ => false,
             })
         {
             return None;
