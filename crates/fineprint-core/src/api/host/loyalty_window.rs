@@ -1,0 +1,67 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! `TIMING_PERMISSION` `LOYALTY`: loyalty abilities at any time their controller has priority
+//! (CR 606.3; REQ-CAST-001, REQ-DSL-014). That each permanent does so once a turn still holds.
+
+use super::World;
+use crate::actions::{ActionHost, TimingContext};
+use crate::events::Phase;
+use fineprint_base::ids::{ObjectId, PlayerId};
+use fineprint_dsl::ability::{ActivatedAbilityAST, RuleKind, RuleModification};
+use fineprint_dsl::expr::ObjectSelectorAST;
+
+const LOYALTY: &str = "LOYALTY";
+
+/// REQ-ING-008. What keeps a `LOYALTY` permission from being carried out.
+pub(super) fn loyalty_timing_fault(rule: &RuleModification) -> Option<String> {
+    let ours = rule.kind == RuleKind::TimingPermission
+        && rule.params.get("action").is_some_and(|v| v == LOYALTY);
+    let sound = || {
+        rule.cost.is_none()
+            && rule
+                .params
+                .keys()
+                .all(|k| matches!(k.as_str(), "action" | "objects" | "timing" | "players"))
+            && rule.params.get("timing").is_some_and(|v| v == "INSTANT")
+            && rule
+                .params
+                .get("objects")
+                .is_some_and(|raw| serde_json::from_value::<ObjectSelectorAST>(raw.clone()).is_ok())
+    };
+    (ours && !sound()).then(|| {
+        "TIMING_PERMISSION LOYALTY: it needs timing INSTANT and objects, and nothing else".into()
+    })
+}
+
+impl World {
+    /// The time as the ability `a` of `id` sees it. With the permission, a loyalty ability without
+    /// a restriction of its own finds the main phase and the empty stack that CR 606.3 asks for.
+    pub(super) fn activation_timing(
+        &self,
+        p: PlayerId,
+        id: ObjectId,
+        a: &ActivatedAbilityAST,
+    ) -> TimingContext {
+        let now = self.timing(p);
+        if a.is_loyalty != Some(true) || a.timing.is_some() || now.sorcery_timing() {
+            return now;
+        }
+        let permitted = self
+            .play
+            .rules
+            .applying(RuleKind::TimingPermission, p)
+            .any(|r| r.action() == Some(LOYALTY) && self.combat_selects(r, "objects", id));
+        if !permitted {
+            return now;
+        }
+        TimingContext {
+            player: p,
+            active_player: Some(p),
+            phase: Some(Phase::PrecombatMain),
+            step: None,
+            stack_empty: true,
+        }
+    }
+}

@@ -47,6 +47,7 @@ pub(super) fn silent(v: &Value, installed: bool) -> Option<String> {
         "ADD_ABILITY" | "ADD_ABILITIES" => late_grant(map),
         "ADD_KEYWORD" => granted_keyword(map),
         "CHOOSE_MODE" => mode_targets(map),
+        "NATIVE_EFFECT" => super::become_copy::copy_call_fault(map),
         "CREATE_DELAYED_TRIGGER" => {
             let mode = map.get("trigger")?.get("mode")?;
             (mode == "STATE")
@@ -101,7 +102,10 @@ fn in_ability(a: &AbilityAST, installed: bool) -> Option<String> {
         AbilityAST::Replacement(a) if installed => unread(a),
         AbilityAST::Static(a) if installed => unread_entry_grant(&a.effects, true).or_else(|| {
             a.effects.iter().find_map(|e| match e {
-                StaticEffect::Rule(rule) => super::payments::library_price_fault(rule),
+                StaticEffect::Rule(rule) => super::payments::library_price_fault(rule)
+                    .or_else(|| super::payments::land_output::output_law_fault(rule))
+                    .or_else(|| super::loyalty_window::loyalty_timing_fault(rule))
+                    .or_else(|| super::entry_ban::entry_ban_fault(rule)),
                 StaticEffect::Char(_) | StaticEffect::Player(_) => None,
             })
         }),

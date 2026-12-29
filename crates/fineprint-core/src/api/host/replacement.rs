@@ -2281,6 +2281,7 @@ impl World {
         controller: PlayerId,
         object: ObjectId,
         filter: &fineprint_dsl::expr::PredicateAST,
+        behold: bool,
     ) -> Result<bool, Interrupt> {
         use crate::interp::InterpEnv;
         use fineprint_dsl::{
@@ -2289,7 +2290,18 @@ impl World {
         };
         let ctx = self.linked_context(controller, object);
         let mut candidates = Vec::new();
-        for id in self.zones.contents(ZoneId::Hand(controller)) {
+        let mut offered = self.zones.contents(ZoneId::Hand(controller));
+        // To behold is to choose a permanent one controls or to reveal a card from one's hand.
+        if behold {
+            offered.extend(self.permanents.ids().into_iter().filter(|&id| {
+                self.live_controller(id) == Some(controller)
+                    && self
+                        .permanents
+                        .get(id)
+                        .is_some_and(|o| !o.status().phased_out)
+            }));
+        }
+        for id in offered {
             if id == object {
                 continue;
             }
@@ -2320,11 +2332,13 @@ impl World {
                 cr: "CR 614.12",
             },
         )?;
-        if let Some(&id) = selected.first() {
+        let Some(&id) = selected.first() else {
+            return Ok(false);
+        };
+        if self.permanents.get(id).is_none() {
             self.show_action_object(id)?;
-            return Ok(true);
         }
-        Ok(false)
+        Ok(true)
     }
 
     // CR 614.12. These values refer to the pre-move world, not the
@@ -2836,7 +2850,7 @@ impl World {
                 matches!(
                     op,
                     ReplacementOp::Choose { .. } | ReplacementOp::CopyEntry { .. }
-                ) || matches!(op, ReplacementOp::ModifyEvent { set } if set.contains_key("tapUnlessPayLife") || set.contains_key("tapUnlessReveal"))
+                ) || matches!(op, ReplacementOp::ModifyEvent { set } if set.contains_key("tapUnlessPayLife") || set.contains_key("tapUnlessReveal") || set.contains_key("tapUnlessBehold"))
             };
             let guard = rule
                 .ability
@@ -3019,14 +3033,18 @@ impl World {
                                 controller = rule.controller;
                                 plan.controller = Some(controller);
                             }
-                            if let Some(value) = set.get("tapUnlessReveal") {
+                            if let Some((key, value)) = set
+                                .get_key_value("tapUnlessReveal")
+                                .or_else(|| set.get_key_value("tapUnlessBehold"))
+                            {
                                 let Field::Predicate(filter) = value else {
                                     return Err(unsupported("invalid entry reveal"));
                                 };
                                 if set.len() != 1 {
                                     return Err(unsupported("ambiguous entry reveal"));
                                 }
-                                if !self.reveal_on_entry(c, controller, object, filter)? {
+                                let behold = key == "tapUnlessBehold";
+                                if !self.reveal_on_entry(c, controller, object, filter, behold)? {
                                     plan.tapped = true;
                                 }
                             }

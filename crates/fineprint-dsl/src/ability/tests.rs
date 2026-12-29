@@ -2591,7 +2591,7 @@ fn req_dsl_005_target_count_tracks_x() {
 }
 
 #[test]
-fn req_dsl_005_conditional_modes_are_bounded_spell_choices() {
+fn req_dsl_005_conditional_modes_are_bounded_choices() {
     use serde_json::json;
     let modes = json!({"min":1,"max":1,
         "conditional":{"when":{"pred":"IS_PLAYER"},"min":1,"max":2},
@@ -2606,8 +2606,14 @@ fn req_dsl_005_conditional_modes_are_bounded_spell_choices() {
         assert!(serde_json::from_value::<AbilityAST>(bad).is_err());
     }
     let mut trigger: serde_json::Value = serde_json::from_str(MIN_TRIGGERED).unwrap();
-    trigger["modes"] = modes;
+    trigger["modes"] = modes.clone();
+    let ability = serde_json::from_value::<AbilityAST>(trigger.clone()).unwrap();
+    assert_eq!(serde_json::to_value(ability).unwrap()["modes"], modes);
+    trigger["modes"]["oncePer"] = json!("TURN");
     assert!(serde_json::from_value::<AbilityAST>(trigger).is_err());
+    let activated = json!({"kind":"ACTIVATED","abilityId":"a",
+        "cost":[{"cost":"TAP_SOURCE"}],"effect":[],"modes":modes});
+    assert!(serde_json::from_value::<AbilityAST>(activated).is_err());
 }
 
 #[test]

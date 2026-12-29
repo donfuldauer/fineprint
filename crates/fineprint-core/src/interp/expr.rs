@@ -941,6 +941,7 @@ pub fn eval_value(
                     | "controller.controlsOwnLeader"
                     | "controller.controlsLeader"
                     | "opponent.maxLands"
+                    | "opponent.colorlessLands"
                     | "game.maxCreatures"
                     | "opponent.maxCreatures"
                     | "opponent.maxArtifacts"

@@ -1583,6 +1583,7 @@ impl World {
         let mut entries = Vec::new();
         let mut refused = BTreeMap::new();
         let mut shuffles = Vec::new();
+        let batch = self.without_banned_entries(batch)?;
         let batch = self.apply_live_replacements(
             choices,
             batch,

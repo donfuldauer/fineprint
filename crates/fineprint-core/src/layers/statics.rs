@@ -1913,9 +1913,54 @@ fn gate_selector(sel: &ObjectSelectorAST) -> bool {
         && f.predicate.as_deref().is_none_or(before_grants))
 }
 
+/// CR 406.3, 607.2a. The link of a selector that finds exactly the cards that an ability of the same
+/// object exiled. Their characteristics in exile don't depend on any layer of the battlefield.
+fn linked_exile(sel: &ObjectSelectorAST) -> Option<&str> {
+    let ObjectSelectorAST::Filter(f) = sel else {
+        return None;
+    };
+    match f.predicate.as_deref()? {
+        PredicateAST::SameAs {
+            reference: ReferenceAST::Linked { link_id },
+        } if f.count.is_none()
+            && f.ordering.is_none()
+            && f.zones.as_deref() == Some(&[Zone::Exile])
+            && link_id.starts_with("action.linked.exiled.") =>
+        {
+            Some(link_id)
+        }
+        _ => None,
+    }
+}
+
+/// The links that a condition admitted by [`gate_predicate`] reads.
+fn gate_links<'a>(p: &'a PredicateAST, out: &mut Vec<&'a str>) {
+    match p {
+        PredicateAST::And(ps) | PredicateAST::Or(ps) => {
+            ps.iter().for_each(|p| gate_links(p, out));
+        }
+        PredicateAST::Not(inner) => gate_links(inner, out),
+        PredicateAST::Compare { lhs, rhs, .. } => {
+            for side in [lhs, rhs] {
+                if let ValueExpressionAST::Count(sel)
+                | ValueExpressionAST::Distinct { selector: sel, .. } = side.as_ref()
+                {
+                    out.extend(linked_exile(sel));
+                }
+            }
+        }
+        _ => (),
+    }
+}
+
 fn gate_value(expr: &ValueExpressionAST) -> bool {
     use fineprint_dsl::expr::HistoryQuery;
     match expr {
+        ValueExpressionAST::Count(sel) | ValueExpressionAST::Distinct { selector: sel, .. }
+            if linked_exile(sel).is_some() =>
+        {
+            true
+        }
         // Entries have frozen views, even if the object has since
         // changed zones. Spell history supplies only aggregate counts.
         ValueExpressionAST::History(query) => matches!(
@@ -2658,7 +2703,19 @@ fn install(
                     };
                     // CR 702.178b. A card outside the battlefield has no controller, so
                     // `controller` is its owner there.
-                    match eval_predicate_object(&env, &ctx, &cond, &subject) {
+                    let mut links = Vec::new();
+                    gate_links(&cond, &mut links);
+                    let mut linked = Cow::Borrowed(&ctx);
+                    for link in links {
+                        let found = board
+                            .starting
+                            .map_or_else(Vec::new, |facts| facts.linked_exiles(source, link));
+                        linked.to_mut().linked.insert(
+                            link.to_owned(),
+                            found.into_iter().map(Referent::Object).collect(),
+                        );
+                    }
+                    match eval_predicate_object(&env, &linked, &cond, &subject) {
                         Ok(true) => (),
                         Ok(false) => continue,
                         Err(e) => {

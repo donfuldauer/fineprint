@@ -400,6 +400,7 @@ impl World {
         mut forced: Vec<EffectId>,
     ) -> Result<(), Interrupt> {
         let mut changed = std::collections::BTreeSet::new();
+        let mut copies = std::collections::BTreeSet::new();
         loop {
             let mut remove = std::mem::take(&mut forced);
             let mut broken = Vec::new();
@@ -456,9 +457,20 @@ impl World {
                 self.play.hooks.flow.cast_expiry.remove(&id);
                 self.play.hooks.flow.unlocked.remove(&id);
                 self.play.hooks.flow.post.remove(id);
+                if let Some(effect) = self.game.effects().get(id)
+                    && effect.layer == Layer::L1a
+                    && let Affected::Objects(ids) = &effect.affected
+                {
+                    copies.extend(ids.iter().copied());
+                }
                 self.game.remove_effect(id);
             }
             self.expire_pairs();
+        }
+        // CR 611.3a, 707.2. A permanent that stops being a copy has its own static abilities.
+        if !copies.is_empty() {
+            let copies: Vec<_> = copies.into_iter().collect();
+            self.refresh_statics(&copies)?;
         }
         // CR 611.2b. A permission ends at the first loss of control,
         // even if the original player later regains that permanent.

@@ -2094,6 +2094,7 @@ impl World {
                     (false, true) => sacrifice,
                     (_, false) => tap,
                 };
+                let units = self.output_law(id, taps).apply(units);
                 let extra =
                     Self::triggered_preview(&listeners, id, taps, &units).unwrap_or_default();
                 if units.len() + extra.len() > best.len() {

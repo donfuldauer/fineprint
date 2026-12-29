@@ -7,6 +7,7 @@ mod cost_ways;
 mod counter_costs;
 mod durable;
 mod granted;
+pub(super) mod land_output;
 mod limits;
 mod mana_costs;
 mod mana_triggers;
@@ -1167,13 +1168,19 @@ impl World {
     // A choice of both modes already announces the payment. Keep the
     // advertised cost slots in sync with the rules used to collect them.
     fn mark_modal_teamwork(&self, req: &CastRequest, rules: &mut [RuleModification]) {
+        let Some(name) = self.both_modes_cost(req) else {
+            return;
+        };
         if let Some(rule) = rules.iter_mut().find(|r| {
             r.kind == RuleKind::AdditionalCostRequire
                 && !r.params.contains_key("onlyWithPermission")
                 && own_cost(r)
-                && r.params.get("keyword").is_some_and(|v| v == "TEAMWORK")
-        }) && self.teamwork_modes(req)
-        {
+                && if name == "teamwork" {
+                    r.params.get("keyword").is_some_and(|v| v == "TEAMWORK")
+                } else {
+                    r.params.get("costInstance").is_some_and(|v| v == name)
+                }
+        }) {
             rule.params.insert("allModes".into(), true.into());
         }
     }
@@ -3323,7 +3330,7 @@ impl World {
             has_haste: self.activation_haste(p, id),
             controlled_since_turn: perm.map_or(0, |v| v.controlled_since_turn()),
             controller_turn: self.play.turns.get(&p).copied().unwrap_or_default(),
-            timing_context: self.timing(p),
+            timing_context: self.activation_timing(p, id, a),
         }
     }
     fn mark_used(&mut self, id: ObjectId, name: &str) {
@@ -3552,6 +3559,15 @@ impl ActivateState for World {
             h.costs_paid.push(format!("alternative.{i}"));
         }
         let extra = self.additional_rules(req);
+        // CR 601.2b. A printed cost that was announced with both modes was paid too.
+        for rule in &extra {
+            if rule.params.get("allModes").is_some_and(|v| v == true)
+                && automatic_payments(rule, prop.modes.len()) > 0
+                && let Some(key) = rule.params.get("costInstance").and_then(|v| v.as_str())
+            {
+                h.costs_paid.push(key.to_owned());
+            }
+        }
         for &i in &prop.costs.additional {
             h.additional_costs.insert(format!("instance.{i}"), true);
             // Record the named link separately from the ordinary
@@ -4038,9 +4054,11 @@ impl PayState for World {
                 {
                     let restriction = self.output_restriction(id, &name);
                     let benefit = ability.as_ref().and_then(Self::output_benefit);
+                    let law = self.output_law(id, true);
                     let outputs = options
                         .into_iter()
                         .map(|units| {
+                            let units = law.apply(units);
                             let mut output = ManaOutput::new(&units);
                             if let Some(r) = restriction.clone() {
                                 output = output.restricted(r);
@@ -4072,7 +4090,10 @@ impl PayState for World {
                 }) {
                     return None;
                 }
-                let units = self.production(id, &name)?;
+                let taps = self
+                    .activation(id, &name)
+                    .is_none_or(|a| a.cost.contains(&CostAST::TapSource));
+                let units = self.output_law(id, taps).apply(self.production(id, &name)?);
                 let mut output = ManaOutput::new(&units);
                 if let Some(r) = self.output_restriction(id, &name) {
                     output = output.restricted(r);
@@ -4082,9 +4103,6 @@ impl PayState for World {
                 }
                 // CR 118.3, 602.5. Intrinsic abilities tap. A cost without {T} can still be
                 // paid once the source is tapped.
-                let taps = self
-                    .activation(id, &name)
-                    .is_none_or(|a| a.cost.contains(&CostAST::TapSource));
                 output.riders.extend(self.mana_origins(id));
                 output.triggered = Self::triggered_preview(&listeners, id, taps, &units)?;
                 let mut entry = ManaSource::new(id, &name, vec![output]);
@@ -6303,6 +6321,7 @@ impl World {
         // counts. Tapping a different permanent to pay a cost does not.
         let tapped_for_mana = costs.contains(&CostAST::TapSource);
         let triggers = self.mana_triggers(id, tapped_for_mana);
+        let law = self.output_law(id, tapped_for_mana);
         // The caller drops this state on an error.
         let symbols = OwnSymbols::of(id, &costs);
         let paying = self.play.own_symbols.replace(symbols);
@@ -6522,6 +6541,7 @@ impl World {
                 }
             }
         }
+        let units = law.apply(units);
         for &t in &units {
             let mut unit = ManaUnit::new(t, id);
             if let Some(r) = &restriction {

@@ -73,6 +73,17 @@ impl World {
         if self.game.timestamps().stickered(view.id) {
             view.designations.insert("STICKERED".into());
         }
+        // The printed layout of a card. A permanent or a spell can have copied another card, so
+        // it doesn't have the designation.
+        if !matches!(view.zone, Zone::Battlefield | Zone::Stack)
+            && self.zones.object(view.id).is_some_and(|o| {
+                self.defs.get(&o.card).is_some_and(|def| {
+                    def.layout == fineprint_dsl::card::LayoutBehavior::Adventurer
+                })
+            })
+        {
+            view.designations.insert("ADVENTURE".into());
+        }
         // CR 903.3b-c. A merged permanent inherits this designation
         // from any component, even after control changes.
         if !self.play.command.leaders.is_empty()
@@ -376,6 +387,7 @@ impl InterpEnv for World {
                         });
                 Some(i64::from(happened))
             }
+            "opponent.colorlessLands" => Some(self.opposing_colorless_lands(player)),
             "game.maxCreatures"
             | "opponent.maxLands"
             | "opponent.maxCreatures"

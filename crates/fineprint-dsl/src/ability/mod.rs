@@ -383,14 +383,18 @@ fn opt_modes(o: &mut Obj<'_>) -> JResult<Option<ModeSetAST>> {
     o.opt("modes")?.map(ModeSetAST::from_json).transpose()
 }
 
-fn check_nonspell_modes(set: Option<&ModeSetAST>) -> JResult<()> {
+fn check_unrepeated_modes(set: Option<&ModeSetAST>) -> JResult<()> {
     if set.is_some_and(|m| m.repeats_allowed == Some(true)) {
         return Err("repeated mode choices require a spell".into());
     }
-    if set.is_some_and(|m| m.conditional.is_some()) {
-        return Err("conditional mode bounds require a spell".into());
-    }
     Ok(())
+}
+
+fn check_activated_modes(set: Option<&ModeSetAST>) -> JResult<()> {
+    if set.is_some_and(|m| m.conditional.is_some()) {
+        return Err("conditional mode bounds require a spell or a triggered ability".into());
+    }
+    check_unrepeated_modes(set)
 }
 
 fn check_ordinary_modes(set: Option<&ModeSetAST>) -> JResult<()> {
@@ -456,7 +460,7 @@ impl ActivatedAbilityAST {
             targets: opt_targets(o)?,
             modes: {
                 let set = ordinary_modes(o)?;
-                check_nonspell_modes(set.as_ref())?;
+                check_activated_modes(set.as_ref())?;
                 set
             },
             effect: effect_req(o)?,
@@ -557,7 +561,7 @@ impl TriggeredAbilityAST {
             targets: opt_targets(o)?,
             modes: {
                 let set = opt_modes(o)?;
-                check_nonspell_modes(set.as_ref())?;
+                check_unrepeated_modes(set.as_ref())?;
                 set
             },
             effect: effect_req(o)?,
@@ -730,7 +734,7 @@ impl Members for ActivatedAbilityAST {
     fn members<M: SerializeMap>(&self, m: &mut M) -> Result<(), M::Error> {
         ser_check(self.check())?;
         ser_check(check_ordinary_modes(self.modes.as_ref()))?;
-        ser_check(check_nonspell_modes(self.modes.as_ref()))?;
+        ser_check(check_activated_modes(self.modes.as_ref()))?;
         put_head(m, "ACTIVATED", &self.base)?;
         m.serialize_entry("cost", &self.cost)?;
         put_opt(m, "timing", self.timing.as_ref())?;
@@ -747,7 +751,7 @@ impl Members for ActivatedAbilityAST {
 
 impl Members for TriggeredAbilityAST {
     fn members<M: SerializeMap>(&self, m: &mut M) -> Result<(), M::Error> {
-        ser_check(check_nonspell_modes(self.modes.as_ref()))?;
+        ser_check(check_unrepeated_modes(self.modes.as_ref()))?;
         put_head(m, "TRIGGERED", &self.base)?;
         m.serialize_entry("trigger", &self.trigger)?;
         put_opt(m, "interveningIf", self.intervening_if.as_ref())?;

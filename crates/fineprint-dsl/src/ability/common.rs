@@ -776,7 +776,8 @@ pub struct ModeSetAST {
     pub max: u32,
     /// Once per mode, per source, per period. Only on triggered abilities.
     pub once_per: Option<ModePeriod>,
-    /// Alternate bounds for a spell if the announcement condition holds.
+    /// Alternate bounds if the condition holds: as a spell is announced, or as a triggered ability
+    /// is put onto the stack (CR 603.3c). Not on activated abilities.
     pub conditional: Option<ModeBounds>,
     /// Each selection is an independent occurrence (CR 700.2d).
     pub repeats_allowed: Option<bool>,
