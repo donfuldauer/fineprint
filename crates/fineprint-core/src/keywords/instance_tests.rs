@@ -31,13 +31,15 @@ fn refused(id: &str, keyword: &str, params: &Value) {
     assert!(why.contains("parameter"), "{keyword} {params}: {why}");
 }
 
-/// REQ-DSL-014, REQ-ING-008, CR 702: a macro without required parameters can stand alone, every
-/// other one can't. No macro takes a parameter it doesn't declare, and none reads its name on.
+/// REQ-DSL-014, REQ-ING-008, CR 702. A standalone instance must meet every requirement,
+/// including alternatives. No macro takes an undeclared parameter or a suffix on its name.
 #[test]
 fn req_dsl_014_every_macro_alone_with_a_stranger_and_with_text() {
     let mut alone = 0;
     for m in ALL_KEYWORDS.iter() {
-        if m.params.iter().any(|p| p.required) {
+        // CR 702.34a. A printed cost and the granted mana-cost price are mutually
+        // exclusive. Neither parameter alone is mandatory, but omitting both is invalid.
+        if m.id == "FLASHBACK" || m.params.iter().any(|p| p.required) {
             refused(m.id, m.id, &Value::Null);
             refused(m.id, m.id, &json!({}));
         } else {
