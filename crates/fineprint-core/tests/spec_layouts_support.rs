@@ -140,6 +140,7 @@ pub fn def(layout: LayoutBehavior, faces: Vec<CardFaceDSL>) -> CardDefinitionDSL
         leader_eligibility: None,
         legalities: BTreeMap::new(),
         digital_only: false,
+        sticker_sheet: None,
         related_tokens: None,
     }
 }

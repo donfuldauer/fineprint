@@ -268,6 +268,7 @@ pub fn build(
         return Err("duplicate source_id".into());
     }
     let meld_ids = parse::meld_ids(records);
+    let grammar = grammar.with_catalog(records);
     let mut out = Build::default();
     let mut ctx = LintContext {
         known_token_ids: Some(sorted.keys().cloned().collect()),
@@ -277,7 +278,7 @@ pub fn build(
     let mut changes = vec![];
     let mut tests = vec![];
     for (id, record) in &sorted {
-        let mut parsed = match parse::candidate(record, &meld_ids, grammar) {
+        let mut parsed = match parse::candidate(record, &meld_ids, &grammar) {
             Ok(p) => p,
             Err(reason) => {
                 out.issue(id, reason);
@@ -318,7 +319,13 @@ pub fn build(
                 .faces
                 .iter()
                 .map(|f| SourceFaceCharacteristics {
-                    mana_value: u32::try_from(cost_mana_value(f.mana_cost.as_ref())).ok(),
+                    // Compare in the same zone as the characteristics lint. Split
+                    // halves share the sum, transform and flip share the front cost.
+                    mana_value: u32::try_from(match record.layout.as_str() {
+                        "split" | "transform" | "flip" => record.mana_value,
+                        _ => cost_mana_value(f.mana_cost.as_ref()),
+                    })
+                    .ok(),
                     colors: f.colors,
                 })
                 .collect(),

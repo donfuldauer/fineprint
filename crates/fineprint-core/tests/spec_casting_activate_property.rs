@@ -246,6 +246,17 @@ fn oracle(req: &CastRequest, f: &ActivationFacts) -> Option<ActivationRefusal> {
         ActivationTiming::YourTurn => own,
         ActivationTiming::OpponentTurn => !own,
         ActivationTiming::CombatOnly => ctx.phase == Some(Phase::Combat),
+        // This generator's beginning and combat samples are upkeep and declare attackers.
+        ActivationTiming::Upkeep => ctx.phase == Some(Phase::Beginning),
+        ActivationTiming::YourUpkeep => own && ctx.phase == Some(Phase::Beginning),
+        ActivationTiming::OpponentUpkeep => !own && ctx.phase == Some(Phase::Beginning),
+        ActivationTiming::YourTurnBeforeAttackers => {
+            own && matches!(ctx.phase, Some(Phase::Beginning | Phase::PrecombatMain))
+        }
+        ActivationTiming::DeclareAttackers => ctx.phase == Some(Phase::Combat),
+        ActivationTiming::DeclareBlockers
+        | ActivationTiming::EndOfCombat
+        | ActivationTiming::YourDraw => false,
     };
     if !timing_ok {
         return Some(ActivationRefusal::Timing(t));
@@ -302,10 +313,19 @@ fn gen_facts(g: &mut Gen) -> ActivationFacts {
             Some(ActivationTiming::YourTurn),
             Some(ActivationTiming::OpponentTurn),
             Some(ActivationTiming::CombatOnly),
+            Some(ActivationTiming::YourUpkeep),
+            Some(ActivationTiming::Upkeep),
+            Some(ActivationTiming::OpponentUpkeep),
+            Some(ActivationTiming::YourTurnBeforeAttackers),
+            Some(ActivationTiming::DeclareAttackers),
+            Some(ActivationTiming::DeclareBlockers),
+            Some(ActivationTiming::EndOfCombat),
+            Some(ActivationTiming::YourDraw),
         ]),
         limits,
         uses_this_turn: u32::try_from(g.below(4)).expect("small"),
         uses_this_game: u32::try_from(g.below(5)).expect("small"),
+        permitted_activators: None,
         only_if_met: g.below(5) != 0,
         is_loyalty: g.below(3) == 0,
         loyalty_activated_this_turn: g.below(3) == 0,

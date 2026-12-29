@@ -920,3 +920,366 @@ fn req_sub_001_card_copies_an_original_that_leaves_in_the_same_batch() {
     assert!(!types.contains("Creature"));
     assert_eq!(logged(&w, |e| matches!(e, GameEvent::BecomeCopy { .. })), 0);
 }
+
+/// REQ-EVENT-001, REQ-SUB-001. CR 303.4f, 303.4g, 701.7b. A Role has
+/// an explicit recipient even when the replacement bus doubles creation.
+/// Neither protection nor a missing target can redirect it to another creature.
+#[test]
+fn req_event_001_attached_role_stays_with_its_specified_recipient() {
+    use crate::interp::Referent;
+    use crate::replacement::{Action, BusEventKind, EventMatcher, ReplacementEffect};
+    for (doubled, protected, absent) in [
+        (true, false, false),
+        (false, false, false),
+        (false, true, false),
+        (false, false, true),
+    ] {
+        let (mut w, source) = world(3, 0);
+        w.begin_turn(P1).unwrap();
+        let incoming = w.library(P1)[0];
+        if protected {
+            let card = w.zones.object(incoming).unwrap().card;
+            Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0].abilities.push(serde_json::from_value(json!({
+                "kind":"KEYWORD","abilityId":"protected","keyword":"PROTECTION","params":{"from":"EVERYTHING"}
+            })).unwrap());
+        }
+        let permanent = w
+            .move_card(
+                incoming,
+                ZoneKind::Battlefield,
+                Some(P1),
+                ZoneChangeCause::Other,
+            )
+            .unwrap();
+        let mut ctx = environment::context(P1, source);
+        let recipient = if absent {
+            vec![]
+        } else {
+            vec![Referent::Object(permanent)]
+        };
+        ctx.bindings.insert("$recipient".to_owned(), recipient);
+        let spec = crate::effects::token_spec_from_vocabulary(w.vocabulary.token("k").unwrap());
+        let f = &spec.front;
+        let action:Instruction=serde_json::from_value(json!({"op":"CREATE_TOKEN","count":{"LITERAL":1},
+            "inline":{"name":f.name,"colors":f.colors,"cardTypes":f.card_types,"subtypes":f.subtypes,"abilities":f.abilities},
+            "modifiers":{"attachedTo":{"ref":"BOUND","var":"$recipient"}}})).unwrap();
+        if doubled {
+            let def = super::tokens::token_card(&spec).unwrap();
+            let pair = vec![create(&mut w, def.clone(), P1), create(&mut w, def, P1)];
+            let effect = w.game.issue_effect_id().unwrap();
+            w.replacements
+                .add(ReplacementEffect::new(
+                    effect,
+                    EventMatcher::new(BusEventKind::CreateToken),
+                    Action::Instead(pair),
+                ))
+                .unwrap();
+        }
+        let session = ChoiceSession::start(w, move |w, c| w.instruction(c, &ctx, &action)).unwrap();
+        let Status::Done { state, .. } = session.status() else {
+            panic!("unexpected choice of recipients")
+        };
+        let made = tokens(state);
+        let count = if protected || absent {
+            0
+        } else if doubled {
+            2
+        } else {
+            1
+        };
+        assert_eq!(
+            made.len(),
+            count,
+            "protected {protected}, absent {absent}, doubled {doubled}"
+        );
+        for id in made {
+            assert_eq!(
+                state.permanents.attached_to(id),
+                Some(AttachTarget::Permanent(permanent))
+            );
+        }
+    }
+}
+
+/// A repeated grant should produce two abilities on the new copy, and each
+/// trigger must fire on that copy entering the battlefield.
+#[test]
+fn req_event_001_copy_token_grants_stack_across_generations() {
+    let (mut w, _) = world(3, 0);
+    let mut source = card("Creature", json!([]));
+    source.faces[0].supertypes = vec!["Snow".into(), "Legendary".into()];
+    let id = put(&mut w, source, P1, ZoneKind::Battlefield);
+    let mut script = copy();
+    let mut trigger = watcher();
+    trigger.as_object_mut().unwrap().remove("interveningIf");
+    script["except"] = json!({"removeSupertypes":["Legendary"],"compiledAbilities":[trigger]});
+    let (w, asked) = run(w, id, script.clone());
+    assert!(asked.is_empty());
+    let first = tokens(&w)[0];
+    let result = w.object(first).unwrap();
+    assert!(result.characteristics.supertypes.contains("Snow"));
+    assert!(!result.characteristics.supertypes.contains("Legendary"));
+    assert_eq!(w.play.waiting.len(), 1);
+    let (w, _) = run(w, first, script);
+    assert_eq!(tokens(&w).len(), 2);
+    assert_eq!(w.play.waiting.len(), 3);
+    assert!(faults(&w).is_empty());
+}
+
+#[test]
+fn req_event_002_copy_counters_from_departed_object() {
+    let (mut w, _) = world(3, 0);
+    let source = put(
+        &mut w,
+        card("Creature", json!([])),
+        P1,
+        ZoneKind::Battlefield,
+    );
+    let id = put(
+        &mut w,
+        card("Creature", json!([])),
+        P1,
+        ZoneKind::Battlefield,
+    );
+    w.execute_one(GameEvent::AddCounters {
+        target: crate::events::CounterTarget::Object(id),
+        kind: "charge".into(),
+        amount: 3,
+    })
+    .unwrap();
+    let fresh = w
+        .move_card(id, ZoneKind::Graveyard, None, ZoneChangeCause::Other)
+        .unwrap();
+    let mut ctx = environment::context(P1, source);
+    ctx.bindings.insert(
+        "$prior".to_owned(),
+        vec![crate::interp::Referent::Object(id)],
+    );
+    let action:Instruction=serde_json::from_value(json!({"op":"COPY_COUNTERS","objects":{"ref":"SELF"},"from":{"ref":"BOUND","var":"$prior"}})).unwrap();
+    let (state, asked) = drive(
+        w,
+        move |w, c| w.instruction(c, &ctx, &action),
+        |_, r| r.default_on_timeout.clone(),
+    );
+    assert!(asked.is_empty());
+    assert_eq!(counter(&state, source, "charge"), 3);
+    assert_eq!(counter(&state, fresh, "charge"), 0);
+}
+
+/// CR 122.6, 508.4, 603.6. Counters and status are present for the
+/// entering trigger, including those from ordinary entry replacements.
+#[test]
+fn req_event_001_move_entry_uses_the_new_incarnation() {
+    for combat in [false, true] {
+        let (mut w, source) = world(3, 0);
+        w.game.set_active_player(Some(P1)).unwrap();
+        w.game.set_turn_number(1);
+        w.begin_turn(P1).unwrap();
+        w.begin_phase(if combat {
+            Phase::Combat
+        } else {
+            Phase::PrecombatMain
+        })
+        .unwrap();
+        let def = card(
+            "Creature",
+            json!([entry("extra", this(), charge(1)), watcher()]),
+        );
+        let incoming = put(&mut w, def, P1, ZoneKind::Graveyard);
+        let other = put(&mut w, card("Creature", json!([])), P1, ZoneKind::Graveyard);
+        let incoming_card = w.zones.object(incoming).unwrap().card;
+        let mut ctx = environment::context(P1, source);
+        ctx.bindings.insert(
+            "$card".to_owned(),
+            vec![crate::interp::Referent::Object(incoming)],
+        );
+        let op:Instruction=serde_json::from_value(json!({"op":"MOVE","objects":{"ref":"BOUND","var":"$card"},
+            "toZone":"BATTLEFIELD","entryCounters":{"charge":{"LITERAL":1},"+1/+1":{"LITERAL":2}},"tapped":true,"attacking":true})).unwrap();
+        let (mut w, _) = drive(
+            w,
+            move |w, c| w.instruction(c, &ctx, &op),
+            |_, r| r.default_on_timeout.clone(),
+        );
+        assert!(w.play.hooks.entering.is_none());
+        let entered = w.zones.object_of_card(incoming_card).unwrap();
+        assert_ne!(entered, incoming);
+        assert!(tapped(&w, entered));
+        assert_eq!(w.object(entered).unwrap().attacking, combat);
+        assert_eq!(counter(&w, entered, "charge"), 2);
+        assert_eq!(counter(&w, entered, "+1/+1"), 2);
+        assert_eq!(w.play.waiting.len(), 1);
+        let plain = w
+            .move_card(other, ZoneKind::Battlefield, None, ZoneChangeCause::Other)
+            .unwrap();
+        assert_eq!(counter(&w, plain, "charge"), 0);
+        assert!(!tapped(&w, plain));
+    }
+}
+
+/// REQ-EVENT-001, REQ-ING-010a, REQ-CORE-006. CR 301.5c, 608.2d, 701.3.
+/// Two controllers are deliberately different after the trigger is created.
+#[test]
+fn req_event_001_attach_source_after_replacements() {
+    use crate::replacement::{Action, BusEventKind, EventMatcher, ReplacementEffect};
+    for (mode, accept, count) in [
+        ("REQUIRED", true, 0),
+        ("REQUIRED", true, 1),
+        ("REQUIRED", true, 2),
+        ("OPTIONAL", false, 2),
+        ("OPTIONAL", true, 1),
+        ("OPTIONAL", true, 2),
+    ] {
+        let (mut w, unrelated) = world(2, 0);
+        w.begin_turn(P1).unwrap();
+        let mut gear = card("Artifact", json!([]));
+        gear.faces[0].subtypes.push("Equipment".into());
+        let source = put(&mut w, gear, P2, ZoneKind::Battlefield);
+        let mut events = vec![create(&mut w, card("Artifact", json!([])), P1)];
+        for _ in 0..count {
+            events.push(create(&mut w, card("Creature", json!([])), P1));
+        }
+        let effect = w.game.issue_effect_id().unwrap();
+        w.replacements
+            .add(ReplacementEffect::new(
+                effect,
+                EventMatcher::new(BusEventKind::CreateToken),
+                Action::Instead(events),
+            ))
+            .unwrap();
+        let action: Instruction =
+            serde_json::from_value(json!({"op":"CREATE_TOKEN","count":{"LITERAL":1},
+          "inline":{"cardTypes":["Creature"],"power":3,"toughness":2},
+          "modifiers":{"attachSource":mode}}))
+            .unwrap();
+        let run = |w: &mut World, c: &mut ChoiceContext<'_>| {
+            w.instruction(c, &environment::context(P1, source), &action)
+        };
+        let mut session = ChoiceSession::start(w.clone(), run).unwrap();
+        if mode == "OPTIONAL" {
+            let q = session.pending().expect("optional attachment");
+            assert_eq!(q.chooser, P1);
+            session
+                .submit(
+                    q.request_id,
+                    if accept {
+                        ChoiceResponse::Yes
+                    } else {
+                        ChoiceResponse::No
+                    },
+                )
+                .unwrap();
+        }
+        let chosen = if count > 1 && accept {
+            let q = session.pending().expect("choose one recipient");
+            assert_eq!(q.chooser, P2);
+            let crate::choice::ChoiceOptions::Enumerated(options) = &q.options else {
+                panic!("expected object list")
+            };
+            let candidates = options
+                .iter()
+                .filter_map(|v| match v {
+                    crate::choice::ChoiceOption::Object(id) => Some(*id),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(candidates.len(), 2);
+            assert!(!candidates.contains(&unrelated));
+            let recipient = candidates[1];
+            session
+                .submit(
+                    q.request_id,
+                    ChoiceResponse::SubmitObjectSelection {
+                        objects: vec![recipient],
+                    },
+                )
+                .unwrap();
+            Some(recipient)
+        } else {
+            None
+        };
+        let Status::Done { state, .. } = session.status() else {
+            panic!("unexpected other choice")
+        };
+        let made = tokens(state);
+        assert_eq!(made.len(), 1 + count);
+        let recipient = state.permanents.attached_to(source);
+        if accept && count > 0 {
+            let Some(AttachTarget::Permanent(id)) = recipient else {
+                panic!("no attachment")
+            };
+            assert!(made.contains(&id));
+            assert!(
+                state
+                    .object(id)
+                    .unwrap()
+                    .characteristics
+                    .card_types
+                    .contains("Creature")
+            );
+            assert_eq!(id, chosen.unwrap_or(id));
+        } else {
+            assert!(recipient.is_none());
+        }
+        let replay = ChoiceSession::replay(w, run, session.answers()).unwrap();
+        assert_eq!(session.state_hash(), replay.state_hash());
+    }
+    for wrong in [
+        json!({"attachSource":true}),
+        json!({"attachSource":"MAYBE"}),
+        json!({"attachSource":"REQUIRED","attachedTo":{"ref":"SELF"}}),
+    ] {
+        let map = serde_json::from_value(wrong).unwrap();
+        assert!(crate::effects::check_modifiers(&map).is_err());
+    }
+}
+
+/// REQ-EVENT-001, REQ-CORE-001. CR 608.2d, 701.3b.
+/// A singular recipient picked during resolution uses the effect controller.
+#[test]
+fn req_event_001_attach_source_to_filtered_subset() {
+    let (mut w, original) = world(1, 0);
+    let mut gear = card("Artifact", json!([]));
+    gear.faces[0].subtypes.push("Equipment".into());
+    let source = put(&mut w, gear, P2, ZoneKind::Battlefield);
+    let other = put(
+        &mut w,
+        card("Creature", json!([])),
+        P1,
+        ZoneKind::Battlefield,
+    );
+    let _ = put(
+        &mut w,
+        card("Creature", json!([])),
+        P2,
+        ZoneKind::Battlefield,
+    );
+    let action: Instruction =
+        serde_json::from_value(json!({"op":"ATTACH","objects":{"ref":"SELF"},
+      "to":{"zones":["BATTLEFIELD"],"op":"AND","conditions":[{"pred":"IS_CREATURE"},
+      {"pred":"CONTROLLED_BY","player":{"ref":"CONTROLLER"}}]}}))
+        .unwrap();
+    for id in [other, other, original] {
+        let before = logged(&w, |e| matches!(e, GameEvent::Attach { .. }));
+        let expected = Some(AttachTarget::Permanent(id));
+        let changes = w.permanents.attached_to(source) != expected;
+        let (next, asked) = drive(
+            w,
+            |w, c| w.instruction(c, &environment::context(P1, source), &action),
+            |_, q| {
+                assert_eq!(q.chooser, P1);
+                let crate::choice::ChoiceOptions::Enumerated(options) = &q.options else {
+                    panic!("missing candidates")
+                };
+                assert_eq!(options.len(), 2);
+                ChoiceResponse::SubmitObjectSelection { objects: vec![id] }
+            },
+        );
+        w = next;
+        assert_eq!(asked.len(), 1);
+        assert_eq!(w.permanents.attached_to(source), expected);
+        assert_eq!(
+            logged(&w, |e| matches!(e, GameEvent::Attach { .. })),
+            before + usize::from(changes)
+        );
+    }
+}

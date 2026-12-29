@@ -249,7 +249,7 @@ impl InterpEnv for SHost {
     }
     fn attached_to(&self, object: ObjectId) -> Option<Referent> {
         match self.t.h.permanents.attached_to(object)? {
-            AttachTarget::Permanent(x) => Some(Referent::Object(x)),
+            AttachTarget::Permanent(x) | AttachTarget::Card(x) => Some(Referent::Object(x)),
             AttachTarget::Player(pl) => Some(Referent::Player(pl)),
         }
     }
@@ -1131,6 +1131,39 @@ fn gain_control_player_and_ended_duration() {
     h.t.h.ended = true;
     let out = run(&h, &ctx, &gain(DurationAST::UntilYourNextTurn, None), &[]).done();
     assert!(out.control_calls.is_empty());
+}
+
+/// REQ-DSL-010, REQ-CORE-001. CR 115.3, 608.2b, 701.12a–b.
+#[test]
+fn exchange_control_one_group_requires_both_live_targets() {
+    let mut h = SHost::new();
+    let a = h.creature(1);
+    let b = h.creature(2);
+    let c = h.creature(1);
+    let gone = h.creature(2);
+    h.kill(gone);
+    let pair = ObjectSelectorAST::Ref(ReferenceAST::Target { slot: 0 });
+    let ins = Instruction::ExchangeControl {
+        first: pair.clone(),
+        second: pair,
+    };
+    for (ids, can) in [
+        (vec![a, b], true),
+        (vec![b, a], true),
+        (vec![a, c], false),
+        (vec![a], false),
+        (vec![a, gone], false),
+        (vec![a, b, c], false),
+    ] {
+        let mut ctx = cx(1, &[], &[]);
+        for id in ids {
+            ctx.add_target(0, crate::interp::Referent::Object(id));
+        }
+        let out = run(&h, &ctx, &ins, &[]).done();
+        assert_eq!(out.control_calls.len(), usize::from(can));
+        assert_eq!(out.view(a).controller, Some(p(if can { 2 } else { 1 })));
+        assert_eq!(out.view(b).controller, Some(p(if can { 1 } else { 2 })));
+    }
 }
 
 /// REQ-DSL-010 (CR 701.12a, CR 701.12b): EXCHANGE_CONTROL swaps the controllers of two

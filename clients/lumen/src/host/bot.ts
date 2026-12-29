@@ -134,6 +134,7 @@ export class Bot {
       case "PRIORITY_ACTION":
         return this.priority(q, view, cards, mine, theirs, life);
       case "CHOOSE_TARGETS":
+        if (q.payload.slots.some((s) => s.previous)) return [q.defaultOnTimeout];
         return [{ selectTargets: { targets: q.payload.slots.map((s) => this.targets(q, s, cards, me, foe)) } }];
       case "PAY_MANA_AND_COSTS": {
         const p = q.payload;
@@ -295,7 +296,7 @@ export class Bot {
 
   private targets(
     q: Extract<PendingChoice, { choiceType: "CHOOSE_TARGETS" }>,
-    slot: { min: Integer; max: Integer; legal: Target[] }, cards: Map<string, CardView>, me: string,
+    slot: Extract<PendingChoice, { choiceType: "CHOOSE_TARGETS" }>["payload"]["slots"][number], cards: Map<string, CardView>, me: string,
     foe: View["players"][number] | undefined,
   ): Target[] {
     const source = q.reason.source == null ? undefined : cards.get(obj(q.reason.source));
@@ -324,6 +325,44 @@ export class Bot {
     const min = Number(slot.min);
     const count = Math.max(min, Math.min(Number(slot.max), ranked.filter((t) => score(t) > 0).length));
     if (this.slips(0.15) && ranked.length > 1) ranked.push(ranked.shift()!);
+    if (slot.total) {
+      const key = (t: Target) => "player" in t ? "p" + t.player : "o" + t.object;
+      const values = new Map(slot.total.values.map(({ target, value }) => [key(target), BigInt(value)] as const));
+      let left = BigInt(slot.total.max);
+      const picked: Target[] = [];
+      for (const t of ranked) {
+        if (picked.length === count) break;
+        const weight = values.get(key(t));
+        if (weight !== undefined && weight <= left) {
+          picked.push(t);
+          left -= weight;
+        }
+      }
+      return picked.length < min ? slot.current : picked;
+    }
+    if (slot.groups?.length) {
+      const key = (t: Target) => "player" in t ? "p" + t.player : "o" + t.object;
+      const groups = slot.groups.map((g) => new Set(g.map(key)));
+      if (slot.distinctGroups) {
+        const picked = new Set<number>();
+        const best = ranked.filter((t) => {
+          const group = groups.findIndex((g) => g.has(key(t)));
+          if (group < 0 || picked.has(group)) return false;
+          picked.add(group);
+          return true;
+        });
+        if (best.length < min) return slot.current;
+        const desired = Math.max(min, best.filter((t) => score(t) > 0).length);
+        return best.slice(0, Math.min(Number(slot.max), desired));
+      }
+      for (const t of ranked) {
+        const pool = groups.find((g) => g.has(key(t)));
+        if (!pool) continue;
+        const legal = ranked.filter((other) => pool.has(key(other)));
+        if (legal.length >= min) return legal.slice(0, count);
+      }
+      return slot.current;
+    }
     return ranked.slice(0, count);
   }
 

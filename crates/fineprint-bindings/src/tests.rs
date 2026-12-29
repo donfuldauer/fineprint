@@ -248,6 +248,10 @@ fn req_nfr_002_all_payloads_have_a_portable_representation() {
         },
         P::ChooseTargets {
             slots: vec![TargetSlot {
+                distinct_groups: false,
+                constraint: None,
+                previous: None,
+                groups: Vec::new(),
                 min: 0,
                 max: 1,
                 legal: vec![t],

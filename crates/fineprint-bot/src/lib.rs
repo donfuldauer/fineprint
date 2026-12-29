@@ -123,6 +123,9 @@ impl RandomLegal {
                     harmonize: harmonize_candidates.get(h as usize).copied(),
                 }
             }
+            P::ChooseTargets { slots, .. } if slots.iter().any(|s| s.previous.is_some()) => {
+                q.default_on_timeout.clone()
+            }
             P::ChooseTargets {
                 slots,
                 may_keep_illegal,
@@ -136,7 +139,33 @@ impl RandomLegal {
                         }
                         targets.sort();
                         targets.dedup();
-                        subset(rng, &targets, s.min, s.max)
+                        if s.distinct_groups {
+                            let mut one_each = Vec::new();
+                            for group in &s.groups {
+                                let choices: Vec<_> = group
+                                    .iter()
+                                    .copied()
+                                    .filter(|t| targets.binary_search(t).is_ok())
+                                    .collect();
+                                if !choices.is_empty() {
+                                    let i = rng.next_bounded(choices.len() as u64)? as usize;
+                                    one_each.push(choices[i]);
+                                }
+                            }
+                            one_each.sort();
+                            targets = one_each;
+                        } else if !s.groups.is_empty() {
+                            let group = s
+                                .groups
+                                .get(rng.next_bounded(s.groups.len() as u64)? as usize)?;
+                            targets.retain(|t| group.contains(t));
+                        }
+                        let chosen = subset(rng, &targets, s.min, s.max)?;
+                        if s.compatible(&chosen) {
+                            Some(chosen)
+                        } else {
+                            Some(s.minimum_targets())
+                        }
                     })
                     .collect::<Option<_>>()?,
             },

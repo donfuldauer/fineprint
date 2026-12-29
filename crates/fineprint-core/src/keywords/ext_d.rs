@@ -516,6 +516,8 @@ fn activated(
         timing: None,
         limits: None,
         activate_only_if: None,
+        activation_price: None,
+        activators: None,
         is_loyalty: None,
         targets: None,
         modes: None,
@@ -617,6 +619,7 @@ fn delayed_at(
     effect: Vec<Instruction>,
 ) -> Instruction {
     Instruction::CreateDelayedTrigger {
+        targets: None,
         trigger: Trigger::PhaseStep {
             step,
             whose: PlayerSelectorAST::Players(PlayerGroup::AllPlayers),
@@ -624,6 +627,8 @@ fn delayed_at(
         effect,
         captures: Some(BTreeMap::from([(var.to_owned(), captured)])),
         one_shot: true,
+        this_turn: None,
+        duration: None,
     }
 }
 
@@ -982,6 +987,7 @@ fn expand_encore(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         iterator: EventSubject::Object(reference(ReferenceAST::EachOpponent)),
         bind: Some(opponent.to_owned()),
         body: vec![Instruction::CreateCopyToken {
+            count: None,
             of: reference(ReferenceAST::SourceLki),
             except: Some(except),
         }],
@@ -1100,6 +1106,15 @@ fn expand_reconfigure(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     );
     attach.timing = Some(ActivationTiming::Sorcery);
     attach.targets = Some(vec![TargetSlotAST {
+        x_bound: None,
+        single_graveyard: None,
+        per_opponent: None,
+        group: None,
+        total: None,
+        previous: None,
+        stack_kind: None,
+        stack_targets: None,
+        if_cost: None,
         slot: 0,
         selector: on_battlefield(PredicateAST::And(vec![
             PredicateAST::IsCreature,
@@ -1227,6 +1242,9 @@ fn expand_craft(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     }
     // "Return this card to the battlefield transformed under its owner's control."
     let back = Instruction::Move {
+        attached_to: None,
+        entry_counters: None,
+        attacking: None,
         objects: self_ref(),
         to_zone: Zone::Battlefield,
         position: None,
@@ -1319,10 +1337,12 @@ fn expand_demonstrate(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     let copy = || Instruction::CopySpellOrAbility {
         objects: self_ref(),
         new_targets: Some(true),
+        copier: None,
     };
     // "you may copy it ... If you copy the spell, choose an opponent. That player copies the
     // spell and may choose new targets for that copy."
     let body = Instruction::May {
+        bind: None,
         player: controller(),
         body: vec![copy(), copy()],
     };
@@ -1416,6 +1436,8 @@ fn expand_backup(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     let n = count_n(a)?;
     let ability = ability_param(a, ABILITY)?;
     let mut effect = vec![Instruction::PutCounters {
+        maximum_total: None,
+        divided: None,
         objects: target0(),
         kind: PLUS_ONE.to_owned(),
         count: literal(n),
@@ -1451,6 +1473,15 @@ fn expand_backup(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     let enters = event(EventKind::Enters, self_ref(), None, None);
     let mut t = triggered(a, 0, enters, effect);
     t.targets = Some(vec![TargetSlotAST {
+        x_bound: None,
+        single_graveyard: None,
+        per_opponent: None,
+        group: None,
+        total: None,
+        previous: None,
+        stack_kind: None,
+        stack_targets: None,
+        if_cost: None,
         slot: 0,
         selector: on_battlefield(PredicateAST::IsCreature),
         min: 1,

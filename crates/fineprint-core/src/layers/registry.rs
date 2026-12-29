@@ -191,6 +191,13 @@ pub enum LayerModification {
     SetController(PlayerId),
     /// Layer 3 (CR 613.1c): replaces the rules text.
     SetText(TextTokenStream),
+    /// CR 123.6. Insert after a fixed number of words in the current name.
+    InsertNameSticker {
+        /// The original insertion point, retained through text and copy changes.
+        after: u32,
+        /// The entire name sticker, possibly several words.
+        words: String,
+    },
     /// Layer 3 (CR 612.1, 612.2, 613.1c): the text-changing effect `REPLACE_TEXT_WORD`. Every
     /// rewritable word of the rules text with this `category` and exactly the value `from`
     /// becomes `to`; literal text, name references and card-name words are never rewritten, and
@@ -232,6 +239,8 @@ pub enum LayerModification {
     AddColors(ColorBitmask),
     /// Layer 6 (CR 613.1f): adds the ability.
     AddAbility(AbilityAST),
+    /// Layer 6 (CR 702.97a): grant scavenge at the recipient's mana cost.
+    GrantScavengeAtManaCost,
     /// Layer 6 (CR 613.1f): removes every ability.
     RemoveAllAbilities,
     /// Layer 6 (CR 613.1f): removes every keyword ability whose `keyword` is the keyword name
@@ -239,6 +248,17 @@ pub enum LayerModification {
     /// `FLYING` ability), and, for hexproof, every "hexproof from [quality]" variant
     /// (CR 702.11e).
     RemoveKeyword(String),
+    /// Layer 6 (CR 113.11, 613.1f): remove every instance of a
+    /// keyword and prohibit acquiring it during this evaluation.
+    ForbidKeyword(String),
+    /// Layer 6 (CR 613.1f): suppress one identified ability. A resolved
+    /// group may allow its controller to end it as a special action.
+    RemoveAbility {
+        /// Ability identifier on the affected source.
+        ability_id: String,
+        /// Fixed price of the CR 116.2c action, if offered.
+        end_cost: Option<fineprint_dsl::mana::ManaCostDSL>,
+    },
     /// Layer 7a or 7b (CR 613.4a, 613.4b): `Some(n)` sets that value to `n`; `None` leaves it.
     SetPt {
         /// New power, if set.
@@ -255,6 +275,11 @@ pub enum LayerModification {
     },
     /// Layer 7d (CR 613.4d): switches power and toughness.
     SwitchPt,
+    /// Layer 2. Use the source's controller while the effect applies
+    /// (CR 613.1b, 613.8a). A resolved effect keeps its fixed controller.
+    SetSourceController,
+    /// CR 205.1a, 613.1d. Lose these card types and their unshared subtypes.
+    RemoveCardTypes(BTreeSet<String>),
 }
 
 impl LayerModification {
@@ -267,16 +292,22 @@ impl LayerModification {
             | LayerModification::CopyValuesWithProvenance { .. }
             | LayerModification::ApplyCopyExceptions(_) => &[Layer::L1a],
             LayerModification::FaceDown(_) => &[Layer::L1b],
-            LayerModification::SetController(_) => &[Layer::L2],
-            LayerModification::SetText(_) | LayerModification::ReplaceTextWord { .. } => {
-                &[Layer::L3]
+            LayerModification::SetController(_) | LayerModification::SetSourceController => {
+                &[Layer::L2]
             }
+            LayerModification::SetText(_)
+            | LayerModification::InsertNameSticker { .. }
+            | LayerModification::ReplaceTextWord { .. } => &[Layer::L3],
             LayerModification::AddTypes { .. }
             | LayerModification::SetTypes { .. }
+            | LayerModification::RemoveCardTypes(_)
             | LayerModification::RemoveSubtypes(_) => &[Layer::L4],
             LayerModification::SetColors(_) | LayerModification::AddColors(_) => &[Layer::L5],
             LayerModification::AddAbility(_)
+            | LayerModification::GrantScavengeAtManaCost
             | LayerModification::RemoveAllAbilities
+            | LayerModification::RemoveAbility { .. }
+            | LayerModification::ForbidKeyword(_)
             | LayerModification::RemoveKeyword(_) => &[Layer::L6],
             LayerModification::SetPt { .. } => &[Layer::L7a, Layer::L7b],
             LayerModification::ModifyPt { .. } => &[Layer::L7c],
@@ -325,6 +356,20 @@ impl ContinuousEffects {
     #[must_use]
     pub fn new() -> ContinuousEffects {
         ContinuousEffects::default()
+    }
+
+    /// CR 400.7a. A resolved effect follows the individual spell, never
+    /// the card or another spell that copied it. Keeping the same registry
+    /// entry preserves linked layers, timestamps and scheduled expiry.
+    pub(crate) fn spell_became_permanent(&mut self, spell: ObjectId, permanent: ObjectId) {
+        for effect in self.effects.values_mut() {
+            if effect.origin == EffectOrigin::Resolved
+                && let Affected::Objects(objects) = &mut effect.affected
+                && objects.remove(&spell)
+            {
+                objects.insert(permanent);
+            }
+        }
     }
 
     /// Registers `effect` under `id`.

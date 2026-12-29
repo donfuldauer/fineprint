@@ -1,0 +1,122 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// Each clause describes a single group of cards. A later clause never
+// selects the new top cards after part of that group has moved.
+library_sequence = {
+    (owner_verb ~ owned_top ~ top_value? ~ (play_exiled | library_join ~ (owner_put | immediate_cast | ordered_cast | top_guard | top_value_action))?)
+  | (library_exile ~ (random_library_cards | top_cards) ~ top_value? ~ (
+        private_exile | library_join ~ (immediate_cast | top_guard | top_value_action) | play_exiled | library_join ~ ordered_cast
+    )?)
+  | (library_inspect ~ top_cards ~ top_value? ~ inspect_end?)
+}
+owner_verb = { player ~ (" reveals " | " exiles ") }
+owned_top = { "the top " ~ (number ~ (" plus " ~ number)? ~ " ")? ~ "card" ~ "s"? ~ " of " ~ their_library }
+their_library = { "their library" }
+owner_put = { ("if " ~ ("it's " | "it is ") ~ ("a " | "an ") ~ library_filter ~ " card" ~ quality? ~ ", ")? ~ (("that player " | "that opponent ")? ~ ("loses life equal to " ~ ("its" | "that card's") ~ " mana value" ~ library_join)? ~ "puts " ~ seen_card ~ " into their hand" | "puts all " ~ library_filter ~ " cards revealed this way onto the battlefield" ~ " tapped"? ~ (", and exiles the rest" | " and exiles the rest" | ", and puts the rest into their graveyard" | " and puts the rest into their graveyard")) }
+library_inspect = { "look at " | "reveal " | "target opponent looks at " }
+library_exile = { "exile " }
+random_library_cards = { quantity ~ " random card" ~ "s"? ~ " from " ~ library_owner }
+private_exile = { " face down" ~ (library_join ~ (
+      "you may look at and " ~ ("play " | "cast ") ~ exiled_cards ~ " " ~ (play_window | "this turn") ~ spend_clause?
+    | ("you may look at " | "look at ") ~ exiled_cards ~ (" for as long as " ~ remains_exiled)? ~ play_exiled?
+))? }
+remains_exiled = _{ "it remains exiled" | "that card remains exiled" | "the card remains exiled" | "they remain exiled" | "those cards remain exiled" }
+top_cards = { "the top " ~ (number ~ (" plus " ~ number)? ~ " ")? ~ "card" ~ "s"? ~ " of " ~ library_owner }
+top_value = { ", where x is " ~ value_of }
+library_owner = { "your library" | "each player's library" | "each opponent's library" | "that player's library" | "that opponent's library" | "defending player's library" | "target player's library" | "target opponent's library" }
+library_join = _{ ". " | ", then " | ", " | " and " }
+play_exiled = { library_join ~ choose_exiled? ~ ((play_window ~ ", " ~ exile_permission) | (exile_permission ~ " " ~ (play_window | "this turn"))) ~ ((" without paying " ~ ("its mana cost" | "their mana costs")) | spend_clause)? }
+spend_clause = _{ (", and " | " and " | ". ") ~ ("mana of any type can be spent" | "you may spend mana as though it were mana of any " ~ ("color" | "type")) ~ " to cast " ~ ("that spell" | "those spells" | "spells this way" | "them" | "it") }
+exile_permission = _{ "you may " ~ ("play " | "cast " ~ ("spells from among ")?) ~ exiled_cards ~ " from exile"? }
+choose_exiled = { "choose " ~ "up to "? ~ number ~ (" of " ~ ("them" | "those cards"))? ~ library_join }
+play_window = _{ "for as long as " ~ remains_exiled | "for as long as you control ~" | "for as long as ~ remains on the battlefield" | "during your next turn" | "until the beginning of your next upkeep" | "until your next end step" | "until your next turn" | "until " ~ "the "? ~ "end of " ~ "your next "? ~ "turn" }
+exiled_cards = _{ "those exiled cards" | "cards exiled this way" | "that card" | "the exiled card" ~ "s"? | "those cards" | "them" | "it" }
+public_chooser = { "an opponent" | "target opponent" | "target player" }
+opponent_pick = { public_chooser ~ " chooses " ~ ("one of " ~ ("those cards" | "them") | ("a " | "an ") ~ library_filter ~ " card" ~ quality? ~ " from among them") ~ ". put " ~ seen_card ~ library_destination ~ leftover_cards? }
+pile_types = { "two piles" | "a face-down pile and a face-up pile" | "a face-up pile and a face-down pile" }
+pile_placement = _{ " into your hand and the other" ~ " pile"? ~ " into your graveyard" }
+divide_cards = { ("separate " ~ ("them" | "those cards") ~ " into " ~ pile_types ~ ". " ~ public_chooser ~ " chooses one of " ~ ("those" | "the") ~ " piles. put that pile" ~ pile_placement) | ((public_chooser ~ " separates " | "separates ") ~ ("them" | "those cards") ~ " into " ~ pile_types ~ ". put one pile" ~ pile_placement) }
+inspect_end = _{ library_join ~ (divide_cards | opponent_pick | reorder_cards | offer_shuffle | immediate_cast | shared_top | if_card | alternate_first | top_guard | top_value_action | keep_cards | keep_selected | cast_selected | ordered_cast | bottom_seen | take_card | take_all | take_pair | take_typed | take_count | top_other) }
+reorder_cards = { "put " ~ ("them" | "those cards") ~ " back in any order" ~ (". you may shuffle" | ". " ~ offer_shuffle)? }
+offer_shuffle = { "you may " ~ "then "? ~ "have " ~ ("that player" | "that opponent") ~ " shuffle" ~ (" that library" | " their library")? }
+keep_cards = { "you may "? ~ "put " ~ "up to "? ~ number ~ (" of them" | " of those cards")? ~ " back" ~ (" on top of your library" | " on top of that player's library")? ~ " in any order"? ~ (". put " | " and " | ", then put ") ~ "the rest into " ~ top_yard }
+keep_selected = { "you may "? ~ (("reveal " ~ ("a " | "an ") ~ library_filter ~ " card" ~ quality? ~ " from among them and put " ~ seen_card) | "put one of " ~ ("them" | "those cards")) ~ " on top of your library" ~ leftover_cards }
+cast_selected = { "you may cast " ~ ("a " | "an ") ~ (library_filter ~ " ")? ~ "card" ~ quality? ~ " from among " ~ ("them" | "those cards") ~ " without paying its mana cost" ~ leftover_cards? }
+// CR 601.3, 608.2g. A spell's type is checked on the prospective face.
+ordered_cast = { "you may cast " ~ (one_cast | many_casts) ~ spend_clause? ~ (other_cast_rest | leftover_cards | cast_remainder)? }
+other_cast_rest = { (". then " | ". " | ", then ") ~ ((("that player" | "that opponent") ~ " puts ") | "they put ") ~ "the rest " ~ ("into their graveyard" | "on the bottom of their library" ~ (" in any order" | " in a random order" | " in random order")?) }
+one_cast = { ((("a " | "an ") ~ (library_filter ~ " ")? ~ offered_subject ~ quality? ~ " from among ") | ("one " ~ "card "? ~ ("from among " | "of "))) ~ offered_pool ~ quality? ~ (" without paying its mana cost")? }
+many_casts = { ((("any number of " | cast_allowance)? ~ (library_filter ~ " ")? ~ offered_subject ~ "s" ~ (cast_budget | quality)? ~ " from among ") | "any number of " | cast_allowance ~ "of ") ~ offered_pool ~ (cast_budget | quality)? ~ (" without paying their mana costs")? }
+cast_allowance = { "up to " ~ number ~ " " }
+cast_budget = { " with total mana value " ~ number ~ " or less" }
+offered_subject = { "spell" | "card" }
+offered_pool = { "them" | "those cards" | "the exiled cards" | "cards exiled this way" | "the revealed cards" | "cards revealed this way" | ("those " ~ library_filter ~ " cards") | ("the " ~ library_filter ~ " cards " ~ ("revealed" | "exiled") ~ " this way") }
+bottom_seen = { "you may "? ~ "put " ~ seen_card ~ " on the bottom of " ~ library_owner }
+// A condition is evaluated on the one card just seen, never on its successor.
+seen_card = _{ "that card" | "it" }
+shared_top = { "if it shares " ~ shared_attribute ~ " with ~, you may reveal " ~ seen_card ~ (". if you do, " ~ guarded_action | " and put " ~ seen_card ~ " into your hand") }
+if_card = { "if " ~ ("it's " | "it is ") ~ ("an " | "a ") ~ library_filter ~ " card" ~ quality? ~ ", " ~ "you may "? ~ "reveal it and "? ~ "put " ~ seen_card ~ library_destination ~ alternative_card? }
+alternate_first = { "you may put " ~ seen_card ~ library_destination ~ " if it's " ~ ("a " | "an ") ~ library_filter ~ " card" ~ quality? ~ alternative_card? }
+alternative_card = { (". otherwise, " | ". if you don't" ~ (" put the card onto the battlefield" | " put the card into your hand" | " put it onto the battlefield" | " put it into your hand")? ~ ", ") ~ "you may "? ~ "put " ~ seen_card ~ alternate_dest }
+alternate_dest = { " into your hand" | " into your graveyard" | " on the bottom of your library" }
+top_guard = { ("if " ~ (("it's " | "it is ") ~ ("an " | "a ") ~ library_filter ~ " card"? ~ quality? | ("an " | "a ") ~ library_filter ~ " card is revealed this way")) ~ (
+    (&", " ~ play_exiled) | ", " ~ (immediate_cast | top_enter | consequence)
+) ~ (". otherwise, " ~ consequence)? }
+top_enter = { "you may "? ~ "put " ~ seen_card ~ " onto the battlefield" ~ (" tapped and attacking" | " tapped")? ~ " under your control"? }
+top_value_action = { &((!("." | "that card's " | "its ") ~ ANY)* ~ ("that card's " | "its ")) ~ consequence }
+top_other = { "you may "? ~ (("exile " ~ (seen_card | number ~ (" of them" | " of those cards" | &" face down") | "any number of " ~ ("those cards" | "them")) ~ " at random"? ~ " face down"?) | ("put " ~ (seen_card | number ~ (" of them" | " of those cards")) ~ " into " ~ top_yard)) ~ put_remaining? ~ play_exiled? }
+put_remaining = { (", then put " | " and put " | " and " | ". put ") ~ ("the rest" | "the other") ~ (" back" ~ (" on top of " ~ library_owner)? | " on top of " ~ library_owner | " on the bottom of " ~ library_owner) ~ (" in any order" | " in a random order" | " in random order")? }
+top_yard = { "your graveyard" | "their graveyard" | "that player's graveyard" | "that opponent's graveyard" }
+take_card = { "put " ~ seen_card ~ " into your hand" ~ (". you lose life equal to its mana value" | ". you gain life equal to its mana value")? }
+take_count = { "you may "? ~ "put " ~ "up to "? ~ number ~ ((" of " ~ ("them" | "those cards") ~ " into your hand" ~ leftover_cards?) | (" into your hand" ~ leftover_cards)) }
+// A comma can join independent alternatives. A space within an
+// alternative still denotes an intersection of properties.
+library_filter = @{ (spell_kind ~ "/or " ~ spell_kind) | (spell_kind ~ (", " ~ !("or " | "and ") ~ spell_kind){1,6} ~ (", or " | ", and " | " or " | " and ") ~ spell_kind) | hand_filter }
+take_pair = { "you may " ~ ("put " | "reveal ") ~ ("a " | "an ") ~ library_filter ~ " card and/or " ~ ("a " | "an ") ~ library_filter ~ " card from among them" ~ (" and put " ~ ("the revealed cards" | "those cards" | "them"))? ~ " into your hand" ~ leftover_cards? }
+take_all = { "put all " ~ library_filter ~ " cards " ~ ("revealed this way" | "from among them") ~ library_destination ~ leftover_cards? }
+library_alternative = { " or " ~ ("a " | "an ")? ~ (library_filter ~ " ")? ~ "card" ~ quality? }
+take_typed = { "you may "? ~ ("reveal " | "put ") ~ ("any number of" | "up to "? ~ quantity) ~ " " ~ (library_filter ~ " ")? ~ "card" ~ "s"? ~ quality? ~ library_alternative? ~ (" from among them" | " from among those cards" | " revealed this way") ~ ((" and put " ~ ("it" | "them" | "that card" | "those cards" | "the revealed cards"))? ~ library_destination) ~ leftover_cards? }
+library_destination = { " into your graveyard" | " into your hand" | " onto the battlefield" ~ (" tapped" ~ " and attacking"?)? }
+leftover_cards = { ((" and exile " | ", and exile " | ". exile ") ~ "the rest") | (", and put " | " and put " | ", and " | " and " | ". then put " | ". put " | ", then put ") ~ ("the rest" | "the remaining cards" | "the other" ~ "s"?) ~ (" into your graveyard" | " into your hand" | ((" on the bottom" ~ " of your library"? | " back on top of your library" | " on top of your library") ~ (" in any order" | " in a random order" | " in random order")?)) }
+
+// CR 701.13a, 701.20. The stop condition describes one prefix of one library.
+library_until = { library_actor ~ " cards from the top of " ~ until_owner ~ " until " ~ until_verb ~ quantity ~ " " ~ library_filter ~ " card" ~ "s"? ~ quality? ~ until_outcome }
+library_actor = { ("you "? ~ ("reveal" | "exile")) | player ~ (" reveals" | " exiles") }
+until_owner = { "your library" | "their library" }
+until_verb = { ("you " | "they ") ~ ("reveal " | "exile ") }
+until_outcome = _{ (library_join ~ (prefix_move | prefix_cast | top_value_action)) | play_exiled | library_join ~ ordered_cast }
+prefix_cast = { immediate_cast ~ cast_declined? ~ cast_remainder? }
+cast_declined = { ". if you don't" ~ " cast it"? ~ ", put " ~ seen_card ~ " into your hand" }
+cast_remainder = { (". then " | ". " | ", then " | " and ") ~ until_subject? ~ ("put " | "puts ") ~ cast_rest_set ~ " on the bottom of " ~ ("your" | "their" | "that") ~ " library" ~ (" in any order" | " in a random order" | " in random order")? }
+cast_rest_set = { "the rest" | "all revealed cards not cast this way" | "the exiled cards that weren't cast this way" | "all cards exiled this way that weren't cast" | "all cards revealed this way that weren't cast" | "the exiled cards" }
+prefix_move = { until_subject? ~ ("put " | "puts ") ~ prefix_set ~ prefix_dest ~ prefix_remaining? }
+until_subject = _{ "the player " | "that player " | "that opponent " | "they " }
+prefix_set = { "that card" | "those cards" | "those " ~ library_filter ~ " cards" | "all cards revealed this way" | "all cards exiled this way" }
+prefix_dest = { " into " ~ ("your" | "their") ~ (" graveyard" | " hand") | " onto the battlefield" ~ (" tapped and attacking" | " tapped" ~ (" under your control" | " under their control")? | " under your control" | " under their control" | " or into your hand")? }
+prefix_rest = _{ "the rest" ~ (" of the revealed cards" | " of the exiled cards")? | "all other cards revealed this way" | "all other cards exiled this way" | "the remaining cards" }
+prefix_remaining = { ((" and " | ", " | ", then " | ". " | ". then ") ~ until_subject? ~ (("shuffle " | "shuffles ") ~ prefix_rest ~ " into " ~ ("your" | "their") ~ " library" | ("put " | "puts ")? ~ prefix_rest ~ (" into " ~ ("your" | "their") ~ (" graveyard" | " hand") | " on the bottom of " ~ ("your" | "their" | "that") ~ " library" ~ (" in any order" | " in a random order" | " in random order")?))) | " and exile all other cards revealed this way" }
+immediate_cast = { "you may cast " ~ ("that card" | "it" | "the exiled card") ~ " without paying its mana cost" ~ (" if it's " ~ ("a " | "an ") ~ hand_filter ~ (" card" | " spell"))? }
+
+// The card in hand is chosen at resolution. A graveyard target is
+// declared on the stack, and the caster may decline on resolution.
+resolution_cast = { ((play_window ~ ", you may cast " ~ cast_yard ~ (cast_free | spend_clause)?) | ("you may cast " ~ ((cast_hand ~ cast_free) | (cast_yard ~ (" " ~ ("this turn" | play_window))? ~ (cast_free | spend_clause)?) | (cast_unbound ~ (cast_free | spend_clause)?)))) ~ cast_exile? }
+cast_free = { " without paying its mana cost" }
+cast_exile = { ". if that spell would be put into " ~ ("your" | "a") ~ " graveyard, exile it instead" ~ &("." | EOI) }
+cast_unbound = { ("an " | "a ") ~ (hand_filter ~ " ")? ~ "spell" ~ quality? ~ " from your graveyard" ~ quality? }
+cast_hand = { ("an " | "a ") ~ (hand_filter ~ " ")? ~ "spell" ~ (hand_damage_limit | quality)? ~ " from your hand" ~ quality? }
+cast_yard = { &"target " ~ yard_target ~ (yard_scope | cast_event_yard) }
+cast_event_yard = { (" from " | " in ") ~ ("that player's graveyard" | "that opponent's graveyard") }
+
+// CR 400.7j, 701.17c. Refer to the cards an immediately preceding
+// instruction actually moved. Distinguish singular and grouped choices.
+movement_sequence = { (mill | discard_cards | yard_exile | exile | destroy | sacrifice_effect) ~ (((". then " | ". " | ", then " | " and ") ~ (moved_pick | moved_check | moved_copy | departed | former_card)) | play_exiled) }
+former_card = { "if " ~ ("it" | "that card") ~ (" was " | " wasn't ") ~ ("a " | "an ") ~ library_filter ~ " card" ~ quality? ~ ", " ~ consequence ~ (". otherwise, " ~ consequence)? }
+moved_copy = { "copy " ~ ("that card" | "the exiled card" | "it") ~ (". " | ", then " | " and ") ~ "you may cast " ~ ("the copy" | "that copy") ~ cast_free? }
+departed = { ("if " ~ ("a " | "an ") ~ departure_kind ~ (" was " | " is ") ~ moved_verb ~ " this way, " ~ (former_action | consequence)) | ("for each " ~ departure_kind ~ " " ~ moved_verb ~ " this way, " ~ former_action) }
+departure_kind = { ("nontoken " | "nonland ")? ~ permanent ~ (" you controlled" | " an opponent controlled")? }
+former_action = { &"its controller " ~ (search | token | draw | life) }
+moved_verb = { "milled" | "discarded" | "exiled" | "destroyed" | "sacrificed" }
+moved_pick = { "you may "? ~ "put " ~ ("any number of" | "up to "? ~ quantity) ~ " " ~ (library_filter ~ " ")? ~ "card" ~ "s"? ~ quality? ~ library_alternative? ~ (" from among them" | " from among those cards" | " from among the " ~ (moved_verb ~ " cards" | "cards " ~ moved_verb ~ " this way") | " " ~ moved_verb ~ " this way") ~ library_destination ~ (". if you don't, " ~ consequence)? }
+moved_check = { "if " ~ ("a " | "an " | number ~ " or more ") ~ (library_filter ~ " ")? ~ "card" ~ (" was " | "s were " | " is " | "s are ") ~ moved_verb ~ " this way, " ~ consequence ~ (". otherwise, " ~ consequence)? }

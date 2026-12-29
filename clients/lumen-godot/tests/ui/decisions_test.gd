@@ -163,6 +163,60 @@ func _targets() -> void:
 	t = _make("CHOOSE_TARGETS", {"payload": {"slots": [{"min": 1, "max": 1, "legal": [{"object": 21}], "current": [{"object": 22}]}], "mayKeepIllegal": true}})
 	t.main()
 	_check("targets keeps current", t.sent, [{"selectTargets": {"targets": [[{"object": 22}]]}}])
+	# REQ-NET-003. One graveyard per slot, with undo to switch groups.
+	t = _make("CHOOSE_TARGETS", {"payload": {"slots": [{"min": 0, "max": 2, "legal": [{"object": 21}, {"object": 22}, {"object": 23}], "groups": [[{"object": 21}, {"object": 23}], [{"object": 22}]], "current": []}], "mayKeepIllegal": false}})
+	t.d.pick(_o(21))
+	_check("other graveyard disabled", t.d.halos().has(_o(22)), false)
+	_check("mixed selection ignored", t.d.pick(_o(22)), false)
+	t.d.pick(_o(21))
+	_check("undo restores other graveyard", t.d.halos().has(_o(22)), true)
+	t.d.pick(_o(22))
+	t.main()
+	_check("one graveyard", t.sent, [{"selectTargets": {"targets": [[{"object": 22}]]}}])
+	t = _make("CHOOSE_TARGETS", {"payload": {"slots": [{"min": 2, "max": 2, "legal": [{"object": 21}, {"object": 22}, {"object": 23}], "distinctGroups": true, "groups": [[{"object": 21}, {"object": 23}], [{"object": 22}]], "current": []}], "mayKeepIllegal": false}})
+	t.d.pick(_o(21))
+	_check("same opponent disabled", t.d.halos().has(_o(23)), false)
+	_check("one per opponent", t.d.pick(_o(23)), false)
+	t.d.pick(_o(22))
+	t.main()
+	_check("two opponents", t.sent, [{"selectTargets": {"targets": [[{"object": 21}, {"object": 22}]]}}])
+	# REQ-NET-003. A changed anchor invalidates the second selection.
+	for relation in ["OWNED_BY", "CONTROLLED_BY"]:
+		t = _make("CHOOSE_TARGETS", {"payload": {"slots": [
+			{"min": 1, "max": 1, "legal": [{"player": 1}, FOE], "current": []},
+			{"min": 1, "max": 1, "legal": [{"object": 21}, {"object": 22}], "previous": relation,
+				"groups": [[{"player": 1}, {"object": 21}], [FOE, {"object": 22}]], "current": []}
+		], "mayKeepIllegal": false}})
+		_check("choose a player first", t.d.pick(_o(21)), false)
+		t.d.pick("PLAYER_1")
+		_check("unrelated target disabled", t.d.pick(_o(22)), false)
+		t.d.pick(_o(21))
+		t.d.pick("PLAYER_2")
+		_check("switch clears dependent choice", t.d.confirm(), false)
+		t.d.pick(_o(22))
+		t.main()
+		_check("linked choices", t.sent, [{"selectTargets": {"targets": [[FOE], [{"object": 22}]]}}])
+	# REQ-CAST-001. Negative contributions can make the set legal.
+	t = _make("CHOOSE_TARGETS", {"payload": {"slots": [
+		{"min": 0, "max": 2, "legal": [{"object": 21}, {"object": 22}], "current": [],
+			"total": {"metric": "POWER", "max": 3, "values": [
+				{"target": {"object": 21}, "value": 5}, {"target": {"object": 22}, "value": -2}
+			]}}
+	], "mayKeepIllegal": false}})
+	t.d.pick(_o(21))
+	_check("over the total", t.d.confirm(), false)
+	t.d.pick(_o(22))
+	t.main()
+	_check("negative power", t.sent, [{"selectTargets": {"targets": [[{"object": 21}, {"object": 22}]]}}])
+	t = _make("CHOOSE_TARGETS", {"payload": {"slots": [
+		{"min": 2, "max": 2, "legal": [{"object": 21}, {"object": 22}, {"object": 23}],
+		"group": "SHARED_CREATURE_TYPE", "groups": [[{"object": 21}, {"object": 22}], [{"object": 22}, {"object": 23}]], "current": []}
+	], "mayKeepIllegal": false}})
+	t.d.pick(_o(21))
+	_check("no common subtype", t.d.pick(_o(23)), false)
+	t.d.pick(_o(22))
+	t.main()
+	_check("shared subtype", t.sent, [{"selectTargets": {"targets": [[{"object": 21}, {"object": 22}]]}}])
 	t = _make("CHOOSE_TARGETS", {"payload": {"slots": [{"min": 1, "max": 1, "legal": [{"object": 9007199254740993}], "current": []}], "mayKeepIllegal": false}})
 	t.d.pick("OBJ_9007199254740993")
 	t.main()

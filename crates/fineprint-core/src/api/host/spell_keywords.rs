@@ -34,6 +34,18 @@ fn has_keyword(abilities: &[AbilityAST], name: &str) -> bool {
 }
 
 impl World {
+    fn might_have_keyword(&self, name: &str) -> bool {
+        use crate::layers::LayerModification;
+        self.defs
+            .values()
+            .flat_map(|d| &d.faces)
+            .any(|f| has_keyword(&f.abilities, name))
+            || self.game.effects().iter().any(|(_, e)| {
+                matches!(&e.modification, LayerModification::AddAbility(a)
+                    if has_keyword(std::slice::from_ref(a), name))
+            })
+    }
+
     /// CR 702.131b. Any time a player controls ten or more permanents, one of them with ascend,
     /// that player gets the city's blessing. Call it after each change of what a player
     /// controls, before trigger conditions are read (CR 702.131d).
@@ -41,19 +53,34 @@ impl World {
         use crate::designations::{
             CITYS_BLESSING_THRESHOLD, DesignationHost, ascend_permanent_check,
         };
-        use crate::layers::LayerModification;
         let ids = self.permanents.ids();
-        if (ids.len() as i64) < CITYS_BLESSING_THRESHOLD
-            || !(self
-                .defs
-                .values()
-                .flat_map(|d| &d.faces)
-                .any(|f| has_keyword(&f.abilities, "ASCEND"))
-                || self.game.effects().iter().any(|(_, e)| {
-                    matches!(&e.modification, LayerModification::AddAbility(a)
-                        if has_keyword(std::slice::from_ref(a), "ASCEND"))
-                }))
-        {
+        // CR 702.195. Use the keyword's expanded predicate so a
+        // legendary artifact counts once. Only live, controlled sources
+        // confer the designation. Reapply before detecting triggers.
+        if ids.len() >= 3 && self.might_have_keyword("STORIED") {
+            let key = "EnduringStory";
+            let rules = self.live_rules()?;
+            for rule in rules.entries(fineprint_dsl::ability::RuleKind::SbaRule) {
+                let player = rule.controller;
+                let params = &rule.modification.params;
+                if params.get("keyword").is_some_and(|k| k == "STORIED")
+                    && params.get("setsDesignation").is_some_and(|v| v == key)
+                    && self
+                        .game
+                        .player(player)
+                        .is_some_and(|p| p.designation(key).is_none())
+                    && !self.has_lost(player)
+                {
+                    self.set_player_designation(
+                        player,
+                        key,
+                        Some(crate::state::DesignationValue::Flag),
+                    );
+                }
+            }
+            self.check_action()?;
+        }
+        if (ids.len() as i64) < CITYS_BLESSING_THRESHOLD || !self.might_have_keyword("ASCEND") {
             return Ok(());
         }
         let waiting: Vec<_> = self

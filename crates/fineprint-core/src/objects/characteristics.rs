@@ -53,6 +53,18 @@ pub struct Characteristics {
 }
 
 impl Characteristics {
+    /// CR 114.3–5. An unnamed emblem has just its command-zone abilities.
+    /// Callers must also check that this object is in the command zone.
+    pub(crate) fn emblem_profile(&self) -> bool {
+        self.names.is_empty()
+            && self.card_types.is_empty()
+            && self.mana_cost.is_none()
+            && !self.abilities.is_empty()
+            && self.abilities.iter().all(|a| {
+                a.base().functions_in.as_deref() == Some(&[fineprint_dsl::expr::Zone::Command])
+            })
+    }
+
     /// The characteristics printed on `face` (CR 109.3), after checking its type line
     /// ([`validate_types`], CR 205).
     ///
@@ -69,7 +81,19 @@ impl Characteristics {
         let card_types: Vec<&str> = face.card_types.iter().map(String::as_str).collect();
         let subtypes: Vec<&str> = face.subtypes.iter().map(String::as_str).collect();
         // CR 205.2a, 205.3c, 205.4a: the type line must match the vocabulary.
-        validate_types(&supertypes, &card_types, &subtypes, vocab)?;
+        // REQ-FMT-004. Chorus is a digital spell subtype. Its own
+        // marker is required, and is checked against the format at registration.
+        if subtypes.contains(&"Chorus")
+            && card_types
+                .iter()
+                .any(|t| matches!(*t, "Sorcery" | "Instant"))
+            && crate::format::digital_1::starting_intensity(&face.abilities).is_some()
+        {
+            let ordinary: Vec<_> = subtypes.into_iter().filter(|s| *s != "Chorus").collect();
+            validate_types(&supertypes, &card_types, &ordinary, vocab)?;
+        } else {
+            validate_types(&supertypes, &card_types, &subtypes, vocab)?;
+        }
         Ok(Characteristics {
             // A synthetic copy of a nameless object has no name at all (CR 708.2).
             names: if face.name.is_empty() {

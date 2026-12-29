@@ -77,6 +77,10 @@ pub fn tos(ns: &[u64]) -> Vec<ChoiceTarget> {
 /// A target slot spec (one instance of the word "target").
 pub fn slot(min: u64, max: u64, candidates: &[ChoiceTarget]) -> TargetSlotSpec {
     TargetSlotSpec {
+        distinct_groups: false,
+        constraint: None,
+        previous: None,
+        groups: Vec::new(),
         min,
         max,
         candidates: candidates.to_vec(),

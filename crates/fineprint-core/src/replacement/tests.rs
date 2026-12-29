@@ -5635,3 +5635,221 @@ fn req_event_001_batch_creates_at_most_4096_objects() {
     assert_eq!(run.out, Err(error));
     assert_eq!(run.hash, before);
 }
+
+/// REQ-EVENT-001. CR 614.5, 614.9, 616.1. Re-evaluate the participants
+/// after each replacement. The same redirection never applies twice.
+#[test]
+fn req_event_001_redirect_damage_orders_and_lineage() {
+    let route = |id, player, to| {
+        let mut matcher = EventMatcher::new(BusEventKind::Damage);
+        matcher.affected_player = Some(p(player));
+        ReplacementEffect::new(
+            e(id),
+            matcher,
+            Action::Modify(Modification::SetDamageTarget(to)),
+        )
+    };
+    let event = damage_player(1, 3);
+    let mut w = World::new();
+    w.add(route(1, 1, DamageTarget::Player(p(2))));
+    let mut original = EventMatcher::new(BusEventKind::Damage);
+    original.affected_player = Some(p(1));
+    w.add(ReplacementEffect::new(
+        e(2),
+        original,
+        Action::Modify(Modification::Amount(AmountOp::Mul(2))),
+    ));
+    for (choice, amount) in [(0, 3), (1, 6)] {
+        let run = drive(&w, vec![event.clone()], false, &[choice]);
+        assert_eq!(run.asked[0].chooser, p(1));
+        assert_eq!(
+            ok(&run).executed[0].events[0].instance.event(),
+            &damage_player(2, amount)
+        );
+        assert_eq!(
+            run.hash,
+            drive(&w, vec![event.clone()], false, &[choice]).hash
+        );
+    }
+    let mut other = EventMatcher::new(BusEventKind::Damage);
+    other.affected_player = Some(p(2));
+    w.add(ReplacementEffect::new(
+        e(3),
+        other,
+        Action::Prevent { then: vec![] },
+    ));
+    let prevented = drive(&w, vec![event.clone()], false, &[1]);
+    assert_eq!(ok(&prevented).prevented, 6);
+    w.registry.remove(e(2));
+    w.add(route(4, 2, DamageTarget::Player(p(1))));
+    let back = drive(&w, vec![event.clone()], false, &[1]);
+    assert_eq!(back.asked[0].chooser, p(2));
+    assert_eq!(ok(&back).executed[0].events[0].instance.event(), &event);
+    let mut missing = World::new();
+    for (id, to) in [
+        (1, DamageTarget::Player(p(1))),
+        (2, DamageTarget::Player(p(99))),
+        (3, DamageTarget::Object(ObjectId::new(99))),
+    ] {
+        missing.add(route(id, 1, to));
+    }
+    let unchanged = drive(&missing, vec![event.clone()], false, &[]);
+    assert_eq!(
+        ok(&unchanged).executed[0].events[0].instance.event(),
+        &event
+    );
+    let mut wrong = route(5, 1, DamageTarget::Player(p(2)));
+    wrong.matcher = EventMatcher::new(BusEventKind::Tap);
+    assert!(matches!(
+        missing.registry.add(wrong),
+        Err(BusError::InvalidEffect(_))
+    ));
+    let a = Modification::SetDamageTarget(DamageTarget::Player(p(2)));
+    let b = Modification::SetDamageTarget(DamageTarget::Object(ObjectId::new(2)));
+    assert_ne!(encode_to_vec(&a), encode_to_vec(&b));
+}
+
+/// REQ-EVENT-001. CR 615.12, 615.12a. An unpreventable event still
+/// applies a shield's other instructions once, without consuming it.
+#[test]
+fn req_event_001_unpreventable_preserves_shields_and_followups() {
+    for shield in [Shield::Uses(1), Shield::Pool(2)] {
+        let mut w = World::new();
+        w.add(
+            ReplacementEffect::new(
+                e(1),
+                EventMatcher::new(BusEventKind::Damage),
+                Action::Prevent {
+                    then: vec![life(1, 1)],
+                },
+            )
+            .with_shield(shield),
+        );
+        w.registry.unpreventable.insert((None, false));
+        let mut run = drive(&w, vec![damage_player(2, 3)], false, &[]);
+        assert_eq!(ok(&run).applications, vec![e(1)]);
+        assert_eq!(ok(&run).prevented, 0);
+        assert_eq!(run.state.life(2), 17);
+        assert_eq!(run.state.life(1), 21);
+        assert_eq!(run.state.registry.get(e(1)).unwrap().shield, Some(shield));
+        run.state.registry.unpreventable.clear();
+        let normal = drive(&run.state, vec![damage_player(2, 2)], false, &[]);
+        assert_eq!(ok(&normal).prevented, 2);
+        assert_eq!(normal.state.life(2), 17);
+        assert_eq!(normal.state.life(1), 22);
+        assert!(normal.state.registry.get(e(1)).is_none());
+    }
+}
+
+/// REQ-EVENT-001. CR 615.5, 615.12. Follow-up damage with the same
+/// source enters a fresh prevention window. A live prohibition remains.
+#[test]
+fn req_event_001_unpreventable_instruction_excludes_child_events() {
+    for live in [false, true] {
+        let mut w = World::new();
+        for (player, then) in [(1, vec![damage_player(2, 4)]), (2, vec![])] {
+            let mut matcher = EventMatcher::new(BusEventKind::Damage);
+            matcher.affected_player = Some(p(player));
+            w.add(ReplacementEffect::new(
+                e(player),
+                matcher,
+                Action::Prevent { then },
+            ));
+        }
+        if live {
+            w.registry.unpreventable.insert((None, false));
+        }
+        w.registry.initial_unpreventable = true;
+        let run = drive(&w, vec![damage_player(1, 3)], false, &[]);
+        assert_eq!(ok(&run).applications, vec![e(1), e(2)]);
+        assert_eq!(ok(&run).prevented, if live { 0 } else { 4 });
+        assert_eq!(run.state.life(1), 17);
+        assert_eq!(run.state.life(2), if live { 16 } else { 20 });
+        assert!(!run.state.registry.initial_unpreventable);
+    }
+}
+
+/// REQ-EVENT-001. CR 614.9. A finite shield splits damage in the
+/// same batch. Both portions retain the applied effect and can replay.
+#[test]
+fn req_event_001_redirect_pool_splits_damage_in_place() {
+    let mut matcher = EventMatcher::new(BusEventKind::Damage);
+    matcher.affected_player = Some(p(1));
+    let mut w = World::new();
+    w.add(
+        ReplacementEffect::new(
+            e(1),
+            matcher,
+            Action::Modify(Modification::SetDamageTarget(DamageTarget::Player(p(2)))),
+        )
+        .with_shield(Shield::Pool(2)),
+    );
+    let run = drive(&w, vec![damage_player(1, 5)], false, &[]);
+    let report = ok(&run);
+    assert_eq!(report.prevented, 0);
+    assert_eq!(report.executed.len(), 1);
+    let events = &report.executed[0].events;
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0].instance.event(), &damage_player(2, 2));
+    assert_eq!(events[1].instance.event(), &damage_player(1, 3));
+    assert!(
+        events
+            .iter()
+            .all(|event| event.instance.applied_effects().contains(e(1)))
+    );
+    assert_eq!(
+        run.hash,
+        drive(&w, vec![damage_player(1, 5)], false, &[]).hash
+    );
+}
+
+/// REQ-EVENT-001. CR 614.9, 616.1f. The original affected player
+/// chooses how to split a short allowance across two sources.
+#[test]
+fn req_event_001_redirect_pool_allocation_keeps_source_and_amount() {
+    let mut w = World::new();
+    let a = w.create(1, ZoneKind::Battlefield);
+    let b = w.create(1, ZoneKind::Battlefield);
+    let (a, b) = (a.min(b), a.max(b));
+    let mut matcher = EventMatcher::new(BusEventKind::Damage);
+    matcher.affected_player = Some(p(2));
+    w.add(
+        ReplacementEffect::new(
+            e(1),
+            matcher,
+            Action::Modify(Modification::SetDamageTarget(DamageTarget::Player(p(1)))),
+        )
+        .with_shield(Shield::Pool(3)),
+    );
+    // CR 615.12. Unpreventable damage can still be redirected.
+    w.registry.unpreventable.insert((Some(a), false));
+    w.registry.unpreventable.insert((Some(b), false));
+    let events = vec![
+        damage_from_to_player(a, 2, 3),
+        damage_from_to_player(b, 2, 3),
+    ];
+    let shares = division(&[(a, 1), (b, 2)]);
+    let run = drive_with(&w, events.clone(), false, std::slice::from_ref(&shares));
+    let report = ok(&run);
+    assert_eq!(run.asked.len(), 1);
+    assert_eq!(run.asked[0].chooser, p(2));
+    assert_eq!(run.asked[0].reason.cr, "CR 614.9");
+    assert_eq!(report.prevented, 0);
+    assert_eq!(report.executed.len(), 1);
+    let actual: Vec<_> = report.executed[0]
+        .events
+        .iter()
+        .map(|ev| ev.instance.event().clone())
+        .collect();
+    assert_eq!(
+        actual,
+        vec![
+            damage_from_to_player(a, 1, 1),
+            damage_from_to_player(a, 2, 2),
+            damage_from_to_player(b, 1, 2),
+            damage_from_to_player(b, 2, 1)
+        ]
+    );
+    assert!(run.state.registry.get(e(1)).is_none());
+    assert_eq!(run.hash, drive_with(&w, events, false, &[shares]).hash);
+}

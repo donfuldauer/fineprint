@@ -725,7 +725,7 @@ gives the answer to the pending chooser.
 | `kind` | Members | Passes when |
 |---|---|---|
 | `characteristics` | `object`, `expect`: any of `power`, `toughness`, `types`, `subtypes`, `supertypes`, `colors`, `abilities`, `controller`, `manaValue` | each listed value equals the evaluated one; arrays compare as sets; colors are `W U B R G` (full names accepted); an ability key is a keyword id (`FLYING`) or, for another ability, its kind (`ACTIVATED`, `STATIC`, ...) |
-| `zone` | `owner` (required for per-player zones), `zone` (`library`, `hand`, `graveyard`, `exile`, `command`, `battlefield`, `stack`, `sharedExile`), `contents` (object ids), `order` (`exact` default, or `any`) | the zone holds exactly these objects (order as in the setup conventions); a shared zone ignores `owner` |
+| `zone` | `owner` (required for per-player zones), `zone` (`library`, `hand`, `graveyard`, `exile`, `command`, `battlefield`, `stack`, `sharedExile`), `contents` (object ids), `order` (`exact` default, `any`, or `includes`) | `exact` checks the list in setup order. `any` checks equality in any order. `includes` requires each listed object, permits other objects, and fails on an empty expectation |
 | `life` | `player`, `equals` | the life total equals |
 | `counters` | `target` (player or object), `counter`, `equals` | the count equals (0 = none) |
 | `designation` | `target`, `key`, `equals` (value, or `null`/`false` = absent) | the designation equals |

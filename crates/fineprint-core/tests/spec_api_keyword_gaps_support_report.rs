@@ -15,8 +15,7 @@ mod hand;
 use hand::*;
 
 /// The keywords the engine cannot play: id, inline token spelling.
-const UNPLAYABLE: [(&str, &str); 4] = [
-    ("AURA_SWAP", "aura swap"),
+const UNPLAYABLE: [(&str, &str); 3] = [
     ("POWER_UP", "power up"),
     ("MAX_SPEED", "max speed"),
     ("INFINITY", "infinity"),
@@ -120,13 +119,28 @@ fn check(shape: impl Fn(&str, &str) -> CardDefinitionDSL) {
     assert!(missed.is_empty(), "not reported: {missed:#?}");
 }
 
-/// REQ-DSL-014, REQ-ING-016; CR 702.65a, 702.178a, 702.186a, 702.193a: a printed keyword.
+/// REQ-ING-016, CR 702.65a. The paid exchange has an executable
+/// expansion whether printed or granted.
+#[test]
+fn req_ing_016_aura_swap_instances_are_playable() {
+    for ability in [
+        instance("AURA_SWAP"),
+        static_grant(add_keyword("AURA_SWAP")),
+        static_grant(add_ability("AURA_SWAP")),
+    ] {
+        let (status, faults) = registered(creature(json!([ability])));
+        assert_ne!(status, SupportStatus::Unsupported, "{faults:?}");
+        assert!(faults.is_empty(), "{faults:?}");
+    }
+}
+
+/// REQ-DSL-014, REQ-ING-016; CR 702.178a, 702.186a, 702.193a: a printed keyword.
 #[test]
 fn req_ing_016_printed_keyword() {
     check(|id, _| creature(json!([instance(id)])));
 }
 
-/// REQ-DSL-014, REQ-ING-016; CR 702.65a, 702.186b: the keyword inside another keyword's
+/// REQ-DSL-014, REQ-ING-016; CR 702.186b: the keyword inside another keyword's
 /// parameters, one and two levels deep.
 #[test]
 fn req_ing_016_keyword_nested_in_parameters() {

@@ -80,8 +80,8 @@ pub use schema::{
     AbilityDescriptorView, AnteCardView, CombatStateView, DesignationValueView,
     EvaluatedCharacteristicsView, HandEntryView, HiddenCardView, LibraryView, MAX_VIEW_BYTES,
     MAX_VIEW_DEPTH, ManaPoolEntryView, MemoryChoiceView, ObjectEntryView, OmniscientGameState,
-    OmniscientZonesView, PlayerDesignationsView, PlayerView, RedactedGameStateView,
-    RedactedZonesView, StatusView, TurnInfoView,
+    OmniscientZonesView, PlacedStickerView, PlayerDesignationsView, PlayerView,
+    RedactedGameStateView, RedactedZonesView, StatusView, TurnInfoView,
 };
 
 /// Who a view is for (REQ-NET-002).
@@ -138,6 +138,8 @@ pub struct ViewSource<'a> {
     planar: Option<(fineprint_base::ids::ObjectId, PlayerId)>,
     stack: &'a [crate::resolve::StackEntry],
     command_damage: Option<&'a BTreeMap<PlayerId, BTreeMap<CardId, i64>>>,
+    // For evaluating public characteristics. Never project the card map.
+    leaders: Option<&'a BTreeMap<CardId, PlayerId>>,
     control: Option<&'a crate::turn::PlayerControl>,
     game: &'a GameState,
     zones: &'a Zones,
@@ -220,6 +222,7 @@ impl<'a> ViewSource<'a> {
             activations: Vec::new(),
             planar: None,
             command_damage: None,
+            leaders: None,
             control: None,
             play: None,
             back_faces: None,
@@ -264,11 +267,13 @@ impl<'a> ViewSource<'a> {
         self
     }
 
-    pub(crate) fn with_command_damage(
+    pub(crate) fn with_command_state(
         mut self,
         d: &'a BTreeMap<PlayerId, BTreeMap<CardId, i64>>,
+        leaders: &'a BTreeMap<CardId, PlayerId>,
     ) -> Self {
         self.command_damage = Some(d);
+        self.leaders = Some(leaders);
         self
     }
     /// The host's mana pools, land plays this turn, and evaluated rule modifiers.

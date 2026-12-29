@@ -113,10 +113,24 @@ impl World {
 
     /// The names CR 702.106a offers, the same for every player.
     pub(in crate::api) fn agenda_names(&self) -> std::collections::BTreeSet<String> {
+        self.registered_face_names(None)
+    }
+
+    // CR 201.4. A name is eligible if the face bearing it meets
+    // the restriction, even when the other face has different types.
+    pub(super) fn registered_face_names(
+        &self,
+        filter: Option<(&str, bool)>,
+    ) -> std::collections::BTreeSet<String> {
         self.catalog
             .values()
             .filter(|d| !matches!(d.layout, LayoutBehavior::Token | LayoutBehavior::DfcToken))
             .flat_map(|d| d.faces.iter())
+            .filter(|face| {
+                filter.is_none_or(|(kind, required)| {
+                    face.card_types.iter().any(|t| t == kind) == required
+                })
+            })
             .map(|face| face.name.clone())
             .filter(|n| {
                 !n.trim().is_empty()

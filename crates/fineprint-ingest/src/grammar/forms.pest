@@ -1,0 +1,51 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+// CR 400.7j, 601.2i. The duration follows the exact exiled source.
+exile_grant = { subject ~ " " ~ grants ~ " until ~ is cast from exile" ~ source_permission? }
+source_permission = { ". you may cast ~ for as long as it remains exiled" }
+
+// CR 116.2c. A payment to end the effect is not an activation cost.
+reversible_form = { self_ref ~ " loses this ability and " ~ (aura_form | fixed_color | become_form) ~ paid_end? }
+aura_form = { "becomes an aura enchantment with enchant " ~ permanent ~ ". attach it to " ~ object }
+paid_end = { ". you may pay " ~ mana ~ " to end this effect" }
+fixed_color = { ("becomes " | "become ") ~ ("all colors" | temp_colors) ~ (" in addition to " ~ ("its" | "their") ~ " other colors")? ~ &("." | "," | " and " | " " ~ duration | EOI) }
+
+// Same time limit, stated before or after the subject. The "still"
+// rider applies to type setting even when printed as a separate sentence.
+type_declaration = { "choose a " ~ ("basic land type" | ("creature type" ~ (" other than " ~ excluded_subtype)?)) ~ ". " }
+excluded_subtype = @{ "time keeper" | word }
+declared_type_change = { ("becomes " | "become ") ~ "that type" ~ (" in addition to " ~ ("its" | "their") ~ " other types")? }
+temporary_form = { (spell_permanent | spell_target) ~ " " ~ (fixed_color | color_setting) ~ (" " ~ duration)? | type_declaration ~ (subject | target_controlled_change | creature_group) ~ " " ~ declared_type_change ~ (" " ~ duration)? | color_declaration? ~ ((duration ~ ", " ~ temporary_body) | (temporary_body ~ " " ~ duration)) ~ still_type? | ((subject | target_controlled_change | creature_group) ~ " " ~ (fixed_color | color_setting | type_setting | land_setting | become_form ~ still_type?)) }
+temporary_body = _{ (subject | target_controlled_change | creature_group) ~ other_than_source? ~ " " ~ form_clause ~ ((", and " | ", " | " and ") ~ form_clause)* }
+other_than_source = { " other than ~" }
+form_clause = _{ strip_abilities | forbid_keyword | strip_keyword | set_stats | single_stat | grants | temp_has | form_boost | fixed_color | color_setting | type_setting | land_setting | become_form | form_appearance }
+form_boost = { boost_clause }
+temp_has = { ("has " | "have ") ~ temp_granted ~ ((", and " | " and " | ", ") ~ temp_granted)* }
+still_type = { ". " ~ ("it's still " | "it is still " | "they're still ") ~ ("a land" | "an artifact" | "lands" | "artifacts" | "an enchantment") }
+color_declaration = { "choose a color. " }
+land_setting = { ("becomes " | "become ") ~ ("the basic land type of your choice" | (("a " | "an ")? ~ basic_subtype ~ (" or " ~ ("a " | "an ")? ~ basic_subtype){0,4})) ~ (" in addition to " ~ ("its" | "their") ~ " other " ~ "land "? ~ "types")? }
+type_setting = { ("becomes " | "become ") ~ "the creature type of your choice" ~ (" in addition to " ~ ("its" | "their") ~ " other types")? }
+color_setting = { ("becomes " | "become ") ~ ("the color of your choice" | "the chosen color") }
+color_grant = { ("protection" | "hexproof") ~ " from " ~ (("a " | "the ") ~ "color of your choice" | "the chosen color" | "that color") }
+temp_granted = _{ color_grant | parameter_grant | static_keyword | quoted_grant }
+form_appearance = { ("is " | "are ") ~ temp_colors ~ (" in addition to " ~ ("its" | "their") ~ " other colors")? }
+temp_colors = { color ~ ((", and " | " and " | ", ") ~ color)* }
+become_form = { ("becomes " | "become ") ~ ("a " | "an ")? ~ (form_pt ~ " ")? ~ (temp_colors ~ " ")? ~ form_types ~ (" with base power and toughness " ~ form_pt)? ~ (" with " ~ form_grants)? ~ preserve_form? }
+form_pt = { (integer | "x") ~ "/" ~ (integer | "x") }
+form_types = @{ form_word ~ (" " ~ form_word){0,5} }
+form_word = _{ !("with " | "until " | "in addition" | "for as long" | "and " | "that " | "that's " | "without " | "this ") ~ ("time keeper" | word) }
+form_grants = { temp_granted ~ ((", and " | " and " | ", ") ~ temp_granted)* }
+preserve_form = { " that's still a land" | " that is still a land" | " that are still lands" | " in addition to " ~ ("its" | "their") ~ " other " ~ ("colors and types" | "types and colors" | "types" | "colors") }
+
+// CR 608.2d, 700.2. Shared targets belong to the surrounding ability.
+// Only the indicated characteristic, counter, or token varies.
+resolution_options = { counter_options | token_options | (self_ref | attached_creature | creature) ~ (stat_options | ability_options) ~ " " ~ duration }
+stat_options = { " gets " ~ stat_option ~ (", " ~ stat_option){0,6} ~ (", or " | " or ") ~ stat_option }
+stat_option = { (signed | x_stat) ~ "/" ~ (signed | x_stat) }
+ability_options = { (stats ~ " and" )? ~ (" gains " | " loses ") ~ "your choice of " ~ static_keyword ~ (", " ~ static_keyword){0,6} ~ (", or " | " or ") ~ static_keyword }
+counter_options = { "put your choice of " ~ ((counter_option ~ (", " ~ counter_option){0,6} ~ (", or " | " or ") ~ counter_option) | (quantity ~ " " ~ kind ~ (", " ~ !"or " ~ kind){0,6} ~ (", or " | " or ") ~ kind ~ " counter" ~ "s"?)) ~ " on " ~ subject }
+counter_option = { quantity ~ " " ~ kind ~ " counter" ~ "s"? }
+token_options = { "create your choice of " ~ token_option ~ (", " ~ token_option){0,6} ~ (", or " | " or ") ~ token_option }
+token_option = { quantity ~ " " ~ predefined ~ " token" ~ "s"? }

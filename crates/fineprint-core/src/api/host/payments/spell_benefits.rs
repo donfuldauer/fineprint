@@ -1,0 +1,264 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! CR 106.6. Mana effects are fixed at production and apply per unit spent.
+use super::*;
+use crate::mana::ManaRider;
+use fineprint_dsl::effect::{Instruction, NativeEffectAST};
+
+use crate::triggers::{PendingTrigger, TriggerOrigin, WaitingTrigger};
+use fineprint_dsl::ability::{
+    AbilityBase, EventMatcher, KeywordInstanceAST, Trigger, TriggeredAbilityAST,
+};
+
+/// CR 106.6, 603.7a. Only complete, parameter-checked delayed
+/// instructions may be attached to a unit. Preserve the existing
+/// vocabulary of spell restrictions as the triggering condition.
+struct SpendingTrigger<'a> {
+    verb: &'a str,
+    n: u32,
+    subject: &'a str,
+    threshold: Option<i64>,
+}
+
+impl<'a> SpendingTrigger<'a> {
+    fn decode(text: &'a str) -> Option<Self> {
+        let (verb, rest) = text.strip_prefix("trigger:")?.split_once(':')?;
+        if !matches!(verb, "draw" | "gain" | "scry" | "surveil") {
+            return None;
+        }
+        let (raw, subject) = rest.split_once(':')?;
+        let n = raw.parse::<u32>().ok()?;
+        if n == 0 || n.to_string() != raw {
+            return None;
+        }
+        let threshold = if let Some(number) = subject.strip_prefix("spell:mv-ge:") {
+            let m = number.parse::<u32>().ok()?;
+            if m.to_string() != number {
+                return None;
+            }
+            Some(i64::from(m))
+        } else {
+            if subject != "spell" && !subject.starts_with("spell:") {
+                return None;
+            }
+            let mut call = NativeEffectAST::new("native.mana.add", 1);
+            call.params.insert("spendOnly".into(), subject.into());
+            let restriction = World::mana_restriction(&call, true).ok()??;
+            if !restriction.tags().contains(subject) {
+                return None;
+            }
+            None
+        };
+        Some(Self {
+            verb,
+            n,
+            subject,
+            threshold,
+        })
+    }
+
+    fn effect(&self) -> Option<Vec<Instruction>> {
+        let player = fineprint_dsl::expr::PlayerSelectorAST::Ref(ReferenceAST::Controller);
+        let n = ValueExpressionAST::Literal(i64::from(self.n));
+        match self.verb {
+            "draw" => Some(vec![Instruction::Draw { player, count: n }]),
+            "gain" => Some(vec![Instruction::GainLife { player, amount: n }]),
+            "scry" | "surveil" => {
+                let mut keyword = KeywordInstanceAST::new(
+                    AbilityBase::new("mana.spend"),
+                    self.verb.to_ascii_uppercase(),
+                );
+                keyword.params = Some(BTreeMap::from([("n".into(), self.n.into())]));
+                crate::keywords::expand_action(&keyword).ok()
+            }
+            _ => None,
+        }
+    }
+}
+
+impl World {
+    // CR 603.7d-e. Mana can move between players. The player who
+    // created the delayed ability must be the one spending it.
+    pub(in crate::api::host) fn bind_benefit(
+        mut rider: ManaRider,
+        producer: PlayerId,
+    ) -> ManaRider {
+        if rider.id.starts_with("trigger:") {
+            rider.id = format!("by:{}:{}", producer.get(), rider.id);
+        }
+        rider
+    }
+
+    fn spending_trigger(
+        &mut self,
+        payer: PlayerId,
+        unit: &ManaUnit,
+        text: &str,
+        spell: &ObjectView,
+    ) -> Result<(), Interrupt> {
+        let Some((who, body)) = text.strip_prefix("by:").and_then(|raw| raw.split_once(':')) else {
+            return Ok(());
+        };
+        if who != payer.get().to_string() {
+            return Ok(());
+        }
+        let trigger = SpendingTrigger::decode(body)
+            .ok_or_else(|| failure("invalid mana trigger".to_owned()))?;
+        let matches = if let Some(threshold) = trigger.threshold {
+            spell.mana_value >= threshold
+        } else {
+            PayState::purpose(self, payer, spell.id)
+                .tags
+                .contains(trigger.subject)
+        };
+        if !matches {
+            return Ok(());
+        }
+        let effect = trigger
+            .effect()
+            .ok_or_else(|| failure("invalid mana effect".to_owned()))?;
+        let ability_id = format!("mana.spend.{}", trigger.verb);
+        let a = TriggeredAbilityAST {
+            base: AbilityBase::new(ability_id.clone()),
+            trigger: Trigger::Event(EventMatcher::new(EventKind::Cast)),
+            intervening_if: None,
+            optional: None,
+            limit: None,
+            targets: None,
+            modes: None,
+            effect,
+        };
+        let waiting = WaitingTrigger {
+            controller: payer,
+            source: unit.source,
+            ability_id,
+            look_back: None,
+            event_indices: vec![],
+            bindings: BTreeMap::new(),
+        };
+        self.play.waiting.push((
+            PendingTrigger::from_waiting(waiting, &a, TriggerOrigin::Delayed),
+            a,
+        ));
+        Ok(())
+    }
+
+    pub(in crate::api::host) fn mana_benefit(call: &NativeEffectAST) -> Option<ManaRider> {
+        if call.id != "native.mana.add" || call.version != 1 {
+            return None;
+        }
+        let text = call.params.get("spellBenefit")?.as_str()?;
+        match text {
+            "uncounterable"
+            | "instant_or_sorcery_uncounterable"
+            | "creature_haste"
+            | "creature_haste_turn" => {}
+            _ if text.starts_with("trigger:") => {
+                SpendingTrigger::decode(text)?.effect()?;
+            }
+            _ => {
+                let (kind, subtype) = text.split_once(':')?;
+                if !matches!(kind, "creature_haste" | "creature_haste_turn")
+                    || !fineprint_dsl::vocab::RulesVocabulary::bundled()
+                        .ok()?
+                        .subtypes_of("Creature")
+                        .any(|name| name.to_ascii_lowercase() == subtype)
+                {
+                    return None;
+                }
+            }
+        }
+        Some(ManaRider::new(text))
+    }
+
+    // The validator requires every alternative and every output to match.
+    pub(in crate::api::host) fn output_benefit(a: &ActivatedAbilityAST) -> Option<ManaRider> {
+        let mut first = a.effect.first()?;
+        for _ in 0..2 {
+            first = match first {
+                Instruction::ChooseMode { modes, .. } => modes.first()?.effect.first()?,
+                Instruction::Repeat { body, .. } => body.first()?,
+                _ => break,
+            };
+        }
+        let Instruction::NativeEffect(n) = first else {
+            return None;
+        };
+        Self::mana_benefit(n)
+    }
+
+    pub(super) fn apply_spell_benefits(
+        &mut self,
+        payer: PlayerId,
+        spell: ObjectId,
+        units: &[ManaUnit],
+    ) -> Result<(), Interrupt> {
+        use crate::layers::{Affected, ContinuousEffect, EffectOrigin, LayerModification};
+        if units.iter().all(|u| u.riders.is_empty())
+            || self
+                .zones
+                .object(spell)
+                .is_none_or(|x| x.zone != ZoneId::Stack)
+        {
+            return Ok(());
+        }
+        let Some(view) = self.object(spell) else {
+            return Ok(());
+        };
+        let c = &view.characteristics;
+        for unit in units {
+            for rider in &unit.riders {
+                let text = rider.id.as_str();
+                if text.starts_with("by:") {
+                    self.spending_trigger(payer, unit, text, &view)?;
+                    continue;
+                }
+                if text == "uncounterable"
+                    || (text == "instant_or_sorcery_uncounterable"
+                        && (c.card_types.contains("Instant") || c.card_types.contains("Sorcery")))
+                {
+                    self.play.protected_spells.insert(spell);
+                    continue;
+                }
+                let (kind, quality) = text
+                    .split_once(':')
+                    .map_or((text, None), |(k, s)| (k, Some(s)));
+                if !matches!(kind, "creature_haste" | "creature_haste_turn")
+                    || !c.card_types.contains("Creature")
+                    || quality
+                        .is_some_and(|ty| !c.subtypes.iter().any(|s| s.eq_ignore_ascii_case(ty)))
+                {
+                    continue;
+                }
+                let timestamp = self
+                    .game
+                    .stamp_resolved_effect()
+                    .map_err(|e| failure(e.to_string()))?;
+                let effect = self
+                    .game
+                    .register_effect(
+                        ContinuousEffect {
+                            source: Some(unit.source),
+                            controller: payer,
+                            timestamp,
+                            origin: EffectOrigin::Resolved,
+                            layer: fineprint_dsl::ability::Layer::L6,
+                            is_cda: false,
+                            affected: Affected::Objects([spell].into()),
+                            modification: LayerModification::AddAbility(
+                                crate::layers::keyword_counter_ability("haste"),
+                            ),
+                        },
+                        None,
+                    )
+                    .map_err(|e| failure(e.to_string()))?;
+                if kind == "creature_haste_turn" {
+                    self.expire_mana_benefit(effect, payer);
+                }
+            }
+        }
+        Ok(())
+    }
+}

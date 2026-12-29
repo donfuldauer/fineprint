@@ -54,6 +54,7 @@ fn cast(text: &str) -> (bool, i64) {
     format.deck.max_sideboard = 0;
     format.banlist_ref = None;
     let deck = DeckSubmission {
+        sticker_sheets: Vec::new(),
         command_zone: vec![],
         main: vec![DeckEntry {
             card_def_id: ID.into(),

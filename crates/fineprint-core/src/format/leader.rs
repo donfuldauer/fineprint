@@ -89,7 +89,10 @@ fn pairs(a: &Card, b: &Card, f: &FormatConfig) -> bool {
                 && has(&face.card_types, "Enchantment")
         }
         "DOCTORS_COMPANION" if !community::active(f) => {
-            eligible(b, f)
+            has(&a.faces[0].supertypes, "Legendary")
+                && has(&a.faces[0].card_types, "Creature")
+                && has(&face.supertypes, "Legendary")
+                && eligible(b, f)
                 && has(&face.card_types, "Creature")
                 && has(&face.subtypes, "Time Keeper")
                 && has(&face.subtypes, "Doctor")
@@ -239,6 +242,16 @@ mod tests {
         c
     }
     #[test]
+    fn req_fmt_002_named_partners_reciprocal() {
+        let f = leader();
+        let a = sample("test.a", "PARTNER_WITH", json!({"with":"test.b"}));
+        let b = sample("test.b", "PARTNER_WITH", json!({"with":"test.a"}));
+        assert!(pairs(&a, &b, &f) && pairs(&b, &a, &f));
+        let wrong = sample("test.b", "PARTNER_WITH", json!({"with":"test.c"}));
+        assert!(!pairs(&a, &wrong, &f));
+        assert!(!pairs(&a, &sample("test.b", "PARTNER", json!({})), &f));
+    }
+    #[test]
     fn req_fmt_002_pairings() {
         let f = leader();
         for k in [
@@ -307,6 +320,7 @@ mod tests {
                 })
                 .collect(),
             sideboard: vec![],
+            sticker_sheets: Vec::new(),
             command_zone: vec!["test.a".into(), "test.b".into()],
         };
         data.0[0].color_identity = ColorBitmask::RED;

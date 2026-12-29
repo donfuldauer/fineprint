@@ -19,7 +19,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
-const EVENT_KINDS: [&str; 58] = [
+const EVENT_KINDS: [&str; 64] = [
     "ZONE_CHANGE",
     "ENTERS",
     "DIES",
@@ -78,9 +78,15 @@ const EVENT_KINDS: [&str; 58] = [
     "TRAVELED",
     "SPECIAL_ACTION_TAKEN",
     "MUTATED",
+    "CRIME_COMMITTED",
+    "MANA_EXPENDED",
+    "EXERTED",
+    "SOUGHT",
+    "CONJURED",
+    "SPECIALIZED",
 ];
 
-const RULE_KINDS: [&str; 34] = [
+const RULE_KINDS: [&str; 35] = [
     "COST_INCREASE",
     "COST_REDUCTION",
     "COST_MINIMUM",
@@ -115,6 +121,7 @@ const RULE_KINDS: [&str; 34] = [
     "WIN_LOSE_RULE",
     "SBA_RULE",
     "STATION_SUBSTITUTE",
+    "TRIGGER_RULE",
 ];
 
 const LAYERS: [&str; 11] = ["1a", "1b", "2", "3", "4", "5", "6", "7a", "7b", "7c", "7d"];
@@ -135,12 +142,20 @@ const STEPS: [&str; 13] = [
     "CLEANUP",
 ];
 
-const TIMINGS: [&str; 5] = [
+const TIMINGS: [&str; 13] = [
     "INSTANT",
     "SORCERY",
     "YOUR_TURN",
     "OPPONENT_TURN",
     "COMBAT_ONLY",
+    "YOUR_UPKEEP",
+    "UPKEEP",
+    "OPPONENT_UPKEEP",
+    "YOUR_TURN_BEFORE_ATTACKERS",
+    "DECLARE_ATTACKERS",
+    "DECLARE_BLOCKERS",
+    "END_OF_COMBAT",
+    "YOUR_DRAW",
 ];
 
 const TIER_HINTS: [&str; 3] = ["CONTROL_ETB", "COPY_ETB", "BACK_FACE_ETB"];

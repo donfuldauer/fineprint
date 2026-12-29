@@ -16,7 +16,7 @@ use fineprint_dsl::effect::Instruction;
 
 /// The most triggered abilities that wait to be put on the stack after an event batch that
 /// added one.
-pub(super) const MAX_WAITING_TRIGGERS: usize = 4096;
+pub(super) use crate::triggers::MAX_WAITING_TRIGGERS;
 
 /// The work of the running scope: a resolution or, outside one, the outermost instruction or
 /// event batch. All of it is derived: the outermost scope starts it afresh, and a choice re-runs
@@ -392,6 +392,9 @@ fn is_flow(i: &Instruction) -> bool {
     matches!(
         i,
         Instruction::If { .. }
+            | Instruction::FollowDamage { .. }
+            | Instruction::FollowMove { .. }
+            | Instruction::ChooseFrom { .. }
             | Instruction::ForEach { .. }
             | Instruction::Repeat { .. }
             | Instruction::RepeatWhile { .. }

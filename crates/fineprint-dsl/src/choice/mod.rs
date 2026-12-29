@@ -134,6 +134,36 @@ impl Serialize for ChoiceCandidates {
 }
 
 impl ChoiceSpec {
+    /// A type restriction on a public card name (CR 201.4). The flag
+    /// specifies whether the face must have that type.
+    #[must_use]
+    pub fn card_name_type(&self) -> Option<(&str, bool)> {
+        use crate::expr::{ObjectSelectorAST, PredicateAST, SelectorFilter, WordRef};
+        if self.kind != ChoiceKind::CardName {
+            return None;
+        }
+        let ChoiceCandidates::Selector(ObjectSelectorAST::Filter(SelectorFilter {
+            zones: None,
+            ordering: None,
+            count: None,
+            predicate: Some(p),
+        })) = self.candidates.as_ref()?
+        else {
+            return None;
+        };
+        let (p, required) = match p.as_ref() {
+            PredicateAST::Not(inner) => (inner.as_ref(), false),
+            other => (other, true),
+        };
+        let PredicateAST::HasCardType {
+            value: WordRef::Name(kind),
+        } = p
+        else {
+            return None;
+        };
+        Some((kind.as_str(), required))
+    }
+
     /// A spec with only `chooser` and `kind` (REQ-DSL-011); every optional member absent.
     #[must_use]
     pub fn new(chooser: PlayerSelectorAST, kind: ChoiceKind) -> ChoiceSpec {

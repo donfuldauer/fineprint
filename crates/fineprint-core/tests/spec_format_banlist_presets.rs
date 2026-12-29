@@ -174,6 +174,7 @@ fn presets_match_table() {
                 max_main: None,
                 max_sideboard: 15,
                 max_copies: 4,
+                limited: false,
                 basic_land_exempt: true,
                 enforce_color_identity: false
             }

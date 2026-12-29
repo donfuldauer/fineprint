@@ -469,12 +469,20 @@ fn req_event_002_choose_targets_shape_and_rejections() {
         ChoicePayload::ChooseTargets {
             slots: vec![
                 TargetSlot {
+                    distinct_groups: false,
+                    constraint: None,
+                    previous: None,
+                    groups: Vec::new(),
                     min: 1,
                     max: 2,
                     legal: vec![obj(4), obj(6)],
                     current: vec![],
                 },
                 TargetSlot {
+                    distinct_groups: false,
+                    constraint: None,
+                    previous: None,
+                    groups: Vec::new(),
                     min: 0,
                     max: 1,
                     legal: vec![ply(P1), ply(P2)],
@@ -591,12 +599,20 @@ fn req_event_002_modes_legal_only_then_targets_in_mode_order() {
         ChoicePayload::ChooseTargets {
             slots: vec![
                 TargetSlot {
+                    distinct_groups: false,
+                    constraint: None,
+                    previous: None,
+                    groups: Vec::new(),
                     min: 1,
                     max: 1,
                     legal: vec![ply(P2)],
                     current: vec![],
                 },
                 TargetSlot {
+                    distinct_groups: false,
+                    constraint: None,
+                    previous: None,
+                    groups: Vec::new(),
                     min: 1,
                     max: 2,
                     legal: vec![obj(7), obj(8)],
@@ -744,6 +760,10 @@ fn req_event_002_mode_with_optional_empty_slot_is_legal() {
         d.requests[1].payload,
         ChoicePayload::ChooseTargets {
             slots: vec![TargetSlot {
+                distinct_groups: false,
+                constraint: None,
+                previous: None,
+                groups: Vec::new(),
                 min: 0,
                 max: 0,
                 legal: vec![],
@@ -890,6 +910,10 @@ fn req_event_002_optional_slot_without_targets_does_not_remove() {
         d.requests[0].payload,
         ChoicePayload::ChooseTargets {
             slots: vec![TargetSlot {
+                distinct_groups: false,
+                constraint: None,
+                previous: None,
+                groups: Vec::new(),
                 min: 0,
                 max: 0,
                 legal: vec![],

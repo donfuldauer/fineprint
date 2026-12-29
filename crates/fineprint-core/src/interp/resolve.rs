@@ -125,11 +125,46 @@ fn resolve_slots(
             }
             _ => unresolved(&mut out),
         },
+        // CR 201.5, 400.7, 608.2h. Damage can use the original LKI. Object
+        // operations still require the original incarnation to be present.
+        ReferenceAST::GrantSource { object } => match object.map(ObjectId::new) {
+            Some(id) if view_of(env, id).is_some() => out.push(Slot::Item(Referent::Object(id))),
+            _ => unresolved(&mut out),
+        },
         ReferenceAST::Controller => push_player(env, &mut out, ctx.controller),
         ReferenceAST::Owner => match ctx.source.and_then(|id| view_of(env, id)) {
             Some(view) => push_player(env, &mut out, view.owner),
             None => unresolved(&mut out),
         },
+        ReferenceAST::ControllerOf { of } | ReferenceAST::OwnerOf { of } => {
+            for slot in resolve_slots(env, ctx, of)? {
+                let view = match slot {
+                    Slot::Item(Referent::Object(id))
+                    | Slot::Ignored(Ignored::Gone(Referent::Object(id))) => view_of(env, id),
+                    _ => None,
+                };
+                let player = view.and_then(|v| match r {
+                    ReferenceAST::ControllerOf { .. } => v.controller,
+                    _ => Some(v.owner),
+                });
+                if let Some(p) = player {
+                    push_player(env, &mut out, p);
+                } else {
+                    unresolved(&mut out);
+                }
+            }
+        }
+        ReferenceAST::AttackTargetOf { of } => {
+            for slot in resolve_slots(env, ctx, of)? {
+                if let Slot::Item(Referent::Object(id)) = slot
+                    && let Some(target) = env.attack_target(id)
+                {
+                    push_referent(env, &mut out, target);
+                } else {
+                    unresolved(&mut out);
+                }
+            }
+        }
         ReferenceAST::ActivePlayer => match env.active_player() {
             Some(p) => push_player(env, &mut out, p),
             None => unresolved(&mut out),
@@ -144,20 +179,18 @@ fn resolve_slots(
             None => unresolved(&mut out),
         },
         ReferenceAST::Target { slot } => {
-            let chosen = usize::try_from(*slot)
-                .ok()
-                .and_then(|i| ctx.targets.get(i))
-                .copied()
-                .flatten();
-            match chosen {
-                Some(referent) => push_referent(env, &mut out, referent),
-                None => unresolved(&mut out),
+            let mut targets = ctx.slot_targets(*slot as usize).peekable();
+            if targets.peek().is_none() {
+                unresolved(&mut out);
+            }
+            for referent in targets {
+                push_referent(env, &mut out, referent);
             }
         }
         ReferenceAST::Chosen { key } => match ctx.chosen.get(key) {
             Some(ChosenValue::Object(id)) => push_object(env, &mut out, *id),
             Some(ChosenValue::Player(p)) => push_player(env, &mut out, *p),
-            Some(ChosenValue::Number(_)) | None => unresolved(&mut out),
+            Some(ChosenValue::Number(_) | ChosenValue::Word(_)) | None => unresolved(&mut out),
         },
         ReferenceAST::Bound { var } => match ctx.bindings.get(var) {
             Some(list) => {
@@ -241,11 +274,43 @@ pub fn resolve_players(
             }
             Ok(out)
         }
-        PlayerSelectorAST::Players(PlayerGroup::AllPlayers) => Ok(Resolution {
-            items: apnap_players(env),
-            ignored: Vec::new(),
-        }),
-        PlayerSelectorAST::Players(PlayerGroup::Teammates) => Ok(Resolution::default()),
+        PlayerSelectorAST::Players(group) => {
+            let players = apnap_players(env);
+            // CR 103.1. The next clockwise seat is on the controller's
+            // left. The active player's seat only rotates this sequence.
+            let neighbor = match group {
+                PlayerGroup::PlayerOnLeft | PlayerGroup::PlayerOnRight if players.len() > 1 => {
+                    players.iter().position(|p| *p == ctx.controller).map(|i| {
+                        let offset = if *group == PlayerGroup::PlayerOnLeft {
+                            1
+                        } else {
+                            players.len() - 1
+                        };
+                        players[(i + offset) % players.len()]
+                    })
+                }
+                _ => None,
+            };
+            Ok(Resolution {
+                items: players
+                    .into_iter()
+                    .filter(|&p| match group {
+                        PlayerGroup::PlayerOnLeft | PlayerGroup::PlayerOnRight => {
+                            Some(p) == neighbor
+                        }
+                        PlayerGroup::AllPlayers => true,
+                        PlayerGroup::OtherPlayers => p != ctx.controller,
+                        PlayerGroup::YourTeam => {
+                            p == ctx.controller || !env.opponents(p, ctx.controller)
+                        }
+                        PlayerGroup::Teammates => {
+                            p != ctx.controller && !env.opponents(p, ctx.controller)
+                        }
+                    })
+                    .collect(),
+                ignored: Vec::new(),
+            })
+        }
     }
 }
 

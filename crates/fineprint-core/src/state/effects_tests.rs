@@ -1993,6 +1993,7 @@ fn wire_round_trips_every_variant() {
         CopyException::SetCardTypes(set(["N"])),
         CopyException::SetSubtypes(set(["N"])),
         CopyException::AddSupertypes(set(["N"])),
+        CopyException::RemoveSupertypes(set(["N"])),
         CopyException::AddCardTypes(set(["N"])),
         CopyException::AddSubtypes(set(["N"])),
         CopyException::SetPower(literal(1)),
@@ -2037,12 +2038,20 @@ fn wire_round_trips_every_variant() {
             },
         ));
     }
+    modifications.push((Layer::L6, LayerModification::GrantScavengeAtManaCost));
+    modifications.push((
+        Layer::L3,
+        LayerModification::InsertNameSticker {
+            after: 2,
+            words: "Synthetic Mark".into(),
+        },
+    ));
     for (layer, m) in modifications {
         s.register_effect(resolved_effect(ts, layer, only(&[1]), m), None)
             .unwrap();
     }
     // An anchor in every layer before 7d, a 7d part linked to it; the anchor then removed.
-    let anchors: [(Layer, LayerModification); 10] = [
+    let anchors: [(Layer, LayerModification); 11] = [
         (
             Layer::L1a,
             LayerModification::ApplyCopyExceptions(Vec::new()),
@@ -2061,6 +2070,7 @@ fn wire_round_trips_every_variant() {
             LayerModification::RemoveSubtypes(BTreeSet::new()),
         ),
         (Layer::L5, LayerModification::AddColors(ColorBitmask::RED)),
+        (Layer::L6, LayerModification::ForbidKeyword("flying".into())),
         (Layer::L6, LayerModification::RemoveAllAbilities),
         (
             Layer::L7a,

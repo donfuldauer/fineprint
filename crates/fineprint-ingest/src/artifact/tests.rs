@@ -174,6 +174,25 @@ fn offline_build() {
     assert_eq!(summary["smokeTestsPassed"], 2);
     assert_eq!(summary["rulingCandidates"].as_array().unwrap().len(), 1);
     assert_eq!(summary["coverage"]["bySet"]["demo"]["autoParsed"], 2);
+    let atomic = dir.join("catalog.json");
+    let mut extras = args.clone();
+    extras.extend(["--spellbooks".into(), atomic.clone().into()]);
+    assert!(run(&extras).is_err());
+    std::fs::write(&atomic, "[]").unwrap();
+    assert!(run(&extras).is_err());
+    let fixture = br#"{"data":{}}"#;
+    std::fs::write(&atomic, fixture).unwrap();
+    run(&extras).unwrap();
+    let metadata: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&report).unwrap()).unwrap();
+    assert_eq!(
+        metadata["sources"]["spellbooks"]["sha256"],
+        sha256(fixture).to_hex()
+    );
+    assert_eq!(metadata["sources"]["spellbooks"]["pools"], 0);
+    assert_eq!(std::fs::read(&out).unwrap(), bytes);
+    extras[3] = atomic.into();
+    assert!(run(&extras).is_err());
     args.extend(["--previous".into(), out.clone().into()]);
     run(&args).unwrap();
     assert_eq!(std::fs::read(&out).unwrap(), bytes);
@@ -396,4 +415,35 @@ fn symlinked_report_is_replaced() {
         serde_json::from_slice(&std::fs::read(&report).unwrap()).unwrap();
     assert_eq!(summary["smokeTestsPassed"], 1);
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+// REQ-ING-014. A failing scenario must not mask failures in another partition.
+#[test]
+fn smoke_workers_check_every_job_in_definition_order() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let jobs = (0..100).collect::<Vec<usize>>();
+    let visits = jobs
+        .iter()
+        .map(|_| AtomicUsize::default())
+        .collect::<Vec<_>>();
+    let run = |workers| {
+        check_ordered(&jobs, workers, |&i| {
+            visits[i].fetch_add(1, Ordering::Relaxed);
+            if i % 10 == 0 {
+                Err(format!("case {i}"))
+            } else {
+                Ok(())
+            }
+        })
+        .unwrap_err()
+    };
+    let serial = run(1);
+    assert_eq!(run(4), serial);
+    assert_eq!(run(3), serial);
+    assert!(serial.contains("10 failure(s) in 100"));
+    assert!(serial.ends_with("case 60 | case 70"));
+    assert!(visits.iter().all(|n| n.load(Ordering::Relaxed) == 3));
+    assert_eq!(check_ordered(&jobs, 10, |_| Ok(())), Ok(100));
+    assert_eq!(check_ordered::<usize>(&[], 0, |_| unreachable!()), Ok(0));
+    assert_eq!(verify_generated(&sample(), 4), Ok(2));
 }

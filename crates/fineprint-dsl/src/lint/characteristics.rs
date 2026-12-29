@@ -6,7 +6,7 @@
 //! REQ-OBJ-001): mana value, colors and color identity computed from the definition with
 //! integer arithmetic and compared with the declared and source values.
 //!
-//! Characteristic-defining abilities and continuous effects are runtime and are not computed;
+//! Unconditional printed color definitions and devoid apply in all zones. Other effects remain runtime-only;
 //! color identity is taken from structurally typed mana costs only, never from literal text
 //! (docs/DECISIONS.md, "#16 FP-015 — Characteristics checks").
 
@@ -131,8 +131,63 @@ fn face_value(def: &CardDefinitionDSL, face: &CardFaceDSL) -> Option<u64> {
 
 /// The colors of face `face` from its cost and color indicator (CR 202.2, CR 105.2, CR 204.2);
 /// for the Flipped face of a flip card, the Main face's (CR 710.1c).
+// CR 604.3a, 105.3. Read only a complete unconditional self
+// definition. A temporary or conditional color change says nothing
+// about a face's printed colors or deck-construction identity.
+fn defined_colors(face: &CardFaceDSL) -> Option<u8> {
+    use crate::ability::{AbilityAST, Affected, Layer, StaticEffect};
+    use crate::expr::{ObjectSelectorAST, ReferenceAST};
+    face.abilities.iter().find_map(|a| {
+        let AbilityAST::Static(s) = a else {
+            return None;
+        };
+        if s.base.condition.is_some() || s.base.functions_in.is_some() {
+            return None;
+        }
+        s.effects.iter().find_map(|e| {
+            let StaticEffect::Char(c) = e else {
+                return None;
+            };
+            if c.is_cda != Some(true)
+                || c.layer != Layer::L5
+                || !matches!(
+                    &c.affected,
+                    Affected::Selector(ObjectSelectorAST::Ref(ReferenceAST::SelfRef))
+                )
+                || c.modification.op != "SET_COLORS"
+                || c.modification.params.len() != 1
+            {
+                return None;
+            }
+            c.modification
+                .params
+                .get("colors")?
+                .as_array()?
+                .iter()
+                .try_fold(0u8, |mask, symbol| {
+                    let letter = symbol.as_str()?;
+                    if letter.len() != 1 {
+                        return None;
+                    }
+                    let color = Color::ALL
+                        .into_iter()
+                        .find(|c| letter.starts_with(c.letter()))?;
+                    Some(mask | bit(color))
+                })
+        })
+    })
+}
 fn face_colors(def: &CardDefinitionDSL, face: &CardFaceDSL) -> u8 {
-    own_colors(cost_face(def, face))
+    // Devoid changes color in all zones. The mana symbols still count for identity.
+    if face.abilities.iter().any(|a| {
+        matches!(a,
+            crate::ability::AbilityAST::Keyword(k) if k.keyword == "DEVOID"
+                && k.base.condition.is_none() && k.base.functions_in.is_none()
+        )
+    }) {
+        return 0;
+    }
+    defined_colors(face).unwrap_or_else(|| own_colors(cost_face(def, face)))
 }
 
 /// The colors of `face`'s own mana cost and color indicator (CR 202.2, CR 105.2, CR 204.2).
@@ -155,7 +210,9 @@ fn letters(bits: u8) -> String {
 /// node and mana-producing effect of every ability. Literal text is not scanned (CR 903.4c reminder text cannot
 /// be told apart reliably).
 fn identity(def: &CardDefinitionDSL, facts: &CardFacts<'_>) -> u8 {
-    let faces = def.faces.iter().fold(0, |acc, f| acc | own_colors(f));
+    let faces = def.faces.iter().fold(0, |acc, f| {
+        acc | own_colors(f) | defined_colors(f).unwrap_or(0)
+    });
     facts
         .abilities
         .iter()

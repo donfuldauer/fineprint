@@ -191,6 +191,39 @@ pub enum XAnnouncement {
 /// The game state as seen by trigger placement (REQ-EVENT-002, REQ-ARCH-002). The integration
 /// unit implements it on the real state; tests implement it with fakes.
 pub trait PlacementEnv {
+    /// Joint target restriction and public values for a triggered ability.
+    /// An environment without object characteristics cannot offer candidates
+    /// for a maximum total.
+    fn target_constraint(
+        &self,
+        _trigger: &PendingTrigger,
+        slot: &TargetSlotAST,
+        _legal: &[ChoiceTarget],
+    ) -> Option<crate::choice::TargetConstraint> {
+        use crate::choice::TargetConstraint as C;
+        if let Some(total) = &slot.total {
+            return Some(C::Total {
+                metric: total.metric,
+                max: 0,
+                values: Default::default(),
+            });
+        }
+        slot.group.map(C::Group)
+    }
+
+    /// Legal groups for a target slot. The ordinary host groups by
+    /// graveyard. Without such information allow only singleton choices.
+    fn target_groups(
+        &self,
+        slot: &TargetSlotAST,
+        legal: &[ChoiceTarget],
+    ) -> Vec<Vec<ChoiceTarget>> {
+        if slot.single_graveyard == Some(true) || slot.group.is_some() {
+            legal.iter().copied().map(|t| vec![t]).collect()
+        } else {
+            vec![]
+        }
+    }
     /// Chooses the X that the targets or the division of `trigger` need and nothing defines: of
     /// the ability itself for no `modes`, otherwise of these chosen modes too (CR 107.3f, 603.3d).
     ///
@@ -203,6 +236,12 @@ pub trait PlacementEnv {
         _modes: &[u32],
     ) -> Result<XAnnouncement, Interrupt> {
         Ok(XAnnouncement::NotNeeded)
+    }
+
+    /// Was this mode of this triggered ability already chosen within the
+    /// mode set's period, before the current placement began?
+    fn mode_already_chosen(&self, _trigger: &PendingTrigger, _mode: u32) -> bool {
+        false
     }
 
     /// Whether some X opens a mode that has too few legal targets without one (CR 603.3c).
@@ -355,23 +394,34 @@ fn legal_for<E: PlacementEnv + ?Sized>(
 /// One slot to fill: the AST slot and its legal targets.
 struct SlotChoice<'a> {
     ast: &'a TargetSlotAST,
+    constraint: Option<crate::choice::TargetConstraint>,
     legal: Vec<ChoiceTarget>,
+    groups: Vec<Vec<ChoiceTarget>>,
 }
 
 impl SlotChoice<'_> {
     /// CR 603.3d: a required slot with fewer legal targets than its minimum has no legal
     /// choice.
     fn unfillable(&self) -> bool {
-        self.legal.len() < to_usize(self.ast.min)
+        self.request_slot().legal.len() < to_usize(self.ast.min)
     }
 
     fn request_slot(&self) -> TargetSlot {
         TargetSlot {
-            min: u64::from(self.ast.min),
+            distinct_groups: self.ast.distinct_groups(),
+            constraint: self.constraint.clone(),
+            previous: self.ast.previous,
+            groups: self.groups.clone(),
+            min: if self.ast.per_opponent == Some(true) && self.ast.min > 0 {
+                to_u64(self.groups.len()).max(1)
+            } else {
+                u64::from(self.ast.min)
+            },
             max: u64::from(self.ast.max).min(to_u64(self.legal.len())),
             legal: self.legal.clone(),
             current: Vec::new(),
         }
+        .constrain()
     }
 }
 
@@ -599,6 +649,9 @@ fn ask_targets(
     valid: impl Fn(&[Vec<ChoiceTarget>]) -> bool,
 ) -> Result<Option<Vec<Vec<ChoiceTarget>>>, Interrupt> {
     let request_slots: Vec<TargetSlot> = slots.iter().map(SlotChoice::request_slot).collect();
+    let Some(start) = TargetSlot::minimum_answer(&request_slots) else {
+        return Ok(None);
+    };
     let min = request_slots
         .iter()
         .fold(0u64, |acc, s| acc.saturating_add(s.min));
@@ -606,9 +659,15 @@ fn ask_targets(
         .iter()
         .fold(0u64, |acc, s| acc.saturating_add(s.max));
     // CR 603.3d. Search lazily, without storing the Cartesian product.
-    let mut indices: Vec<Vec<usize>> = slots
+    let mut indices: Vec<Vec<usize>> = request_slots
         .iter()
-        .map(|s| (0..to_usize(s.ast.min)).collect())
+        .zip(start)
+        .map(|(s, chosen)| {
+            chosen
+                .iter()
+                .filter_map(|t| s.legal.binary_search(t).ok())
+                .collect()
+        })
         .collect();
     let default = loop {
         let candidate: Vec<Vec<_>> = request_slots
@@ -616,7 +675,13 @@ fn ask_targets(
             .zip(&indices)
             .map(|(s, ii)| ii.iter().map(|&i| s.legal[i]).collect())
             .collect();
-        if valid(&candidate) {
+        if request_slots
+            .iter()
+            .zip(&candidate)
+            .enumerate()
+            .all(|(i, (s, ts))| s.follows(i.checked_sub(1).map(|j| candidate[j].as_slice()), ts))
+            && valid(&candidate)
+        {
             break candidate;
         }
         if !request_slots
@@ -668,7 +733,14 @@ fn ask_targets(
         },
     };
     let request_id = request.request_id;
-    match ctx.ask(request)? {
+    let answer = ctx.ask(request.clone())?;
+    request.validate(&answer).map_err(|explanation| {
+        Interrupt::Error(ChoiceError::Invalid {
+            request_id,
+            explanation,
+        })
+    })?;
+    match answer {
         ChoiceResponse::SelectTargets { targets } if valid(&targets) => Ok(Some(targets)),
         ChoiceResponse::SelectTargets { .. } => Err(Interrupt::Error(ChoiceError::Invalid {
             request_id,
@@ -704,9 +776,14 @@ fn slot_choices<'a, E: PlacementEnv + ?Sized>(
     std::iter::once((None, trigger.targets.as_slice()))
         .chain(modes.iter().map(|&i| (Some(i), mode_slots(i))))
         .flat_map(|(mode, asts)| asts.iter().enumerate().map(move |(j, ast)| (mode, j, ast)))
-        .map(|(mode, j, ast)| SlotChoice {
-            ast,
-            legal: legal_for(env, trigger, mode, j, stacked),
+        .map(|(mode, j, ast)| {
+            let legal = legal_for(env, trigger, mode, j, stacked);
+            SlotChoice {
+                ast,
+                constraint: env.target_constraint(trigger, ast, &legal),
+                groups: env.target_groups(ast, &legal),
+                legal,
+            }
         })
         .collect()
 }
@@ -762,12 +839,40 @@ fn put_one<E: PlacementEnv + ?Sized>(
                 costed = true;
                 continue;
             }
+            // CR 603.3b-c. Earlier triggers in this APNAP placement
+            // already chose their modes. A resumed choice has not committed
+            // them to the host until the entire placement succeeds.
+            if set.once_per.is_some() {
+                let index = u32::try_from(i)
+                    .map_err(|_| crate::choice::DefinitionError::new("mode index overflow"))?;
+                if trigger.source.is_none()
+                    || env.mode_already_chosen(&trigger, index)
+                    || placement.stacked.iter().any(|prior| {
+                        prior.trigger.source == trigger.source
+                            && prior.trigger.ability_id == trigger.ability_id
+                            && prior.modes.contains(&index)
+                    })
+                {
+                    continue;
+                }
+            }
             let asts = mode.targets.as_deref().unwrap_or_default();
             check_slots(asts)?;
-            let filled = asts.iter().enumerate().all(|(j, ast)| {
-                let legal = legal_for(env, &trigger, Some(i), j, &placement.stacked);
-                legal.len() >= to_usize(ast.min)
-            });
+            let requests: Vec<_> = asts
+                .iter()
+                .enumerate()
+                .map(|(j, ast)| {
+                    let legal = legal_for(env, &trigger, Some(i), j, &placement.stacked);
+                    SlotChoice {
+                        ast,
+                        constraint: env.target_constraint(&trigger, ast, &legal),
+                        groups: env.target_groups(ast, &legal),
+                        legal,
+                    }
+                    .request_slot()
+                })
+                .collect();
+            let filled = TargetSlot::minimum_answer(&requests).is_some();
             if filled || u32::try_from(i).is_ok_and(|i| env.x_opens_mode(&trigger, i)) {
                 legal_modes.push(i);
             }

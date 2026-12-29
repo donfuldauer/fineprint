@@ -142,7 +142,7 @@ fn illegal(w: &World, attachment: u64, target: AttachTarget) -> bool {
             let p = &e.modification.params;
             let you = w.obj(attachment).controller;
             match target {
-                AttachTarget::Permanent(t) => p
+                AttachTarget::Permanent(t) | AttachTarget::Card(t) => p
                     .get("object")
                     .is_none_or(|sel| !w.select(sel, t.get(), Some(attachment))),
                 AttachTarget::Player(pl) => match p.get("player") {

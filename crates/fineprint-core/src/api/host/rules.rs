@@ -22,6 +22,44 @@ impl RuleSet {
 }
 
 impl World {
+    // CR 101.2, 122.6. This is a prohibition on placement, not
+    // removal after the event. Check the current controller and attachment.
+    pub(super) fn counter_placement_allowed(
+        &self,
+        target: crate::events::CounterTarget,
+        kind: &str,
+    ) -> bool {
+        use crate::events::CounterTarget;
+        self.live_rules().is_ok_and(|rules| {
+            !rules.entries(RuleKind::Prohibition).iter().any(|entry| {
+                entry.action() == Some("PUT_COUNTERS")
+                    && entry
+                        .modification
+                        .params
+                        .get("counterKind")
+                        .is_none_or(|v| v == kind)
+                    && match target {
+                        CounterTarget::Object(id) => self.combat_selects(entry, "objects", id),
+                        CounterTarget::Player(p) => {
+                            !entry.modification.params.contains_key("objects")
+                                && entry.players.contains(&p)
+                        }
+                    }
+            })
+        })
+    }
+
+    pub(super) fn permits_counter_event(&self, event: &GameEvent) -> bool {
+        match event {
+            GameEvent::AddCounters {
+                target,
+                kind,
+                amount,
+            } if *amount > 0 => self.counter_placement_allowed(*target, kind),
+            _ => true,
+        }
+    }
+
     pub(super) fn life_prohibited(&self, p: PlayerId, delta: i64) -> bool {
         let action = match delta.cmp(&0) {
             std::cmp::Ordering::Greater => "CANT_GAIN_LIFE",
@@ -165,30 +203,152 @@ impl World {
         })
     }
 
-    pub(super) fn keep_mana(rules: &RuleSet, player: PlayerId) -> bool {
-        rules
-            .applying(RuleKind::ManaRule, player)
-            .any(|e| e.action() == Some("KEEP_MANA"))
+    pub(super) fn keep_mana(
+        rules: &RuleSet,
+        player: PlayerId,
+        mana: Option<crate::mana::ManaType>,
+    ) -> bool {
+        rules.applying(RuleKind::ManaRule, player).any(|e| {
+            e.action() == Some("KEEP_MANA")
+                && e.modification.params.get("manaType").is_none_or(|v| {
+                    let Some(mana) = mana else { return false };
+                    let symbol = mana.color().map_or('C', |color| color.letter());
+                    v.as_str().is_some_and(|s| s.chars().eq([symbol]))
+                })
+        })
+    }
+
+    /// CR 101.2, 104.2a-b. This only prevents a win by effect.
+    pub(super) fn win_prohibited(&self, player: PlayerId) -> Result<bool, Interrupt> {
+        Ok(self
+            .live_rules()?
+            .applying(RuleKind::WinLoseRule, player)
+            .any(|e| e.action() == Some("CANT_WIN")))
     }
 
     pub(super) fn loss_immunity(&self) -> Result<std::collections::BTreeSet<PlayerId>, Interrupt> {
-        let rules = self.live_rules()?;
-        Ok(self
-            .game
+        Ok(self.exempt_players(&self.live_rules()?, "CANT_LOSE"))
+    }
+
+    pub(super) fn exempt_players(
+        &self,
+        rules: &RuleSet,
+        action: &str,
+    ) -> std::collections::BTreeSet<PlayerId> {
+        self.game
             .turn_order()
             .iter()
             .copied()
             .filter(|&p| {
                 rules
                     .applying(RuleKind::WinLoseRule, p)
-                    .any(|e| e.action() == Some("CANT_LOSE"))
+                    .any(|e| e.action() == Some(action))
             })
-            .collect())
+            .collect()
     }
 
     pub(super) fn graveyard_abilities_lost(&self, p: PlayerId) -> bool {
         self.live_rules()
             .is_ok_and(|rules| rules.graveyard_abilities_lost(p))
+    }
+
+    // CR 601.2a, 601.2h. Preview and payment test the same spell,
+    // but only the latter has completed the move to the stack.
+    fn matches_spell_grant(
+        &self,
+        entry: &crate::layers::RuleEntry,
+        p: PlayerId,
+        id: ObjectId,
+    ) -> bool {
+        self.object(id)
+            .is_some_and(|view| self.matches_spell_view(entry, p, view))
+    }
+
+    /// Match the announced face, including after the zone transfer
+    /// (CR 601.2a–b). A grant does not confer a casting permission.
+    pub(super) fn matches_spell_view(
+        &self,
+        entry: &crate::layers::RuleEntry,
+        p: PlayerId,
+        mut view: crate::interp::ObjectView,
+    ) -> bool {
+        use fineprint_dsl::expr::{ObjectSelectorAST, Zone};
+        let params = &entry.modification.params;
+        let id = view.id;
+        if let Some(origin) = params.get("castOrigin") {
+            let Some(zone) = self.zones.object(id).map(|record| record.zone) else {
+                return false;
+            };
+            let from = if zone == ZoneId::Stack {
+                self.recorded_cast_origin(id)
+            } else {
+                Some(zone)
+            };
+            let expected = match origin.as_str() {
+                Some("HAND") => ZoneId::Hand(p),
+                Some("GRAVEYARD") => ZoneId::Graveyard(p),
+                Some("EXILE") => ZoneId::Exile,
+                _ => return false,
+            };
+            if from != Some(expected) {
+                return false;
+            }
+        }
+        let Some(ObjectSelectorAST::Filter(filter)) = params
+            .get("spells")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+        else {
+            return false;
+        };
+        if filter.zones.as_deref() != Some(&[Zone::Stack])
+            || filter.count.is_some()
+            || filter.ordering.is_some()
+        {
+            return false;
+        }
+        view.controller = Some(p);
+        view.zone = Zone::Stack;
+        filter.predicate.as_deref().is_none_or(|test| {
+            crate::interp::eval_predicate_object(self, &Self::rule_context(entry), test, &view)
+                .unwrap_or(false)
+        })
+    }
+
+    // CR 601.2i, 702.40, 702.85. Each instance supplies a
+    // separate trigger. A copy made directly on the stack is not cast.
+    pub(super) fn granted_cast_triggers(
+        &self,
+        rules: &RuleSet,
+        id: ObjectId,
+        controller: PlayerId,
+    ) -> Vec<fineprint_dsl::ability::AbilityAST> {
+        use fineprint_dsl::ability::{AbilityAST, AbilityBase, KeywordInstanceAST};
+        let mut grants = Vec::new();
+        for entry in rules.applying(RuleKind::ZoneRule, controller) {
+            if entry.action() != Some("GRANT_CAST_TRIGGER")
+                || !self.matches_spell_grant(entry, controller, id)
+            {
+                continue;
+            }
+            let params = &entry.modification.params;
+            let Some(keyword @ ("STORM" | "CASCADE" | "GRAVESTORM")) =
+                params.get("keyword").and_then(|s| s.as_str())
+            else {
+                continue;
+            };
+            let count = match params.get("count") {
+                None => 1,
+                Some(n) if n == 2 => 2,
+                _ => continue,
+            };
+            for _ in 0..count {
+                grants.push(AbilityAST::Keyword(KeywordInstanceAST::new(
+                    AbilityBase::new(format!("cast.grant.{}", grants.len())),
+                    keyword.to_owned(),
+                )));
+            }
+        }
+        grants
     }
 
     pub(super) fn granted_methods(&self, p: PlayerId, id: ObjectId) -> Vec<PaymentMethod> {
@@ -198,8 +358,12 @@ impl World {
         rules
             .applying(RuleKind::PaymentMethod, p)
             .filter(|e| {
-                !e.modification.params.contains_key("spells")
-                    || self.combat_selects(e, "spells", id)
+                if e.action() == Some("GRANT_SPELL_METHOD") {
+                    self.matches_spell_grant(e, p, id)
+                } else {
+                    !e.modification.params.contains_key("spells")
+                        || self.combat_selects(e, "spells", id)
+                }
             })
             .filter_map(|e| {
                 let params = &e.modification.params;
@@ -222,7 +386,8 @@ impl World {
         let Some(card) = self.object(tapped).or_else(|| self.lki(tapped)) else {
             return Ok(0);
         };
-        let mut count = card.power;
+        let mut use_toughness = false;
+        let mut bonus = 0_i64;
         for e in self.live_rules()?.applying(RuleKind::StationSubstitute, p) {
             let params = &e.modification.params;
             if let Some(raw) = params.get("creatures") {
@@ -240,12 +405,27 @@ impl World {
                     continue;
                 }
             }
+            if params
+                .get("action")
+                .is_some_and(|action| action == "ADD_POWER")
+                && let Some(n) = params
+                    .get("amount")
+                    .and_then(|v| v.as_u64())
+                    .and_then(|n| u32::try_from(n).ok())
+            {
+                bonus = bonus.saturating_add(i64::from(n));
+            }
             match params.get("characteristic").and_then(|v| v.as_str()) {
-                Some("TOUGHNESS") => count = card.toughness,
-                Some("POWER") => count = card.power,
+                Some("TOUGHNESS") => use_toughness = true,
+                Some("POWER") => use_toughness = false,
                 _ => {}
             }
         }
-        Ok(count.unwrap_or(0).max(0))
+        let count = if use_toughness {
+            card.toughness.unwrap_or_default()
+        } else {
+            card.power.unwrap_or_default().saturating_add(bonus)
+        };
+        Ok(count.max(0))
     }
 }

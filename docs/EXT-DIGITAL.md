@@ -55,19 +55,77 @@ Unrecognized fields and unknown kinds fail the instruction.
 
 | kind | Additional fields |
 |---|---|
-| CONJURE | definition, optional zone |
-| DUPLICATE | objects, optional zone |
-| SEEK | optional objects, intersected with the controller's library |
-| PERPETUAL | objects, signed power and toughness deltas |
+| CONJURE | definition, optional zone, count and thenEdit |
+| DUPLICATE | objects, optional zone and thenEdit |
+| SEEK | optional objects, player, count, and one of putOntoBattlefield, thenMoveTo or thenEdit |
+| PERPETUAL | objects, power, toughness, optional powerChange, toughnessChange, basePower, choose, keywords, abilities and removeAbilities |
 | INCORPORATE | objects, mana cost string, optional power and toughness deltas |
-| DRAFT | spellbook label and pool of distinct definition keys |
-| SPECIALIZE | objects and variants mapping labels to definition keys |
+| DRAFT | spellbook label and pool of distinct definition keys, optional twice, chooseOne, putOntoBattlefield or thenEdit |
+| CONJURE_FROM_BOOK | spellbook, pool, random (required boolean), optional zone, all and thenEdit |
+| SPECIALIZE | objects and variants mapping labels to definition keys, optional paymentOrder |
 | INTENSITY | objects, initial and delta, exposed as MEMORY intensity |
 | DOUBLE_TEAM | none, binds to the trigger's source |
 | HEIST | player |
+
+`thenEdit` takes the change fields of PERPETUAL, including power and
+toughness. It accepts neither a selector nor a choice. A seek applies
+the edit only to cards that reached the requested hand. No cards
+change on a miss. Other actions edit only the physical cards they created.
+
+For DRAFT, `twice` requests two private offers from the full pool.
+`putOntoBattlefield` deploys the draft results together, using the same
+entry convention as SEEK. Use `chooseOne` with `twice` and a deployment
+to choose one of the two privately. Deployment and editing are exclusive.
+CONJURE_FROM_BOOK accepts `all` only for LIBRARY with random set to false.
+A following SHUFFLE applies once after all copies have been created.
+
+PERPETUAL selects physical cards once. The optional `choose` value is
+`ONE` for a private selection or `RANDOM` for a random sample of one.
+An omitted choice applies the edit to all matches. Both fixed deltas
+are signed 32-bit integers. Each optional value expression (`powerChange`
+or `toughnessChange`) requires a zero fixed delta for that characteristic.
+The engine evaluates both before editing any card. A new `basePower`
+resets earlier power changes before applying this edit's deltas.
+
+`removeAbilities` clears previous abilities before granting `keywords`
+and `abilities`. Each grant receives a separate identity on each face.
+The `abilities` array accepts typed activated, triggered, static and
+replacement abilities with independent targets and costs. Spell effects,
+linked pairs and references to printed ability resolution counts are
+ineligible. The edit follows that physical card across zones.
+
+A destination of BATTLEFIELD_TAPPED applies to the entire conjured
+group on entry. A destination of `{"RANDOM_TOP":n}` inserts the new
+cards at distinct random positions among the first n cards of the
+resulting library. A shorter library uses all its positions. A SEEK
+with `top` samples only from the initial prefix, before checking types.
+These operations never shuffle the rest unless the effect says to do so.
+
+Count is a value expression. An omitted count creates or seeks one card.
+A single action emits one batch of CONJURED or SOUGHT occurrences, one per
+result. A group trigger can listen once per player or once for the batch.
+
+SEEK defaults to the controller. Each selected player seeks up to the
+specified number of distinct matching cards in their own library. The
+initial set is fixed before replacements take effect. Only cards that
+actually entered that player's hand can move again. putOntoBattlefield
+takes TAPPED or UNTAPPED. thenMoveTo takes GRAVEYARD or EXILE. Supplying
+both fails the action.
+
+CONJURE_FROM_BOOK uses the complete linked pool. With random set to true,
+the generator picks one uniformly without asking a player. With false,
+the controller privately chooses one from the whole list. Empty,
+unresolved and repeated entries invalidate the action before any choice.
 
 Zone defaults to HAND. Other supported destinations are LIBRARY, EXILE,
 GRAVEYARD and BATTLEFIELD. Hand and library choices retain the standard
 private audience. Draft and specialization use private option prompts.
 The host checks heist targets against team relationships. The exile permission
 ends on a change of object identity. This profile charges normal mana costs.
+
+For a specialization with a printed payment, `paymentOrder` lists the
+variant labels in the same order as the alternatives in PAY_ONE_OF.
+The color is chosen at announcement. A card of that color or a land
+with the corresponding basic land type pays the discard. A missing
+payment never defaults to the first variant. The new definition takes
+effect before the SPECIALIZED event. No second prompt is issued.

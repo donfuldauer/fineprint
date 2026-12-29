@@ -2,7 +2,10 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
+mod sheets;
+
 use super::*;
+use crate::layout::TokenKind;
 use crate::{
     layout::{LayoutOutcome, map_layout},
     tokenize::AbilityKind,
@@ -65,6 +68,9 @@ pub(super) fn candidate(
     meld_ids: &MeldIds<'_>,
     grammar: &Grammar<'_>,
 ) -> Result<Parsed, String> {
+    if sheets::is_sheet(record) {
+        return sheets::candidate(record, meld_ids, grammar);
+    }
     let mapping = match map_layout(record) {
         Ok(LayoutOutcome::Mapped(mapping)) if mapping.face_kinds.len() == record.faces.len() => {
             mapping
@@ -108,10 +114,32 @@ pub(super) fn candidate(
                 }
                 gaps.push(gap);
             }
-            if !output.required_native.is_empty() || !output.mode_costs.is_empty() {
+            if !output.supports_native() || !output.attached_mode_costs() {
                 gaps.push(format!("f{i}a{a}: unsupported operations"));
             }
+            let first = abilities.len();
             abilities.extend_from_slice(&output.ast);
+            // CR 901.7, 902.5, 904.8. Supplementary cards function from
+            // the command zone instead of the ordinary permanent default.
+            if mapping.token_kind == Some(TokenKind::Emblem)
+                || matches!(
+                    mapping.behavior,
+                    LayoutBehavior::Planar
+                        | LayoutBehavior::Persona
+                        | LayoutBehavior::Scheme
+                        | LayoutBehavior::Intrigue
+                        | LayoutBehavior::Dungeon
+                )
+            {
+                use fineprint_dsl::{card::AbilityAST, expr::Zone};
+                for ability in &mut abilities[first..] {
+                    if let AbilityAST::Triggered(trigger) = ability
+                        && trigger.base.functions_in.as_deref() == Some(&[Zone::Battlefield])
+                    {
+                        trigger.base.functions_in = Some(vec![Zone::Command]);
+                    }
+                }
+            }
         }
         // CR 313.6, 313.7: every persona has both modifiers, so a missing one is lost data.
         if mapping.behavior == LayoutBehavior::Persona {
@@ -124,21 +152,50 @@ pub(super) fn candidate(
                 }
             }
         }
+        // A characteristic-defining ability may supply printed star values.
+        // Only the typed, unconditional base-stat rule on this face qualifies.
+        let has_base_stats = defines_stats(&abilities);
         let mut number = |field: &Option<String>, label: &str| {
             field.as_ref().and_then(|v| {
+                if has_base_stats && matches!(label, "power" | "toughness") && v.contains('*') {
+                    return None;
+                }
                 v.parse::<i64>()
                     .map_err(|_| gaps.push(format!("face {i}: {label} {v}")))
                     .ok()
             })
         };
+        // CR 111.1. Token is a layout label, not a card type. Preserve
+        // actual types and the original source fingerprint independently.
+        let mut card_types = face.card_types.clone();
+        if mapping.token_kind == Some(TokenKind::Token) {
+            card_types.retain(|ty| ty != "Token");
+        }
+        // CR 205.3m. The tokenizer retains individual words, while
+        // characteristics and the leader rules expect this two-word subtype.
+        let mut subtypes = Vec::new();
+        let mut words = face.subtypes.iter().peekable();
+        while let Some(word) = words.next() {
+            if word == "Time"
+                && words.peek().is_some_and(|next| *next == "Keeper")
+                && card_types
+                    .iter()
+                    .any(|ty| matches!(ty.as_str(), "Creature" | "Kindred"))
+            {
+                words.next();
+                subtypes.push("Time Keeper".into());
+            } else {
+                subtypes.push(word.clone());
+            }
+        }
         faces.push(CardFaceDSL {
             face_kind,
             name: face.name.clone(),
             mana_cost: face.mana_cost.clone(),
             color_indicator: face.color_indicator,
             supertypes: face.supertypes.clone(),
-            card_types: face.card_types.clone(),
-            subtypes: face.subtypes.clone(),
+            card_types,
+            subtypes,
             power: number(&face.power, "power").map(ValueExpressionAST::Literal),
             toughness: number(&face.toughness, "toughness").map(ValueExpressionAST::Literal),
             loyalty: number(&face.loyalty, "loyalty"),
@@ -149,6 +206,13 @@ pub(super) fn candidate(
             abilities,
         });
     }
+    if mapping.behavior == LayoutBehavior::Prototype {
+        if let Some(other) = prototype_face(&faces[0]) {
+            faces.push(other);
+        } else {
+            gaps.push("missing prototype cost or statistics".into());
+        }
+    }
     let meld_partner = meld_partner(record, meld_ids).unwrap_or_else(|gap| {
         gaps.push(gap);
         None
@@ -158,6 +222,18 @@ pub(super) fn candidate(
     }
     let mut source = parsed.source;
     source.rules_text_hash = rules_text_hash(&record.faces);
+    let leader_eligibility = faces.first().and_then(|face| {
+        face.abilities
+            .iter()
+            .any(|a| {
+                matches!(a,fineprint_dsl::ability::AbilityAST::Keyword(k)
+            if k.keyword=="LEADER_ELIGIBLE")
+            })
+            .then_some(fineprint_dsl::card::LeaderEligibilityDSL {
+                eligible: true,
+                partner_abilities: Vec::new(),
+            })
+    });
     let definition = CardDefinitionDSL {
         card_def_id: record.card_def_id.clone(),
         dsl_version: DSL_VERSION.into(),
@@ -175,7 +251,7 @@ pub(super) fn candidate(
         faces,
         meld_partner,
         color_identity: record.color_identity,
-        leader_eligibility: None,
+        leader_eligibility,
         legalities: record
             .legalities
             .iter()
@@ -192,6 +268,7 @@ pub(super) fn candidate(
             })
             .collect(),
         digital_only: record.digital_only,
+        sticker_sheet: None,
         related_tokens: None,
     };
     Ok(Parsed {
@@ -199,4 +276,46 @@ pub(super) fn candidate(
         missing,
         unknown_keyword,
     })
+}
+
+// Prototype has one printed face. The layout engine expects a second set of
+// characteristics. Derive it from the validated keyword, never the annotation.
+fn prototype_face(main: &CardFaceDSL) -> Option<CardFaceDSL> {
+    use fineprint_dsl::card::{AbilityAST, FaceKind};
+    let mut candidates = main.abilities.iter().filter_map(|a| match a {
+        AbilityAST::Keyword(k) if k.keyword == "PROTOTYPE" => k.params.as_ref(),
+        _ => None,
+    });
+    let params = candidates.next()?;
+    if candidates.next().is_some() {
+        return None;
+    }
+    let cost = params.get("cost")?;
+    if cost.get("cost")?.as_str()? != "PAY_MANA" {
+        return None;
+    }
+    let mut face = main.clone();
+    face.face_kind = FaceKind::Prototype;
+    face.mana_cost =
+        Some(fineprint_dsl::mana::ManaCostDSL::parse(cost.get("mana")?.as_str()?).ok()?);
+    face.power = Some(ValueExpressionAST::Literal(params.get("power")?.as_i64()?));
+    face.toughness = Some(ValueExpressionAST::Literal(
+        params.get("toughness")?.as_i64()?,
+    ));
+    for a in &mut face.abilities {
+        let base = match a {
+            AbilityAST::Spell(a) => &mut a.base,
+            AbilityAST::Activated(a) => &mut a.base,
+            AbilityAST::Triggered(a) => &mut a.base,
+            AbilityAST::Static(a) => &mut a.base,
+            AbilityAST::Replacement(a) => &mut a.base,
+            AbilityAST::Keyword(a) => &mut a.base,
+        };
+        base.ability_id.insert_str(0, "prototype.");
+    }
+    Some(face)
+}
+
+fn defines_stats(abilities: &[fineprint_dsl::card::AbilityAST]) -> bool {
+    crate::grammar::defined_stats(abilities) == (1, 1)
 }

@@ -289,6 +289,7 @@ fn normal(tag: &str, mana_cost: &str, pt: (i64, i64), subtype: &str) -> CardDefi
         leader_eligibility: None,
         legalities: BTreeMap::new(),
         digital_only: false,
+        sticker_sheet: None,
         related_tokens: None,
     }
 }

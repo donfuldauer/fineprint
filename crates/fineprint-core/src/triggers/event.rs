@@ -113,13 +113,17 @@ impl TriggerEvent {
     /// The player this occurrence affects, by which a `batchBy: "PLAYER"` matcher groups a
     /// batch (REQ-EVENT-002, CR 603.2c, CR 700.1): the subject player (whose card was milled or
     /// discarded, CR 701.9a; who sacrificed, CR 701.21a), otherwise the player in the field
-    /// `recipient` (who was dealt the damage, CR 120.3a). `None` for an occurrence that affects
-    /// no player, such as damage dealt to a permanent.
+    /// `recipient` (who was dealt the damage, CR 120.3a) or the directly attacked
+    /// `defender` (CR 508.1b). An attack on a permanent has no attacked player.
     #[must_use]
     pub fn affected_player(&self) -> Option<PlayerId> {
         self.subject_player
             .or_else(|| match self.fields.get("recipient") {
                 Some(EventField::Player(p)) => Some(*p),
+                _ => None,
+            })
+            .or_else(|| match self.fields.get("defender") {
+                Some(EventField::Player(p)) if self.kinds.contains(&EventKind::Attacks) => Some(*p),
                 _ => None,
             })
     }
@@ -168,11 +172,22 @@ pub(crate) fn subject_shape(kind: EventKind) -> SubjectShape {
         K::Drawn | K::Discarded | K::Milled | K::Sacrificed => (PlayerSubject::Named, true),
         // CR 702.29c, 702.29d: who cycled the card. It is one occurrence with the discard.
         K::Cycled => (PlayerSubject::Named, true),
+        // CR 701.43. The exerting player and the exerted permanent.
+        K::Exerted | K::StickerPlaced => (PlayerSubject::Named, true),
+        // EXT-DIGITAL. The player and the post-action object.
+        K::Sought | K::Conjured | K::Specialized => (PlayerSubject::Named, true),
+        K::CardPlayed => (PlayerSubject::Named, true),
+        K::SearchedLibrary | K::Shuffled => (PlayerSubject::Named, false),
+        K::DungeonCompleted | K::Proliferated => (PlayerSubject::Named, false),
         // CR 111.2: the creator of the token.
         K::TokenCreated => (PlayerSubject::Named, true),
         // CR 112.2: who cast the spell or activated the ability, or controlled the ability that
         // resolved.
-        K::Cast | K::Activated | K::Resolved => (PlayerSubject::Named, true),
+        K::Cast | K::Activated | K::Resolved | K::SpecialActionTaken => {
+            (PlayerSubject::Named, true)
+        }
+        // CR 707.10. The player putting the copy onto the stack.
+        K::Copied => (PlayerSubject::Named, true),
         // CR 119.3, 120.3a: who lost the life. The object is the source of the damage, if any
         // (CR 120.1).
         K::LifeLost => (PlayerSubject::Named, true),
@@ -186,10 +201,20 @@ pub(crate) fn subject_shape(kind: EventKind) -> SubjectShape {
         // has, and day or night, has no player.
         K::DesignationGained => (PlayerSubject::Named, true),
         // The player who did it, or who controls the creature that did.
-        K::Explore | K::Blight | K::Mutated | K::RolledDie | K::Traveled => {
-            (PlayerSubject::Named, true)
-        }
-        K::Scry | K::Surveil | K::Venture | K::Waterbend => (PlayerSubject::Named, false),
+        K::Explore
+        | K::Blight
+        | K::Mutated
+        | K::ChaosEnsues
+        | K::RolledDie
+        | K::FlippedCoin
+        | K::Traveled => (PlayerSubject::Named, true),
+        K::Scry
+        | K::Surveil
+        | K::Venture
+        | K::Waterbend
+        | K::CrimeCommitted
+        | K::FacedDilemma
+        | K::ManaExpended => (PlayerSubject::Named, false),
         // Other kinds of a draw, discard, mill or sacrifice, or of the creation of a token.
         K::ZoneChange
         | K::Enters
@@ -220,20 +245,13 @@ pub(crate) fn subject_shape(kind: EventKind) -> SubjectShape {
         | K::Attached
         | K::Unattached => (PlayerSubject::Never, true),
         // Nothing builds these occurrences yet, so whether they will have an object is open.
-        K::Copied
-        | K::Triggered
-        | K::DamageDealtBatch
-        | K::SearchedLibrary
-        | K::Shuffled
-        | K::FlippedCoin
-        | K::PlayerLost
-        | K::SpecialActionTaken => (PlayerSubject::Never, true),
+        K::Triggered | K::DamageDealtBatch | K::PlayerLost => (PlayerSubject::Never, true),
     };
     SubjectShape { player, object }
 }
 
 /// The DSL zone of an engine zone kind.
-fn dsl_zone(kind: ZoneKind) -> Zone {
+pub(crate) fn dsl_zone(kind: ZoneKind) -> Zone {
     match kind {
         ZoneKind::Library => Zone::Library,
         ZoneKind::Hand => Zone::Hand,
@@ -414,22 +432,24 @@ fn own_trigger_events(executed: &ExecutedEvent, lki: &LkiStore, out: &mut Vec<Tr
         },
         GameEvent::Damage {
             source,
+            source_controller,
             target,
             amount,
             combat,
-            ..
         } => {
             let recipient = match target {
                 DamageTarget::Player(p) => EventField::Player(*p),
                 DamageTarget::Object(o) => EventField::Object(*o),
             };
-            out.push(
-                TriggerEvent::new(vec![EventKind::DamageDealt])
-                    .with_object(*source, *source)
-                    .with_field("combat", EventField::Value(FilterValue::Bool(*combat)))
-                    .with_int("amount", *amount)
-                    .with_field("recipient", recipient.clone()),
-            );
+            let mut damage = TriggerEvent::new(vec![EventKind::DamageDealt])
+                .with_object(*source, *source)
+                .with_field("combat", EventField::Value(FilterValue::Bool(*combat)))
+                .with_int("amount", *amount)
+                .with_field("recipient", recipient.clone());
+            if let Some(controller) = source_controller {
+                damage = damage.with_field("damageController", EventField::Player(*controller));
+            }
+            out.push(damage);
             // CR 120.3a, CR 120.4b/c: damage dealt to a player is then processed into that
             // much life loss, a second event. CR 120.8: 0 damage is no damage. CR 120.3b,
             // CR 603.2g: the executor reports damage that caused no life loss.
@@ -502,8 +522,22 @@ fn own_trigger_events(executed: &ExecutedEvent, lki: &LkiStore, out: &mut Vec<Tr
                     EventField::Player(controller.unwrap_or(*owner)),
                 )
         }
-        GameEvent::Attach { attachment, .. } => {
-            TriggerEvent::new(vec![EventKind::Attached]).with_same_object(*attachment)
+        GameEvent::Attach { attachment, target } => {
+            // CR 701.3b–d. Lock the new host on this attachment, even if
+            // the attachment is moved again before the trigger resolves.
+            use crate::permanent::AttachTarget;
+            let recipient = match *target {
+                AttachTarget::Permanent(id) | AttachTarget::Card(id) => EventField::Object(id),
+                AttachTarget::Player(id) => EventField::Player(id),
+            };
+            let mut event = TriggerEvent::new(vec![EventKind::Attached])
+                .with_same_object(*attachment)
+                .with_field("recipient", recipient);
+            if matches!(target, AttachTarget::Permanent(_)) {
+                event =
+                    event.with_field("permanentHost", EventField::Value(FilterValue::Bool(true)));
+            }
+            event
         }
         // CR 701.3d, CR 603.10c: one occurrence for the event itself, whatever its records.
         GameEvent::Unattach { attachment } | GameEvent::UnattachFrom { attachment, .. } => {

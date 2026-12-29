@@ -1,0 +1,44 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// Only a complete digital action produces a native call. A spellbook or
+// a missing name cannot be inferred from keyword metadata.
+intensify = { "all chorus cards you own intensify" | "cards you own named ~ intensify" | "~ intensifies" }
+digital_draft = { "draft a card from ~'s spellbook" ~ " twice"? ~ draft_deploy? }
+draft_deploy = { (" and put " | ", then put " | ". put ") ~ ("it" | "that card" | "one of those cards" | "those cards") ~ " onto the battlefield" ~ " tapped"? }
+digital_link = { (digital_draft | seek | conjure_book | conjure_duplicate | conjure_named) ~ digital_change }
+digital_change = { (". the duplicates" | ". the duplicate" | ". that card" | ". those cards" | ". it" | ". they") ~ perpetual_parts ~ (". then shuffle" | " then shuffle")? }
+conjure_all = { "conjure ~'s spellbook into your library" ~ " twice"? ~ ", then shuffle" }
+digital_boon = { "you get a one-time boon with " ~ quoted_grant }
+digital_action = _{ digital_boon | digital_link | conjure_all | digital_draft | intensify | seek | heist | perpetual_edit | conjure_book | conjure_duplicate | conjure_named }
+seek_actor = { "its controller" | "each player" | "each opponent" | "target player" | "target opponent" | "that player" | "that opponent" }
+seek = { ("seek " | seek_actor ~ " seeks ") ~ quantity ~ " " ~ (spell_kind ~ " ")? ~ "card" ~ "s"? ~ (seek_self | seek_value | quality)? ~ (seek_top | seek_move)? }
+seek_value = { " with the same mana value as that spell" | " with mana value equal to that damage" | " with lesser mana value" }
+seek_top = { " from among the top " ~ number ~ " cards of your library, then shuffle" }
+seek_self = { " named ~" }
+seek_move = { (" and " | ", then " | ". then ") ~ (("put " ~ ("it" | "them" | "that card" | "those cards") ~ (" onto the battlefield" ~ " tapped"? | " into your graveyard")) | "exile " ~ ("it" | "them" | "that card" | "those cards")) }
+heist = { "heist " ~ ("target opponent" | "that opponent" | "each opponent") ~ "'s library" ~ " twice"? }
+// A private selection is consumed by exactly this edit. It cannot
+// accidentally refer to the previous target or the subject of a trigger.
+digital_private = { "choose " ~ ("an " | "a ") ~ (spell_kind ~ " ")? ~ "card in your hand. it" }
+digital_group = { (spell_kind ~ " ")? ~ "cards in your " ~ ("hand" | "library" | "graveyard") }
+digital_random = { "a random " ~ (spell_kind ~ " ")? ~ "card in your " ~ ("hand" | "library" | "graveyard") }
+digital_keyword = @{ granted | "storm" | "battle cry" | "flash" | "menace" | "hexproof" | "skulk" | "shadow" | "fear" | "intimidate" }
+digital_grants = { ("gains " | "gain ") ~ digital_keyword ~ (", " ~ !"and " ~ digital_keyword){0,6} ~ ((", and " | " and ") ~ digital_keyword)? }
+digital_stats = { boost_clause }
+digital_erase = { ("loses" | "lose") ~ " all abilities" }
+digital_possessive = { target_prefix ~ permanent ~ &"'s base power" }
+digital_power = { "'s base power perpetually becomes " ~ number }
+digital_namesake = { "all "? ~ "cards you own named ~" }
+perpetual_edit = { (digital_private | digital_random | digital_group | digital_namesake | digital_possessive | subject | filtered_group) ~ perpetual_parts }
+perpetual_parts = _{ digital_power | " perpetually " ~ (digital_stats ~ (" and " ~ (digital_quoted | digital_grants))? | digital_quoted | digital_grants | digital_erase) }
+digital_quoted = { ("gains " | "gain ") ~ quoted_grant }
+shown_edit = { (". it" | ". that card" | ". if you do, it" | ". if you do, that card") ~ perpetual_parts }
+// The owning record must link the complete pool, including for named books.
+book_label = _{ "~'s" | "the " ~ (ASCII_ALPHA | "-" | "'" | " " ~ !"spellbook"){1,70} }
+conjure_book = { "conjure a " ~ ("random card" | "card of your choice") ~ " from " ~ book_label ~ " spellbook" ~ conjure_zone }
+conjure_duplicate = { "conjure a duplicate of " ~ "each of "? ~ subject ~ conjure_zone }
+conjure_named = { "conjure " ~ quantity ~ (" card named " | " cards named ") ~ digital_name ~ (" or a card named " ~ digital_name)? ~ conjure_zone }
+digital_name = @{ (!conjure_zone ~ !(" or a card named " | ". " | "; " | "\n") ~ ANY)+ }
+conjure_zone = { " into the top " ~ number ~ " cards of your library at random" | " into your library, then shuffle" | ((" into your library" | " on top of your library") ~ &digital_change) | " into your hand" | " into your graveyard" | " onto the battlefield" ~ " tapped"? | " into exile" }

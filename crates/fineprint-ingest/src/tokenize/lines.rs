@@ -168,6 +168,11 @@ pub(super) fn anchor(line: &str) -> Option<(&str, &str)> {
     let sep = " \u{2014} ";
     let at = line.find(sep)?;
     let (prefix, rest) = (&line[..at], line[at + sep.len()..].trim());
+    // CR 207.2c. The numerals are part of these two ability words.
+    // Do not let an arbitrary numeric prefix hide an unparsed condition.
+    if !rest.is_empty() && matches!(prefix, "Descend 4" | "Descend 8") {
+        return Some((prefix, rest));
+    }
     if rest.is_empty()
         || prefix.len() > MAX_ANCHOR_BYTES
         || prefix.split(' ').count() > MAX_ANCHOR_WORDS
@@ -180,6 +185,52 @@ pub(super) fn anchor(line: &str) -> Option<(&str, &str)> {
         return None;
     }
     Some((prefix, rest))
+}
+
+/// CR 207.2d, 700.2h. A short flavor caption can be printed on each
+/// option. Costs and conditions remain part of the executable text.
+/// The caller only uses this for a complete set of captioned bullets.
+pub(super) fn captioned_option(line: &str) -> Option<&str> {
+    let (title, action) = line.split_once(" — ")?;
+    let lead = title.split_whitespace().next()?;
+    if matches!(
+        lead.to_ascii_lowercase().as_str(),
+        "if" | "when"
+            | "whenever"
+            | "unless"
+            | "as"
+            | "pay"
+            | "sacrifice"
+            | "discard"
+            | "tap"
+            | "untap"
+            | "exile"
+            | "return"
+            | "remove"
+            | "reveal"
+            | "collect"
+            | "spend"
+            | "mill"
+            | "choose"
+    ) || lead.chars().any(|c| c.is_ascii_digit())
+    {
+        return None;
+    }
+    if anchor(line).is_some() {
+        return Some(action.trim());
+    }
+    // Names may include a comma or an interior number. Reuse the
+    // ordinary anchor bounds, casing and character checks.
+    let normalized = title
+        .chars()
+        .map(|c| match c {
+            ',' => ' ',
+            '0'..='9' => 'n',
+            _ => c,
+        })
+        .collect::<String>();
+    anchor(&format!("{normalized} — {action}"))?;
+    Some(action.trim())
 }
 
 /// True for a modal header (CR 700.2): the line contains the word "choose" (any case). Whether it

@@ -136,6 +136,10 @@ impl World {
                         data.push(1);
                         rank(&target).encode_canonical(&mut data);
                     }
+                    Some(AttachTarget::Card(target)) => {
+                        data.push(3);
+                        rank(&target).encode_canonical(&mut data);
+                    }
                     Some(AttachTarget::Player(target)) => {
                         data.push(2);
                         target.encode_canonical(&mut data);
@@ -196,6 +200,16 @@ impl World {
         if !data.is_empty() {
             out.insert("delayed".into(), data);
         }
+        if !self.play.combat_declarations.is_empty() {
+            let mut data = Vec::new();
+            for (role, ids) in &self.play.combat_declarations {
+                role.encode_canonical(&mut data);
+                let mut participants: Vec<_> = ids.iter().map(rank).collect();
+                participants.sort_unstable();
+                participants.encode_canonical(&mut data);
+            }
+            out.insert("combat-declarations".into(), data);
+        }
         let data = self.combat_position(&ordered, rank);
         if !data.is_empty() {
             out.insert("combat".into(), data);
@@ -253,6 +267,7 @@ impl World {
                         Some(PermanentSpellKind::Mutating) => 4,
                     });
                     data.push(match facts.exile_instead {
+                        None if self.play.stack_grave_exile.contains(&entry.id) => 3,
                         None => 0,
                         Some(ExileInstead::Flashback) => 1,
                         Some(ExileInstead::Harmonize) => 2,
@@ -318,7 +333,18 @@ impl World {
                 };
                 put(0, rank, &name, used);
             }
-            // The turn's uses are a subset of the game's.
+            // CR 603.2h. Completed choices expire at turn start and never
+            // contribute to activation limits for the game.
+            let prefix = "turn.accepted.";
+            for ((_, key), &count) in self
+                .play
+                .used_turn
+                .range((id, prefix.to_owned())..)
+                .take_while(|((source, name), _)| *source == id && name.starts_with(prefix))
+            {
+                put(2, rank, key, (i64::from(count), 0));
+            }
+            // The turn's activation uses are a subset of the game's.
             let first = (id, String::new());
             for ((_, key), &game) in self
                 .play
@@ -497,11 +523,35 @@ impl World {
                 .iter_mut()
                 .for_each(|(o, _)| place(o));
             ranked.encode_canonical(&mut key);
+            if let Some(player) = self.replacements.gain_prevented_life.get(&id) {
+                key.extend_from_slice(b"gainPreventedLife");
+                player.encode_canonical(&mut key);
+            }
+            if let Some(group) = self.replacements.live_prevention.get(&id) {
+                key.extend_from_slice(b"livePrevention");
+                group.encode_canonical(&mut key);
+            }
+            if let Some((source, quality)) = self.replacements.chosen_sources.get(&id) {
+                key.extend_from_slice(b"chosenDamageSource");
+                rank(*source).encode_canonical(&mut key);
+                crate::layers::put_typed(&mut key, quality);
+            }
+            if let Some(sources) = self.replacements.damage_sources.get(&id) {
+                key.extend_from_slice(b"damageSources");
+                let mut relative: Vec<_> = sources.iter().copied().map(rank).collect();
+                relative.sort_unstable();
+                relative.encode_canonical(&mut key);
+            }
             effect.contained.encode_canonical(&mut key);
             let children = match &effect.action {
                 Action::Modify(change) => {
                     key.push(0);
                     match change {
+                        Modification::SetDamageTarget(crate::events::DamageTarget::Object(id)) => {
+                            Modification::SetDamageTarget(crate::events::DamageTarget::Object(
+                                ObjectId::new(rank(*id)),
+                            ))
+                        }
                         Modification::EntersAsCopyOf(id) => {
                             Modification::EntersAsCopyOf(ObjectId::new(rank(*id)))
                         }
@@ -832,6 +882,20 @@ fn trigger_conditions(ability: &TriggeredAbilityAST) -> Vec<&PredicateAST> {
     out
 }
 
+/// The eventual target choice may depend on a memory threshold.
+fn target_conditions<'a>(
+    targets: Option<&'a [fineprint_dsl::ability::TargetSlotAST]>,
+    out: &mut Vec<&'a PredicateAST>,
+) {
+    for target in targets.into_iter().flatten() {
+        if let fineprint_dsl::expr::ObjectSelectorAST::Filter(filter) = &target.selector
+            && let Some(pred) = &filter.predicate
+        {
+            out.push(pred);
+        }
+    }
+}
+
 /// Every condition of `effect` and its nested bodies, in instruction order.
 fn effect_conditions<'a>(effect: &'a [Instruction], out: &mut Vec<&'a PredicateAST>) {
     for instruction in effect {
@@ -849,18 +913,31 @@ fn effect_conditions<'a>(effect: &'a [Instruction], out: &mut Vec<&'a PredicateA
                 out.push(cond);
                 effect_conditions(body, out);
             }
-            Instruction::ForEach { body, .. }
+            Instruction::DealDamageGroup { body }
+            | Instruction::LibraryUntil { body, .. }
+            | Instruction::RandomTrial { body, .. }
+            | Instruction::FollowDamage { body, .. }
+            | Instruction::FollowMove { body, .. }
+            | Instruction::ChooseFrom { body, .. }
+            | Instruction::ForEach { body, .. }
             | Instruction::Repeat { body, .. }
-            | Instruction::May { body, .. }
-            | Instruction::Unless { body, .. } => effect_conditions(body, out),
+            | Instruction::May { body, .. } => effect_conditions(body, out),
+            Instruction::Unless { body, if_paid, .. } => {
+                effect_conditions(body, out);
+                effect_conditions(if_paid.as_deref().unwrap_or_default(), out);
+            }
             Instruction::ChooseMode { modes, .. } => {
                 for mode in modes {
                     effect_conditions(&mode.effect, out);
                 }
             }
             Instruction::CreateDelayedTrigger {
-                trigger, effect, ..
+                trigger,
+                effect,
+                targets,
+                ..
             } => {
+                target_conditions(targets.as_deref(), out);
                 if let Trigger::State(condition) = trigger {
                     out.push(condition);
                 }
@@ -869,8 +946,11 @@ fn effect_conditions<'a>(effect: &'a [Instruction], out: &mut Vec<&'a PredicateA
             Instruction::ReflexiveTrigger {
                 if_action_taken,
                 effect,
+                targets,
+                ..
             } => {
                 effect_conditions(if_action_taken, out);
+                target_conditions(targets.as_deref(), out);
                 effect_conditions(effect, out);
             }
             _ => {}

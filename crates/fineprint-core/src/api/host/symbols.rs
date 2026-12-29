@@ -8,6 +8,7 @@ use crate::casting::*;
 use crate::choice::*;
 use crate::layers::CostStages;
 use fineprint_dsl::ability::CostAST;
+use fineprint_dsl::expr::{Cmp, ObjectSelectorAST, PredicateAST, ValueExpressionAST as V, Zone};
 use fineprint_dsl::mana::{ManaCostDSL, ManaSymbol, Variable};
 
 fn options(symbol: ManaSymbol, reduction: bool) -> Vec<(SymbolChoice, String)> {
@@ -58,14 +59,138 @@ fn is_x(symbol: ManaSymbol) -> bool {
     symbol == ManaSymbol::Variable(Variable::X)
 }
 
+/// CR 202.3e. Each X contributes the announced value independently.
+pub(super) fn mana_x_count(mana: &fineprint_dsl::mana::ManaCostDSL) -> u64 {
+    mana.symbols()
+        .iter()
+        .filter(|&&symbol| is_x(symbol))
+        .count() as u64
+}
+
 /// Whether this mana cost has an {X}.
 pub(super) fn mana_has_x(mana: &fineprint_dsl::mana::ManaCostDSL) -> bool {
     mana.symbols().iter().copied().any(is_x)
 }
 
-/// Whether an {X} in these costs has to be announced (CR 107.3a).
+// CR 606.4–6. A printed negative X announces a nonnegative
+// magnitude and removes that many counters. A computed change
+// that merely refers to some other X is not an announcement.
+fn negative_loyalty_x(node: &CostAST) -> bool {
+    matches!(node, CostAST::Loyalty {delta:V::Math {op:fineprint_dsl::expr::MathOp::Mul,lhs,rhs}}
+        if matches!(lhs.as_ref(),V::Literal(-1)) && matches!(rhs.as_ref(),V::X))
+}
+
+// CR 107.3a, 601.2b. Paying exactly one card with mana value X
+// constrains the announced value, not the number of cards. Only a direct
+// equality or its conjunction with card qualities has this meaning.
+fn mana_value_price(pred: &PredicateAST) -> bool {
+    matches!(pred, PredicateAST::ManaValue { cmp: Cmp::Eq, value } if **value == V::X)
+}
+
+fn value_zone(cost: &CostAST) -> Option<Zone> {
+    let (zone, selector) = match cost {
+        CostAST::Discard {
+            selector,
+            count: V::Literal(1),
+            ..
+        } => (Zone::Hand, selector),
+        CostAST::ExileFromZone {
+            zone: zone @ (Zone::Hand | Zone::Graveyard),
+            selector,
+            count: Some(V::Literal(1)),
+            ..
+        } => (*zone, selector),
+        _ => return None,
+    };
+    let ObjectSelectorAST::Filter(filter) = selector else {
+        return None;
+    };
+    let pred = filter.predicate.as_deref()?;
+    (mana_value_price(pred)
+        || matches!(pred, PredicateAST::And(parts) if parts.iter().any(mana_value_price)))
+    .then_some(zone)
+}
+
+// An X elsewhere in a selector or an embedded ability is unrelated.
+fn counted_x(node: &CostAST) -> bool {
+    negative_loyalty_x(node)
+        || value_zone(node).is_some()
+        || matches!(
+            node,
+            CostAST::PayLife { amount: V::X }
+                | CostAST::Blight { amount: V::X }
+                | CostAST::Mill { amount: V::X }
+                | CostAST::PayEnergy { amount: V::X }
+                | CostAST::RemoveSelectedCounters { amount: V::X, .. }
+                | CostAST::RemoveCounters { amount: V::X, .. }
+                | CostAST::PutCounters { amount: V::X, .. }
+                | CostAST::Sacrifice { count: V::X, .. }
+                | CostAST::Discard { count: V::X, .. }
+                | CostAST::RevealMany { count: V::X, .. }
+                | CostAST::TapObjects { count: V::X, .. }
+                | CostAST::ExileFromZone {
+                    count: Some(V::X),
+                    ..
+                }
+        )
+}
+
+/// Whether a mana symbol or nonmana amount in these costs announces X.
 pub(super) fn has_x(nodes: &[CostAST]) -> bool {
-    symbols(nodes).any(is_x)
+    symbols(nodes).any(is_x) || nodes.iter().any(counted_x)
+}
+
+// CR 601.2f. Bind the announced amount in the locked cost. Later mana
+// activations must neither recompute it nor borrow it for their own costs.
+fn lock_amounts(nodes: &mut [CostAST], x: Option<u64>) -> Option<()> {
+    for node in nodes.iter_mut().filter(|n| counted_x(n)) {
+        if value_zone(node).is_some() {
+            let (CostAST::Discard { selector, .. } | CostAST::ExileFromZone { selector, .. }) =
+                node
+            else {
+                return None;
+            };
+            let ObjectSelectorAST::Filter(filter) = selector else {
+                return None;
+            };
+            let pred = filter.predicate.as_deref_mut()?;
+            let tests = match pred {
+                PredicateAST::And(parts) => parts.as_mut_slice(),
+                single => std::slice::from_mut(single),
+            };
+            for test in tests {
+                if mana_value_price(test)
+                    && let PredicateAST::ManaValue { value, .. } = test
+                {
+                    **value = V::Literal(i64::try_from(x?).ok()?);
+                }
+            }
+            continue;
+        }
+        if let CostAST::Loyalty { delta } = node {
+            *delta = V::Literal(-i64::try_from(x?).ok()?);
+            continue;
+        }
+        let qty = match node {
+            CostAST::PayLife { amount }
+            | CostAST::Blight { amount }
+            | CostAST::Mill { amount }
+            | CostAST::PayEnergy { amount }
+            | CostAST::RemoveSelectedCounters { amount, .. }
+            | CostAST::RemoveCounters { amount, .. }
+            | CostAST::PutCounters { amount, .. } => amount,
+            CostAST::Sacrifice { count, .. }
+            | CostAST::Discard { count, .. }
+            | CostAST::RevealMany { count, .. }
+            | CostAST::TapObjects { count, .. }
+            | CostAST::ExileFromZone {
+                count: Some(count), ..
+            } => count,
+            _ => return None,
+        };
+        *qty = V::Literal(i64::try_from(x?).ok()?);
+    }
+    Some(())
 }
 
 /// Whether these costs contain a waterbend item, also inside COMPOSITE.
@@ -335,6 +460,12 @@ impl World {
             .additional_rules(req)
             .into_iter()
             .find(|r| r.params.get("allModes").is_some_and(|v| v == true))?;
+        if rule.params.get("keyword").is_some_and(|v| v == "TEAMWORK") {
+            let power = rule.params.get("minTotalPower")?.as_i64()?;
+            return Some(format!(
+                "Teamwork (both modes) — tap creatures with total power {power} or more"
+            ));
+        }
         Some(format!(
             "Entwine (all modes) {}",
             mode_label(rule.cost.as_deref().unwrap_or_default())
@@ -349,9 +480,49 @@ impl World {
     ) -> Vec<CostAST> {
         let mut extra = vec![];
         let rules = self.additional_rules(req);
+        // CR 118.8, 601.2h. "Any number" is one payment of a set,
+        // so the object picker must forbid repeating a single object.
+        let mut grouped = BTreeMap::<&str, usize>::new();
         for &i in &costs.additional {
             if let Some(r) = super::payments::additional_at(&rules, i as usize) {
+                if r.params.contains_key("perObjectReduction")
+                    && let Some(key) = r.params.get("keyword").and_then(|value| value.as_str())
+                    && let Some(&index) = grouped.get(key)
+                    && let Some(
+                        CostAST::Sacrifice {
+                            count: V::Literal(n),
+                            ..
+                        }
+                        | CostAST::TapObjects {
+                            count: V::Literal(n),
+                            ..
+                        }
+                        | CostAST::ExileFromZone {
+                            count: Some(V::Literal(n)),
+                            ..
+                        },
+                    ) = extra.get_mut(index)
+                {
+                    *n += 1;
+                    continue;
+                }
+                if r.params.contains_key("perObjectReduction")
+                    && let Some(key) = r.params.get("keyword").and_then(|value| value.as_str())
+                {
+                    grouped.insert(key, extra.len());
+                }
                 extra.extend(r.cost.iter().flatten().cloned());
+            }
+        }
+        for (index, r) in rules
+            .iter()
+            .filter(|r| super::payments::optional_payment(r))
+            .enumerate()
+        {
+            if let Some(other) = &r.fallback_cost
+                && !costs.additional.contains(&(index as u32))
+            {
+                extra.extend(other.iter().cloned());
             }
         }
         for r in rules {
@@ -369,6 +540,69 @@ impl World {
             }
         }
         extra
+    }
+
+    // CR 601.2b, 602.2b. Preview the announced quantities just as
+    // in payment. Crew and saddle derive X from the contributors.
+    pub(super) fn preview_amounts<'a>(
+        &self,
+        req: &CastRequest,
+        costs: &'a [CostAST],
+        x: u64,
+    ) -> Option<std::borrow::Cow<'a, [CostAST]>> {
+        if !costs.iter().any(counted_x) || self.counts_contributors(req) {
+            return Some(std::borrow::Cow::Borrowed(costs));
+        }
+        let mut locked = costs.to_vec();
+        lock_amounts(&mut locked, Some(x))?;
+        Some(std::borrow::Cow::Owned(locked))
+    }
+
+    // CR 702.122a, 702.171a. Crew and saddle use a count placeholder:
+    // the selected contributors set that count, not an announced X.
+    fn counts_contributors(&self, req: &CastRequest) -> bool {
+        matches!(&req.kind,CastKind::Ability{ability_id} if self.activation(req.object,ability_id)
+            .as_ref().and_then(super::keywords_payments::threshold).is_some())
+    }
+
+    // CR 118.3, 601.2b. The payment procedure checks actual eligibility when
+    // paying. Here bound the question by the resources present at announcement.
+    fn count_capacity(&self, req: &CastRequest, node: &CostAST) -> u64 {
+        let p = req.caster;
+        if let Some(zone) = value_zone(node) {
+            return self.payment_values(p, zone).max().unwrap_or(0);
+        }
+        match node {
+            CostAST::PayLife { .. } => {
+                self.resource(p, req.object, CostResource::Life).max(0) as u64
+            }
+            CostAST::PayEnergy { .. } => {
+                self.resource(p, req.object, CostResource::Energy).max(0) as u64
+            }
+            CostAST::Loyalty { .. } => {
+                self.resource(p, req.object, CostResource::Loyalty).max(0) as u64
+            }
+            CostAST::RemoveSelectedCounters { .. } => self.counter_capacity(p, req.object, node),
+            CostAST::RemoveCounters { kind, .. } => {
+                self.events.markers().counter(req.object, kind).max(0) as u64
+            }
+            CostAST::Mill { .. } => self.zones.contents(ZoneId::Library(p)).len() as u64,
+            CostAST::Discard { .. } | CostAST::RevealMany { .. } => {
+                self.zones.contents(ZoneId::Hand(p)).len() as u64
+            }
+            CostAST::TapObjects { .. } | CostAST::Sacrifice { .. } => {
+                self.permanents.ids().len() as u64
+            }
+            CostAST::ExileFromZone {
+                zone: fineprint_dsl::expr::Zone::Graveyard,
+                ..
+            } => self.zones.contents(ZoneId::Graveyard(p)).len() as u64,
+            CostAST::ExileFromZone {
+                zone: fineprint_dsl::expr::Zone::Hand,
+                ..
+            } => self.zones.contents(ZoneId::Hand(p)).len() as u64,
+            _ => super::undefined_x::MAX_CHOSEN_X,
+        }
     }
 
     pub(super) fn announced_bases(
@@ -394,7 +628,7 @@ impl World {
                 .nested_cost
                 .as_ref()
                 .is_some_and(|(id, _)| *id == req.object)
-            || matches!(&req.kind,CastKind::Spell{cast_mode,..} if cast_mode=="CASCADE");
+            || matches!(&req.kind,CastKind::Spell{cast_mode,..} if matches!(cast_mode.as_str(), "CASCADE" | "WITHOUT_PAYING"));
         let mut parts = bases(nodes, prop.costs.x, &mut answers).into_iter();
         let mut basis = parts.next().unwrap_or_else(|| {
             if free {
@@ -414,7 +648,39 @@ impl World {
             prop.costs.x,
             &mut answers,
         ));
-        if answers.next().is_some() {
+        // CR 601.2f, 602.2b. Determine fractional life charges together.
+        // Paying the first item cannot change the price of a later one.
+        for part in std::iter::once(&mut basis).chain(extra.iter_mut()) {
+            for node in &mut part.other {
+                if let CostAST::PayLife { amount } = node
+                    && let V::Math {
+                        op:
+                            fineprint_dsl::expr::MathOp::DivCeil | fineprint_dsl::expr::MathOp::DivFloor,
+                        lhs,
+                        rhs,
+                    } = amount
+                    && matches!(
+                        lhs.as_ref(),
+                        V::PlayerAttr {
+                            reference: fineprint_dsl::expr::ReferenceAST::Controller,
+                            attr: fineprint_dsl::expr::PlayerAttr::Life,
+                        }
+                    )
+                    && matches!(rhs.as_ref(), V::Literal(1..))
+                {
+                    let context = self.linked_context(req.caster, req.object);
+                    let Ok(life) = crate::interp::eval_value(self, &context, amount) else {
+                        return (unpayable(), vec![]);
+                    };
+                    *amount = V::Literal(life.max(0));
+                }
+            }
+        }
+        let mut items = std::iter::once(&mut basis).chain(extra.iter_mut());
+        if answers.next().is_some()
+            || (!self.counts_contributors(req)
+                && items.any(|part| lock_amounts(&mut part.other, prop.costs.x).is_none()))
+        {
             basis = unpayable();
         }
         (basis, extra)
@@ -436,7 +702,69 @@ impl World {
         if spec.x_range.is_none() && self.needs_announced_x(req, modes) {
             spec.x_range = Some((0, super::undefined_x::MAX_CHOSEN_X));
         }
+        if let Some((id, bound)) = self.play.nested_x_limit
+            && id == req.object
+            && let Some((_, maximum)) = &mut spec.x_range
+        {
+            *maximum = (*maximum).min(bound);
+        }
         spec
+    }
+
+    fn payment_values(&self, player: PlayerId, zone: Zone) -> impl Iterator<Item = u64> + '_ {
+        let z = if zone == Zone::Hand {
+            ZoneId::Hand(player)
+        } else {
+            ZoneId::Graveyard(player)
+        };
+        self.zones
+            .contents(z)
+            .into_iter()
+            .map(|id| CostHost::mana_value(self, id))
+    }
+
+    fn announcement_nodes(
+        &self,
+        req: &CastRequest,
+        modes: &[u32],
+        spec: &CostSpec,
+    ) -> (Vec<CostAST>, CostChoice) {
+        let all = CostChoice {
+            additional: (0..spec.additional_costs.len() as u32).collect(),
+            ..Default::default()
+        };
+        let mut nodes = self.extra_nodes(req, modes, &all);
+        if !spec.additional_costs.is_empty() {
+            nodes.extend(
+                self.additional_rules(req)
+                    .into_iter()
+                    .flat_map(|r| r.fallback_cost.into_iter().flatten()),
+            );
+        }
+        for i in 0..spec.alternative_costs.len().max(1) {
+            nodes.extend(self.cost_nodes(req, Some(i as u32)));
+        }
+        (nodes, all)
+    }
+
+    // Equality filters are nonmonotone. If zero fails, only actual card
+    // values can enable a payment. Check candidates on the normal payment
+    // path, which also verifies ownership, card quality and shared costs.
+    pub(super) fn card_price_values(
+        &self,
+        req: &CastRequest,
+        modes: &[u32],
+    ) -> std::collections::BTreeSet<u64> {
+        if super::resolve::face_down_cast(req).is_some() {
+            return Default::default();
+        }
+        self.announcement_nodes(req, modes, &self.keyword_cost_spec(req))
+            .0
+            .iter()
+            .filter_map(value_zone)
+            .flat_map(|zone| self.payment_values(req.caster, zone))
+            .filter(|x| *x > 0)
+            .collect()
     }
 
     /// The announcement of the costs alone, with the X that one of them has.
@@ -445,15 +773,8 @@ impl World {
             return CostSpec::default();
         }
         let mut spec = self.keyword_cost_spec(req);
-        let all = CostChoice {
-            additional: (0..spec.additional_costs.len() as u32).collect(),
-            ..Default::default()
-        };
-        let mut nodes = self.extra_nodes(req, modes, &all);
-        for i in 0..spec.alternative_costs.len().max(1) {
-            nodes.extend(self.cost_nodes(req, Some(i as u32)));
-        }
-        if has_x(&nodes) {
+        let (nodes, all) = self.announcement_nodes(req, modes, &spec);
+        if symbols(&nodes).any(is_x) {
             let mana = self.x_capacity(req.caster, &nodes);
             let discounts = self
                 .spell_stages(req, req.object)
@@ -468,6 +789,29 @@ impl World {
                 mana.saturating_add(discounts)
                     .saturating_add(self.method_capacity(req)),
             ));
+        }
+        if !self.counts_contributors(req)
+            && let Some(max) = nodes
+                .iter()
+                .filter(|c| counted_x(c))
+                .map(|c| {
+                    let base = self.count_capacity(req, c);
+                    if negative_loyalty_x(c) {
+                        nodes.iter().fold(base, |total, item| match item {
+                            CostAST::Loyalty {
+                                delta: V::Literal(n),
+                            } if *n > 0 => total.saturating_add(*n as u64),
+                            _ => total,
+                        })
+                    } else {
+                        base
+                    }
+                })
+                .max()
+        {
+            // Several optional or alternative payments can share this request.
+            // The selected combination alone determines the payable amount.
+            spec.x_range = Some((0, spec.x_range.map_or(max, |(_, hi)| hi.max(max))));
         }
         // CR 107.3b. A free or alternate cast replacing a printed X
         // cannot choose a positive value without an X in the substitute cost.

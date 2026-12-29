@@ -286,18 +286,53 @@ function targets(q: Of<"CHOOSE_TARGETS">, ctx: Context) {
   const p = new Panel(q, ctx, "dock", "Choose a target");
   origin(p);
   const { slots, mayKeepIllegal } = q.payload;
+  let lastTarget: (() => string | undefined) | undefined;
   const slotsOf = slots.map((s) => {
     const items = [...new Map((mayKeepIllegal ? [...s.legal, ...s.current] : s.legal).map((t) => [targetKey(t), t])).values()];
     const sel = new Selection(items, s.min, s.max), keys = items.map(targetKey);
     // A copied or redirected spell starts from the targets it already has.
     for (const t of s.current) { const i = keys.indexOf(targetKey(t)); if (i >= 0 && !sel.order(i) && sel.chosen.length < s.max) sel.chosen.push(i); }
-    return { sel, keys };
+    const groups = s.groups?.map((g) => new Set(g.map(targetKey)));
+    const amounts = new Map(s.total?.values.map(({ target, value }) => [targetKey(target), BigInt(value)] as const));
+    const used = () => sel.chosen.reduce((sum, i) => sum + (amounts.get(keys[i]) ?? 0n), 0n);
+    const totalFits = () => !s.total || used() <= BigInt(s.total.max);
+    const previous = lastTarget;
+    lastTarget = () => keys[sel.chosen[0]];
+    const fits = (i: number): boolean => {
+      if (sel.order(i)) return true;
+      if (s.previous) {
+        const anchor = previous?.();
+        if (!anchor) return false;
+        if (s.previous === "DIFFERENT") return anchor !== keys[i];
+        return !!groups?.some((g) => g.has(anchor) && g.has(keys[i]));
+      }
+      return !groups?.length || sel.max === 1 ||
+        groups.some((g) => g.has(keys[i]) && sel.chosen.every((j) => g.has(keys[j]) !== !!s.distinctGroups));
+    };
+    const hint = s.group ? ({
+      SHARED_CARD_TYPE: "Choose targets that share a card type.",
+      SHARED_PERMANENT_TYPE: "Choose targets that share a permanent type.",
+      SHARED_CREATURE_TYPE: "Choose targets that share a creature type.",
+      SHARED_COLOR: "Choose targets that share a color.",
+      SHARED_NAME: "Choose targets that share a name.",
+      EQUAL_POWER: "Choose creatures with equal power.",
+      EQUAL_TOUGHNESS: "Choose creatures with equal toughness.",
+      EQUAL_MANA_VALUE: "Choose targets with equal mana value.",
+      DIFFERENT_MANA_VALUES: "Choose targets with different mana values.",
+    })[s.group] : s.previous === "DIFFERENT" ? "Choose a different target." :
+      s.previous === "OWNED_BY" ? "Choose cards owned by the selected player." :
+      s.previous === "CONTROLLED_BY" ? "Choose objects controlled by the selected player." :
+      s.distinctGroups ? "Choose at most one target per opponent." : "Choose cards from one graveyard.";
+    return { sel, keys, fits, hint, grouped: !!groups?.length, totalFits, used, amounts };
   });
   const names = p.names(slotsOf.flatMap((s) => s.keys));
   const several = slots.length > 1 || slots.some((s) => s.max > 1);
   if (several) p.title.textContent = "Choose targets";
   const toggle = (slot: number, i: number) => {
-    const s = slotsOf[slot], did = s.sel.toggle(i);
+    const s = slotsOf[slot];
+    if (!s.fits(i)) return p.fail(s.hint);
+    const did = s.sel.toggle(i);
+    if (did !== "full" && slots[slot + 1]?.previous) slotsOf[slot + 1].sel.chosen.length = 0;
     if (did === "full") return p.fail("That is already the most targets you can choose.");
     ctx.sound.sfx("target", { gain: 0.7 });
     p.say((did === "added" ? "Targeting " : "No longer targeting ") + names.get(s.keys[i]));
@@ -305,18 +340,34 @@ function targets(q: Of<"CHOOSE_TARGETS">, ctx: Context) {
   };
   slotsOf.forEach((s, n) => {
     if (several) p.body.append(el("h3", "", (slots.length > 1 ? "Target " + (n + 1) + " · " : "") + range(s.sel.min, s.sel.max).toLowerCase()));
+    if (slots[n].previous || (s.grouped && s.sel.max > 1)) p.body.append(el("p", "lx-hint", s.hint));
+    const total = slots[n].total;
+    if (total) {
+      const tally = el("p", "lx-hint", "");
+      tally.setAttribute("aria-live", "polite");
+      p.body.append(tally);
+      p.watch(() => {
+        tally.textContent = "Total " + words(total.metric).toLowerCase() + " " + s.used() + " of " + total.max +
+          (s.totalFits() ? "" : " · Over the limit");
+      });
+    }
     const box = p.list("Target " + (n + 1));
     const rows = s.keys.map((key, i) => {
-      const r = p.row({ key, label: names.get(key)!, icon: icon(key.startsWith("PLAYER") ? "person" : "diamond"), press: () => toggle(n, i) });
+      const label = names.get(key)! + (s.amounts.has(key) ? " · " + s.amounts.get(key) : "");
+      const r = p.row({ key, label, icon: icon(key.startsWith("PLAYER") ? "person" : "diamond"), press: () => toggle(n, i) });
       box.append(r);
       return r;
     });
     if (!rows.length) box.append(el("p", "lx-hint", "Nothing can be targeted here."));
-    p.watch(() => rows.forEach((r, i) => p.mark(r, s.sel.order(i), several)));
+    p.watch(() => rows.forEach((r, i) => {
+      p.mark(r, s.sel.order(i), several);
+      r.disabled = !s.fits(i);
+    }));
   });
   p.foldable(slotsOf.reduce((n, s) => n + s.keys.length, 0));
   const chosen = () => slotsOf.flatMap((s) => s.sel.chosen.map((i) => s.keys[i]));
   p.main(() => {
+    if (slotsOf.some((s) => !s.totalFits())) return { text: "Adjust targets", hint: "The selected total exceeds the limit", ready: false };
     const all = chosen(), ready = slotsOf.every((s) => s.sel.complete);
     if (!ready) return { text: several ? "Choose targets" : "Choose a target", hint: "On the table or in the list", ready };
     if (!all.length) return { text: "No targets", ready };
@@ -325,14 +376,14 @@ function targets(q: Of<"CHOOSE_TARGETS">, ctx: Context) {
   p.onPick = (key) => {
     // Undo first, then the first slot with room, then a single-target slot that can switch.
     const options = slotsOf.map((s, n) => ({ n, s, i: s.keys.indexOf(key) })).filter((o) => o.i >= 0);
-    const hit = options.find((o) => o.s.sel.order(o.i)) ?? options.find((o) => o.s.sel.chosen.length < o.s.sel.max) ?? options[0];
+    const hit = options.find((o) => o.s.sel.order(o.i)) ?? options.find((o) => o.s.fits(o.i) && o.s.sel.chosen.length < o.s.sel.max) ?? options.find((o) => o.s.fits(o.i));
     if (!hit) return false;
     toggle(hit.n, hit.i);
     return true;
   };
   p.readHalos = () => {
     const map = new Map<string, Halo>();
-    for (const s of slotsOf) s.keys.forEach((k, i) => { if (s.sel.order(i)) map.set(k, "selected"); else if (!map.has(k)) map.set(k, "target"); });
+    for (const s of slotsOf) s.keys.forEach((k, i) => { if (s.sel.order(i)) map.set(k, "selected"); else if (s.fits(i) && !map.has(k)) map.set(k, "target"); });
     return map;
   };
   p.readBadges = () => (several ? chosen().map((k, i): [string, number] => [k, i + 1]) : []);

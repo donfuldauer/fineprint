@@ -386,6 +386,15 @@ fn req_dsl_014_spree_expansion() {
 /// sorceries, and an exile-instead replacement on leaving the stack if it was paid.
 #[test]
 fn req_dsl_014_flashback_expansion() {
+    let granted = cx("FLASHBACK", json!({"costFromMana":true}));
+    assert_eq!(granted.rules()[0].params["costFromMana"], true);
+    assert!(granted.rules()[0].cost.is_none());
+    cerr("FLASHBACK", json!({"costFromMana":true,"cost":c()}));
+    cerr("FLASHBACK", json!({"costFromMana":false}));
+    cerr(
+        "FLASHBACK",
+        json!({"cost":c(),"discountByGreatestManaValue":{"zones":["HAND"]}}),
+    );
     let e = cx("FLASHBACK", json!({"cost": c()}));
     assert_expansion(
         &e,

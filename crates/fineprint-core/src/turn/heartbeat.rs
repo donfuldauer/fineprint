@@ -687,6 +687,31 @@ pub(super) fn run_of_checks<H: HeartbeatHost + ?Sized>(
     }
 }
 
+/// REQ-ING-010. Finish the state-based checks of an isolated spell
+/// resolution while the live host still owns the replacement effects.
+/// Trigger placement and priority remain the caller's responsibility.
+pub(crate) fn check_after_resolution<H: HeartbeatHost + ?Sized>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+) -> Result<bool, Interrupt> {
+    // CR 725.1c. An instruction can have run its own entire check
+    // before resolution completed. The exit of that run is not the
+    // start of a repeating cycle. Start a fresh detector for this run
+    // while preserving any actual halt and the configured limits.
+    if let Some(detector) = choices.loops.as_mut() {
+        detector.reset();
+    }
+    run_of_checks(
+        host,
+        choices,
+        Checks::Heartbeat {
+            intended: None,
+            iterations: &mut 0,
+        },
+        &mut 0,
+    )
+}
+
 fn settle_for<H: HeartbeatHost + ?Sized>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,

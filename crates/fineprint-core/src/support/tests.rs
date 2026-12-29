@@ -95,6 +95,7 @@ fn passing_tests_control_tournament_admission() {
     f.deck.min_main = 1;
     f.card_policy = CardPolicy::tournament();
     let deck = DeckSubmission {
+        sticker_sheets: Vec::new(),
         command_zone: Vec::new(),
         main: vec![DeckEntry {
             card_def_id: d.card_def_id.clone(),
@@ -327,6 +328,7 @@ fn restored_session_needs_evidence() {
     format.starting_hand_size = 2;
     format.card_policy = CardPolicy::tournament();
     let deck = DeckSubmission {
+        sticker_sheets: Vec::new(),
         command_zone: Vec::new(),
         main: vec![DeckEntry {
             card_def_id: d.card_def_id,
@@ -373,6 +375,9 @@ fn only_an_effect_specific_spell_scenario_promotes() {
         panic!("expected a spell")
     };
     ability.modes = Some(fineprint_dsl::ability::ModeSetAST {
+        once_per: None,
+        conditional: None,
+        repeats_allowed: None,
         min: 1,
         max: 1,
         modes: vec![fineprint_dsl::ability::ModeAST {
@@ -619,12 +624,25 @@ fn req_ing_010a_smoke_supplies_other_permanent_types() {
 }
 
 /// REQ-ING-010a, CR 601.2c, 305.9. What no helper can satisfy is still rejected: a land is never
-/// a spell, and the helper creature has power 1.
+/// a spell, and no creature can satisfy contradictory thresholds.
 #[test]
 fn req_ing_010a_smoke_rejects_unsupported_targets() {
     let counter = json!({"op":"COUNTER_SPELL","objects":{"ref":"TARGET","slot":0}});
     let large = json!({"op":"AND","conditions":[
         has_type("Creature"),{"pred":"POWER","cmp":"GE","value":{"LITERAL":9}}]});
+    for (zone, op) in [("STACK", "COUNTER_SPELL"), ("BATTLEFIELD", "DESTROY")] {
+        let positive = json!({"op":"AND","conditions":[large,{"pred":"HAS_COLOR","value":{"name":"blue"}},
+            {"pred":"MANA_VALUE","cmp":"GE","value":{"LITERAL":4}}]});
+        assert_eq!(
+            smoke::run(&targeting(
+                zoned(zone, positive),
+                json!({"op":op,"objects":{"ref":"TARGET","slot":0}})
+            )),
+            Ok(())
+        );
+    }
+    let large =
+        json!({"op":"AND","conditions":[large,{"pred":"POWER","cmp":"LT","value":{"LITERAL":9}}]});
     for selector in [
         zoned("STACK", json!({"pred":"IS_LAND"})),
         zoned("STACK", has_type("Land")),
@@ -713,5 +731,131 @@ fn unmatchable_event_subjects_are_reported() {
             assert!(report.rejected[0].reason.contains(kind), "{report:?}");
             assert_eq!(e.card_definition(&base.card_def_id), Some(&base));
         }
+    }
+}
+
+/// REQ-ING-010a, REQ-FMT-004. Resolution can name a sealed definition
+/// supplied later in the same batch. Bad dependencies never become fixtures.
+#[test]
+fn req_ing_010a_digital_registration_dependencies() {
+    let conjure = |id: &str, target: &str| {
+        let mut spell = CardDefinitionDSL::from_json(include_bytes!(
+            "../../../../tests/fixtures/cards/layouts/digital_draft.json"
+        ))
+        .unwrap();
+        spell.card_def_id = id.into();
+        spell.faces[0].abilities = vec![
+            serde_json::from_value(json!({
+                "kind":"SPELL","abilityId":"repeat",
+                "effect":[{"op":"REPEAT","times":{"LITERAL":2},"body":[
+                    {"op":"NATIVE_EFFECT","id":"native.digital","version":1,
+                        "params":{"kind":"CONJURE","zone":"HAND","definition":target}}]}]
+            }))
+            .unwrap(),
+        ];
+        spell.seal().unwrap()
+    };
+    let candidate = card();
+    let id = &candidate.card_def_id;
+    let a = conjure("a", "b");
+    let b = conjure("b", id);
+    for defs in [
+        vec![a.clone(), b.clone(), candidate.clone()],
+        vec![candidate.clone(), b.clone(), a.clone()],
+    ] {
+        let ids = defs
+            .iter()
+            .map(|d| d.card_def_id.clone())
+            .collect::<Vec<_>>();
+        let mut e = RulesEngine::new();
+        let report = e.register_card_definitions(defs);
+        assert!(report.rejected.is_empty());
+        assert_eq!(report.accepted, ids);
+        assert_eq!(e.card_definition("a"), Some(&a));
+        assert_eq!(e.card_definition("b"), Some(&b));
+    }
+    // A registered but partial definition is not an available digital card.
+    let mut partial = candidate.clone();
+    partial.faces[0].abilities.clear();
+    partial.support_status = SupportStatus::Partial;
+    let mut e = RulesEngine::new();
+    let report = e.register_card_definitions(vec![a.clone(), b.clone(), partial.seal().unwrap()]);
+    assert!(report.rejected.is_empty(), "{report:?}");
+    assert_eq!(
+        e.card_definition(id).unwrap().support_status,
+        SupportStatus::Partial
+    );
+    for id in ["a", "b"] {
+        assert_eq!(
+            e.card_definition(id).unwrap().support_status,
+            SupportStatus::Unsupported
+        );
+    }
+    let mut stale = candidate.clone();
+    stale.definition_hash.clear();
+    let mut e = RulesEngine::new();
+    let report = e.register_card_definitions(vec![b, stale]);
+    assert_eq!(report.rejected.len(), 1);
+    assert_eq!(
+        e.card_definition("b").unwrap().support_status,
+        SupportStatus::Unsupported
+    );
+    assert!(e.card_definition(id).is_none());
+    let mut e = RulesEngine::new();
+    e.register_card_definitions(vec![a, conjure("b", "a")]);
+    for id in ["a", "b"] {
+        assert_eq!(
+            e.card_definition(id).unwrap().support_status,
+            SupportStatus::Unsupported
+        );
+    }
+    let myself = conjure("myself", "myself");
+    assert!(smoke::digital_dependencies(&myself).unwrap().is_empty());
+    assert!(smoke::run(&myself).is_ok());
+}
+
+/// REQ-ING-010. CR 704.3, 704.4, 704.5g. Resolve all the instructions
+/// before checking lethal damage, including a replacement created last.
+#[test]
+fn req_ing_010_exile_on_lethal_damage_is_checked_by_the_live_host() {
+    for (redirect, expected) in [(true, "exile"), (false, "graveyard")] {
+        let mut spell = targeting(
+            zoned("BATTLEFIELD", json!({"pred":"IS_CREATURE"})),
+            json!({"op":"DEAL_DAMAGE","source":{"ref":"SELF"},
+                "recipients":{"ref":"TARGET","slot":0},"amount":{"LITERAL":2}}),
+        );
+        if redirect {
+            let AbilityAST::Spell(a) = &mut spell.faces[0].abilities[0] else {
+                unreachable!()
+            };
+            a.effect.push(
+                serde_json::from_value(json!({
+                    "op":"CREATE_CONTINUOUS_EFFECT","duration":{"kind":"UNTIL_END_OF_TURN"},
+                    "effects":[{"type":"RULE","kind":"ZONE_RULE","action":"EXILE_IF_DIES",
+                        "objects":{"ref":"TARGET","slot":0}}]
+                }))
+                .unwrap(),
+            );
+        }
+        spell.card_def_id = "test.lethal".into();
+        let spell = spell.seal().unwrap();
+        let creature = card();
+        let mut e = engine(&spell);
+        let report = e.register_card_definitions(vec![creature.clone()]);
+        assert!(report.rejected.is_empty(), "{report:?}");
+        let subject = e.card_definition(&spell.card_def_id).unwrap();
+        let other = e.card_definition(&creature.card_def_id).unwrap();
+        let mut s: serde_json::Value = serde_json::from_slice(&scenario(subject, 0)).unwrap();
+        s["cardDatabase"]["definitionHashes"][&other.card_def_id] = json!(other.definition_hash);
+        s["stack"] = s["battlefield"].take();
+        s["battlefield"] = json!([{"id":"recipient","owner":"p2","card":other.card_def_id}]);
+        s["script"] =
+            json!([{"answer":{"type":"PASS_PRIORITY"}},{"answer":{"type":"PASS_PRIORITY"}}]);
+        s["assertions"] =
+            json!([{"kind":"zone","owner":"p2","zone":expected,"contents":["recipient"]}]);
+        let mut c = submission(subject);
+        c.tests = vec![serde_json::to_vec(&s).unwrap()];
+        let r = e.register_card_overrides(vec![c]);
+        assert_eq!(r.coverage.verified, 1, "{:?}", e.get_card_support_report());
     }
 }

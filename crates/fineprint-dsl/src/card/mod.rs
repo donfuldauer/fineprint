@@ -470,6 +470,35 @@ pub struct CardFaceDSL {
     pub abilities: Vec<AbilityAST>,
 }
 
+/// A power/toughness sticker and its printed ticket cost (CR 123.8).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StatStickerDSL {
+    /// Tickets paid on initial placement.
+    pub tickets: u8,
+    /// Printed power.
+    pub power: u8,
+    /// Printed toughness.
+    pub toughness: u8,
+}
+
+/// A supplementary sheet (CR 123.2). Its ability payloads live on the
+/// sole face, so they undergo the same checks as every registered ability.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StickerSheetDSL {
+    /// Three printed name stickers. One sticker can contain several words.
+    pub names: [String; 3],
+    /// Number of discrete art markers (CR 123.9).
+    pub art_count: u8,
+    /// Index of the first ability on the second ability sticker.
+    pub ability_split: u8,
+    /// Printed ticket costs in order.
+    pub ability_costs: [u8; 2],
+    /// Two power/toughness stickers in order.
+    pub stats: [StatStickerDSL; 2],
+}
+
 /// A card definition (SRS §14.2 `CardDefinitionDSL`, REQ-DSL-002).
 ///
 /// Plain serde `Deserialize` does not check `dslVersion` or `definitionHash`; use
@@ -518,6 +547,13 @@ pub struct CardDefinitionDSL {
     pub legalities: BTreeMap<String, Legality>,
     /// Digital-only flag.
     pub digital_only: bool,
+    /// Supplementary sticker sheet. Sheets cannot be used as regular cards.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub sticker_sheet: Option<StickerSheetDSL>,
     /// Token definitions this card can create.
     #[serde(
         default,
@@ -534,6 +570,37 @@ const DEFINITION_HASH_MEMBER: &str = "definitionHash";
 const DSL_VERSION_MEMBER: &str = "dslVersion";
 
 impl CardDefinitionDSL {
+    /// Validates the partition and printed entries of a supplementary sheet.
+    /// The optional field is absent on ordinary cards.
+    #[must_use]
+    pub fn valid_sticker_sheet(&self) -> bool {
+        let Some(sheet) = &self.sticker_sheet else {
+            return true;
+        };
+        let [face] = self.faces.as_slice() else {
+            return false;
+        };
+        let split = usize::from(sheet.ability_split);
+        self.layout == LayoutBehavior::Normal
+            && face.card_types == ["Stickers"]
+            && face.name == sheet.names.join(" ")
+            && sheet.names.iter().all(|s| {
+                !s.is_empty()
+                    && s.len() <= 128
+                    && !s.chars().any(char::is_control)
+                    && s.split_whitespace().collect::<Vec<_>>().join(" ") == *s
+            })
+            && (1..=32).contains(&sheet.art_count)
+            && (1..face.abilities.len()).contains(&split)
+            && face.abilities.len() <= 32
+            && !face
+                .abilities
+                .iter()
+                .any(|a| matches!(a, AbilityAST::Spell(_)))
+            && sheet.ability_costs.iter().all(|n| (1..=32).contains(n))
+            && sheet.stats.iter().all(|s| (1..=32).contains(&s.tickets))
+    }
+
     /// RFC 8785 canonical JSON of the whole definition, including the current
     /// `definitionHash` value (REQ-NFR-006). Works on any value.
     ///
@@ -585,6 +652,7 @@ impl CardDefinitionDSL {
         self.definition_hash.clear();
         let bytes = self.to_canonical_json()?;
         let value = canonical::parse_checked(&bytes)?;
+        validate_grant_sources(&value).map_err(CanonicalError::Serialize)?;
         let mut sealed: CardDefinitionDSL =
             serde_json::from_value(value).map_err(|e| CanonicalError::Serialize(e.to_string()))?;
         sealed.definition_hash = sealed.compute_hash()?;
@@ -607,6 +675,24 @@ impl CardDefinitionDSL {
                 computed,
             })
         }
+    }
+
+    /// Checks object provenance before importing a definition already decoded by a client.
+    ///
+    /// # Errors
+    /// As for [`Self::verify_hash`], and a schema error for a reference to a runtime
+    /// grant object or a grant reference outside a supported printed template.
+    pub fn verify_for_registration(&self) -> Result<(), CardDefinitionError> {
+        let value = canonical::to_checked_value_without_member(self, DEFINITION_HASH_MEMBER)?;
+        validate_grant_sources(&value).map_err(CardDefinitionError::Schema)?;
+        let computed = hash_without_member(value)?;
+        if computed != self.definition_hash {
+            return Err(CardDefinitionError::HashMismatch {
+                declared: self.definition_hash.clone(),
+                computed,
+            });
+        }
+        Ok(())
     }
 
     /// Strict loader for untrusted JSON, in this order:
@@ -665,6 +751,7 @@ impl CardDefinitionDSL {
                     .to_owned(),
             ));
         }
+        validate_grant_sources(&value).map_err(CardDefinitionError::Schema)?;
         let computed = hash_without_member(value)?;
         if computed != definition.definition_hash {
             return Err(CardDefinitionError::HashMismatch {
@@ -672,7 +759,62 @@ impl CardDefinitionDSL {
                 computed,
             });
         }
+        if !definition.valid_sticker_sheet() {
+            return Err(CardDefinitionError::Schema("invalid sticker sheet".into()));
+        }
         Ok(definition)
+    }
+}
+
+// CR 201.5. Grant objects are incarnations, never identities from a card file.
+// Inspect the canonical, depth-checked tree including open modification parameters.
+// Only the direct L6 grant of a printed attachment can introduce this binding.
+fn validate_grant_sources(value: &Value) -> Result<(), String> {
+    fn count(v: &Value) -> Result<usize, String> {
+        match v {
+            Value::Object(m) => {
+                let grant = m.get("ref").is_some_and(|r| r == "GRANT_SOURCE");
+                if grant && m.contains_key("grantObject") {
+                    return Err("a card definition cannot bind grantObject".into());
+                }
+                m.values()
+                    .try_fold(usize::from(grant), |sum, x| Ok(sum + count(x)?))
+            }
+            Value::Array(a) => a.iter().map(count).sum(),
+            _ => Ok(0),
+        }
+    }
+    let total = count(value)?;
+    if total == 0 {
+        return Ok(());
+    }
+    let mut allowed = 0;
+    for face in value["faces"].as_array().into_iter().flatten() {
+        for ability in face["abilities"].as_array().into_iter().flatten() {
+            if ability["kind"] != "STATIC" {
+                continue;
+            }
+            for part in ability["effects"].as_array().into_iter().flatten() {
+                let modification = &part["modification"];
+                let grant = &modification["ability"];
+                if part["type"] == "CHAR"
+                    && part["layer"] == "6"
+                    && matches!(
+                        part["affected"]["ref"].as_str(),
+                        Some("EQUIPPED" | "ENCHANTED")
+                    )
+                    && modification["op"] == "ADD_ABILITY"
+                    && matches!(grant["kind"].as_str(), Some("ACTIVATED" | "TRIGGERED"))
+                {
+                    allowed += count(grant)?;
+                }
+            }
+        }
+    }
+    if total == allowed {
+        Ok(())
+    } else {
+        Err("GRANT_SOURCE requires an attachment grant".into())
     }
 }
 

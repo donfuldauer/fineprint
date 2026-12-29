@@ -845,3 +845,85 @@ fn req_api_002_last_decision_of_a_search_window_is_refused() {
         }
     }
 }
+
+/// REQ-DSL-010, REQ-TURN-003. CR 500.7, 608.2b, 614.10.
+/// The current slot, not the controller, receives both the extra turn
+/// and the skip. An invalidated slot produces no new scheduling.
+#[test]
+fn req_turn_003_resolved_recipients_schedule_turns_and_steps() {
+    let (w, id) = world(3, 0);
+    with_choices(w, |w, c| {
+        c.plan = Some(TurnScheduler::new(P1));
+        let mut ctx = environment::context(P1, id);
+        ctx.targets = vec![Some(crate::interp::Referent::Player(P2))];
+        let who = json!({"ref":"TARGET","slot":0});
+        let extra:Instruction=serde_json::from_value(json!({"op":"NATIVE_EFFECT","id":"native.turn.extra_turn","version":1,"params":{"player":who}})).unwrap();
+        let skip:Instruction=serde_json::from_value(json!({"op":"NATIVE_EFFECT","id":"native.turn.skip","version":1,"params":{"player":who,"step":"Draw"}})).unwrap();
+        for action in [&extra, &skip] {
+            w.instruction(c, &ctx, action).unwrap();
+        }
+        let before = c.plan.clone();
+        let schedule = before.as_ref().unwrap();
+        assert_eq!(schedule.pending_extra_turns(), [P2]);
+        assert_eq!(
+            schedule.pending_step_skips(P2, crate::events::Step::Draw),
+            1
+        );
+        assert_eq!(
+            schedule.pending_step_skips(P1, crate::events::Step::Draw),
+            0
+        );
+        ctx.targets[0] = None;
+        for action in [&extra, &skip] {
+            w.instruction(c, &ctx, action).unwrap();
+        }
+        assert_eq!(c.plan, before);
+    });
+}
+
+/// REQ-TURN-003, CR 500.8, 500.10a, 505.1a. The second main phase
+/// is inserted first. It must occur between the additional combat and
+/// the originally scheduled combat. An opponent can create a phase.
+#[test]
+fn req_turn_003_relative_phase_order_and_scope() {
+    use crate::turn::PlanItem;
+    let (w, id) = world(2, 0);
+    with_choices(w, |w, c| {
+        let mut turn = TurnScheduler::new(P1);
+        turn.next_turn(&[P1, P2], &|_| true, false).unwrap();
+        while turn.next_item().unwrap() != PlanItem::BeginPhase(Phase::PrecombatMain) {}
+        c.plan = Some(turn);
+        let ctx = environment::context(P2, id);
+        let step = |after: &str, phase: &str| {
+            serde_json::from_value(
+                json!({"op":"NATIVE_EFFECT","id":"native.turn.extra_phase","version":1,
+            "params":{"phase":phase,"after":after}}),
+            )
+            .unwrap()
+        };
+        let before = c.plan.clone();
+        w.instruction(c, &ctx, &step("THIS_COMBAT", "Combat"))
+            .unwrap();
+        assert_eq!(before, c.plan);
+        for next in ["PostcombatMain", "Combat"] {
+            w.instruction(c, &ctx, &step("THIS_MAIN", next)).unwrap();
+        }
+        let mut seen = vec![];
+        let plan = c.plan.as_mut().unwrap();
+        while let Some(item) = plan.next_item() {
+            if let PlanItem::BeginPhase(phase) = item {
+                seen.push(phase);
+            }
+        }
+        assert_eq!(
+            seen,
+            [
+                Phase::Combat,
+                Phase::PostcombatMain,
+                Phase::Combat,
+                Phase::PostcombatMain,
+                Phase::Ending
+            ]
+        );
+    });
+}

@@ -153,6 +153,30 @@ fn targeted_spells() {
             "p2",
         ),
         (all(json!([named("Artifact")])), "p2", "p2"),
+        (all(json!([creature,{"pred":"TAPPED"}])), "p2", "p2"),
+        (
+            all(json!([creature,{"pred":"HAS_COUNTER","kind":"+1/+1"},you("CONTROLLED_BY")])),
+            "p2",
+            "p1",
+        ),
+        (
+            all(json!([creature,{"pred":"HAS_COUNTER","kind":"-1/-1"}])),
+            "p2",
+            "p2",
+        ),
+        (all(json!([creature,{"pred":"ATTACKING"}])), "p2", "p1"),
+        (all(json!([creature,{"pred":"BLOCKING"}])), "p2", "p2"),
+        (
+            all(json!([creature,{"pred":"HAS_KEYWORD","keyword":"FLYING"}])),
+            "p2",
+            "p2",
+        ),
+        (all(json!([{"pred":"IS_PERMANENT"}])), "p2", "p2"),
+        (
+            all(json!([{"op":"OR","conditions":[named("Artifact"), named("Enchantment")]}])),
+            "p2",
+            "p2",
+        ),
     ] {
         for effect in [
             json!({"op":"DESTROY","objects":{"ref":"TARGET","slot":0}}),
@@ -176,6 +200,9 @@ fn targeted_spells() {
                     run_smoke(&d).unwrap_or_else(|e| panic!("{selector} {effect} {ty}: {e}"));
                 let doc: Value = serde_json::from_slice(&bytes).unwrap();
                 let helper = &doc["battlefield"][0];
+                if let Some(kind) = selector["conditions"][1]["kind"].as_str() {
+                    assert_eq!(helper["counters"][kind], 1);
+                }
                 assert_eq!(helper["owner"], owner, "{selector}");
                 let seat = helper.get("controller").unwrap_or(&helper["owner"]);
                 assert_eq!(seat, controller, "{selector}");
@@ -299,4 +326,639 @@ fn draft_checks_real_dependency_seals() {
     );
     candidate.definition_hash.clear();
     assert!(run_with_catalog(&draft, &BTreeMap::from([(key, candidate)])).is_err());
+}
+
+// REQ-ING-010(a). The test oracle distinguishes resolving, entering, and surviving entry.
+#[test]
+fn req_ing_010_entry_outcomes() {
+    let run = |d: CardDefinitionDSL| -> Value {
+        let d = d.seal().unwrap();
+        let bytes = run_smoke(&d).unwrap();
+        assert_eq!(bytes, run_smoke(&d).unwrap());
+        serde_json::from_slice(&bytes).unwrap()
+    };
+    let mut d = vanilla();
+    d.faces[0].abilities = vec![
+        serde_json::from_value(json!({
+            "kind":"KEYWORD","abilityId":"choose","keyword":"RIOT"
+        }))
+        .unwrap(),
+    ];
+    let doc = run(d.clone());
+    assert_eq!(
+        doc["assertions"][3]["expect"]["abilities"],
+        json!(["HASTE", "RIOT"])
+    );
+    d.faces[0].abilities = vec![serde_json::from_value(json!({
+        "kind":"STATIC","abilityId":"grant","effects":[{"type":"CHAR","layer":"6",
+        "affected":{"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"},
+        "modification":{"op":"ADD_ABILITY","ability":{"kind":"KEYWORD","abilityId":"flight","keyword":"FLYING"}}}]
+    })).unwrap()];
+    assert_eq!(
+        run(d.clone())["assertions"][3]["expect"]["abilities"],
+        json!(["FLYING", "STATIC"])
+    );
+    d.faces[0].abilities.clear();
+    d.faces[0].toughness = Some(fineprint_dsl::card::ValueExpressionAST::Literal(0));
+    let doc = run(d.clone());
+    assert_eq!(doc["assertions"][0]["zone"], "graveyard");
+    let events = &doc["assertions"][2]["events"];
+    assert_eq!(events[1]["fields"]["to"], "BATTLEFIELD");
+    assert_eq!(events[2]["fields"]["to"], "GRAVEYARD");
+    d.faces[0].abilities = vec![
+        serde_json::from_value(json!({
+            "kind":"KEYWORD","abilityId":"grow","keyword":"MODULAR","params":{"n":2}
+        }))
+        .unwrap(),
+    ];
+    assert_eq!(run(d)["assertions"][0]["zone"], "battlefield");
+}
+
+// REQ-ING-010(a). Placement observes rules without running the combat phase.
+#[test]
+fn req_ing_010_token_with_rule() {
+    let mut d = vanilla();
+    d.layout = fineprint_dsl::card::LayoutBehavior::Token;
+    d.faces[0].abilities = vec![
+        serde_json::from_value(json!({
+            "kind":"STATIC","abilityId":"rule","effects":[{"type":"RULE",
+            "kind":"BLOCK_RESTRICTION","blockers":{"ref":"SELF"},"rule":"CANT_BLOCK"}]
+        }))
+        .unwrap(),
+    ];
+    let doc: Value = serde_json::from_slice(&run_smoke(&d.seal().unwrap()).unwrap()).unwrap();
+    assert_eq!(
+        doc["assertions"][2]["expect"]["abilities"],
+        json!(["STATIC"])
+    );
+}
+
+// REQ-ING-010(a). Exile is the final zone after the prepaid cast from the hand.
+#[test]
+fn req_ing_010_exiling_spell() {
+    for keyword in ["REBOUND", "PARADIGM"] {
+        let mut d = vanilla();
+        let f = &mut d.faces[0];
+        f.card_types = vec!["Sorcery".into()];
+        f.subtypes.clear();
+        f.power = None;
+        f.toughness = None;
+        f.abilities = vec![
+            serde_json::from_value(json!({
+                "kind":"KEYWORD","abilityId":"after","keyword":keyword
+            }))
+            .unwrap(),
+        ];
+        let doc: Value = serde_json::from_slice(&run_smoke(&d.seal().unwrap()).unwrap()).unwrap();
+        assert_eq!(doc["assertions"][0]["zone"], "exile");
+        assert_eq!(doc["assertions"][2]["events"][1]["fields"]["to"], "EXILE");
+    }
+}
+
+// REQ-ING-010(a). Every modal branch requires a different permanent type.
+#[test]
+fn req_ing_010_required_modal_target() {
+    let mut d = vanilla();
+    let f = &mut d.faces[0];
+    f.card_types = vec!["Sorcery".into()];
+    f.subtypes.clear();
+    f.power = None;
+    f.toughness = None;
+    let modes = ["Creature", "Artifact"].map(|kind| {
+        json!({
+            "id":kind,"targets":[{"slot":0,"min":1,"max":1,"selector":{
+                "zones":["BATTLEFIELD"],"pred":"HAS_CARD_TYPE","value":{"name":kind}
+            }}],"effect":[{"op":"DESTROY","objects":{"ref":"TARGET","slot":0}}]
+        })
+    });
+    f.abilities =
+        vec![serde_json::from_value(json!({
+        "kind":"SPELL","abilityId":"choose","effect":[],"modes":{"min":1,"max":1,"modes":modes}
+    })).unwrap()];
+    let doc: Value = serde_json::from_slice(&run_smoke(&d.seal().unwrap()).unwrap()).unwrap();
+    assert_eq!(doc["battlefield"][0]["id"], "target");
+}
+
+// REQ-ING-010(a). Aura helpers reflect the requested type, quality and controller.
+#[test]
+fn req_ing_010_aura_restrictions() {
+    for (object, controller) in [
+        (
+            json!({"pred":"HAS_CARD_TYPE","value":{"name":"Luminary"}}),
+            "p1",
+        ),
+        (
+            json!({"pred":"HAS_CARD_TYPE","value":{"name":"Battle"}}),
+            "p1",
+        ),
+        (
+            json!({"op":"AND","conditions":[{"pred":"IS_CREATURE"},{"pred":"CONTROLLED_BY","player":{"ref":"EACH_OPPONENT"}}]}),
+            "p2",
+        ),
+        (
+            json!({"pred":"HAS_SUBTYPE","value":{"name":"Forest"}}),
+            "p1",
+        ),
+        (
+            json!({"op":"AND","conditions":[{"pred":"IS_LAND"},{"pred":"HAS_SUPERTYPE","value":{"name":"Basic"}}]}),
+            "p1",
+        ),
+    ] {
+        let mut d = vanilla();
+        let f = &mut d.faces[0];
+        f.card_types = vec!["Enchantment".into()];
+        f.subtypes = vec!["Aura".into()];
+        f.power = None;
+        f.toughness = None;
+        f.abilities =
+            vec![serde_json::from_value(json!({
+            "kind":"KEYWORD","abilityId":"attach","keyword":"ENCHANT","params":{"object":object}
+        })).unwrap()];
+        let bytes = run_smoke(&d.seal().unwrap()).unwrap_or_else(|e| panic!("{object}: {e}"));
+        let doc: Value = serde_json::from_slice(&bytes).unwrap();
+        let helper = &doc["battlefield"][0];
+        for (card_type, counter) in [("Luminary", "loyalty"), ("Battle", "defense")] {
+            if object["value"]["name"] == card_type {
+                assert_eq!(helper["counters"][counter], 3);
+                if card_type == "Battle" {
+                    assert_eq!(doc["script"][0]["answer"]["protectors"]["target"], "p1");
+                }
+            }
+        }
+        assert_eq!(
+            helper.get("controller").unwrap_or(&helper["owner"]),
+            controller
+        );
+    }
+}
+
+/// REQ-FMT-004, REQ-ING-010a. Dependencies are pinned even in repeated and
+/// optional actions, with no extra copies of the subject used as substitutes.
+#[test]
+fn conjure_pins_external_definitions() {
+    let mut subject = CardDefinitionDSL::from_json(include_bytes!(
+        "../../../../tests/fixtures/cards/layouts/digital_draft.json"
+    ))
+    .unwrap();
+    let other = vanilla();
+    subject.faces[0].abilities =
+        vec![serde_json::from_value(json!({
+        "kind":"SPELL","abilityId":"pair","effect":[{"op":"REPEAT",
+        "times":{"LITERAL":2},"body":[{"op":"NATIVE_EFFECT","id":"native.digital","version":1,
+        "params":{"kind":"CONJURE","definition":other.card_def_id,"zone":"HAND"}}]}]
+    })).unwrap()];
+    let subject = subject.seal().unwrap();
+    assert!(run_smoke(&subject).is_err());
+    let catalog = BTreeMap::from([(other.card_def_id.clone(), other.clone())]);
+    let bytes = run_with_catalog(&subject, &catalog).unwrap();
+    let pins = parse_scenario(&bytes)
+        .unwrap()
+        .setup
+        .card_database
+        .definition_hashes;
+    assert_eq!(pins[&other.card_def_id], other.definition_hash);
+    assert_eq!(pins.len(), 2);
+}
+
+/// REQ-ING-010a. Legality of a required permanent target is checked
+/// against a real counter, Aura or Equipment on the generated battlefield.
+#[test]
+fn req_ing_010_attachment_target_fixtures() {
+    for kind in ["EQUIPPED", "ENCHANTED", "MODIFIED"] {
+        let mut d = vanilla();
+        let f = &mut d.faces[0];
+        f.card_types = vec!["Instant".into()];
+        f.subtypes.clear();
+        f.power = None;
+        f.toughness = None;
+        f.abilities =
+            vec![serde_json::from_value(json!({
+            "kind":"SPELL","abilityId":"tap",
+            "targets":[{"slot":0,"min":1,"max":1,"selector":{
+             "zones":["BATTLEFIELD"],"op":"AND","conditions":[
+                {"pred":"IS_CREATURE"},{"pred":"HAS_DESIGNATION","kind":kind}]}}],
+            "effect":[{"op":"TAP_OR_UNTAP","action":"TAP","objects":{"ref":"TARGET","slot":0}}]
+        })).unwrap()];
+        let bytes = run_smoke(&d.seal().unwrap()).unwrap_or_else(|e| panic!("{kind}: {e}"));
+        let doc: Value = serde_json::from_slice(&bytes).unwrap();
+        if kind == "MODIFIED" {
+            assert_eq!(doc["battlefield"][0]["counters"]["charge"], 1);
+        } else {
+            assert_eq!(doc["battlefield"][1]["attachedTo"], "target");
+        }
+    }
+}
+
+// REQ-ING-010(a), CR 725.1b, 725.2b. Exile is visible in both the final
+// state and the event sequence for a spell that ends the turn or combat.
+#[test]
+fn req_ing_010_end_turn_clears_stack() {
+    for native in ["native.turn.end_turn", "native.turn.end_combat"] {
+        let mut d = vanilla();
+        let f = &mut d.faces[0];
+        f.card_types = vec!["Instant".into()];
+        f.subtypes.clear();
+        f.power = None;
+        f.toughness = None;
+        f.abilities = vec![
+            serde_json::from_value(json!({
+                "kind":"SPELL","abilityId":"end","effect":[{"op":"NATIVE_EFFECT",
+                "id":native,"version":1,"params":{}}]
+            }))
+            .unwrap(),
+        ];
+        let doc: Value = serde_json::from_slice(&run_smoke(&d.seal().unwrap()).unwrap()).unwrap();
+        assert_eq!(
+            doc["turn"]["phase"] == "COMBAT",
+            native == "native.turn.end_combat"
+        );
+        assert_eq!(doc["assertions"][0]["zone"], "exile");
+        assert_eq!(doc["assertions"][2]["events"][1]["fields"]["to"], "EXILE");
+    }
+}
+
+/// REQ-ING-010, CR 614.6. A compulsory replacement active on
+/// the stack changes both the final-zone assertion and the required event.
+#[test]
+fn req_ing_010_self_replacement_predicts_only_applicable_shuffles() {
+    for (zones, expected, wire) in [
+        (json!(["HAND", "STACK", "LIBRARY"]), "library", "LIBRARY"),
+        (json!(["HAND", "LIBRARY"]), "graveyard", "GRAVEYARD"),
+    ] {
+        let mut d = vanilla();
+        let f = &mut d.faces[0];
+        f.card_types = vec!["Instant".into()];
+        f.subtypes.clear();
+        f.power = None;
+        f.toughness = None;
+        f.abilities=serde_json::from_value(json!([
+            {"kind":"SPELL","abilityId":"life","effect":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":1}}]},
+            {"kind":"REPLACEMENT","abilityId":"return","functionsIn":zones,
+             "match":{"event":"ZONE_CHANGE","affected":{"ref":"SELF"},"filters":{"to":"GRAVEYARD"}},
+             "replaceWith":[{"op":"MODIFY_EVENT","set":{"to":"LIBRARY","revealAndShuffle":true}}]}
+        ])).unwrap();
+        let doc: Value = serde_json::from_slice(&run_smoke(&d.seal().unwrap()).unwrap()).unwrap();
+        assert_eq!(doc["assertions"][0]["zone"], expected);
+        assert_eq!(doc["assertions"][0]["contents"], json!(["subject"]));
+        let fields = &doc["assertions"][2]["events"][1]["fields"];
+        assert_eq!(fields["from"], "STACK");
+        assert_eq!(fields["to"], wire);
+    }
+}
+
+#[test]
+fn req_ing_010_shuffled_spell_leaves_the_stack_for_library() {
+    let mut d = vanilla();
+    let f = &mut d.faces[0];
+    f.card_types = vec!["Sorcery".into()];
+    f.subtypes.clear();
+    f.power = None;
+    f.toughness = None;
+    f.abilities = vec![
+        serde_json::from_value(json!({
+            "kind":"SPELL","abilityId":"shuffle-self","effect":[
+                {"op":"MOVE","objects":{"ref":"SELF"},"toZone":"LIBRARY","position":"TOP"},
+                {"op":"SHUFFLE","player":{"ref":"OWNER_OF","of":{"ref":"SELF"}}}]
+        }))
+        .unwrap(),
+    ];
+    let doc: Value = serde_json::from_slice(&run_smoke(&d.seal().unwrap()).unwrap()).unwrap();
+    assert_eq!(doc["assertions"][0]["zone"], "library");
+    assert_eq!(doc["assertions"][0]["order"], "includes");
+    assert_eq!(doc["assertions"][0]["contents"], json!(["subject"]));
+    assert_eq!(doc["assertions"][1]["zone"], "stack");
+    let fields = &doc["assertions"][2]["events"][1]["fields"];
+    assert_eq!(fields["object"], "subject");
+    assert_eq!(fields["from"], "STACK");
+    assert_eq!(fields["to"], "LIBRARY");
+}
+
+#[test]
+fn req_ing_010_entry_keyword_counter_modes() {
+    let mut d = vanilla();
+    d.faces[0].abilities=serde_json::from_value(json!([{
+        "kind":"REPLACEMENT","abilityId":"entry-choice",
+        "match":{"event":"ENTERS","affected":{"ref":"SELF"}},
+        "replaceWith":[
+          {"op":"CHOOSE","store":"entry.counterKinds","choice":{"kind":"MODE","chooser":{"ref":"CONTROLLER"},"candidates":{"ENUM":["reach","vigilance","lifelink"]},"min":{"LITERAL":2},"max":{"LITERAL":2}}},
+          {"op":"MODIFY_EVENT","set":{"counterKindFrom":"entry.counterKinds","counterCount":1}}]
+    }])).unwrap();
+    let doc: Value = serde_json::from_slice(&run_smoke(&d.seal().unwrap()).unwrap()).unwrap();
+    assert_eq!(
+        doc["assertions"][3]["expect"]["abilities"],
+        json!(["REACH", "REPLACEMENT", "VIGILANCE"])
+    );
+}
+
+#[test]
+fn req_ing_010_discard_after_return_to_hand() {
+    let mut d = vanilla();
+    let f = &mut d.faces[0];
+    f.card_types = vec!["Sorcery".into()];
+    f.subtypes.clear();
+    f.power = None;
+    f.toughness = None;
+    f.abilities=serde_json::from_value(json!([{"kind":"SPELL","abilityId":"return-discard","effect":[
+        {"op":"MOVE","objects":{"ref":"SELF"},"toZone":"HAND"},
+        {"op":"DISCARD","player":{"ref":"CONTROLLER"},"count":{"LITERAL":1},"choice":{"chooser":{"ref":"CONTROLLER"},"hidden":true,"kind":"OBJECTS","random":true}}
+    ]}])).unwrap();
+    let doc: Value = serde_json::from_slice(&run_smoke(&d.seal().unwrap()).unwrap()).unwrap();
+    assert_eq!(doc["assertions"][0]["zone"], "graveyard");
+    assert_eq!(doc["assertions"][2]["events"][1]["fields"]["to"], "HAND");
+    assert_eq!(doc["assertions"][2]["events"][2]["fields"]["from"], "HAND");
+}
+
+#[test]
+fn req_ing_010_dynamic_hand_entry_and_fixed_coin_replay() {
+    for key in ["game.handTotal", "opponent.largestHand"] {
+        let mut d = vanilla();
+        d.faces[0].abilities=serde_json::from_value(json!([{
+            "kind":"STATIC","abilityId":"hand-value","effects":[{
+                "affected":{"ref":"SELF"},"type":"CHAR","layer":"7a","isCDA":true,
+                "modification":{"op":"SET_BASE_PT","power":{"MEMORY":key},"toughness":{"MEMORY":key}}
+            }]
+        }])).unwrap();
+        let d = d.seal().unwrap();
+        let doc: Value = serde_json::from_slice(&run_smoke(&d).unwrap()).unwrap();
+        assert_eq!(doc["assertions"][0]["zone"], "graveyard");
+        assert_eq!(
+            doc["assertions"][2]["events"][2]["fields"]["from"],
+            "BATTLEFIELD"
+        );
+    }
+    for (win, destination) in [(1, "hand"), (0, "graveyard")] {
+        let mut d = vanilla();
+        let f = &mut d.faces[0];
+        f.card_types = vec!["Sorcery".to_owned()];
+        f.subtypes.clear();
+        f.power = None;
+        f.toughness = None;
+        f.abilities=serde_json::from_value(json!([{
+            "kind":"SPELL","abilityId":"coin-return","effect":[{
+                "op":"RANDOM_TRIAL","action":"FLIP_COIN","player":{"ref":"CONTROLLER"},
+                "body":[{"op":"IF","cond":{"pred":"COMPARE","cmp":"EQ","lhs":{"MEMORY":"trial.result"},"rhs":{"LITERAL":win}},
+                    "then":[{"op":"MOVE","objects":{"ref":"SELF"},"toZone":"HAND"}]}]
+            }]
+        }])).unwrap();
+        let doc: Value = serde_json::from_slice(&run_smoke(&d.seal().unwrap()).unwrap()).unwrap();
+        assert_eq!(doc["assertions"][0]["zone"], destination);
+    }
+}
+
+/// REQ-ING-010. Search remainders and fixtures for unselected
+/// alternative costs can share the resolving spell's destination.
+#[test]
+fn req_ing_010_shared_destination_keeps_subject_assertion() {
+    use crate::{grammar::Grammar, import::normalize::normalize_card, tokenize::TokenizerConfig};
+    use fineprint_dsl::vocab::RulesVocabulary;
+    let config = TokenizerConfig::default();
+    let parser = Grammar::new(RulesVocabulary::bundled().unwrap(), &config);
+    for text in [
+        "Search your library for two cards. Put one into your hand and the other into your graveyard. Then shuffle.",
+        "Search your library for four cards and reveal them. Target opponent chooses one. Put that card into your hand and the rest into your graveyard. Then shuffle.",
+        "Kicker {2}\nReturn target creature card from your graveyard to your hand. If Synthetic Courier was kicked, instead return two target creature cards from your graveyard to your hand.",
+    ] {
+        let data = normalize_card(&json!({
+            "oracle_id":"00000000-0000-0000-0000-000000000028","name":"Synthetic Courier",
+            "layout":"normal","type_line":"Sorcery","mana_cost":"{3}","oracle_text":text,
+            "keywords":if text.starts_with("Kicker"){json!(["Kicker"])}else{json!([])}
+        }))
+        .unwrap();
+        let parsed = parser.parse(&data);
+        assert!(parsed.fully_parsed(), "{text}: {:?}", parsed.abilities);
+        let mut d = vanilla();
+        let f = &mut d.faces[0];
+        f.card_types = vec!["Sorcery".into()];
+        f.subtypes.clear();
+        f.power = None;
+        f.toughness = None;
+        f.abilities = parsed.abilities[0]
+            .iter()
+            .flat_map(|line| line.ast.iter().cloned())
+            .collect();
+        let doc: Value = serde_json::from_slice(&run_smoke(&d.seal().unwrap()).unwrap()).unwrap();
+        let zone = &doc["assertions"][0];
+        assert_eq!(zone["order"], "includes");
+        assert_eq!(zone["contents"], json!(["subject"]));
+        assert_eq!(zone["zone"], "graveyard");
+        assert_eq!(
+            doc["assertions"][2]["events"][1]["fields"]["to"],
+            "GRAVEYARD"
+        );
+    }
+}
+
+/// REQ-ING-010(a). Exercise a token-only target in both registration
+/// and replay. A nontoken target never inherits another helper's marker.
+#[test]
+fn req_ing_010_positive_and_negative_token_targets() {
+    for token in [true, false] {
+        let mut card = vanilla();
+        let f = &mut card.faces[0];
+        f.card_types = vec!["Sorcery".into()];
+        f.subtypes.clear();
+        f.power = None;
+        f.toughness = None;
+        let constraint = if token {
+            json!({"pred":"IS_TOKEN"})
+        } else {
+            json!({"op":"NOT","condition":{"pred":"IS_TOKEN"}})
+        };
+        f.abilities=vec![serde_json::from_value(json!({
+            "abilityId":"copies","kind":"SPELL","effect":[{"op":"CREATE_COPY_TOKEN",
+            "of":{"ref":"TARGET","slot":0},"count":{"LITERAL":2}}],
+            "targets":[{"slot":0,"min":1,"max":1,"selector":{"zones":["BATTLEFIELD"],
+                "op":"AND","conditions":[constraint,{"pred":"CONTROLLED_BY","player":{"ref":"CONTROLLER"}},
+                {"pred":"IS_PERMANENT"}]}}]
+        })).unwrap()];
+        let doc: Value =
+            serde_json::from_slice(&run_smoke(&card.seal().unwrap()).unwrap()).unwrap();
+        assert_eq!(doc["script"][0]["answer"]["type"] == "SETUP", token);
+        if token {
+            assert_eq!(doc["script"][0]["answer"]["tokens"], json!(["target"]));
+        }
+    }
+}
+
+#[test]
+fn req_ing_010_entry_timing_agrees_between_registration_and_scenario() {
+    for fresh in [false, true] {
+        let mut card = vanilla();
+        let f = &mut card.faces[0];
+        f.card_types = vec!["Instant".into()];
+        f.subtypes.clear();
+        f.power = None;
+        f.toughness = None;
+        let mut restriction = json!({"pred":"ENTERED_THIS_TURN"});
+        if !fresh {
+            restriction = json!({"op":"NOT","condition":restriction});
+        }
+        f.abilities = vec![
+            serde_json::from_value(json!({
+                "kind":"SPELL","abilityId":"destroy",
+                "targets":[{"slot":0,"min":1,"max":1,"selector":{"zones":["BATTLEFIELD"],
+                    "op":"AND","conditions":[{"pred":"IS_CREATURE"},restriction]}}],
+                "effect":[{"op":"DESTROY","objects":{"ref":"TARGET","slot":0}}]
+            }))
+            .unwrap(),
+        ];
+        let doc: Value =
+            serde_json::from_slice(&run_smoke(&card.seal().unwrap()).unwrap()).unwrap();
+        let turn = doc["turn"]["number"].as_u64().unwrap();
+        let entry = doc["battlefield"][0]["controlledSinceTurn"]
+            .as_u64()
+            .unwrap_or(0);
+        assert_eq!(turn == entry, fresh);
+    }
+}
+
+#[test]
+fn req_ing_010_prior_damage_agrees_between_registration_and_scenario() {
+    for role in [
+        "RECEIVED",
+        "DEALT",
+        "DEALT_TO_CONTROLLER",
+        "DEALT_TO_PLAYER",
+        "DEALT_TO_OPPONENT",
+    ] {
+        let mut card = vanilla();
+        let f = &mut card.faces[0];
+        f.card_types = vec!["Instant".into()];
+        f.subtypes.clear();
+        f.power = None;
+        f.toughness = None;
+        let restriction = json!({"pred":"DAMAGE_THIS_TURN","role":role,"combat":true});
+        f.abilities = vec![
+            serde_json::from_value(json!({
+                "kind":"SPELL","abilityId":"destroy",
+                "targets":[{"slot":0,"min":1,"max":1,"selector":{"zones":["BATTLEFIELD"],
+                    "op":"AND","conditions":[{"pred":"IS_CREATURE"},restriction]}}],
+                "effect":[{"op":"DESTROY","objects":{"ref":"TARGET","slot":0}}]
+            }))
+            .unwrap(),
+        ];
+        let card = card.seal().unwrap();
+        let plan = fineprint_core::support::smoke::plan(&card).unwrap();
+        if role == "RECEIVED" {
+            assert_eq!(
+                plan.helpers()[0].definition.faces[0].toughness,
+                Some(fineprint_dsl::expr::ValueExpressionAST::Literal(2))
+            );
+        }
+        let bytes = run_smoke(&card).unwrap();
+        assert_eq!(bytes, run_smoke(&card).unwrap());
+    }
+}
+
+#[test]
+fn req_ing_010_team_anthem_and_power_below_count() {
+    let mut card = vanilla();
+    for group in ["ALL_PLAYERS", "OTHER_PLAYERS", "TEAMMATES", "YOUR_TEAM"] {
+        card.faces[0].abilities=vec![serde_json::from_value(json!({
+            "kind":"STATIC","abilityId":"anthem","effects":[{"type":"CHAR","layer":"6",
+                "affected":{"zones":["BATTLEFIELD"],"op":"AND","conditions":[
+                    {"pred":"IS_CREATURE"},{"pred":"CONTROLLED_BY","player":{"players":group}}]},
+                "modification":{"op":"ADD_ABILITY","ability":{"kind":"KEYWORD","abilityId":"gift","keyword":"HASTE"}}
+            }]
+        })).unwrap()];
+        run_smoke(&card.clone().seal().unwrap()).unwrap();
+    }
+    let f = &mut card.faces[0];
+    f.card_types = vec!["Instant".into()];
+    f.subtypes.clear();
+    f.power = None;
+    f.toughness = None;
+    f.abilities =
+        vec![serde_json::from_value(json!({
+        "kind":"SPELL","abilityId":"tap","targets":[{"slot":0,"min":1,"max":1,
+        "selector":{"zones":["BATTLEFIELD"],"op":"AND","conditions":[
+            {"pred":"IS_CREATURE"},{"pred":"POWER","cmp":"LT","value":{
+                "COUNT":{"pred":"OWNED_BY","player":{"ref":"CONTROLLER"},"zones":["GRAVEYARD"]}
+            }}]}}],
+        "effect":[{"op":"TAP_OR_UNTAP","objects":{"ref":"TARGET","slot":0},"action":"TAP"}]
+    })).unwrap()];
+    let def = card.seal().unwrap();
+    let trial = fineprint_core::support::smoke::plan(&def).unwrap();
+    assert_eq!(
+        trial.helpers()[0].definition.faces[0].power,
+        Some(fineprint_dsl::expr::ValueExpressionAST::Literal(-1))
+    );
+    run_smoke(&def).unwrap();
+}
+
+/// REQ-ING-010a. A land with intrinsic counters must survive its
+/// first state-based action check, without resolving a spell.
+#[test]
+fn req_ing_010_land_entry_uses_intrinsic_counters() {
+    for kind in ["Luminary", "Battle"] {
+        let mut d = vanilla();
+        let face = &mut d.faces[0];
+        face.card_types = vec!["Land".into(), kind.into()];
+        face.subtypes.clear();
+        face.power = None;
+        face.toughness = None;
+        face.loyalty = (kind == "Luminary").then_some(1);
+        face.defense = (kind == "Battle").then_some(3);
+        let d = d.seal().unwrap();
+        let bytes = run_smoke(&d).unwrap();
+        let text = String::from_utf8(bytes).unwrap();
+        assert!(text.contains("PLAY_LAND"));
+        assert!(!text.contains("INITIATE_CAST"));
+    }
+}
+
+/// REQ-ING-010. The target of an ability grant stays in the graveyard
+/// alongside the resolved spell. Check the subject and both zone moves.
+#[test]
+fn req_ing_010_graveyard_grant_preserves_its_target() {
+    let mut d = vanilla();
+    let f = &mut d.faces[0];
+    f.card_types = vec!["Instant".into()];
+    f.subtypes.clear();
+    f.power = None;
+    f.toughness = None;
+    f.abilities=vec![serde_json::from_value(json!({
+        "kind":"SPELL","abilityId":"grant","targets":[{
+            "slot":0,"min":1,"max":1,"selector":{"zones":["GRAVEYARD"],
+            "op":"AND","conditions":[{"pred":"OWNED_BY","player":{"ref":"CONTROLLER"}},
+            {"pred":"HAS_CARD_TYPE","value":{"name":"Sorcery"}}]}
+        }],"effect":[{"op":"CREATE_CONTINUOUS_EFFECT","duration":{"kind":"UNTIL_END_OF_TURN"},
+            "effects":[{"type":"CHAR","affected":{"ref":"TARGET","slot":0},"layer":"6",
+            "modification":{"op":"ADD_KEYWORD","keyword":"FLASHBACK","params":{"costFromMana":true}}}]}]
+    })).unwrap()];
+    let bytes = run_smoke(&d.seal().unwrap()).unwrap();
+    let doc: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(doc["assertions"][0]["contents"], json!(["subject"]));
+    assert_eq!(doc["assertions"][0]["order"], "includes");
+    assert_eq!(
+        doc["assertions"][2]["events"][1]["fields"]["to"],
+        "GRAVEYARD"
+    );
+}
+
+/// REQ-ING-010a. The land play consumes the special action, but the
+/// entry replacement can't take a partial payment on the empty board.
+#[test]
+fn req_ing_010_land_entry_unpaid_reaches_the_graveyard() {
+    for (fee, n) in [("SACRIFICE", 1), ("SACRIFICE", 2), ("DISCARD", 1)] {
+        let mut d = vanilla();
+        let f = &mut d.faces[0];
+        f.card_types = vec!["Land".into()];
+        f.subtypes.clear();
+        f.power = None;
+        f.toughness = None;
+        f.abilities=vec![serde_json::from_value(json!({
+           "kind":"REPLACEMENT","abilityId":"price","match":{"event":"ENTERS","affected":{"ref":"SELF"}},
+           "replaceWith":[{"op":"MODIFY_EVENT","set":{"entryPayment":fee,"mayDecline":false,
+           "paymentCount":n,"paymentFilter":{"pred":"HAS_CARD_TYPE","value":{"name":"Land"}}}}]
+        })).unwrap()];
+        let bytes = run_smoke(&d.seal().unwrap()).unwrap();
+        let doc: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(doc["assertions"][0]["zone"], "graveyard");
+        assert_eq!(
+            doc["assertions"][2]["events"][0]["fields"]["to"],
+            "GRAVEYARD"
+        );
+        assert_eq!(doc["script"][0]["answer"]["type"], "PLAY_LAND");
+    }
 }

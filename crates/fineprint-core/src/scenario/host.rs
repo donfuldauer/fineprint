@@ -310,6 +310,11 @@ impl World {
     fn object_name(&self, id: ObjectId, before: &Zones) -> String {
         self.object_name_in(&self.zones, id)
             .or_else(|| self.object_name_in(before, id))
+            // A single resolution may move the same card twice. Its
+            // intermediate object appears in neither zone snapshot. CR
+            // 400.7 keeps the object identities distinct, but the scenario
+            // label names the physical card throughout its moves.
+            .or_else(|| self.card_names.get(&self.lki.get(id)?.card()).cloned())
             .unwrap_or_else(|| format!("#object{}", id.get()))
     }
 
@@ -347,17 +352,10 @@ impl World {
         }
     }
 
-    fn run_live(
-        &mut self,
-        format: &crate::format::FormatConfig,
-        segment: crate::turn::steps::Segment,
-        ch: &mut ChoiceContext<'_>,
-    ) -> Result<HeartbeatOutcome, Interrupt> {
-        let before = self.zones.clone();
-        let offset = self.events.log().len();
-        let mut trial = crate::api::SpellTrial {
+    fn trial_state(&self) -> crate::api::SpellTrial {
+        crate::api::SpellTrial {
             game: self.game.clone(),
-            zones: before.clone(),
+            zones: self.zones.clone(),
             ids: self.ids.clone(),
             permanents: self.permanents.clone(),
             memories: self.memories.clone(),
@@ -365,11 +363,14 @@ impl World {
             events: self.events.clone(),
             replacements: self.replacements.clone(),
             defs: Arc::clone(&self.defs),
-        };
-        let result = trial.resume_script(&mut self.sba_env, format, segment, ch);
-        self.defs = Arc::clone(&trial.defs);
+        }
+    }
+
+    fn accept_trial(&mut self, trial: crate::api::SpellTrial) {
+        let offset = self.events.log().len();
+        self.defs = trial.defs;
         self.game = trial.game;
-        self.zones = trial.zones;
+        let before = std::mem::replace(&mut self.zones, trial.zones);
         self.ids = trial.ids;
         self.permanents = trial.permanents;
         self.memories = trial.memories;
@@ -379,7 +380,17 @@ impl World {
             self.journal_batch(batch, &before);
         }
         self.events = trial.events;
+    }
 
+    fn run_live(
+        &mut self,
+        format: &crate::format::FormatConfig,
+        segment: crate::turn::steps::Segment,
+        ch: &mut ChoiceContext<'_>,
+    ) -> Result<HeartbeatOutcome, Interrupt> {
+        let mut trial = self.trial_state();
+        let result = trial.resume_script(&mut self.sba_env, format, segment, ch);
+        self.accept_trial(trial);
         result.map(|()| HeartbeatOutcome::StepEnds)
     }
 
@@ -389,7 +400,9 @@ impl World {
             self.journal.push(observed);
             for link in &e.unattached {
                 let host = match link.host {
-                    AttachTarget::Permanent(id) => self.object_name(id, before),
+                    AttachTarget::Permanent(id) | AttachTarget::Card(id) => {
+                        self.object_name(id, before)
+                    }
                     AttachTarget::Player(p) => self.player_name(p),
                 };
                 self.journal.push(ObservedEvent {
@@ -411,7 +424,7 @@ impl World {
         let obj = |id: ObjectId| Value::String(self.object_name(id, before));
         let player = |id: PlayerId| Value::String(self.player_name(id));
         let attach = |t: AttachTarget| match t {
-            AttachTarget::Permanent(o) => obj(o),
+            AttachTarget::Permanent(o) | AttachTarget::Card(o) => obj(o),
             AttachTarget::Player(p) => player(p),
         };
         let (name, fields): (&str, Value) = match event {
@@ -756,33 +769,8 @@ impl HeartbeatHost for World {
                 "resolving the top object of the stack (lands with the resolution unit)",
             )));
         };
-        let before = self.zones.clone();
-        let offset = self.events.log().len();
-        let trial = crate::api::SpellTrial {
-            game: self.game.clone(),
-            zones: before.clone(),
-            ids: self.ids.clone(),
-            permanents: self.permanents.clone(),
-            memories: self.memories.clone(),
-            lki: self.lki.clone(),
-            events: self.events.clone(),
-            replacements: self.replacements.clone(),
-            defs: Arc::clone(&self.defs),
-        }
-        .resolve(control)
-        .map_err(interrupt)?;
-        self.defs = trial.defs;
-        self.game = trial.game;
-        self.zones = trial.zones;
-        self.ids = trial.ids;
-        self.permanents = trial.permanents;
-        self.memories = trial.memories;
-        self.lki = trial.lki;
-        self.replacements = trial.replacements;
-        for batch in trial.events.log().batches_since(offset as u64) {
-            self.journal_batch(batch, &before);
-        }
-        self.events = trial.events;
+        let trial = self.trial_state().resolve(control).map_err(interrupt)?;
+        self.accept_trial(trial);
         Ok(())
     }
 
@@ -804,7 +792,18 @@ impl HeartbeatHost for World {
             && self.game.turn().active_player() == Some(player)
         {
             let (object, zone) = match action {
-                ChoiceResponse::PlayLand { object, .. } => (*object, ZoneKind::Battlefield),
+                ChoiceResponse::PlayLand { object, face_index } => {
+                    // CR 116.2a, 306.5b, 310.4b, 614.12. A land never
+                    // visits the stack. Complete its live entry before
+                    // the heartbeat checks state-based actions.
+                    let trial = self
+                        .trial_state()
+                        .enter_land(*object, player, *face_index)
+                        .map_err(interrupt)?;
+                    self.smoke_action = None;
+                    self.accept_trial(trial);
+                    return Ok(());
+                }
                 ChoiceResponse::InitiateCast { object, .. } => (*object, ZoneKind::Stack),
                 _ => return Err(interrupt("invalid smoke action".into())),
             };
@@ -895,7 +894,7 @@ impl StateHost {
     /// A message if the definition's hash does not verify or a definition with the same
     /// cardDefId is already loaded.
     pub fn add_card(&mut self, def: CardDefinitionDSL) -> Result<(), String> {
-        def.verify_hash()
+        def.verify_for_registration()
             .map_err(|e| format!("card {}: {e}", super::error::quote(&def.card_def_id)))?;
         if self.cards.contains_key(&def.card_def_id) {
             return Err(format!(
@@ -1002,19 +1001,30 @@ impl StateHost {
                 || !setup.stack.is_empty()
                 || setup.turn.active_player != player.id
                 || setup.priority.as_ref() != Some(&player.id)
-                || setup.turn.phase != PhaseName::PrecombatMain
                 || setup.rules_baseline != crate::format::RULES_BASELINE
             {
                 return Err("invalid smoke setup".into());
             }
             let def = self.cards.get(card.card()).ok_or("missing smoke subject")?;
             let plan = smoke::plan(def)?;
-            if plan.placement
-                || setup.battlefield.len() != usize::from(plan.target.is_some())
-                || plan
-                    .target
-                    .as_ref()
-                    .is_some_and(|t| setup.battlefield[0].card != t.card_def_id)
+            let valid_step = if plan.in_combat() {
+                setup.turn.phase == PhaseName::Combat
+                    && setup.turn.step == StepName::DeclareBlockers
+            } else {
+                setup.turn.phase == PhaseName::PrecombatMain
+            };
+            if !valid_step
+                || plan.placement
+                || setup.battlefield.len() != plan.helpers().len()
+                || setup
+                    .battlefield
+                    .iter()
+                    .zip(plan.helpers())
+                    .any(|(o, helper)| {
+                        o.card != helper.definition.card_def_id
+                            || o.face_down != helper.face_down
+                            || o.attached_to != helper.attached_to
+                    })
             {
                 return Err("invalid smoke target".into());
             }
@@ -1025,8 +1035,12 @@ impl StateHost {
         let lookup = |id: &str| {
             trial
                 .as_ref()
-                .and_then(|(_, plan)| plan.target.as_ref())
-                .filter(|t| t.card_def_id == id)
+                .and_then(|(_, plan)| {
+                    plan.helpers()
+                        .iter()
+                        .find(|h| h.definition.card_def_id == id)
+                        .map(|h| &h.definition)
+                })
                 .or_else(|| self.cards.get(id))
         };
         // R11: every required definition is loaded and has the required hash.
@@ -1064,7 +1078,14 @@ impl StateHost {
             }
         }
         for o in setup.battlefield.iter().chain(&setup.shared_exile) {
-            if o.face_down && live.is_none() {
+            if o.face_down
+                && live.is_none()
+                && !trial.as_ref().is_some_and(|(_, p)| {
+                    p.helpers().iter().any(|h| {
+                        h.definition.card_def_id == o.card && h.face_down && h.label == o.id
+                    })
+                })
+            {
                 return Err(unsupported(format!(
                     "the face-down object {}",
                     super::error::quote(&o.id)
@@ -1208,6 +1229,7 @@ impl StateHost {
             };
             let req = MoveRequest {
                 controller: Some(controller),
+                face_down: trial.is_some() && o.face_down,
                 ..MoveRequest::new(ZoneKind::Battlefield)
             };
             let (id, _) = create(&mut game, &mut zones, &mut ids, &o.id, &o.card, owner, req)?;
@@ -1259,6 +1281,14 @@ impl StateHost {
         }
         let smoke_action = if let Some((name, plan)) = &trial {
             let object = *by_name.get(*name).ok_or("missing subject")?;
+            if plan.in_combat() {
+                let objects = setup
+                    .battlefield
+                    .iter()
+                    .map(|o| by_name[&o.id])
+                    .collect::<Vec<_>>();
+                plan.combat_setup(&mut permanents, &objects)?;
+            }
             Some(if plan.land {
                 ChoiceResponse::PlayLand {
                     object,
@@ -1374,6 +1404,13 @@ impl StateHost {
                 target,
             });
         }
+        if let Some((_, plan)) = &trial {
+            for (o, helper) in setup.battlefield.iter().zip(plan.helpers()) {
+                if let Some(hit) = helper.prior_hit(by_name[&o.id]) {
+                    events.push(hit);
+                }
+            }
+        }
         for e in events {
             world
                 .with_context(|ctx| ctx.execute(crate::events::EventInstance::new(e)))
@@ -1394,7 +1431,9 @@ impl StateHost {
                 setup.battlefield[index].timestamp.unwrap_or(index as u64),
             );
         }
-        statics::refresh_with_rules(&mut world, live.is_none())?;
+        // A placement smoke has no priority action. Its non-characteristic rules are
+        // inspected as abilities only, just like its triggers and replacements.
+        statics::refresh_with_rules(&mut world, live.is_none() && !placement)?;
         if let Some(p) = &setup.priority
             && *p != setup.turn.active_player
         {

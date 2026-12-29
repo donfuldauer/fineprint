@@ -341,6 +341,8 @@ fn pump_until_end_of_turn(
 /// `PUT_COUNTERS{objects, kind:"+1/+1", count:{"LITERAL":1}}`.
 fn one_plus_one_counter(objects: ObjectSelectorAST) -> Instruction {
     Instruction::PutCounters {
+        maximum_total: None,
+        divided: None,
         objects,
         kind: PLUS_ONE.to_owned(),
         count: literal(1),
@@ -1003,6 +1005,15 @@ fn expand_provoke(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     let mut provoke = triggered(a, 0, attacks(), vec![must_block, untap]);
     provoke.optional = Some(true);
     provoke.targets = Some(vec![TargetSlotAST {
+        x_bound: None,
+        single_graveyard: None,
+        per_opponent: None,
+        group: None,
+        total: None,
+        previous: None,
+        stack_kind: None,
+        stack_targets: None,
+        if_cost: None,
         slot: 0,
         selector: target,
         min: 1,
@@ -1038,6 +1049,15 @@ fn expand_mentor(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     ]));
     let mut mentor = triggered(a, 0, attacks(), vec![one_plus_one_counter(target0())]);
     mentor.targets = Some(vec![TargetSlotAST {
+        x_bound: None,
+        single_graveyard: None,
+        per_opponent: None,
+        group: None,
+        total: None,
+        previous: None,
+        stack_kind: None,
+        stack_targets: None,
+        if_cost: None,
         slot: 0,
         selector: target,
         min: 1,

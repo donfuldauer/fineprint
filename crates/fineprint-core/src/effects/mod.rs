@@ -81,21 +81,27 @@ mod tokens_tests;
 #[cfg(test)]
 mod zones_tests;
 
+pub(crate) use continuous::for_as_long_as_window;
 pub use continuous::{
     ContinuousHost, ExpiryHook, TurnEvent, execute_continuous_instruction, expiry_hook,
     hook_expires,
 };
+pub(crate) use counters::announced_counters;
 pub use counters::{ensure_counter_rules, execute_counter_instruction, resolve_rad_counters};
 pub(crate) use damage::announced_damage;
+pub(crate) use damage::subject_parts;
 pub use damage::{REGENERATION_SHIELD, execute_damage_instruction};
 pub(crate) use flow::MAX_REPEAT;
 pub(crate) use flow::ask_yes_no;
 pub use flow::{FlowHost, Remembered, VoteChoice, execute_flow_instruction};
 pub use state::{DoubleFaced, KeywordAction, StateHost, execute_state_instruction};
+#[cfg(test)]
+pub(crate) use tokens::inline_spec;
 pub use tokens::{
     TokenFaceSpec, TokenHost, TokenSpec, execute_token_instruction, token_spec_from_vocabulary,
 };
-pub(crate) use tokens::{check_modifiers, copy_exceptions, inline_spec};
+pub(crate) use tokens::{check_modifiers, copy_exceptions, inline_template};
+pub(crate) use zones::choose_evidence;
 pub use zones::execute_zone_instruction;
 
 use std::collections::BTreeSet;
@@ -131,6 +137,8 @@ pub struct PlayPermission {
     pub who: PlayerId,
     /// The "as though ..." text of `PLAY_PERMISSION_GRANT.alsoAs`, unchanged.
     pub also_as: Option<String>,
+    /// CR 614.1a. A spell cast via this grant goes to exile instead of a graveyard.
+    pub exile_on_graveyard: bool,
     /// The granting source, if any.
     pub source: Option<ObjectId>,
     /// The controller of the granting ability.
@@ -182,12 +190,34 @@ pub trait EffectHost: InterpEnv {
     /// Notes how much life the running LOSE_LIFE instruction made players lose, for
     /// [`InterpEnv::life_lost_this_way`].
     fn record_life_lost(&mut self, _amount: i64) {}
+    /// CR 122.5. Whether the destination can receive this counter
+    /// before moving it. Hosts without placement restrictions allow it.
+    fn can_put_counter(&self, _object: ObjectId, _kind: &str) -> bool {
+        true
+    }
+    /// CR 609.7a. Sources referred to by waiting effects or stack objects,
+    /// beyond the public permanents, spells and face-up command objects.
+    fn referenced_damage_sources(&self) -> Vec<ObjectId> {
+        Vec::new()
+    }
+    /// Whether the damage bus checks live prevention groups before each batch.
+    fn supports_live_prevention(&self) -> bool {
+        false
+    }
     /// The zones (omniscient; never shown to a client, R12).
     fn zones(&self) -> &Zones;
     /// The knowledge state (omniscient).
     fn knowledge(&self) -> &Knowledge;
     /// The knowledge state, writable (reveal, look at, search).
     fn knowledge_mut(&mut self) -> &mut Knowledge;
+    /// Publish the object explicitly revealed during a library search.
+    /// A host without a public event stream needs only the knowledge change.
+    fn announce_search_reveal(&mut self, _object: ObjectId) {}
+    /// CR 701.23. The searcher need not own the library. Never
+    /// export the found cards or their number on this event.
+    fn searched_library(&mut self, _searcher: PlayerId, _owner: PlayerId) -> Result<(), Interrupt> {
+        Ok(())
+    }
     /// The ONLY way to change the game: the host runs `replacement::process_batch` (sba = false) on its own
     /// EventContext and registry, then refreshes whatever InterpEnv reads. Interrupt::Pending propagates.
     ///
@@ -199,6 +229,18 @@ pub trait EffectHost: InterpEnv {
         choices: &mut ChoiceContext<'_>,
         batch: EventBatch,
     ) -> Result<BusReport, Interrupt>;
+    /// Submit one batch of damage that cannot be prevented (CR 615.12).
+    /// Existing prevention effects still apply their other instructions.
+    ///
+    /// # Errors
+    /// Returns an interrupt if unsupported or the batch cannot be applied.
+    fn emit_unpreventable(
+        &mut self,
+        _choices: &mut ChoiceContext<'_>,
+        _batch: EventBatch,
+    ) -> Result<BusReport, Interrupt> {
+        Err(unsupported("unpreventable damage"))
+    }
     /// Asked before `more` new objects are prepared for one instruction. A live match counts the
     /// objects a resolution creates; other hosts have no limit.
     ///
@@ -224,8 +266,34 @@ pub trait EffectHost: InterpEnv {
     /// # Errors
     /// A host failure.
     fn shuffle_library(&mut self, player: PlayerId) -> Result<(), ChoiceError>;
+    /// Shuffle the library except the found cards, then put those cards
+    /// on top in the chosen order, without changing object IDs (CR 701.24b).
+    ///
+    /// # Errors
+    /// A host that cannot exclude cards must refuse a nonempty selection.
+    fn shuffle_except_top(
+        &mut self,
+        player: PlayerId,
+        found: &[ObjectId],
+    ) -> Result<(), ChoiceError> {
+        if found.is_empty() {
+            return self.shuffle_library(player);
+        }
+        Err(ChoiceError::Procedure(
+            "cannot exclude found cards from shuffle".into(),
+        ))
+    }
     /// Whether a static "can't" effect forbids `what` (CR 101.2).
     fn prohibited(&self, what: &Prohibited) -> bool;
+
+    /// Controller of an ability currently on the stack (CR 113.9, 405.4).
+    /// A host containing only spells has no such targets.
+    fn stack_ability_controller(&self, _id: ObjectId) -> Option<PlayerId> {
+        None
+    }
+
+    /// CR 701.6a. Remove this instance without resolving it or moving its source.
+    fn counter_stack_ability(&mut self, _id: ObjectId) {}
     /// Whether the "until" event of `duration` already happened since the resolving spell or
     /// ability was put on the stack or triggered (CR 610.3a, CR 610.3b).
     fn duration_already_ended(&self, duration: &DurationAST, source: Option<ObjectId>) -> bool;
@@ -262,6 +330,25 @@ pub trait EffectHost: InterpEnv {
     /// # Errors
     /// A host failure.
     fn clear_damage_and_remove_from_combat(&mut self, object: ObjectId) -> Result<(), ChoiceError>;
+    /// CR 118.12. Pay during resolution. The success branch has its
+    /// own context for information about the objects used as payment.
+    ///
+    /// # Errors
+    /// Returns an interrupt for choices or failures, including hosts without a cost engine.
+    fn pay_resolution_cost(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        payer: PlayerId,
+        cost: &[CostAST],
+        mandatory: bool,
+        context: &mut EvalContext,
+    ) -> Result<bool, Interrupt> {
+        if mandatory {
+            return Err(unsupported("required resolution payment"));
+        }
+        self.pay_unless_cost(choices, payer, cost, context.source)
+    }
+
     /// "unless" payment (CR 118.12a): ask `payer` whether to pay `cost` and pay it; Ok(true) iff paid.
     ///
     /// # Errors
@@ -349,7 +436,7 @@ fn in_apnap_order(env: &dyn InterpEnv, players: &[PlayerId]) -> Vec<PlayerId> {
 }
 
 /// The players a selector names, in APNAP order (CR 101.4, CR 101.3).
-fn players_of<H: EffectHost>(
+pub(crate) fn players_of<H: EffectHost>(
     host: &H,
     ctx: &EvalContext,
     sel: &PlayerSelectorAST,
@@ -375,6 +462,52 @@ fn value_of<H: EffectHost>(
     v: &ValueExpressionAST,
 ) -> Result<i64, Interrupt> {
     eval_value(env(host), ctx, v).map_err(interp_err)
+}
+
+/// CR 608.2h. A total independent of the recipients is evaluated once.
+/// When the expression reads the local recipient, take one snapshot per
+/// recipient in the same world before any choices or events. Do not leak the
+/// local name into later instructions, including continuations after a choice.
+fn recipient_values<H: EffectHost, T: Copy>(
+    host: &H,
+    ctx: &EvalContext,
+    amount: &ValueExpressionAST,
+    recipients: Vec<T>,
+    referent: impl Fn(T) -> crate::interp::Referent,
+) -> Result<Vec<(T, i64)>, Interrupt> {
+    const LOCAL: &str = "$effectRecipient";
+    if !ctx.bindings.contains_key(LOCAL) {
+        match eval_value(env(host), ctx, amount) {
+            Ok(total) => return Ok(recipients.into_iter().map(|who| (who, total)).collect()),
+            Err(InterpError::UnboundVariable(var)) if var == LOCAL => (),
+            Err(err) => return Err(interp_err(err)),
+        }
+    }
+    let mut scoped = ctx.clone();
+    recipients
+        .into_iter()
+        .map(|who| {
+            scoped
+                .bindings
+                .insert(LOCAL.to_owned(), vec![referent(who)]);
+            Ok((who, value_of(host, &scoped, amount)?))
+        })
+        .collect()
+}
+
+fn player_values<H: EffectHost>(
+    host: &H,
+    ctx: &EvalContext,
+    players: &PlayerSelectorAST,
+    amount: &ValueExpressionAST,
+) -> Result<Vec<(PlayerId, i64)>, Interrupt> {
+    recipient_values(
+        host,
+        ctx,
+        amount,
+        players_of(host, ctx, players)?,
+        crate::interp::Referent::Player,
+    )
 }
 
 /// A count as a `usize`: 0 for a value at or below 0.

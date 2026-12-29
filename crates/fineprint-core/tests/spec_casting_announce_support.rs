@@ -269,6 +269,10 @@ pub fn rules(items: &[R]) -> RuleSet {
 /// A target slot spec (one instance of the word "target").
 pub fn slot(min: u64, max: u64, candidates: &[ChoiceTarget]) -> TargetSlotSpec {
     TargetSlotSpec {
+        distinct_groups: false,
+        constraint: None,
+        previous: None,
+        groups: Vec::new(),
         min,
         max,
         candidates: candidates.to_vec(),
@@ -609,6 +613,10 @@ impl CastState for Fake {
                     })
                     .collect();
                 out.push(TargetSlotSpec {
+                    distinct_groups: false,
+                    constraint: None,
+                    previous: None,
+                    groups: Vec::new(),
                     candidates,
                     ..template.clone()
                 });

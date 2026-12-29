@@ -1477,6 +1477,7 @@ fn replay(
     let base = env.base(o(1)).unwrap();
     let counters = env.counters(o(1));
     let mut scratch = Scratch {
+        forbidden_keywords: Vec::new(),
         state: Evaluated {
             characteristics: base.characteristics,
             controller: base.controller,
@@ -1869,6 +1870,7 @@ fn req_layer_002_declared_pt_adjustment() {
     use super::ordering::Scratch;
     use super::pipeline::{Step, declared_pt_adjustment};
     let with_pt = |c: Characteristics, pt: Option<(i64, i64)>| Scratch {
+        forbidden_keywords: Vec::new(),
         state: Evaluated {
             characteristics: c,
             controller: Some(p(1)),
@@ -2013,6 +2015,7 @@ fn req_layer_005_lazy_relation_equals_eager_reference() {
         let mut steps = layer_effects(&r, layer);
         steps.extend(counter_steps(layer, &counters, &env, o(1)));
         let scratch = Scratch {
+            forbidden_keywords: Vec::new(),
             state: Evaluated {
                 characteristics: base,
                 controller: Some(p(1)),

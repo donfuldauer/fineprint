@@ -1,0 +1,28 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+counter_ceiling = { ". this ability can't cause the total number of " ~ kind ~ " counters on " ~ counter_recipient ~ " to be greater than " ~ number }
+bounded_put = { "up to " ~ action_counters ~ " on " ~ counter_recipient ~ counter_ceiling? }
+put = { "put " ~ (bounded_put | numbered_put | (action_counters ~ " on " ~ counter_recipient ~ multiplier?)) ~ (" " ~ scheduled_time)? }
+numbered_put = _{ "a number of " ~ kind ~ " counters " ~ ("equal to " ~ value_of ~ " on " ~ counter_recipient | "on " ~ counter_recipient ~ " equal to " ~ value_of) }
+action_counters = _{ (adjusted_amount | quantity | event_quantity) ~ " " ~ kind ~ " counter" ~ "s"? }
+counter_recipient = { suspended_selection | "each of them" | "each of those creatures" | ("each of " ~ division_limit ~ " " ~ division_objects) | ("each of " ~ &(target_prefix))? ~ subject | "him" | "her" }
+selected_removal = { ("all " ~ ("of the " | "the ")? ~ "counters")
+    | (("any number of " | ("up to " ~ quantity ~ " ")) ~ (kind ~ " " ~ &"counter")? ~ "counter" ~ "s"?)
+    | (quantity ~ " counter" ~ "s"?) }
+remove = { "remove " ~ (all_counters | action_counters | selected_removal) ~ " from " ~ counter_recipient ~ multiplier? ~ (" " ~ scheduled_time)? }
+all_counters = { "all " ~ ("of the " | "the ")? ~ kind ~ " counters" }
+double_counters = { "double the number of " ~ ("each kind of counter" | kind ~ " counters") ~ (" on " ~ counter_recipient | " you have") }
+copy_counters = { "put its counters on " ~ counter_recipient }
+move_counters = { "move " ~ (all_counters | action_counters) ~ " from " ~ counter_recipient ~ " " ~ ("to" | "onto") ~ " " ~ counter_recipient }
+
+// CR 107.1c, 601.2d, 603.3d.
+distribution = { "distribute " ~ number ~ " " ~ kind ~ " counters among " ~ division_limit ~ " " ~ division_objects
+    | damage_source ~ number ~ " damage divided as you choose among " ~ division_limit ~ " " ~ ("targets" | division_objects) }
+division_limit = { "any number of" | "up to " ~ number | number ~ ((", " ~ number){1,7} ~ ", or " ~ number | " or " ~ number)? }
+division_objects = { "other "? ~ "target " ~ filtered_group ~ (" and/or " ~ filtered_group)? }
+
+// Non-targeted placements make their choice on resolution.
+choose_counters = { "put " ~ action_counters ~ " on " ~ article ~ !("target " | "card ") ~ filtered_group ~ " of your choice"?
+    | "distribute " ~ action_counters ~ " among any number of " ~ !("target " | "card ") ~ filtered_group }

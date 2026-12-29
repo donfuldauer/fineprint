@@ -56,6 +56,7 @@
 //! `ORDER_SIMULTANEOUS_TRIGGERS` (CR 101.4c). It asks nothing for a single trigger.
 
 mod delayed;
+pub(crate) use delayed::TURN_SCOPE;
 mod detect;
 mod event;
 mod lookback;
@@ -75,7 +76,7 @@ pub use detect::{
     detect_with_pre_event_memory,
 };
 pub use event::{EventField, TriggerEvent, events_from_batch, events_from_batch_with_lki};
-pub(crate) use event::{PlayerSubject, subject_shape, unattached_event};
+pub(crate) use event::{PlayerSubject, dsl_zone, subject_shape, unattached_event};
 pub use lookback::{LookBackKind, StateView, look_back_kind};
 pub use place::{
     PendingTrigger, PlacementEnv, RemovedReason, RemovedTrigger, StackedTrigger, TriggerOrigin,
@@ -88,4 +89,8 @@ pub use state::StateTriggers;
 #[cfg(doc)]
 use fineprint_dsl::ability::{EventKind, EventMatcher};
 
-pub(crate) use detect::{carry_limits, detect_in_scope, limited_counts};
+/// Maximum waiting trigger count before the live host rejects the batch.
+/// A compressed occurrence needs at most one additional item to signal it.
+pub(crate) const MAX_WAITING_TRIGGERS: usize = 4096;
+
+pub(crate) use detect::{EVENT_AMOUNT, carry_limits, detect_in_scope, limited_counts};

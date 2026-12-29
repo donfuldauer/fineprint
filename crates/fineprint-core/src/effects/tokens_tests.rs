@@ -67,6 +67,7 @@ fn inline(v: Value, count: i64, modifiers: Option<Value>) -> Instruction {
 
 fn copy_of(except: Option<Value>) -> Instruction {
     Instruction::CreateCopyToken {
+        count: None,
         of: objs(),
         except: except.map(map),
     }
@@ -414,6 +415,7 @@ fn property_random_maps_never_panic() {
                 controller: None,
             },
             Instruction::CreateCopyToken {
+                count: None,
                 of: objs(),
                 except: Some(except),
             },
@@ -762,7 +764,10 @@ fn populate_several_asks() {
 // ---------------------------------------------------------------------------------------------
 
 fn amass(n: i64) -> Instruction {
-    Instruction::Amass { n: lit(n) }
+    Instruction::Amass {
+        n: lit(n),
+        subtype: None,
+    }
 }
 
 /// REQ-DSL-010 (CR 701.47a, CR 701.47d): without an Army, a 0/0 black Zombie Army token is
@@ -924,6 +929,8 @@ fn incubate_creates_incubator() {
 fn wrong_family_error_text() {
     let h = THost::new();
     let ins = Instruction::PutCounters {
+        maximum_total: None,
+        divided: None,
         objects: objs(),
         kind: "test.kind".to_owned(),
         count: lit(1),
@@ -951,5 +958,103 @@ fn populate_bad_answer_fails() {
     ) {
         TRun::Failed(e) => assert!(matches!(e, ChoiceError::Invalid { .. }), "{e:?}"),
         other => panic!("expected a failure, got {other:?}"),
+    }
+}
+
+/// REQ-DSL-010, REQ-ING-006. CR 701.47a. A typed instruction creates the
+/// indicated Army, or grants that type to an Army without replacing its other types.
+#[test]
+fn amass_printed_subtypes_are_additive() {
+    let op = |name: &str| Instruction::Amass {
+        n: lit(2),
+        subtype: Some(name.to_owned()),
+    };
+    let (created, result) = tdirect(token_exec, &THost::new(), &ctx1(), &op("Wizard"));
+    result.unwrap();
+    let id = created.tokens()[0];
+    assert_eq!(spec_of(&created, id).front.subtypes, ["Wizard", "Army"]);
+    assert!(created.grant_calls.is_empty());
+    let (updated, result) = tdirect(token_exec, &created, &ctx1(), &op("Warrior"));
+    result.unwrap();
+    assert_eq!(updated.tokens(), [id]);
+    assert_eq!(updated.grant_calls, [(id, "Warrior".to_owned())]);
+    let view = updated.object(id).unwrap();
+    assert!(view.characteristics.subtypes.contains("Wizard"));
+    assert!(view.characteristics.subtypes.contains("Warrior"));
+    assert_eq!(updated.ocount(id, "+1/+1"), 4);
+}
+
+/// REQ-DSL-010. CR 111.3, 608.2h. The token carries the resolved base
+/// characteristics even when the same instruction is used with another X.
+#[test]
+fn inline_token_calculated_bases() {
+    let h = THost::new();
+    let make = inline(
+        json!({"cardTypes":["Creature"],"power":"X",
+        "toughness":{"MATH":{"op":"ADD","lhs":"X","rhs":{"LITERAL":1}}}}),
+        2,
+        None,
+    );
+    let mut ctx = ctx1();
+    for n in [3, 7] {
+        ctx.x = Some(n);
+        let (after, result) = tdirect(token_exec, &h, &ctx, &make);
+        result.unwrap();
+        assert_eq!(after.tokens().len(), 2);
+        for token in after.tokens() {
+            let front = &spec_of(&after, token).front;
+            assert_eq!((front.power, front.toughness), (Some(n), Some(n + 1)));
+        }
+    }
+    for bad in [
+        json!({"LITERAL":1,"extra":2}),
+        json!({"MATH":{"op":"ADD","lhs":"X"}}),
+        json!("x"),
+    ] {
+        let invalid = inline(
+            json!({"cardTypes":["Creature"],"power":bad,"toughness":1}),
+            2,
+            None,
+        );
+        let (after, result) = tdirect(token_exec, &h, &ctx, &invalid);
+        assert!(result.is_err());
+        assert!(after.tokens().is_empty());
+    }
+}
+
+#[test]
+fn req_dsl_010_copy_token_count_batches_and_bounds() {
+    let mut h = THost::new();
+    let a = h.creature(1);
+    let b = h.creature(2);
+    let ctx = ctx_refs(
+        1,
+        vec![
+            Referent::Object(b),
+            Referent::Object(a),
+            Referent::Object(b),
+        ],
+    );
+    let mut copies = copy_of(None);
+    for n in [2, 0, -1, 2049, 4097] {
+        let Instruction::CreateCopyToken { count, .. } = &mut copies else {
+            unreachable!()
+        };
+        *count = Some(lit(n));
+        let (after, r) = tdirect(token_exec, &h, &ctx, &copies);
+        if n == 2 {
+            r.unwrap();
+            assert_eq!(after.submitted().len(), 1);
+            assert_eq!(after.tokens().len(), 4);
+            assert_eq!(
+                after.copy_calls.iter().map(|c| c.0).collect::<Vec<_>>(),
+                vec![a, a, b, b]
+            );
+        } else {
+            assert_eq!(r.is_err(), n > 0);
+            assert!(after.tokens().is_empty());
+            assert!(after.copy_calls.is_empty());
+            assert!(after.submitted().is_empty());
+        }
     }
 }

@@ -593,6 +593,9 @@ const fn sacrifice_self() -> Instruction {
 /// `MOVE{objects, toZone}`.
 const fn move_to(objects: ObjectSelectorAST, to_zone: Zone) -> Instruction {
     Instruction::Move {
+        attached_to: None,
+        entry_counters: None,
+        attacking: None,
         objects,
         to_zone,
         position: None,
@@ -607,6 +610,8 @@ const fn move_to(objects: ObjectSelectorAST, to_zone: Zone) -> Instruction {
 /// `PUT_COUNTERS{objects: SELF, kind, count: 1}`.
 fn put_one_on_self(kind: &str) -> Instruction {
     Instruction::PutCounters {
+        maximum_total: None,
+        divided: None,
         objects: self_ref(),
         kind: kind.to_owned(),
         count: literal(1),
@@ -625,6 +630,11 @@ fn remove_one_from_self(kind: &str) -> Instruction {
 /// "Unless you pay `cost`, `body`": `UNLESS{payer: CONTROLLER, cost: [cost], body}`.
 fn unless_you_pay(cost: CostAST, body: Vec<Instruction>) -> Instruction {
     Instruction::Unless {
+        mandatory: None,
+        first_payer: None,
+        cost_x: None,
+        unpaid_bind: None,
+        if_paid: None,
         payer: controller(),
         cost: vec![cost],
         body,
@@ -646,6 +656,15 @@ const fn discard_self() -> CostAST {
 fn search_to_hand(selector: ObjectSelectorAST) -> Vec<Instruction> {
     vec![
         Instruction::SearchLibrary {
+            different_names: None,
+            remainder_zone: None,
+            split_chooser: None,
+            shuffle_first: None,
+            include_graveyard: None,
+            include_hand: None,
+            under_control_of: None,
+            tapped: None,
+            reveal: None,
             player: controller(),
             selector,
             count: literal(1),
@@ -672,6 +691,8 @@ fn activated(
         timing,
         limits: None,
         activate_only_if: None,
+        activation_price: None,
+        activators: None,
         is_loyalty: None,
         targets: None,
         modes: None,
@@ -682,6 +703,15 @@ fn activated(
 /// One target slot 0 (min 1, max 1) over `selector`.
 fn one_target(selector: ObjectSelectorAST) -> Option<Vec<TargetSlotAST>> {
     Some(vec![TargetSlotAST {
+        x_bound: None,
+        single_graveyard: None,
+        per_opponent: None,
+        group: None,
+        total: None,
+        previous: None,
+        stack_kind: None,
+        stack_targets: None,
+        if_cost: None,
         slot: 0,
         selector,
         min: 1,
@@ -1187,6 +1217,9 @@ fn expand_ninjutsu(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         ]))),
     });
     let enter = Instruction::Move {
+        attached_to: None,
+        entry_counters: None,
+        attacking: None,
         objects: self_ref(),
         to_zone: Zone::Battlefield,
         position: None,
@@ -1587,15 +1620,19 @@ fn expand_epic(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         lock_affected_set: None,
     };
     let k1 = Instruction::CreateDelayedTrigger {
+        targets: None,
         trigger: your_upkeep(),
         effect: vec![Instruction::CopySpellOrAbility {
             objects: ObjectSelectorAST::Ref(ReferenceAST::Bound {
                 var: EPIC_VAR.to_owned(),
             }),
             new_targets: Some(true),
+            copier: None,
         }],
         captures: Some(BTreeMap::from([(EPIC_VAR.to_owned(), self_ref())])),
         one_shot: false,
+        this_turn: None,
+        duration: None,
     };
     let spell = |n: usize, i: Instruction| {
         AbilityAST::Spell(SpellAbilityAST {
@@ -1629,7 +1666,15 @@ const SUSPEND: KeywordMacro = KeywordMacro {
     name: "Suspend",
     cr_ref: "702.62",
     cr_rules: &["702.62a", "702.62b", "702.62c", "702.62d"],
-    params: &[N_PARAM, COST_PARAM],
+    params: &[
+        N_PARAM,
+        COST_PARAM,
+        ParamSpec {
+            name: "counterCountFromX",
+            kind: ParamKind::Flag,
+            required: false,
+        },
+    ],
     multiplicity: Multiplicity::Independent,
     expand: expand_suspend,
 };
@@ -1638,18 +1683,28 @@ const SUSPEND: KeywordMacro = KeywordMacro {
 fn expand_suspend(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     let n = count_n(a)?;
     let cost = cost_param(a)?;
-    let action = special_action(
-        a,
-        "SUSPEND",
-        &cost,
-        Zone::Hand,
-        "INSTANT",
-        vec![
-            ("ifCouldBeginToCast", Value::Bool(true)),
-            (COUNTER_KIND, Value::String(TIME.to_owned())),
-            (COUNTER_COUNT, Value::from(n)),
-        ],
-    )?;
+    // CR 107.3, 702.62a. For a variable count, n is the
+    // positive lower bound on the same X paid in the mana cost.
+    let count = if a.flag("counterCountFromX")? == Some(true) {
+        use fineprint_dsl::mana::{ManaSymbol, Variable};
+        if !matches!(&cost, CostAST::PayMana { mana }
+            if mana.symbols().contains(&ManaSymbol::Variable(Variable::X)))
+        {
+            return Err(a.bad(COST, "a variable time count requires an X mana cost"));
+        }
+        Value::String("X".into())
+    } else {
+        Value::from(n)
+    };
+    let mut values = vec![
+        ("ifCouldBeginToCast", Value::Bool(true)),
+        (COUNTER_KIND, Value::String(TIME.to_owned())),
+        (COUNTER_COUNT, count),
+    ];
+    if a.flag("counterCountFromX")? == Some(true) {
+        values.push(("minimumX", Value::from(n)));
+    }
+    let action = special_action(a, "SUSPEND", &cost, Zone::Hand, "INSTANT", values)?;
     let grant = keyword_rule(
         a,
         RuleKind::AltCostGrant,
@@ -1671,6 +1726,12 @@ fn expand_suspend(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         last_counter_removed(TIME),
         Some(self_in(Zone::Exile)),
         vec![Instruction::CastFrom {
+            max_spells: None,
+            max_mana_value: None,
+            offer: None,
+            spell_filter: None,
+            exile_on_graveyard: None,
+            spend_as: None,
             objects: self_ref(),
             without_paying: Some(true),
             alt_cost: None,
@@ -1928,12 +1989,21 @@ fn expand_ripple(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             choice: None,
         },
         Instruction::CastFrom {
+            max_spells: None,
+            max_mana_value: None,
+            offer: None,
+            spell_filter: None,
+            exile_on_graveyard: None,
+            spend_as: None,
             objects: revealed_in_library(),
             without_paying: Some(true),
             alt_cost: None,
             transformed: None,
         },
         Instruction::Move {
+            attached_to: None,
+            entry_counters: None,
+            attacking: None,
             objects: revealed_in_library(),
             to_zone: Zone::Library,
             position: Some(Position::Bottom),

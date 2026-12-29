@@ -408,7 +408,7 @@ impl InterpEnv for SHost {
     /// What `object` is attached to, from the real permanents container.
     fn attached_to(&self, object: ObjectId) -> Option<Referent> {
         self.h.permanents.attached_to(object).map(|t| match t {
-            AttachTarget::Permanent(o) => Referent::Object(o),
+            AttachTarget::Permanent(o) | AttachTarget::Card(o) => Referent::Object(o),
             AttachTarget::Player(p) => Referent::Player(p),
         })
     }

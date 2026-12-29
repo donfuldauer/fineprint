@@ -19026,3 +19026,103 @@ The first two are accepted because the game state doesn't say which mode, text o
 - *Sampling the pairs of child and parent cards.* A child game numbers the library cards from top to bottom, so in a fork inside it the real pairs tell the hidden order of the library around it, in the save and the checkpoint. `main` has this leak too. Pairing the cards in the order of the sampled library removes it. But where a public card had gone to a graveyard before the child game, it made the checkpoint of the fork differ in 16 comparisons in which `main` had equal ones, because the sampled library then follows the graveyard. This change must not add such a difference. Left to #494.
 - *The full digest in the key and the save of a determinized fork*, with an exception for modes: then two forks that go on differently have different keys. This was built first. But it also told apart forks that differ in the cards which a delayed trigger captured in another player's hand, in a text that depended on that hand, and in the order of two activated abilities, where `main` doesn't.
 - *Setting `hidden` on requests like a search:* the flag means that the choice itself is secret, its size included, and views, events and clients read it. The fork doesn't need it any more.
+
+## Card ingestion and live mana costs (REQ-ING-006, REQ-ING-008)
+
+A grammar match may use a fixed mana operation when the live adapter supports the
+cost and output. Keep the native requirement in the report and preserve registration
+and scenario checks. Support fixed mana, one selected sacrifice or discard, and positive life
+payment, including reusable sources. An input must already be in the pool, and the preview evaluates it with
+the same spending restrictions as activation. A source cannot pay with its own
+future output. The former negative cases for these combinations become live
+payment tests. Variable and unpayable combinations remain negative controls.
+
+Only plain tap choices can expand to separate output actions. The shared tap
+cost makes the alternatives exclusive. Text with restrictions or shared limits
+requires a richer representation and stays unresolved. Predefined token tags
+and ability-word metadata require corroborating text. Other unknown keywords
+still prevent promotion. All test data in the repository remains synthetic.
+
+Under CR 903.4 the color selected for a generic choice is distinct from a
+printed mana symbol. The native producer accepts one uppercase chosenColor
+as an alternative to mana. Mixed, repeated or invalid choices fail validation.
+This keeps printed-symbol identity checks intact. Supplementary triggers use
+the command zone. For bonuses conditional on controlling a matching permanent,
+the layer adapter evaluates the control and type predicate against the existing
+count pass before installing the layer 6 or 7c effects. The source is checked
+again even when its condition was false on the prior pass.
+
+For CR 111 and 114, keep token and emblem layout labels separate from
+characteristics. Preserve the normalized source words, then join the compound
+creature subtype at definition construction. CR 605.1a excludes loyalty
+abilities from immediate mana resolution. Their mana instruction runs on the
+stack. As-entry color and card-name choices use the public choice protocol
+and store typed values on the new object.
+
+## Imported alternate characteristics and live rule checks
+
+Grammar 10 compares split halves against the combined mana value and flip
+and transform faces against the front value. Modal faces keep independent
+costs. Unconditional devoid removes colors while preserving mana symbols for
+identity. The importer derives the prototype cost and stats from the typed
+keyword. A cast selects the corresponding cost and the permanent retains
+the selected stats. The original characteristics apply outside the stack
+and battlefield. Registration exercises both casts of split and prototype
+definitions. Back-face abilities are checked in the matching battlefield state.
+
+The host checks the counter prohibition when the effect resolves. A protected
+spell remains a legal target. The guard lists the instruction handler as a
+reader of that specific rule kind. Filter lands may offer alternative outputs
+when every choice pays the same fixed mana and tap cost. The parser still
+rejects unsupported limits or spending restrictions on those choices.
+
+The leader validator compares Partner variants. The pregame host handles
+hidden agendas. The importer requires a complete printed marker for either.
+Named partners need an additional triggered search and stay unsupported.
+
+## Card instruction and host contract extensions
+
+The parser and the game host share the typed instructions in the DSL.
+Keep the contract changes and the migration of existing callers together
+on the integration branch. The implementation and corpus checks follow
+before that branch reaches main. See the additions to
+contracts/CHANGE_REQUESTS.md starting at CR-113.
+
+Optional fields preserve the prior encoding when no new value is supplied.
+Rust consumers that construct records directly or exhaustively match the
+affected enums need to update their source. Include those updates with
+the interface changes. A decoder accepting a new operation provides no
+evidence about its behavior in a match. Keep the support label tied to
+the engine and the tests run for that definition.
+
+## Measuring support across an imported catalog
+
+Count one source identity per record with a legal or restricted format
+when reporting playable coverage. Use the same identities before and
+after a change. Report records without a definition separately from
+partial definitions and rejected registrations. Keep a missing action,
+cost or choice visible even when the remaining text can be parsed.
+
+A generated trial can exercise registration and a path through the game.
+A single successful path cannot establish every alternative, interaction
+or timing condition. Only a passing suite applied through the override
+API can promote a card to verified. Keep the catalog, reports and any
+tests derived from it outside the repository. Use synthetic definitions
+for regression tests.
+
+## Shared Lumen deck import and local editing
+
+Both clients use the same Rust reader for text, CSV, XML and JSON.
+The csv and roxmltree libraries handle quoting and XML structure. The
+reader rejects XML with a DTD and limits file size, node and card counts,
+and the number of diagnostics. It looks up cards in the loaded collection
+without contacting any deck service. Unknown or ambiguous cards block the
+import. The preview explains printing substitutions and inferred sideboards.
+If the list names a companion and also includes it in the sideboard, the
+sideboard quantity takes precedence. Commanders count toward the main deck.
+
+The editor validates drafts against the chosen format before saving or
+playing. Local changes are separate from the bundled decks and belong to
+one collection and format. Both hosts keep the pending match frame intact
+during validation. See the [deck import guide](../clients/decklist/README.md)
+for supported formats and limitations.

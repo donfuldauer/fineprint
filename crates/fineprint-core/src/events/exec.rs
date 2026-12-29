@@ -705,6 +705,15 @@ impl EventContext<'_> {
             }
             self.permanents.leave(moved.old)?;
         }
+        // CR 400.7, 701.3d. Attachment is to this object, not the card's
+        // next incarnation. Publish the same unattachment as for a permanent.
+        if matches!(moved.from, ZoneId::Graveyard(_)) {
+            let host = AttachTarget::Card(moved.old);
+            for attachment in self.permanents.attachments_of(host) {
+                self.permanents.detach(attachment)?;
+                unattached.push(UnattachRecord { attachment, host });
+            }
+        }
         if moved.to == ZoneId::Battlefield {
             let controller = self
                 .zones
@@ -1017,6 +1026,15 @@ impl EventContext<'_> {
         self.require_permanent(attachment)?;
         match target {
             AttachTarget::Permanent(host) => self.require_permanent(host)?,
+            AttachTarget::Card(host) => {
+                if !self
+                    .zones
+                    .object(host)
+                    .is_some_and(|card| matches!(card.zone, ZoneId::Graveyard(_)))
+                {
+                    return Err(EventError::UnknownObject(host));
+                }
+            }
             AttachTarget::Player(p) => self.require_player(p)?,
         }
         let previous = self.permanents.attached_to(attachment);

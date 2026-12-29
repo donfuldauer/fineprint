@@ -274,6 +274,10 @@ impl Toy {
 
 fn spec(min: u64, max: u64, candidates: Vec<ChoiceTarget>) -> TargetSlotSpec {
     TargetSlotSpec {
+        distinct_groups: false,
+        constraint: None,
+        previous: None,
+        groups: Vec::new(),
         min,
         max,
         candidates,
@@ -1318,6 +1322,7 @@ fn req_cast_001_default_of_the_costs_follows_the_hint_of_the_host() {
                 let hints = CostHints {
                     entwine: Some("all".into()),
                     default: Some(default),
+                    additional: None,
                 };
                 announce_with(s, ctx, &spell(), &hints)
             };
@@ -2824,5 +2829,63 @@ fn req_cast_001_division_representation() {
             ChoiceOptions::Enumerated(vec![ChoiceOption::Object(o(20))]),
             "total {total}"
         );
+    }
+}
+
+/// REQ-CAST-001. The default must pick a complete legal group even
+/// when object IDs from separate graveyards are interleaved.
+#[test]
+fn req_cast_001_single_graveyard_choices() {
+    let mut toy = Toy::new().slot(2, 3, vec![to(20), to(21), to(22), to(23)]);
+    toy.base_slots[0].groups = vec![vec![to(21), to(23)], vec![to(20), to(22)]];
+    let r = pending(&toy, &spell(), &[]);
+    assert_eq!(r.max, 2);
+    assert_eq!(
+        r.default_on_timeout,
+        select_targets(vec![vec![to(20), to(22)]])
+    );
+    assert!(
+        r.validate(&select_targets(vec![vec![to(20), to(21)]]))
+            .is_err()
+    );
+    let (_, result) = done(
+        &toy,
+        &spell(),
+        &[select_targets(vec![vec![to(21), to(23)]])],
+    );
+    assert_eq!(announced(result).targets, vec![vec![to(21), to(23)]]);
+    toy.base_slots[0].candidates = vec![to(21), to(22), to(23)];
+    let r = pending(&toy, &spell(), &[]);
+    assert_eq!(
+        r.default_on_timeout,
+        select_targets(vec![vec![to(21), to(23)]])
+    );
+    let ChoicePayload::ChooseTargets { slots, .. } = r.payload else {
+        panic!()
+    };
+    assert_eq!(slots[0].legal, vec![to(21), to(23)]);
+}
+
+/// REQ-CAST-001. CR 115.1, 702.11d. Being a spell or an ability
+/// matters only when a target would be selected.
+#[test]
+fn req_cast_001_hexproof_observes_the_targeting_stack_kind() {
+    for (kind, blocked, permitted) in [
+        ("ABILITY", ability(), spell()),
+        ("SPELL", spell(), ability()),
+    ] {
+        let restriction = targeting(1, 1, "HEXPROOF", to(20))
+            .with("sources", "OPPONENTS")
+            .with("sourceKind", kind);
+        let toy = Toy::new().with_rules(&[restriction]);
+        assert_eq!(legal_single(toy.clone(), &blocked, vec![to(20)]), NONE);
+        assert_eq!(
+            legal_single(toy.clone(), &permitted, vec![to(20)]),
+            vec![to(20)]
+        );
+        for req in [blocked, permitted] {
+            let (_, out) = done(&toy, &req, &[]);
+            assert!(announced(out).targets.is_empty());
+        }
     }
 }

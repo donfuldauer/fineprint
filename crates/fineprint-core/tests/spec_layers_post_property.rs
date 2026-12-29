@@ -52,7 +52,9 @@ impl Spec {
     fn applies(&self, p: PlayerId, players: &[PlayerId]) -> bool {
         match &self.scope {
             Scope::Fixed(ps) => ps.contains(&p),
-            Scope::Sel(s) => players.contains(&p) && selector_matches(s, self.controller, p),
+            Scope::Sel(s) => {
+                players.contains(&p) && selector_matches(s, self.controller, p, players)
+            }
         }
     }
 

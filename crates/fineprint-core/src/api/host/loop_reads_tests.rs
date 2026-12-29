@@ -135,11 +135,14 @@ fn req_loop_001_predicates_that_read() {
     rows(f, PLAYER, table);
     let table = r#"
         wascast {"pred":"WAS_CAST"}
+        damage_turn {"pred":"DAMAGE_THIS_TURN","role":"RECEIVED"}
         sameas {"pred":"SAME_AS","ref":"CHOSEN","key":"k"}
+        shares {"pred":"SHARES","attr":"COLOR","with":{"ref":"CHOSEN","key":"k"}}
     "#;
     fixed(f, true, table);
     let table = r#"
         sameas {"pred":"SAME_AS","ref":"SELF"}
+        shares {"pred":"SHARES","attr":"CARD_TYPE","with":{"ref":"SELF"}}
         keyword {"pred":"HAS_KEYWORD","keyword":"FLYING"}
         designation {"pred":"HAS_DESIGNATION","kind":"charge"}
         text {"pred":"TEXT_TOKEN_MATCH","textToken":"t","value":"charge"}
@@ -307,17 +310,23 @@ fn req_loop_001_instructions_that_read() {
         put_count {"op":"PUT_COUNTERS","objects":<me>,"kind":"z","count":@}
         remove_count {"op":"REMOVE_COUNTERS","objects":<me>,"kind":"z","count":@}
         damage_amount {"op":"DEAL_DAMAGE","source":<me>,"recipients":<me>,"amount":@}
+        grouped_amount {"op":"DEAL_DAMAGE_GROUP","body":[{"op":"DEAL_DAMAGE","source":<me>,"recipients":<you>,"amount":<1>},{"op":"DEAL_DAMAGE","source":<me>,"recipients":<me>,"amount":@}]}
         repeat_times {"op":"REPEAT","times":@,"body":<do>}
+        repeat_local {"op":"REPEAT","times":<1>,"withX":@,"body":<do>}
     "#;
     rows(f, VALUE, table);
     let table = r#"
         put_objects {"op":"PUT_COUNTERS","objects":@,"kind":"z","count":<1>}
         remove_objects {"op":"REMOVE_COUNTERS","objects":@,"kind":"z","count":<1>}
         move_objects {"op":"MOVE","objects":@,"toZone":"EXILE"}
+        move_host {"op":"MOVE","objects":<me>,"toZone":"BATTLEFIELD","attachedTo":@}
         damage_source {"op":"DEAL_DAMAGE","source":@,"recipients":<me>,"amount":<1>}
         damage_recipients {"op":"DEAL_DAMAGE","source":<me>,"recipients":@,"amount":<1>}
         destroy_objects {"op":"DESTROY","objects":@}
         regenerate_objects {"op":"REGENERATE","objects":@}
+        withdraw_objects {"op":"REMOVE_FROM_COMBAT","objects":@}
+        block_objects {"op":"BECOME_BLOCKED","objects":@}
+         sticker_objects {"op":"PUT_STICKER","objects":@}
         tap_objects {"op":"TAP_OR_UNTAP","objects":@,"action":"TAP"}
         foreach_iter {"op":"FOR_EACH","iterator":@,"bind":"$a","body":<do>}
     "#;
@@ -347,12 +356,12 @@ fn req_loop_001_instructions_that_read() {
     "#;
     fixed(f, true, table);
 
-    let by_parts = "DRAW MILL MOVE DEAL_DAMAGE GAIN_LIFE LOSE_LIFE DESTROY REGENERATE PUT_COUNTERS
+    let by_parts = "DRAW MILL MOVE DEAL_DAMAGE DEAL_DAMAGE_GROUP GAIN_LIFE LOSE_LIFE DESTROY REGENERATE REMOVE_FROM_COMBAT BECOME_BLOCKED PUT_STICKER PUT_COUNTERS
         REMOVE_COUNTERS TAP_OR_UNTAP IF FOR_EACH REPEAT";
     let on_objects = "REVEAL COUNTER_SPELL COPY_SPELL_OR_ABILITY CHANGE_TARGETS CAST_FROM TRANSFORM
         CONVERT TURN_FACE_UP TURN_FACE_DOWN PHASE_OUT GOAD MELD MANIFEST CLOAK EXPLORE CONNIVE";
     let of_a_number = "AMASS INCUBATE EMPOWER_ALLY DISCOVER BLIGHT";
-    let alone = "PROLIFERATE POPULATE VENTURE RING_TEMPTS";
+    let alone = "PROLIFERATE POPULATE VENTURE RING_TEMPTS CHAOS_ENSUES";
     let others = r#"
         DISCARD "player":<you>,"count":<1>
         SEARCH_LIBRARY "player":<you>,"selector":{"zones":["LIBRARY"]},"count":<1>,"toZone":"HAND"
@@ -364,9 +373,14 @@ fn req_loop_001_instructions_that_read() {
         FIGHT "first":<me>,"second":<me>
         BITE "source":<me>,"target":<me>
         SET_LIFE "player":<you>,"amount":<1>
+        EXCHANGE_LIFE "first":<you>,"second":<you>
+        CREATE_EMBLEM "player":<you>,"abilities":[{"kind":"TRIGGERED","abilityId":"listen","functionsIn":["COMMAND"],"trigger":{"mode":"EVENT","event":{"kind":"DIES"}},"effect":<do>}]
         PREVENT "duration":<end>
+        REDIRECT_DAMAGE "from":<me>,"to":<you>,"duration":<end>
         SACRIFICE "player":<you>,"selector":<all>,"count":<1>
         MOVE_COUNTERS "from":<me>,"to":<me>,"kind":"z","count":<1>
+        COPY_COUNTERS "objects":<me>
+        REMOVE_SELECTED_COUNTERS "objects":<me>
         CREATE_TOKEN "tokenDef":"test.token","count":<1>
         CREATE_PREDEFINED_TOKEN "kind":"test"
         CREATE_COPY_TOKEN "of":<me>
@@ -387,6 +401,11 @@ fn req_loop_001_instructions_that_read() {
         VOTE "voters":<everyone>,"choice":{"chooser":<you>,"kind":"OBJECTS","min":<1>,"max":<1>},"store":"test.votes"
         REMEMBER "key":"test.key","into":"MEMORY","value":<1>
         NATIVE_EFFECT "id":"native.turn.end_turn","version":1,"params":{}
+        FOLLOW_DAMAGE "bind":"$dealt","body":[{"op":"DEAL_DAMAGE","source":<me>,"recipients":<you>,"amount":<1>},{"op":"DRAW","player":<you>,"count":<1>}]
+        FOLLOW_MOVE "bind":"$after","body":[{"op":"MILL","player":<you>,"count":<1>},{"op":"MOVE","objects":{"ref":"BOUND","var":"$after"},"toZone":"EXILE"}]
+        RANDOM_TRIAL "player":<you>,"action":"ROLL_DIE"
+        LIBRARY_UNTIL "player":<you>,"filter":{"pred":"IS_LAND"},"body":<do>
+        CHOOSE_FROM "choice":{"kind":"OBJECTS","chooser":<you>,"candidates":{"SELECTOR":<me>},"min":<1>,"max":<1>},"bind":"$group","body":<do>
     "#;
     words(f, true, r#"{"op":"@","objects":<me>}"#, on_objects);
     words(f, true, r#"{"op":"@","n":<1>}"#, of_a_number);

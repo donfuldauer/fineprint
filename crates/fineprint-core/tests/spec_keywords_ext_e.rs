@@ -132,7 +132,7 @@ const TABLE: [Row; 17] = [
     Row {
         id: "POWER_UP",
         cr_ref: "702.193",
-        params: &[("cost", true)],
+        params: &[("cost", true), ("ability", false)],
         kinds: &[A],
         redundant: false,
     },
@@ -285,6 +285,12 @@ fn required_params(row: &Row) -> Option<BTreeMap<String, Value>> {
 
 /// Every declared param of `row` with a valid value.
 fn all_params(row: &Row) -> BTreeMap<String, Value> {
+    if row.id == "POWER_UP" {
+        let cost = cost_a();
+        let body =
+            json!({"kind":"ACTIVATED","abilityId":"test.power","cost":[cost],"effect":effect_a()});
+        return map(&[("cost", cost), ("ability", body)]);
+    }
     row.params
         .iter()
         .map(|(n, _)| ((*n).to_owned(), valid(n)))

@@ -40,7 +40,9 @@
 //!   unsigned integer, or a `"notAlone"` that is not `true`, makes the whole entry ignored.
 //! - `ATTACK_REQUIREMENT`: "the selected creatures attack [the selected targets] if able": one
 //!   requirement per selected creature, obeyed iff the creature is declared (attacking a
-//!   selected target when `"attackTarget"` is present).
+//!   selected target when `"attackTarget"` is present). With `"perDeclaration":true`, one
+//!   requirement for the whole declaration, obeyed if at least one selected attacker
+//!   attacks a selected target. Incompatible with `"goaded"`.
 //! - `ATTACK_COST`: "the selected creatures can't attack [the selected targets] unless their
 //!   controller pays the cost": the cost list once per matching declared attacker. `"per"` is
 //!   `"EACH_ATTACKER"`, the only value; any other value or none is read as `"EACH_ATTACKER"`.
@@ -48,12 +50,16 @@
 //!   the player instead (CR 508.1g) and never gates an attack; see
 //!   [`AttackState::offer_optional_cost`].
 //! - `ATTACK_AS_THOUGH`: `"ignore": "DEFENDER"` removes the CR 702.3b bar from the selected
-//!   creatures; any other value does nothing.
+//!   creatures. `"ignore":"SUMMONING_SICKNESS"` removes the CR 302.6 bar only for
+//!   this declaration. Other values do nothing.
 //!
 //! Unknown keys are ignored; nothing in a param ever panics.
 //!
 //! # Requirements and the maximum (CR 508.1d, 701.15)
 //!
+//! An `ATTACK_REQUIREMENT` with `"goaded": true` and an `"attackers"` selector contributes
+//! its controller to each selected creature's set of goaders, instead of an ordinary
+//! requirement. Multiple such entries from that player count only once (CR 701.15b-d).
 //! The score unit is one requirement per creature: each `ATTACK_REQUIREMENT` entry selecting it,
 //! and for each player goading it two requirements: "attacks each combat if able" (obeyed iff
 //! declared) and "attacks a player other than that goader if able" (obeyed iff declared
@@ -329,6 +335,8 @@ struct Model<'h> {
     restrictions: Vec<Restriction<'h>>,
     /// The applicable requirements, in application order.
     requirements: Vec<&'h RuleEntry>,
+    /// Requirements that reward the first qualifying attacker only.
+    group_requirements: Vec<&'h RuleEntry>,
     /// The applicable attack costs with a cost list, in application order.
     costs: Vec<&'h RuleEntry>,
     /// The optional ones (CR 508.1g), which gate nothing.
@@ -376,22 +384,26 @@ impl<'h> Model<'h> {
             };
             candidates.insert(c.id, merged);
         }
-        let as_though: Vec<&RuleEntry> = rules
-            .applying(RuleKind::AttackAsThough, attacker)
-            .filter(|e| {
-                e.modification.params.get(IGNORE).and_then(Value::as_str) == Some(IGNORE_DEFENDER)
+        let as_though: Vec<&RuleEntry> =
+            rules.applying(RuleKind::AttackAsThough, attacker).collect();
+        let ignores = |id, restriction| {
+            as_though.iter().any(|e| {
+                e.modification.params.get(IGNORE).and_then(Value::as_str) == Some(restriction)
+                    && selects_attacker(host, e, id)
             })
-            .collect();
+        };
         let eligible = candidates
             .values()
             .filter(|c| {
                 // CR 508.1a, 302.6: untapped, not a battle, haste or continuous control.
-                let basic =
-                    !c.tapped && !c.is_battle && (c.has_haste || c.controlled_since_turn_began);
+                let basic = !c.tapped
+                    && !c.is_battle
+                    && (c.has_haste
+                        || c.controlled_since_turn_began
+                        || ignores(c.id, "SUMMONING_SICKNESS"));
                 // CR 702.3b: defender can't attack, unless an effect lets it attack as though
                 // it didn't have defender.
-                let defender_ok =
-                    !c.has_defender || as_though.iter().any(|e| selects_attacker(host, e, c.id));
+                let defender_ok = !c.has_defender || ignores(c.id, IGNORE_DEFENDER);
                 basic && defender_ok
             })
             .map(|c| c.id)
@@ -419,12 +431,28 @@ impl<'h> Model<'h> {
             .applying(RuleKind::AttackRestriction, attacker)
             .filter_map(Restriction::parse)
             .collect();
-        let requirements = rules
+        let (group_requirements, requirements) = rules
             .applying(RuleKind::AttackRequirement, attacker)
-            .collect();
+            .filter(|e| {
+                let p = &e.modification.params;
+                p.get("perDeclaration")
+                    .is_none_or(|value| value == true && !p.contains_key("goaded"))
+            })
+            .partition(|e| e.modification.params.contains_key("perDeclaration"));
         let (optional_costs, costs) = rules
             .applying(RuleKind::AttackCost, attacker)
-            .filter(|e| e.modification.cost.as_ref().is_some_and(|c| !c.is_empty()))
+            .filter(|e| {
+                let m = &e.modification;
+                m.cost.as_ref().is_some_and(|c| !c.is_empty())
+                    || m.cost.is_none()
+                        && m.params.get(OPTIONAL) == Some(&Value::Bool(true))
+                        && m.params.get("keyword").is_some_and(|v| v == "EXERT")
+                        && match (m.params.get("linkId"), m.params.get("standalone")) {
+                            (Some(Value::String(link)), None) => !link.is_empty(),
+                            (None, Some(Value::Bool(true))) => true,
+                            _ => false,
+                        }
+            })
             .partition(|e| e.modification.params.get(OPTIONAL) == Some(&Value::Bool(true)));
         Model {
             host,
@@ -433,6 +461,7 @@ impl<'h> Model<'h> {
             targets,
             restrictions,
             requirements,
+            group_requirements,
             costs,
             optional_costs,
         }
@@ -484,26 +513,47 @@ impl<'h> Model<'h> {
 
     /// The scorer of `creature`'s requirements (CR 508.1d, 701.15b-d).
     fn scorer(&self, creature: ObjectId) -> Scorer<'_, 'h> {
-        let selecting = self
-            .requirements
-            .iter()
-            .copied()
-            .filter(|e| selects_attacker(self.host, e, creature))
-            .collect();
+        let mut goaders = self.host.goaded_by(creature);
+        let mut selecting = Vec::new();
+        for &entry in &self.requirements {
+            if !selects_attacker(self.host, entry, creature) {
+                continue;
+            }
+            let params = &entry.modification.params;
+            match params.get("goaded") {
+                None => selecting.push(entry),
+                Some(Value::Bool(true)) if params.contains_key("attackers") => {
+                    goaders.insert(entry.controller);
+                }
+                _ => (),
+            }
+        }
         Scorer {
             model: self,
             creature,
             selecting,
-            goaders: self.host.goaded_by(creature),
+            goaders,
         }
     }
 
     /// The number of requirements `declaration` obeys.
     fn obeyed(&self, declaration: &Declaration) -> u64 {
+        let groups = self
+            .group_requirements
+            .iter()
+            .filter(|e| {
+                declaration.iter().any(|(&c, &t)| {
+                    selects_attacker(self.host, e, c) && selects_target(self.host, e, c, t)
+                })
+            })
+            .count();
         declaration
             .iter()
             .map(|(&c, &t)| self.scorer(c).score(t))
-            .fold(0, u64::saturating_add)
+            .fold(
+                u64::try_from(groups).unwrap_or(u64::MAX),
+                u64::saturating_add,
+            )
     }
 
     /// CR 508.1c: the first disobeyed restriction in application order.
@@ -589,7 +639,8 @@ const NA_MANY: u32 = 3;
 
 /// How one option of a creature changes the solver state: for each binding limit whether it
 /// counts, then for each `"notAlone"` restriction whether it is counted and selected.
-type Signature = (Vec<bool>, Vec<(bool, bool)>);
+/// The final component records which declaration-wide requirements this choice satisfies.
+type Signature = (Vec<bool>, Vec<(bool, bool)>, Vec<bool>);
 
 /// CR 508.1d: the exact maximum of the requirements obeyed over every declaration that
 /// disobeys no restriction and needs no cost (dynamic programme, see the module doc).
@@ -619,7 +670,8 @@ fn solve_max(model: &Model<'_>) -> u64 {
         }
     }
 
-    let start: Vec<u32> = vec![0; limits.len() + alones.len()];
+    let group_start = limits.len() + alones.len();
+    let start: Vec<u32> = vec![0; group_start + model.group_requirements.len()];
     let mut states: BTreeMap<Vec<u32>, u64> = BTreeMap::new();
     states.insert(start, 0);
     for &c in &creatures {
@@ -629,6 +681,7 @@ fn solve_max(model: &Model<'_>) -> u64 {
             (
                 vec![false; limits.len()],
                 vec![(false, false); alones.len()],
+                vec![false; model.group_requirements.len()],
             ),
             0,
         );
@@ -647,6 +700,11 @@ fn solve_max(model: &Model<'_>) -> u64 {
                     .iter()
                     .map(|e| (selects_target(host, e, c, t), selects_attacker(host, e, c)))
                     .collect(),
+                model
+                    .group_requirements
+                    .iter()
+                    .map(|e| selects_attacker(host, e, c) && selects_target(host, e, c, t))
+                    .collect(),
             );
             let score = scorer.score(t);
             let best = options.entry(sig).or_insert(0);
@@ -654,7 +712,7 @@ fn solve_max(model: &Model<'_>) -> u64 {
         }
         let mut next: BTreeMap<Vec<u32>, u64> = BTreeMap::new();
         for (state, &value) in &states {
-            'option: for ((counts, alone), &score) in &options {
+            'option: for ((counts, alone, groups), &score) in &options {
                 let mut s = state.clone();
                 for (k, &member) in counts.iter().enumerate() {
                     if member {
@@ -675,7 +733,13 @@ fn solve_max(model: &Model<'_>) -> u64 {
                         };
                     }
                 }
-                let total = value.saturating_add(score);
+                let mut total = value.saturating_add(score);
+                for (met, recorded) in groups.iter().zip(&mut s[group_start..]) {
+                    if *met && *recorded == 0 {
+                        total = total.saturating_add(1);
+                        *recorded = 1;
+                    }
+                }
                 let best = next.entry(s).or_insert(0);
                 *best = (*best).max(total);
             }
@@ -684,7 +748,11 @@ fn solve_max(model: &Model<'_>) -> u64 {
     }
     states
         .iter()
-        .filter(|(s, _)| s[limits.len()..].iter().all(|&v| v != NA_ONE_SELECTED))
+        .filter(|(s, _)| {
+            s[limits.len()..group_start]
+                .iter()
+                .all(|&v| v != NA_ONE_SELECTED)
+        })
         .map(|(_, &v)| v)
         .max()
         .unwrap_or(0)
@@ -746,7 +814,7 @@ pub fn max_requirements(host: &dyn AttackHost) -> u64 {
 
 /// The number of requirements `declaration` obeys (REQ-TURN-002; CR 508.1d, 701.15b-d): one per
 /// `ATTACK_REQUIREMENT` entry selecting a declared creature whose declared target it selects,
-/// and for each goader of a declared creature one, plus one more if it attacks a player other
+/// capped at one per entry marked `perDeclaration`, and for each goader of a declared creature one, plus one more if it attacks a player other
 /// than that goader. Eligibility and targets are not checked here.
 #[must_use]
 pub fn requirements_obeyed(host: &dyn AttackHost, declaration: &Declaration) -> u64 {
@@ -827,6 +895,16 @@ fn optional_attack_costs(
     out
 }
 
+// The resolver gets a single ordered list, so two instances of
+// the same cost still contribute two independent symbol choices.
+pub(crate) type LockCombatCost = fn(
+    &mut ChoiceContext<'_>,
+    PlayerId,
+    ObjectId,
+    Vec<CostAST>,
+    &str,
+) -> Result<Option<LockedCost>, Interrupt>;
+
 /// The locked total attack cost of `items` (REQ-TURN-002; CR 508.1h): each `PAY_MANA` item is
 /// one additional cost, the other items are paid in order. No cost increase, reduction or
 /// total-cost effect applies to attack costs (they are not spells, CR 601.2f does not apply).
@@ -899,6 +977,19 @@ pub fn declare_attackers<S: AttackState>(
     ctx: &mut ChoiceContext<'_>,
     declaration: &Declaration,
 ) -> Result<AttackOutcome, Interrupt> {
+    declare_attackers_with(txn, ctx, declaration, |_, _, _, items, _| {
+        Ok(total_attack_cost(&items).ok())
+    })
+}
+
+// CR 508.1h. The live host can ask for a payment option per
+// hybrid or life symbol once all participants have been declared.
+pub(crate) fn declare_attackers_with<S: AttackState>(
+    txn: &mut Transactions<S>,
+    ctx: &mut ChoiceContext<'_>,
+    declaration: &Declaration,
+    lock: super::attack::LockCombatCost,
+) -> Result<AttackOutcome, Interrupt> {
     let depth = txn.depth();
     // CR 508.1, 734.1: the whole declaration is one action that can be reversed.
     let checkpoint = txn.checkpoint();
@@ -948,13 +1039,18 @@ pub fn declare_attackers<S: AttackState>(
     if items.is_empty() {
         txn.commit(checkpoint).map_err(|e| txn_error(&e))?;
     } else {
-        let Ok(locked) = total_attack_cost(&items) else {
-            return undo(txn, checkpoint).map(AttackOutcome::RolledBack);
-        };
         let player = txn.state().attacking_player();
         // Non-empty: a cost needs a declared attacker.
         let Some(&stack_object) = declaration.keys().next() else {
             return undo(txn, checkpoint).map(AttackOutcome::RolledBack);
+        };
+        let locked = match lock(ctx, player, stack_object, items, "CR 508.1h") {
+            Ok(Some(cost)) => cost,
+            Ok(None) => return undo(txn, checkpoint).map(AttackOutcome::RolledBack),
+            Err(interrupt) => {
+                undo(txn, checkpoint)?;
+                return Err(interrupt);
+            }
         };
         match pay_attack_cost(txn, checkpoint, depth, ctx, player, stack_object, &locked)? {
             Paid::Done => {}

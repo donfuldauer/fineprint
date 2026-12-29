@@ -142,6 +142,7 @@ impl World {
             }
             self.game.prng_mut().shuffle(&mut order);
             self.set_library(p, order)?;
+            self.library_shuffled(p)?;
         }
         Ok(())
     }

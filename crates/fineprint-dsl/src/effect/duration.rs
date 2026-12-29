@@ -49,11 +49,13 @@ pub enum DurationAST {
     Permanent,
     /// `PERPETUAL`: an extension duration (not a CR term), accepted on the wire.
     Perpetual,
+    /// `UNTIL_END_OF_YOUR_NEXT_TURN`: through the following turn of the controller.
+    UntilEndOfYourNextTurn,
 }
 
 impl DurationAST {
     /// Every `kind` string, in declaration order (REQ-DSL-010).
-    pub const KINDS: [&'static str; 9] = [
+    pub const KINDS: [&'static str; 10] = [
         "UNTIL_END_OF_TURN",
         "UNTIL_YOUR_NEXT_TURN",
         "UNTIL_END_OF_COMBAT",
@@ -63,6 +65,7 @@ impl DurationAST {
         "WHILE_CONTROLLED_BY",
         "PERMANENT",
         "PERPETUAL",
+        "UNTIL_END_OF_YOUR_NEXT_TURN",
     ];
 
     /// The `kind` string of this duration, e.g. `"UNTIL_END_OF_TURN"` (REQ-DSL-010).
@@ -78,6 +81,7 @@ impl DurationAST {
             DurationAST::WhileControlledBy { .. } => "WHILE_CONTROLLED_BY",
             DurationAST::Permanent => "PERMANENT",
             DurationAST::Perpetual => "PERPETUAL",
+            DurationAST::UntilEndOfYourNextTurn => "UNTIL_END_OF_YOUR_NEXT_TURN",
         }
     }
 }
@@ -103,6 +107,7 @@ impl FromJson for DurationAST {
             },
             "PERMANENT" => DurationAST::Permanent,
             "PERPETUAL" => DurationAST::Perpetual,
+            "UNTIL_END_OF_YOUR_NEXT_TURN" => DurationAST::UntilEndOfYourNextTurn,
             other => return Err(format!("unknown duration kind {other:?}")),
         };
         o.finish()?;
@@ -125,6 +130,7 @@ impl Members for DurationAST {
             | DurationAST::UntilEndOfCombat
             | DurationAST::WhileSourceOnBattlefield
             | DurationAST::Permanent
+            | DurationAST::UntilEndOfYourNextTurn
             | DurationAST::Perpetual => Ok(()),
         }
     }

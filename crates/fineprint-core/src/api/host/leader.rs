@@ -45,6 +45,20 @@ impl Command {
     }
 }
 impl World {
+    // CR 903.3, 903.8. Count successful announcements from command
+    // across both leaders, never signature spells or the tax paid.
+    pub(super) fn leader_cast_count(&self, player: PlayerId) -> i64 {
+        let command = &self.play.command;
+        command
+            .leaders
+            .iter()
+            .filter(|(_, owner)| **owner == player)
+            .filter_map(|(card, _)| command.casts.get(card))
+            .fold(0i64, |sum, &n| {
+                sum.saturating_add(i64::try_from(n).unwrap_or(i64::MAX))
+            })
+    }
+
     pub(super) fn is_leader(&self, id: ObjectId) -> bool {
         !self.play.command.leaders.is_empty()
             && self
@@ -520,6 +534,66 @@ mod tests {
         w.record_cast(P1, stack, crate::memory::SpellHistory::default());
         assert_eq!(w.play.command.casts[&card], 2);
     }
+    #[test]
+    fn req_fmt_002_command_count_modifies_static_power_and_toughness() {
+        use crate::interp::InterpEnv;
+        let (mut w, source) = world(1, 0);
+        let card = w.zones.object(source).unwrap().card;
+        let leader = w.zones.object(w.library(P1)[0]).unwrap().card;
+        let n = serde_json::json!({"MEMORY":"controller.commandCasts"});
+        let effect = serde_json::from_value(serde_json::json!({
+            "kind":"STATIC","abilityId":"rally","effects":[{
+                "type":"CHAR","layer":"7c",
+                "affected":{"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"},
+                "modification":{"op":"MODIFY_PT","power":n,"toughness":n}
+            }]
+        }))
+        .unwrap();
+        std::sync::Arc::make_mut(&mut w.defs)
+            .get_mut(&card)
+            .unwrap()
+            .faces[0]
+            .abilities
+            .push(effect);
+        w.play.command.leaders.insert(leader, P1);
+        w.game
+            .stamp_object(source, crate::layers::StampReason::EntersZone)
+            .unwrap();
+        for count in [0, 2, 3] {
+            w.play.command.casts.insert(leader, count);
+            w.refresh_statics(&[source]).unwrap();
+            let view = InterpEnv::object(&w, source).unwrap();
+            let stat = Some(2 + i64::try_from(count).unwrap());
+            assert_eq!((view.power, view.toughness), (stat, stat));
+        }
+    }
+
+    #[test]
+    fn req_fmt_002_command_count_tracks_physical_leaders() {
+        use crate::interp::{EvalContext, eval_value};
+        let (mut w, leader) = world(3, 0);
+        let ids = w.library(P1);
+        let first = w.zones.object(leader).unwrap().card;
+        let second = w.zones.object(ids[0]).unwrap().card;
+        let other = w.zones.object(ids[1]).unwrap().card;
+        let signature = w.zones.object(ids[2]).unwrap().card;
+        w.play
+            .command
+            .leaders
+            .extend([(first, P1), (second, P1), (other, P2)]);
+        w.play
+            .command
+            .casts
+            .extend([(first, 3), (second, 1), (other, 5), (signature, 9)]);
+        let n = serde_json::from_value(serde_json::json!({"MEMORY":"controller.commandCasts"}))
+            .unwrap();
+        assert_eq!(eval_value(&w, &EvalContext::new(P1), &n).unwrap(), 4);
+        assert_eq!(eval_value(&w, &EvalContext::new(P2), &n).unwrap(), 5);
+        w.move_card(leader, ZoneKind::Command, None, ZoneChangeCause::Other)
+            .unwrap();
+        assert_eq!(eval_value(&w, &EvalContext::new(P1), &n).unwrap(), 4);
+    }
+
     #[test]
     fn req_fmt_002_005_command_cast() {
         for mut f in [

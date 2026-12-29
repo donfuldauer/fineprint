@@ -993,6 +993,31 @@ fn req_event_002_subject_matching() {
     assert_eq!(run(&env, &[tapped]).len(), 1);
 }
 
+// REQ-EVENT-002. CR 603.10a, 700.4. Leaving without dying uses
+// the actual destination and looks back at the original battlefield.
+#[test]
+fn req_event_002_departure_without_dying() {
+    let leave = EventKind::LeavesBattlefield;
+    let filter = with_filter(matcher(leave), "withoutDying", FilterValue::Bool(true));
+    let env = FakeEnv::new().pre(reg(9, 1, "a1", filter));
+    let events = [
+        zone_event(
+            vec![leave, EventKind::Dies],
+            1,
+            11,
+            Zone::Battlefield,
+            Zone::Graveyard,
+        ),
+        zone_event(vec![leave], 2, 12, Zone::Battlefield, Zone::Exile),
+        zone_event(vec![leave], 3, 13, Zone::Battlefield, Zone::Hand),
+        TriggerEvent::new(vec![leave]).with_object(Some(o(4)), Some(o(14))),
+    ];
+    let groups = run(&env, &events);
+    assert_eq!(groups.len(), 2);
+    assert_eq!(groups[0].event_indices, [1]);
+    assert_eq!(groups[1].event_indices, [2]);
+}
+
 // REQ-EVENT-002: CR 603.2, filters: ANY always matches (even a missing field); Bool, Int, Zone
 // and Name need an equal plain value; a predicate goes to the env with the field.
 #[test]
@@ -1174,6 +1199,109 @@ fn req_event_002_cr_603_2c_batch_by_player_groups() {
 
 // REQ-EVENT-002, CR 603.2c, CR 120.3a: a player's events need not be adjacent; damage counts for
 // the player who was dealt it, and damage to a permanent affects no player.
+#[test]
+fn req_event_002_batch_by_directly_attacked_player() {
+    let attack = |defender| {
+        TriggerEvent::new(vec![EventKind::Attacks])
+            .with_field("defender", EventField::Player(p(defender)))
+    };
+    let protected = TriggerEvent::new(vec![EventKind::Attacks])
+        .with_field("defendingPlayer", EventField::Player(p(2)))
+        .with_field("attackTarget", EventField::Object(o(5)));
+    let events = [attack(2), protected, attack(1), attack(2)];
+    let env = FakeEnv::new().post(reg(9, 1, "a1", by_player(matcher(EventKind::Attacks))));
+    let groups: Vec<_> = run(&env, &events)
+        .into_iter()
+        .map(|t| t.event_indices)
+        .collect();
+    assert_eq!(groups, vec![vec![0, 3], vec![2]]);
+}
+
+// REQ-EVENT-002. CR 805.10. A shared declaration can have several
+// attacking players and a player can attack several different defenders.
+#[test]
+fn req_event_002_batch_count_tracks_filtered_attack_groups() {
+    let attack = |attacker, defender, object| {
+        TriggerEvent::new(vec![EventKind::Attacks])
+            .with_object(Some(o(object)), Some(o(object)))
+            .with_field("attackingPlayer", EventField::Player(p(attacker)))
+            .with_field("defender", EventField::Player(p(defender)))
+    };
+    let events = [
+        attack(1, 3, 10),
+        attack(2, 3, 20),
+        TriggerEvent::new(vec![EventKind::Blocks]),
+        attack(1, 4, 11),
+    ];
+    let mut grouped = by_player(matcher(EventKind::Attacks));
+    grouped.batch_by = Some(BatchBy::AttackingPlayer);
+    let env = FakeEnv::new().post(reg(
+        9,
+        1,
+        "a1",
+        with_bind(
+            with_bind(grouped, "batchCount", "$eventAmount"),
+            "objectAfter",
+            "$batchCreatures",
+        ),
+    ));
+    for _ in 0..2 {
+        let got = run(&env, &events);
+        assert_eq!(got.len(), 2);
+        assert_eq!(
+            got[0].bindings["$batchCreatures"],
+            EventField::Objects(vec![o(10), o(11)])
+        );
+        assert_eq!(
+            got[1].bindings["$batchCreatures"],
+            EventField::Object(o(20))
+        );
+        assert_eq!(got[0].event_indices, vec![0, 3]);
+        assert_eq!(
+            got[0].bindings["$eventAmount"],
+            EventField::Value(FilterValue::Int(2))
+        );
+        assert_eq!(got[1].event_indices, vec![1]);
+        assert_eq!(
+            got[1].bindings["$eventAmount"],
+            EventField::Value(FilterValue::Int(1))
+        );
+    }
+    let ordinary = matcher(EventKind::Attacks);
+    let env = FakeEnv::new().post(reg(9, 1, "a1", with_bind(ordinary, "batchCount", "$count")));
+    assert!(
+        run(&env, &events)
+            .iter()
+            .all(|t| !t.bindings.contains_key("$count"))
+    );
+}
+
+#[test]
+fn req_event_002_batch_by_attacking_player() {
+    let attack = |attacker, defender| {
+        TriggerEvent::new(vec![EventKind::Attacks])
+            .with_field("attackingPlayer", EventField::Player(p(attacker)))
+            .with_field("defender", EventField::Player(p(defender)))
+    };
+    let events = [attack(1, 3), attack(2, 3), attack(1, 4), attack(2, 4)];
+    let mut matcher = by_player(matcher(EventKind::Attacks));
+    matcher.batch_by = Some(BatchBy::AttackingPlayer);
+    let env = FakeEnv::new().post(reg(
+        9,
+        1,
+        "a1",
+        with_bind(matcher, "attackingPlayer", "$actor"),
+    ));
+    let got = run(&env, &events);
+    assert_eq!(got.len(), 2);
+    for (group, (actor, indices)) in got.iter().zip([(1, [0, 2]), (2, [1, 3])]) {
+        assert_eq!(group.event_indices, indices);
+        assert_eq!(group.bindings["$actor"], EventField::Player(p(actor)));
+        assert_eq!(group.bindings[BATCH_PLAYER], EventField::Player(p(actor)));
+    }
+}
+
+// REQ-EVENT-002. Damage to a permanent has no affected player.
 #[test]
 fn req_event_002_batch_by_player_affected_player() {
     let hit = |recipient| {
@@ -1815,6 +1943,7 @@ fn req_event_002_mapping_draw_damage_life() {
             .with_object(Some(o(3)), Some(o(3)))
             .with_field("combat", EventField::Value(FilterValue::Bool(true)))
             .with_field("amount", int_val(5))
+            .with_field("damageController", EventField::Player(p(1)))
             .with_field("recipient", recipient);
         assert_eq!(e, want);
     }
@@ -1833,6 +1962,7 @@ fn req_event_002_mapping_draw_damage_life() {
         (sourceless.subject_pre, sourceless.subject_post),
         (None, None)
     );
+    assert!(!sourceless.fields.contains_key("damageController"));
     // CR 120.8: a zero-damage event (never logged by the executor) is no life loss.
     let zero = one(executed(
         GameEvent::Damage {
@@ -2028,7 +2158,7 @@ fn req_event_002_mapping_remaining_rows() {
                 .with_player(p(1))
                 .with_field("to", zone_val(Zone::Battlefield))
                 .with_field("controller", EventField::Player(p(1))),
-            same(EventKind::Attached, 5),
+            same(EventKind::Attached, 5).with_field("recipient", EventField::Player(p(2))),
             same(EventKind::Unattached, 5),
         ]
     );
@@ -3122,10 +3252,18 @@ fn req_event_002_cr_701_3d_records_normalise_after_own_occurrences() {
     ]));
     assert_eq!(got.len(), 8);
     // CR 701.3d: moving to a new host is ATTACHED, then UNATTACHED from the old host.
-    assert_eq!(got[0], attached_occ(5));
+    assert_eq!(
+        got[0],
+        attached_occ(5)
+            .with_field("recipient", EventField::Object(o(2)))
+            .with_field("permanentHost", EventField::Value(FilterValue::Bool(true)))
+    );
     assert_eq!(got[1], unattached_occ(5));
     // A first attach is ATTACHED only.
-    assert_eq!(got[2], attached_occ(6));
+    assert_eq!(
+        got[2],
+        attached_occ(6).with_field("recipient", EventField::Player(p(1)))
+    );
     // The host's zone change, then its own link, then its attachments in record order.
     assert_eq!(got[3].subject_pre, Some(o(3)));
     assert!(got[3].kinds.contains(&EventKind::Dies));
@@ -3225,6 +3363,8 @@ fn req_event_002_cr_701_3d_unattached_from_real_execution() {
     assert_eq!(tes.len(), 1);
     assert_eq!(tes[0].kinds, vec![EventKind::Attached]);
     assert!(run(&env, &tes).is_empty());
+    assert_eq!(tes[0].fields["recipient"], EventField::Object(a));
+    assert_eq!(tes[0].subject_post, Some(eq));
     // Same host (CR 701.3b): nothing.
     assert!(norm(attach(eq, a)).is_empty());
     // Moving to another host: ATTACHED then UNATTACHED; the matcher triggers once.
@@ -3232,6 +3372,9 @@ fn req_event_002_cr_701_3d_unattached_from_real_execution() {
     assert_eq!(tes.len(), 2);
     assert_eq!(tes[0].kinds, vec![EventKind::Attached]);
     assert_eq!(unattached(&tes), vec![same(eq)]);
+    assert_eq!(tes[0].fields["recipient"], EventField::Object(b));
+    assert_eq!(tes[0].subject_post, Some(eq));
+    assert!(!tes[1].fields.contains_key("recipient"));
     let got = run(&env, &tes);
     assert_eq!(got.len(), 1);
     assert_eq!(got[0].event_indices, vec![1]);
@@ -3770,6 +3913,15 @@ impl PlacementEnv for ModePlaces {
 /// A slot that needs from `min` to `max` targets.
 fn target_slot(min: u32, max: u32) -> TargetSlotAST {
     TargetSlotAST {
+        x_bound: None,
+        single_graveyard: None,
+        per_opponent: None,
+        group: None,
+        total: None,
+        previous: None,
+        stack_kind: None,
+        stack_targets: None,
+        if_cost: None,
         slot: 0,
         selector: self_sel(),
         min,
@@ -3790,7 +3942,14 @@ fn choice_mode(id: &str, costed: bool, slot: Option<TargetSlotAST>) -> ModeAST {
 /// A waiting trigger with `min` to `max` of `modes`.
 fn modal(min: u32, max: u32, modes: Vec<ModeAST>) -> PendingTrigger {
     let mut a = ability("modal", Trigger::Event(matcher(EventKind::Enters)));
-    a.modes = Some(ModeSetAST { min, max, modes });
+    a.modes = Some(ModeSetAST {
+        min,
+        max,
+        once_per: None,
+        conditional: None,
+        repeats_allowed: None,
+        modes,
+    });
     PendingTrigger::from_waiting(waiting(1, 1), &a, TriggerOrigin::Event)
 }
 
@@ -3939,4 +4098,229 @@ fn req_event_002_cr_603_3c_too_few_modes_without_a_cost_remove_the_trigger() {
     t.targets = vec![target_slot(2, 2)];
     let (_, placed) = place_modal(&env, &t);
     assert_eq!(placed.removed[0].reason, RemovedReason::NoLegalTargets);
+}
+
+/// REQ-EVENT-002. Detection uses the pre-event permanent even on its own departure,
+/// while effects can address the moved object (CR 400.7, 603.10a).
+#[test]
+fn req_event_002_departure_reference_and_group_replay() {
+    let matcher = with_bind(
+        with_bind(
+            with_subject(
+                matcher(EventKind::Dies),
+                EventSubject::Object(creature_sel()),
+            ),
+            "object",
+            "$before",
+        ),
+        "objectAfter",
+        "$after",
+    );
+    let mut env = FakeEnv::new()
+        .creature(StateView::PreEvent, 1)
+        .creature(StateView::PreEvent, 3)
+        .creature(StateView::PostEvent, 6)
+        .pre(reg(1, 1, "single", matcher.clone()))
+        .pre(reg(
+            1,
+            1,
+            "batch",
+            with_batch(matcher, DslEventBatch::OneOrMore),
+        ));
+    let events = [1, 3, 5].map(|id| {
+        zone_event(
+            vec![EventKind::Dies],
+            id,
+            id + 1,
+            Zone::Battlefield,
+            Zone::Graveyard,
+        )
+    });
+    let got = run(&env, &events);
+    assert_eq!(got, run(&env, &events));
+    assert_eq!(got.len(), 3);
+    assert_eq!(got[0].event_indices, [0, 1]);
+    assert_eq!(
+        got[0].bindings["$after"],
+        EventField::Objects(vec![o(2), o(4)])
+    );
+    for (t, id) in got[1..].iter().zip([1, 3]) {
+        assert_eq!(t.bindings["$before"], EventField::Object(o(id)));
+        assert_eq!(t.bindings["$after"], EventField::Object(o(id + 1)));
+    }
+    env.pre[0].controller = p(2);
+    assert_eq!(run(&env, &events)[1].controller, p(2));
+    assert_eq!(got[1].controller, p(1));
+}
+
+/// REQ-EVENT-002. Per-creature blocked transitions are neither per blocker
+/// nor one per whole declaration (CR 509.3c).
+#[test]
+fn req_event_002_blocked_transitions() {
+    let transition = with_filter(
+        matcher(EventKind::BecomesBlocked),
+        "firstBlock",
+        FilterValue::Bool(true),
+    );
+    let env = FakeEnv::new().post(reg(1, 1, "transition", transition));
+    let events = [(2, false), (2, false), (3, false), (4, true)].map(|(id, previous)| {
+        TriggerEvent::new(vec![EventKind::BecomesBlocked])
+            .with_object(Some(o(id)), Some(o(id)))
+            .with_field(
+                "alreadyBlocked",
+                EventField::Value(FilterValue::Bool(previous)),
+            )
+    });
+    let got = run(&env, &events);
+    assert_eq!(got.len(), 2);
+    assert_eq!(got[0].event_indices, [0]);
+    assert_eq!(got[1].event_indices, [2]);
+}
+
+#[test]
+fn req_event_002_per_recipient() {
+    let received = with_batch(
+        with_bind(
+            with_filter(
+                matcher(EventKind::DamageDealt),
+                "perRecipient",
+                FilterValue::Bool(true),
+            ),
+            "recipient",
+            "$actor",
+        ),
+        DslEventBatch::OneOrMore,
+    );
+    let received = with_bind(received, "amount", "$eventAmount");
+    let env = FakeEnv::new().post(reg(1, 1, "received", received));
+    let events = [(2, 3), (4, 5), (6, 3)].map(|(source, target)| {
+        TriggerEvent::new(vec![EventKind::DamageDealt])
+            .with_object(Some(o(source)), Some(o(source)))
+            .with_field("recipient", EventField::Object(o(target)))
+            .with_field("amount", EventField::Value(FilterValue::Int(3)))
+    });
+    let got = run(&env, &events);
+    assert_eq!(got.len(), 2);
+    assert_eq!(
+        got[0].bindings["$eventAmount"],
+        EventField::Value(FilterValue::Int(6))
+    );
+    assert_eq!(
+        got[1].bindings["$eventAmount"],
+        EventField::Value(FilterValue::Int(3))
+    );
+    assert_eq!(got[0].event_indices, [0, 2]);
+    assert_eq!(got[1].event_indices, [1]);
+    assert_eq!(got[0].bindings["$actor"], EventField::Object(o(3)));
+    // A matching player and permanent may have equal numeric ids.
+    let mut mixed = events.to_vec();
+    mixed.extend([3, 5, 3].map(|player| {
+        TriggerEvent::new(vec![EventKind::DamageDealt])
+            .with_object(Some(o(2)), Some(o(2)))
+            .with_field("recipient", EventField::Player(p(player)))
+            .with_field("amount", EventField::Value(FilterValue::Int(2)))
+    }));
+    let got = run(&env, &mixed);
+    assert_eq!(got.len(), 4);
+    assert_eq!(got[0].event_indices, [0, 2]);
+    assert_eq!(got[2].event_indices, [3, 5]);
+    assert_eq!(got[2].bindings["$actor"], EventField::Player(p(3)));
+    assert_eq!(
+        got[2].bindings["$eventAmount"],
+        EventField::Value(FilterValue::Int(4))
+    );
+}
+
+#[test]
+fn req_event_002_attack_threshold_counts_one_declaration() {
+    let threshold = with_filter(
+        matcher(EventKind::Attacks),
+        "minAttackers",
+        FilterValue::Int(3),
+    );
+    let env = FakeEnv::new().post(reg(1, 1, "threshold", threshold));
+    let events = [2, 3, 4].map(|id| {
+        TriggerEvent::new(vec![EventKind::Attacks]).with_object(Some(o(id)), Some(o(id)))
+    });
+    assert!(run(&env, &events[..2]).is_empty());
+    assert_eq!(run(&env, &events).len(), 3);
+    assert!(run(&env, &events[1..]).is_empty());
+}
+
+#[test]
+fn req_event_002_minimum_counts_matching_events_only() {
+    let matcher = with_batch(
+        with_filter(
+            matcher(EventKind::Attacks),
+            "minEvents",
+            FilterValue::Int(2),
+        ),
+        DslEventBatch::OneOrMore,
+    );
+    let env = FakeEnv::new().post(reg(1, 1, "attack", matcher));
+    let events = [EventKind::Attacks, EventKind::Blocks, EventKind::Attacks]
+        .map(|kind| TriggerEvent::new(vec![kind]));
+    assert!(run(&env, &events[..2]).is_empty());
+    let got = run(&env, &events);
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].event_indices, [0, 2]);
+}
+
+/// CR 509.3b–d. New simultaneous pairs remain a batch occurrence
+/// even if they do not represent a new blocked transition.
+#[test]
+fn req_event_002_grouped_blocking_pairs_are_not_transitions() {
+    let matcher = with_batch(
+        with_filter(
+            matcher(EventKind::BecomesBlocked),
+            "by",
+            FilterValue::Int(3),
+        ),
+        DslEventBatch::OneOrMore,
+    );
+    let env = FakeEnv::new().post(reg(1, 1, "pair", matcher));
+    let event = TriggerEvent::new(vec![EventKind::BecomesBlocked])
+        .with_object(Some(o(1)), Some(o(1)))
+        .with_field("alreadyBlocked", EventField::Value(FilterValue::Bool(true)))
+        .with_field("by", EventField::Value(FilterValue::Int(3)));
+    let got = run(&env, &[event.clone(), event]);
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].event_indices, [0, 1]);
+}
+
+/// REQ-EVENT-002, REQ-NET-003. CR 603.3d. Two individually
+/// fillable slots can still have no legal joint answer.
+#[test]
+fn req_event_002_previous_targets_apply_at_placement_and_mode_selection() {
+    let mut other = target_slot(1, 1);
+    other.slot = 1;
+    other.previous = Some(fineprint_dsl::ability::PreviousTarget::Different);
+    let pair = vec![target_slot(1, 1), other];
+    let mut ability = modal(1, 1, vec![choice_mode("only", false, None)]);
+    ability.modes = None;
+    ability.targets = pair.clone();
+    let mut paired = choice_mode("pair", false, None);
+    paired.targets = Some(pair);
+    let modes = modal(1, 1, vec![choice_mode("plain", false, None), paired]);
+    let one = ModePlaces {
+        legal: 1,
+        x_opens: false,
+    };
+    let two = ModePlaces {
+        legal: 2,
+        x_opens: false,
+    };
+    let (_, none) = place_modal(&one, &ability);
+    assert_eq!(none.removed[0].reason, RemovedReason::NoLegalTargets);
+    let (_, plain) = place_modal(&one, &modes);
+    assert_eq!(plain.stacked[0].modes, vec![0]);
+    let expected = vec![
+        vec![ChoiceTarget::Object(o(1))],
+        vec![ChoiceTarget::Object(o(2))],
+    ];
+    for trigger in [&ability, &modes] {
+        let (_, valid) = place_modal(&two, trigger);
+        assert_eq!(valid.stacked[0].targets, expected);
+        assert_eq!(place_modal(&two, trigger).1, valid);
+    }
 }

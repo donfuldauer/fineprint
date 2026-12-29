@@ -90,6 +90,7 @@ fn minimal() -> CardDefinitionDSL {
         leader_eligibility: None,
         legalities,
         digital_only: false,
+        sticker_sheet: None,
         related_tokens: None,
     }
 }
@@ -185,6 +186,7 @@ fn rich() -> CardDefinitionDSL {
         }),
         legalities,
         digital_only: true,
+        sticker_sheet: None,
         related_tokens: Some(vec!["test.token_1_1".to_string()]),
     }
 }
@@ -463,13 +465,13 @@ fn req_obj_001_color_bitmask() {
 /// REQ-DSL-002: DslVersion parsing and check_dsl_version.
 #[test]
 fn req_dsl_002_dsl_version_table() {
-    assert_eq!(DSL_VERSION, "2.0");
+    assert_eq!(DSL_VERSION, "2.1");
     assert_eq!(DSL_MAJOR, 2);
     assert_eq!(
         check_dsl_version(DSL_VERSION),
         Ok(DslVersion {
             major: 2,
-            minor: 0,
+            minor: 1,
             patch: 0
         })
     );
@@ -1564,6 +1566,7 @@ fn random_definition(rng: &mut Pcg64Dxsm) -> CardDefinitionDSL {
         }),
         legalities,
         digital_only: below(rng, 2) == 0,
+        sticker_sheet: None,
         related_tokens: maybe(rng, random_strings),
     }
 }

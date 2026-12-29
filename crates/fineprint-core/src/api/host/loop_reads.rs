@@ -373,9 +373,13 @@ impl Reads<'_> {
         let RuleModification {
             kind: _,
             cost,
+            fallback_cost,
             params,
         } = r;
-        cost.iter().flatten().any(|c| self.cost(c))
+        cost.iter()
+            .chain(fallback_cost)
+            .flatten()
+            .any(|c| self.cost(c))
             || params.iter().any(|(k, v)| self.word(k) || self.json(v))
     }
 
@@ -429,13 +433,14 @@ impl Reads<'_> {
                 // Of damage, which is no growth.
                 ReplacementOp::Prevent { amount } => amount.as_ref().is_some_and(|v| self.value(v)),
                 // It asks a player or draws a random number, and either ends the run.
-                ReplacementOp::Choose { .. } => true,
+                ReplacementOp::Choose { .. } | ReplacementOp::CopyEntry { .. } => true,
             })
     }
 
     fn filters(&self, filters: &BTreeMap<String, FilterValue>) -> bool {
         filters.iter().any(|(key, value)| {
-            self.word(key)
+            key == "damagedBySourceThisTurn"
+                || self.word(key)
                 || match value {
                     FilterValue::Bool(_)
                     | FilterValue::Int(_)
@@ -508,6 +513,7 @@ impl Reads<'_> {
                 | CopyException::SetCardTypes(_)
                 | CopyException::SetSubtypes(_)
                 | CopyException::AddSupertypes(_)
+                | CopyException::RemoveSupertypes(_)
                 | CopyException::AddCardTypes(_)
                 | CopyException::AddSubtypes(_)
                 | CopyException::NotCopied(_) => false,
@@ -518,13 +524,19 @@ impl Reads<'_> {
             | LayerModification::ReplaceTextWord { .. }
             | LayerModification::AddTypes { .. }
             | LayerModification::SetTypes { .. }
+            | LayerModification::RemoveCardTypes(_)
             | LayerModification::RemoveSubtypes(_)
             | LayerModification::SetColors(_)
             | LayerModification::AddColors(_)
             | LayerModification::RemoveAllAbilities
             | LayerModification::RemoveKeyword(_)
+            | LayerModification::ForbidKeyword(_)
+            | LayerModification::RemoveAbility { .. }
             | LayerModification::SetPt { .. }
             | LayerModification::ModifyPt { .. }
+            | LayerModification::GrantScavengeAtManaCost
+            | LayerModification::InsertNameSticker { .. }
+            | LayerModification::SetSourceController
             | LayerModification::SwitchPt => false,
         }
     }
@@ -536,6 +548,7 @@ impl Reads<'_> {
             | ExpiryHook::EndOfCombatPhase
             | ExpiryHook::BeginningOfStep { .. }
             | ExpiryHook::BeginningOfNextTurnOf { .. }
+            | ExpiryHook::CleanupOfNextTurnOf { .. }
             | ExpiryHook::SourceLeavesBattlefield(_)
             | ExpiryHook::PlayerStopsControlling { .. }
             | ExpiryHook::Never => false,
@@ -599,6 +612,10 @@ impl Reads<'_> {
             ReferenceAST::SourceLki
             | ReferenceAST::Chosen { key: _ }
             | ReferenceAST::Linked { link_id: _ }
+            | ReferenceAST::ControllerOf { .. }
+            | ReferenceAST::AttackTargetOf { .. }
+            | ReferenceAST::GrantSource { .. }
+            | ReferenceAST::OwnerOf { .. }
             | ReferenceAST::Remembered { key: _ } => true,
         }
     }
@@ -621,7 +638,11 @@ impl Reads<'_> {
             | PredicateAST::Untapped
             | PredicateAST::Attacking
             | PredicateAST::Blocking
+            | PredicateAST::Blocked
+            | PredicateAST::Unblocked
             | PredicateAST::EnteredThisTurn
+            | PredicateAST::HasManaSymbol { .. }
+            | PredicateAST::HasName { value: _ }
             | PredicateAST::HasCardType { value: _ }
             | PredicateAST::HasSubtype { value: _ }
             | PredicateAST::HasSupertype { value: _ }
@@ -633,20 +654,28 @@ impl Reads<'_> {
                 value: _,
             } => false,
             // The history of the spell it was. It doesn't change either.
-            PredicateAST::WasCast => true,
+            PredicateAST::DamageThisTurn { .. } | PredicateAST::WasCast => true,
             PredicateAST::HasCounter { kind, compare } => {
                 self.kind(kind) || compare.as_ref().is_some_and(|(_, v)| self.value(v))
             }
-            PredicateAST::ControlledBy { player }
+            PredicateAST::AttackingPlayer { player }
+            | PredicateAST::AttackingLuminary { player }
+            | PredicateAST::ControlledBy { player }
             | PredicateAST::OwnedBy { player }
             | PredicateAST::PlayerHasMaxSpeed { player } => self.players(player),
-            PredicateAST::ManaValue { cmp: _, value } => self.value(value),
+            PredicateAST::ZonePosition { cmp: _, value }
+            | PredicateAST::ManaValue { cmp: _, value } => self.value(value),
             // What decides it is an ability or an effect that is looked at itself, except on a
             // hidden card.
             PredicateAST::Power { cmp: _, value } | PredicateAST::Toughness { cmp: _, value } => {
                 self.hidden || self.value(value)
             }
-            PredicateAST::SameAs { reference } => self.reference(reference),
+            PredicateAST::Blocks { reference }
+            | PredicateAST::BlockedBy { reference }
+            | PredicateAST::SameAs { reference }
+            | PredicateAST::Shares {
+                with: reference, ..
+            } => self.reference(reference),
             PredicateAST::Controls { selector, player } => {
                 self.objects(selector) || player.as_ref().is_some_and(|p| self.players(p))
             }
@@ -667,6 +696,7 @@ impl Reads<'_> {
                         ObjectAttr::Power | ObjectAttr::Toughness => self.hidden,
                         // What decides them is an effect or a counter that is looked at itself.
                         ObjectAttr::ManaValue
+                        | ObjectAttr::BlockerCount
                         | ObjectAttr::ColorCount
                         | ObjectAttr::Loyalty
                         | ObjectAttr::Defense => false,
@@ -687,6 +717,24 @@ impl Reads<'_> {
                     }
             }
             ValueExpressionAST::Math { op: _, lhs, rhs } => self.value(lhs) || self.value(rhs),
+            ValueExpressionAST::Aggregate {
+                attr,
+                counter_kind,
+                selector,
+                ..
+            } => {
+                use fineprint_dsl::expr::AggregateAttr;
+                self.objects(selector)
+                    || match attr {
+                        AggregateAttr::ManaValue | AggregateAttr::ManaSymbols => false,
+                        AggregateAttr::Counters => {
+                            counter_kind.as_ref().is_none_or(|kind| self.kind(kind))
+                        }
+                        AggregateAttr::Power | AggregateAttr::Toughness => {
+                            self.finds_hidden(selector)
+                        }
+                    }
+            }
             ValueExpressionAST::Distinct { attr, selector } => {
                 let hidden = self.finds_hidden(selector);
                 self.objects(selector)
@@ -711,11 +759,15 @@ impl Reads<'_> {
             | CostAST::Waterbend { mana: _ }
             | CostAST::TapSource
             | CostAST::UntapSource
+            | CostAST::ExertSource
             | CostAST::Forage => false,
-            CostAST::TapObjects { selector, count } | CostAST::Sacrifice { selector, count } => {
-                self.objects(selector) || self.value(count)
+            CostAST::Detach { object } => self.reference(object),
+            CostAST::TapObjects { selector, count }
+            | CostAST::ReturnManyToHand { selector, count }
+            | CostAST::Sacrifice { selector, count } => self.objects(selector) || self.value(count),
+            CostAST::PutInLibrary { selector, .. } | CostAST::ReturnToHand { selector } => {
+                self.objects(selector)
             }
-            CostAST::ReturnToHand { selector } => self.objects(selector),
             // CR 119.4, 122.1. Whether they can be paid depends on a life total or on counters.
             CostAST::PayLife { .. }
             | CostAST::RemoveCounters { .. }
@@ -723,10 +775,17 @@ impl Reads<'_> {
             | CostAST::Loyalty { .. } => true,
             CostAST::Discard { .. }
             | CostAST::ExileFromZone { .. }
+            | CostAST::RemoveSelectedCounters { .. }
+            | CostAST::Blight { .. }
+            | CostAST::Mill { .. }
             | CostAST::PutCounters { .. }
+            | CostAST::Behold { .. }
             | CostAST::Reveal { .. }
+            | CostAST::RevealMany { .. }
             | CostAST::CollectEvidence { .. } => true,
-            CostAST::Composite { costs } => costs.iter().any(|c| self.cost(c)),
+            CostAST::Composite { costs } | CostAST::PayOneOf { options: costs } => {
+                costs.iter().any(|c| self.cost(c))
+            }
         }
     }
 
@@ -743,6 +802,8 @@ impl Reads<'_> {
                 self.players(player) || self.value(count)
             }
             Instruction::PutCounters {
+                maximum_total: _,
+                divided: _,
                 objects,
                 kind: _,
                 count,
@@ -756,6 +817,9 @@ impl Reads<'_> {
                 self.kind(kind) || self.objects(objects) || self.value(count)
             }
             Instruction::Move {
+                attached_to,
+                entry_counters,
+                attacking,
                 objects,
                 to_zone: _,
                 position: _,
@@ -767,10 +831,17 @@ impl Reads<'_> {
             } => {
                 // A choice asks a player or draws a random number, and either ends the run.
                 choice.is_some()
+                    || *attacking == Some(true)
+                    || attached_to.as_ref().is_some_and(|s| self.objects(s))
+                    || entry_counters
+                        .as_ref()
+                        .is_some_and(|map| map.values().any(|v| self.value(v)))
                     || self.objects(objects)
                     || under_control_of.as_ref().is_some_and(|p| self.players(p))
             }
+            Instruction::DealDamageGroup { body } => self.instructions(body),
             Instruction::DealDamage {
+                unpreventable: _,
                 source,
                 recipients,
                 amount,
@@ -787,6 +858,9 @@ impl Reads<'_> {
                 no_regeneration: _,
             }
             | Instruction::Regenerate { objects }
+            | Instruction::RemoveFromCombat { objects }
+            | Instruction::BecomeBlocked { objects }
+            | Instruction::PutSticker { objects, kind: _ }
             | Instruction::TapOrUntap { objects, action: _ } => self.objects(objects),
             Instruction::If {
                 cond,
@@ -809,10 +883,23 @@ impl Reads<'_> {
                 };
                 self.subject(iterator) || Reads { hidden, ..*self }.instructions(body)
             }
-            Instruction::Repeat { times, body } => self.value(times) || self.instructions(body),
+            Instruction::Repeat {
+                times,
+                body,
+                with_x,
+            } => {
+                self.value(times)
+                    || with_x.as_ref().is_some_and(|x| self.value(x))
+                    || self.instructions(body)
+            }
             // These read a life total or counters, ask a player, use memory or leave something
             // behind that isn't an event, or nothing shows that they don't.
             Instruction::Discard { .. }
+            | Instruction::LibraryUntil { .. }
+            | Instruction::RandomTrial { .. }
+            | Instruction::FollowDamage { .. }
+            | Instruction::FollowMove { .. }
+            | Instruction::ChooseFrom { .. }
             | Instruction::SearchLibrary { .. }
             | Instruction::Shuffle { .. }
             | Instruction::Reveal { .. }
@@ -823,11 +910,16 @@ impl Reads<'_> {
             | Instruction::Fight { .. }
             | Instruction::Bite { .. }
             | Instruction::SetLife { .. }
+            | Instruction::ExchangeLife { .. }
             | Instruction::Prevent { .. }
+            | Instruction::RedirectDamage { .. }
             | Instruction::Sacrifice { .. }
             | Instruction::CounterSpell { .. }
+            | Instruction::RemoveSelectedCounters { .. }
+            | Instruction::CopyCounters { .. }
             | Instruction::MoveCounters { .. }
             | Instruction::Proliferate { .. }
+            | Instruction::CreateEmblem { .. }
             | Instruction::CreateToken { .. }
             | Instruction::CreatePredefinedToken { .. }
             | Instruction::CreateCopyToken { .. }
@@ -847,6 +939,7 @@ impl Reads<'_> {
             | Instruction::ExchangeControl { .. }
             | Instruction::Goad { .. }
             | Instruction::SetDesignation { .. }
+            | Instruction::ChaosEnsues
             | Instruction::Venture
             | Instruction::RingTempts
             | Instruction::IncreaseSpeed { .. }

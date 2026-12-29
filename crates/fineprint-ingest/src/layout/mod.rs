@@ -228,6 +228,30 @@ pub fn map_layout(record: &NormalizedCardRecord) -> Result<LayoutOutcome, Layout
     let m = |b: L, k: &[FaceKind]| mapped(record, b, k).map(LayoutOutcome::Mapped);
     match record.layout.as_str() {
         // SRS §4.2, CR 722 (STATION); otherwise NORMAL.
+        "normal"
+            if record
+                .faces
+                .first()
+                .is_some_and(|f| f.card_types.iter().any(|ty| ty == "Intrigue")) =>
+        {
+            gated(record, L::Intrigue)
+        }
+        "normal"
+            if record
+                .faces
+                .first()
+                .is_some_and(|f| f.card_types.iter().any(|ty| ty == "Dungeon")) =>
+        {
+            gated(record, L::Dungeon)
+        }
+        "normal"
+            if record.faces.first().is_some_and(|f| {
+                f.subtypes.iter().any(|ty| ty == "Venue")
+                    && f.card_types.iter().any(|ty| ty == "Artifact")
+            }) =>
+        {
+            gated(record, L::Venue)
+        }
         "normal" if is_station(record) => m(L::Station, &one),
         "normal" => m(L::Normal, &one),
         // SRS §4.2: Rooms arrive as split (ROOM); every other split is SPLIT.

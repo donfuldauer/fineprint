@@ -200,6 +200,7 @@ fn derived_pins<'a>(
                 .chain(&deck.sideboard)
                 .map(|entry| &entry.card_def_id)
                 .chain(&deck.command_zone)
+                .chain(&deck.sticker_sheets)
                 .map(String::as_str)
         }))
         .collect();

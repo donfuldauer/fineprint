@@ -13,7 +13,7 @@
 //! rather than truncating when its `maxIter` is exceeded. Nothing here branches on a card (R4).
 
 use fineprint_base::ids::{ObjectId, PlayerId};
-use fineprint_dsl::ability::{CostAST, EventSubject};
+use fineprint_dsl::ability::EventSubject;
 use fineprint_dsl::choice::{ChoiceCandidates, ChoiceKind, ChoiceSpec};
 use fineprint_dsl::effect::{Instruction, InstructionMode, MemoryStore, RememberSource};
 use fineprint_dsl::expr::{
@@ -68,6 +68,26 @@ pub enum Remembered {
 /// [`ContinuousHost`] that can also run a nested instruction of any family and write to
 /// Memory or the Linked Store. The integration unit implements it on the real state.
 pub trait FlowHost: ContinuousHost {
+    /// Public domain for a resolution decision (CR 201.4, 205.3).
+    /// The registered vocabulary must be independent of hidden zones.
+    fn resolution_words(&self, _kind: ChoiceKind) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Registered face names meeting a card-type requirement (CR 201.4).
+    fn card_names_of_type(&self, _kind: &str, _required: bool) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Can this bound card be announced under the specified cast instruction?
+    /// A host without an integrated casting pipeline cannot offer the option.
+    ///
+    /// # Errors
+    /// Propagates errors from the live cast preflight.
+    fn offer_bound_cast(&self, _ctx: &EvalContext, _cast: &Instruction) -> Result<bool, Interrupt> {
+        Ok(false)
+    }
+
     /// Runs one nested instruction of ANY family (the integration unit routes it to the six entry points; the spec host routes to the real functions).
     ///
     /// # Errors
@@ -78,6 +98,41 @@ pub trait FlowHost: ContinuousHost {
         ctx: &EvalContext,
         instruction: &Instruction,
     ) -> Result<(), Interrupt>;
+    /// Report one completed die roll or coin flip (CR 705, 706).
+    ///
+    /// # Errors
+    /// Propagates trigger detection failures from the live match.
+    fn record_trial(
+        &mut self,
+        _occurrence: crate::triggers::TriggerEvent,
+    ) -> Result<(), Interrupt> {
+        Ok(())
+    }
+    /// CR 120.8. Distinct permanent recipients of positive damage
+    /// actually dealt since this action began, after replacements.
+    fn damage_recipients(&self, _mark: u64) -> Option<Vec<ObjectId>> {
+        None
+    }
+    /// CR 400.7j, 701.17c. Resolve the cards a movement brought to
+    /// public destinations. None means no event journal is available.
+    fn movement_cards(&self, _mark: u64, _action: &Instruction) -> Option<Vec<ObjectId>> {
+        None
+    }
+    /// CR 400.7j. A departed permanent and its new public card identity,
+    /// if any. Hidden destinations and tokens have no destination binding.
+    fn departures(
+        &self,
+        _mark: u64,
+        _action: &Instruction,
+    ) -> Option<Vec<(ObjectId, Option<ObjectId>)>> {
+        None
+    }
+    /// CR 608.2c. Read a completed adjacent action in this body only.
+    /// A host without an executed-event log cannot supply these measurements.
+    fn measured_result(&self, _mark: u64, _action: &Instruction, _key: &str) -> Option<i64> {
+        None
+    }
+
     /// Writes to the source's Memory (`MemoryStore::Memory`) or Linked Store (`MemoryStore::Linked`) under `key`.
     ///
     /// # Errors
@@ -127,19 +182,205 @@ fn dispatch<H: FlowHost>(
             then,
             otherwise,
         } => if_(host, choices, ctx, cond, then, otherwise.as_deref()),
+        Instruction::RandomTrial { .. } => random_trial(host, choices, ctx, instruction),
+        Instruction::LibraryUntil { .. } => library_until(host, choices, ctx, instruction),
+        Instruction::FollowMove {
+            bind,
+            body,
+            before,
+            controller_bind,
+            previous_bind,
+        } if before.is_some() || controller_bind.is_some() || previous_bind.is_some() => {
+            follow_departures(
+                host,
+                choices,
+                ctx,
+                bind,
+                body,
+                before.as_ref(),
+                (controller_bind.as_deref(), previous_bind.as_deref()),
+            )
+        }
+        Instruction::FollowMove { bind, body, .. } | Instruction::FollowDamage { bind, body } => {
+            let (action, rest) = body
+                .split_first()
+                .ok_or_else(|| unsupported("missing action"))?;
+            // CR 400.7j. Exclude unrelated entries from the same event batch.
+            let entering = match action {
+                Instruction::Move {
+                    objects,
+                    to_zone: fineprint_dsl::expr::Zone::Battlefield,
+                    ..
+                } => Some(objects_of(host, ctx, objects)?),
+                _ => None,
+            };
+            let mark = host.event_mark();
+            host.execute_nested(choices, ctx, action)?;
+            if host.work_exhausted() {
+                return Ok(());
+            }
+            let objects = if matches!(instruction, Instruction::FollowDamage { .. }) {
+                host.damage_recipients(mark)
+            } else if let Some(entering) = entering {
+                host.departures(mark, action).map(|changes| {
+                    let mut ids = changes
+                        .into_iter()
+                        .filter(|(old, _)| entering.contains(old))
+                        .filter_map(|(_, new)| new)
+                        .collect::<Vec<_>>();
+                    ids.sort_unstable();
+                    ids
+                })
+            } else {
+                host.movement_cards(mark, action)
+            }
+            .ok_or_else(|| unsupported("missing action journal"))?;
+            let mut scope = ctx.clone();
+            scope.bindings.insert(
+                bind.clone(),
+                objects.into_iter().map(Referent::Object).collect(),
+            );
+            run_body(host, choices, &scope, rest)
+        }
+        Instruction::ChooseFrom {
+            each_chooser: Some(_),
+            ..
+        } => gather_objects(host, choices, ctx, instruction),
+        Instruction::ChooseFrom {
+            choice,
+            bind,
+            body,
+            pile_chooser,
+            ..
+        } => choose_from(
+            host,
+            choices,
+            ctx,
+            choice,
+            bind,
+            body,
+            pile_chooser.as_ref(),
+        ),
         Instruction::ForEach {
             iterator,
             bind,
             body,
         } => for_each(host, choices, ctx, iterator, bind.as_deref(), body),
-        Instruction::Repeat { times, body } => repeat(host, choices, ctx, times, body),
+        Instruction::Repeat {
+            times,
+            body,
+            with_x,
+        } => repeat(host, choices, ctx, times, body, with_x.as_ref()),
         Instruction::RepeatWhile {
             cond,
             max_iter,
             body,
         } => repeat_while(host, choices, ctx, cond, max_iter.get(), body),
-        Instruction::May { player, body } => may(host, choices, ctx, player, body),
-        Instruction::Unless { payer, cost, body } => unless(host, choices, ctx, payer, cost, body),
+        Instruction::May {
+            player,
+            bind: None,
+            body,
+        } => may(host, choices, ctx, player, body),
+        Instruction::May {
+            player,
+            bind: Some(var),
+            body,
+        } => {
+            // CR 101.4, 701.23i. Take all decisions before running the
+            // shared action. Replay reconstructs exactly this local group.
+            let mut agreed = Vec::new();
+            for p in players_of(host, ctx, player)? {
+                if ask_yes_no(choices, ctx, p, "CR 608.2d")? {
+                    agreed.push(Referent::Player(p));
+                }
+            }
+            if agreed.is_empty() {
+                return Ok(());
+            }
+            let mut inner = ctx.clone();
+            inner.bindings.insert(var.clone(), agreed);
+            run_body(host, choices, &inner, body)
+        }
+        Instruction::Unless {
+            first_payer: Some(var),
+            payer,
+            cost,
+            body,
+            if_paid,
+            ..
+        } => {
+            // CR 101.4, 118.12. One offer ends as soon as a player
+            // pays. No subsequent player can pay for a duplicate effect.
+            for p in players_of(host, ctx, payer)? {
+                let mut paid = ctx.clone();
+                if host.pay_resolution_cost(choices, p, cost, false, &mut paid)? {
+                    paid.bindings.insert(var.clone(), vec![Referent::Player(p)]);
+                    return run_body(host, choices, &paid, if_paid.as_deref().unwrap_or_default());
+                }
+            }
+            run_body(host, choices, ctx, body)
+        }
+        Instruction::Unless {
+            unpaid_bind: Some(var),
+            payer,
+            cost,
+            body,
+            ..
+        } => {
+            // CR 101.4, 118.12a. Resolve payments in APNAP order. A
+            // shared action, such as a sacrifice, occurs once for the
+            // entire group after the last player has decided.
+            let mut unpaid = Vec::new();
+            for p in players_of(host, ctx, payer)? {
+                if !host.pay_resolution_cost(choices, p, cost, false, &mut ctx.clone())? {
+                    unpaid.push(Referent::Player(p));
+                }
+            }
+            if unpaid.is_empty() {
+                return Ok(());
+            }
+            let mut inner = ctx.clone();
+            inner.bindings.insert(var.clone(), unpaid);
+            run_body(host, choices, &inner, body)
+        }
+        Instruction::Unless {
+            unpaid_bind: None,
+            first_payer: None,
+            cost_x,
+            mandatory,
+            payer,
+            cost,
+            body,
+            if_paid,
+        } => {
+            // CR 107.3, 608.2h. The payment's definition is evaluated
+            // before activating any mana abilities or moving any resources.
+            let mut local = ctx.clone();
+            if let Some(expression) = cost_x {
+                local.x = Some(value_of(host, ctx, expression)?.max(0));
+            }
+            let mut success = local.clone();
+            let paid = match first_player(host, ctx, payer)? {
+                Some(p) => host.pay_resolution_cost(
+                    choices,
+                    p,
+                    cost,
+                    *mandatory == Some(true),
+                    &mut success,
+                )?,
+                None => false,
+            };
+            if paid {
+                run_body(
+                    host,
+                    choices,
+                    &success,
+                    if_paid.as_deref().unwrap_or_default(),
+                )
+            } else {
+                run_body(host, choices, &local, body)
+            }
+        }
         Instruction::ChooseMode {
             chooser,
             min,
@@ -150,7 +391,16 @@ fn dispatch<H: FlowHost>(
             voters,
             choice,
             store,
-        } => vote(host, choices, ctx, voters, choice, store),
+            controller_first,
+        } => vote(
+            host,
+            choices,
+            ctx,
+            voters,
+            choice,
+            store,
+            *controller_first == Some(true),
+        ),
         Instruction::Remember { key, into, source } => remember(host, ctx, key, *into, source),
         other => Err(wrong_family("flow", other.name())),
     }
@@ -160,6 +410,774 @@ fn dispatch<H: FlowHost>(
 // Helpers
 // ---------------------------------------------------------------------------------------------
 
+// CR 105.4, 201.4, 205.3. A name is one registered string, including
+// punctuation. The generic name validator checks syntax only, so also
+// validate membership in the same public catalog used for the default.
+fn choose_word<H: FlowHost>(
+    host: &H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    spec: &ChoiceSpec,
+    chooser: PlayerId,
+) -> Result<String, Interrupt> {
+    use crate::choice::ChoiceValue;
+    let mut words = if spec.kind == ChoiceKind::Color {
+        fineprint_dsl::mana::Color::ALL
+            .into_iter()
+            .map(|color| color.letter().to_string())
+            .filter(|color| match &spec.candidates {
+                None => true,
+                Some(ChoiceCandidates::Enum(words)) => words.contains(color),
+                _ => false,
+            })
+            .collect()
+    } else {
+        let mut words = if let Some((kind, required)) = spec.card_name_type() {
+            host.card_names_of_type(kind, required)
+        } else if spec.candidates.is_some() {
+            return Err(unsupported("unsupported word restriction"));
+        } else {
+            host.resolution_words(spec.kind)
+        };
+        words.sort_unstable();
+        words.dedup();
+        words
+    };
+    let first = words
+        .first()
+        .ok_or_else(|| unsupported("empty choice domain"))?;
+    let name = spec.kind == ChoiceKind::CardName;
+    let (domain, default) = if name {
+        (
+            ResolvedCandidates::None,
+            Some(ChoiceResponse::SubmitCardName {
+                name: first.clone(),
+            }),
+        )
+    } else {
+        (
+            ResolvedCandidates::Strings(std::mem::take(&mut words)),
+            None,
+        )
+    };
+    let mut request = resolved(ctx, chooser, domain, 1, 1, vec![], "CR 608.2d");
+    request.default = default;
+    let Generated::Ask(prompt) = generate_request(choices.next_request_id(), spec, request)? else {
+        return Err(broken("expected a public choice"));
+    };
+    match choices.ask(prompt)? {
+        ChoiceResponse::SubmitCardName { name: word }
+            if name && words.binary_search(&word).is_ok() =>
+        {
+            Ok(word)
+        }
+        ChoiceResponse::SubmitChoiceValue {
+            value: ChoiceValue::Text(word),
+        } if !name => Ok(word),
+        _ => Err(Interrupt::Error(ChoiceError::Invalid {
+            request_id: choices.last_request_id(),
+            explanation: "expected a registered word".into(),
+        })),
+    }
+}
+
+/// CR 101.4, 608.2d, 609.3. Collect the choices in turn order before
+/// applying a single result. Other players still control the same objects
+/// during their decisions. A multitype permanent can be selected for more
+/// than one type, but belongs to the combined group only once.
+fn gather_objects<H: FlowHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    instruction: &Instruction,
+) -> Result<(), Interrupt> {
+    let Instruction::ChooseFrom {
+        choice,
+        bind,
+        body,
+        each_chooser: Some(player),
+        also_choose,
+        start_with_controller,
+        pile_chooser: None,
+    } = instruction
+    else {
+        return Err(broken("expected per-player selections"));
+    };
+    let Some(ChoiceCandidates::Selector(first)) = &choice.candidates else {
+        return Err(broken("eachChooser needs object candidates"));
+    };
+    let participants = players_of(host, ctx, &choice.chooser)?;
+    let mut order = apnap(env(host));
+    if *start_with_controller == Some(true)
+        && let Some(start) = order.iter().position(|who| *who == ctx.controller)
+    {
+        order.rotate_left(start);
+    }
+    let mut inner = ctx.clone();
+    let mut spec = choice.clone();
+    spec.chooser = PlayerSelectorAST::Ref(ReferenceAST::Bound {
+        var: player.clone(),
+    });
+    let mut selected = std::collections::BTreeSet::new();
+    for who in order.into_iter().filter(|p| participants.contains(p)) {
+        inner
+            .bindings
+            .insert(player.clone(), vec![Referent::Player(who)]);
+        for selector in std::iter::once(first).chain(also_choose.iter().flatten()) {
+            let candidates = objects_of(host, &inner, selector)?;
+            let (min, max) = super::zones::spec_bounds(host, &inner, &spec, candidates.len())?;
+            selected.extend(super::choose_objects(
+                host,
+                choices,
+                &inner,
+                super::ObjectChoice {
+                    spec: Some(&spec),
+                    default_chooser: who,
+                    candidates,
+                    min,
+                    max,
+                    cr: "CR 101.4",
+                },
+            )?);
+        }
+    }
+    let mut result = ctx.clone();
+    result.bindings.insert(
+        bind.clone(),
+        selected.into_iter().map(Referent::Object).collect(),
+    );
+    run_body(host, choices, &result, body)
+}
+
+/// CR 115.10, 608.2d, 608.2h. A single resolution decision, independent
+/// of target legality. Fix the group before entering the nested instructions.
+/// The outer context never acquires the inner binding.
+fn choose_from<H: FlowHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    spec: &ChoiceSpec,
+    bind: &str,
+    body: &[Instruction],
+    pile_chooser: Option<&PlayerSelectorAST>,
+) -> Result<(), Interrupt> {
+    if spec.kind == ChoiceKind::Number {
+        // CR 107.1b–c and 608.2d. Evaluate once for this chooser,
+        // including when an enclosing FOR_EACH supplies a fresh player.
+        let Some(chooser) = first_player(host, ctx, &spec.chooser)? else {
+            return Ok(());
+        };
+        let bound = |value: &ValueExpressionAST| value_of(host, ctx, value).map(|n| n.max(0));
+        let min = spec.min.as_ref().map(bound).transpose()?.unwrap_or(0);
+        let max = bound(
+            spec.max
+                .as_ref()
+                .ok_or_else(|| broken("missing numeric choice maximum"))?,
+        )?;
+        if min > max {
+            return Err(broken("no legal value in numeric choice"));
+        }
+        let selected = if min == max {
+            min
+        } else {
+            let request = resolved(
+                ctx,
+                chooser,
+                ResolvedCandidates::None,
+                min as u64,
+                max as u64,
+                vec![],
+                "CR 608.2d",
+            );
+            let Generated::Ask(prompt) =
+                generate_request(choices.next_request_id(), spec, request)?
+            else {
+                return Err(broken("expected a public numeric choice"));
+            };
+            match choices.ask(prompt)? {
+                ChoiceResponse::SubmitChoiceValue {
+                    value: crate::choice::ChoiceValue::Number(n),
+                } if (min..=max).contains(&n) => n,
+                _ => return Err(broken("numeric choice outside bounds")),
+            }
+        };
+        let mut inner = ctx.clone();
+        inner.chosen.insert(
+            format!("resolution.number.{bind}"),
+            crate::interp::ChosenValue::Number(selected),
+        );
+        return run_body(host, choices, &inner, body);
+    }
+    if matches!(
+        spec.kind,
+        ChoiceKind::Color | ChoiceKind::CreatureType | ChoiceKind::CardName
+    ) {
+        let Some(chooser) = first_player(host, ctx, &spec.chooser)? else {
+            return Ok(());
+        };
+        let word = choose_word(host, choices, ctx, spec, chooser)?;
+        let mut inner = ctx.clone();
+        inner
+            .chosen
+            .insert(bind.to_owned(), crate::interp::ChosenValue::Word(word));
+        return run_body(host, choices, &inner, body);
+    }
+    if let (ChoiceKind::Player, Some(ChoiceCandidates::Players(players))) =
+        (spec.kind, &spec.candidates)
+    {
+        let Some(chooser) = first_player(host, ctx, &spec.chooser)? else {
+            return Ok(());
+        };
+        let mut candidates = players_of(host, ctx, players)?;
+        candidates.sort_unstable();
+        candidates.dedup();
+        let selected = match candidates.as_slice() {
+            [] => return Ok(()),
+            [only] => *only,
+            _ => {
+                let request = resolved(
+                    ctx,
+                    chooser,
+                    ResolvedCandidates::Players(candidates.clone()),
+                    1,
+                    1,
+                    reveal_to_of(host, ctx, Some(spec))?,
+                    "CR 608.2d",
+                );
+                match generate_request(choices.next_request_id(), spec, request)? {
+                    Generated::Random => candidates[random_index(host, candidates.len())],
+                    Generated::Ask(request) => match choices.ask(request)? {
+                        ChoiceResponse::SubmitPlayer { player } if candidates.contains(&player) => {
+                            player
+                        }
+                        _ => return Err(failure("expected an eligible player")),
+                    },
+                }
+            }
+        };
+        let mut inner = ctx.clone();
+        inner
+            .bindings
+            .insert(bind.to_owned(), vec![Referent::Player(selected)]);
+        return run_body(host, choices, &inner, body);
+    }
+    let Some(ChoiceCandidates::Selector(selector)) = &spec.candidates else {
+        return Err(unsupported("CHOOSE_FROM needs object candidates"));
+    };
+    let mut candidates = objects_of(host, ctx, selector)?;
+    if let Some(picker) = pile_chooser {
+        let Some(who) = first_player(host, ctx, picker)? else {
+            return Ok(());
+        };
+        let Some(divider) = first_player(host, ctx, &spec.chooser)? else {
+            return Ok(());
+        };
+        let mut inner = ctx.clone();
+        inner.bindings.insert(
+            bind.to_owned(),
+            choose_pile(host, choices, ctx, spec, candidates, divider, who)?,
+        );
+        return run_body(host, choices, &inner, body);
+    }
+    // CR 608.2d, 608.2g. This decision is which spell to cast. Do
+    // not expose impossible choices (lands, no legal targets, etc.).
+    if let [
+        cast @ Instruction::CastFrom {
+            objects: ObjectSelectorAST::Ref(ReferenceAST::Bound { var }),
+            ..
+        },
+    ] = body
+        && var == bind
+    {
+        let mut legal = Vec::with_capacity(candidates.len());
+        let mut local = ctx.clone();
+        for id in candidates {
+            local
+                .bindings
+                .insert(bind.to_owned(), vec![Referent::Object(id)]);
+            if host.offer_bound_cast(&local, cast)? {
+                legal.push(id);
+            }
+        }
+        candidates = legal;
+    }
+    let (min, max) = super::zones::spec_bounds(host, ctx, spec, candidates.len())?;
+    let selected = super::choose_objects(
+        host,
+        choices,
+        ctx,
+        super::ObjectChoice {
+            spec: Some(spec),
+            default_chooser: ctx.controller,
+            candidates,
+            min,
+            max,
+            cr: "CR 608.2d",
+        },
+    )?;
+    let mut inner = ctx.clone();
+    inner.bindings.insert(
+        bind.to_owned(),
+        selected.into_iter().map(Referent::Object).collect(),
+    );
+    run_body(host, choices, &inner, body)
+}
+
+// CR 700.3. Either pile can be empty. A private division makes
+// exactly the selected subset public after the divider commits.
+// Labels list public names in sorted order, never positions or IDs.
+fn choose_pile<H: FlowHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    spec: &ChoiceSpec,
+    mut candidates: Vec<ObjectId>,
+    divider: PlayerId,
+    picker: PlayerId,
+) -> Result<Vec<Referent>, Interrupt> {
+    use crate::choice::ChoiceValue;
+    candidates.sort_unstable();
+    candidates.dedup();
+    let players = env(host).players();
+    let private = spec.hidden == Some(true);
+    if !players.contains(&divider)
+        || !players.contains(&picker)
+        || candidates.iter().any(|&id| {
+            players.iter().any(|&p| {
+                (!private || p == divider)
+                    && !host
+                        .knowledge()
+                        .can_identify(host.zones(), p, id)
+                        .unwrap_or(false)
+            })
+        })
+    {
+        return Err(unsupported("unidentified pile members"));
+    }
+    let (_, max) = super::zones::spec_bounds(host, ctx, spec, candidates.len())?;
+    let first = super::choose_objects(
+        host,
+        choices,
+        ctx,
+        super::ObjectChoice {
+            spec: Some(spec),
+            default_chooser: divider,
+            candidates: candidates.clone(),
+            min: 0,
+            max,
+            cr: "CR 700.3",
+        },
+    )?;
+    let second: Vec<_> = candidates
+        .into_iter()
+        .filter(|id| first.binary_search(id).is_err())
+        .collect();
+    if private {
+        let zones = host.zones().clone();
+        for &id in &first {
+            host.knowledge_mut()
+                .reveal_to_all(&zones, id)
+                .map_err(super::knowledge_err)?;
+        }
+    }
+    let label = |n: &str, ids: &[ObjectId]| -> Result<String, Interrupt> {
+        let mut cards = Vec::with_capacity(ids.len());
+        for &id in ids {
+            let view = host
+                .object(id)
+                .ok_or_else(|| broken("missing public pile member"))?;
+            let names: Vec<_> = view.characteristics.names.into_iter().collect();
+            let label = if names.is_empty() {
+                "Unnamed card".to_owned()
+            } else {
+                names.join(" / ")
+            };
+            cards.push(label.replace(char::is_control, " "));
+        }
+        cards.sort_unstable();
+        Ok(if cards.is_empty() {
+            format!("{n} (empty)")
+        } else {
+            format!("{n} ({}) — {}", cards.len(), cards.join(", "))
+        })
+    };
+    let options = if private {
+        vec![
+            label("Face-up pile", &first)?,
+            format!("Face-down pile ({})", second.len()),
+        ]
+    } else {
+        vec![label("Pile 1", &first)?, label("Pile 2", &second)?]
+    };
+    let r = resolved(
+        ctx,
+        picker,
+        ResolvedCandidates::Strings(options.clone()),
+        1,
+        1,
+        vec![],
+        "CR 700.3",
+    );
+    let Generated::Ask(prompt) = generate_request(
+        choices.next_request_id(),
+        &default_spec(ChoiceKind::Pile),
+        r,
+    )?
+    else {
+        return Err(broken("expected a pile choice"));
+    };
+    let ChoiceResponse::SubmitChoiceValue {
+        value: ChoiceValue::Text(name),
+    } = choices.ask(prompt)?
+    else {
+        return Err(failure("expected a pile"));
+    };
+    let pile = if name == options[0] {
+        first
+    } else if name == options[1] {
+        second
+    } else {
+        return Err(failure("unknown pile"));
+    };
+    Ok(pile.into_iter().map(Referent::Object).collect())
+}
+
+// CR 705.1. The caller chooses a face before the game consumes a
+// random value. A suspended choice therefore cannot disclose a result.
+fn coin_call(
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    who: PlayerId,
+) -> Result<bool, Interrupt> {
+    let spec = default_spec(ChoiceKind::Mode);
+    let request = resolved(
+        ctx,
+        who,
+        ResolvedCandidates::Strings(vec!["Heads".into(), "Tails".into()]),
+        1,
+        1,
+        Vec::new(),
+        "CR 705.1",
+    );
+    let Generated::Ask(prompt) = generate_request(choices.next_request_id(), &spec, request)?
+    else {
+        return Err(failure("the player must call the coin"));
+    };
+    if let ChoiceResponse::SelectModes { modes } = choices.ask(prompt)? {
+        match modes.as_slice() {
+            [0] => return Ok(true),
+            [1] => return Ok(false),
+            _ => {}
+        }
+    }
+    Err(failure("choose heads or tails"))
+}
+
+// CR 705–706. Evaluate a modifier once and distinguish the natural
+// die face from the final result. Each result belongs to this body.
+fn random_trial<H: FlowHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    step: &Instruction,
+) -> Result<(), Interrupt> {
+    use crate::triggers::{EventField, TriggerEvent};
+    use fineprint_dsl::ability::{EventKind, FilterValue};
+    use fineprint_dsl::effect::TrialAction;
+    let Instruction::RandomTrial {
+        player,
+        action,
+        sides,
+        modifier,
+        body,
+    } = step
+    else {
+        return Err(wrong_family("flow", step.name()));
+    };
+    let add = modifier
+        .as_ref()
+        .map(|m| value_of(host, ctx, m))
+        .transpose()?
+        .unwrap_or(0);
+    for who in players_of(host, ctx, player)? {
+        if host.work_exhausted() {
+            break;
+        }
+        let (event, result) = match action {
+            TrialAction::RollDie => {
+                let faces = sides.map_or(6, std::num::NonZeroU32::get);
+                let raw = i64::try_from(host.random_below(u64::from(faces)))
+                    .map_err(|_| broken("invalid die face"))?
+                    + 1;
+                let result = raw.saturating_add(add);
+                (
+                    TriggerEvent::new(vec![EventKind::RolledDie])
+                        .with_field("natural", EventField::Value(FilterValue::Int(raw)))
+                        .with_field(
+                            "highestNatural",
+                            EventField::Value(FilterValue::Bool(raw == i64::from(faces))),
+                        )
+                        .with_field(
+                            "sides",
+                            EventField::Value(FilterValue::Int(i64::from(faces))),
+                        ),
+                    result,
+                )
+            }
+            TrialAction::FlipCoin => {
+                let call = coin_call(choices, ctx, who)?;
+                let heads = host.random_below(2) == 0;
+                let won = call == heads;
+                (
+                    TriggerEvent::new(vec![EventKind::FlippedCoin])
+                        .with_field("heads", EventField::Value(FilterValue::Bool(heads)))
+                        .with_field("won", EventField::Value(FilterValue::Bool(won))),
+                    i64::from(won),
+                )
+            }
+        };
+        host.record_trial(
+            event
+                .with_player(who)
+                .with_field("player", EventField::Player(who))
+                .with_field("result", EventField::Value(FilterValue::Int(result)))
+                .with_object(ctx.source, ctx.source),
+        )?;
+        let mut nested = ctx.clone();
+        nested.chosen.insert(
+            "trial.result".into(),
+            crate::interp::ChosenValue::Number(result),
+        );
+        run_body(host, choices, &nested, body)?;
+    }
+    Ok(())
+}
+
+/// CR 400.7j, 608.2c, 608.2h, 609.3, 701.13a, 701.20a-b.
+/// A top-to-bottom walk is finite even if a move is replaced. Observe only
+/// the current card and stop as soon as the requested matches are present.
+/// Exile produces a new object. The old library ID cannot stand for it.
+fn library_until<H: FlowHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    instruction: &Instruction,
+) -> Result<(), Interrupt> {
+    use crate::events::{EventBatch, GameEvent, ZoneChangeCause};
+    use crate::zones::{MoveRequest, ZoneId, ZoneKind};
+    let Instruction::LibraryUntil {
+        combined,
+        player,
+        filter,
+        count,
+        exile,
+        body,
+    } = instruction
+    else {
+        return Err(wrong_family("flow", instruction.name()));
+    };
+    let required = match count {
+        None => 1,
+        Some(n) => super::count_of(value_of(host, ctx, n)?),
+    };
+    let exiling = *exile == Some(true);
+    // CR 608.2g. Lock all the prefixes before a common casting
+    // choice. Each player has an independent stop condition.
+    let mut all = Vec::new();
+    let mut hits = Vec::new();
+    let mut rest = Vec::new();
+    let mut owners = players_of(host, ctx, player)?.into_iter().peekable();
+    while let Some(owner) = owners.next() {
+        let library = ZoneId::Library(owner);
+        let previous = hits.len();
+        let revealed = (!exiling).then(|| host.zones().clone());
+        for id in host.zones().contents(library) {
+            if hits.len() - previous >= required {
+                break;
+            }
+            let Some(card) = host
+                .zones()
+                .object(id)
+                .filter(|o| o.zone == library)
+                .map(|o| o.card)
+            else {
+                continue;
+            };
+            let seen = if let Some(zones) = &revealed {
+                host.knowledge_mut()
+                    .reveal_to_all(zones, id)
+                    .map_err(super::knowledge_err)?;
+                id
+            } else {
+                host.emit(
+                    choices,
+                    EventBatch::from_events(vec![GameEvent::ZoneChange {
+                        object: id,
+                        request: MoveRequest::new(ZoneKind::Exile),
+                        cause: ZoneChangeCause::Exile,
+                    }]),
+                )?;
+                let Some(now) = host.zones().object_of_card(card).filter(|oid| {
+                    host.zones()
+                        .object(*oid)
+                        .is_some_and(|o| o.zone == ZoneId::Exile)
+                }) else {
+                    continue;
+                };
+                now
+            };
+            let Some(view) = host.object(seen) else {
+                return Err(broken("missing processed library card"));
+            };
+            let matches = crate::interp::eval_predicate_object(env(host), ctx, filter, &view)
+                .map_err(interp_err)?;
+            let card = Referent::Object(seen);
+            all.push(card);
+            if matches {
+                hits.push(card);
+            } else {
+                rest.push(card);
+            }
+        }
+        if *combined == Some(true) && owners.peek().is_some() {
+            continue;
+        }
+        let mut inner = ctx.clone();
+        inner
+            .bindings
+            .insert("$libraryBatch".into(), std::mem::take(&mut all));
+        inner
+            .bindings
+            .insert("$libraryMatched".into(), std::mem::take(&mut hits));
+        inner
+            .bindings
+            .insert("$libraryOther".into(), std::mem::take(&mut rest));
+        run_body(host, choices, &inner, body)?;
+    }
+    Ok(())
+}
+
+/// Only these numeric operands consume the immediately preceding
+/// action. Delayed bodies and sibling branches get fresh scopes.
+fn measured_key(step: &Instruction) -> Option<&str> {
+    let amount = match step {
+        Instruction::Draw { count, .. }
+        | Instruction::PutCounters { count, .. }
+        | Instruction::CreateToken { count, .. }
+        | Instruction::CreatePredefinedToken {
+            count: Some(count), ..
+        } => count,
+        Instruction::DealDamage { amount, .. } => amount,
+        Instruction::GainLife { amount, .. } | Instruction::LoseLife { amount, .. } => amount,
+        _ => return None,
+    };
+    let base = match amount {
+        ValueExpressionAST::Math {
+            op: fineprint_dsl::expr::MathOp::Mul | fineprint_dsl::expr::MathOp::Add,
+            rhs,
+            ..
+        } => rhs.as_ref(),
+        _ => amount,
+    };
+    if let ValueExpressionAST::Memory(key) = base
+        && key.starts_with("resolution.action.")
+    {
+        return Some(key);
+    }
+    None
+}
+
+/// CR 608.2h, 400.7j. Evaluate the selector once before the simultaneous
+/// event, but count only the departures that actually happened. A token or
+/// hidden destination contributes to the count without exposing a new id.
+fn follow_departures<H: FlowHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    bind: &str,
+    body: &[Instruction],
+    before: Option<&PredicateAST>,
+    (controller, previous): (Option<&str>, Option<&str>),
+) -> Result<(), Interrupt> {
+    use fineprint_dsl::expr::{SelectorFilter, Zone};
+    use std::collections::BTreeMap;
+    let (action, rest) = body
+        .split_first()
+        .ok_or_else(|| unsupported("missing movement"))?;
+    let filter = ObjectSelectorAST::Filter(SelectorFilter {
+        zones: Some(vec![Zone::Battlefield]),
+        count: None,
+        ordering: None,
+        predicate: before.cloned().map(Box::new),
+    });
+    let candidates = objects_of(host, ctx, &filter)?
+        .into_iter()
+        .filter_map(|id| env(host).object(id)?.controller.map(|p| (id, p)))
+        .collect::<BTreeMap<_, _>>();
+    let mark = host.event_mark();
+    host.execute_nested(choices, ctx, action)?;
+    if host.work_exhausted() {
+        return Ok(());
+    }
+    let records = host
+        .departures(mark, action)
+        .ok_or_else(|| unsupported("missing departure journal"))?;
+    let mut groups = BTreeMap::<Option<PlayerId>, Vec<(ObjectId, Option<ObjectId>)>>::new();
+    for (old, new) in records {
+        if let Some(player) = candidates.get(&old) {
+            groups
+                .entry(controller.map(|_| *player))
+                .or_default()
+                .push((old, new));
+        }
+    }
+    let order = if controller.is_some() {
+        apnap(env(host))
+            .into_iter()
+            .map(Some)
+            .filter(|p| groups.contains_key(p))
+            .collect()
+    } else {
+        vec![None]
+    };
+    for player in order {
+        if host.work_exhausted() {
+            break;
+        }
+        let mut scope = ctx.clone();
+        if let (Some(key), Some(id)) = (controller, player) {
+            scope
+                .bindings
+                .insert(key.to_owned(), vec![Referent::Player(id)]);
+        }
+        let group = groups.remove(&player).unwrap_or_default();
+        scope.chosen.insert(
+            "resolution.movedCount".into(),
+            crate::interp::ChosenValue::Number(group.len() as i64),
+        );
+        // CR 608.2h. Preserve departed identities even for tokens or a
+        // new card that is no longer visible. Only LKI reads can see them.
+        if let Some(key) = previous {
+            scope.bindings.insert(
+                key.to_owned(),
+                group
+                    .iter()
+                    .map(|(old, _)| Referent::Object(*old))
+                    .collect(),
+            );
+        }
+        scope.bindings.insert(
+            bind.to_owned(),
+            group
+                .into_iter()
+                .filter_map(|(_, new)| new.map(Referent::Object))
+                .collect(),
+        );
+        run_body(host, choices, &scope, rest)?;
+    }
+    Ok(())
+}
+
 /// Runs `body` in order through the host (CR 608.2c); a failure stops it and propagates.
 fn run_body<H: FlowHost>(
     host: &mut H,
@@ -167,11 +1185,25 @@ fn run_body<H: FlowHost>(
     ctx: &EvalContext,
     body: &[Instruction],
 ) -> Result<(), Interrupt> {
+    let mut previous = None;
     for instruction in body {
         if host.work_exhausted() {
             break;
         }
-        host.execute_nested(choices, ctx, instruction)?;
+        let mark = host.event_mark();
+        if let Some(key) = measured_key(instruction) {
+            let value = previous
+                .and_then(|(start, step)| host.measured_result(start, step, key))
+                .ok_or_else(|| unsupported("missing or incompatible preceding action"))?;
+            let mut scope = ctx.clone();
+            scope
+                .chosen
+                .insert(key.to_owned(), crate::interp::ChosenValue::Number(value));
+            host.execute_nested(choices, &scope, instruction)?;
+        } else {
+            host.execute_nested(choices, ctx, instruction)?;
+        }
+        previous = Some((mark, instruction));
     }
     Ok(())
 }
@@ -313,11 +1345,22 @@ fn repeat<H: FlowHost>(
     ctx: &EvalContext,
     times: &ValueExpressionAST,
     body: &[Instruction],
+    with_x: Option<&ValueExpressionAST>,
 ) -> Result<(), Interrupt> {
     let n = value_of(host, ctx, times)?;
     if n > MAX_REPEAT {
         return Err(above_limit(WorkLimitKind::RepeatCount, "REPEAT", n));
     }
+    // CR 107.3c, 608.2h. Determine the shared X before the first
+    // action. Nested scopes can shadow it without changing their caller.
+    let mut scoped;
+    let ctx = if let Some(value) = with_x.filter(|_| n > 0) {
+        scoped = ctx.clone();
+        scoped.x = Some(value_of(host, ctx, value)?.max(0));
+        &scoped
+    } else {
+        ctx
+    };
     for _ in 0..n.max(0) {
         if host.work_exhausted() {
             break;
@@ -394,7 +1437,13 @@ fn may<H: FlowHost>(
     };
     // CR 121.3, 121.3a, 608.2d: a draw by a player who can't draw can't be chosen, whoever
     // decides. An empty library does not prevent the choice.
-    if let Some(Instruction::Draw { player, .. }) = body.first() {
+    let first = match body {
+        [Instruction::Remember { key, .. }, first, ..] if key.starts_with("turn.accepted.") => {
+            Some(first)
+        }
+        _ => body.first(),
+    };
+    if let Some(Instruction::Draw { player, .. }) = first {
         let drawing = players_of(host, ctx, player)?;
         if !drawing.is_empty()
             && drawing
@@ -408,26 +1457,6 @@ fn may<H: FlowHost>(
         run_body(host, choices, ctx, body)?;
     }
     Ok(())
-}
-
-/// UNLESS (CR 118.12a, CR 603.5): the first player `payer` names may pay `cost`; if they don't
-/// (or nobody is named), the body runs.
-fn unless<H: FlowHost>(
-    host: &mut H,
-    choices: &mut ChoiceContext<'_>,
-    ctx: &EvalContext,
-    payer: &PlayerSelectorAST,
-    cost: &[CostAST],
-    body: &[Instruction],
-) -> Result<(), Interrupt> {
-    let paid = match first_player(host, ctx, payer)? {
-        Some(p) => host.pay_unless_cost(choices, p, cost, ctx.source)?,
-        None => false,
-    };
-    if paid {
-        return Ok(());
-    }
-    run_body(host, choices, ctx, body)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -628,8 +1657,8 @@ fn cast_vote<H: FlowHost>(
     }
 }
 
-/// VOTE (CR 701.38a, 701.38b, 701.38c, 701.38d): each voter, in APNAP order (the active
-/// player first), makes one decision of the spec's kind; the votes, in voting order, are
+/// VOTE (CR 701.38a, 701.38b, 701.38c, 701.38d): each voter, in turn order from
+/// the specified player, makes one decision of the spec's kind; the votes, in voting order, are
 /// stored in the source's Memory under `store`. The chooser of each request is the voter.
 fn vote<H: FlowHost>(
     host: &mut H,
@@ -638,15 +1667,42 @@ fn vote<H: FlowHost>(
     voters: &PlayerSelectorAST,
     choice: &ChoiceSpec,
     store: &str,
+    controller_first: bool,
 ) -> Result<(), Interrupt> {
-    // CR 701.38a: starting with the active player, in turn order.
-    let voters = players_of(host, ctx, voters)?;
+    // CR 701.38a: rotate before filtering so a nonvoting controller
+    // still determines the starting seat.
+    let mut voters = players_of(host, ctx, voters)?;
+    if controller_first {
+        let mut seats = apnap(env(host));
+        if let Some(at) = seats.iter().position(|p| *p == ctx.controller) {
+            seats.rotate_left(at);
+            seats.retain(|p| voters.contains(p));
+            voters = seats;
+        }
+    }
     let ballot = ballot_of(host, ctx, choice)?;
     let reveal_to = reveal_to_of(host, ctx, Some(choice))?;
     let mut votes = Vec::with_capacity(voters.len());
     for voter in voters {
         if let Some(v) = cast_vote(host, choices, ctx, choice, &ballot, voter, &reveal_to)? {
             votes.push((voter, v));
+        }
+    }
+    // Index by printed order and overwrite zeroes on every vote, even
+    // when an earlier vote on the same object used different labels.
+    if controller_first && let Ballot::Labels(labels) = &ballot {
+        for (index, label) in labels.iter().enumerate() {
+            let count = votes
+                .iter()
+                .filter(|(_, v)| matches!(v,VoteChoice::Mode(name) if name==label))
+                .count();
+            host.remember(
+                ctx.source,
+                &format!("{store}.count.{index}"),
+                MemoryStore::Memory,
+                Remembered::Value(i64::try_from(count).unwrap_or(i64::MAX)),
+            )
+            .map_err(Interrupt::Error)?;
         }
     }
     host.remember(

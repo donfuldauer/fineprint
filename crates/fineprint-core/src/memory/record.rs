@@ -344,6 +344,17 @@ impl MemoryTable {
         // CR 400.7d: the permanent can see the spell it was; CR 607.2q: including the cards
         // exiled to pay its cost.
         if moved.from.kind() == ZoneKind::Stack && moved.to.kind() == ZoneKind::Battlefield {
+            // CR 702.174a–b. The enter trigger uses the recipient
+            // chosen during payment. This choice belongs only to this
+            // incarnation, not a fresh permanent after a later move.
+            if let Some(ChoiceValue::Player(player)) = old.choices.get("gift")
+                && old
+                    .spell_history
+                    .as_ref()
+                    .is_some_and(|h| crate::keywords::was_cast_with(h, "gift"))
+            {
+                fresh.set_choice("gift", ChoiceValue::Player(*player));
+            }
             fresh.spell_history = old.spell_history;
         }
         memories.insert(moved.new, fresh);

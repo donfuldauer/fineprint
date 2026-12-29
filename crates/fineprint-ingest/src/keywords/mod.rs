@@ -200,6 +200,18 @@ impl<'a> Binder<'a> {
             };
             kinds.insert(k.id.as_str(), kind);
         }
+        // CR 702.124. These variants share a vocabulary entry but
+        // carry distinct pairing rules and, for a named partner, a trigger.
+        if kinds.contains_key("PARTNER") {
+            for (name, id) in [
+                ("partner with", "PARTNER_WITH"),
+                ("choose a background", "CHOOSE_A_BACKGROUND"),
+                ("doctor's companion", "DOCTORS_COMPANION"),
+            ] {
+                names.insert(name.into(), id);
+                kinds.insert(id, Kind::Missing);
+            }
+        }
         for (alias, id) in [
             ("daybound", "DAYBOUND_AND_NIGHTBOUND"),
             ("nightbound", "DAYBOUND_AND_NIGHTBOUND"),
@@ -243,6 +255,15 @@ impl<'a> Binder<'a> {
         }
         if let Some(id) = self.names.get(lower) {
             return Some((*id, ""));
+        }
+        // CR 702.29e. Keep the printed quality alongside its cost. Validate
+        // the entire type prefix, even if its first word is also a keyword.
+        if let Some((prefix, rest)) = lower.split_once("cycling")
+            && !prefix.is_empty()
+            && rest.starts_with([' ', '—', '{'])
+            && self.variant(&lower[..prefix.len() + "cycling".len()]) == Some("CYCLING")
+        {
+            return Some(("CYCLING", lower));
         }
         if found.is_none() {
             for (suffix, id) in [("walk", "LANDWALK"), (" offering", "OFFERING")] {
@@ -288,12 +309,76 @@ impl<'a> Binder<'a> {
     pub fn bind(&self, text: &str, ability_id: &str) -> Binding {
         let text = text.trim();
         let lower = text.strip_suffix('.').unwrap_or(text).to_ascii_lowercase();
+        // CR 702.22a, 702.22c. This form is parameterized banding.
+        // "Other" separates the noun from the keyword. The holder
+        // must itself match that noun when the band is declared.
+        if let Some(noun) = lower.strip_prefix("bands with other ")
+            && matches!(self.kinds.get("BANDING"), Some(Kind::Ability))
+        {
+            let Some(quality) = noun
+                .ends_with(" creatures")
+                .then(|| crate::grammar::permanent_filter(noun, false))
+                .flatten()
+            else {
+                return Binding::Unsupported("BANDING".into());
+            };
+            let mut k = KeywordInstanceAST::new(AbilityBase::new(ability_id), "BANDING");
+            k.params = Some(BTreeMap::from([("bandsWithOther".into(), quality)]));
+            return Binding::Ability(k);
+        }
         let Some((id, tail)) = self.split(&lower) else {
             return Binding::Other;
         };
         let kind = self.kinds[id];
         match kind {
             Kind::Direct => return Binding::Direct(id.to_owned()),
+            // The leader and pregame hosts implement these without an
+            // expansion macro. Require the whole printed marker.
+            Kind::Missing if id == "PARTNER_WITH" => {
+                // Do not lowercase or split the proper name at a comma.
+                let name = text.get("partner with ".len()..).unwrap_or_default().trim();
+                if name.is_empty()
+                    || name.contains(['~', '{', '}', ';', '\n'])
+                    || !name
+                        .strip_suffix('.')
+                        .unwrap_or(name)
+                        .eq_ignore_ascii_case(tail)
+                {
+                    return Binding::Unsupported(id.into());
+                }
+                let mut k = KeywordInstanceAST::new(AbilityBase::new(ability_id), id);
+                k.params = Some(BTreeMap::from([(
+                    "with".into(),
+                    Value::String(name.into()),
+                )]));
+                return Binding::Ability(k);
+            }
+            Kind::Missing
+                if matches!(
+                    id,
+                    "PARTNER" | "HIDDEN_AGENDA" | "CHOOSE_A_BACKGROUND" | "DOCTORS_COMPANION"
+                ) && tail.is_empty() =>
+            {
+                return Binding::Ability(KeywordInstanceAST::new(AbilityBase::new(ability_id), id));
+            }
+            Kind::Missing
+                if id == "PARTNER"
+                    && matches!(
+                        tail,
+                        "friends forever"
+                            | "character select"
+                            | "survivors"
+                            | "king and queen"
+                            | "father & son"
+                    ) =>
+            {
+                let mut k = KeywordInstanceAST::new(AbilityBase::new(ability_id), id);
+                k.params = Some(BTreeMap::from([(
+                    "variant".into(),
+                    Value::String(tail.into()),
+                )]));
+                return Binding::Ability(k);
+            }
             Kind::Missing => return Binding::Unsupported(id.to_owned()),
             _ => {}
         }
@@ -324,9 +409,24 @@ impl<'a> Binder<'a> {
     fn bind_list(&self, line: &str, start: usize, mut emit: impl FnMut(&str, Binding)) {
         let mut index = start;
         let mut begin = 0;
-        for end in line.match_indices(',').map(|(i, _)| i).chain([line.len()]) {
-            if end < line.len() {
-                let next = line[end + 1..].split(',').next().unwrap_or_default();
+        for end in line
+            .match_indices([',', ';'])
+            .map(|(i, _)| i)
+            .chain([line.len()])
+        {
+            if line.as_bytes().get(end) == Some(&b',') {
+                let next = line[end + 1..].split([',', ';']).next().unwrap_or_default();
+                // CR 702.16g. A list of "from" clauses describes
+                // one printed keyword. The macro expands its qualities.
+                let group = line[begin..end].trim().to_ascii_lowercase();
+                let following = next.trim().to_ascii_lowercase();
+                if ["protection from ", "hexproof from "]
+                    .iter()
+                    .any(|start| group.starts_with(start))
+                    && (following.starts_with("from ") || following.starts_with("and from "))
+                {
+                    continue;
+                }
                 if params::cost_continuation(next) {
                     continue;
                 }
@@ -353,6 +453,92 @@ impl<'a> Binder<'a> {
     pub fn card(&self, faces: &[TokenizedFace], keywords: &[String]) -> Report {
         let mut report = Report::default();
         let mut source = BTreeSet::new();
+        // Source metadata also labels ability words and predefined tokens.
+        // Only classify these as annotations when the text corroborates them.
+        // The grammar still has to account for the entire instruction.
+        let mut annotations = BTreeSet::new();
+        for ability in faces.iter().flat_map(|face| &face.abilities) {
+            if let Some(anchor) = &ability.anchor {
+                annotations.insert(anchor.to_ascii_lowercase());
+            }
+            if matches!(ability.anchor.as_deref(), Some("Descend 4" | "Descend 8")) {
+                annotations.insert("descend".into());
+            }
+            // Token and designation metadata can refer to a mode just as to
+            // the common text. An unparsed mode still leaves its own gap.
+            let modes = match &ability.kind {
+                AbilityKind::Modal { modes } => modes.as_slice(),
+                _ => &[],
+            };
+            // CR 207.2d, 700.2h. Metadata can list flavor words from
+            // individual bullet points. The action in each mode still
+            // passes through the same grammar and validation.
+            annotations.extend(
+                modes
+                    .iter()
+                    .filter_map(TokenizedText::mode_caption)
+                    .map(str::to_ascii_lowercase),
+            );
+            for part in std::iter::once(&ability.body).chain(modes) {
+                let line = render_tokens(&part.tokens, SELF_REF_PLACEHOLDER).to_ascii_lowercase();
+                let words: Vec<_> = line
+                    .split(|c: char| !c.is_alphabetic())
+                    .filter(|w| !w.is_empty())
+                    .collect();
+                if words
+                    .iter()
+                    .any(|w| matches!(*w, "prepared" | "unprepared"))
+                {
+                    annotations.insert("prepared".into());
+                }
+                // A predefined subtype can be the object of Gift,
+                // or one of several characteristics of the same token.
+                if let ["gift", "a", kind @ ("food" | "treasure")] = words.as_slice() {
+                    annotations.insert((*kind).to_owned());
+                }
+                for (n, &word) in words.iter().enumerate() {
+                    if matches!(word, "food" | "treasure")
+                        && words[n + 1..]
+                            .iter()
+                            .take_while(|w| {
+                                matches!(
+                                    **w,
+                                    "artifact"
+                                        | "creature"
+                                        | "or"
+                                        | "and"
+                                        | "a"
+                                        | "food"
+                                        | "treasure"
+                                        | "clue"
+                                        | "token"
+                                        | "tokens"
+                                )
+                            })
+                            .any(|w| matches!(*w, "token" | "tokens"))
+                    {
+                        annotations.insert(word.to_owned());
+                    }
+                }
+                for (n, &token) in words.iter().enumerate() {
+                    if !matches!(token, "token" | "tokens") || n == 0 {
+                        continue;
+                    }
+                    let previous = words[n - 1];
+                    if previous == "role" {
+                        annotations.insert("role token".into());
+                    }
+                    if self
+                        .vocab
+                        .predefined_tokens
+                        .iter()
+                        .any(|t| t.name.eq_ignore_ascii_case(previous))
+                    {
+                        annotations.insert(previous.to_owned());
+                    }
+                }
+            }
+        }
         for name in keywords {
             let key = name.trim().to_ascii_lowercase();
             let id = self
@@ -361,6 +547,9 @@ impl<'a> Binder<'a> {
                 .copied()
                 .or_else(|| self.variant(&key))
                 .unwrap_or(name);
+            if !self.kinds.contains_key(id) && annotations.contains(&key) {
+                continue;
+            }
             if matches!(self.kinds.get(id), None | Some(Kind::Missing)) {
                 report.unsupported.insert(id.to_owned());
             }
@@ -385,7 +574,35 @@ impl<'a> Binder<'a> {
                         }
                     }
                     let mut whole = self.bind(&rendered, &format!("kw{}", report.fragments.len()));
-                    if rendered.contains(',')
+                    // CR 702.33b. Two printed kicker costs are distinct
+                    // options in the same casting decision. Require two
+                    // complete costs, never a partial split of a cost selector.
+                    if matches!(&whole,Binding::InvalidParameters(id) if id=="KICKER")
+                        && rendered.to_ascii_lowercase().starts_with("kicker ")
+                        && let Some((left, right)) = rendered.split_once(" and/or ")
+                        && !right.contains(" and/or ")
+                        && let (Binding::Ability(a), Binding::Ability(b)) = (
+                            self.bind(left, &format!("kw{}", report.fragments.len())),
+                            self.bind(
+                                &format!("Kicker {right}"),
+                                &format!("kw{}", report.fragments.len() + 1),
+                            ),
+                        )
+                        && a.keyword == "KICKER"
+                        && b.keyword == "KICKER"
+                    {
+                        for (text, k) in [(left, a), (right, b)] {
+                            let mut binding = Binding::Ability(k);
+                            link_words(&mut binding, &mut words);
+                            report.fragments.push(Fragment {
+                                face,
+                                ability,
+                                mode,
+                                text: text.to_owned(),
+                                binding,
+                            });
+                        }
+                    } else if rendered.contains([',', ';'])
                         && matches!(
                             whole,
                             Binding::InvalidParameters(_)
@@ -422,7 +639,51 @@ impl<'a> Binder<'a> {
                 }
             }
         }
+        // Metadata alone cannot supply the marker. Reject any unsupported
+        // variant on a different line in the following pass.
+        for fragment in &report.fragments {
+            if let Binding::Ability(k) = &fragment.binding
+                && matches!(
+                    k.keyword.as_str(),
+                    "PARTNER"
+                        | "HIDDEN_AGENDA"
+                        | "CHOOSE_A_BACKGROUND"
+                        | "DOCTORS_COMPANION"
+                        | "PARTNER_WITH"
+                )
+            {
+                // Some source lists carry both the family and its precise
+                // variant. Only a complete printed binding discharges both.
+                if k.keyword == "PARTNER_WITH" {
+                    report.unsupported.remove("PARTNER");
+                    source.remove("PARTNER");
+                }
+                report.unsupported.remove(&k.keyword);
+            }
+        }
         let mut seen = BTreeSet::new();
+        for fragment in &report.fragments {
+            if let Binding::Ability(k) = &fragment.binding {
+                let alias = match k.keyword.as_str() {
+                    "JUMP_START" => Some("jump"),
+                    "HEXPROOF"
+                        if k.params.as_ref().is_some_and(|p| {
+                            p.contains_key("from") || p.contains_key("abilitiesOnly")
+                        }) =>
+                    {
+                        Some("hexproof from")
+                    }
+                    _ => None,
+                };
+                if let Some(alias) = alias {
+                    report
+                        .unsupported
+                        .retain(|name| !name.eq_ignore_ascii_case(alias));
+                    source.retain(|name| !name.eq_ignore_ascii_case(alias));
+                    source.insert(k.keyword.clone());
+                }
+            }
+        }
         for fragment in &report.fragments {
             if let Some(id) = fragment.binding.id() {
                 seen.insert(id.to_owned());

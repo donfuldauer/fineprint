@@ -164,7 +164,7 @@ fn req_ing_008_granted_and_later_abilities_are_judged() {
         ),
         (
             json!({"kind":"ACTIVATED","abilityId":"inner","isManaAbility":true,
-                "cost":[cost_of_life()],"effect":[native("native.mana.add", 1)]}),
+                "cost":[cost_of_life(), cost_of_life()],"effect":[native("native.mana.add", 1)]}),
             "ACTIVATED ability inner: a mana ability can't have the cost PAY_LIFE",
         ),
     ];
@@ -213,9 +213,15 @@ fn req_ing_008_mana_abilities_that_the_adapter_cannot_run_are_faults() {
     };
     let pay = json!({"cost":"PAY_MANA","mana":"{1}"});
     for (cost, name) in [
-        (json!([cost_of_life()]), "cost PAY_LIFE"),
-        (json!([tap(), cost_of_life()]), "cost PAY_LIFE"),
-        (json!([pay, tap()]), "cost PAY_MANA"),
+        (json!([cost_of_life(), cost_of_life()]), "cost PAY_LIFE"),
+        (
+            json!([tap(), {"cost":"PAY_LIFE","amount":{"LITERAL":0}}]),
+            "cost PAY_LIFE",
+        ),
+        (
+            json!([{"cost":"PAY_MANA","mana":"{X}"}, tap()]),
+            "cost PAY_MANA",
+        ),
         (json!([tap(), sacrifice(itself(), 1), pay]), "cost PAY_MANA"),
         (json!([{"cost":"UNTAP_SOURCE"}]), "cost UNTAP_SOURCE"),
         (json!([tap(), sacrifice(itself(), 2)]), "cost SACRIFICE"),
@@ -259,7 +265,7 @@ fn req_ing_008_mana_abilities_that_the_adapter_cannot_run_are_faults() {
             ["output GAIN_LIFE", "no fixed production"],
         ),
         (
-            json!([add(), gain(1)]),
+            json!([add(), {"op":"GAIN_LIFE","player":{"players":"ALL_PLAYERS"},"amount":{"LITERAL":1}}]),
             ["output GAIN_LIFE", "no fixed production"],
         ),
         (
@@ -393,10 +399,10 @@ fn req_ing_008_unsupported_instructions_are_reported_last() {
             "{found}"
         );
     }
-    let infinity = json!({"kind":"KEYWORD","abilityId":"k","keyword":"AURA_SWAP",
+    let legacy = json!({"kind":"KEYWORD","abilityId":"k","keyword":"POWER_UP",
         "params":{"cost":{"cost":"PAY_MANA","mana":"{1}"}}});
-    let (_, faults) = registered(&card("test.maker", "Artifact", json!([bad, infinity])));
-    assert!(faults[0].contains("AURA_SWAP is unsupported"), "{faults:?}");
+    let (_, faults) = registered(&card("test.maker", "Artifact", json!([bad, legacy])));
+    assert!(faults[0].contains("POWER_UP is unsupported"), "{faults:?}");
     let two = json!([
         triggered("held", nope()),
         activated("other", native("native.nope", 2))
@@ -505,7 +511,7 @@ fn req_api_002_play_leaves_out_what_registration_refuses() {
         ability
     };
     let mut life = mana(
-        json!([cost_of_life()]),
+        json!([cost_of_life(), cost_of_life()]),
         json!([native("native.mana.add", 1)]),
     );
     life["abilityId"] = json!("life");
@@ -619,7 +625,7 @@ fn req_ing_008_a_loyalty_ability_is_named_before_its_cost() {
 /// REQ-ING-008: a mana ability with a bad cost and a target is refused for the cost.
 #[test]
 fn req_ing_008_a_cost_is_named_before_a_target() {
-    let mut a = paid_mana(json!([cost_of_life()]));
+    let mut a = paid_mana(json!([cost_of_life(), cost_of_life()]));
     a["targets"] = json!([{"slot":0,"min":1,"max":1,"selector":{"pred":"IS_PLAYER"}}]);
     has(&a, "cost PAY_LIFE");
 }

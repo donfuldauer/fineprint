@@ -311,6 +311,9 @@ impl Bot {
             "MULLIGAN_DECISION" => vec![mulligan(p, table)],
             "PRIORITY_ACTION" => self.priority(engine, p, table),
             "CHOOSE_TARGETS" => {
+                if list(&p["slots"]).iter().any(|s| s["previous"].is_string()) {
+                    return vec![q["defaultOnTimeout"].clone()];
+                }
                 let slots = list(&p["slots"]).iter();
                 let targets: Vec<_> = slots
                     .map(|slot| self.targets(engine, q, slot, table))
@@ -611,6 +614,69 @@ impl Bot {
         let wanted = count(&slot["min"]).max(count(&slot["max"]).min(good));
         if self.slips(0.15) && ranked.len() > 1 {
             ranked.rotate_left(1);
+        }
+        if let Some(max) = slot["total"]["max"].as_i64() {
+            let mut left = i128::from(max);
+            let mut chosen = vec![];
+            let weights = list(&slot["total"]["values"]);
+            for (_, target) in &ranked {
+                if chosen.len() == wanted {
+                    break;
+                }
+                if let Some(n) = weights
+                    .iter()
+                    .find(|w| &w["target"] == *target)
+                    .and_then(|w| w["value"].as_i64())
+                    .map(i128::from)
+                    && n <= left
+                {
+                    chosen.push((**target).clone());
+                    left -= n;
+                }
+            }
+            return if chosen.len() < count(&slot["min"]) {
+                list(&slot["current"]).to_vec()
+            } else {
+                chosen
+            };
+        }
+        let groups = list(&slot["groups"]);
+        if !groups.is_empty() {
+            let minimum = count(&slot["min"]);
+            if slot["distinctGroups"] == true {
+                let mut seen = std::collections::BTreeSet::new();
+                let mut picks = Vec::new();
+                for (score, target) in &ranked {
+                    if picks.len() == count(&slot["max"]) {
+                        break;
+                    }
+                    if (*score > 0.0 || picks.len() < minimum)
+                        && let Some(group) = groups.iter().position(|g| list(g).contains(target))
+                        && seen.insert(group)
+                    {
+                        picks.push((*target).clone());
+                    }
+                }
+                return if picks.len() >= minimum {
+                    picks
+                } else {
+                    list(&slot["current"]).to_vec()
+                };
+            }
+            for (_, t) in &ranked {
+                if let Some(group) = groups.iter().map(list).find(|g| g.contains(t)) {
+                    let picks: Vec<_> = ranked
+                        .iter()
+                        .filter(|(_, o)| group.contains(o))
+                        .take(wanted)
+                        .map(|(_, o)| (*o).clone())
+                        .collect();
+                    if picks.len() >= minimum {
+                        return picks;
+                    }
+                }
+            }
+            return list(&slot["current"]).to_vec();
         }
         ranked
             .into_iter()

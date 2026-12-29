@@ -17,6 +17,16 @@ use fineprint_dsl::ability::{CostAST, ModeSetAST, StepId};
 use fineprint_dsl::effect::{DurationAST, Instruction, TapAction};
 use fineprint_dsl::expr::{ReferenceAST, Zone};
 
+#[derive(Debug, Clone)]
+pub(super) struct MoveEntry {
+    // None leaves host selection to the ordinary Aura entry rule. A
+    // specified selector can resolve to no object, forbidding a fallback.
+    pub(super) attached_to: Option<Vec<ObjectId>>,
+    pub(super) origins: std::collections::BTreeSet<ObjectId>,
+    pub(super) counters: Vec<(String, i64)>,
+    pub(super) tapped: bool,
+}
+
 #[derive(Debug, Clone, Default)]
 pub(super) struct Hooks {
     pub(super) storm: BTreeMap<ObjectId, super::stack::StormSnapshot>,
@@ -26,7 +36,25 @@ pub(super) struct Hooks {
     // paradigm (CR 702.192a).
     pub(super) resolved_names: std::collections::BTreeSet<(PlayerId, String)>,
     pub(super) assembling_entry: bool,
+    // Only while a MOVE emits its own batch. Restored even when a choice
+    // interrupts planning, so no seed survives into a checkpoint.
+    pub(super) entering: Option<MoveEntry>,
+    // The actor currently putting or removing counters. A recipient
+    // can belong to anyone. Never retained across choices.
+    pub(super) counter_actor: Option<PlayerId>,
+    // CR 701.9. Only a DISCARD instruction supplies a causal actor.
+    // Neither cleanup nor a payment for an opposing effect qualifies.
+    pub(super) discard_actor: Option<PlayerId>,
+    // Only while executing a resolution payment, never between
+    // decisions. Pair the source with the local captured attributes.
+    pub(super) paid_attributes: Option<(ObjectId, BTreeMap<String, i64>)>,
+    // CR 602.2b. Life paid and sacrifice completed during a single
+    // nonmana activation. The event copies these before the hook ends.
+    pub(super) activation_paid: Option<(i64, bool)>,
     pub(super) revealed_draws: std::collections::BTreeSet<ObjectId>,
+    // Revealed hand-to-library transfers disclose the identity, not an
+    // index. Removed when processing the corresponding zone change.
+    pub(super) revealed_shuffles: std::collections::BTreeSet<ObjectId>,
     // The replacement abilities whose "instead" body is being carried out (CR 614.5). Empty
     // between two decisions, so it is never encoded or hashed.
     pub(super) replacing: Vec<(ObjectId, String)>,
@@ -70,6 +98,11 @@ impl Hooks {
     pub(super) fn lasting(&self) -> Hooks {
         let mut out = self.clone();
         out.current = None;
+        out.entering = None;
+        out.counter_actor = None;
+        out.discard_actor = None;
+        out.paid_attributes = None;
+        out.activation_paid = None;
         out.skipped_statics.clear();
         out.flow.work = Default::default();
         out.flow.begin_resolution(0);
@@ -138,17 +171,40 @@ fn unsupported_in(i: &Instruction) -> Option<Unsupported<'_>> {
         If {
             then, otherwise, ..
         } => first_unsupported(then.iter().chain(otherwise.iter().flatten())),
-        ForEach { body, .. }
+        DealDamageGroup { body }
+        | LibraryUntil { body, .. }
+        | RandomTrial { body, .. }
+        | FollowDamage { body, .. }
+        | FollowMove { body, .. }
+        | ChooseFrom { body, .. }
+        | ForEach { body, .. }
         | Repeat { body, .. }
         | RepeatWhile { body, .. }
-        | May { body, .. }
-        | Unless { body, .. } => first_unsupported(body),
+        | May { body, .. } => first_unsupported(body),
+        Unless { body, if_paid, .. } => {
+            first_unsupported(body.iter().chain(if_paid.iter().flatten()))
+        }
+        SearchLibrary {
+            tapped: Some(true),
+            to_zone,
+            ..
+        } if *to_zone != Zone::Battlefield => Some(Unsupported {
+            instruction: i,
+            why: NativeError::Malformed("tapped search must enter the battlefield".into()),
+        }),
         ChooseMode { modes, .. } => first_unsupported(modes.iter().flat_map(|m| &m.effect)),
         CreateDelayedTrigger { effect, .. } => first_unsupported(effect),
         ReflexiveTrigger {
             if_action_taken,
             effect,
+            ..
         } => first_unsupported(if_action_taken.iter().chain(effect)),
+        CreateEmblem { abilities, .. } => abilities.iter().find_map(|a| match a {
+            fineprint_dsl::ability::AbilityAST::Triggered(t) => {
+                unsupported_in_script(&t.effect, t.modes.as_ref())
+            }
+            _ => None,
+        }),
         NativeEffect(ast) => NativeRegistry::builtin()
             .check_instruction(ast)
             .err()
@@ -161,6 +217,7 @@ fn unsupported_in(i: &Instruction) -> Option<Unsupported<'_>> {
         | Remember { .. }
         | EmpowerAlly { .. }
         | SetDesignation { .. }
+        | ChaosEnsues
         | Venture
         | RingTempts
         | IncreaseSpeed { .. }
@@ -209,13 +266,20 @@ fn unsupported_in(i: &Instruction) -> Option<Unsupported<'_>> {
         | GainLife { .. }
         | LoseLife { .. }
         | SetLife { .. }
+        | RedirectDamage { .. }
+        | ExchangeLife { .. }
         | Prevent { .. }
         | Regenerate { .. }
+        | RemoveFromCombat { .. }
+        | BecomeBlocked { .. }
+        | PutSticker { .. }
         | Destroy { .. }
         | Sacrifice { .. }
         | CounterSpell { .. }
         | PutCounters { .. }
         | RemoveCounters { .. }
+        | RemoveSelectedCounters { .. }
+        | CopyCounters { .. }
         | MoveCounters { .. }
         | Proliferate { .. }
         | TapOrUntap { .. } => None,
@@ -318,7 +382,25 @@ impl World {
             (effects.len(), effects.iter().last().map(|(id, _)| id))
         };
         let before = installed(self);
+        let actor = matches!(
+            i,
+            Instruction::PutCounters { .. }
+                | Instruction::RemoveCounters { .. }
+                | Instruction::RemoveSelectedCounters { .. }
+                | Instruction::CopyCounters { .. }
+                | Instruction::MoveCounters { .. }
+                | Instruction::Proliferate { .. }
+                | Instruction::Amass { .. }
+                | Instruction::Incubate { .. }
+                | Instruction::NativeEffect(_)
+        )
+        .then_some(local.controller);
+        let previous = std::mem::replace(&mut self.play.hooks.counter_actor, actor);
+        let discard_actor = matches!(i, Instruction::Discard { .. }).then_some(local.controller);
+        let previous_discard = std::mem::replace(&mut self.play.hooks.discard_actor, discard_actor);
         let result = self.dispatch(choices, &local, i);
+        self.play.hooks.discard_actor = previous_discard;
+        self.play.hooks.counter_actor = previous;
         self.play.hooks.current = old;
         self.record_unfinished(&result);
         result?;
@@ -339,18 +421,94 @@ impl World {
         i: &Instruction,
     ) -> Result<(), Interrupt> {
         use Instruction::*;
-        if let SearchLibrary { player, .. } = i {
+        if let SearchLibrary { player, choice, .. } = i {
             let players = interp::resolve_players(self, ctx, player)
                 .map_err(broken)?
                 .items;
+            let searcher = choice
+                .as_ref()
+                .map(|spec| {
+                    interp::resolve_players(self, ctx, &spec.chooser)
+                        .map(|who| who.items.first().copied())
+                        .map_err(broken)
+                })
+                .transpose()?
+                .flatten();
             for p in players {
-                self.during_search(p, choices)?;
+                // The special action requires the owner to be searching
+                // their own library. Do not open it for someone else's search.
+                if searcher.is_none_or(|who| who == p) {
+                    self.during_search(p, choices)?;
+                }
             }
             self.play.hooks.current = Some(ctx.clone());
         }
         match i {
             EmpowerAlly { n } => self.empower_ally(choices, ctx, n)?,
+            ChaosEnsues => self.chaos_ensues()?,
             SetDesignation { .. } | Venture | RingTempts | IncreaseSpeed { .. } => {
+                // CR 717.2a–d. Level thresholds are designations of the
+                // incarnation, not counters or copyable characteristics.
+                // A copied activation can resolve twice, or out of order.
+                use fineprint_dsl::{
+                    ability::EventSubject,
+                    effect::DesignationValue,
+                    expr::{ObjectSelectorAST, ReferenceAST},
+                };
+                if let SetDesignation {
+                    kind,
+                    value: DesignationValue::Flag(value),
+                    to: Some(EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::SelfRef))),
+                } = i
+                    && kind == crate::layouts::PREPARED_DESIGNATION
+                {
+                    if let Some(id) = ctx.source {
+                        if *value {
+                            self.prepare_permanent(id, false)?;
+                        } else if self
+                            .permanents
+                            .get(id)
+                            .is_some_and(|p| !p.status().phased_out)
+                        {
+                            self.permanents
+                                .clear_designation(id, kind)
+                                .map_err(|e| failure(e.to_string()))?;
+                        }
+                    }
+                    self.check_action()?;
+                    return Ok(());
+                }
+                if let SetDesignation {
+                    kind,
+                    value: DesignationValue::Flag(true),
+                    to: Some(EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::SelfRef))),
+                } = i
+                    && matches!(kind.as_str(), "class.level.2" | "class.level.3")
+                {
+                    use crate::designations::DesignationHost;
+                    let Some(id) = ctx.source else { return Ok(()) };
+                    let Some(p) = self.permanents.get(id).filter(|p| !p.status().phased_out) else {
+                        return Ok(());
+                    };
+                    let second = p.designation("class.level.2").is_some();
+                    let third = p.designation("class.level.3").is_some();
+                    if kind == "class.level.2" {
+                        if second && !third {
+                            return Ok(());
+                        }
+                        if third {
+                            self.set_object_designation(id, "class.level.3", None);
+                        }
+                    } else if third {
+                        return Ok(());
+                    } else if !second {
+                        self.set_object_designation(
+                            id,
+                            "class.level.2",
+                            Some(crate::state::DesignationValue::Flag),
+                        );
+                    }
+                }
                 crate::designations::execute_designation_instruction(self, choices, ctx, i)?;
                 self.check_action()?;
             }
@@ -372,6 +530,31 @@ impl World {
             | Waterbend { .. } => crate::effects::execute_state_instruction(self, choices, ctx, i)?,
             CopySpellOrAbility { .. } | ChangeTargets { .. } | CastFrom { .. } => {
                 self.stack_instruction(choices, ctx, i)?
+            }
+            // CR 500.7, 608.2b, 614.10. Resolve symbols while the full
+            // effect context (including legal targets) is still in scope.
+            // The scheduler, replay log and existing numeric native wire
+            // format each receive only a concrete player ID.
+            NativeEffect(ast)
+                if matches!(
+                    ast.id.as_str(),
+                    "native.turn.extra_turn" | "native.turn.skip"
+                ) && ast
+                    .params
+                    .get("player")
+                    .is_some_and(serde_json::Value::is_object) =>
+            {
+                let who = serde_json::from_value(ast.params["player"].clone()).map_err(broken)?;
+                let mut bound = ast.clone();
+                let registry = NativeRegistry::builtin();
+                for player in effects::players_of(self, ctx, &who)? {
+                    bound
+                        .params
+                        .insert("player".into(), serde_json::Value::from(player.get()));
+                    let report =
+                        registry.invoke(self, &bound, ctx.controller, ctx.source, choices)?;
+                    self.game.record_native(report.record);
+                }
             }
             NativeEffect(ast) => {
                 let report = crate::native::NativeRegistry::builtin().invoke(
@@ -442,17 +625,24 @@ impl World {
                     }
                 }
             }
-            DealDamage { .. }
+            DealDamageGroup { .. }
+            | DealDamage { .. }
             | Fight { .. }
             | Bite { .. }
             | GainLife { .. }
             | LoseLife { .. }
             | SetLife { .. }
+            | RedirectDamage { .. }
+            | ExchangeLife { .. }
             | Prevent { .. }
             | Regenerate { .. }
             | Destroy { .. }
             | Sacrifice { .. }
             | CounterSpell { .. } => effects::execute_damage_instruction(self, choices, ctx, i)?,
+            CreateEmblem { player, abilities } => {
+                let recipients = effects::players_of(self, ctx, player)?;
+                self.give_emblems(&recipients, abilities)?;
+            }
             CreatePredefinedToken { .. }
             | CreateCopyToken { .. }
             | Populate
@@ -472,7 +662,7 @@ impl World {
                 duration,
                 lock_affected_set,
             } => {
-                let effects = self.action_parts(ctx, parts, duration)?;
+                let effects = self.action_parts(choices, ctx, parts, duration)?;
                 if !effects.is_empty() {
                     effects::execute_continuous_instruction(
                         self,
@@ -491,14 +681,14 @@ impl World {
             }
             // CR 608.2d. An option that can't be carried out isn't offered.
             May { body, .. }
-                if matches!(
-                    body.as_slice(),
-                    [CastFrom {
-                        transformed: Some(true),
-                        ..
-                    }]
-                ) && !self.transformed_cast_offered(ctx, &body[0])? => {}
+                if matches!(body.as_slice(), [CastFrom { .. }])
+                    && !self.nested_cast_offered(ctx, &body[0])? => {}
             If { .. }
+            | LibraryUntil { .. }
+            | RandomTrial { .. }
+            | FollowDamage { .. }
+            | FollowMove { .. }
+            | ChooseFrom { .. }
             | ForEach { .. }
             | Repeat { .. }
             | RepeatWhile { .. }
@@ -537,17 +727,30 @@ impl World {
                         })
                         .map_err(broken)
                 };
-                if let [target] = select(to)?.as_slice() {
-                    let events = select(objects)?
-                        .into_iter()
-                        .filter(|id| self.legal_attachment(*id, *target))
-                        .map(|attachment| GameEvent::Attach {
-                            attachment,
-                            target: AttachTarget::Permanent(*target),
-                        })
-                        .collect::<Vec<_>>();
-                    if !events.is_empty() {
-                        self.emit(choices, EventBatch::from_events(events))?;
+                let attachments = select(objects)?;
+                let destinations = interp::select_objects(self, ctx, to).map_err(broken)?.items;
+                let chooser = matches!(to, fineprint_dsl::expr::ObjectSelectorAST::Filter(_))
+                    .then_some(ctx.controller);
+                self.attach_recipients(choices, ctx, &attachments, &destinations, false, chooser)?;
+            }
+            PutSticker { objects, kind } => self.place_sticker(choices, ctx, objects, *kind)?,
+            BecomeBlocked { objects } => {
+                let ids = interp::select_objects(self, ctx, objects)
+                    .map_err(broken)?
+                    .items;
+                self.make_blocked(&ids)?;
+            }
+            RemoveFromCombat { objects } => {
+                // CR 506.4. This changes participation only. Regeneration
+                // additionally clears marked damage under CR 701.19a.
+                for id in interp::select_objects(self, ctx, objects)
+                    .map_err(broken)?
+                    .items
+                {
+                    if self.permanents.get(id).is_some() {
+                        self.permanents
+                            .remove_from_combat(id)
+                            .map_err(|e| failure(format!("remove from combat: {e}")))?;
                     }
                 }
             }
@@ -571,8 +774,17 @@ impl World {
             }
             PutCounters { .. }
             | RemoveCounters { .. }
-            | MoveCounters { .. }
-            | Proliferate { .. } => effects::execute_counter_instruction(self, choices, ctx, i)?,
+            | RemoveSelectedCounters { .. }
+            | CopyCounters { .. }
+            | MoveCounters { .. } => effects::execute_counter_instruction(self, choices, ctx, i)?,
+            Proliferate { .. } => {
+                // CR 701.34. Choosing nothing still completes the action.
+                effects::execute_counter_instruction(self, choices, ctx, i)?;
+                self.detect_events(&[crate::triggers::TriggerEvent::new(vec![
+                    fineprint_dsl::ability::EventKind::Proliferated,
+                ])
+                .with_player(ctx.controller)])?;
+            }
         }
         self.expire_flow(None)?;
         self.return_exiled(choices)?;
@@ -702,6 +914,14 @@ impl World {
         ctx: &EvalContext,
         i: &Instruction,
     ) -> Result<(), Interrupt> {
+        if let Instruction::SearchLibrary {
+            tapped: Some(true),
+            to_zone: Zone::Battlefield,
+            ..
+        } = i
+        {
+            return self.enter_tapped(choices, ctx, i);
+        }
         let Instruction::Move {
             objects,
             to_zone,
@@ -727,11 +947,139 @@ impl World {
         if *transformed == Some(true) {
             return self.enter_transformed(choices, &local, i);
         }
-        if *tapped != Some(true) || *to_zone != Zone::Battlefield {
+        if *to_zone != Zone::Battlefield {
             return self.zone_action(choices, &local, i);
         }
         let mut step = i.clone();
-        if let Instruction::Move { tapped, .. } = &mut step {
+        let Instruction::Move {
+            attached_to,
+            entry_counters,
+            attacking,
+            tapped: step_tapped,
+            ..
+        } = &mut step
+        else {
+            return Err(broken("expected move"));
+        };
+        if *tapped != Some(true)
+            && entry_counters.is_none()
+            && *attacking != Some(true)
+            && attached_to.is_none()
+        {
+            return self.zone_action(choices, &local, i);
+        }
+        // CR 608.2h. The amounts and initial object identities are fixed
+        // before any of the recipients moves or a replacement can intervene.
+        let mut counters = Vec::new();
+        for (kind, amount) in entry_counters.take().into_iter().flatten() {
+            let amount = interp::eval_value(self, &local, &amount).map_err(broken)?;
+            if amount > 0 {
+                counters.push((kind, amount));
+            }
+        }
+        let requested = attached_to
+            .take()
+            .map(|selector| interp::select_objects(self, &local, &selector).map(|r| r.items))
+            .transpose()
+            .map_err(broken)?;
+        let attacking = attacking.take() == Some(true);
+        let tapped = step_tapped.take() == Some(true);
+        let origins: std::collections::BTreeSet<_> = interp::select_objects(self, &local, objects)
+            .map_err(broken)?
+            .items
+            .into_iter()
+            .collect();
+        if origins.is_empty() {
+            return Ok(());
+        }
+        let before = self.clone();
+        let mark = self.events.log().len();
+        self.assemble_entry(&before, |w| {
+            let seed = MoveEntry {
+                attached_to: requested.clone(),
+                origins: origins.clone(),
+                counters: counters.clone(),
+                tapped,
+            };
+            let previous = w.play.hooks.entering.replace(seed);
+            let moved = w.zone_action(choices, &local, &step);
+            w.play.hooks.entering = previous;
+            moved?;
+            let entered: Vec<_> = w
+                .events
+                .log()
+                .batches_since(mark as u64)
+                .iter()
+                .flat_map(|b| &b.events)
+                .filter_map(|e| match e.outcome {
+                    crate::events::Outcome::ZoneChange(m)
+                        if origins.contains(&m.old)
+                            && m.to == ZoneId::Battlefield
+                            && m.from != m.to
+                            && w.permanents.get(m.new).is_some() =>
+                    {
+                        Some(m.new)
+                    }
+                    _ => None,
+                })
+                .collect();
+            // Face-down cards skip ordinary as-enters replacements. Their
+            // explicit entry modifiers still belong to the move itself.
+            for &id in &entered {
+                if w.zones.object(id).is_some_and(|record| record.face_down) {
+                    if tapped {
+                        w.permanents
+                            .set_tapped(id, true)
+                            .map_err(|e| failure(format!("{e:?}")))?;
+                    }
+                    for (kind, amount) in &counters {
+                        w.emit(
+                            choices,
+                            EventBatch::from_events(vec![GameEvent::AddCounters {
+                                target: crate::events::CounterTarget::Object(id),
+                                kind: kind.clone(),
+                                amount: *amount,
+                            }]),
+                        )?;
+                    }
+                }
+            }
+            if attacking {
+                w.put_attacking(choices, &entered, None)?;
+            }
+            Ok(())
+        })?;
+        self.place_entry_lore(choices)
+    }
+
+    // CR 614.12. Keep the seed scoped to the original identities and
+    // restore the outer move even on an interrupted nested choice.
+    pub(super) fn with_tapped_entries<R>(
+        &mut self,
+        origins: std::collections::BTreeSet<ObjectId>,
+        run: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let previous = self.play.hooks.entering.replace(MoveEntry {
+            origins,
+            attached_to: None,
+            counters: vec![],
+            tapped: true,
+        });
+        let result = run(self);
+        self.play.hooks.entering = previous;
+        result
+    }
+
+    fn enter_tapped(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        local: &EvalContext,
+        i: &Instruction,
+    ) -> Result<(), Interrupt> {
+        let mut step = i.clone();
+        if let Instruction::Move { tapped, .. } | Instruction::SearchLibrary { tapped, .. } =
+            &mut step
+        {
             *tapped = None;
         }
         // CR 603.2e, 614.12. The permanents enter tapped. They do not become tapped, so the
@@ -739,7 +1087,13 @@ impl World {
         let before = self.clone();
         let mark = self.events.log().len();
         self.assemble_entry(&before, |w| {
-            w.zone_action(choices, &local, &step)?;
+            let origins = w
+                .game
+                .turn_order()
+                .iter()
+                .flat_map(|&player| w.zones.contents(ZoneId::Library(player)))
+                .collect();
+            w.with_tapped_entries(origins, |w| w.zone_action(choices, local, &step))?;
             let entered: Vec<_> = w
                 .events
                 .log()
@@ -756,7 +1110,8 @@ impl World {
                 })
                 .collect();
             for id in entered {
-                if w.permanents.get(id).is_some() {
+                if w.permanents.get(id).is_some() && w.zones.object(id).is_some_and(|o| o.face_down)
+                {
                     w.permanents
                         .set_tapped(id, true)
                         .map_err(|e| failure(format!("{e:?}")))?;
@@ -802,7 +1157,9 @@ impl World {
                             .iter()
                             .any(|k| crate::keywords::was_cast_with(h, k))
                     });
-            if !madness && !leaves {
+            let grave_only =
+                record.zone == ZoneId::Stack && self.play.stack_grave_exile.contains(object);
+            if !madness && !leaves && !grave_only {
                 continue;
             }
             let mut matcher = EventMatcher::new(BusEventKind::ZoneChange);
@@ -810,6 +1167,10 @@ impl World {
             matcher.from = Some(record.zone.kind());
             if madness {
                 matcher.cause = Some(ZoneChangeCause::Discard)
+            } else if grave_only && !leaves {
+                // CR 616.1. Reevaluate the destination as other replacements
+                // apply. Casting a spell this way does not prevent a bounce.
+                matcher.to = Some(ZoneKind::Graveyard);
             }
             let id = self.next_effect_id();
             registry
@@ -826,9 +1187,82 @@ impl World {
         }
         Ok(ids)
     }
+    // CR 301.5c, 303.4d. A doubled token instruction still moves
+    // each attachment at most once. Select all recipients before
+    // dispatching the batch of attachment events.
+    pub(super) fn attach_recipients(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        attachments: &[ObjectId],
+        destinations: &[ObjectId],
+        optional: bool,
+        chooser: Option<PlayerId>,
+    ) -> Result<(), Interrupt> {
+        let mut events = Vec::new();
+        for &attachment in attachments {
+            let Some(view) = self.object(attachment) else {
+                continue;
+            };
+            let Some(controller) = view.controller else {
+                continue;
+            };
+            if self.permanents.get(attachment).is_none() {
+                continue;
+            }
+            let candidates: Vec<_> = destinations
+                .iter()
+                .copied()
+                .filter(|target| self.attachable_to(attachment, *target))
+                .collect();
+            if candidates.is_empty()
+                || optional && !effects::ask_yes_no(choices, ctx, ctx.controller, "CR 608.2d")?
+            {
+                continue;
+            }
+            let cr = if chooser.is_some() {
+                "CR 608.2d"
+            } else if view.characteristics.subtypes.contains("Aura") {
+                "CR 303.4d"
+            } else {
+                "CR 301.5c"
+            };
+            let recipients = effects::choose_objects(
+                self,
+                choices,
+                ctx,
+                effects::ObjectChoice {
+                    spec: None,
+                    default_chooser: chooser.unwrap_or(controller),
+                    candidates,
+                    min: 1,
+                    max: 1,
+                    cr,
+                },
+            )?;
+            // CR 701.3b. The current recipient may be chosen. Staying
+            // attached gives neither a new event nor a new timestamp.
+            if let [target] = recipients.as_slice()
+                && self.permanents.attached_to(attachment) != Some(self.object_host(*target))
+            {
+                events.push(GameEvent::Attach {
+                    attachment,
+                    target: self.object_host(*target),
+                });
+            }
+        }
+        if !events.is_empty() {
+            self.emit(choices, EventBatch::from_events(events))?;
+        }
+        Ok(())
+    }
     pub(super) fn legal_attachment(&self, id: ObjectId, target: ObjectId) -> bool {
-        let host = AttachTarget::Permanent(target);
-        if id == target || self.permanents.attached_to(id) == Some(host) {
+        self.permanents.attached_to(id) != Some(self.object_host(target))
+            && self.attachable_to(id, target)
+    }
+    fn attachable_to(&self, id: ObjectId, target: ObjectId) -> bool {
+        let host = self.object_host(target);
+        if id == target {
             return false;
         }
         let (Some(source), Some(dest)) = (self.object(id), self.object(target)) else {
@@ -846,6 +1280,9 @@ impl World {
         }
         if s.subtypes.contains("Aura") {
             return self.sba_env.aura_can_enchant(id, host);
+        }
+        if !matches!(host, AttachTarget::Permanent(_)) {
+            return false;
         }
         let equip_luminary = types.contains("Luminary")
             && self.play.hooks.current.as_ref().is_some_and(|ctx| {
@@ -866,6 +1303,7 @@ impl World {
             let target = match host {
                 AttachTarget::Player(p) => Some(p),
                 AttachTarget::Permanent(o) => self.live_controller(o),
+                AttachTarget::Card(o) => self.zones.object(o).map(|card| card.owner),
             };
             if target.is_some_and(|p| !self.influence(source, p)) {
                 return false;
@@ -889,7 +1327,9 @@ impl World {
                                 && !self.combat_selects(r, "attachments", id)
                     }
                     Some("ENCHANT") if self.combat_selects(r, "attachment", id) => match host {
-                        AttachTarget::Permanent(target) => self.combat_selects(r, "object", target),
+                        AttachTarget::Permanent(target) | AttachTarget::Card(target) => {
+                            self.combat_selects(r, "object", target)
+                        }
                         AttachTarget::Player(player) => params.get("player").is_some_and(|v| {
                             v.as_bool() == Some(true)
                                 || serde_json::from_value(v.clone()).is_ok_and(|s| {
@@ -918,6 +1358,7 @@ impl World {
         effects::expiry_hook(self, ctx, d).map_err(super::flow::unasked)
     }
     pub(super) fn fire_hooks(&mut self, event: TurnEvent) -> Result<(), Interrupt> {
+        self.play.hooks.flow.delayed.expire_at(&event);
         if let TurnEvent::TurnBegins { player, .. } = &event {
             for id in self.permanents.ids() {
                 let _ = self
@@ -1019,26 +1460,30 @@ impl World {
     }
     // CR 701.43a. The exertions of a player end with that player's untap step, also when nothing
     // untapped in it (docs/DECISIONS.md "#46 FP-045 — Untap call without a choice").
-    fn end_exertions(&mut self) -> Result<(), Interrupt> {
+    fn end_untap_restrictions(&mut self) -> Result<(), Interrupt> {
         let Some(active) = self.active_player() else {
             return Ok(());
         };
         for player in crate::format::paired::members(&self.game, active) {
-            self.clear_exertions(player)?;
+            self.clear_untap_restrictions(player)?;
         }
         Ok(())
     }
-    pub(super) fn clear_exertions(&mut self, player: PlayerId) -> Result<(), Interrupt> {
-        let key = format!("exertedBy:{}", player.get());
+    pub(super) fn clear_untap_restrictions(&mut self, player: PlayerId) -> Result<(), Interrupt> {
+        let exerted = format!("exertedBy:{}", player.get());
+        let skipped = format!("skipUntap:{}", player.get());
         for id in self.permanents.ids() {
-            if self
-                .permanents
-                .get(id)
-                .is_some_and(|p| p.designation(&key).is_some())
-            {
-                self.permanents
-                    .clear_designation(id, &key)
-                    .map_err(|e| failure(format!("{e:?}")))?;
+            for label in [exerted.as_str(), skipped.as_str(), "skipUntap"] {
+                if self
+                    .permanents
+                    .get(id)
+                    .is_some_and(|p| p.designation(label).is_some())
+                    && (label != "skipUntap" || self.live_controller(id) == Some(player))
+                {
+                    self.permanents
+                        .clear_designation(id, label)
+                        .map_err(|e| failure(format!("{e:?}")))?;
+                }
             }
         }
         Ok(())
@@ -1068,7 +1513,7 @@ impl World {
                 self.fire_hooks(TurnEvent::CombatPhaseEnds)?;
                 return self.return_exiled_unprompted();
             }
-            ExpiryPoint::EndStep(Step::Untap) => return self.end_exertions(),
+            ExpiryPoint::EndStep(Step::Untap) => return self.end_untap_restrictions(),
             _ => return Ok(()),
         };
         if let Some(active_player) = self.active_player() {
@@ -1083,24 +1528,68 @@ impl World {
     }
 }
 impl World {
-    fn emit_batch(
+    pub(super) fn emit_batch(
         &mut self,
         choices: &mut ChoiceContext<'_>,
         batch: EventBatch,
+        exchanged: Option<(CardId, AttachTarget)>,
     ) -> Result<BusReport, Interrupt> {
+        self.emit_fixed_batch(choices, batch, &exchanged.into_iter().collect())
+    }
+
+    pub(super) fn emit_fixed_batch(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        batch: EventBatch,
+        fixed: &BTreeMap<CardId, AttachTarget>,
+    ) -> Result<BusReport, Interrupt> {
+        self.emit_proposal(choices, batch, fixed, false, false)
+    }
+
+    pub(super) fn emit_proposal(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        batch: EventBatch,
+        fixed: &BTreeMap<CardId, AttachTarget>,
+        unpreventable: bool,
+        tapped_tokens: bool,
+    ) -> Result<BusReport, Interrupt> {
+        // The replacement pass consumes this marker before performing
+        // nested actions. Keep it only for the outer batch observer.
+        let discard_by = self.play.hooks.discard_actor;
+        let ceiling = self.replacements.counter_ceiling.take();
         // Nested proposals (e.g. milling for dredge) have already been
         // executed and observed when the rewritten batch is ready.
         let mut entries = Vec::new();
         let mut refused = BTreeMap::new();
-        let batch = self.apply_live_replacements(choices, batch, &mut entries, &mut refused)?;
+        let mut shuffles = Vec::new();
+        let batch = self.apply_live_replacements(
+            choices,
+            batch,
+            &mut entries,
+            &mut refused,
+            &mut shuffles,
+        )?;
+        let mut inherited = fixed.clone();
+        let batch = self.multiply_tokens(choices, batch, &mut inherited)?;
+        let batch = self.token_entry_prices(choices, batch)?;
+        let fixed = &inherited;
         let mut attachments = Vec::new();
-        let batch = self.choose_aura_hosts(choices, batch, &mut attachments)?;
-        let before = self.clone();
+        let batch = self.choose_aura_hosts(choices, batch, &mut attachments, fixed)?;
+        let mut before = self.clone();
+        before.play.hooks.discard_actor = discard_by;
         let mut registry = self.replacements.clone();
+        // CR 615.12. Apply the instruction flag only to the submitted
+        // damage. The live registry never stores a persistent exception.
+        registry.initial_unpreventable = unpreventable;
+        registry.counter_ceiling = ceiling;
         registry.command_choices = self.command_choices();
         registry.declined_returns = refused;
         let cost_effects = self.cost_replacements(&mut registry, &batch)?;
-        let protection = self.protection_effects(&batch, &mut registry)?;
+        self.recheck_chosen_sources(&mut registry);
+        self.prepare_live_prevention(&batch, &mut registry)?;
+        let mut protection = self.protection_effects(&batch, &mut registry)?;
+        protection.extend(self.gain_effects(&batch, &mut registry)?);
         let destroys = batch.events().iter().any(|e| {
             matches!(
                 e.event(),
@@ -1181,8 +1670,43 @@ impl World {
                 }
             }
         }
+        for (id, group) in &registry.live_prevention {
+            if group.source.is_some() {
+                registry.damage_sources.remove(id);
+            }
+        }
+        let rewards = std::mem::take(&mut registry.damage_results);
+        registry.damage_targets.clear();
+        registry.initial_unpreventable = false;
+        registry.counter_ceiling = None;
+        registry.blocked_regeneration.clear();
+        registry.unpreventable.clear();
         self.replacements = registry;
+        self.follow_chosen_sources(&before);
         self.reveal_first_draws(choices, &report)?;
+        // CR 701.7b. Replacements that duplicate this Aura issue fresh
+        // card IDs. Only the same token definition in this batch inherits
+        // its specified attachment. Ordinary spells and Auras stay independent.
+        if let Some((&original, &target)) = fixed.first_key_value()
+            && attachments.contains(&(original, target))
+            && batch
+                .events()
+                .iter()
+                .any(|ev| matches!(ev.event(),GameEvent::CreateToken{card,..} if *card==original))
+            && let Some(definition) = self.defs.get(&original)
+        {
+            for event in report.executed.iter().flat_map(|b| &b.events) {
+                if let GameEvent::CreateToken { card, .. } = event.instance.event()
+                    && !fixed.contains_key(card)
+                    && self
+                        .defs
+                        .get(card)
+                        .is_some_and(|d| d.faces == definition.faces)
+                {
+                    attachments.push((*card, target));
+                }
+            }
+        }
         for (card, target) in attachments {
             if let Some(attachment) = self.zones.object_of_card(card)
                 && self.permanents.get(attachment).is_some()
@@ -1190,9 +1714,10 @@ impl World {
                 self.attach_entrant(attachment, target)?;
             }
         }
+        self.split_stickers(&before, choices)?;
         self.ninja_entry(&before)?;
         self.finish_token_copies()?;
-        self.apply_damage_results(&before, choices)?;
+        self.apply_damage_results_with(&before, choices, rewards)?;
         // CR 603.6a, 603.6d, 614.12. Tokens are planned once they exist and complete the same
         // entry as the planned cards, before anything observes it.
         let created: Vec<_> = report
@@ -1208,7 +1733,7 @@ impl World {
             self.observe_batches(&before)?;
         } else {
             self.assemble_entry(&before, |w| {
-                let tokens = w.token_entries(choices, &before, created)?;
+                let tokens = w.token_entries(choices, &before, created, tapped_tokens)?;
                 for (card, plan) in entries {
                     if let Some(id) = w.zones.object_of_card(card)
                         && w.permanents.get(id).is_some()
@@ -1223,6 +1748,11 @@ impl World {
                 }
                 Ok(())
             })?;
+        }
+        // CR 701.24c. Shuffle after all simultaneous movers arrive and
+        // after observation has recorded the previously visible cards.
+        for owner in shuffles {
+            self.shuffle_library(owner)?;
         }
         self.place_entry_lore(choices)?;
         // A countered or moved spell no longer owns targets or a proposal.
@@ -1244,7 +1774,69 @@ impl World {
     }
 }
 
+impl World {
+    fn pay_required_cost(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        payer: PlayerId,
+        cost: &CostAST,
+        source: Option<ObjectId>,
+    ) -> Result<bool, Interrupt> {
+        use crate::casting::PayState;
+        let Some(source) = source else {
+            return Ok(false);
+        };
+        if matches!(cost, CostAST::PayMana { .. }) {
+            use crate::casting::{CostBasis, determine_total_cost, resolution_payment};
+            // Only a single fixed mana price passes DSL validation.
+            let extra = super::symbols::bases(vec![cost.clone()], None, &mut [].iter());
+            let price = determine_total_cost(
+                &CostBasis::free(vec![]),
+                &extra,
+                &crate::layers::CostStages::default(),
+                &[],
+            )
+            .map_err(|e| broken(format!("required payment: {e:?}")))?;
+            let outer = std::mem::replace(&mut self.play.paying_on_resolution, true);
+            let result = resolution_payment(self, choices, payer, source, &price, true);
+            self.play.paying_on_resolution = outer;
+            return result;
+        }
+        // CR 118.12. A named single action can succeed even if a
+        // replacement changes the destination. Charge the actual cost
+        // instead of inferring its payment from the resulting zone.
+        let mut trial = self.clone();
+        let outer = std::mem::replace(&mut trial.play.paying_on_resolution, true);
+        if trial
+            .pay_cost_item_with_choices(choices, payer, source, cost)?
+            .is_err()
+        {
+            return Ok(false);
+        }
+        trial.play.paying_on_resolution = outer;
+        *self = trial;
+        Ok(true)
+    }
+}
+
 impl EffectHost for World {
+    fn supports_live_prevention(&self) -> bool {
+        true
+    }
+    fn referenced_damage_sources(&self) -> Vec<ObjectId> {
+        self.damage_references()
+    }
+    fn stack_ability_controller(&self, id: ObjectId) -> Option<PlayerId> {
+        self.play
+            .stack
+            .iter()
+            .find(|e| e.id == id && !matches!(e.kind, crate::resolve::EntryKind::Spell(_)))
+            .map(|e| e.controller)
+    }
+    fn counter_stack_ability(&mut self, id: ObjectId) {
+        self.pop_entry(id);
+    }
+
     fn record_life_lost(&mut self, amount: i64) {
         self.play.hooks.flow.life_lost = amount;
     }
@@ -1254,6 +1846,20 @@ impl EffectHost for World {
     fn knowledge(&self) -> &Knowledge {
         &self.play.knowledge
     }
+    fn searched_library(&mut self, searcher: PlayerId, owner: PlayerId) -> Result<(), Interrupt> {
+        use crate::triggers::{EventField, TriggerEvent};
+        use fineprint_dsl::ability::{EventKind, FilterValue};
+        self.detect_events(&[TriggerEvent::new(vec![EventKind::SearchedLibrary])
+            .with_player(searcher)
+            .with_field("owner", EventField::Player(owner))
+            .with_field(
+                "ownLibrary",
+                EventField::Value(FilterValue::Bool(searcher == owner)),
+            )])
+    }
+    fn announce_search_reveal(&mut self, object: ObjectId) {
+        self.publish(Domain::CardRevealed { object });
+    }
     fn knowledge_mut(&mut self) -> &mut Knowledge {
         &mut self.play.knowledge
     }
@@ -1262,7 +1868,14 @@ impl EffectHost for World {
         choices: &mut ChoiceContext<'_>,
         batch: EventBatch,
     ) -> Result<BusReport, Interrupt> {
-        self.work_scope(|w| w.emit_batch(choices, batch))
+        self.work_scope(|w| w.emit_batch(choices, batch, None))
+    }
+    fn emit_unpreventable(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        batch: EventBatch,
+    ) -> Result<BusReport, Interrupt> {
+        self.work_scope(|w| w.emit_proposal(choices, batch, &BTreeMap::new(), true, false))
     }
     fn reserve_objects(&self, more: usize) -> Result<(), Interrupt> {
         self.check_objects(more)
@@ -1285,13 +1898,50 @@ impl EffectHost for World {
     fn shuffle_library(&mut self, p: PlayerId) -> Result<(), ChoiceError> {
         let mut cards = self.library(p);
         self.game.prng_mut().shuffle(&mut cards);
-        self.set_library(p, cards).map_err(super::flow::unasked)
+        self.set_library(p, cards).map_err(super::flow::unasked)?;
+        self.library_shuffled(p).map_err(super::flow::unasked)
+    }
+    fn shuffle_except_top(
+        &mut self,
+        player: PlayerId,
+        found: &[ObjectId],
+    ) -> Result<(), ChoiceError> {
+        let mut cards = self.library(player);
+        let excluded: std::collections::BTreeSet<_> = found.iter().copied().collect();
+        let size = cards.len();
+        cards.retain(|id| !excluded.contains(id));
+        if cards.len() + found.len() != size {
+            return Err(ChoiceError::Procedure("invalid library exclusion".into()));
+        }
+        self.game.prng_mut().shuffle(&mut cards);
+        let order = found.iter().copied().chain(cards).collect();
+        self.set_library(player, order)
+            .map_err(super::flow::unasked)?;
+        self.library_shuffled(player).map_err(super::flow::unasked)
+    }
+    fn can_put_counter(&self, object: ObjectId, kind: &str) -> bool {
+        self.counter_placement_allowed(crate::events::CounterTarget::Object(object), kind)
     }
     fn prohibited(&self, what: &Prohibited) -> bool {
         match *what {
             Prohibited::GainLife(p) => self.life_prohibited(p, 1),
             Prohibited::LoseLife(p) => self.life_prohibited(p, -1),
             Prohibited::Draw(p) => self.draw_prohibited(p),
+            Prohibited::Counter(id) if self.play.protected_spells.contains(&id) => true,
+            Prohibited::Counter(id) => self.live_rules().is_ok_and(|rules| {
+                rules
+                    .entries(fineprint_dsl::ability::RuleKind::Prohibition)
+                    .iter()
+                    .any(|entry| {
+                        entry.action() == Some("COUNTER")
+                            && !entry.modification.params.contains_key("nextCast")
+                            && (!entry.modification.params.contains_key("castThisTurn")
+                                || self.play.cast.iter().any(|(caster, view)| {
+                                    view.id == id && entry.players.contains(caster)
+                                }))
+                            && self.combat_selects(entry, "objects", id)
+                    })
+            }),
             Prohibited::Destroy(id) => self
                 .face(id)
                 .is_some_and(|f| super::play::keyword(f, "Indestructible")),
@@ -1337,6 +1987,68 @@ impl EffectHost for World {
         }
         Ok(())
     }
+    fn pay_resolution_cost(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        payer: PlayerId,
+        cost: &[CostAST],
+        mandatory: bool,
+        context: &mut EvalContext,
+    ) -> Result<bool, Interrupt> {
+        let Some(source) = context.source else {
+            return Ok(false);
+        };
+        // CR 118.12, 603.3. The offer and its actual payment share
+        // this occurrence's amount, even when a choice suspends execution.
+        use fineprint_dsl::expr::ValueExpressionAST as Expr;
+        let concrete;
+        let cost = if let [
+            CostAST::PayLife {
+                amount: amount @ Expr::Memory(key),
+            },
+        ] = cost
+            && key == "event.amount"
+        {
+            let n = interp::eval_value(self, context, amount)
+                .map_err(|_| broken("missing amount for life payment"))?;
+            concrete = [CostAST::PayLife {
+                amount: Expr::Literal(n),
+            }];
+            &concrete[..]
+        } else {
+            cost
+        };
+        let outer = self
+            .play
+            .hooks
+            .paid_attributes
+            .replace((source, BTreeMap::new()));
+        // The symbol planner reads the active instruction context.
+        // Restore it even if choosing a mana ability suspends resolution.
+        let enclosing = self.play.hooks.current.replace(context.clone());
+        let result = if mandatory {
+            if let [item] = cost {
+                self.pay_required_cost(choices, payer, item, Some(source))
+            } else {
+                Err(broken("mandatory payment needs one cost"))
+            }
+        } else {
+            self.pay_unless_cost(choices, payer, cost, Some(source))
+        };
+        self.play.hooks.current = enclosing;
+        let capture = std::mem::replace(&mut self.play.hooks.paid_attributes, outer);
+        if matches!(result, Ok(true))
+            && let Some((_, attrs)) = capture
+        {
+            for (key, amount) in attrs {
+                context
+                    .chosen
+                    .insert(key, interp::ChosenValue::Number(amount));
+            }
+        }
+        result
+    }
+
     fn pay_unless_cost(
         &mut self,
         choices: &mut ChoiceContext<'_>,

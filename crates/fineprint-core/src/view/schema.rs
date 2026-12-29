@@ -82,10 +82,35 @@ pub struct PlayerDesignationsView {
     pub ring_tempt_count: i64,
 }
 
+/// One physical sticker currently in use (CR 123.3a).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PlacedStickerView {
+    /// Zero-based position in the owner's chosen sheets.
+    pub sheet_index: u32,
+    /// Names 0–2, abilities 3–4, power/toughness 5–6, then art.
+    pub marker_index: u32,
+    /// The host's public object id, omitted for hidden characteristics.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub object: Option<String>,
+    /// Name insertion offset on public hosts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<u32>,
+}
+
 /// One player's public state (SRS 15.2 `players[]`). Everything here is public information.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PlayerView {
+    /// CR 103.2d. Public sheet ids revealed at game start.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sticker_sheets: Vec<String>,
+    /// The selected sheets still available, in their stable index order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chosen_sheets: Vec<String>,
+    /// Occupied stickers in sheet and marker order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub placed_stickers: Vec<PlacedStickerView>,
     /// `PLAYER_<n>`.
     pub player_id: String,
     /// The life total.

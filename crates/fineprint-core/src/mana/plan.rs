@@ -90,6 +90,41 @@ fn slots(unit: &ManaUnit) -> impl Iterator<Item = usize> {
         .chain(core::iter::once(GENERIC))
 }
 
+/// Normalize payable slots once for both the planner and auto-tap
+/// pruning. Return no demand when the merged amount would overflow.
+pub(super) fn payment_demand(cost: &ManaComponent, purpose: &SpendPurpose) -> Option<[u64; 8]> {
+    let mut demand: [u64; 8] = [
+        cost.white,
+        cost.blue,
+        cost.black,
+        cost.red,
+        cost.green,
+        cost.colorless,
+        cost.snow,
+        cost.generic,
+    ];
+    // CR 118.14, 609.4b. Only the planner's requirements are
+    // interchangeable. Cost locking and substitutions saw the original
+    // symbols. Snow still requires a snow source, and spending records
+    // the units' actual types, restrictions and riders.
+    let flexible = if purpose.tags.contains("spend-as:any-type") {
+        6
+    } else if purpose.tags.contains("spend-as:any-color") {
+        5
+    } else {
+        0
+    };
+    if flexible > 0 {
+        let mut generic = cost.generic;
+        for symbol in demand.iter_mut().take(flexible) {
+            generic = generic.checked_add(*symbol)?;
+            *symbol = 0;
+        }
+        demand[GENERIC] = generic;
+    }
+    Some(demand)
+}
+
 /// Plans the payment of `cost` from `pool` for `purpose` (REQ-CAST-001; CR 601.2h, 118.3a).
 ///
 /// Colored symbols need a unit of exactly that color (CR 107.4a), `{C}` a colorless unit
@@ -105,16 +140,7 @@ pub fn plan_payment(
     purpose: &SpendPurpose,
 ) -> Option<PaymentPlan> {
     let units = pool.units();
-    let mut demand: [u64; 8] = [
-        cost.white,
-        cost.blue,
-        cost.black,
-        cost.red,
-        cost.green,
-        cost.colorless,
-        cost.snow,
-        cost.generic,
-    ];
+    let mut demand = payment_demand(cost, purpose)?;
     // CR 106.6: only allowed units take part, in the tie-break order.
     let mut order: Vec<usize> = (0..units.len())
         .filter(|&i| units.get(i).is_some_and(|u| u.allowed_for(purpose)))
