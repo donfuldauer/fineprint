@@ -30,8 +30,11 @@ use crate::effects::{
     check_modifiers, copy_exceptions, destination, inline_template, never_returns,
 };
 use crate::layers::statics::{check_resolved, check_static, defines_only_itself, granted_keyword};
-use fineprint_dsl::ability::{AbilityBase, KeywordInstanceAST, Layer, ReplacementOp, StaticEffect};
+use fineprint_dsl::ability::{
+    AbilityBase, EventKind, KeywordInstanceAST, Layer, ReplacementOp, StaticEffect,
+};
 use fineprint_dsl::card::{AbilityAST, CardDefinitionDSL, CardFaceDSL};
+use fineprint_dsl::choice::ChoiceKind;
 use fineprint_dsl::effect::DurationAST;
 use fineprint_dsl::expr::{ObjectSelectorAST, ReferenceAST, Zone};
 use fineprint_dsl::vocab::RulesVocabulary;
@@ -401,6 +404,22 @@ fn unrunnable(v: &Value) -> Option<String> {
             if a.replace_with.iter().any(|op|matches!(op, ReplacementOp::ModifyEvent{set} if set.contains_key("counterKindFrom")))
                 && super::replacement::counter_modes(a).is_none() {
                 return Some(about(&ability, "invalid entry counter choices".into()));
+            }
+            if a.matcher.event == EventKind::Enters
+                && let Some(why) = a.replace_with.iter().find_map(|op| match op {
+                    ReplacementOp::Choose { choice, store }
+                        if choice.kind == ChoiceKind::CreatureType
+                            && !matches!(
+                                store.as_str(),
+                                "amplify.revealed" | "devour.devoured"
+                            ) =>
+                    {
+                        super::replacement::entry_type_fault(choice)
+                    }
+                    _ => None,
+                })
+            {
+                return Some(about(&ability, why.into()));
             }
             first_unsupported(a.replace_with.iter().flat_map(|op| match op {
                 ReplacementOp::Instead { instructions } => instructions.as_slice(),

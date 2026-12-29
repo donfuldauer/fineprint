@@ -262,6 +262,14 @@ impl LkiStore {
         self.records.keys().copied().collect()
     }
 
+    /// Replaces the value of a choice that `id` had made in secret, for a determinized fork
+    /// (REQ-API-004). Copy-on-write, as [`LkiStore::retain`].
+    pub(crate) fn resample_private(&mut self, id: ObjectId, key: &str, value: &super::ChoiceValue) {
+        if let Some(record) = Arc::make_mut(&mut self.records).get_mut(&id) {
+            Arc::make_mut(record).memory.resample_private(key, value);
+        }
+    }
+
     /// Keeps only the records for which `keep` returns true; copy-on-write (clones of the store are
     /// unaffected). `keep` sees each record once, in ascending id order. When every record is
     /// kept the store is left untouched and stays shared with its clones (REQ-API-004).

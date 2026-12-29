@@ -643,7 +643,19 @@ impl<'a> Builder<'a> {
             entry.support_status = def.map(|d| d.support_status.as_str().to_owned());
             entry.evaluated_characteristics = self.characteristics(id, on_battlefield, activatable);
             entry.summoning_sick = on_battlefield && self.summoning_sick(id);
-            entry.memory = src.memories.get(id).map(choices_of).unwrap_or_default();
+            let subjects = match audience {
+                Audience::Omniscient => None,
+                Audience::Player(p) => Some(
+                    src.control
+                        .map_or_else(|| BTreeSet::from([p]), |control| control.viewing_players(p)),
+                ),
+                Audience::Spectator => Some(BTreeSet::new()),
+            };
+            entry.memory = src
+                .memories
+                .get(id)
+                .map(|m| choices_of(m, subjects.as_ref()))
+                .unwrap_or_default();
         }
         Some(entry)
     }

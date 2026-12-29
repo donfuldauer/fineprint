@@ -259,7 +259,7 @@ impl RulesEngine {
             &context,
             &shown.decks,
         );
-        let names = SecretNames::sample(&mut world, live, &hidden);
+        let names = SecretNames::sample(&mut world, live, viewer, &hidden)?;
         prune_departed(&mut world, viewer);
         sample_returned(&mut world, &hidden, linked);
         world.prune_digital(&hidden);
@@ -298,12 +298,23 @@ impl RulesEngine {
 /// Per face-down command object the viewer cannot identify, the names that replace those its
 /// owner chose secretly (CR 702.106a). Their number follows the sampled card, so it doesn't
 /// tell how many were chosen (CR 702.106f).
-struct SecretNames(BTreeMap<ObjectId, Vec<String>>);
+///
+/// With them, the creature types that stand in for those chosen in secret as a permanent entered
+/// (REQ-CORE-004), by object and key.
+struct SecretNames(
+    BTreeMap<ObjectId, Vec<String>>,
+    BTreeMap<(ObjectId, String), crate::memory::ChoiceValue>,
+);
 
 impl SecretNames {
     /// Draws distinct names with the forked PRNG and stores them in `world`, the sampled copy
     /// of `live`. Objects ascending; draws nothing if there is no such object.
-    fn sample(world: &mut World, live: &World, hidden: &BTreeSet<CardId>) -> SecretNames {
+    fn sample(
+        world: &mut World,
+        live: &World,
+        viewer: PlayerId,
+        hidden: &BTreeSet<CardId>,
+    ) -> Result<SecretNames, ApiError> {
         let mut objects = live.zones.contents(crate::zones::ZoneId::Command);
         objects.retain(|&id| {
             live.zones
@@ -333,13 +344,62 @@ impl SecretNames {
                 names.insert(id, chosen);
             }
         }
-        let names = SecretNames(names);
-        names.apply(world);
-        names
+        let types = Self::sample_types(world, live, viewer);
+        let names = SecretNames(names, types);
+        names.apply(world)?;
+        Ok(names)
+    }
+
+    /// A random creature type for each one that the viewer doesn't know, objects and keys
+    /// ascending, those of objects that left the battlefield included. No other value can be
+    /// chosen in secret as a permanent enters.
+    fn sample_types(
+        world: &mut World,
+        live: &World,
+        viewer: PlayerId,
+    ) -> BTreeMap<(ObjectId, String), crate::memory::ChoiceValue> {
+        let subjects = live.play.control.viewing_players(viewer);
+        let mut unknown = BTreeSet::new();
+        let left = live.lki.ids().into_iter();
+        let left = left.filter_map(|id| Some((id, live.lki.get(id)?.memory())));
+        let here = live.memories.ids().into_iter();
+        let here = here.filter_map(|id| Some((id, live.memories.get(id)?)));
+        for (id, memory) in here.chain(left) {
+            for (key, known_to) in memory.private_choices() {
+                if known_to.is_disjoint(&subjects) {
+                    unknown.insert((id, key.to_owned()));
+                }
+            }
+        }
+        let types: Vec<_> = live.vocabulary.subtypes_of("Creature").collect();
+        let mut sampled = BTreeMap::new();
+        for at in unknown {
+            let index = world.game.prng_mut().next_bounded(types.len() as u64);
+            if let Some(name) = index
+                .and_then(|i| usize::try_from(i).ok())
+                .and_then(|i| types.get(i))
+            {
+                let value = crate::memory::ChoiceValue::CreatureType((*name).to_owned());
+                sampled.insert(at, value);
+            }
+        }
+        sampled
     }
 
     /// Replaces the Memory of every such object `world` has. The viewer can see none of it.
-    fn apply(&self, world: &mut World) {
+    fn apply(&self, world: &mut World) -> Result<(), ApiError> {
+        let mut changed = false;
+        for ((id, key), value) in &self.1 {
+            if world.memories.get(*id).is_some() {
+                let memory = world.memories.get_mut_or_default(*id);
+                changed |= memory.resample_private(key, value);
+            }
+            world.lki.resample_private(*id, key, value);
+        }
+        if changed {
+            // The static effects are bound to the chosen type (CR 607.2d).
+            world.rebuild_statics().map_err(internal)?;
+        }
         for (&id, names) in &self.0 {
             if world.memories.get(id).is_none() {
                 continue;
@@ -353,6 +413,7 @@ impl SecretNames {
             }
             *world.memories.get_mut_or_default(id) = memory;
         }
+        Ok(())
     }
 }
 
@@ -778,7 +839,7 @@ fn continuation(
     anchor.play.resume = None;
     anchor.play.domain.clear();
     decks.apply(&mut anchor);
-    names.apply(&mut anchor);
+    names.apply(&mut anchor)?;
     if setup {
         // CR 103.1. Everyone already knows who plays first.
         anchor.start.starting_player = sampled.starting_player;
