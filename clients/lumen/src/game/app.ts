@@ -18,6 +18,7 @@ import type {
   Decision, DecisionContext, FormatInfo, Hud, HudState, Loadout, MatchSetup, MenuScreen, Menus, MenuState, SeatState, Settings, UiDeps, ZoneName,
 } from "../ui/contract";
 import { createVfx } from "../vfx/index";
+import { deckLibrary } from "./deckLibrary";
 import { decksFor, describe, seatDecks } from "./formats";
 import { identify, narrate, Sources } from "./narrate";
 import { faceOf, homeOf, printed, readPack, words, type Collection } from "./pack";
@@ -68,6 +69,7 @@ export class App {
   private collection!: Collection;
   private showcase!: Collection;
   private formats: FormatInfo[] = [];
+  private editor?: MenuState["editor"];
   private host: Host | null = null;
   private match: Match | null = null;
   private decision: Decision | null = null;
@@ -187,6 +189,7 @@ export class App {
       }
       if (!playable.length) throw new Error("No format accepts these decks.");
       const order = (id: string) => (id === next.pack.formatId ? 0 : 1);
+      this.editor = await deckLibrary(next, playable, host);
       this.formats = playable.sort((a, b) => order(a.id) - order(b.id));
     } catch (error) {
       host.close();
@@ -241,7 +244,7 @@ export class App {
     };
     ids.sort((a, b) => rank(a) - rank(b));
     return {
-      decks: pack.decks, decksFor: (format) => decksFor(pack, format), formats: this.formats,
+      editor: this.editor, decks: pack.decks, decksFor: (format) => decksFor(pack, format), formats: this.formats,
       cards: ids.map((id) => printed(id, pack, this.loadout)), collection: label,
       loadout: this.loadout, settings: this.settings, resumable: !!this.match && !this.match.over,
     };

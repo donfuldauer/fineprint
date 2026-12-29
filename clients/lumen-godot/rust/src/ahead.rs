@@ -79,8 +79,14 @@ impl<H: Host> Ahead<H> {
     }
 
     pub fn handle(&mut self, request: Request) -> Result<Reply, String> {
-        // These two change nothing in the match.
-        if !matches!(request, Request::Legal(_) | Request::Preferences(_)) {
+        // These requests change nothing in the match.
+        if !matches!(
+            request,
+            Request::Legal(_)
+                | Request::Preferences(_)
+                | Request::Valid { .. }
+                | Request::InspectDeck { .. }
+        ) {
             // This request moves the match itself. A moment planned before it would repeat an old one.
             self.planned = false;
             if let (Some(held), Request::Next) = (self.held.take(), &request) {

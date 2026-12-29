@@ -1,0 +1,290 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ui/menus/builder.gd" id="1_builder"]
+[ext_resource type="Theme" path="res://ui/theme.tres" id="2_theme"]
+[ext_resource type="Script" path="res://ui/parts/ui_button.gd" id="3_ui_button"]
+
+[ext_resource type="Script" path="res://ui/parts/auto_grid.gd" id="4_grid"]
+
+[node name="Builder" type="Control"]
+script = ExtResource("1_builder")
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+theme = ExtResource("2_theme")
+
+[node name="Shade" type="ColorRect" parent="."]
+unique_name_in_owner = true
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+color = Color(0.043, 0.033, 0.065, 0.92)
+
+[node name="Gutter" type="MarginContainer" parent="."]
+unique_name_in_owner = true
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+theme_override_constants/margin_top = 12
+theme_override_constants/margin_bottom = 12
+theme_override_constants/margin_left = 12
+theme_override_constants/margin_right = 12
+
+[node name="Frame" type="VBoxContainer" parent="Gutter"]
+unique_name_in_owner = true
+theme_override_constants/separation = 12
+
+[node name="Header" type="HBoxContainer" parent="Gutter/Frame"]
+unique_name_in_owner = true
+
+[node name="Cancel" type="Button" parent="Gutter/Frame/Header"]
+unique_name_in_owner = true
+script = ExtResource("3_ui_button")
+text = "Cancel"
+
+[node name="Title" type="Label" parent="Gutter/Frame/Header"]
+unique_name_in_owner = true
+theme_type_variation = &"Heading"
+size_flags_horizontal = 3
+text = "Deck builder"
+clip_text = true
+
+[node name="Import" type="Button" parent="Gutter/Frame/Header"]
+unique_name_in_owner = true
+script = ExtResource("3_ui_button")
+text = "Import list"
+
+[node name="Save" type="Button" parent="Gutter/Frame/Header"]
+unique_name_in_owner = true
+theme_type_variation = &"PrimaryButton"
+script = ExtResource("3_ui_button")
+text = "Save deck"
+
+[node name="Source" type="HBoxContainer" parent="Gutter/Frame"]
+unique_name_in_owner = true
+
+[node name="Formats" type="OptionButton" parent="Gutter/Frame/Source"]
+unique_name_in_owner = true
+size_flags_horizontal = 3
+fit_to_longest_item = false
+clip_text = true
+accessibility_name = "Format"
+
+[node name="Starting" type="OptionButton" parent="Gutter/Frame/Source"]
+unique_name_in_owner = true
+size_flags_horizontal = 3
+fit_to_longest_item = false
+clip_text = true
+accessibility_name = "Starting deck"
+
+[node name="New" type="Button" parent="Gutter/Frame/Source"]
+unique_name_in_owner = true
+script = ExtResource("3_ui_button")
+text = "New deck"
+
+[node name="Delete" type="Button" parent="Gutter/Frame/Source"]
+unique_name_in_owner = true
+theme_type_variation = &"DangerButton"
+script = ExtResource("3_ui_button")
+text = "Delete"
+
+[node name="Pages" type="HBoxContainer" parent="Gutter/Frame"]
+unique_name_in_owner = true
+
+[node name="Browse" type="Button" parent="Gutter/Frame/Pages"]
+unique_name_in_owner = true
+clip_text = true
+size_flags_horizontal = 3
+script = ExtResource("3_ui_button")
+text = "Collection"
+
+[node name="Draft" type="Button" parent="Gutter/Frame/Pages"]
+unique_name_in_owner = true
+clip_text = true
+size_flags_horizontal = 3
+script = ExtResource("3_ui_button")
+text = "Draft"
+
+[node name="Body" type="HBoxContainer" parent="Gutter/Frame"]
+unique_name_in_owner = true
+size_flags_vertical = 3
+theme_override_constants/separation = 16
+
+[node name="Catalog" type="VBoxContainer" parent="Gutter/Frame/Body"]
+unique_name_in_owner = true
+size_flags_horizontal = 3
+size_flags_stretch_ratio = 1.55
+
+[node name="Search" type="LineEdit" parent="Gutter/Frame/Body/Catalog"]
+unique_name_in_owner = true
+placeholder_text = "Search by name, type or rules"
+accessibility_name = "Search cards"
+clear_button_enabled = true
+max_length = 200
+
+[node name="Filters" type="HBoxContainer" parent="Gutter/Frame/Body/Catalog"]
+unique_name_in_owner = true
+
+[node name="Color" type="OptionButton" parent="Gutter/Frame/Body/Catalog/Filters"]
+unique_name_in_owner = true
+size_flags_horizontal = 3
+fit_to_longest_item = false
+clip_text = true
+accessibility_name = "Color"
+
+[node name="Type" type="OptionButton" parent="Gutter/Frame/Body/Catalog/Filters"]
+unique_name_in_owner = true
+size_flags_horizontal = 3
+fit_to_longest_item = false
+clip_text = true
+accessibility_name = "Type"
+
+[node name="Reset" type="Button" parent="Gutter/Frame/Body/Catalog/Filters"]
+unique_name_in_owner = true
+script = ExtResource("3_ui_button")
+text = "Reset"
+
+[node name="Pager" type="HBoxContainer" parent="Gutter/Frame/Body/Catalog"]
+unique_name_in_owner = true
+
+[node name="Prev" type="Button" parent="Gutter/Frame/Body/Catalog/Pager"]
+unique_name_in_owner = true
+script = ExtResource("3_ui_button")
+text = "Previous"
+
+[node name="Matches" type="Label" parent="Gutter/Frame/Body/Catalog/Pager"]
+unique_name_in_owner = true
+theme_type_variation = &"Hint"
+size_flags_horizontal = 3
+horizontal_alignment = 1
+clip_text = true
+
+[node name="Next" type="Button" parent="Gutter/Frame/Body/Catalog/Pager"]
+unique_name_in_owner = true
+script = ExtResource("3_ui_button")
+text = "Next"
+
+[node name="Wall" type="ScrollContainer" parent="Gutter/Frame/Body/Catalog"]
+unique_name_in_owner = true
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+follow_focus = true
+
+[node name="Cards" type="Container" parent="Gutter/Frame/Body/Catalog/Wall"]
+unique_name_in_owner = true
+size_flags_horizontal = 3
+script = ExtResource("4_grid")
+columns = 3
+fill = true
+gap = Vector2(12, 12)
+
+[node name="Panel" type="PanelContainer" parent="Gutter/Frame/Body"]
+unique_name_in_owner = true
+theme_type_variation = &"Glass"
+size_flags_horizontal = 3
+
+[node name="Editor" type="VBoxContainer" parent="Gutter/Frame/Body/Panel"]
+unique_name_in_owner = true
+
+[node name="NameEdit" type="LineEdit" parent="Gutter/Frame/Body/Panel/Editor"]
+unique_name_in_owner = true
+placeholder_text = "Deck name"
+max_length = 80
+accessibility_name = "Deck name"
+
+[node name="Zones" type="HBoxContainer" parent="Gutter/Frame/Body/Panel/Editor"]
+unique_name_in_owner = true
+
+[node name="Main" type="Button" parent="Gutter/Frame/Body/Panel/Editor/Zones"]
+unique_name_in_owner = true
+clip_text = true
+size_flags_horizontal = 3
+script = ExtResource("3_ui_button")
+text = "Main"
+
+[node name="Sideboard" type="Button" parent="Gutter/Frame/Body/Panel/Editor/Zones"]
+unique_name_in_owner = true
+clip_text = true
+size_flags_horizontal = 3
+script = ExtResource("3_ui_button")
+text = "Sideboard"
+
+[node name="Command" type="Button" parent="Gutter/Frame/Body/Panel/Editor/Zones"]
+unique_name_in_owner = true
+clip_text = true
+size_flags_horizontal = 3
+script = ExtResource("3_ui_button")
+text = "Command"
+
+[node name="Validation" type="ScrollContainer" parent="Gutter/Frame/Body/Panel/Editor"]
+unique_name_in_owner = true
+horizontal_scroll_mode = 0
+follow_focus = true
+custom_minimum_size = Vector2(0, 58)
+
+[node name="Report" type="Label" parent="Gutter/Frame/Body/Panel/Editor/Validation"]
+unique_name_in_owner = true
+theme_type_variation = &"Hint"
+size_flags_horizontal = 3
+autowrap_mode = 3
+accessibility_live = 1
+
+[node name="List" type="ScrollContainer" parent="Gutter/Frame/Body/Panel/Editor"]
+unique_name_in_owner = true
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+follow_focus = true
+
+[node name="Rows" type="VBoxContainer" parent="Gutter/Frame/Body/Panel/Editor/List"]
+unique_name_in_owner = true
+size_flags_horizontal = 3
+
+[node name="Debounce" type="Timer" parent="."]
+unique_name_in_owner = true
+wait_time = 0.15
+one_shot = true
+
+[node name="Confirm" type="ConfirmationDialog" parent="."]
+unique_name_in_owner = true
+title = "Deck builder"
+
+[node name="Importer" type="ConfirmationDialog" parent="."]
+unique_name_in_owner = true
+title = "Import a deck list"
+ok_button_text = "Preview"
+dialog_hide_on_ok = false
+
+[node name="Contents" type="VBoxContainer" parent="Importer"]
+unique_name_in_owner = true
+
+[node name="Choose" type="Button" parent="Importer/Contents"]
+unique_name_in_owner = true
+script = ExtResource("3_ui_button")
+text = "Open local file…"
+
+[node name="Paste" type="TextEdit" parent="Importer/Contents"]
+unique_name_in_owner = true
+size_flags_vertical = 3
+placeholder_text = "Paste your list here, e.g. 4 Island"
+accessibility_name = "Deck list"
+wrap_mode = 1
+
+[node name="Result" type="ScrollContainer" parent="Importer/Contents"]
+unique_name_in_owner = true
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+follow_focus = true
+
+[node name="Summary" type="Label" parent="Importer/Contents/Result"]
+unique_name_in_owner = true
+theme_type_variation = &"Hint"
+size_flags_horizontal = 3
+autowrap_mode = 3
+accessibility_live = 1
+
+[node name="Picker" type="FileDialog" parent="Importer"]
+unique_name_in_owner = true
+file_mode = 0
+access = 2
+use_native_dialog = true
+title = "Choose a deck list"

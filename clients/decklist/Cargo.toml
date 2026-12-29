@@ -1,0 +1,12 @@
+[package]
+name = "lumen-decklist"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+serde_json.workspace = true
+csv = "=1.4.0"
+roxmltree = "=0.21.1"

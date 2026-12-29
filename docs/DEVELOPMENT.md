@@ -63,6 +63,7 @@ itself is the set of GitHub issues labelled `work-unit` (milestones M1-M3). Proc
 | `fineprint-wasm` | `crates/fineprint-wasm` | WebAssembly binding | bindings |
 | `fineprint-bot` | `crates/fineprint-bot` | reference bots | base (PCG), core, dsl (tests only) |
 | `fineprint-cli` | `clients/cli` | terminal client (library stub now) | core, ingest, bot |
+| `lumen-decklist` | `clients/decklist` | Offline deck list import for both Lumen clients | csv, roxmltree, serde_json |
 | `xtask` | `xtask` | repository automation (binary) | core (only for `cargo xtask pzl`, which runs scenarios on the engine: docs/DECISIONS.md "#51 FP-049 — The runner command lives in xtask", and `cargo xtask golden`, which records and replays games on the engine: #83 FP-081) |
 
 Dependency direction is downward only: base, dsl, core, then bindings and tools. The rules
@@ -1194,6 +1195,7 @@ not attributed to any crate. `xtask coverage` runs the same flags as the CI job
 | `fineprint-wasm` | 75% |
 | `fineprint-bot` | 75% |
 | `fineprint-cli` | 75% |
+| `lumen-decklist` | 75% |
 | `xtask` | 75% |
 | `fineprint-spike-libs` | 75% |
 
@@ -1204,7 +1206,7 @@ not attributed to any crate. `xtask coverage` runs the same flags as the CI job
   stub crates have no code yet); the row is still printed.
 - A workspace crate found in the JSON but missing from the table fails the check: add it to
   `FLOORS` in `xtask/src/coverage.rs` and to the table above in the same change; a new crate
-  directory outside `crates/<dir>`, `clients/cli`, `xtask` and `spikes/libs` also needs an arm in
+  directory outside `crates/<dir>`, `clients/cli`, `clients/decklist`, `xtask` and `spikes/libs` also needs an arm in
   `crate_of_rooted`. `spikes/libs/**` (`src`, `examples`, `tests`) is measured as
   `fineprint-spike-libs` with no exemption.
 - CI installs `llvm-tools` and `cargo-llvm-cov` itself (not in `rust-toolchain.toml`).

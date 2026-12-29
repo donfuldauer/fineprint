@@ -37,7 +37,13 @@ export interface MatchRequest {
   seats: { human: boolean; difficulty: Difficulty }[];
   preferences: Preferences;
 }
+export interface DeckCheck {
+  valid: boolean;
+  errors: string[];
+  warnings: string[];
+}
 export interface HostApi {
+  checkDeck(format: string, deck: Deck): DeckCheck;
   load(database: Uint8Array): { formats: HostFormat[] };
   /** Would the engine accept these decks, one per seat? */
   valid(format: string, decks: Deck[]): boolean;

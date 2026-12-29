@@ -370,6 +370,25 @@ fn every_moment_arrives_once_and_in_order() {
 }
 
 #[test]
+fn checking_a_draft_preserves_the_held_moment() {
+    let mut ahead = Ahead::new(Durable::new(Arc::default()));
+    ahead.handle(Request::Load(read("fpdb"))).unwrap();
+    ahead.handle(Request::Create(duel([false, false]))).unwrap();
+    let check = || Request::InspectDeck {
+        format: "core-duel".into(),
+        deck: json!({"main": [], "sideboard": []}),
+    };
+    ahead.handle(check()).unwrap();
+    assert!(ahead.planned());
+    ahead.play();
+    ahead.handle(check()).unwrap();
+    let Reply::Frame(next) = ahead.handle(Request::Next).unwrap() else {
+        panic!("no frame");
+    };
+    assert_eq!(next.seq, 2);
+}
+
+#[test]
 fn a_request_overtakes_the_planned_moment() {
     let mut ahead = Ahead::new(Durable::new(Arc::default()));
     ahead.handle(Request::Load(read("fpdb"))).unwrap();
@@ -450,6 +469,17 @@ fn decks_are_checked() {
             .unwrap()
     );
     assert!(!host.valid("core-duel", &[json!(3)]).unwrap());
+    let reply = host
+        .run(Request::InspectDeck {
+            format: "core-duel".into(),
+            deck: small.clone(),
+        })
+        .unwrap();
+    let Reply::Data(report) = reply else {
+        panic!("Expected a deck report")
+    };
+    assert_eq!(report["valid"], false);
+    assert!(!report["errors"].as_array().unwrap().is_empty());
     let mut bad = good;
     bad.decks[1] = small;
     let error = host.create(bad).unwrap_err();

@@ -213,6 +213,26 @@ impl LumenHost {
         self.send(Ok(Request::Load(bytes.to_vec())))
     }
 
+    /// Import a deck against the local catalog without touching match state.
+    #[func]
+    fn parse_deck_list(&self, text: GString, catalog_json: GString) -> Variant {
+        match lumen_decklist::parse(&text.to_string(), &catalog_json.to_string()) {
+            Ok(v) => to_godot(&v),
+            Err(message) => to_godot(&serde_json::json!({"error":message})),
+        }
+    }
+
+    /// Full validation report for one draft, including per-card issues.
+    #[func]
+    fn inspect_deck(&mut self, format: GString, deck: AnyDictionary) -> i64 {
+        self.send(
+            from_godot(&deck.to_variant()).map(|deck| Request::InspectDeck {
+                format: format.to_string(),
+                deck,
+            }),
+        )
+    }
+
     /// Would the engine accept these decks, one per seat? Answers a bool.
     #[func]
     fn valid(&mut self, format: GString, decks: AnyArray) -> i64 {

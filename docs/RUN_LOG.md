@@ -1326,3 +1326,12 @@ on the same private catalog and inspected changes in both directions.
 Added synthetic regression tests, including failure paths. The release
 preserves partial and unsupported states where a complete implementation
 is still missing. The pull request records the validation results.
+
+## User request — build and import decks in both Lumen clients
+
+P4 T2, Codex. Added file and clipboard imports, a preview, validation,
+command-zone editing and local storage. The clients test draft validation
+during an active match. A separate test with a private collection used
+22 export variants of one list and compared card IDs and quantities by
+section. No external card data is committed. The shared reader has a 75%
+coverage floor. The pull request records the validation results.

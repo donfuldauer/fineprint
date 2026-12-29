@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 
 /// Crate to minimum line-coverage percentage. The order is the order of the printed table.
 /// Mirror any change in `docs/DEVELOPMENT.md` "Coverage floors".
-pub const FLOORS: [(&str, u64); 11] = [
+pub const FLOORS: [(&str, u64); 12] = [
     ("fineprint-base", 90),
     ("fineprint-dsl", 90),
     ("fineprint-core", 90),
@@ -23,6 +23,7 @@ pub const FLOORS: [(&str, u64); 11] = [
     ("fineprint-wasm", 75),
     ("fineprint-bot", 75),
     ("fineprint-cli", 75),
+    ("lumen-decklist", 75),
     ("xtask", 75),
     ("fineprint-spike-libs", 75),
 ];
@@ -204,6 +205,7 @@ pub fn crate_of_rooted(root: &str, path: &str) -> Option<String> {
     match parts.as_slice() {
         ["crates", dir, _, ..] => Some((*dir).to_string()),
         ["clients", "cli", _, ..] => Some("fineprint-cli".to_string()),
+        ["clients", "decklist", _, ..] => Some("lumen-decklist".to_string()),
         ["xtask", _, ..] => Some("xtask".to_string()),
         ["spikes", "libs", _, ..] => Some("fineprint-spike-libs".to_string()),
         _ => None,
@@ -852,6 +854,7 @@ fineprint-bindings | n/a | n/a | n/a | 75% | PASS
 fineprint-wasm | n/a | n/a | n/a | 75% | PASS
 fineprint-bot | n/a | n/a | n/a | 75% | PASS
 fineprint-cli | 20 | 20 | 100.00% | 75% | PASS
+lumen-decklist | n/a | n/a | n/a | 75% | PASS
 xtask | 40 | 30 | 75.00% | 75% | PASS
 fineprint-spike-libs | n/a | n/a | n/a | 75% | PASS
 ";

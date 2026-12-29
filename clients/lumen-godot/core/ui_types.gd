@@ -6,6 +6,8 @@ extends RefCounted
 ## Data that the game hands to the interface. The interface never touches the engine or the 3D scene.
 ## Field meanings are those of clients/lumen/src/ui/contract.ts.
 
+const MOST_ENTRIES := 1000
+
 class Loadout extends Resource:
 	@export var name := "You"
 	@export var battlefield := "auto"
@@ -35,6 +37,7 @@ class Settings extends Resource:
 	@export var window_height := 0
 
 class DeckListing:
+	var local := false
 	var id := ""
 	var name := ""
 	var description := ""
@@ -66,6 +69,9 @@ class MenuState:
 	var decks: Array[DeckListing] = []
 	## func(format: String) -> { decks: Array[DeckListing], defaults: PackedInt32Array }
 	var decks_for: Callable
+	var inspect_deck: Callable
+	var import_list: Callable
+	var store_deck: Callable
 	var formats: Array[FormatInfo] = []
 	var cards: Array[CardFace] = []
 	var collection := ""

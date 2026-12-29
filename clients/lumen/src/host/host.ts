@@ -52,6 +52,15 @@ export class MatchHost implements HostApi {
     return { formats: engine.getFormats().map((f) => ({ id: f.formatId, min: f.players.min, max: f.players.max })) };
   }
 
+  checkDeck(format: string, deck: MatchRequest["decks"][number]) {
+    const engine = this.need();
+    const preset = engine.getFormats().find((f) => f.formatId === format);
+    if (!preset) throw new Error("Choose an available format.");
+    const result = engine.validateDeck(deck, { ...preset, banlistRef: null });
+    const message = (issue: Record<string, unknown>) => String(issue.message ?? issue.code);
+    return { valid: result.valid, errors: result.errors.map(message), warnings: result.warnings.map(message) };
+  }
+
   valid(format: string, decks: MatchRequest["decks"]): boolean {
     const engine = this.need();
     const preset = engine.getFormats().find((f) => f.formatId === format);

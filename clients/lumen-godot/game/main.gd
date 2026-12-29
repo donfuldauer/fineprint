@@ -204,6 +204,7 @@ func _use(next: Collection) -> void:
 	if match_flow: leave()
 	if collection != _showcase: collection.close()
 	collection = next
+	menus.plan = null
 	menus.update_state(_menu_state())
 
 # --------------------------------------------------------------------- settings

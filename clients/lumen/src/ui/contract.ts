@@ -17,6 +17,8 @@ import type {
 } from "../contracts";
 
 export interface DeckListing {
+  /** Device-local identifier for saved decks. */
+  localId?: string;
   /** Set for the packaged showcase decks. */
   id?: string;
   name: string;
@@ -75,7 +77,14 @@ export interface UiDeps {
 
 /* ------------------------------------------------------------------- menus */
 
+export interface DeckEditor {
+  check(format: string, deck: Deck): Promise<{ valid: boolean; errors: string[]; warnings: string[] }>;
+  parse(text: string): Promise<{ name: string; deck: Deck; warnings: string[] }>;
+  save(format: string, listing: DeckListing, previous?: string): number;
+  remove(format: string, id: string): void;
+}
 export interface MenuState {
+  editor?: DeckEditor;
   decks: DeckListing[];
   /** Deck choices for a format, already de-duplicated; `defaults` has one entry per seat. */
   decksFor(format: string): { decks: DeckListing[]; defaults: number[] };

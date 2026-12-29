@@ -15,6 +15,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+lumen-decklist = { path = "../../decklist" }
 fineprint-bindings = { path = "../../../crates/fineprint-bindings" }
 godot = { version = "=0.5.6", features = ["api-4-7"] }
 serde_json = { version = "=1.0.154", default-features = false, features = ["std", "float_roundtrip"] }

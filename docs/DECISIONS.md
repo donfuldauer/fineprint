@@ -19109,3 +19109,20 @@ or timing condition. Only a passing suite applied through the override
 API can promote a card to verified. Keep the catalog, reports and any
 tests derived from it outside the repository. Use synthetic definitions
 for regression tests.
+
+## Shared Lumen deck import and local editing
+
+Both clients use the same Rust reader for text, CSV, XML and JSON.
+The csv and roxmltree libraries handle quoting and XML structure. The
+reader rejects XML with a DTD and limits file size, node and card counts,
+and the number of diagnostics. It looks up cards in the loaded collection
+without contacting any deck service. Unknown or ambiguous cards block the
+import. The preview explains printing substitutions and inferred sideboards.
+If the list names a companion and also includes it in the sideboard, the
+sideboard quantity takes precedence. Commanders count toward the main deck.
+
+The editor validates drafts against the chosen format before saving or
+playing. Local changes are separate from the bundled decks and belong to
+one collection and format. Both hosts keep the pending match frame intact
+during validation. See the [deck import guide](../clients/decklist/README.md)
+for supported formats and limitations.

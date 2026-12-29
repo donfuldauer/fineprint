@@ -14,6 +14,8 @@ var _defaults: PackedInt32Array
 var _seed_ok := true
 
 func build() -> void:
+	(%BuildDeck as UiButton).visible = not state.formats.is_empty() and state.store_deck.is_valid()
+	(%BuildDeck as UiButton).pressed.connect(menus.go.bind("builder"))
 	(%Start as PrimaryButton).pressed.connect(_begin)
 	if state.formats.is_empty():
 		(%Decks as Control).hide()
@@ -22,7 +24,8 @@ func build() -> void:
 		(%Start as PrimaryButton).disabled = true
 		return
 	_plan = menus.plan
-	var at := state.formats.find_custom(func(f: UiTypes.FormatInfo) -> bool: return _plan != null and f.id == _plan.format)
+	var preferred := menus.saved_format if menus.saved_format else _plan.format if _plan else ""
+	var at := state.formats.find_custom(func(f: UiTypes.FormatInfo) -> bool: return f.id == preferred)
 	var format := state.formats[maxi(at, 0)]
 	var lists: Dictionary = state.decks_for.call(format.id)
 	_decks.assign(lists.decks)
@@ -35,6 +38,9 @@ func build() -> void:
 		for i in format.min_players: _plan.seats.append(_seat(i))
 		if _decks and menus.plan == null: _plan.seats[0].deck = _safe(state.loadout.deck)
 		menus.plan = _plan
+	if menus.saved_format == format.id: _plan.seats[0].deck = menus.saved_index
+	menus.saved_format = ""
+	menus.saved_index = -1
 	for s in _plan.seats: s.deck = _safe(s.deck)
 	_shelf()
 	_format(format)
@@ -68,7 +74,7 @@ func _shelf() -> void:
 		card.mouse_entered.connect(_preview.bind(i))
 		cards.append(card)
 		%Shelf.add_child(card)
-		UiKit.enter(card, i * 0.07, Vector2(0, 14), 0.7)
+		UiKit.enter(card, mini(i, 5) * 0.07, Vector2(0, 14), 0.7)
 	%Shelf.add_child(Radio.new(cards, _plan.seats[0].deck, func(i: int) -> void:
 		_plan.seats[0].deck = i
 		menus.save_loadout({"deck": i})

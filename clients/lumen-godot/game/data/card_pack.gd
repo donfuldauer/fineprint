@@ -11,7 +11,8 @@ const BASICS := {"Plains": "W", "Island": "U", "Swamp": "B", "Mountain": "R", "F
 const RARITIES: PackedStringArray = ["common", "uncommon", "rare", "mythic"]
 const COLOR_WORDS := {"W": "white", "U": "blue", "B": "black", "R": "red", "G": "green"}
 const MOST_DECKS := 100
-const MOST_ENTRIES := 1000
+const MOST_ENTRIES := UiTypes.MOST_ENTRIES
+const MOST_BYTES := 32 * 1024 * 1024
 
 ## Why the file was refused. Empty when all is well.
 var problem := ""
@@ -19,6 +20,9 @@ var format_id := ""
 var decks: Array[UiTypes.DeckListing] = []
 ## Format id to Array[UiTypes.DeckListing].
 var by_format := {}
+var local_path := ""
+var _saved := {}
+var _read_only := false
 ## Card id to the fields of the file: name, description, cost, types, art, signature, ...
 var cards := {}
 
@@ -63,7 +67,7 @@ static func _is_deck(value: Variant) -> bool:
 	if not value is Dictionary: return false
 	var command: Variant = value.get("commandZone", [])
 	return _is_list(value.get("main")) and (value.get("sideboard") == null or _is_list(value.sideboard)) \
-		and command is Array and (command as Array).all(func(c: Variant) -> bool: return c is String)
+		and command is Array and command.size() <= MOST_ENTRIES and (command as Array).all(func(c: Variant) -> bool: return c is String)
 
 static func _is_list(value: Variant) -> bool:
 	return value is Array and value.size() <= MOST_ENTRIES and (value as Array).all(func(e: Variant) -> bool:
@@ -169,6 +173,7 @@ func decks_for(format: String) -> Dictionary:
 			at = unique.size()
 			unique.append(d)
 		defaults.append(at)
+	unique.append_array(_saved.get(format, []))
 	return {"decks": unique, "defaults": defaults}
 
 ## Decks as the engine wants them, one per choice. The first raid seat always holds the schemes.
@@ -178,5 +183,54 @@ func seat_decks(format: String, choices: PackedInt32Array) -> Array[Dictionary]:
 	for i in choices: out.append(unique[i if i >= 0 and i < unique.size() else 0].deck)
 	if format != "raid-boss": return out
 	var at := unique.find_custom(func(d: UiTypes.DeckListing) -> bool: return d.deck.get("commandZone", []) != [])
-	for i in out.size(): out[i] = out[i].merged({"commandZone": unique[at].deck.commandZone if i == 0 and at >= 0 else []}, true)
+	for i in out.size():
+		if i == 0 and out[i].get("commandZone", []): continue
+		out[i] = out[i].merged({"commandZone": unique[at].deck.commandZone if i == 0 and at >= 0 else []}, true)
 	return out
+
+## Saved decks are scoped to the database digest and format. Refuse to overwrite
+## malformed saves, but keep the supplied collection playable.
+func load_decks(path: String) -> void:
+	local_path = path
+	if not FileAccess.file_exists(path): return
+	_read_only = true
+	if FileAccess.get_size(path) > MOST_BYTES: return
+	var reader := JSON.new()
+	if reader.parse(FileAccess.get_file_as_string(path)) != OK or not reader.data is Dictionary: return
+	var parsed := CardPack.new()
+	var next := {}
+	for id: String in reader.data:
+		next[id] = parsed._listings(reader.data[id])
+		if parsed.problem: return
+		for item: UiTypes.DeckListing in next[id]: item.local = true
+	_saved = next
+	_read_only = false
+
+## Add, replace or delete a local listing. Publish only after the write succeeds.
+func store_deck(format: String, old: UiTypes.DeckListing, item: UiTypes.DeckListing) -> String:
+	if _read_only: return "Cannot edit the saved deck file. Back up and repair " + local_path
+	var next := _saved.duplicate()
+	var rows: Array = next.get(format, []).duplicate()
+	if old:
+		var index := rows.find(old)
+		if index < 0: return "Reopen the deck before editing it."
+		if item: rows[index] = item
+		else: rows.remove_at(index)
+	elif item: rows.append(item)
+	if rows.size() > MOST_DECKS: return "Delete a saved deck before adding another."
+	if rows: next[format] = rows
+	else: next.erase(format)
+	var records := {}
+	for key: String in next:
+		records[key] = []
+		for row: UiTypes.DeckListing in next[key]:
+			records[key].append({"name": row.name, "deck": row.deck, "colors": row.colors, "description": row.description})
+	var bytes := JSON.stringify(records).to_utf8_buffer()
+	if bytes.size() > MOST_BYTES: return "Saved decks are full. Delete an old deck first."
+	var file := FileAccess.open(local_path + ".new", FileAccess.WRITE)
+	if not file or not file.store_buffer(bytes): return "Could not write saved decks. Check storage space and permissions."
+	file.close()
+	if DirAccess.rename_absolute(local_path + ".new", local_path) != OK: return "Could not replace saved decks. Check file permissions."
+	if item: item.local = true
+	_saved = next
+	return ""

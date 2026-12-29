@@ -9,6 +9,9 @@ static func write(collection: Collection, save: SaveFile, resumable: bool) -> Ui
 	var out := UiTypes.MenuState.new()
 	out.decks = collection.pack.decks
 	out.decks_for = collection.pack.decks_for
+	out.inspect_deck = collection.inspect_deck
+	out.import_list = collection.import_list
+	out.store_deck = collection.pack.store_deck
 	out.formats = collection.formats
 	out.collection = collection.label
 	out.loadout = save.loadout
@@ -23,7 +26,9 @@ static func _ranked(collection: Collection) -> Array[String]:
 	var ids := {}
 	for id: String in pack.cards: if not collection.showcase or pack.meta(id).get("art"): ids[id] = true
 	for list: Array in [pack.decks] + pack.by_format.values():
-		for d: UiTypes.DeckListing in list: for c: Dictionary in d.deck.main + d.deck.sideboard: ids[c.cardDefId] = true
+		for d: UiTypes.DeckListing in list:
+			for c: Dictionary in d.deck.main + d.deck.sideboard: ids[c.cardDefId] = true
+			for id: String in d.deck.get("commandZone", []): ids[id] = true
 	var lead := {}
 	for d in pack.decks: for c: Dictionary in d.deck.main: lead[c.cardDefId] = true
 	var ranks: Array[Array] = []

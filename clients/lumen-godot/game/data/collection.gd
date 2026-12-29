@@ -10,7 +10,7 @@ const DATABASE := "res://shared/data/lumen.fpdb"
 const PACK := "res://shared/data/lumen.json"
 const FORMATS: Formats = preload("res://game/data/formats.tres")
 const MOST_DATABASE := 256 * 1024 * 1024
-const MOST_DECKS := 32 * 1024 * 1024
+const MOST_DECKS := CardPack.MOST_BYTES
 
 ## Why it could not be opened. Empty when all is well.
 var problem := ""
@@ -53,6 +53,15 @@ func _open(parent: Node, texts: String, database: PackedByteArray) -> void:
 	problem = reply.error
 	if problem == "": await _find_formats(reply.value.formats)
 	if problem: close()
+	else: pack.load_decks(SaveFile.path + "." + database.slice(5, 37).hex_encode() + ".decks.json")
+
+func inspect_deck(format: String, deck: Dictionary) -> Dictionary:
+	var reply: LumenReply = await host.wait(host.inspect_deck(format, deck))
+	if reply.error: return {"error": reply.error}
+	return reply.value
+
+func import_list(text: String) -> Dictionary:
+	return host.parse_deck_list(text, JSON.stringify(pack.cards))
 
 ## Asks for all formats at once and collects the answers.
 func _find_formats(offered: Array) -> void:

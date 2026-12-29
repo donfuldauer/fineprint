@@ -6,6 +6,7 @@ import type { BattlefieldId, CardFace, CardStyle, ManaColor, Rarity } from "../c
 import type { DeckListing, Difficulty, Loadout, MatchSetup, MenuHandlers, Menus, MenuScreen, MenuState, SeatSetup, Settings, UiDeps } from "./contract";
 import { artwork, attrs, button, colorName, divider, el, hue, iconButton, picture, plural, rich, segmented, sounds, tilt, toggle, type Child } from "./dom";
 import { icon, type IconName } from "./icons";
+import { buildDeck } from "./deckBuilder";
 import { showDetail } from "./sheets";
 import { medallion, placePicture, sleevePicture } from "./vistas";
 import { KEYWORDS } from "./words";
@@ -57,6 +58,23 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
     return el("main", "screen " + cls, el("header", "bar", back, h, sub && el("div", "sub", sub)), el("div", "scroll", ...body), foot && el("footer", "foot", foot));
   }
 
+  function editDeck() {
+    const active = state.formats.find((f) => f.id === setup?.format) ?? state.formats[0];
+    if (!state.editor || !active) return;
+    buildDeck(host, state, deps, active.id, setup?.seats[0].deck ?? state.loadout.deck, (format, index) => {
+      const info = state.formats.find((f) => f.id === format)!;
+      const { defaults } = state.decksFor(format);
+      if (setup?.format !== format) {
+        setup = { format, seed: roll(), field: state.loadout.battlefield,
+          seats: Array.from({ length: info.min }, (_, i) => ({ human: i === 0, deck: defaults[i] ?? 0, difficulty: "adept" })) };
+      }
+      setup.seats[0].deck = index;
+      saveLoadout({ deck: index });
+      go("play");
+    });
+  }
+  const editorButton = () => state.editor && button("lx-button", editDeck, icon("library"), "Deck builder");
+
   /* ---------------------------------------------------------------- home */
   function home(): Page {
     const items: [string, string, IconName, () => void][] = [
@@ -66,6 +84,7 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
       ["Learn", "Your first turn and every keyword", "book", () => go("help")],
       ["Settings", "Sound, picture and comfort", "gear", () => go("settings")],
     ];
+    if (state.editor) items.splice(1, 0, ["Deck builder", "Build, edit or import a list", "hand", editDeck]);
     if (state.resumable) items.unshift(["Resume", "Return to the match in progress", "play", () => on.resume()]);
     const list = el("nav", "choices", ...items.map(([name, hint, sign, run], i) => {
       const b = button("choice" + (i ? "" : " first"), run, el("i", "gem"), el("span", "text", el("b", "", name), el("small", "", hint)), icon(sign));
@@ -210,21 +229,21 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
       places,
       el("div", "field", el("span", "", "Seed"), el("label", "lx-input seed", seedInput), shuffle));
     paint();
-    return { node: shell("play", "Play", null, [lead, el("div", "lower", seats, rulesBox)], start) };
+    return { node: shell("play", "Play", editorButton(), [lead, el("div", "lower", seats, rulesBox)], start) };
   }
 
   /* ------------------------------------------------------------- gallery */
   function gallery(): Page {
     const grid = el("div", "wall"), total = attrs(el("p", "lx-hint total"), { "aria-live": "polite" });
-    const cells = new Map<string, { node: HTMLButtonElement; face: CardFace; drawn: string }>();
-    const lookOf = (f: CardFace) => f.style + f.foil;
+    const cells = new Map<string, { node: HTMLButtonElement; face: CardFace }>();
+    let page = 0;
+    const pageSize = 72;
     const watcher = new IntersectionObserver((seen) => {
       for (const e of seen) if (e.isIntersecting) { watcher.unobserve(e.target); draw((e.target as HTMLElement).dataset.id!); }
     }, { rootMargin: "300px" });
     const draw = (id: string) => {
       const cell = cells.get(id);
       if (!cell) return;
-      cell.drawn = lookOf(cell.face);
       cell.node.replaceChildren(picture(deps.portrait, cell.face, 230));
     };
     let visible: CardFace[] = [];
@@ -238,9 +257,23 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
       const q = filter.text.trim().toLowerCase();
       return !q || [f.name, f.typeLine, f.text].some((t) => t.toLowerCase().includes(q));
     }
+    const prev = iconButton("left", "Previous gallery page", () => { page--; sift(); }, "small");
+    const next = iconButton("right", "Next gallery page", () => { page++; sift(); }, "small");
+    function refilter() { page = 0; sift(); }
+    const pageCount = el("span");
+    const pages = el("div", "db-pages", prev, pageCount, next);
     function sift() {
       visible = state.cards.filter(match);
-      for (const f of state.cards) cells.get(f.id)!.node.hidden = !visible.includes(f);
+      const count = Math.ceil(visible.length / pageSize);
+      page = Math.min(page, Math.max(0, count - 1));
+      pages.hidden = count < 2;
+      prev.disabled = !page;
+      next.disabled = page + 1 >= count;
+      pageCount.textContent = (page + 1) + " / " + count;
+      watcher.disconnect();
+      grid.replaceChildren();
+      cells.clear();
+      visible.slice(page * pageSize, (page + 1) * pageSize).forEach(mount);
       total.textContent = visible.length === state.cards.length ? plural(visible.length, "card") : visible.length + " of " + plural(state.cards.length, "card");
       none.hidden = visible.length > 0;
       reset.hidden = !filter.colors.size && !filter.type && !filter.rarity && !filter.text;
@@ -251,41 +284,44 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
       const face = cells.get(id)!.face;
       on.preview({ card: face, screen: "gallery" });
       showDetail(host, deps, face, {
-        browse: (by) => { const f = visible[(now() + by + visible.length) % visible.length]; if (!f) return null; current = f.id; on.preview({ card: f, screen: "gallery" }); return cells.get(f.id)!.face; },
+        browse: (by) => { const f = visible[(now() + by + visible.length) % visible.length]; if (!f) return null; current = f.id; on.preview({ card: f, screen: "gallery" }); return f; },
         customize: (style: CardStyle, foil: boolean) => {
-          const cell = cells.get(current)!;
-          cell.face = { ...cell.face, style, foil };
-          draw(current);
+          const updated = { ...visible[now()], style, foil };
+          visible[now()] = updated;
           saveLoadout({ styles: { ...state.loadout.styles, [current]: style }, foils: { ...state.loadout.foils, [current]: foil } });
-          on.preview({ card: cell.face, screen: "gallery" });
+          on.preview({ card: updated, screen: "gallery" });
         },
-        onclose: () => { on.preview({ card: null, screen: "gallery" }); cells.get(current)?.node.focus({ preventScroll: true }); },
+        onclose: () => {
+          on.preview({ card: null, screen: "gallery" });
+          if (!cells.has(current) && now() >= 0) { page = Math.floor(now() / pageSize); sift(); }
+          cells.get(current)?.node.focus();
+        },
       });
     }
-    state.cards.forEach((f, i) => {
+    function mount(f: CardFace, i: number) {
       const node = button("lx-pickcard", () => open(f.id), el("span", "lx-card"));
       node.setAttribute("aria-label", f.name + ", " + f.typeLine);
       node.dataset.id = f.id;
       node.style.setProperty("--i", String(Math.min(i, 18)));
-      cells.set(f.id, { node, face: f, drawn: "" });
+      cells.set(f.id, { node, face: f });
       grid.append(tilt(node, 11));
       watcher.observe(node);
-    });
+    }
     const none = el("p", "empty", "No card matches these filters.");
     const search = attrs(el("input"), { type: "search", placeholder: "Name, type or rules text", "aria-label": "Search cards" });
     search.value = filter.text;
-    search.oninput = () => { filter.text = search.value; sift(); };
+    search.oninput = () => { filter.text = search.value; refilter(); };
     const colors = attrs(el("div", "colors"), { role: "group", "aria-label": "Colors" });
     for (const c of [...COLORS, "C" as const]) {
-      const b = button("gem", () => { if (!filter.colors.delete(c)) filter.colors.add(c); b.setAttribute("aria-pressed", String(filter.colors.has(c))); sift(); }, deps.manaGlyph(c, 26));
+      const b = button("gem", () => { if (!filter.colors.delete(c)) filter.colors.add(c); b.setAttribute("aria-pressed", String(filter.colors.has(c))); refilter(); }, deps.manaGlyph(c, 26));
       attrs(b, { "aria-pressed": filter.colors.has(c), "aria-label": colorName(c), title: colorName(c) });
       colors.append(b);
     }
     const types = ["CREATURE", "INSTANT", "SORCERY", "ENCHANTMENT", "ARTIFACT", "LAND"].filter((t) => state.cards.some((c) => c.types.includes(t)));
-    const type = () => segmented("Card type", [{ value: "", text: "All" }, ...types.map((t) => ({ value: t, text: t.charAt(0) + t.slice(1).toLowerCase() }))], filter.type, (v) => { filter.type = v; sift(); });
-    const rarity = () => segmented("Rarity", [{ value: "" as const, text: "Any" }, ...(["common", "uncommon", "rare", "mythic"] as const).map((r) => ({ value: r, text: r.charAt(0).toUpperCase() + r.slice(1), node: el("i", "pip " + r) }))], filter.rarity, (v) => { filter.rarity = v; sift(); });
+    const type = () => segmented("Card type", [{ value: "", text: "All" }, ...types.map((t) => ({ value: t, text: t.charAt(0) + t.slice(1).toLowerCase() }))], filter.type, (v) => { filter.type = v; refilter(); });
+    const rarity = () => segmented("Rarity", [{ value: "" as const, text: "Any" }, ...(["common", "uncommon", "rare", "mythic"] as const).map((r) => ({ value: r, text: r.charAt(0).toUpperCase() + r.slice(1), node: el("i", "pip " + r) }))], filter.rarity, (v) => { filter.rarity = v; refilter(); });
     const bar = el("div", "filters");
-    const reset = button("lx-button", () => { filter.colors.clear(); filter.type = filter.rarity = filter.text = ""; search.value = ""; fill(); sift(); }, "Clear filters");
+    const reset = button("lx-button", () => { filter.colors.clear(); filter.type = filter.rarity = filter.text = ""; search.value = ""; fill(); refilter(); }, "Clear filters");
     const fill = () => {
       colors.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", "false"));
       bar.replaceChildren(el("label", "lx-input", icon("search"), search), colors, type(), rarity(), reset);
@@ -294,16 +330,8 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
     [...colors.children].forEach((b, i) => b.setAttribute("aria-pressed", String(filter.colors.has([...COLORS, "C"][i]))));
     sift();
     return {
-      node: shell("gallery", "Gallery", total, [bar, grid, none]),
-      sync(next) {
-        for (const f of next.cards) {
-          const cell = cells.get(f.id);
-          if (!cell) continue;
-          cell.face = f;
-          if (cell.drawn && cell.drawn !== lookOf(f)) draw(f.id);
-        }
-        sift();
-      },
+      node: shell("gallery", "Gallery", el("div", "db-gallery", total, editorButton()), [bar, pages, grid, none]),
+      sync: sift,
       dispose: () => watcher.disconnect(),
     };
   }
