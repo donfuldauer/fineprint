@@ -22,8 +22,7 @@ fn counters(min: i64, max: Option<i64>) -> Vec<Value> {
     all.extend(max.map(|n| at("LE", n)));
     all
 }
-/// One band. With `conditional`, the counters are tested by the ability's `condition`, which
-/// is not the supported form.
+/// One band. With `conditional`, the counters are tested by the ability's `condition`.
 fn band(id: &str, min: i64, max: Option<i64>, keyword: &str, pt: i64, conditional: bool) -> Value {
     let mut conditions = vec![json!({"pred": "SAME_AS", "ref": "SELF"})];
     if !conditional {
@@ -131,16 +130,38 @@ fn registered(d: CardDefinitionDSL) -> (SupportStatus, Vec<String>) {
     )
 }
 
-/// REQ-ING-016; CR 711.2a: the form without a `condition` registers without faults; the same
-/// bands with a `condition` are UNSUPPORTED.
+/// REQ-ING-016, REQ-LAYER-005; CR 611.3a, 711.2a: both forms register without faults, and the
+/// bands with a `condition` follow the counters too (#386). A condition that reads what the band
+/// itself changes isn't settled before its layer, so that ability is UNSUPPORTED.
 #[test]
-fn req_ing_016_level_bands_with_a_condition_are_unsupported() {
-    let (status, faults) = registered(leveler(false));
-    assert!(
-        status != SupportStatus::Unsupported && faults.is_empty(),
-        "{status:?} {faults:?}"
-    );
-    let (status, faults) = registered(leveler(true));
+fn req_ing_016_only_an_unsettled_level_condition_is_unsupported() {
+    for conditional in [false, true] {
+        let (status, faults) = registered(leveler(conditional));
+        assert!(
+            status != SupportStatus::Unsupported && faults.is_empty(),
+            "{conditional}: {status:?} {faults:?}"
+        );
+    }
+    let mut t = Table::new(&[(leveler(true), 1)], 2, 0);
+    t.act(SUBJECT, None);
+    for (level, want) in [
+        (2, 2, false, false),
+        (4, 4, true, false),
+        (6, 6, false, true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if level > 0 {
+            t.act(SUBJECT, Some("k.k0"));
+        }
+        let o = t.objects("battlefield", SUBJECT)[0].clone();
+        assert_eq!(shown(&o), want, "level {level}: {o}");
+    }
+    let mut own = band("one", 1, Some(1), "FLYING", 4, true);
+    own["condition"] = json!({"pred": "HAS_KEYWORD", "keyword": "FLYING"});
+    let d = card(SUBJECT, "Creature", &[], "{0}", json!([own]));
+    let (status, faults) = registered(d);
     assert_eq!(status, SupportStatus::Unsupported, "{faults:?}");
-    assert!(!faults.is_empty());
+    assert!(faults[0].contains("condition"), "{faults:?}");
 }

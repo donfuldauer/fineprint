@@ -31,6 +31,7 @@ use crate::state::{GameEnvironment, GameState, ObjectWorld};
 use crate::zones::{ZoneId, ZoneKind, Zones};
 use fineprint_base::ids::{EffectId, ObjectId, PlayerId, Timestamp};
 use fineprint_dsl::{card::AbilityAST, expr::ObjectSelectorAST};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// CR 103.4. Only the live match has the format and pregame modifiers.
@@ -392,6 +393,7 @@ fn populate(board: &Board<'_>, subject: &mut ObjectView) {
             "Suspected",
             "Harnessed",
             "solved",
+            "Harnessed",
             "class.level.2",
             "class.level.3",
         ] {
@@ -2122,6 +2124,42 @@ fn gate(a: &StaticAbilityAST) -> Option<&PredicateAST> {
     (later && gate_predicate(condition)).then_some(condition)
 }
 
+/// The static ability that `ability` is. MAX_SPEED and INFINITY are written as keywords whose
+/// expansion is one conditional static ability that grants another ability to its own object
+/// (CR 702.178a, 702.186b), and SOLVED can hold a static ability (CR 702.169b). The keyword stays
+/// the ability that generates the effect.
+fn static_of(ability: &AbilityAST) -> Option<Cow<'_, StaticAbilityAST>> {
+    match ability {
+        AbilityAST::Static(a) => Some(Cow::Borrowed(a)),
+        AbilityAST::Keyword(k) if is_conditional_grant(&k.keyword) || k.keyword == "SOLVED" => {
+            let expansion = crate::keywords::ALL_KEYWORDS.expand(k).ok()?;
+            expansion.abilities.into_iter().find_map(|a| match a {
+                AbilityAST::Static(a) => Some(Cow::Owned(a)),
+                _ => None,
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Whether the keyword `id` grants an ability only while a condition is true ([`static_of`]).
+pub(crate) fn is_conditional_grant(id: &str) -> bool {
+    matches!(id, "MAX_SPEED" | "INFINITY")
+}
+
+/// CR 611.3a, 613.1. Why the characteristic effects of `a` can't follow its condition: the
+/// condition may read what those effects change, so it isn't settled before their layer.
+fn condition_fault(a: &StaticAbilityAST) -> Option<String> {
+    let characteristic = a.effects.iter().any(|e| matches!(e, StaticEffect::Char(_)));
+    let installed = a.base.functions_in.as_deref().is_none_or(|zones| {
+        zones
+            .iter()
+            .any(|z| matches!(z, Zone::Battlefield | Zone::Graveyard))
+    });
+    (characteristic && installed && a.base.condition.is_some() && gate(a).is_none())
+        .then(|| unsupported("STATIC condition isn't settled before the layer of its effects"))
+}
+
 // CR 113.6b. Graveyard sources must opt in. A card's ordinary battlefield
 // abilities and any cast permission on it belong to different passes.
 fn yard_ability(a: &StaticAbilityAST) -> bool {
@@ -2140,7 +2178,7 @@ fn yard_sources(board: &Board<'_>) -> Vec<ObjectId> {
                 base.characteristics
                     .abilities
                     .iter()
-                    .any(|a| matches!(a, AbilityAST::Static(s) if yard_ability(s)))
+                    .any(|a| static_of(a).is_some_and(|s| yard_ability(&s)))
             })
         })
         .collect()
@@ -2156,8 +2194,7 @@ fn layer_one_changes(game: &GameState) -> bool {
 // recipient. The order record distinguishes otherwise identical grants,
 // gives the actual affected set, and respects removal, copying and lock-in.
 fn has_characteristic_effect(ability: &AbilityAST) -> bool {
-    matches!(ability,AbilityAST::Static(a)
-        if a.effects.iter().any(|p|matches!(p, StaticEffect::Char(_))))
+    static_of(ability).is_some_and(|a| a.effects.iter().any(|p| matches!(p, StaticEffect::Char(_))))
 }
 
 fn grants_characteristics(effect: &ContinuousEffect) -> bool {
@@ -2240,8 +2277,15 @@ fn needs_values(board: &Board<'_>, game: &GameState) -> bool {
     // An acquired ability can start out inactive. Printed abilities alone
     // cannot tell whether a conditional generator could turn on later.
     layer_one_changes(game)
-        || game.effects().iter().any(|(id,e)|grants_characteristics(e)
-            || (matches!(e.origin,EffectOrigin::Static{granted_at:Some(_)}) && installed_by_host(game,id,e)))
+        || game.effects().iter().any(|(id, e)| {
+            grants_characteristics(e)
+                || (matches!(
+                    e.origin,
+                    EffectOrigin::Static {
+                        granted_at: Some(_)
+                    }
+                ) && installed_by_host(game, id, e))
+        })
         || game
             .effect_generators()
             .values()
@@ -2249,10 +2293,10 @@ fn needs_values(board: &Board<'_>, game: &GameState) -> bool {
         || !yard_sources(board).is_empty()
         || board.permanents.ids().into_iter().any(|id| {
             board.world.base(id).is_some_and(|base| {
-                base.characteristics
-                    .abilities
-                    .iter()
-                    .any(|ability| matches!(ability, AbilityAST::Static(a) if gate(a).is_some() || has_donor_activations(a)))
+                base.characteristics.abilities.iter().any(|ability| {
+                    static_of(ability)
+                        .is_some_and(|a| gate(&a).is_some() || has_donor_activations(&a))
+                })
             })
         })
 }
@@ -2295,10 +2339,12 @@ pub(crate) fn rebuild(board: &Board<'_>, strict: bool) -> Result<(GameState, Ski
     // counts can read the granted keywords without a fixed-point loop.
     let generators = game.effect_generators();
     let conditional_grant = generators.values().any(|link| {
-        matches!(
-            &link.ability, AbilityAST::Static(a) if a.base.condition.is_some()
-              && a.effects.iter().any(|e|matches!(e,StaticEffect::Char(c) if c.layer == Layer::L6))
-        )
+        static_of(&link.ability).is_some_and(|a| {
+            a.base.condition.is_some()
+                && a.effects
+                    .iter()
+                    .any(|e| matches!(e, StaticEffect::Char(c) if c.layer == Layer::L6))
+        })
     });
     if conditional_grant
         && generators
@@ -2366,7 +2412,7 @@ pub(crate) fn refresh(
     let has = |id: &ObjectId| {
         board.world.base(*id).is_some_and(|b| {
             let mut abilities = b.characteristics.abilities.iter();
-            abilities.any(|a| matches!(a, AbilityAST::Static(_)))
+            abilities.any(|a| static_of(a).is_some())
         })
     };
     if had || changed.iter().any(has) {
@@ -2527,9 +2573,10 @@ fn install(
                 .map(|a| (a, None));
             let granted = grants.get(&source).into_iter().flatten().copied();
             for (ability, grant) in printed.chain(granted) {
-                let AbilityAST::Static(a) = ability else {
+                let Some(a) = static_of(ability) else {
                     continue;
                 };
+                let a = a.as_ref();
                 let granted_at = grant.map(|(_, at)| at);
                 if let Some((by, _)) = grant {
                     expanded.insert((source, by));
@@ -2609,6 +2656,8 @@ fn install(
                     let Some(subject) = env.object(source) else {
                         continue;
                     };
+                    // CR 702.178b. A card outside the battlefield has no controller, so
+                    // `controller` is its owner there.
                     match eval_predicate_object(&env, &ctx, &cond, &subject) {
                         Ok(true) => (),
                         Ok(false) => continue,
@@ -2644,7 +2693,16 @@ fn install(
                             layer: p.layer,
                             is_cda: p.is_cda,
                             origin: origin.clone(),
-                            affected: p.affected,
+                            affected: match p.affected {
+                                // CR 113.6b, 702.178b. In a graveyard the source isn't a
+                                // permanent that the selector could find.
+                                Affected::Selector(ObjectSelectorAST::Ref(
+                                    ReferenceAST::SelfRef,
+                                )) if source_zone == Zone::Graveyard => {
+                                    Affected::Objects([source].into())
+                                }
+                                affected => affected,
+                            },
                             modification: p.modification,
                         },
                         Some(GeneratingAbility::new(source, ability.clone())),
@@ -3218,6 +3276,9 @@ pub(crate) fn check_resolved(effects: &[StaticEffect]) -> Result<(), String> {
 /// REQ-ING-007, REQ-ING-008, REQ-LAYER-003. As [`check_resolved`], for the effects of a static
 /// ability, which [`install`] leaves out for the same reasons.
 pub(crate) fn check_static(a: &StaticAbilityAST) -> Result<(), String> {
+    if let Some(why) = condition_fault(a) {
+        return Err(why);
+    }
     let zone = match a.base.functions_in.as_deref() {
         // CR 901.7, 904.8.
         Some([Zone::Command]) => Zone::Command,

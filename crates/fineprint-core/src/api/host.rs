@@ -33,7 +33,7 @@ mod activated_keywords;
 mod announced;
 pub(crate) use activated_keywords::names_activated_keyword;
 pub(crate) use inline_tokens::check_inline_tokens;
-pub(crate) use keyword_grants::unplayable_keyword;
+pub(crate) use keyword_grants::{conditional_ability, unplayable_keyword};
 pub(crate) use payments::check_cost_sizes;
 pub(crate) use silent_shapes::check_mode_counts;
 mod awaken;
@@ -2130,6 +2130,8 @@ mod injected_rules_tests;
 mod inline_tokens_tests;
 #[cfg(test)]
 mod limited_uses_tests;
+#[cfg(test)]
+mod rules_turn_tests;
 #[cfg(test)]
 mod short_forms_tests;
 #[cfg(test)]

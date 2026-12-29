@@ -502,6 +502,46 @@ impl Sacrifice {
     }
 }
 
+/// CR 118.9, 601.3. The cost for which the static permission `entry` lets a player cast spells from
+/// their library rather than for their mana cost: `CAST_PERMISSION` with the zone LIBRARY and a
+/// `cost`. `None` for every other permission.
+pub(super) fn library_price(entry: &RuleEntry) -> Option<&[CostAST]> {
+    let cost = entry.modification.cost.as_deref()?;
+    (entry.modification.kind == RuleKind::CastPermission
+        && entry.action() == Some(crate::actions::ACTION_CAST)
+        && crate::actions::names_library(entry)
+        && !entry.modification.params.contains_key("onlyMode"))
+    .then_some(cost)
+}
+
+/// Why play can't charge the price of a [`library_price`] permission, if `rule` is one: it is not
+/// one fixed payment of mana, life or energy.
+pub(super) fn library_price_fault(rule: &RuleModification) -> Option<String> {
+    let cost = rule.cost.as_deref()?;
+    let from_library = rule.kind == RuleKind::CastPermission
+        && rule.params.get("zone").is_some_and(|z| z == "LIBRARY");
+    if !from_library {
+        return None;
+    }
+    let fixed = match cost {
+        [CostAST::PayMana { mana }] => !mana
+            .symbols()
+            .iter()
+            .any(|s| matches!(s, ManaSymbol::Variable(_))),
+        [
+            CostAST::PayLife {
+                amount: ValueExpressionAST::Literal(0..),
+            }
+            | CostAST::PayEnergy {
+                amount: ValueExpressionAST::Literal(0..),
+            },
+        ] => true,
+        _ => false,
+    };
+    (!fixed || rule.params.contains_key("onlyMode"))
+        .then(|| "CAST_PERMISSION from LIBRARY: its cost must be one fixed payment".into())
+}
+
 impl World {
     fn sacrifices_for(
         &self,
@@ -900,9 +940,13 @@ impl World {
         index: u32,
     ) -> Vec<(Option<ObjectId>, RuleModification)> {
         let mut view = None;
+        let prices = self.library_prices(player, object, index);
+        // CR 118.9a, 601.3. Without another permission no other alternative cost is allowed.
+        let bound = !prices.is_empty() && !self.casts_from_library(player, object, index);
         self.play
             .rules
             .applying(RuleKind::AltCostGrant, player)
+            .filter(|_| !bound)
             .filter_map(|entry| {
                 let r = &entry.modification;
                 if entry.source == Some(object)
@@ -994,7 +1038,79 @@ impl World {
                 }
                 Some((entry.source, grant))
             })
+            .chain(prices)
             .collect()
+    }
+
+    /// CR 118.9, 401.5, 601.3. The costs for which `player` may cast this face of `object` from the
+    /// top of their library, each as a grant of an alternative cost, if the card is there or was
+    /// cast from there.
+    fn library_prices(
+        &self,
+        player: PlayerId,
+        object: ObjectId,
+        index: u32,
+    ) -> Vec<(Option<ObjectId>, RuleModification)> {
+        let priced = |e: &&RuleEntry| library_price(e).is_some();
+        if !self
+            .play
+            .rules
+            .applying(RuleKind::CastPermission, player)
+            .any(|e| priced(&e))
+            || !self.is_from_library(player, object)
+        {
+            return vec![];
+        }
+        self.play
+            .rules
+            .applying(RuleKind::CastPermission, player)
+            .filter(priced)
+            .filter(|e| self.permission_covers(e, player, object, index, Some("ALTERNATIVE")))
+            .filter_map(|e| {
+                let mut grant = RuleModification::new(RuleKind::AltCostGrant);
+                grant.params.insert("keyword".into(), "ALTERNATIVE".into());
+                grant.cost = Some(library_price(e)?.to_vec());
+                Some((e.source, grant))
+            })
+            .collect()
+    }
+
+    /// Whether `object` is in the library of `player` or is a spell that was cast from there.
+    fn is_from_library(&self, player: PlayerId, object: ObjectId) -> bool {
+        // A proposal keeps the id the card had in the library (CR 400.7), as `proposed_view` reads.
+        let current = match self.zones.object(object) {
+            Some(record) => Some((object, record.zone)),
+            None => self
+                .lki
+                .get(object)
+                .and_then(|old| self.zones.object_of_card(old.card()))
+                .and_then(|id| Some((id, self.zones.object(id)?.zone))),
+        };
+        let from = match current {
+            Some((id, ZoneId::Stack)) => self.recorded_cast_origin(id),
+            other => other.map(|(_, zone)| zone),
+        };
+        from == Some(ZoneId::Library(player))
+    }
+
+    /// Whether a permission without a price of its own lets `player` cast this face of `object`
+    /// from their library for an alternative cost.
+    fn casts_from_library(&self, player: PlayerId, object: ObjectId, index: u32) -> bool {
+        self.play
+            .rules
+            .applying(RuleKind::CastPermission, player)
+            .any(|e| {
+                e.action() == Some(crate::actions::ACTION_CAST)
+                    && crate::actions::names_library(e)
+                    && e.modification.cost.is_none()
+                    && self.permission_covers(e, player, object, index, Some("ALTERNATIVE"))
+            })
+    }
+
+    /// Whether only the prices of [`World::library_prices`] can be paid for this cast.
+    fn is_bound_to_price(&self, player: PlayerId, object: ObjectId, index: u32) -> bool {
+        !self.library_prices(player, object, index).is_empty()
+            && !self.casts_from_library(player, object, index)
     }
 
     // CR 601.2b. The proposal indexes printed and granted prices
@@ -1016,11 +1132,13 @@ impl World {
             return None;
         }
         let choice = choice? as usize;
+        let bound = self.is_bound_to_price(req.caster, req.object, *face_index);
         let printed = self
             .spell_rules(req.object, *face_index, cast_mode)
             .into_iter()
             .filter(|r| {
-                r.kind == RuleKind::AltCostGrant
+                !bound
+                    && r.kind == RuleKind::AltCostGrant
                     && r.params.get("keyword").is_some_and(|v| v == "ALTERNATIVE")
             })
             .count();
@@ -1056,6 +1174,9 @@ impl World {
         let mut rules = self.spell_rules(req.object, index, mode);
         self.mark_modal_teamwork(req, &mut rules);
         if mode == "ALTERNATIVE" {
+            if self.is_bound_to_price(req.caster, req.object, index) {
+                rules.retain(|r| !Self::printed_alternative(r));
+            }
             rules.extend(self.granted_alternatives(req.caster, req.object, index));
         }
         rules

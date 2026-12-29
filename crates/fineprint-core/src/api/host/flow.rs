@@ -292,6 +292,8 @@ impl World {
             // The duration is read after the effect was carried out.
             ctx.bindings.remove(interp::CARRYING_OUT);
             ctx.bindings.remove(interp::SOURCE_OBJECTS);
+            ctx.bindings
+                .remove(super::activated_keywords::FOLLOWS_SOURCE);
             self.play.hooks.flow.expiry.insert(id, (hook.clone(), ctx));
         }
         Ok(true)
@@ -966,33 +968,8 @@ impl ContinuousHost for World {
         mut effect: RuleEffect,
     ) -> Result<(), ChoiceError> {
         let ctx = self.flow_context()?;
-        // CR 608.2h, 611.2a. A resolved rule may use an announced X,
-        // or measure a characteristic right now. A later spell must
-        // not supply its own X or re-evaluate the original board.
-        if let Some(amount) = effect.modification.params.get_mut("genericAmount") {
-            let expr = serde_json::from_value(amount.clone()).map_err(undone)?;
-            let value = interp::eval_value(self, ctx, &expr).map_err(undone)?;
-            use fineprint_dsl::ability::{CostAST, RuleKind};
-            if matches!(
-                effect.modification.kind,
-                RuleKind::AttackCost | RuleKind::BlockCost
-            ) {
-                // CR 608.2h, 611.2c. Fix X on resolution but keep the
-                // set of charged creatures open until the declaration.
-                effect.modification.params.remove("genericAmount");
-                if value > 0 {
-                    let mana = fineprint_dsl::mana::ManaCostDSL::parse(&format!("{{{value}}}"))
-                        .map_err(undone)?;
-                    effect
-                        .modification
-                        .cost
-                        .get_or_insert_with(Vec::new)
-                        .push(CostAST::PayMana { mana });
-                }
-            } else {
-                *amount = serde_json::json!({"LITERAL": value.max(0)});
-            }
-        }
+        self.fix_generic_amount(ctx, &mut effect.modification)
+            .map_err(|why| crate::choice::DefinitionError::new(format!("flow: {why}")))?;
         // CR 611.2c, 702.11b. "You gain hexproof" protects the player who controlled the
         // resolving effect, whoever controls anything later.
         if effect.modification.kind == fineprint_dsl::ability::RuleKind::TargetingRule

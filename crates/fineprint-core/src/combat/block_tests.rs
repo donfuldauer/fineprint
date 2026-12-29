@@ -819,7 +819,7 @@ fn req_turn_002_spec_restriction_application_order_509_1b() {
 #[test]
 fn req_turn_002_spec_block_kinds_apply_to_defending_player() {
     // REQ-TURN-002; CR 509.1b-d: BLOCK_* entries count only when they modify the defending
-    // player's rules; EVASION is the attacker's own ability and applies regardless.
+    // player's rules, and so does EVASION (REQ-DSL-013).
     let h = H::new(&[1, 2], &[11]).with_rules(&[
         fx(1, RuleKind::BlockRestriction).for_players(&[1]),
         fx(2, RuleKind::BlockRequirement).for_players(&[1]),
@@ -836,6 +836,8 @@ fn req_turn_002_spec_block_kinds_apply_to_defending_player() {
     assert!(legal(&h, &[(1, &[11])]));
     let h = H::new(&[1, 2], &[11])
         .with_rules(&[fx(1, RuleKind::Evasion).for_players(&[1]).only_by(&[2])]);
+    assert_eq!(listed(&h), vec![(1, vec![11], 1), (2, vec![11], 1)]);
+    let h = H::new(&[1, 2], &[11]).with_rules(&[fx(1, RuleKind::Evasion).only_by(&[2])]);
     assert_eq!(listed(&h), vec![(2, vec![11], 1)]);
     assert_eq!(
         check(&h, &[(1, &[11])]),

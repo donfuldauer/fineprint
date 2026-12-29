@@ -826,6 +826,7 @@ impl World {
             && rules.entries(RuleKind::UntapRule).iter().any(|entry| {
                 let params = &entry.modification.params;
                 entry.controller == controller
+                    && entry.applies_to(active)
                     && params.get("untaps").and_then(|v| v.as_bool()) == Some(true)
                     && params.get("during").and_then(|v| v.as_str()) == Some("OTHER")
                     && self.combat_selects(entry, "objects", id)
@@ -835,13 +836,15 @@ impl World {
     /// CR 502.3. This restriction is on the turn-based action only. The
     /// selector is live, so it follows the attachment and current controller.
     pub(super) fn can_untap_in_step(&self, rules: &RuleSet, id: ObjectId) -> bool {
+        let player = self.live_controller(id);
         !rules.entries(RuleKind::UntapRule).iter().any(|entry| {
-            entry
-                .modification
-                .params
-                .get("untaps")
-                .and_then(|v| v.as_bool())
-                == Some(false)
+            player.is_none_or(|p| entry.applies_to(p))
+                && entry
+                    .modification
+                    .params
+                    .get("untaps")
+                    .and_then(|v| v.as_bool())
+                    == Some(false)
                 && self.combat_selects(entry, "objects", id)
         })
     }
@@ -948,12 +951,14 @@ impl World {
 
     // CR 502.3. Determine optional untaps only after removing prohibitions.
     pub(super) fn may_skip_untap(&self, rules: &RuleSet, id: ObjectId) -> bool {
+        let player = self.live_controller(id);
         rules.entries(RuleKind::UntapRule).iter().any(|entry| {
-            entry
-                .modification
-                .params
-                .get("optional")
-                .is_some_and(|value| value == true)
+            player.is_none_or(|p| entry.applies_to(p))
+                && entry
+                    .modification
+                    .params
+                    .get("optional")
+                    .is_some_and(|value| value == true)
                 && self.combat_selects(entry, "objects", id)
         })
     }
@@ -1711,13 +1716,15 @@ impl World {
                 continue;
             };
             // CR 510.1a. An instruction to assign no damage applies
-            // even if another rule substitutes toughness for power.
+            // even if another rule substitutes toughness for power. The controller of the
+            // creature assigns its damage, so `players` names that player (REQ-DSL-013).
             if entries.iter().any(|entry| {
-                entry
-                    .modification
-                    .params
-                    .get("assignment")
-                    .is_some_and(|s| s == "NONE")
+                entry.applies_to(f.controller)
+                    && entry
+                        .modification
+                        .params
+                        .get("assignment")
+                        .is_some_and(|s| s == "NONE")
                     && self.combat_selects(entry, "objects", id)
             }) {
                 self.play.combat.assign_none.insert(id);
@@ -1725,7 +1732,8 @@ impl World {
             }
             if entries.iter().any(|entry| {
                 let params = &entry.modification.params;
-                params.get("assignment").is_some_and(|s| s == "TOUGHNESS")
+                entry.applies_to(f.controller)
+                    && params.get("assignment").is_some_and(|s| s == "TOUGHNESS")
                     && params
                         .get("ifGreater")
                         .is_none_or(|v| v == true && f.toughness > f.power)
@@ -1738,12 +1746,16 @@ impl World {
             if !participants.contains(&id) || !self.is_blocked(id) {
                 continue;
             }
+            let Some(f) = DamageHost::facts(self, id) else {
+                continue;
+            };
             let applies = |assignment: &str| {
                 entries.iter().any(|e| {
-                    e.modification
-                        .params
-                        .get("assignment")
-                        .is_some_and(|s| s == assignment)
+                    e.applies_to(f.controller)
+                        && e.modification
+                            .params
+                            .get("assignment")
+                            .is_some_and(|s| s == assignment)
                         && self.combat_selects(e, "objects", id)
                 })
             };
@@ -1751,9 +1763,6 @@ impl World {
             if !mandatory && !applies("MAY_AS_UNBLOCKED") {
                 continue;
             }
-            let Some(f) = DamageHost::facts(self, id) else {
-                continue;
-            };
             if f.power <= 0 || matches!(self.attacked(id), Attacked::Nothing) {
                 continue;
             }
@@ -2025,7 +2034,10 @@ impl World {
         for entry in rules.entries(RuleKind::DamageAssignment) {
             let params = &entry.modification.params;
             for &id in group {
-                if !self.combat_selects(entry, "objects", id) {
+                // REQ-DSL-013. `players` names the controller of the creature with the ability.
+                if !self.live_controller(id).is_none_or(|p| entry.applies_to(p))
+                    || !self.combat_selects(entry, "objects", id)
+                {
                     continue;
                 }
                 match params.get("assignment").and_then(serde_json::Value::as_str) {
@@ -2085,9 +2097,10 @@ impl World {
                             .get("assignment")
                             .and_then(serde_json::Value::as_str),
                         Some("BANDING" | "BANDS_WITH_OTHER")
-                    ) && remaining
-                        .iter()
-                        .any(|&id| self.combat_selects(e, "objects", id))
+                    ) && e.applies_to(self.attacking_player())
+                        && remaining
+                            .iter()
+                            .any(|&id| self.combat_selects(e, "objects", id))
                 })
         {
             let candidates: Vec<_> = remaining.iter().copied().collect();

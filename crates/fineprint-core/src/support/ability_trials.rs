@@ -177,7 +177,15 @@ pub(super) fn check(
 ) -> Result<(), String> {
     for (face, f) in d.faces.iter().enumerate() {
         for a in &f.abilities {
-            let Some(script) = Script::of(a) else {
+            // CR 702.178a, 702.186b. The trial takes the condition of the grant for granted.
+            let granted = match a {
+                AbilityAST::Keyword(k) => {
+                    let params = serde_json::to_value(&k.params).unwrap_or_default();
+                    crate::api::conditional_ability(&k.keyword, Some(&params))
+                }
+                _ => None,
+            };
+            let Some(script) = Script::of(granted.as_ref().unwrap_or(a)) else {
                 continue;
             };
             let Some((mut plan, card, source)) = trial_of(d, face, &script) else {

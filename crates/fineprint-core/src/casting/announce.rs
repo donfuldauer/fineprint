@@ -782,6 +782,12 @@ fn filter_admits<S: CastState>(
     }
 }
 
+/// Whether a prohibition that states `players` names the player who targets (REQ-DSL-013). One
+/// that states none is about everyone; `"sources"` and `"source_player"` narrow it.
+fn names_caster(entry: &RuleEntry, caster: PlayerId) -> bool {
+    !entry.modification.params.contains_key("players") || entry.applies_to(caster)
+}
+
 /// Whether `target` is a legal target for this cast as far as the `TARGETING_RULE` entries say
 /// (CR 101.2, 702.11e): no applicable `PROHIBIT` entry remains after `IGNORE_HEXPROOF`
 /// permissions suppress the hexproof ones. The result is independent of entry order.
@@ -795,6 +801,7 @@ pub(crate) fn targeting_allows<S: CastState>(
     let applicable: Vec<(&RuleEntry, Targeting)> = entries
         .iter()
         .filter_map(|e| parse_targeting(e).map(|t| (e, t)))
+        .filter(|(e, t)| t.effect != TargetingEffect::Prohibit || names_caster(e, req.caster))
         .filter(|(e, _)| filter_admits(state, e, req, stack_object, target))
         .collect();
     // CR 702.11e: "as though it didn't have hexproof" (only for the caster it modifies).

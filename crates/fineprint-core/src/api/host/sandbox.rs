@@ -435,10 +435,12 @@ impl World {
                     // limits the players and objects by the range of influence of `controller`.
                     let outer = self.play.hooks.current.replace(ctx.clone());
                     let players = self.injected_rule_players(&ctx, &modification);
+                    let amount = self.fix_generic_amount(&ctx, &mut modification);
                     self.bind_rule_references(&ctx, &mut modification);
                     self.play.hooks.current = outer;
                     // A refusal comes before the timestamp, so it changes nothing.
                     let players = players?;
+                    amount.map_err(reject)?;
                     let timestamp = self.game.issue_timestamp().map_err(reject)?;
                     let id =
                         fineprint_base::ids::EffectId::new(self.play.injected_layers.len() as u64);
