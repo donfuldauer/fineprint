@@ -2137,6 +2137,9 @@ mod lead_tests;
 mod symbols_tests;
 
 #[cfg(test)]
+mod event_clauses_tests;
+
+#[cfg(test)]
 mod interaction_tests;
 
 #[cfg(test)]
