@@ -322,6 +322,8 @@ fn req_loop_001_instructions_that_read() {
         destroy_objects {"op":"DESTROY","objects":@}
         regenerate_objects {"op":"REGENERATE","objects":@}
         withdraw_objects {"op":"REMOVE_FROM_COMBAT","objects":@}
+        block_objects {"op":"BECOME_BLOCKED","objects":@}
+         sticker_objects {"op":"PUT_STICKER","objects":@}
         tap_objects {"op":"TAP_OR_UNTAP","objects":@,"action":"TAP"}
         foreach_iter {"op":"FOR_EACH","iterator":@,"bind":"$a","body":<do>}
     "#;
@@ -351,7 +353,7 @@ fn req_loop_001_instructions_that_read() {
     "#;
     fixed(f, true, table);
 
-    let by_parts = "DRAW MILL MOVE DEAL_DAMAGE DEAL_DAMAGE_GROUP GAIN_LIFE LOSE_LIFE DESTROY REGENERATE REMOVE_FROM_COMBAT PUT_COUNTERS
+    let by_parts = "DRAW MILL MOVE DEAL_DAMAGE DEAL_DAMAGE_GROUP GAIN_LIFE LOSE_LIFE DESTROY REGENERATE REMOVE_FROM_COMBAT BECOME_BLOCKED PUT_STICKER PUT_COUNTERS
         REMOVE_COUNTERS TAP_OR_UNTAP IF FOR_EACH REPEAT";
     let on_objects = "REVEAL COUNTER_SPELL COPY_SPELL_OR_ABILITY CHANGE_TARGETS CAST_FROM TRANSFORM
         CONVERT TURN_FACE_UP TURN_FACE_DOWN PHASE_OUT GOAD MELD MANIFEST CLOAK EXPLORE CONNIVE";
