@@ -1109,6 +1109,11 @@ cc -std=c11 -Wall -Wextra -Wpedantic -Werror -fsanitize=address -fno-omit-frame-
 target/debug/ffi-caller target/debug/ffi-vectors.tsv
 ```
 
+The engine moves whole matches through its stack frames, and an unoptimised build keeps every copy:
+`forkMatch` then needs more than 1 MiB, which is the whole main thread on Windows. The generator
+therefore runs on a thread of 16 MiB, the stack that the C caller is linked with on Windows. Give a debug build of a native host at least 4 MiB. CI
+runs the generator on Linux with a main thread of 1 MiB (`ulimit -s 1024`).
+
 ## CI
 
 The workflow is `.github/workflows/ci.yml` (owned by #3 FP-002). It runs on every

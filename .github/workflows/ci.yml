@@ -156,7 +156,13 @@ jobs:
         shell: bash
         run: |
           cargo build --locked -p fineprint-ffi
-          cargo run --locked -p fineprint-ffi --example ffi_vectors -- target/debug/ffi-vectors.tsv
+          cargo build --locked -p fineprint-ffi --example ffi_vectors
+          # Linux runs it with the 1 MiB main thread of Windows, so that a stack overflow shows
+          # on every system.
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            ulimit -s 1024
+          fi
+          target/debug/examples/ffi_vectors target/debug/ffi-vectors.tsv
       - name: Compile and run the C caller under ASan on Linux and natively on macOS
         if: runner.os != 'Windows'
         shell: bash
