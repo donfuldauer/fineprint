@@ -31,6 +31,11 @@ export interface Frame {
   revealed?: Record<string, CardView>;
   /** Taps that would pay the cost, when the engine proposes no payment itself. Never sent by itself. */
   paymentPreview?: PaymentPreview;
+  /**
+   * Chosen modes of the stack objects whose announcement the view tells: the place of each in its
+   * list, from 0, and the length of that list. Left out when there are none.
+   */
+  modes?: Record<string, [number, number][]>;
   /** The last cancel() could not take the action back. */
   notCancelled?: true;
 }

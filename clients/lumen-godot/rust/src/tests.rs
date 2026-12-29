@@ -1067,3 +1067,20 @@ fn the_same_game_as_the_web_version() {
     println!("{} matches, {frames} equal frames", list(&record).len());
     assert!(frames > 0);
 }
+
+/// REQ-API-002: mode ids are opaque, and two abilities may use the same ones.
+#[test]
+fn chosen_modes_are_found_in_the_definition() {
+    let list = |ids: &[&str]| {
+        let modes: Vec<Value> = ids.iter().map(|id| json!({ "id": id })).collect();
+        json!({"min": 1, "max": 1, "modes": modes})
+    };
+    let card = json!({"faces": [{"abilities": [
+        {"id": "a", "modes": list(&["x", "y"])}, {"id": "b", "modes": list(&["y", "z", "x"])},
+    ]}]});
+    let places = |ability, id| crate::host::mode_places(&card, ability, &[id]);
+    assert_eq!(places(Some("a"), "y"), [(1, 2)]);
+    assert_eq!(places(Some("b"), "x"), [(2, 3)]);
+    assert_eq!(places(None, "z"), [(1, 3)]);
+    assert!(places(None, "x").is_empty());
+}

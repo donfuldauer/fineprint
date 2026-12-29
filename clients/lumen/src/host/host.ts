@@ -40,6 +40,32 @@ const complete = (p: Partial<Preferences>): Preferences => ({
   autoPass: p.autoPass ?? true, autoTap: p.autoTap ?? true, orderGraveyard: p.orderGraveyard ?? false,
   stopOwnSpell: p.stopOwnSpell ?? false, stopEndStep: p.stopEndStep ?? false,
 });
+/** Every mode list in a part of a card definition, as the ids of its modes. */
+function modeLists(value: unknown, into: string[][] = []): string[][] {
+  if (Array.isArray(value)) for (const v of value) modeLists(v, into);
+  else if (value && typeof value === "object") {
+    const { modes } = value as { modes?: unknown };
+    if (Array.isArray(modes) && modes.length && modes.every((m) => typeof m?.id === "string")) into.push(modes.map((m) => m.id));
+    for (const v of Object.values(value)) modeLists(v, into);
+  }
+  return into;
+}
+/** The first part of a definition with this id. */
+function partOf(value: unknown, id: string): unknown {
+  if (!value || typeof value !== "object") return null;
+  if (!Array.isArray(value) && (value as { id?: unknown }).id === id) return value;
+  for (const v of Object.values(value)) {
+    const found = partOf(v, id);
+    if (found) return found;
+  }
+  return null;
+}
+/** Where the chosen modes stand in their list. Mode ids are opaque, and only unique within one list. */
+export function modePlaces(definition: unknown, abilityId: string | null, chosen: readonly string[]): [number, number][] {
+  const lists = modeLists((abilityId === null ? null : partOf(definition, abilityId)) ?? definition)
+    .filter((ids) => chosen.every((id) => ids.includes(id)));
+  return lists.length === 1 ? chosen.map((id) => [lists[0].indexOf(id), lists[0].length]) : [];
+}
 /** Ids of every object the view names. */
 function named(value: unknown, into = new Set<string>()): Set<string> {
   if (Array.isArray(value)) for (const v of value) named(v, into);
@@ -377,6 +403,20 @@ export class MatchHost implements HostApi {
     }
     return out;
   }
+  /** What the view tells about chosen modes, as places in the lists of their cards. */
+  private modes(view: View, stack: ReturnType<typeof demoStack>): Record<string, [number, number][]> {
+    const out: Record<string, [number, number][]> = {};
+    view.zones.stack.forEach((entry, i) => {
+      const told = entry.announcement;
+      if (!told?.modes.length) return;
+      const source = stack[i]?.source;
+      const card = entry.cardDefId ?? [...view.zones.battlefield, ...view.zones.command, ...view.zones.exile, ...Object.values(view.zones.graveyards).flat()]
+        .find((c) => c.objectId === source)?.cardDefId;
+      const places = card ? modePlaces(this.need().getCardDefinition(card), told.abilityId, told.modes) : [];
+      if (places.length) out[entry.objectId] = places;
+    });
+    return out;
+  }
   /** Taps that pay the cost in one click. Only shown: the player decides (REQ-CAST-001). */
   private preview(q: PendingChoice): PaymentPreview | null {
     if (q.choiceType !== "PAY_MANA_AND_COSTS") return null;
@@ -418,10 +458,12 @@ export class MatchHost implements HostApi {
     const advice = mode === "human" && q ? choiceAdvice(engine, this.session, q.chooser, q.requestId) : null;
     const revealed = mode === "human" && q ? this.revealed(q, view) : {};
     const paymentPreview = mode === "human" && q && !advice?.payment ? this.preview(q) : null;
+    const stack = demoStack(engine, this.session, this.audience());
+    const modes = this.modes(view, stack);
     return {
       seq: ++this.seq,
       view,
-      stack: demoStack(engine, this.session, this.audience()),
+      stack,
       events,
       mode,
       chooser: q ? seatId(q.chooser) : null,
@@ -433,6 +475,7 @@ export class MatchHost implements HostApi {
       decisions: this.decisions,
       ...(Object.keys(revealed).length ? { revealed } : {}),
       ...(paymentPreview ? { paymentPreview } : {}),
+      ...(Object.keys(modes).length ? { modes } : {}),
     };
   }
 }

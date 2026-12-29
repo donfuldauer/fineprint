@@ -489,11 +489,20 @@ test("REQ-API-002: trigger labels are read without showing an id", async () => {
 
 test("REQ-API-002: chosen modes are told in the words of the card", async () => {
   const { chosenModes } = await server.ssrLoadModule("/src/game/reading.ts");
+  const { modePlaces } = await server.ssrLoadModule("/src/host/host.ts");
   const text = "Choose one or both:\n• Draw a card.\n• Gain 2 life.";
-  expect(chosenModes(text, ["a1.m1"])).toEqual(["Gain 2 life."]);
-  expect(chosenModes(text, ["a1.m0", "a1.m1"])).toEqual(["Draw a card.", "Gain 2 life."]);
-  expect(chosenModes(text + "\nVigilance\n• Another.", ["a2.m0"])).toEqual(["Option 1"]);
-  expect(chosenModes(text, ["a1.m9", "odd"])).toEqual(["Option 10"]);
+  expect(chosenModes(text, [[1, 2]])).toEqual(["Gain 2 life."]);
+  expect(chosenModes(text, [[0, 2], [1, 2]])).toEqual(["Draw a card.", "Gain 2 life."]);
+  expect(chosenModes(text + "\nVigilance\n• One.\n• Two.", [[0, 2]])).toEqual(["Option 1"]);
+  expect(chosenModes(text, [[2, 3]])).toEqual(["Option 3"]);
+
+  // Ids are opaque. Two abilities may use the same ones.
+  const list = (...ids) => ({ min: 1, max: 1, modes: ids.map((id) => ({ id })) });
+  const card = { faces: [{ abilities: [{ id: "a", modes: list("x", "y") }, { id: "b", modes: list("y", "z", "x") }] }] };
+  expect(modePlaces(card, "a", ["y"])).toEqual([[1, 2]]);
+  expect(modePlaces(card, "b", ["x"])).toEqual([[2, 3]]);
+  expect(modePlaces(card, null, ["z"])).toEqual([[1, 3]]);
+  expect(modePlaces(card, null, ["x"])).toEqual([]);
 });
 
 test("REQ-CORE-004: the history tells more and stays silent about unseen cards", async () => {

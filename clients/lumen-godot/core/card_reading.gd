@@ -75,9 +75,9 @@ static func _span(a: Dictionary) -> Vector2i:
 	var s: Variant = a.get("textSpan")
 	return Vector2i(int(s[0]), int(s[1])) if s is Array and s.size() == 2 and (s[0] is int or s[0] is float) and (s[1] is int or s[1] is float) else Vector2i(-1, -1)
 
-## The words of the chosen modes of a card, from the ids the engine announces ("a1.m0" is the first
-## one). They stand behind bullets. With more than one list on the card only the number is certain.
-static func chosen_modes(text: String, ids: Array) -> PackedStringArray:
+## The words of the chosen modes of a card. Each is [place in its list, length of the list]. The words
+## stand behind bullets. Without exactly one list of that length only the number is certain.
+static func chosen_modes(text: String, places: Array) -> PackedStringArray:
 	var lists: Array[PackedStringArray] = []
 	var open := false
 	for raw in text.split("\n"):
@@ -87,9 +87,8 @@ static func chosen_modes(text: String, ids: Array) -> PackedStringArray:
 		if bullet: lists[-1].append(line.trim_prefix("•").strip_edges())
 		open = bullet
 	var out := PackedStringArray()
-	for id: Variant in ids:
-		var parts := str(id).rsplit(".m", true, 1)
-		if parts.size() != 2 or not parts[1].is_valid_int(): continue
-		var at := parts[1].to_int()
-		out.append(lists[0][at] if lists.size() == 1 and at >= 0 and at < lists[0].size() else "Option %d" % (at + 1))
+	for place: Array in places:
+		var at := int(place[0])
+		var fits := lists.filter(func(l: PackedStringArray) -> bool: return l.size() == int(place[1]))
+		out.append(fits[0][at] if fits.size() == 1 and at < (fits[0] as PackedStringArray).size() else "Option %d" % (at + 1))
 	return out

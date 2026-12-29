@@ -154,8 +154,52 @@ pub struct Frame {
     pub revealed: Map<String, Value>,
     /// A payment by hand that the engine would accept: `{ answer, sources }`.
     pub payment_preview: Option<Value>,
+    /// Chosen modes of stack objects: the place of each in its list, and the length of the list.
+    pub modes: Map<String, Value>,
     /// The last request was a cancel, but the spell could not be taken back.
     pub not_cancelled: bool,
+}
+
+/// Every mode list in a part of a card definition, as the ids of its modes.
+fn mode_lists<'a>(value: &'a Value, into: &mut Vec<Vec<&'a str>>) {
+    match value {
+        Value::Array(all) => all.iter().for_each(|v| mode_lists(v, into)),
+        Value::Object(o) => {
+            if let Some(Value::Array(modes)) = o.get("modes") {
+                let ids: Option<Vec<&str>> = modes.iter().map(|m| m["id"].as_str()).collect();
+                into.extend(ids.filter(|ids| !ids.is_empty()));
+            }
+            o.values().for_each(|v| mode_lists(v, into));
+        }
+        _ => {}
+    }
+}
+
+/// The first part of a definition with this id.
+fn part_of<'a>(value: &'a Value, id: &str) -> Option<&'a Value> {
+    match value {
+        Value::Array(all) => all.iter().find_map(|v| part_of(v, id)),
+        Value::Object(o) if o.get("id").and_then(Value::as_str) == Some(id) => Some(value),
+        Value::Object(o) => o.values().find_map(|v| part_of(v, id)),
+        _ => None,
+    }
+}
+
+/// Where the chosen modes stand in their list. Mode ids are opaque, and only unique within one list.
+pub(crate) fn mode_places(
+    definition: &Value,
+    ability: Option<&str>,
+    chosen: &[&str],
+) -> Vec<(usize, usize)> {
+    let part = ability.and_then(|id| part_of(definition, id));
+    let mut lists = Vec::new();
+    mode_lists(part.unwrap_or(definition), &mut lists);
+    lists.retain(|ids| chosen.iter().all(|id| ids.contains(id)));
+    let [ids] = lists.as_slice() else {
+        return Vec::new();
+    };
+    let place = |id: &&str| ids.iter().position(|x| x == id).map(|at| (at, ids.len()));
+    chosen.iter().filter_map(place).collect()
 }
 
 impl Frame {
@@ -181,6 +225,9 @@ impl Frame {
         }
         if let Some(preview) = self.payment_preview {
             out["paymentPreview"] = preview;
+        }
+        if !self.modes.is_empty() {
+            out["modes"] = self.modes.into();
         }
         if self.not_cancelled {
             out["notCancelled"] = json!(true);
@@ -945,6 +992,36 @@ impl MatchHost {
             .export("exportReplayLog", self.session)
     }
 
+    /// What the view tells about chosen modes, as places in the lists of their cards.
+    fn modes(&mut self, view: &Value, stack: &Value) -> Result<Map<String, Value>, String> {
+        let mut out = Map::new();
+        let zones = &view["zones"];
+        for (i, entry) in list(&zones["stack"]).iter().enumerate() {
+            let told = &entry["announcement"];
+            let chosen: Vec<&str> = list(&told["modes"]).iter().filter_map(Value::as_str).collect();
+            if chosen.is_empty() {
+                continue;
+            }
+            let source = &stack[i]["source"];
+            let card = entry["cardDefId"].as_str().or_else(|| {
+                let graves = zones["graveyards"].as_object();
+                ["battlefield", "command", "exile"]
+                    .iter()
+                    .flat_map(|zone| list(&zones[*zone]))
+                    .chain(graves.into_iter().flat_map(Map::values).flat_map(list))
+                    .find(|c| source.is_string() && c["objectId"] == *source)
+                    .and_then(|c| c["cardDefId"].as_str())
+            });
+            let Some(card) = card else { continue };
+            let definition = self.call("getCardDefinition", json!([card]))?;
+            let places = mode_places(&definition, told["abilityId"].as_str(), &chosen);
+            if let (false, Some(id)) = (places.is_empty(), entry["objectId"].as_str()) {
+                out.insert(id.into(), json!(places));
+            }
+        }
+        Ok(out)
+    }
+
     pub(crate) fn frame(&mut self) -> Result<Frame, String> {
         let over = !self.over.is_null();
         let q = if over {
@@ -989,10 +1066,12 @@ impl MatchHost {
         } else {
             (Map::new(), None)
         };
+        let stack = self.call("demoStack", audience)?;
+        let modes = self.modes(&view, &stack)?;
         Ok(Frame {
             seq: self.seq,
             view,
-            stack: self.call("demoStack", audience)?,
+            stack,
             events,
             mode,
             chooser: q["chooser"].as_u64().map(seat_id),
@@ -1004,6 +1083,7 @@ impl MatchHost {
             decisions: self.decisions,
             revealed,
             payment_preview,
+            modes,
             not_cancelled: false,
         })
     }

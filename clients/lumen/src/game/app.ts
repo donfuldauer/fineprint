@@ -745,7 +745,7 @@ export class App {
     return this.line(this.find(object), abilityId);
   }
   /** What a stack entry does. Without an id only the one ability of its kind can be meant. */
-  private entryText(c: CardView, kind: string, abilityId: string | undefined, modes: string[]): string {
+  private entryText(c: CardView, kind: string, abilityId: string | undefined, modes: [number, number][]): string {
     const said = c.cardDefId && !c.status?.faceDown ? chosenModes(this.collection.pack.cards?.[c.cardDefId]?.description ?? "", modes) : [];
     const chosen = said.length ? "Chosen: " + said.join(" / ") : "";
     return [kind === "spell" ? "" : this.abilityLine(c, kind, abilityId), chosen].filter(Boolean).join("\n");
@@ -828,7 +828,7 @@ export class App {
         return {
           key: shown?.objectId ?? source, title: named ? capital(this.label(shown?.objectId ?? source)) : `A${s.kind === "activated" ? "n" : ""} ${s.kind} ability`, kind: s.kind, controller: match.names.get(s.controller) ?? "A player",
           mine: s.controller === match.viewer, face: c ? faceOf(c, this.collection.pack) : null,
-          text: c ? this.entryText(c, s.kind, shown?.announcement?.abilityId ?? match.sources.ability(shown?.objectId ?? ""), shown?.announcement?.modes ?? []) : "",
+          text: c ? this.entryText(c, s.kind, shown?.announcement?.abilityId ?? match.sources.ability(shown?.objectId ?? ""), (shown && frame.modes?.[shown.objectId]) ?? []) : "",
           targets: s.targets.filter((t) => t !== null).map((t) => this.label(/^STACK_/.test(t) ? zones.stack[Number(t.slice(6))]?.objectId ?? t : t)),
         };
       }),
