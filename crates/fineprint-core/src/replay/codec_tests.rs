@@ -152,10 +152,13 @@ pub(super) fn synthetic_log() -> ReplayLog {
             response,
         })
         .collect();
-    actions.push(ReplayAction::ProposeShortcut {
-        player: P1,
-        sequence: vec![(P1, ChoiceResponse::PassPriority)],
-    });
+    for until in [None, Some(crate::choice::ShortcutUntil::EndOfTurn)] {
+        actions.push(ReplayAction::ProposeShortcut {
+            player: P1,
+            sequence: vec![(P1, ChoiceResponse::PassPriority)],
+            until,
+        });
+    }
     actions.push(ReplayAction::Sandbox {
         request: serde_json::to_string(&crate::sandbox::SandboxRequest {
             command: crate::sandbox::SandboxCommand::MutatePlayer {

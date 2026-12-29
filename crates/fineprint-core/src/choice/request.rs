@@ -685,6 +685,8 @@ pub enum ChoicePayload {
     ShortcutResponse {
         /// The proposed sequence, as descriptions.
         sequence: Vec<String>,
+        /// Where it ends at the latest, if the proposal says so.
+        until: Option<super::ShortcutUntil>,
     },
     /// `MULLIGAN_DECISION` (CR 103.5).
     MulliganDecision {
@@ -834,7 +836,13 @@ impl CanonicalEncode for ChoicePayload {
             }
             ChoicePayload::ChooseCardName => {}
             ChoicePayload::ChooseUntapSet { permanents } => permanents.encode_canonical(out),
-            ChoicePayload::ShortcutResponse { sequence } => sequence.encode_canonical(out),
+            ChoicePayload::ShortcutResponse { sequence, until } => {
+                sequence.encode_canonical(out);
+                if let Some(until) = until {
+                    out.extend_from_slice(b"shortcut-until");
+                    until.encode_canonical(out);
+                }
+            }
             ChoicePayload::MulliganDecision {
                 hand,
                 mulligans_taken,
@@ -1425,7 +1433,7 @@ impl PendingChoiceRequest {
                 check_count(objects.len(), min, max, "permanents")?;
                 check_distinct_subset(objects, permanents, object, "permanents offered")
             }
-            (ChoicePayload::ShortcutResponse { sequence }, r) => match r {
+            (ChoicePayload::ShortcutResponse { sequence, .. }, r) => match r {
                 ChoiceResponse::Shorten { at_index } => {
                     let n = u64::try_from(sequence.len()).unwrap_or(u64::MAX);
                     // CR 733.2b. Enumerated shortcut menus list the chooser's

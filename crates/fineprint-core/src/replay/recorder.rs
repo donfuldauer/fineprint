@@ -15,7 +15,7 @@ use crate::api::{
     OmniscientGameState, PlayerAction, PriorityYieldConfig, RedactedGameStateView,
     RegistrationReport, StepResult, Viewer,
 };
-use crate::choice::{ChoiceResponse, PendingChoiceRequest};
+use crate::choice::{ChoiceResponse, PendingChoiceRequest, ShortcutUntil};
 use crate::format::{DeckSubmission, DeckValidationResult, FormatConfig};
 
 /// The recording of one match.
@@ -290,7 +290,34 @@ impl<E: IRulesEngine> IRulesEngine for ReplayRecorder<E> {
         let result = self
             .inner
             .propose_shortcut(session, player, sequence.clone())?;
-        self.record(session, ReplayAction::ProposeShortcut { player, sequence });
+        let until = None;
+        let action = ReplayAction::ProposeShortcut {
+            player,
+            sequence,
+            until,
+        };
+        self.record(session, action);
+        Ok(result)
+    }
+
+    fn propose_shortcut_until(
+        &mut self,
+        session: MatchSessionId,
+        player: PlayerId,
+        sequence: Vec<(PlayerId, ChoiceResponse)>,
+        until: ShortcutUntil,
+    ) -> Result<StepResult, ApiError> {
+        let steps = sequence.clone();
+        let result = self
+            .inner
+            .propose_shortcut_until(session, player, steps, until)?;
+        let until = Some(until);
+        let action = ReplayAction::ProposeShortcut {
+            player,
+            sequence,
+            until,
+        };
+        self.record(session, action);
         Ok(result)
     }
 
@@ -319,6 +346,11 @@ impl<E: IRulesEngine> IRulesEngine for ReplayRecorder<E> {
         session: MatchSessionId,
         request: &crate::sandbox::SandboxRequest,
     ) -> Result<StepResult, ApiError> {
+        // R12. The text is written before the engine sees the command.
+        request
+            .command
+            .check_nesting()
+            .map_err(|e| ApiError::IllegalResponse(e.to_string()))?;
         let json =
             serde_json::to_string(request).map_err(|e| ApiError::IllegalResponse(e.to_string()))?;
         let result = self.inner.execute_sandbox_command(session, request)?;

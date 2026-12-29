@@ -292,6 +292,7 @@ fn payload_for(t: ChoiceType) -> ChoicePayload {
         },
         ChoiceType::ShortcutResponse => ChoicePayload::ShortcutResponse {
             sequence: strs(&["s0"]),
+            until: None,
         },
         ChoiceType::MulliganDecision => ChoicePayload::MulliganDecision {
             hand: objs(1..8),

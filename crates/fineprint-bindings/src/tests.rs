@@ -302,7 +302,10 @@ fn req_nfr_002_all_payloads_have_a_portable_representation() {
         P::ChooseUntapSet {
             permanents: vec![o],
         },
-        P::ShortcutResponse { sequence: vec![] },
+        P::ShortcutResponse {
+            sequence: vec![],
+            until: None,
+        },
         P::MulliganDecision {
             hand: vec![o],
             mulligans_taken: 0,
@@ -409,6 +412,7 @@ fn req_api_002_shortcut_binding() {
             let r = &result["pending"];
             assert_eq!(r["choiceType"], "SHORTCUT_RESPONSE");
             assert_ne!(&r["chooser"], p);
+            assert!(r["payload"].get("until").is_none());
             let step = e
                 .call(
                     "submitAction",
@@ -422,6 +426,34 @@ fn req_api_002_shortcut_binding() {
                     .iter()
                     .any(|v| v["type"] == "ShortcutAppliedEvent" && v["iterations"] == 1)
             );
+            return;
+        }
+        e.call(
+            "submitAction",
+            json!([id,p,{"requestId":q["requestId"],"response":q["defaultOnTimeout"]}]),
+        )
+        .unwrap();
+    }
+    panic!("expected priority")
+}
+
+// REQ-API-002, REQ-LOOP-001. A proposal can end with the turn, and the other player is told.
+#[test]
+fn req_api_002_shortcut_until_the_end_of_the_turn() {
+    let (mut e, cfg, _) = vector();
+    let id = e.call("createMatch", json!([cfg, 17])).unwrap();
+    for _ in 0..10 {
+        let q = e.call("getPendingChoice", json!([id])).unwrap();
+        let p = &q["chooser"];
+        if q["payload"]["canProposeShortcut"] == true {
+            let sequence = json!([{"player":p,"response":"passPriority"}]);
+            let unknown = json!({"sequence":sequence,"until":"NEVER"});
+            assert!(e.call("proposeShortcut", json!([id, p, unknown])).is_err());
+            let proposal = json!({"sequence":sequence,"until":"END_OF_TURN"});
+            let result = e.call("proposeShortcut", json!([id, p, proposal])).unwrap();
+            let payload = &result["pending"]["payload"];
+            assert_eq!(payload["until"], "END_OF_TURN");
+            assert_eq!(payload["sequence"].as_array().unwrap().len(), 1);
             return;
         }
         e.call(

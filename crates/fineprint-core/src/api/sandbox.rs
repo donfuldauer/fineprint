@@ -90,6 +90,8 @@ impl RulesEngine {
         id: MatchSessionId,
         request: &SandboxRequest,
     ) -> Result<StepResult, ApiError> {
+        // R12. Writing a node recurses over its levels.
+        request.command.check_nesting().map_err(rejected)?;
         let json = serde_json::to_string(request).map_err(rejected)?;
         // REQ-NFR-006, R12. A save and a replay read the command back from this text, which has
         // limits of its own, such as the nesting of a node.
@@ -135,12 +137,31 @@ impl RulesEngine {
     }
 }
 
+/// The run that led to a recorded decision (REQ-API-003). A rewind goes on from here.
+#[derive(Debug)]
+pub(crate) struct Resume {
+    base: World,
+    answers: Vec<ChoiceResponse>,
+    /// CR 730.1a. The games around the one that decided, outermost first. None until the first
+    /// change of the session: then they are those the session opened in.
+    parents: Option<Vec<Arc<Parent>>>,
+}
+
+/// The suspended games `parents` as they are now.
+pub(super) fn share(parents: &[Parent]) -> Vec<Arc<Parent>> {
+    parents.iter().map(|p| Arc::new(p.snapshot())).collect()
+}
+
 impl Session {
     pub(super) fn record_tick(&mut self) {
         if let Some(chunk) = &self.chunk {
             if self.origin.format.allow_engine_undo {
-                self.live.play.resume =
-                    Some(Arc::new((chunk.base().clone(), chunk.answers().to_vec())));
+                let parents = self.opened_in.is_some().then(|| share(&self.parents));
+                self.live.play.resume = Some(Arc::new(Resume {
+                    base: chunk.base().clone(),
+                    answers: chunk.answers().to_vec(),
+                    parents,
+                }));
             }
             self.sandbox.record_tick(&self.live);
         }
@@ -162,6 +183,15 @@ impl Session {
             return Err(ApiError::GameOver);
         }
         self.sandbox.latch();
+        self.atomically(|s| s.apply_edit(request, json, rewind))
+    }
+
+    fn apply_edit(
+        &mut self,
+        request: &SandboxRequest,
+        json: String,
+        rewind: bool,
+    ) -> Result<StepResult, ApiError> {
         let mut mode = self.sandbox.clone();
         let mut next = self.live.clone();
         next.catalog = Arc::clone(&self.origin.cards);
@@ -172,9 +202,18 @@ impl Session {
         let restored = if rewind {
             mode.execute(&mut next, &immediate).map_err(rejected)?;
             let saved = next.play.resume.take().ok_or(ApiError::NoPendingChoice)?;
+            // CR 730.1a. The decision belongs to the game it was made in: the rewind can leave a
+            // child game, or go back into one that ended.
+            let around = saved.parents.as_ref().or(self.opened_in.as_ref());
+            let around = around.into_iter().flatten();
+            self.parents = around.map(|p| p.snapshot()).collect();
             Some(
-                ChoiceSession::replay(saved.0.clone(), procedure(Arc::clone(&tap)), &saved.1)
-                    .map_err(rejected)?,
+                ChoiceSession::replay(
+                    saved.base.clone(),
+                    procedure(Arc::clone(&tap)),
+                    &saved.answers,
+                )
+                .map_err(rejected)?,
             )
         } else {
             None
@@ -192,6 +231,8 @@ impl Session {
                 ));
         let movement = matches!(request.command, SandboxCommand::MoveObject { .. });
         let mut fresh_tick = false;
+        // Whether the edit ended a child game.
+        let mut child_ended = false;
         let chunk = if request.run_sba_and_triggers_after || movement {
             // Replay from a direct turn/opening boundary. A nested cast or
             // resolution supplies only its already accepted action prefix.
@@ -244,7 +285,8 @@ impl Session {
                 }
                 Status::Done { state, .. } if state.game_over.is_some() => {
                     next = state.clone();
-                    None
+                    child_ended = !self.parents.is_empty();
+                    child_ended.then_some(chunk)
                 }
                 Status::Done { .. } => return Err(ApiError::NoPendingChoice),
             }
@@ -292,46 +334,60 @@ impl Session {
                 Some(chunk)
             }
         };
+        let faults = new_faults(&self.live, &next);
+        self.excluded = None;
+        self.chunk = chunk;
+        self.tap = tap;
+        self.sandbox = mode;
+        let before = std::mem::replace(&mut self.live, next);
+        let settled = if child_ended {
+            // CR 730.5, 730.6. The game around the child goes on, as after an answer that ended it.
+            let seen = Reported {
+                batches: logged,
+                markers: self.live.play.domain.len(),
+            };
+            let mut settled = self.settle(seen)?;
+            // Reported before anything of the other game.
+            let faults = faults.into_iter().map(|(_, event)| (0, event));
+            settled.markers.splice(0..0, faults);
+            settled
+        } else {
+            Settled {
+                logged,
+                markers: faults,
+                ..Settled::default()
+            }
+        };
+        self.control = self.live.play.control.clone();
         if rewind && let Some(journal) = &mut self.journal {
             journal.native_archive.extend(
-                self.live
+                before
                     .game
                     .native_records()
                     .iter()
                     .skip(journal.native_start)
                     .cloned(),
             );
-            journal.native_start = next.game.native_records().len();
-            journal.rewound.extend(self.live.definition_pins());
-            journal.rewound_held.extend(self.live.held_definitions());
+            journal.native_start = self.live.game.native_records().len();
+            journal.rewound.extend(before.definition_pins());
+            journal.rewound_held.extend(before.held_definitions());
         }
-        let faults = new_faults(&self.live, &next);
-        self.excluded = None;
-        self.chunk = chunk;
-        self.tap = tap;
-        self.sandbox = mode;
-        self.live = next;
-        self.control = self.live.play.control.clone();
-        if fresh_tick {
+        if fresh_tick || child_ended {
             self.record_tick();
         }
         self.edits.push((self.answers.len(), json));
-        self.delta = if rewind {
-            Vec::new()
-        } else {
-            super::super::domain::collect(&self.live, logged, faults, Vec::new())
+        if rewind {
+            self.delta = Vec::new();
+            return Ok(self.result(Vec::new()));
+        }
+        let mut events = settled.before;
+        let reported = Reported {
+            batches: settled.logged,
+            markers: 0,
         };
-        let events = if rewind {
-            Vec::new()
-        } else {
-            self.live
-                .events
-                .log()
-                .batches_since(logged as u64)
-                .iter()
-                .flat_map(|b| b.events.clone())
-                .collect()
-        };
+        events.extend(reported.events(&self.live));
+        self.delta =
+            super::super::domain::collect(&self.live, settled.logged, settled.markers, Vec::new());
         Ok(self.result(events))
     }
 }

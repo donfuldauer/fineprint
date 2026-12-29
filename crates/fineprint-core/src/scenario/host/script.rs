@@ -442,7 +442,7 @@ pub(super) fn negotiate(
     let mut round = ShortcutRound::new(prop, order).map_err(err)?;
     while let Some(player) = round.next_responder() {
         let mut payload = round.proposal().to_payload(256).map_err(err)?;
-        if let ChoicePayload::ShortcutResponse { sequence } = &mut payload {
+        if let ChoicePayload::ShortcutResponse { sequence, .. } = &mut payload {
             sequence.truncate(usize::try_from(round.current_end()).unwrap_or(n));
         }
         let (options, fallback) = shortcut_menu(&round, player);

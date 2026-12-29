@@ -13,7 +13,7 @@ Use `RegisterCardDatabase` with bytes from a compiled database. Choose a format 
 
 Use `DemoBotStep(session, matchSeed)` for the same seeded decisions as the demo clients. Pass the original match seed unchanged on each call. Use `BotStep` to choose random legal actions. Switching policies resets the bot stream.
 
-`ProposeShortcut`, `ExecuteSandboxCommand` and `ForkMatch` take JSON objects using the shared wire schema. Check `canProposeShortcut` before proposing a sequence. The responder receives a new request, which can be answered with `choice.Answer("accept")`. A sandbox command includes both `command` and `runSbaAndTriggersAfter`. For a closed-list determinized fork supply the opponent deck estimate in `unknownCardPrior.lists`, keyed by player ID. Determinized snapshots can only be restored in the engine that created them.
+`ProposeShortcut`, `ExecuteSandboxCommand` and `ForkMatch` take JSON objects using the shared wire schema. Check `canProposeShortcut` before proposing a sequence. To pass priority until the end of the turn, propose only passes and add `"until": "END_OF_TURN"`: play stops when the turn ends, however many passes are left. The responder receives a new request, which can be answered with `choice.Answer("accept")`. A sandbox command includes both `command` and `runSbaAndTriggersAfter`. For a closed-list determinized fork supply the opponent deck estimate in `unknownCardPrior.lists`, keyed by player ID. Determinized snapshots can only be restored in the engine that created them.
 
 ## Build and test
 

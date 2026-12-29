@@ -63,6 +63,43 @@ pub struct SandboxRequest {
     pub run_sba_and_triggers_after: bool,
 }
 
+/// Whether more than `levels` arrays and objects are open at some place in `value`. Doesn't
+/// recurse: the value can be one that a caller built itself.
+fn deeper_than(value: &serde_json::Value, levels: usize) -> bool {
+    use serde_json::Value;
+    let mut open = vec![(value, 1)];
+    while let Some((value, level)) = open.pop() {
+        match value {
+            Value::Array(_) | Value::Object(_) if level > levels => return true,
+            Value::Array(items) => open.extend(items.iter().map(|v| (v, level + 1))),
+            Value::Object(map) => open.extend(map.values().map(|v| (v, level + 1))),
+            _ => {}
+        }
+    }
+    false
+}
+
+impl SandboxCommand {
+    /// R12. Refuses an injected node that is nested deeper than a definition can be
+    /// ([`MAX_DEPTH`](fineprint_dsl::canonical::MAX_DEPTH)). Whatever clones, writes or decodes a
+    /// node recurses over its levels, so this comes first.
+    pub(crate) fn check_nesting(&self) -> Result<(), SandboxError> {
+        use fineprint_dsl::canonical::MAX_DEPTH;
+        match self {
+            SandboxCommand::InjectContinuousEffect { node, .. }
+            | SandboxCommand::InjectReplacementEffect { node, .. }
+            | SandboxCommand::InjectTrigger { node, .. }
+                if deeper_than(node, MAX_DEPTH) =>
+            {
+                Err(SandboxError::Rejected(format!(
+                    "nesting depth of the node exceeds {MAX_DEPTH}"
+                )))
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
 /// A sandbox command (REQ-API-003, SRS 13.3): the eight command groups.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields, rename_all_fields = "camelCase")]

@@ -62,6 +62,7 @@ impl World {
             // These are owned by the surrounding procedure until it suspends.
             self.scheduler = None;
             self.turn_state = TurnState::new();
+            self.play.opening = None;
         }
         self.play.decision = Some(index);
         self.play.last_decision = Some(index);
@@ -209,6 +210,17 @@ impl World {
             .into_iter()
             .map(|(p, v)| (p, i64::from(v)))
             .collect();
+        // CR 122.1c, 122.1d, 122.1h. These counters work however they were put on. The edit triggers
+        // nothing, so its events aren't walked.
+        if let SandboxCommand::MutatePermanent { object, mutations } = command {
+            for mutation in mutations {
+                if let crate::sandbox::PermanentMutation::SetCounter { kind, amount } = mutation
+                    && *amount > 0
+                {
+                    crate::effects::ensure_counter_rules(self, *object, kind).map_err(refuse)?;
+                }
+            }
+        }
         if let (Some(id), Some(def)) = (applied.spawned, spawn) {
             let card = self.zones.object(id).ok_or_else(|| reject(id))?.card;
             Arc::make_mut(&mut self.defs).insert(card, def);
@@ -326,7 +338,11 @@ impl World {
     }
 
     fn settle_edit(&mut self, choices: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
+        // CR 104.4b, 733.4. The match didn't come to this position by itself. That an edit settles
+        // where another edit did, or where the resumed action goes on, repeats no loop.
+        choices.loops = None;
         crate::turn::settle_before_priority(self, choices)?;
+        choices.loops = None;
         self.check_game_over();
         Ok(())
     }

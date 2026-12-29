@@ -29,7 +29,8 @@ use super::types::{
 };
 use super::wire::{AnswerWire, FORMAT_VERSION, MAGIC, SessionWire, TerminalWire};
 use crate::choice::{
-    ChoiceError, ChoiceResponse, ChoiceSession, ChoiceType, PendingChoiceRequest, RequestId, Status,
+    ChoiceError, ChoiceResponse, ChoiceSession, ChoiceType, PendingChoiceRequest, RequestId,
+    ShortcutUntil, Status,
 };
 use crate::events::{EventState, ExecutedEvent};
 use crate::format::{
@@ -215,6 +216,28 @@ pub trait IRulesEngine {
         sequence: Vec<(PlayerId, ChoiceResponse)>,
     ) -> Result<StepResult, ApiError>;
 
+    /// As [`IRulesEngine::propose_shortcut`], but the agreed play goes no further than `until`
+    /// (CR 733.2a). The sequence has only passes, starting with the caller's, in the order in which
+    /// the players would get priority. With [`ShortcutUntil::EndOfTurn`] play stops when the turn
+    /// ends, however many passes are left, and as soon as the stack has a new object that another
+    /// player than the caller controls. It also stops where any shortcut does. An engine without
+    /// support refuses.
+    ///
+    /// # Errors
+    /// As for [`IRulesEngine::propose_shortcut`], and a sequence with something else than passes.
+    fn propose_shortcut_until(
+        &mut self,
+        session: MatchSessionId,
+        player: PlayerId,
+        sequence: Vec<(PlayerId, ChoiceResponse)>,
+        until: ShortcutUntil,
+    ) -> Result<StepResult, ApiError> {
+        let _ = (session, player, sequence, until);
+        Err(ApiError::Internal(
+            "engine does not implement shortcuts until a point in time".into(),
+        ))
+    }
+
     /// `setPlayerYields`: stores `player`'s yield settings. A client convenience: in this
     /// version it does not change the engine's behaviour, and every pass is still a recorded
     /// answer.
@@ -319,7 +342,9 @@ pub trait IRulesEngine {
     /// For VERIFIED cards or client overrides, first register the matching
     /// compiled database with its evidence or reproduce the original verification
     /// via `register_card_overrides`. Pass the exact registered definitions,
-    /// including provenance. Matching replay hashes alone cannot establish trust.
+    /// including provenance. One whose registration trial failed is compared as the
+    /// engine keeps it, so the definition that was submitted then will do. Matching
+    /// replay hashes alone cannot establish trust.
     ///
     /// # Errors
     /// Rejects malformed logs, bad indices, rejected actions and divergent hashes.
@@ -359,6 +384,7 @@ enum Terminal {
 type Chunk = ChoiceSession<World, (), Procedure>;
 
 /// A game around the current one (CR 730.1a).
+#[derive(Debug)]
 struct Parent {
     chunk: Chunk,
     /// Its match checkpoint as the child started (CR-098). It doesn't change until the child ends.
@@ -395,6 +421,9 @@ struct Journal {
 /// One match.
 struct Session {
     parents: Vec<Parent>,
+    /// The parents as they were before the first change of the session. The first tick was
+    /// recorded before a determinized fork has its parents.
+    opened_in: Option<Vec<Arc<Parent>>>,
     root: Option<Arc<fork::Root>>,
     sandbox: crate::sandbox::SandboxMode<Arc<World>>,
     edits: Vec<(usize, String)>,
@@ -722,6 +751,7 @@ impl Session {
             .map_err(internal)?;
         let mut session = Session {
             parents: Vec::new(),
+            opened_in: None,
             root,
             sandbox: crate::sandbox::SandboxMode::with_default_capacity(),
             edits: Vec::new(),
@@ -761,6 +791,8 @@ impl Session {
         &mut self,
         f: impl FnOnce(&mut Self) -> Result<T, ApiError>,
     ) -> Result<T, ApiError> {
+        self.opened_in
+            .get_or_insert_with(|| sandbox::share(&self.parents));
         let saved = Saved {
             parents: self.parents.iter().map(Parent::snapshot).collect(),
             chunk: self.chunk.as_ref().map(Chunk::snapshot),
@@ -1697,13 +1729,14 @@ impl RulesEngine {
             Session::open(origin).map_err(|e| e.to_string())?
         };
         let restore_proposal = |session: &mut Session, proposal: super::wire::ShortcutWire| {
+            let until = proposal.until;
             let sequence = proposal
                 .sequence
                 .into_iter()
                 .map(|(p, a)| (PlayerId::new(p), ChoiceResponse::from(a)))
                 .collect::<Vec<_>>();
             session
-                .propose(PlayerId::new(proposal.player), &sequence)
+                .propose(PlayerId::new(proposal.player), &sequence, until)
                 .map(|_| ())
                 .map_err(|e| e.to_string())
         };
@@ -1795,6 +1828,7 @@ impl RulesEngine {
 
 #[path = "sandbox.rs"]
 mod sandbox;
+pub(crate) use sandbox::Resume;
 
 #[path = "fork.rs"]
 mod fork;
@@ -2209,13 +2243,32 @@ impl IRulesEngine for RulesEngine {
         sequence: Vec<(PlayerId, ChoiceResponse)>,
     ) -> Result<StepResult, ApiError> {
         let s = self.playing(session, player)?;
-        let result = s.propose(player, &sequence)?;
-        s.accepted(
-            session,
+        let result = s.propose(player, &sequence, None)?;
+        let until = None;
+        let action = ReplayAction::ProposeShortcut {
             player,
-            ReplayAction::ProposeShortcut { player, sequence },
-            result,
-        )
+            sequence,
+            until,
+        };
+        s.accepted(session, player, action, result)
+    }
+
+    fn propose_shortcut_until(
+        &mut self,
+        session: MatchSessionId,
+        player: PlayerId,
+        sequence: Vec<(PlayerId, ChoiceResponse)>,
+        until: ShortcutUntil,
+    ) -> Result<StepResult, ApiError> {
+        let s = self.playing(session, player)?;
+        let until = Some(until);
+        let result = s.propose(player, &sequence, until)?;
+        let action = ReplayAction::ProposeShortcut {
+            player,
+            sequence,
+            until,
+        };
+        s.accepted(session, player, action, result)
     }
 
     fn submit_action(

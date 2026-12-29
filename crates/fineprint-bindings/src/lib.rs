@@ -17,7 +17,7 @@ use fineprint_core::{
         ApiError, CardDatabaseArtifact, GameOver, IRulesEngine, MatchConfig, MatchSessionId,
         PlayerAction, RulesEngine, StepResult, UNSUPPORTED, Viewer,
     },
-    choice::{ChoiceResponse, RequestId},
+    choice::{ChoiceResponse, RequestId, ShortcutUntil},
     events::{DamageTarget, GameEvent},
     format::{ALL_PRESET_IDS, DeckSubmission, FormatConfig, preset},
     replay::{ReplayLog, ReplayRecorder},
@@ -114,18 +114,25 @@ struct ProposedStep {
 #[serde(deny_unknown_fields)]
 struct Proposal {
     sequence: Vec<ProposedStep>,
+    #[serde(default)]
+    until: Option<ShortcutUntil>,
 }
 
-fn shortcut(v: &Value) -> Result<Vec<(PlayerId, ChoiceResponse)>, String> {
-    let steps = if v.is_array() {
-        decode(v.clone())?
+/// The steps of a proposal and where it ends at the latest.
+type Shortcut = (Vec<(PlayerId, ChoiceResponse)>, Option<ShortcutUntil>);
+
+fn shortcut(v: &Value) -> Result<Shortcut, String> {
+    let proposal = if v.is_array() {
+        Proposal {
+            sequence: decode(v.clone())?,
+            until: None,
+        }
     } else {
-        decode::<Proposal>(v.clone())?.sequence
+        decode(v.clone())?
     };
-    steps
-        .into_iter()
-        .map(|s| Ok((player(&s.player)?, s.response)))
-        .collect()
+    let steps = proposal.sequence.into_iter();
+    let steps = steps.map(|s| Ok((player(&s.player)?, s.response)));
+    Ok((steps.collect::<Result<_, String>>()?, proposal.until))
 }
 
 fn action(v: Value) -> Result<PlayerAction, String> {
@@ -487,10 +494,15 @@ impl Engine {
                 .preview_auto_tap(session(s)?, player(p)?, &cost(mana)?)
                 .map(|plans| Value::Array(plans.iter().map(solution).collect()))
                 .map_err(err),
-            ("proposeShortcut", [s, p, proposal]) => e
-                .propose_shortcut(session(s)?, player(p)?, shortcut(proposal)?)
+            ("proposeShortcut", [s, p, proposal]) => {
+                let (s, p) = (session(s)?, player(p)?);
+                match shortcut(proposal)? {
+                    (sequence, None) => e.propose_shortcut(s, p, sequence),
+                    (sequence, Some(until)) => e.propose_shortcut_until(s, p, sequence, until),
+                }
                 .map(step)
-                .map_err(err),
+                .map_err(err)
+            }
             ("executeSandboxCommand", [s, request]) => e
                 .execute_sandbox_command(session(s)?, &decode(request.clone())?)
                 .map(step)
