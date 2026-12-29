@@ -374,6 +374,7 @@ impl World {
     ) -> Result<(), Interrupt> {
         let mut local = ctx.clone();
         local.bindings.insert(interp::CARRYING_OUT.into(), vec![]);
+        self.follow_source_inside(&mut local);
         self.install_links(&mut local);
         self.determine_x(choices, &mut local, i)?;
         let old = self.play.hooks.current.replace(local.clone());
@@ -1312,9 +1313,14 @@ impl World {
         let Ok(rules) = self.live_rules() else {
             return false;
         };
+        // REQ-DSL-013. `players` names the controllers whose attachments the rule restricts.
+        let holder = self
+            .live_controller(id)
+            .or_else(|| self.zones.object(id)?.rules_controller());
         rules
             .entries(fineprint_dsl::ability::RuleKind::SbaRule)
             .iter()
+            .filter(|r| holder.is_none_or(|p| r.applies_to(p)))
             .all(|r| {
                 let params = &r.modification.params;
                 match params.get("rule").and_then(serde_json::Value::as_str) {

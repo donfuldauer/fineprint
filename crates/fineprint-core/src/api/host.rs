@@ -2177,6 +2177,8 @@ mod inline_tokens_tests;
 #[cfg(test)]
 mod limited_uses_tests;
 #[cfg(test)]
+mod rules_turn_tests;
+#[cfg(test)]
 mod short_forms_tests;
 #[cfg(test)]
 mod undefined_x_tests;

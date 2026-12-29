@@ -14,11 +14,12 @@ use crate::interp::{
 };
 use crate::layers::{PlayerAffected, RuleEntry};
 use fineprint_base::ids::{ObjectId, PlayerId};
-use fineprint_dsl::ability::{RuleModification, StaticEffect};
+use fineprint_dsl::ability::{CostAST, RuleKind, RuleModification, StaticEffect};
 use fineprint_dsl::expr::{
     HistoryQuery, ObjectSelectorAST, PlayerSelectorAST, PredicateAST, ReferenceAST, SelectorFilter,
     ValueExpressionAST,
 };
+use fineprint_dsl::mana::ManaCostDSL;
 use serde_json::{Value, json};
 
 /// The parameter with one list of referents per link `fixed:<index>`.
@@ -226,6 +227,44 @@ impl World {
         // CR 608.2h. Who any other reference names is known only now.
         let named = resolve_players(self, ctx, &selector).map_err(RulePlayersError::Unevaluated)?;
         Ok(PlayerAffected::Fixed(named.items.into_iter().collect()))
+    }
+
+    /// CR 608.2h, 611.2a. Works out the `genericAmount` of the cost effect `rule` once, as the
+    /// effect of `ctx` is applied, and stores the number: it may read an announced X, a target or
+    /// the board of now, and a later spell must not supply its own. A price with `amountFor` is
+    /// about each later payer, so it stays live. The cost effects of static abilities don't come
+    /// here.
+    ///
+    /// # Errors
+    /// The amount is malformed or can't be evaluated.
+    pub(super) fn fix_generic_amount(
+        &self,
+        ctx: &EvalContext,
+        rule: &mut RuleModification,
+    ) -> Result<(), String> {
+        if rule.params.contains_key("amountFor") {
+            return Ok(());
+        }
+        let Some(amount) = rule.params.get_mut("genericAmount") else {
+            return Ok(());
+        };
+        let expr: ValueExpressionAST =
+            serde_json::from_value(amount.clone()).map_err(|e| format!("{e:?}"))?;
+        let value = eval_value(self, ctx, &expr).map_err(|e| format!("{e:?}"))?;
+        if matches!(rule.kind, RuleKind::AttackCost | RuleKind::BlockCost) {
+            // CR 608.2h, 611.2c. The set of charged creatures stays open until the declaration.
+            rule.params.remove("genericAmount");
+            if value > 0 {
+                let mana =
+                    ManaCostDSL::parse(&format!("{{{value}}}")).map_err(|e| format!("{e:?}"))?;
+                rule.cost
+                    .get_or_insert_with(Vec::new)
+                    .push(CostAST::PayMana { mana });
+            }
+        } else {
+            *amount = json!({"LITERAL": value.clamp(0, MAX_LITERAL)});
+        }
+        Ok(())
     }
 
     /// CR 608.2h. Fixes what the references in the parameters of `rule` name, as the effect of
