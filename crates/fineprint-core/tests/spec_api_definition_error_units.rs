@@ -254,17 +254,40 @@ fn bad_statics() -> Vec<(String, Value)> {
             with(of_type("Creature"), json!({"op": "NONSENSE"}), "6"),
         ),
         (
-            "an unsupported selector".into(),
-            with(
-                json!({"zones": ["BATTLEFIELD"], "pred": "TAPPED"}),
-                plus,
-                "7c",
-            ),
+            "a selector comparing an unbound object's power".into(),
+            with(within("BATTLEFIELD", bad_condition()), plus, "7c"),
         ),
     ]
 }
 fn land(id: &str, abilities: Value) -> CardDefinitionDSL {
     card(id, "Land", &[], "", abilities)
+}
+
+/// REQ-API-002, REQ-NET-004. A tapped selector changes only the tapped
+/// creature, and stops applying when that creature untaps.
+#[test]
+fn req_api_002_tapped_selects_only_tapped_permanents() {
+    let mut bonus = anthem("tapped", lit(1));
+    bonus["effects"][0]["affected"] = json!({"zones": ["BATTLEFIELD"], "pred": "TAPPED"});
+    let tap_self = json!({"op": "TAP_OR_UNTAP", "objects": itself(), "action": "TAP"});
+    let mut l = open(&[
+        thing(json!([bonus])),
+        bear(BEAR, json!([enters(json!([tap_self]))])),
+        bear(BODY, json!([])),
+    ]);
+    l.play(THING);
+    l.play(BODY);
+    l.play(BEAR);
+    assert_eq!(l.permanent(BEAR)["status"]["tapped"], true);
+    assert_eq!(l.permanent(BODY)["status"]["tapped"], false);
+    assert_eq!(l.power(BEAR), 3);
+    assert_eq!(l.power(BODY), 2);
+    assert_eq!(l.counted(), (0, 0));
+    l.until(3, "PRECOMBAT_MAIN", P1, false);
+    assert_eq!(l.permanent(BEAR)["status"]["tapped"], false);
+    assert_eq!(l.power(BEAR), 2);
+    assert_eq!(l.counted(), (0, 0));
+    l.goes_on();
 }
 
 /// REQ-API-002, REQ-NET-004, CR 101.3: a land with a bad static ability is played. It is on the
