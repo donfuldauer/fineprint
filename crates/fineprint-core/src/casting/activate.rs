@@ -868,7 +868,7 @@ pub fn activate<S: ActivateState>(
     ctx: &mut ChoiceContext<'_>,
     request: &CastRequest,
 ) -> Result<ActivateOutcome, Interrupt> {
-    activate_with(state, ctx, request, None)
+    activate_with(state, ctx, request, None, None)
 }
 
 /// CR 602.2b. The live host can choose an affordable default branch
@@ -878,6 +878,7 @@ pub(crate) fn activate_with<S: ActivateState>(
     ctx: &mut ChoiceContext<'_>,
     request: &CastRequest,
     default: Option<super::announce::DefaultCost<S>>,
+    symbols: Option<super::announce::DefaultSymbols<S>>,
 ) -> Result<ActivateOutcome, Interrupt> {
     if !matches!(request.kind, CastKind::Ability { .. }) {
         return Err(procedure_error(
@@ -901,6 +902,7 @@ pub(crate) fn activate_with<S: ActivateState>(
         entwine: None,
         default,
         additional: None,
+        symbols,
     };
     let (stack_object, proposal) =
         match announce_with(&mut txn.state_mut().inner, ctx, request, &hints)? {

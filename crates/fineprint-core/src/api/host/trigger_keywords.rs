@@ -191,9 +191,10 @@ impl World {
             }]
         ) && let Some(record) = self.zones.object(source)
             && record.zone == ZoneId::Exile
-            && self
+            && (self
                 .face(source)
                 .is_some_and(|f| super::play::keyword(f, "SUSPEND"))
+                || !self.granted_keywords(source, &["SUSPEND"]).is_empty())
         {
             let card = record.card;
             self.cast_nested(c, e.controller, source, Some(vec![]))?;

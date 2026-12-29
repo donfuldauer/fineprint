@@ -1030,7 +1030,7 @@ impl World {
             .get(1)
     }
 
-    fn own_definition(&self, id: ObjectId) -> Option<&CardDefinitionDSL> {
+    pub(super) fn own_definition(&self, id: ObjectId) -> Option<&CardDefinitionDSL> {
         let card = self
             .zones
             .object(id)
@@ -1054,8 +1054,13 @@ impl World {
                     .get("castMode")
                     .is_some_and(|m| m == TRANSFORMED || m == "CONVERTED")
         };
-        mode != "NORMAL"
-            && self
+        if mode == "NORMAL" {
+            return false;
+        }
+        // CR 118.9. The alternative cost can come from another object.
+        let front = self.face_at(id, 0);
+        front.is_some_and(|f| self.granted_cost_rules(id, 0, f).iter().any(marks))
+            || self
                 .own_definition(id)
                 .and_then(|d| d.faces.first())
                 .is_some_and(|f| {
@@ -2234,8 +2239,13 @@ impl World {
                     // CR 608.2h. The cost can remove what the source is attached to.
                     let host = crate::interp::InterpEnv::attached_to(self, *object);
                     let saved_paid = self.play.hooks.activation_paid.replace((0, false));
-                    let outcome =
-                        casting::activate_with(self, choices, &req, Some(World::default_cost));
+                    let outcome = casting::activate_with(
+                        self,
+                        choices,
+                        &req,
+                        Some(World::default_cost),
+                        Some(World::default_symbols),
+                    );
                     self.play.hooks.activation_paid = saved_paid;
                     self.play.own_symbols = None;
                     match outcome? {
@@ -2847,6 +2857,7 @@ impl World {
             entwine: self.entwine_cost(req),
             default: Some(World::default_cost),
             additional: Some(World::default_additional),
+            symbols: Some(World::default_symbols),
         };
         let AnnounceOutcome::Announced {
             stack_object,
@@ -2860,6 +2871,11 @@ impl World {
         };
         txn.state_mut().check_action()?;
         let price_use = self.alternative_usage(req, proposal.costs.alternative);
+        let granted = self.granted_cost_ability(req, proposal.costs.alternative);
+        if let Some(ability) = granted {
+            txn.state_mut()
+                .keep_granted_cost(req, stack_object, ability)?;
+        }
         if matches!(&req.kind,CastKind::Spell{cast_mode,..} if cast_mode=="SNEAK") {
             txn.state_mut().play.sneak.insert(stack_object, None);
         }
@@ -2973,9 +2989,13 @@ impl World {
                 .get_mut_or_default(stack_object)
                 .set_choice("gift", crate::memory::ChoiceValue::Player(player));
         }
+        // CR 601.2a, 601.2f. The rules as they are with the spell on the stack.
+        let live = txn.state().live_rules()?;
+        let before = std::mem::replace(&mut txn.state_mut().play.rules, live);
         let mut stages = txn
             .state()
             .targeted_spell_stages(req, stack_object, &proposal);
+        txn.state_mut().play.rules = before;
         txn.state()
             .apply_harmonize_reduction(&mut stages, req.caster, &proposal.costs);
         txn.state_mut().play.costs = stages;
@@ -3790,6 +3810,11 @@ impl ActionHost for World {
                 {
                     general.push((object, Zone::Exile, "NORMAL", Some(kind.clone())));
                 }
+                continue;
+            }
+            // CR 702.143a. A foretold card is cast for a foretell cost that it has now. A granted
+            // one may not have followed it to exile (CR 400.7).
+            if kind == "FORETELL" && !self.has_cost_for(object, kind) {
                 continue;
             }
             if *player == p

@@ -270,6 +270,13 @@ pub trait PayState: crate::txn::Transactional {
     /// zone, so it is paid in the second pass of CR 601.2h.
     fn cost_is_late(&self, player: PlayerId, item: &CostAST) -> bool;
 
+    /// Whether `item` is a sacrifice for which the permanent was chosen when the costs were
+    /// announced (CR 601.2b). The engine, not the player, puts it in the order of payment, so what
+    /// can be done with that permanent first is done first. The default is `false`.
+    fn sacrifices_announced(&self, _item: &CostAST) -> bool {
+        false
+    }
+
     /// Pays one non-mana cost item of the spell `stack_object` (CR 601.2h).
     ///
     /// # Errors
@@ -859,16 +866,37 @@ fn untaps_source(items: &[CostAST]) -> bool {
 }
 
 /// CR 601.2h: `items` in the order they are paid in: those with random elements or
-/// library-to-public-zone moves last.
+/// library-to-public-zone moves last. The player may pay the others in any order. If the permanent
+/// of an announced sacrifice could pay for an item that leaves it on the battlefield, such items
+/// come first.
 pub(crate) fn payment_order<'a, S: PayState>(
     state: &S,
     player: PlayerId,
     items: &'a [CostAST],
 ) -> Vec<&'a CostAST> {
-    let (first, late): (Vec<&CostAST>, Vec<&CostAST>) = items
+    let (mut first, late): (Vec<&CostAST>, Vec<&CostAST>) = items
         .iter()
         .partition(|item| !state.cost_is_late(player, item));
+    if first.iter().any(|item| state.sacrifices_announced(item)) {
+        // Stable: otherwise the locked order stays.
+        first.sort_by_key(|item| !leaves_permanents(item));
+    }
     first.into_iter().chain(late).collect()
+}
+
+/// Whether `item` is paid with permanents that stay on the battlefield.
+fn leaves_permanents(item: &CostAST) -> bool {
+    match item {
+        CostAST::TapObjects { .. }
+        | CostAST::Waterbend { .. }
+        | CostAST::RemoveCounters { .. }
+        | CostAST::RemoveSelectedCounters { .. }
+        | CostAST::PutCounters { .. }
+        | CostAST::Blight { .. }
+        | CostAST::Behold { exile: false, .. } => true,
+        CostAST::Composite { costs } => !costs.is_empty() && costs.iter().all(leaves_permanents),
+        _ => false,
+    }
 }
 
 /// Whether `id` is the innermost open transaction of `txn` (probed on a copy, so `txn` is not

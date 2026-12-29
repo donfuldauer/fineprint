@@ -1430,6 +1430,7 @@ fn check(
         return Ok(());
     }
     crate::api::check_mode_counts(d)?;
+    crate::api::check_cost_sizes(d)?;
     crate::api::check_chosen_x(d)?;
     crate::api::check_event_subjects(d)?;
     let modal = matches!(

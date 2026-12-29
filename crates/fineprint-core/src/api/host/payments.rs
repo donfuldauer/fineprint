@@ -5,10 +5,15 @@
 //! Payment and activation interfaces over the same world as priority and resolution.
 mod cost_ways;
 mod counter_costs;
+mod durable;
+mod granted;
+mod limits;
 mod mana_costs;
 mod mana_triggers;
 mod spell_benefits;
 
+pub(super) use durable::KeptMana;
+pub(crate) use limits::check_cost_sizes;
 pub(super) use mana_costs::CostFault;
 
 use super::environment::context;
@@ -370,6 +375,19 @@ pub(super) fn optional_payment(r: &RuleModification) -> bool {
 
 /// CR 113.6b. Whether a cost rule of a card changes the cost of that card itself: a selector
 /// other than SELF describes the spells it applies to once its source is on the battlefield.
+/// Whether paying with `action` takes the objects out of their zone.
+fn moves_objects(action: &CostAction) -> bool {
+    matches!(
+        action,
+        CostAction::Sacrifice
+            | CostAction::Discard { .. }
+            | CostAction::ReturnToHand
+            | CostAction::PutInLibrary { .. }
+            | CostAction::Exile { .. }
+            | CostAction::Behold { exile: true }
+    )
+}
+
 pub(super) fn own_cost(r: &RuleModification) -> bool {
     r.params
         .get("objects")
@@ -701,91 +719,41 @@ impl World {
         let Some(face) = self.face_at(id, index) else {
             return vec![];
         };
-        // CR 400.7g, 702.34, 702.185. Resolve grants against the prior object,
-        // then its last known characteristics once the proposal has moved it.
+        // CR 118.9, 400.7g. Costs that other objects give the card are read from the prior object, or
+        // from its last known characteristics once the proposal has moved it.
         let mut rules = self.face_rules(id, face);
-        let live = match self.zones.object(id).map(|r| r.zone) {
-            Some(ZoneId::Graveyard(_))
-                if self.game.effects().iter().any(|(_, e)| {
-                    matches!(&e.modification, crate::layers::LayerModification::AddAbility(
-                        AbilityAST::Keyword(k)) if k.keyword == "FLASHBACK")
-                }) =>
-            {
-                self.object(id).map(|o| o.characteristics)
-            }
-            Some(ZoneId::Hand(_))
-                if index == 0
-                    && self.game.effects().iter().any(|(_, e)| {
-                        matches!(&e.modification, crate::layers::LayerModification::AddAbility(
-                        AbilityAST::Keyword(k)) if k.keyword == "WARP")
-                    }) =>
-            {
-                self.object(id).map(|o| o.characteristics)
-            }
-            None => self
-                .lki
-                .get(id)
-                .filter(|old| {
-                    matches!(old.zone(), ZoneId::Graveyard(_))
-                        || (index == 0 && matches!(old.zone(), ZoneId::Hand(_)))
-                })
-                .map(|old| old.characteristics().clone()),
-            _ => None,
-        };
-        if let Some(live) = live {
-            let keyword = if matches!(
-                self.zones
-                    .object(id)
-                    .map(|o| o.zone)
-                    .or_else(|| self.lki.get(id).map(|l| l.zone())),
-                Some(ZoneId::Hand(_))
-            ) {
-                "WARP"
-            } else {
-                "FLASHBACK"
-            };
-            let granted: Vec<_> = live
-                .abilities
-                .into_iter()
-                .filter(|a| {
-                    matches!(a, AbilityAST::Keyword(k) if k.keyword == keyword)
-                        && !face.abilities.contains(a)
-                })
-                .collect();
-            if !granted.is_empty() {
-                let mut proposed = face.clone();
-                proposed.abilities = granted;
-                rules.extend(self.face_rules(id, &proposed));
-            }
-        }
+        rules.extend(self.granted_cost_rules(id, index, face));
         rules
     }
 
     fn face_rules(&self, id: ObjectId, face: &CardFaceDSL) -> Vec<RuleModification> {
         let rules = self.stated_rules(id, face).into_iter();
         rules
-            .filter_map(|(_, mut rule)| {
-                if rule.kind == RuleKind::AltCostGrant
-                    && rule.params.get("keyword").is_some_and(|k| k == "FLASHBACK")
-                    && rule
-                        .params
-                        .get("costFromMana")
-                        .is_some_and(|flag| flag == true)
-                {
-                    if !face
-                        .card_types
-                        .iter()
-                        .any(|t| matches!(t.as_str(), "Instant" | "Sorcery"))
-                    {
-                        return None;
-                    }
-                    rule.cost = Some(vec![CostAST::PayMana {
-                        mana: face.mana_cost.clone()?,
-                    }]);
-                }
-                Some(rule)
-            })
+            .filter_map(|(_, rule)| Self::priced(rule, face))
             .collect()
+    }
+
+    /// `rule` for the card with `face`; a flashback cost can be the mana cost of the card.
+    fn priced(mut rule: RuleModification, face: &CardFaceDSL) -> Option<RuleModification> {
+        if rule.kind == RuleKind::AltCostGrant
+            && rule.params.get("keyword").is_some_and(|k| k == "FLASHBACK")
+            && rule
+                .params
+                .get("costFromMana")
+                .is_some_and(|flag| flag == true)
+        {
+            if !face
+                .card_types
+                .iter()
+                .any(|t| matches!(t.as_str(), "Instant" | "Sorcery"))
+            {
+                return None;
+            }
+            rule.cost = Some(vec![CostAST::PayMana {
+                mana: face.mana_cost.clone()?,
+            }]);
+        }
+        Some(rule)
     }
 
     /// The cost rules of the spell that casting `id` with this face and mode makes: those of its
@@ -1480,7 +1448,7 @@ impl World {
         payment: Option<&str>,
     ) -> bool {
         let spec = self.keyword_cost_spec(req);
-        let stages = self.spell_stages(req, req.object);
+        let stages = self.proposed_stages(req);
         let mut proposal = Proposal::default();
         proposal.costs.x = Some(x);
         if let Some(key) = payment {
@@ -1559,7 +1527,7 @@ impl World {
             return first;
         }
         first?;
-        let stages = self.spell_stages(req, req.object);
+        let stages = self.proposed_stages(req);
         let mut proposal = Proposal {
             modes: modes.to_vec(),
             ..Proposal::default()
@@ -1595,7 +1563,7 @@ impl World {
         if spec.additional_costs.is_empty() {
             return vec![];
         }
-        let stages = self.spell_stages(req, req.object);
+        let stages = self.proposed_stages(req);
         if self.target_cost(req).is_none()
             && !self
                 .additional_rules(req)
@@ -1621,6 +1589,27 @@ impl World {
         } else {
             vec![]
         }
+    }
+
+    /// CR 601.2b, 107.4e. The options of the hybrid and similar symbols with which the chosen
+    /// `costs` can be paid, for the default answer: the same search as for the offer, with the same
+    /// limits. `None` if it finds none.
+    pub(super) fn default_symbols(
+        &self,
+        req: &CastRequest,
+        modes: &[u32],
+        spec: &CostSpec,
+        costs: &CostChoice,
+    ) -> Option<Vec<u32>> {
+        let stages = self.proposed_stages(req);
+        let mut proposal = Proposal {
+            modes: modes.to_vec(),
+            costs: costs.clone(),
+            ..Proposal::default()
+        };
+        let mut probes = Probes::default_answer();
+        self.selected_payable(req, &stages, &mut proposal, spec, &mut probes)
+            .then_some(proposal.costs.symbol_options)
     }
 
     /// A required payment with two branches is selectable independently of the
@@ -2465,6 +2454,79 @@ impl World {
         });
     }
 
+    /// [`World::spell_stages`] in the state in which the total cost of `req` is determined: a spell
+    /// is on the stack then, so it counts no more in the zone it leaves, neither for an amount nor
+    /// for a condition, of the spell's own abilities or of another object's (CR 601.2a, 601.2f).
+    /// The state itself doesn't change.
+    pub(super) fn proposed_stages(&self, req: &CastRequest) -> CostStages {
+        let as_it_is = || self.spell_stages(req, req.object);
+        if !matches!(req.kind, CastKind::Spell { .. }) || !self.cost_changes_depend_on_zones(req) {
+            return as_it_is();
+        }
+        let mut board = self.clone();
+        let mut source = req.object;
+        if board
+            .zones
+            .object(source)
+            .is_some_and(|o| o.zone != ZoneId::Stack)
+        {
+            source = board.put_on_stack(req);
+            if source == req.object {
+                return as_it_is();
+            }
+        }
+        match board.live_rules() {
+            Ok(rules) => board.play.rules = rules,
+            Err(_) => return as_it_is(),
+        }
+        board.spell_stages(req, source)
+    }
+
+    /// Whether a change of what `req` costs has a condition or an amount to be counted, so that
+    /// it can matter where the spell is.
+    fn cost_changes_depend_on_zones(&self, req: &CastRequest) -> bool {
+        fn changes(r: &RuleModification) -> bool {
+            matches!(
+                r.kind,
+                RuleKind::CostReduction
+                    | RuleKind::CostIncrease
+                    | RuleKind::CostMinimum
+                    | RuleKind::CostSet
+            )
+        }
+        let counted = |r: &RuleModification| r.params.contains_key("genericAmount");
+        // The cost changes that `a` states, if any, and whether one of them can vary.
+        let stated = |a: &AbilityAST| {
+            let AbilityAST::Static(a) = a else {
+                return None;
+            };
+            let mut rules = a.effects.iter().filter_map(|e| match e {
+                StaticEffect::Rule(r) if changes(r) => Some(r),
+                _ => None,
+            });
+            let first = rules.next()?;
+            Some(a.base.condition.is_some() || counted(first) || rules.any(counted))
+        };
+        let varies = |face: &CardFaceDSL| face.abilities.iter().any(|a| stated(a) == Some(true));
+        if (0..=1).any(|index| self.face_at(req.object, index).is_some_and(varies)) {
+            return true;
+        }
+        let printed = |id: ObjectId| self.face(id).is_some_and(varies);
+        if self.permanents.ids().into_iter().any(printed) {
+            return true;
+        }
+        // A granted ability is known by its rule alone; its condition holds now, but may not then.
+        let states = |id: ObjectId| {
+            self.face(id)
+                .is_some_and(|f| f.abilities.iter().any(|a| stated(a).is_some()))
+        };
+        let stages = self.play.rules.cost_stages(req.caster);
+        [&stages.increases, &stages.reductions, &stages.total_effects]
+            .into_iter()
+            .flatten()
+            .any(|entry| counted(&entry.modification) || entry.source.is_some_and(|id| !states(id)))
+    }
+
     // CR 702.41a-b, 601.2f. Compute after placement for the locked cost and
     // separately for the menu preview. Each instance is a distinct reduction.
     pub(super) fn spell_stages(&self, req: &CastRequest, source: ObjectId) -> CostStages {
@@ -2557,7 +2619,7 @@ impl World {
         &self,
         req: &CastRequest,
         stages: &CostStages,
-        proposal: &Proposal,
+        proposal: &mut Proposal,
         spec: &CostSpec,
         probes: &mut Probes,
     ) -> bool {
@@ -2618,13 +2680,18 @@ impl World {
                     Self::apply_sacrifice_reduction(&mut adjusted, req.caster, pick);
                 }
                 let mut announced = self.clone();
-                if !may_stay {
-                    announced
-                        .play
-                        .announced_sacrifices
-                        .insert(req.object, picks);
-                }
-                if announced.affordable_proposal(req, &adjusted, &mut probe, probes.offer) {
+                announced
+                    .play
+                    .announced_sacrifices
+                    .insert(req.object, picks);
+                if announced.affordable_proposal(req, &adjusted, &mut probe, probes.offer)
+                    || may_stay
+                        && self.affordable_proposal(req, &adjusted, &mut probe, probes.offer)
+                {
+                    proposal
+                        .costs
+                        .symbol_options
+                        .clone_from(&probe.costs.symbol_options);
                     return true;
                 }
             }
@@ -3229,7 +3296,7 @@ impl World {
                         .nth(alternative.unwrap_or(0) as usize)
                         .and_then(|r| r.cost)
                 {
-                    return nodes;
+                    return super::specials::with_listed_mana(nodes);
                 }
                 self.alternative_cost(request.object, cast_mode, *face_index)
                     .map(|mana| vec![CostAST::PayMana { mana }])
@@ -3919,6 +3986,14 @@ impl PayState for World {
         }
         self.activate_mana_atomically(ctx, p, id, name, Some(output))
     }
+    // CR 601.2b, 702.48b, 702.119c. The permanent announced for emerge or offering.
+    fn sacrifices_announced(&self, item: &CostAST) -> bool {
+        let CostAST::Sacrifice { selector, .. } = item else {
+            return false;
+        };
+        let picks = self.play.announced_sacrifices.values().flatten();
+        picks.into_iter().any(|pick| pick.selects_with(selector))
+    }
     fn cost_is_late(&self, _: PlayerId, item: &CostAST) -> bool {
         cost_node_is_late(item)
     }
@@ -3959,342 +4034,7 @@ impl PayState for World {
         id: ObjectId,
         item: &CostAST,
     ) -> Result<Result<ManaActivation, PayError>, Interrupt> {
-        use crate::choice::*;
-        let source = self.cost_source(id);
-        if let CostAST::TapObjects {
-            selector,
-            count: ValueExpressionAST::X,
-        } = item
-            && self.paid_power(id).is_some()
-        {
-            return self.pay_contributors(ctx, p, id, source, item, selector);
-        }
-        // CR 702.49b. The source was already revealed on announcement.
-        let ninja = self.play.sneak.contains_key(&id) && source != id;
-        if ninja
-            && matches!(
-                item,
-                CostAST::Reveal {
-                    selector: ObjectSelectorAST::Ref(fineprint_dsl::expr::ReferenceAST::SelfRef)
-                }
-            )
-        {
-            return Ok(Ok(ManaActivation::default()));
-        }
-        if matches!(item, CostAST::RemoveSelectedCounters { .. }) {
-            return self.pay_selected_counters(ctx, p, source, item);
-        }
-        // CR 701.61a. Choose a method only if both can be paid. The
-        // selected method still uses the normal set choice, own-symbol
-        // ordering, replacement and rollback paths.
-        if matches!(item, CostAST::Forage) {
-            use fineprint_dsl::expr::{PlayerSelectorAST, SelectorFilter, WordRef};
-            let in_zone = |zone, predicate| {
-                ObjectSelectorAST::Filter(SelectorFilter {
-                    zones: Some(vec![zone]),
-                    count: None,
-                    ordering: None,
-                    predicate: Some(Box::new(predicate)),
-                })
-            };
-            let exile = CostAST::ExileFromZone {
-                zone: Zone::Graveyard,
-                selector: in_zone(
-                    Zone::Graveyard,
-                    PredicateAST::OwnedBy {
-                        player: PlayerSelectorAST::Ref(ReferenceAST::Controller),
-                    },
-                ),
-                count: Some(ValueExpressionAST::Literal(3)),
-                min_total_mv: None,
-            };
-            let sacrifice = CostAST::Sacrifice {
-                selector: in_zone(
-                    Zone::Battlefield,
-                    PredicateAST::HasSubtype {
-                        value: WordRef::Name("Food".into()),
-                    },
-                ),
-                count: ValueExpressionAST::Literal(1),
-            };
-            // CR 601.2h. Only the ways that leave the rest of the cost payable.
-            let grave = self.zones.contents(ZoneId::Graveyard(p)).len() >= 3
-                && self.forage_way_is_payable(p, source, item, &exile);
-            let food = !self.foods(p).is_empty()
-                && self.forage_way_is_payable(p, source, item, &sacrifice);
-            let with_food = match (grave, food) {
-                (false, false) => return Ok(Err(PayError::Unpayable)),
-                (true, true) => {
-                    Self::payment_modes(
-                        ctx,
-                        p,
-                        id,
-                        "CR 701.61a",
-                        vec![
-                            "Exile three cards from your graveyard".into(),
-                            "Sacrifice a Food".into(),
-                        ],
-                        1,
-                    )? == [1]
-                }
-                (_, available) => available,
-            };
-            let payment = if with_food { sacrifice } else { exile };
-            self.take_way(item, &payment);
-            return self.pay_cost_item_with_choices(ctx, p, id, &payment);
-        }
-        // CR 701.59a–b. The payer can choose any set meeting the
-        // threshold, including cards beyond the minimum. Gather it all
-        // before moving any card, as for the keyword action.
-        if let CostAST::CollectEvidence { n } = item {
-            let Some(required) = self.amount(p, source, n).filter(|v| *v >= 0) else {
-                return Ok(Err(PayError::Unpayable));
-            };
-            if required == 0 {
-                return Ok(Ok(ManaActivation::default()));
-            }
-            let action = CostAction::Exile {
-                zone: Zone::Graveyard,
-            };
-            let objects = self.choose_cost_evidence(ctx, p, source, item, required)?;
-            if objects.is_empty() {
-                return Ok(Err(PayError::Unpayable));
-            }
-            return self.perform_steps(ctx, p, id, source, item, vec![(action, objects)]);
-        }
-        // CR 701.17b. The complete mill must be payable before
-        // revealing even the first card. No player chooses the cards.
-        if let CostAST::Mill { amount } = item {
-            let Some(n) = self
-                .amount(p, source, amount)
-                .and_then(|v| usize::try_from(v).ok())
-            else {
-                return Ok(Err(PayError::Unpayable));
-            };
-            if n == 0 {
-                return Ok(Ok(ManaActivation::default()));
-            }
-            let library = self.zones.contents(ZoneId::Library(p));
-            let Some(top) = library.get(..n) else {
-                return Ok(Err(PayError::Unpayable));
-            };
-            let events = top
-                .iter()
-                .map(|&object| GameEvent::ZoneChange {
-                    object,
-                    request: MoveRequest::new(ZoneKind::Graveyard),
-                    cause: ZoneChangeCause::Mill,
-                })
-                .collect();
-            crate::effects::EffectHost::emit(self, ctx, EventBatch::from_events(events))?;
-            return Ok(Ok(ManaActivation {
-                library_touching: true,
-            }));
-        }
-        let blight_selector;
-        let one = ValueExpressionAST::Literal(1);
-        let (action, selector, count) = match item {
-            CostAST::TapObjects { selector, count } => (CostAction::Tap, selector, count),
-            CostAST::Sacrifice { selector, count } => (CostAction::Sacrifice, selector, count),
-            CostAST::Discard {
-                selector,
-                count,
-                random,
-            } if *random != Some(true) => (CostAction::Discard { random: false }, selector, count),
-            CostAST::ExileFromZone {
-                zone,
-                selector,
-                count: Some(count),
-                min_total_mv: None,
-            } => (CostAction::Exile { zone: *zone }, selector, count),
-            CostAST::Blight { amount } => {
-                let Some(amount) = self
-                    .amount(p, source, amount)
-                    .and_then(|v| u64::try_from(v).ok())
-                else {
-                    return Ok(Err(PayError::Unpayable));
-                };
-                if amount == 0 {
-                    return Ok(Ok(ManaActivation::default()));
-                }
-                // CR 701.68b. Use the counter placement eligibility
-                // check, including control and prohibitions.
-                blight_selector = serde_json::from_value(
-                    serde_json::json!({"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"}),
-                )
-                .map_err(|e| failure(e.to_string()))?;
-                (
-                    CostAction::PutCounters {
-                        kind: "-1/-1".into(),
-                        amount,
-                    },
-                    &blight_selector,
-                    &one,
-                )
-            }
-            CostAST::PutCounters { on, kind, amount }
-            | CostAST::RemoveCounters {
-                from: on,
-                kind,
-                amount,
-            } => {
-                let Some(amount) = self
-                    .amount(p, source, amount)
-                    .and_then(|n| u64::try_from(n).ok())
-                else {
-                    return Ok(Err(PayError::Unpayable));
-                };
-                if amount == 0 {
-                    return Ok(Ok(ManaActivation::default()));
-                }
-                let action = if matches!(item, CostAST::PutCounters { .. }) {
-                    CostAction::PutCounters {
-                        kind: kind.clone(),
-                        amount,
-                    }
-                } else {
-                    CostAction::RemoveCounters {
-                        kind: kind.clone(),
-                        amount,
-                    }
-                };
-                (action, on, &one)
-            }
-            CostAST::PutInLibrary {
-                zone,
-                selector,
-                bottom,
-            } => (
-                CostAction::PutInLibrary {
-                    zone: *zone,
-                    bottom: *bottom,
-                },
-                selector,
-                &one,
-            ),
-            CostAST::ReturnToHand { selector } => (CostAction::ReturnToHand, selector, &one),
-            CostAST::ReturnManyToHand { selector, count } => {
-                (CostAction::ReturnToHand, selector, count)
-            }
-            CostAST::Behold { selector, exile } => {
-                (CostAction::Behold { exile: *exile }, selector, &one)
-            }
-            CostAST::Reveal { selector } => (CostAction::Reveal, selector, &one),
-            CostAST::RevealMany { selector, count } => (CostAction::Reveal, selector, count),
-            CostAST::Composite { costs } => {
-                return pay_composite_with_choices(self, ctx, p, id, source, costs);
-            }
-            _ => return self.pay_item_with_replacements(ctx, p, id, source, item),
-        };
-        let Some(n) = self
-            .amount(p, source, count)
-            .and_then(|n| usize::try_from(n).ok())
-        else {
-            return Ok(Err(PayError::Unpayable));
-        };
-        if n == 0 {
-            return Ok(Ok(ManaActivation::default()));
-        }
-        // In the order of the default answer.
-        let mut candidates = cost_candidates(self, p, source, &action, selector);
-        let mut announced = None;
-        let sneak = matches!(action, CostAction::ReturnToHand) && self.play.sneak.contains_key(&id);
-        if sneak && ninja {
-            candidates = self.unblocked_returns(p)
-        } else if sneak {
-            candidates.retain(|&attacker| self.sneak_target(attacker).is_some());
-        }
-        if matches!(action, CostAction::Sacrifice)
-            && let Some(picks) = self.play.announced_sacrifices.get(&id)
-            && let Some(index) = picks.iter().position(|pick| &pick.selector == selector)
-        {
-            let object = picks[index].object;
-            candidates.retain(|&id| id == object);
-            announced = Some(index);
-        }
-        let Some(default) = candidates.get(..n).map(<[_]>::to_vec) else {
-            return Ok(Err(PayError::Unpayable));
-        };
-        // CR 601.2h. Only what leaves the rest of the cost payable.
-        let Some(casting::Usable {
-            listed: candidates,
-            first: default,
-        }) = usable(self, p, item, candidates, default)
-        else {
-            return Ok(Err(PayError::Unpayable));
-        };
-        if let Some(index) = announced
-            && let Some(picks) = self.play.announced_sacrifices.get_mut(&id)
-        {
-            picks.remove(index);
-        }
-        let objects = if n == candidates.len() {
-            candidates
-        } else {
-            let request = PendingChoiceRequest {
-                request_id: ctx.next_request_id(),
-                chooser: p,
-                choice_type: ChoiceType::SelectObjectsFromZone,
-                reason: ChoiceReason {
-                    cr: "CR 601.2h".into(),
-                    source: Some(id),
-                },
-                min: n as u64,
-                max: n as u64,
-                hidden: true,
-                reveal_to: vec![],
-                default_on_timeout: ChoiceResponse::SubmitObjectSelection { objects: default },
-                options: ChoiceOptions::Validator(ValidatorContract {
-                    min: n as u64,
-                    max: n as u64,
-                    rule: ValidatorRule::Payload,
-                }),
-                payload: ChoicePayload::SelectObjectsFromZone { candidates },
-            };
-            let answer = ctx.ask(request.clone())?;
-            request.validate(&answer).map_err(failure)?;
-            let ChoiceResponse::SubmitObjectSelection { objects } = answer else {
-                return Err(failure("expected cost objects".into()));
-            };
-            objects
-        };
-        if sneak {
-            self.play.sneak.insert(id, self.sneak_target(objects[0]));
-        }
-        let tapped = match (&action, objects.as_slice()) {
-            (CostAction::Tap, [object]) => Some(object.get()),
-            _ => None,
-        };
-        // CR 601.2h. If the source is picked and moves, its own {T} and {Q} are paid first.
-        let mut steps = match &mut self.play.own_symbols {
-            Some(own) => own.pay_early(&action, &objects),
-            None => vec![],
-        };
-        let blighted = matches!(item, CostAST::Blight { .. }).then(|| objects[0]);
-        steps.push((action, objects));
-        let paid = self.perform_steps(ctx, p, id, source, item, steps)?;
-        // CR 701.68c–d. The keyword action finishes even if
-        // replacements changed what happened to the counters.
-        if paid.is_ok()
-            && let Some(creature) = blighted
-        {
-            crate::effects::StateHost::note_keyword_action(
-                self,
-                crate::effects::KeywordAction::Blighted {
-                    player: p,
-                    creature: Some(creature),
-                },
-            )?;
-        }
-        if paid.is_ok()
-            && let Some(object) = tapped
-        {
-            self.memories.get_mut_or_default(id).set_choice(
-                "cost.tapped",
-                crate::memory::ChoiceValue::Number(object as i64),
-            );
-        }
-        Ok(paid)
+        self.watching_library(|w| w.pay_item_steps(ctx, p, id, item))
     }
     fn pay_life(&mut self, p: PlayerId, amount: u64) -> Result<(), PayError> {
         let n = i64::try_from(amount).map_err(|_| PayError::Unpayable)?;
@@ -4515,7 +4255,7 @@ impl PayState for World {
 impl World {
     /// The object that pays the cost of `id`: the source of an ability on the stack, else the
     /// spell or permanent itself.
-    fn cost_source(&self, id: ObjectId) -> ObjectId {
+    pub(super) fn cost_source(&self, id: ObjectId) -> ObjectId {
         self.play
             .stack
             .iter()
@@ -4820,6 +4560,10 @@ impl CostHost for World {
                         }
                 );
                 if uses_up && self.play.hooks.reserved.contains(id) {
+                    return false;
+                }
+                // CR 116.2. A special action needs its card or permanent where it is.
+                if self.play.hooks.special_object == Some(*id) && moves_objects(action) {
                     return false;
                 }
                 let Some(obj) = self.object(*id) else {
@@ -5328,6 +5072,352 @@ impl World {
                 })
             })
     }
+    /// Pays one cost item and reports nothing about libraries: [`World::watching_library`] does.
+    fn pay_item_steps(
+        &mut self,
+        ctx: &mut ChoiceContext<'_>,
+        p: PlayerId,
+        id: ObjectId,
+        item: &CostAST,
+    ) -> Result<Result<ManaActivation, PayError>, Interrupt> {
+        use crate::choice::*;
+        let source = self.cost_source(id);
+        if let CostAST::TapObjects {
+            selector,
+            count: ValueExpressionAST::X,
+        } = item
+            && self.paid_power(id).is_some()
+        {
+            return self.pay_contributors(ctx, p, id, source, item, selector);
+        }
+        // CR 702.49b. The source was already revealed on announcement.
+        let ninja = self.play.sneak.contains_key(&id) && source != id;
+        if ninja
+            && matches!(
+                item,
+                CostAST::Reveal {
+                    selector: ObjectSelectorAST::Ref(fineprint_dsl::expr::ReferenceAST::SelfRef)
+                }
+            )
+        {
+            return Ok(Ok(ManaActivation::default()));
+        }
+        if matches!(item, CostAST::RemoveSelectedCounters { .. }) {
+            return self.pay_selected_counters(ctx, p, source, item);
+        }
+        // CR 701.61a. Choose a method only if both can be paid. The
+        // selected method still uses the normal set choice, own-symbol
+        // ordering, replacement and rollback paths.
+        if matches!(item, CostAST::Forage) {
+            use fineprint_dsl::expr::{PlayerSelectorAST, SelectorFilter, WordRef};
+            let in_zone = |zone, predicate| {
+                ObjectSelectorAST::Filter(SelectorFilter {
+                    zones: Some(vec![zone]),
+                    count: None,
+                    ordering: None,
+                    predicate: Some(Box::new(predicate)),
+                })
+            };
+            let exile = CostAST::ExileFromZone {
+                zone: Zone::Graveyard,
+                selector: in_zone(
+                    Zone::Graveyard,
+                    PredicateAST::OwnedBy {
+                        player: PlayerSelectorAST::Ref(ReferenceAST::Controller),
+                    },
+                ),
+                count: Some(ValueExpressionAST::Literal(3)),
+                min_total_mv: None,
+            };
+            let sacrifice = CostAST::Sacrifice {
+                selector: in_zone(
+                    Zone::Battlefield,
+                    PredicateAST::HasSubtype {
+                        value: WordRef::Name("Food".into()),
+                    },
+                ),
+                count: ValueExpressionAST::Literal(1),
+            };
+            // CR 601.2h. Only the ways that leave the rest of the cost payable.
+            let grave = self.zones.contents(ZoneId::Graveyard(p)).len() >= 3
+                && self.forage_way_is_payable(p, source, item, &exile);
+            let food = !self.foods(p).is_empty()
+                && self.forage_way_is_payable(p, source, item, &sacrifice);
+            let with_food = match (grave, food) {
+                (false, false) => return Ok(Err(PayError::Unpayable)),
+                (true, true) => {
+                    Self::payment_modes(
+                        ctx,
+                        p,
+                        id,
+                        "CR 701.61a",
+                        vec![
+                            "Exile three cards from your graveyard".into(),
+                            "Sacrifice a Food".into(),
+                        ],
+                        1,
+                    )? == [1]
+                }
+                (_, available) => available,
+            };
+            let payment = if with_food { sacrifice } else { exile };
+            self.take_way(item, &payment);
+            return self.pay_cost_item_with_choices(ctx, p, id, &payment);
+        }
+        // CR 701.59a–b. The payer can choose any set meeting the
+        // threshold, including cards beyond the minimum. Gather it all
+        // before moving any card, as for the keyword action.
+        if let CostAST::CollectEvidence { n } = item {
+            let Some(required) = self.amount(p, source, n).filter(|v| *v >= 0) else {
+                return Ok(Err(PayError::Unpayable));
+            };
+            if required == 0 {
+                return Ok(Ok(ManaActivation::default()));
+            }
+            let action = CostAction::Exile {
+                zone: Zone::Graveyard,
+            };
+            let objects = self.choose_cost_evidence(ctx, p, source, item, required)?;
+            if objects.is_empty() {
+                return Ok(Err(PayError::Unpayable));
+            }
+            return self.perform_steps(ctx, p, id, source, item, vec![(action, objects)]);
+        }
+        // CR 701.17b. The complete mill must be payable before
+        // revealing even the first card. No player chooses the cards.
+        if let CostAST::Mill { amount } = item {
+            let Some(n) = self
+                .amount(p, source, amount)
+                .and_then(|v| usize::try_from(v).ok())
+            else {
+                return Ok(Err(PayError::Unpayable));
+            };
+            if n == 0 {
+                return Ok(Ok(ManaActivation::default()));
+            }
+            let library = self.zones.contents(ZoneId::Library(p));
+            let Some(top) = library.get(..n) else {
+                return Ok(Err(PayError::Unpayable));
+            };
+            let events = top
+                .iter()
+                .map(|&object| GameEvent::ZoneChange {
+                    object,
+                    request: MoveRequest::new(ZoneKind::Graveyard),
+                    cause: ZoneChangeCause::Mill,
+                })
+                .collect();
+            crate::effects::EffectHost::emit(self, ctx, EventBatch::from_events(events))?;
+            return Ok(Ok(ManaActivation {
+                library_touching: true,
+            }));
+        }
+        let blight_selector;
+        let one = ValueExpressionAST::Literal(1);
+        let (action, selector, count) = match item {
+            CostAST::TapObjects { selector, count } => (CostAction::Tap, selector, count),
+            CostAST::Sacrifice { selector, count } => (CostAction::Sacrifice, selector, count),
+            CostAST::Discard {
+                selector,
+                count,
+                random,
+            } if *random != Some(true) => (CostAction::Discard { random: false }, selector, count),
+            CostAST::ExileFromZone {
+                zone,
+                selector,
+                count: Some(count),
+                min_total_mv: None,
+            } => (CostAction::Exile { zone: *zone }, selector, count),
+            CostAST::Blight { amount } => {
+                let Some(amount) = self
+                    .amount(p, source, amount)
+                    .and_then(|v| u64::try_from(v).ok())
+                else {
+                    return Ok(Err(PayError::Unpayable));
+                };
+                if amount == 0 {
+                    return Ok(Ok(ManaActivation::default()));
+                }
+                // CR 701.68b. Use the counter placement eligibility
+                // check, including control and prohibitions.
+                blight_selector = serde_json::from_value(
+                    serde_json::json!({"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"}),
+                )
+                .map_err(|e| failure(e.to_string()))?;
+                (
+                    CostAction::PutCounters {
+                        kind: "-1/-1".into(),
+                        amount,
+                    },
+                    &blight_selector,
+                    &one,
+                )
+            }
+            CostAST::PutCounters { on, kind, amount }
+            | CostAST::RemoveCounters {
+                from: on,
+                kind,
+                amount,
+            } => {
+                let Some(amount) = self
+                    .amount(p, source, amount)
+                    .and_then(|n| u64::try_from(n).ok())
+                else {
+                    return Ok(Err(PayError::Unpayable));
+                };
+                if amount == 0 {
+                    return Ok(Ok(ManaActivation::default()));
+                }
+                let action = if matches!(item, CostAST::PutCounters { .. }) {
+                    CostAction::PutCounters {
+                        kind: kind.clone(),
+                        amount,
+                    }
+                } else {
+                    CostAction::RemoveCounters {
+                        kind: kind.clone(),
+                        amount,
+                    }
+                };
+                (action, on, &one)
+            }
+            CostAST::PutInLibrary {
+                zone,
+                selector,
+                bottom,
+            } => (
+                CostAction::PutInLibrary {
+                    zone: *zone,
+                    bottom: *bottom,
+                },
+                selector,
+                &one,
+            ),
+            CostAST::ReturnToHand { selector } => (CostAction::ReturnToHand, selector, &one),
+            CostAST::ReturnManyToHand { selector, count } => {
+                (CostAction::ReturnToHand, selector, count)
+            }
+            CostAST::Behold { selector, exile } => {
+                (CostAction::Behold { exile: *exile }, selector, &one)
+            }
+            CostAST::Reveal { selector } => (CostAction::Reveal, selector, &one),
+            CostAST::RevealMany { selector, count } => (CostAction::Reveal, selector, count),
+            CostAST::Composite { costs } => {
+                return pay_composite_with_choices(self, ctx, p, id, source, costs);
+            }
+            _ => return self.pay_item_with_replacements(ctx, p, id, source, item),
+        };
+        let Some(n) = self
+            .amount(p, source, count)
+            .and_then(|n| usize::try_from(n).ok())
+        else {
+            return Ok(Err(PayError::Unpayable));
+        };
+        if n == 0 {
+            return Ok(Ok(ManaActivation::default()));
+        }
+        // In the order of the default answer.
+        let mut candidates = cost_candidates(self, p, source, &action, selector);
+        let mut announced = None;
+        let sneak = matches!(action, CostAction::ReturnToHand) && self.play.sneak.contains_key(&id);
+        if sneak && ninja {
+            candidates = self.unblocked_returns(p)
+        } else if sneak {
+            candidates.retain(|&attacker| self.sneak_target(attacker).is_some());
+        }
+        if matches!(action, CostAction::Sacrifice)
+            && let Some(picks) = self.play.announced_sacrifices.get(&id)
+            && let Some(index) = picks.iter().position(|pick| &pick.selector == selector)
+        {
+            let object = picks[index].object;
+            candidates.retain(|&id| id == object);
+            announced = Some(index);
+        }
+        let Some(default) = candidates.get(..n).map(<[_]>::to_vec) else {
+            return Ok(Err(PayError::Unpayable));
+        };
+        // CR 601.2h. Only what leaves the rest of the cost payable.
+        let Some(casting::Usable {
+            listed: candidates,
+            first: default,
+        }) = usable(self, p, item, candidates, default)
+        else {
+            return Ok(Err(PayError::Unpayable));
+        };
+        if let Some(index) = announced
+            && let Some(picks) = self.play.announced_sacrifices.get_mut(&id)
+        {
+            picks.remove(index);
+        }
+        let objects = if n == candidates.len() {
+            candidates
+        } else {
+            let request = PendingChoiceRequest {
+                request_id: ctx.next_request_id(),
+                chooser: p,
+                choice_type: ChoiceType::SelectObjectsFromZone,
+                reason: ChoiceReason {
+                    cr: "CR 601.2h".into(),
+                    source: Some(id),
+                },
+                min: n as u64,
+                max: n as u64,
+                hidden: true,
+                reveal_to: vec![],
+                default_on_timeout: ChoiceResponse::SubmitObjectSelection { objects: default },
+                options: ChoiceOptions::Validator(ValidatorContract {
+                    min: n as u64,
+                    max: n as u64,
+                    rule: ValidatorRule::Payload,
+                }),
+                payload: ChoicePayload::SelectObjectsFromZone { candidates },
+            };
+            let answer = ctx.ask(request.clone())?;
+            request.validate(&answer).map_err(failure)?;
+            let ChoiceResponse::SubmitObjectSelection { objects } = answer else {
+                return Err(failure("expected cost objects".into()));
+            };
+            objects
+        };
+        if sneak {
+            self.play.sneak.insert(id, self.sneak_target(objects[0]));
+        }
+        let tapped = match (&action, objects.as_slice()) {
+            (CostAction::Tap, [object]) => Some(object.get()),
+            _ => None,
+        };
+        // CR 601.2h. If the source is picked and moves, its own {T} and {Q} are paid first.
+        let mut steps = match &mut self.play.own_symbols {
+            Some(own) => own.pay_early(&action, &objects),
+            None => vec![],
+        };
+        let blighted = matches!(item, CostAST::Blight { .. }).then(|| objects[0]);
+        steps.push((action, objects));
+        let paid = self.perform_steps(ctx, p, id, source, item, steps)?;
+        // CR 701.68c–d. The keyword action finishes even if
+        // replacements changed what happened to the counters.
+        if paid.is_ok()
+            && let Some(creature) = blighted
+        {
+            crate::effects::StateHost::note_keyword_action(
+                self,
+                crate::effects::KeywordAction::Blighted {
+                    player: p,
+                    creature: Some(creature),
+                },
+            )?;
+        }
+        if paid.is_ok()
+            && let Some(object) = tapped
+        {
+            self.memories.get_mut_or_default(id).set_choice(
+                "cost.tapped",
+                crate::memory::ChoiceValue::Number(object as i64),
+            );
+        }
+        Ok(paid)
+    }
+
     /// Pays a cost item that asks its payer nothing, with replacements applied to what it does to
     /// objects (CR 118.11). Such an item performs at most one action of its own, as its last step,
     /// so the action can wait until the item has checked and paid the rest. If the action moves
@@ -5992,7 +6082,7 @@ impl World {
         Ok(outcome)
     }
 
-    fn resolve_mana(
+    fn resolve_mana_steps(
         &mut self,
         ctx: &mut ChoiceContext<'_>,
         p: PlayerId,
@@ -6358,6 +6448,16 @@ impl World {
         objects: &[ObjectId],
         choices: Option<&mut ChoiceContext<'_>>,
     ) -> Result<Result<ManaActivation, PayError>, Interrupt> {
+        self.watching_library(|w| w.apply_cost_batch(payer, action, objects, choices))
+    }
+
+    fn apply_cost_batch(
+        &mut self,
+        payer: PlayerId,
+        action: &CostAction,
+        objects: &[ObjectId],
+        choices: Option<&mut ChoiceContext<'_>>,
+    ) -> Result<Result<ManaActivation, PayError>, Interrupt> {
         let batch = match self.cost_batch(action, objects) {
             Ok(batch) => batch,
             Err(e) => return Ok(Err(e)),
@@ -6382,14 +6482,7 @@ impl World {
                 return Ok(Err(PayError::Unpayable));
             }
         }
-        Ok(Ok(ManaActivation {
-            library_touching: matches!(
-                action,
-                CostAction::Exile {
-                    zone: Zone::Library
-                } | CostAction::PutInLibrary { .. }
-            ),
-        }))
+        Ok(Ok(ManaActivation::default()))
     }
 
     fn cost_batch(

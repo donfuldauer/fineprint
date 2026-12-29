@@ -11,7 +11,8 @@
 //! - targets of a mode of CHOOSE_MODE, which nothing announces;
 //! - target slots with one number, of which only the last one would keep its target;
 //! - a delayed trigger with a STATE trigger, which never triggers;
-//! - a printed power or toughness that can't be worked out.
+//! - a printed power or toughness that can't be worked out;
+//! - a keyword with a special action whose cost can't be paid ([`super::specials`]).
 //!
 //! [`check_mode_counts`] keeps the work of all this in bounds (REQ-NFR-006, R12).
 //!
@@ -19,7 +20,7 @@
 //! looks at one node at a time.
 use super::replacement::{unread, unread_entry_grant};
 use crate::layers::statics::{check_printed_size, grant_too_late};
-use fineprint_dsl::ability::{ModeSetAST, StaticEffect, TargetSlotAST};
+use fineprint_dsl::ability::{KeywordInstanceAST, ModeSetAST, StaticEffect, TargetSlotAST};
 use fineprint_dsl::card::{AbilityAST, CardDefinitionDSL, CardFaceDSL};
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -42,6 +43,7 @@ pub(super) fn silent(v: &Value, installed: bool) -> Option<String> {
     }
     match map.get("op")?.as_str()? {
         "ADD_ABILITY" | "ADD_ABILITIES" => late_grant(map),
+        "ADD_KEYWORD" => granted_keyword(map),
         "CHOOSE_MODE" => mode_targets(map),
         "CREATE_DELAYED_TRIGGER" => {
             let mode = map.get("trigger")?.get("mode")?;
@@ -99,8 +101,18 @@ fn in_ability(a: &AbilityAST, installed: bool) -> Option<String> {
         AbilityAST::Spell(a) => shared(&a.targets, &a.modes),
         AbilityAST::Activated(a) => shared(&a.targets, &a.modes),
         AbilityAST::Triggered(a) => shared(&a.targets, &a.modes),
-        AbilityAST::Replacement(_) | AbilityAST::Static(_) | AbilityAST::Keyword(_) => None,
+        AbilityAST::Keyword(k) => super::specials::special_fault(k),
+        AbilityAST::Replacement(_) | AbilityAST::Static(_) => None,
     }
+}
+
+/// REQ-ING-008. A granted keyword whose special action could never be taken.
+fn granted_keyword(map: &Map<String, Value>) -> Option<String> {
+    let base = fineprint_dsl::ability::AbilityBase::new("granted");
+    let mut k = KeywordInstanceAST::new(base, map.get("keyword")?.as_str()?);
+    k.params = serde_json::from_value(map.get("params")?.clone()).ok();
+    let why = super::specials::special_fault(&k)?;
+    Some(format!("ADD_KEYWORD: {why}"))
 }
 
 /// CR 613.1. A granted static ability with an effect in a layer before the one that grants it.

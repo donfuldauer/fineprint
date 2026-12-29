@@ -79,6 +79,17 @@ pub(super) struct Hooks {
     // abilities come first (CR 601.2g), so they cannot use these up. Set only while the total
     // cost of a spell is paid: never encoded or hashed.
     pub(super) tapped_for_cost: std::collections::BTreeSet<ObjectId>,
+    // Whether the payment that is being made touched a library so far (CR 734.1); `None` outside
+    // one. Like the next two never encoded or hashed: they mean nothing between two decisions.
+    pub(super) library_touched: Option<bool>,
+    // The last mana ability activated, for a reversal that leaves it in place (CR 734.1).
+    pub(super) kept_mana: Option<std::sync::Arc<super::payments::KeptMana>>,
+    // While a payment that is not reversed happens again, the card of the reversed spell is in no
+    // zone. Nothing that only it holds may be forgotten.
+    pub(super) set_aside: bool,
+    // The object of the special action that is being paid for (CR 116.2): its cost can't move it.
+    // Never encoded or hashed, as above.
+    pub(super) special_object: Option<ObjectId>,
     pub(super) token_id: Option<String>,
     pub(super) token_copies: BTreeMap<CardId, (Option<crate::layers::CopiableValues>, bool)>,
     pub(super) shields: Vec<(EffectId, ExpiryHook)>,
@@ -103,6 +114,9 @@ impl Hooks {
         out.discard_actor = None;
         out.paid_attributes = None;
         out.activation_paid = None;
+        out.library_touched = None;
+        out.kept_mana = None;
+        out.special_object = None;
         out.skipped_statics.clear();
         out.flow.work = Default::default();
         out.flow.begin_resolution(0);
@@ -2088,7 +2102,12 @@ impl EffectHost for World {
         // even when it is affordable. Restore the scope on suspension too.
         let outer = std::mem::replace(&mut choices.paying_unless, true);
         let resolving = std::mem::replace(&mut self.play.paying_on_resolution, true);
+        // CR 601.2h, 118.3. The items are paid one by one, but the source's own {T} and {Q} belong
+        // to the whole cost, as in the cost of an activated ability.
+        let symbols = crate::casting::OwnSymbols::of(self.cost_source(source), cost.other());
+        let paying = self.play.own_symbols.replace(symbols);
         let result = optional_payment(self, choices, p, source, &cost);
+        self.play.own_symbols = paying;
         self.play.paying_on_resolution = resolving;
         choices.paying_unless = outer;
         result

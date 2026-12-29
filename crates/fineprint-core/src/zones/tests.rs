@@ -785,14 +785,18 @@ fn set_aside_and_put_back_restore_the_same_object() {
         assert_eq!(z.contents(ZoneId::Library(p(1))), rest);
         assert_eq!((z.object(top), z.object_of_card(c(4))), (None, None));
         assert!(!z.all_object_ids().contains(&top));
-        // Only a library card that is there can be set aside.
+        // Only a card that is there can be set aside.
         let without = z.clone();
         assert_eq!(z.set_aside(top), None);
-        assert_eq!(z.set_aside(hand), None);
+        assert_eq!(z, without);
+        // From the hand too, and as the same object.
+        let record_of_hand = z.set_aside(hand).unwrap();
+        assert!(z.contents(ZoneId::Hand(p(1))).is_empty());
+        z.put_back(record_of_hand, Position::Top);
         assert_eq!(z, without);
 
         let mut changed = z.clone();
-        z.put_back(record);
+        z.put_back(record, Position::Top);
         assert_eq!(z, original);
         assert_eq!(encode_to_vec(&z), bytes);
         assert_eq!(ids.last_issued(), 5);
@@ -800,7 +804,7 @@ fn set_aside_and_put_back_restore_the_same_object() {
         changed
             .move_object(&mut ids, rest[0], req(ZoneKind::Graveyard))
             .unwrap();
-        changed.put_back(record);
+        changed.put_back(record, Position::Top);
         let library = changed.contents(ZoneId::Library(p(1)));
         assert_eq!(library, [top, rest[1], rest[2]]);
         assert_eq!(changed.object(top), original.object(top));

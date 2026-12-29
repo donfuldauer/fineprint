@@ -761,7 +761,7 @@ impl World {
         if symbols(&nodes).any(is_x) {
             let mana = self.x_capacity(req.caster, &nodes);
             let discounts = self
-                .spell_stages(req, req.object)
+                .proposed_stages(req)
                 .reductions
                 .iter()
                 .flat_map(|r| symbols(r.modification.cost.as_deref().unwrap_or_default()))

@@ -47,6 +47,15 @@ impl Reported {
 
 impl World {
     pub(super) fn publish(&mut self, event: Event) {
+        // CR 734.1. Revealing a card from a library is not reversed.
+        if let Event::CardRevealed { object } = event
+            && self
+                .zones
+                .object(object)
+                .is_some_and(|o| o.zone.kind() == crate::zones::ZoneKind::Library)
+        {
+            self.note_library_touched();
+        }
         self.play.domain.push((self.events.log().len(), event));
     }
 }

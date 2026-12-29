@@ -34,6 +34,7 @@ mod announced;
 pub(crate) use activated_keywords::names_activated_keyword;
 pub(crate) use inline_tokens::check_inline_tokens;
 pub(crate) use keyword_grants::unplayable_keyword;
+pub(crate) use payments::check_cost_sizes;
 pub(crate) use silent_shapes::check_mode_counts;
 mod awaken;
 mod carnival;
@@ -909,56 +910,9 @@ impl Transactional for World {
     }
 
     fn carry_durable(mut restored: Self, before: &Self, after: &Self) -> Self {
-        // CR 734.1. Carry only the committed activation into the restored
+        // CR 734.1. Carry only the committed payment into the restored
         // world, independent of reversible payments made before it.
-        use crate::casting::PayState;
-        // The spell was on the stack meanwhile, not on top of the library it was cast from:
-        // nothing the activation does may find it there.
-        let cast = restored.zones.players().into_iter().find_map(|p| {
-            let top = *restored.library(p).first()?;
-            let card = restored.zones.object(top)?.card;
-            let now = before.zones.object(before.zones.object_of_card(card)?)?;
-            if now.zone != ZoneId::Stack {
-                return None;
-            }
-            let record = restored.zones.set_aside(top)?;
-            Some((record, p, restored.library_state(p)))
-        });
-        for ((id, name), uses) in &after.play.used_game {
-            if before
-                .play
-                .used_game
-                .get(&(*id, name.clone()))
-                .copied()
-                .unwrap_or_default()
-                < *uses
-                && let Some(perm) = before.permanents.get(*id)
-                && restored
-                    .activate_mana_ability(
-                        perm.controller(),
-                        *id,
-                        &restored.ability_with_uses(*id, name).0,
-                    )
-                    .is_err()
-            {
-                restored.play.error = Some(failure(
-                    "durable mana activation could not be restored".into(),
-                ));
-            }
-        }
-        if let Some((record, p, unchanged)) = cast {
-            let changed = restored.library_state(p) != unchanged;
-            restored.zones.put_back(record);
-            // The card shifted every position that was learned without it.
-            if changed
-                && let Err(e) = restored
-                    .play
-                    .knowledge
-                    .on_library_changed(&restored.zones, p)
-            {
-                restored.play.error = Some(failure(format!("reversed cast: {e:?}")));
-            }
-        }
+        restored.carry_payment(before, after);
         restored
     }
 }

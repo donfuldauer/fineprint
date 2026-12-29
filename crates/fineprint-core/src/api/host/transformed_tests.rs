@@ -902,12 +902,12 @@ fn req_obj_002_defined_double_faced_token_uses_its_front_face() {
     }
 }
 
-/// REQ-CAST-001; CR 702.146a, 702.162a, 712.8c, 712.8d: an alternative cost that casts a card
-/// transformed is offered only as printed on that card's front face. One that another object
-/// grants, as the keyword or as the rule, is not offered at all, so no such cast can show the
-/// front face.
+/// REQ-CAST-001 (#396); CR 118.9, 702.146a, 702.162a, 712.8c, 712.8d: an alternative cost that casts
+/// a card transformed is offered for the back face alone, whether it is printed or another object
+/// grants it, as the keyword or as the rule. No such cast can show the front face. A static
+/// ability that grants the keyword to cards outside the battlefield is refused, so it does nothing.
 #[test]
-fn req_cast_001_granted_transformed_costs_are_not_offered() {
+fn req_cast_001_granted_transformed_costs_cast_the_back_face() {
     let cost = json!([{"cost":"PAY_LIFE","amount":{"LITERAL":2}}]);
     for (keyword, zone, zone_name, mark) in [
         ("DISTURB", ZoneKind::Graveyard, "GRAVEYARD", "TRANSFORMED"),
@@ -956,8 +956,6 @@ fn req_cast_001_granted_transformed_costs_are_not_offered() {
                     &mut w,
                 );
             }
-            // A resolved effect gives the card the keyword and the rule is in force, yet costs are
-            // read from the printed face. A static ability changes only permanents.
             w.play.rules = w.live_rules().expect("rules");
             let view = InterpEnv::object(&w, id).expect("card");
             let has = view
@@ -980,7 +978,7 @@ fn req_cast_001_granted_transformed_costs_are_not_offered() {
                 .filter(|c| c.object == id && c.cast_mode == keyword)
                 .map(|c| c.face_index)
                 .collect();
-            let expected: &[u32] = if how == "printed" { &[1] } else { &[] };
+            let expected: &[u32] = if how == "static" { &[] } else { &[1] };
             assert_eq!(offered, expected, "{keyword} {how}");
         }
     }

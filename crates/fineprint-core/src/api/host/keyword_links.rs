@@ -336,7 +336,7 @@ impl World {
     /// has gone, and no ability of it is waiting or on the stack (CR 113.7a). Cards that left
     /// exile stop counting.
     pub(super) fn prune_keyword_links(&mut self) {
-        if self.play.links.is_empty() {
+        if self.play.links.is_empty() || self.play.hooks.set_aside {
             return;
         }
         let mut links = std::mem::take(&mut self.play.links);

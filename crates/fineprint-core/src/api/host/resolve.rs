@@ -366,7 +366,8 @@ impl World {
         let mut out = Script::default();
         let mut awakened = false;
         if let Some(face) = self.request_face(req) {
-            for a in &face.abilities {
+            let granted = self.granted_mode_abilities(req);
+            for a in face.abilities.iter().chain(&granted) {
                 match (a, &req.kind) {
                     (AbilityAST::Spell(a), CastKind::Spell { .. }) => {
                         out.slots.extend(a.targets.clone().unwrap_or_default());
@@ -2731,10 +2732,7 @@ impl ResolveState for World {
             .map(|h| self.cost_entry_counters(id, controller, h))
             .transpose()?
             .unwrap_or_default();
-        let warp_grant = history
-            .as_ref()
-            .filter(|h| crate::keywords::was_cast_with(h, "warp"))
-            .and_then(|_| self.granted_warp(id));
+        let grant = history.as_ref().and_then(|h| self.kept_granted_cost(id, h));
         let new = self.resolve_permanent_entry(&entry, controller, mode)?;
         if self.zones.object(new).is_some_and(|o| o.face_down) {
             self.pop_entry(id);
@@ -2752,7 +2750,7 @@ impl ResolveState for World {
         if let Some(h) = history
             && self.permanents.get(new).is_some()
         {
-            self.spell_cost_entry(choices, new, controller, &h, counters, warp_grant)?;
+            self.spell_cost_entry(choices, new, controller, &h, counters, grant)?;
         }
         if self.play.cleanup_spells.contains(&id) && self.permanents.get(new).is_some() {
             // CR 307.5a, 603.7, 514.3a. The current controller must sacrifice
