@@ -22,6 +22,8 @@ mod cohort;
 pub(super) use cohort::valid_extra_tokens;
 mod sba;
 pub(super) use sba::LiveRedirects;
+mod shared_rules;
+use shared_rules::SharedRules;
 mod unread;
 pub(super) use unread::{unread, unread_entry_grant};
 
@@ -29,6 +31,8 @@ struct MoveChanges<'a> {
     by: Option<PlayerId>,
     counters: Option<(String, i64)>,
     shuffles: &'a mut Vec<PlayerId>,
+    /// Forgotten before anything changes the match.
+    shared: &'a mut SharedRules,
 }
 
 #[derive(Clone)]
@@ -1210,7 +1214,12 @@ impl World {
         let leader = self.is_leader(id) && self.parts(id).len() == 1;
         // A card that replaces its own move can function in its old zone,
         // even in a hand or library. Do not scan unrelated hidden cards.
-        let rules = self.rules_for_entrant(EventKind::ZoneChange, Some(id), false);
+        let rules = if matches!(object.zone, ZoneId::Battlefield | ZoneId::Stack) {
+            changes.shared.zone_change(self)
+        } else {
+            self.rules_for_entrant(EventKind::ZoneChange, Some(id), false)
+                .into()
+        };
         let mut disclosed = false;
         let mut used = BTreeSet::new();
         let mut declined = BTreeSet::new();
@@ -1298,6 +1307,7 @@ impl World {
                 effects.push("Command zone return".into());
                 let index = choose_replacement(choices, &event, player, effects)?;
                 if index == pool.len() {
+                    changes.shared.forget();
                     let next = self.command_redirect(choices, id, request)?;
                     if next.to == request.to {
                         refused.insert(id, request.to);
@@ -1322,6 +1332,7 @@ impl World {
                 match r.ability.replace_with.as_slice() {
                     [ReplacementOp::Skip] => return Ok(None),
                     [ReplacementOp::Instead { instructions }] => {
+                        changes.shared.forget();
                         self.run_instead(choices, r, instructions)?;
                         return Ok(None);
                     }
@@ -1333,6 +1344,7 @@ impl World {
                 let to = match crate::effects::destination("MODIFY_EVENT", *to) {
                     Ok(to) => to,
                     Err(why) => {
+                        changes.shared.forget();
                         self.report_definition(
                             &r.fault(&format!("unsupported destination: {why}")),
                         );
@@ -1342,6 +1354,7 @@ impl World {
                 if r.reveal_and_shuffle() {
                     // CR 701.20d, 701.24c. The reveal precedes the move.
                     // Shuffle even if another replacement changes it.
+                    changes.shared.forget();
                     self.show_action_object(id)?;
                     changes.shuffles.push(object.owner);
                     disclosed = true;
@@ -1367,6 +1380,7 @@ impl World {
             }
         }
         if disclosed && matches!(object.zone, ZoneId::Hand(_)) && request.to == ZoneKind::Library {
+            changes.shared.forget();
             self.play.hooks.revealed_shuffles.insert(id);
         }
         Ok(Some(request))
@@ -1819,36 +1833,6 @@ impl World {
         Ok(())
     }
 
-    /// Whether something replaces the destruction `event`, proposed for `instance`, so that the
-    /// live zone-change abilities must not be applied to the move it contains.
-    fn destruction_replaced(
-        &self,
-        event: &GameEvent,
-        instance: &EventInstance,
-    ) -> Result<bool, Interrupt> {
-        if !matches!(
-            event,
-            GameEvent::ZoneChange {
-                cause: ZoneChangeCause::Destroy,
-                ..
-            }
-        ) || self.rules_for(EventKind::ZoneChange).is_empty()
-        {
-            return Ok(false);
-        }
-        let mut registry = self.replacements.clone();
-        self.destruction_effects(&mut registry)?;
-        if registry.is_empty() {
-            return Ok(false);
-        }
-        // "Can't be regenerated" marks the shields as applied (CR 614.5, 701.19c).
-        let proposed =
-            EventInstance::new(event.clone()).with_applied(instance.applied_effects().clone());
-        Ok(self.clone().with_context(|ctx| {
-            crate::replacement::destruction_is_replaced(ctx, &mut registry, &proposed)
-        }))
-    }
-
     // CR 614.6 and CR 616.1. Rewrite proposed events before the common
     // prevention and replacement bus snapshots simultaneous departures.
     pub(super) fn apply_live_replacements(
@@ -1878,7 +1862,12 @@ impl World {
                 if live.contains_key(object) && w.zones.object(*object).is_none())
         };
         let mut events = Vec::new();
-        for instance in batch.events() {
+        let mut shared = SharedRules::default();
+        for (position, instance) in batch.events().iter().enumerate() {
+            // Only the judging of a move keeps track of what it changes.
+            if !matches!(instance.event(), GameEvent::ZoneChange { .. }) {
+                shared.forget();
+            }
             if gone(self, instance.event()) || !self.permits_counter_event(instance.event()) {
                 continue;
             }
@@ -1895,7 +1884,7 @@ impl World {
                 other => vec![other.clone()],
             };
             for mut e in proposed {
-                let saved = self.destruction_replaced(&e, instance)?;
+                let saved = shared.destruction_replaced(self, batch.events(), position)?;
                 match &mut e {
                     // CR 616.1g, 701.8a. The move is contained in the destruction, which the bus
                     // replaces, so nothing applies to the move.
@@ -1909,6 +1898,7 @@ impl World {
                             by: discard_by,
                             counters: None,
                             shuffles,
+                            shared: &mut shared,
                         };
                         let Some(updated) =
                             self.redirect(c, *object, *request, *cause, refused, &mut changes)?
@@ -1916,6 +1906,11 @@ impl World {
                             continue;
                         };
                         *request = updated;
+                        // CR 903.9b. The parts of a merged leader; an entry is planned with its
+                        // own costs and choices.
+                        if request.to == ZoneKind::Battlefield || self.is_leader(*object) {
+                            changes.shared.forget();
+                        }
                         self.component_returns(c, *object, request.to)?;
                         if request.to == ZoneKind::Battlefield
                             && !request.face_down
@@ -1951,6 +1946,7 @@ impl World {
                                         by: None,
                                         counters: None,
                                         shuffles,
+                                        shared: &mut shared,
                                     },
                                 )?
                                 else {
