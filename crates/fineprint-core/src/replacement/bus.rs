@@ -593,7 +593,45 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
         {
             self.fresh = Some(refresh.refresh(&*self.ctx));
         }
-        let plan = self.resolve_batch(events, sba, depth)?;
+        // CR 614.6, 616.1f. Only the current placement is capped.
+        // Later instructions and child events use their own constraints.
+        let ceiling = self.registry.counter_ceiling.take();
+        let mut plan = self.resolve_batch(events, sba, depth)?;
+        if let Some((limited, mut rooms)) = ceiling {
+            plan.events.retain_mut(|(instance, _)| {
+                let GameEvent::AddCounters {
+                    target,
+                    kind,
+                    amount,
+                } = instance.event()
+                else {
+                    return true;
+                };
+                if kind != &limited {
+                    return true;
+                }
+                let Some(room) = rooms.get_mut(target) else {
+                    return true;
+                };
+                let allowed = (*amount).min(*room);
+                if allowed <= 0 {
+                    return false;
+                }
+                *room -= allowed;
+                if allowed != *amount {
+                    *instance = EventInstance::new(GameEvent::AddCounters {
+                        target: *target,
+                        kind: kind.clone(),
+                        amount: allowed,
+                    })
+                    .with_applied(instance.applied_effects().clone());
+                }
+                true
+            });
+        }
+        // CR 615.5. Follow-up damage is a separate event even if its
+        // source and combat status are identical to the original damage.
+        self.registry.initial_unpreventable = false;
         self.check_creations(&plan.events)?;
         self.execute(plan.events)?;
         if plan.after.is_empty() {
@@ -1092,7 +1130,8 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
             .iter()
             .filter(|e| !self.skipped.contains(&e.id))
             .filter(|e| !member.refused.contains_key(&e.id))
-            .filter(|e| e.overrides_614_5 || !member.applied.contains(e.id))
+            .filter(|e| !member.applied.contains(e.id)
+                || (e.overrides_614_5 && !(matches!(e.action, Action::Prevent{..}) && self.unpreventable(event))))
             .filter(|e| {
                 // CR 614.9: discard invalid redirections before asking for
                 // replacement order. Recheck both ends on every rewrite.
@@ -1126,6 +1165,9 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
                 // CR 701.8c, 616.1g: it replaces the destruction, wherever another effect
                 // already sends the object.
                 use crate::events::ZoneChangeCause::{Destroy, StateBasedDestroy};
+                if self.registry.blocked_regeneration.contains(&e.id) {
+                    return false;
+                }
                 if e.description == crate::effects::REGENERATION_SHIELD
                     && e.matcher.cause == Some(Destroy)
                     && let GameEvent::ZoneChange {
@@ -1146,9 +1188,32 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
                 }
             })
             .filter(|e| {
-                self.registry.damage_sources.get(&e.id).is_none_or(|allowed|
-                matches!(event,GameEvent::Damage{source:Some(s),..} if allowed.contains(s))
-            )
+                if self.registry.gain_only.contains(&e.id) {
+                    return matches!(event,GameEvent::LifeChange{delta,..} if *delta>0);
+                }
+                let GameEvent::Damage {
+                    source,
+                    target,
+                    amount,
+                    ..
+                } = event
+                else {
+                    return true;
+                };
+                self.registry
+                    .damage_targets
+                    .get(&e.id)
+                    .is_none_or(|allowed| allowed.contains(target))
+                    && self
+                        .registry
+                        .damage_sources
+                        .get(&e.id)
+                        .is_none_or(|allowed| source.is_some_and(|id| allowed.contains(&id)))
+                    && self
+                        .registry
+                        .per_event
+                        .get(&e.id)
+                        .is_none_or(|limit| limit.prevented(*amount) > 0)
             })
             .collect();
         // CR 616.1g, 701.8a: the move into the graveyard is contained in the destruction, so an
@@ -1352,7 +1417,10 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
             else {
                 continue;
             };
-            if *amount <= 0 || !self.matches(&matcher, event) {
+            if *amount <= 0
+                || (matches!(effect.action, Action::Prevent { .. }) && self.unpreventable(event))
+                || !self.matches(&matcher, event)
+            {
                 continue;
             }
             let entry = caps.entry(*source).or_insert(0);
@@ -1641,6 +1709,7 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
             }
             let effect = self.effect(chosen)?;
             if matches!(effect.shield, Some(Shield::Pool(_)))
+                && (!matches!(effect.action, Action::Prevent { .. }) || !self.unpreventable(&event))
                 && !members[i].allocated.contains(&chosen)
             {
                 // CR 615.7: wait for the allocation on the batch's current damage.
@@ -1649,6 +1718,11 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
             }
             self.apply_and_record(&mut members[i], i, &effect, queue)?;
         }
+    }
+
+    fn unpreventable(&self, event: &GameEvent) -> bool {
+        matches!(event,GameEvent::Damage{source,combat,..}
+            if self.registry.initial_unpreventable || self.registry.unpreventable.contains(&(*source,*combat)))
     }
 
     /// Applies `effect` to `member`, consumes its shield and records the application.
@@ -1660,8 +1734,14 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
         queue: &mut Queue,
     ) -> Result<(), BusError> {
         let mut pool = pool_of(effect);
+        // CR 615.12. The prevention effect still applies for secondary
+        // instructions but does not spend a use or reduce the shield.
+        let preserve = matches!(effect.action, Action::Prevent { .. })
+            && member.event.as_ref().is_some_and(|e| self.unpreventable(e));
         self.apply(member, index, effect, &mut pool, queue, true)?;
-        self.consume(effect, pool);
+        if !preserve {
+            self.consume(effect, pool);
+        }
         self.report.applications.push(effect.id);
         Ok(())
     }
@@ -1786,7 +1866,15 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
                     *request = crate::zones::MoveRequest::new(request.to);
                 }
             }
-            Action::Skip => member.event = None,
+            Action::Skip => {
+                if children && let GameEvent::Damage { target, amount, .. } = event {
+                    // CR 614.6. A replacement is not prevention. It also
+                    // handles unpreventable damage without increasing the
+                    // batch's prevented total.
+                    self.registry.record_damage(effect.id, *target, *amount);
+                }
+                member.event = None;
+            }
             Action::Instead(events) => {
                 // CR 614.6: the modified event replaces the event; CR 614.5: it keeps the
                 // replaced event's applied effects, this one included.
@@ -1810,7 +1898,20 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
             Action::Prevent { then } => {
                 // CR 615.6: prevented damage never happens. CR 615.7: a pool prevents up to
                 // what is left of it (and of the chooser's allotment for the source).
-                if let GameEvent::Damage { source, amount, .. } = event {
+                if children
+                    && self.unpreventable(event)
+                    && let GameEvent::Damage { target, .. } = event
+                {
+                    self.registry.record_damage(effect.id, *target, 0);
+                }
+                if !self.unpreventable(event)
+                    && let GameEvent::Damage {
+                        source,
+                        target,
+                        amount,
+                        ..
+                    } = event
+                {
                     let available = (*amount).max(0);
                     let allotment = match source {
                         Some(s) => self.allotments.get_mut(&(effect.id, member.chooser, *s)),
@@ -1826,8 +1927,18 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
                             *n -= p;
                             p
                         }
-                        None => available,
+                        // CR 615.10. An amount on a static ability is
+                        // independent for simultaneous events, even with
+                        // the very same damage source and recipient.
+                        None => self
+                            .registry
+                            .per_event
+                            .get(&effect.id)
+                            .map_or(available, |allowance| allowance.prevented(available)),
                     };
+                    if children {
+                        self.registry.record_damage(effect.id, *target, prevented);
+                    }
                     *amount -= prevented;
                     self.report.prevented = self.report.prevented.saturating_add(prevented);
                     if *amount <= 0 {

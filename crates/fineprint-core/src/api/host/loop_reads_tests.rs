@@ -137,10 +137,12 @@ fn req_loop_001_predicates_that_read() {
         wascast {"pred":"WAS_CAST"}
         damage_turn {"pred":"DAMAGE_THIS_TURN","role":"RECEIVED"}
         sameas {"pred":"SAME_AS","ref":"CHOSEN","key":"k"}
+        shares {"pred":"SHARES","attr":"COLOR","with":{"ref":"CHOSEN","key":"k"}}
     "#;
     fixed(f, true, table);
     let table = r#"
         sameas {"pred":"SAME_AS","ref":"SELF"}
+        shares {"pred":"SHARES","attr":"CARD_TYPE","with":{"ref":"SELF"}}
         keyword {"pred":"HAS_KEYWORD","keyword":"FLYING"}
         designation {"pred":"HAS_DESIGNATION","kind":"charge"}
         text {"pred":"TEXT_TOKEN_MATCH","textToken":"t","value":"charge"}
@@ -317,6 +319,7 @@ fn req_loop_001_instructions_that_read() {
         put_objects {"op":"PUT_COUNTERS","objects":@,"kind":"z","count":<1>}
         remove_objects {"op":"REMOVE_COUNTERS","objects":@,"kind":"z","count":<1>}
         move_objects {"op":"MOVE","objects":@,"toZone":"EXILE"}
+        move_host {"op":"MOVE","objects":<me>,"toZone":"BATTLEFIELD","attachedTo":@}
         damage_source {"op":"DEAL_DAMAGE","source":@,"recipients":<me>,"amount":<1>}
         damage_recipients {"op":"DEAL_DAMAGE","source":<me>,"recipients":@,"amount":<1>}
         destroy_objects {"op":"DESTROY","objects":@}

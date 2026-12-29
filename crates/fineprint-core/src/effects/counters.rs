@@ -3,7 +3,7 @@
 // https://mozilla.org/MPL/2.0/.
 
 //! The counter family of effect instructions (REQ-DSL-010, REQ-SUB-002, SRS §14.4.5, §10.2):
-//! PUT_COUNTERS, REMOVE_COUNTERS, MOVE_COUNTERS and PROLIFERATE, the registration of the
+//! PUT_COUNTERS, REMOVE_COUNTERS, MOVE_COUNTERS, COPY_COUNTERS and PROLIFERATE, the registration of the
 //! counter-backed replacement effects (shield, stun and finality counters) and the resolution
 //! of the rad-counter trigger.
 //!
@@ -25,8 +25,8 @@ use super::{
 };
 use crate::choice::definition_errors;
 use crate::choice::{
-    ChoiceContext, ChoiceReason, ChoiceResponse, Generated, Interrupt, ResolvedCandidates,
-    ResolvedChoice, generate_request,
+    ChoiceContext, ChoiceReason, ChoiceResponse, ChoiceTarget, Generated, Interrupt,
+    ResolvedCandidates, ResolvedChoice, generate_request,
 };
 use crate::events::{CounterTarget, EventBatch, GameEvent, Outcome, ZoneChangeCause};
 use crate::interp::{EvalContext, Referent, resolve_reference, select_objects};
@@ -43,7 +43,7 @@ const FINALITY: &str = "finality";
 const RAD: &str = "rad";
 
 /// Runs one instruction of the counter family (REQ-DSL-010, REQ-DSL-011, REQ-SUB-002,
-/// REQ-EVENT-001): PUT_COUNTERS, REMOVE_COUNTERS, MOVE_COUNTERS and PROLIFERATE.
+/// REQ-EVENT-001): PUT_COUNTERS, REMOVE_COUNTERS, MOVE_COUNTERS, COPY_COUNTERS and PROLIFERATE.
 ///
 /// Every change goes through [`EffectHost::emit`] (the replacement and prevention bus); choices
 /// follow the instruction's `ChoiceSpec` (CR 608.2d) and are asked before the events that
@@ -73,17 +73,42 @@ fn dispatch<H: TokenHost>(
 ) -> Result<(), Interrupt> {
     match instruction {
         Instruction::PutCounters {
-            maximum_total: _,
-            divided: _,
+            maximum_total,
+            divided,
             objects,
             kind,
             count,
-        } => put_counters(host, choices, ctx, objects, kind, count),
+        } => {
+            if *divided == Some(true) {
+                divide_counters(host, choices, ctx, objects, kind, count)
+            } else {
+                put_counters(host, choices, ctx, objects, kind, count, *maximum_total)
+            }
+        }
         Instruction::RemoveCounters {
             objects,
             kind,
             count,
         } => remove_counters(host, choices, ctx, objects, kind, count),
+        Instruction::RemoveSelectedCounters {
+            objects,
+            kind,
+            count,
+            up_to,
+        } => remove_selected(
+            host,
+            choices,
+            ctx,
+            objects,
+            kind.as_deref(),
+            count.as_ref(),
+            *up_to == Some(true),
+        ),
+        Instruction::CopyCounters {
+            from,
+            objects,
+            kind,
+        } => copy_counters(host, choices, ctx, from.as_ref(), objects, kind.as_deref()),
         Instruction::MoveCounters {
             from,
             to,
@@ -339,6 +364,7 @@ fn put_counters<H: TokenHost>(
     objects: &ObjectSelectorAST,
     kind: &str,
     count: &ValueExpressionAST,
+    maximum_total: Option<u32>,
 ) -> Result<(), Interrupt> {
     use fineprint_dsl::expr::{Direction, OrderKey, Ordering};
     let n = value_of(host, ctx, count)?;
@@ -390,15 +416,30 @@ fn put_counters<H: TokenHost>(
     if targets.is_empty() {
         return Ok(());
     }
-    let events = targets
-        .iter()
-        .map(|t| GameEvent::AddCounters {
-            target: *t,
-            kind: kind.to_owned(),
-            amount: n,
-        })
-        .collect();
-    emit_events(host, choices, events)?;
+    // CR 101.2, 609.3. No amount in excess of the ceiling is
+    // proposed. Recheck the same room after all replacements.
+    let mut rooms = std::collections::BTreeMap::new();
+    let mut events = Vec::with_capacity(targets.len());
+    for &target in &targets {
+        let mut amount = n;
+        if let Some(limit) = maximum_total {
+            let room = (i64::from(limit) - held(host, target, kind)).max(0);
+            rooms.insert(target, room);
+            amount = amount.min(room);
+        }
+        if amount > 0 {
+            events.push(GameEvent::AddCounters {
+                target,
+                kind: kind.to_owned(),
+                amount,
+            });
+        }
+    }
+    let ceiling = maximum_total.map(|_| (kind.to_owned(), rooms));
+    let prior = std::mem::replace(&mut host.registry_mut().counter_ceiling, ceiling);
+    let result = emit_events(host, choices, events);
+    host.registry_mut().counter_ceiling = prior;
+    result?;
     for t in targets {
         if let CounterTarget::Object(o) = t
             && host.zones().object(o).is_some()
@@ -407,6 +448,282 @@ fn put_counters<H: TokenHost>(
             ensure_counter_rules(host, o, kind)?;
         }
     }
+    Ok(())
+}
+
+/// CR 601.2d, 608.2b. Illegal targets are already absent from the
+/// announced shares. Apply the rest in one batch without redistribution.
+pub(crate) fn announced_counters<H: TokenHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    kind: &str,
+    shares: Vec<(ChoiceTarget, u64)>,
+) -> Result<(), Interrupt> {
+    let mut events = Vec::with_capacity(shares.len());
+    let mut recipients = Vec::new();
+    for (recipient, share) in shares {
+        let target = match recipient {
+            ChoiceTarget::Object(id) => {
+                recipients.push(id);
+                CounterTarget::Object(id)
+            }
+            ChoiceTarget::Player(player) => CounterTarget::Player(player),
+        };
+        let amount = i64::try_from(share).map_err(|_| failure("counter share out of range"))?;
+        events.push(GameEvent::AddCounters {
+            target,
+            kind: kind.to_owned(),
+            amount,
+        });
+    }
+    emit_events(host, choices, events)?;
+    for id in recipients {
+        if host.zones().object(id).is_some() && held(host, CounterTarget::Object(id), kind) > 0 {
+            ensure_counter_rules(host, id, kind)?;
+        }
+    }
+    Ok(())
+}
+
+/// CR 608.2d. Untargeted recipients have no division to announce.
+fn divide_counters<H: TokenHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    objects: &ObjectSelectorAST,
+    kind: &str,
+    count: &ValueExpressionAST,
+) -> Result<(), Interrupt> {
+    let total = u64::try_from(value_of(host, ctx, count)?).unwrap_or_default();
+    let recipients = counter_targets(host, ctx, objects)?
+        .into_iter()
+        .map(|t| match t {
+            CounterTarget::Object(id) => ChoiceTarget::Object(id),
+            CounterTarget::Player(p) => ChoiceTarget::Player(p),
+        })
+        .collect::<Vec<_>>();
+    if recipients.is_empty() || total < super::u64_of(recipients.len()) {
+        return Ok(());
+    }
+    let shares =
+        super::choose_division(host, choices, ctx, None, ctx.controller, total, &recipients)?;
+    announced_counters(host, choices, kind, shares)
+}
+
+/// CR 122.8, 608.2h. Copying a departed object's counters does
+/// not remove counters. Doubling reads each recipient's own amounts.
+/// Freeze all amounts before replacements or any addition can change them.
+fn copy_counters<H: TokenHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    from: Option<&ObjectSelectorAST>,
+    objects: &ObjectSelectorAST,
+    kind: Option<&str>,
+) -> Result<(), Interrupt> {
+    let shared = if let Some(source) = from {
+        let counters = match source {
+            ObjectSelectorAST::Ref(reference) => {
+                crate::interp::information_counters(env(host), ctx, reference)
+                    .map_err(interp_err)?
+            }
+            ObjectSelectorAST::Filter(_) => {
+                let selected = select_objects(env(host), ctx, source)
+                    .map_err(interp_err)?
+                    .items;
+                if let [id] = selected.as_slice() {
+                    Some(host.object_counters(*id))
+                } else {
+                    None
+                }
+            }
+        };
+        let Some(counters) = counters else {
+            return Ok(());
+        };
+        Some(counters)
+    } else {
+        None
+    };
+    let mut events = Vec::new();
+    let mut additions = Vec::new();
+    for target in counter_targets(host, ctx, objects)? {
+        let own;
+        let counts = if let Some(counts) = &shared {
+            counts
+        } else {
+            own = match target {
+                CounterTarget::Object(id) => host.object_counters(id),
+                CounterTarget::Player(player) => host.player_counters(player),
+            };
+            &own
+        };
+        for (name, &amount) in counts {
+            if amount <= 0 || kind.is_some_and(|wanted| wanted != name) {
+                continue;
+            }
+            events.push(GameEvent::AddCounters {
+                target,
+                kind: name.clone(),
+                amount,
+            });
+            if let CounterTarget::Object(id) = target {
+                additions.push((id, name.clone()));
+            }
+        }
+    }
+    emit_events(host, choices, events)?;
+    for (id, name) in additions {
+        if host.zones().object(id).is_some() && held(host, CounterTarget::Object(id), &name) > 0 {
+            ensure_counter_rules(host, id, &name)?;
+        }
+    }
+    Ok(())
+}
+
+/// A controller chooses the distribution of a removal, never a hidden
+/// object. Labels are the distinct counter kinds in deterministic order.
+fn removal_choice(
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    kind: ChoiceKind,
+    candidates: ResolvedCandidates,
+    min: u64,
+    max: u64,
+) -> Result<ChoiceResponse, Interrupt> {
+    let resolved = ResolvedChoice {
+        chooser: ctx.controller,
+        candidates,
+        min,
+        max,
+        reveal_to: Vec::new(),
+        division: None,
+        default: None,
+        reason: ChoiceReason {
+            cr: "CR 608.2d".into(),
+            source: ctx.source,
+        },
+    };
+    match generate_request(
+        choices.next_request_id(),
+        &effective_spec(None, kind),
+        resolved,
+    )? {
+        Generated::Ask(req) => choices.ask(req),
+        Generated::Random => Err(failure("unexpected random counter removal")),
+    }
+}
+
+fn removal_number(
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    min: i64,
+    max: i64,
+) -> Result<i64, Interrupt> {
+    if min == max {
+        return Ok(min);
+    }
+    let range = || failure("invalid counter removal range");
+    match removal_choice(
+        choices,
+        ctx,
+        ChoiceKind::Number,
+        ResolvedCandidates::None,
+        u64::try_from(min).map_err(|_| range())?,
+        u64::try_from(max).map_err(|_| range())?,
+    )? {
+        ChoiceResponse::SubmitChoiceValue {
+            value: crate::choice::ChoiceValue::Number(n),
+        } if (min..=max).contains(&n) => Ok(n),
+        _ => Err(range()),
+    }
+}
+
+/// REQ-DSL-010. CR 122.1, 608.2d, 608.2h, 609.3. Snapshot holdings
+/// before changing anything. Each chosen kind is consumed at most once,
+/// even for very large quantities. All removals form one event batch.
+fn remove_selected<H: TokenHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    objects: &ObjectSelectorAST,
+    kind: Option<&str>,
+    count: Option<&ValueExpressionAST>,
+    up_to: bool,
+) -> Result<(), Interrupt> {
+    let n = count
+        .map(|v| value_of(host, ctx, v))
+        .transpose()?
+        .map(|n| n.max(0));
+    let mut events = Vec::new();
+    for target in counter_targets(host, ctx, objects)? {
+        let mut held = match target {
+            CounterTarget::Object(o) => host.object_counters(o),
+            CounterTarget::Player(p) => host.player_counters(p),
+        };
+        held.retain(|key, n| *n > 0 && kind.is_none_or(|want| want == key));
+        let total = held.values().copied().fold(0i64, i64::saturating_add);
+        let mut remaining = n.unwrap_or(total).min(total);
+        if up_to {
+            remaining = removal_number(choices, ctx, 0, remaining)?;
+        }
+        if !up_to && n.is_none() || remaining == total && total != i64::MAX {
+            events.extend(
+                held.into_iter()
+                    .map(|(kind, amount)| GameEvent::RemoveCounters {
+                        target,
+                        kind,
+                        amount,
+                    }),
+            );
+            continue;
+        }
+        while remaining > 0 {
+            let kind = if held.len() == 1 {
+                held.first_key_value()
+                    .ok_or_else(|| failure("no counter kind"))?
+                    .0
+                    .clone()
+            } else {
+                let labels: Vec<_> = held.keys().cloned().collect();
+                let response = removal_choice(
+                    choices,
+                    ctx,
+                    ChoiceKind::Mode,
+                    ResolvedCandidates::Strings(labels.clone()),
+                    1,
+                    1,
+                )?;
+                let ChoiceResponse::SelectModes { modes } = response else {
+                    return Err(failure("expected a counter kind"));
+                };
+                let [slot] = modes.as_slice() else {
+                    return Err(failure("expected one counter kind"));
+                };
+                labels
+                    .get(*slot as usize)
+                    .ok_or_else(|| failure("unknown counter kind"))?
+                    .clone()
+            };
+            let available = held
+                .remove(&kind)
+                .ok_or_else(|| failure("missing counters"))?;
+            let others = held.values().copied().fold(0i64, i64::saturating_add);
+            let amount = removal_number(
+                choices,
+                ctx,
+                (remaining - others).max(1),
+                remaining.min(available),
+            )?;
+            events.push(GameEvent::RemoveCounters {
+                target,
+                kind,
+                amount,
+            });
+            remaining -= amount;
+        }
+    }
+    emit_events(host, choices, events)?;
     Ok(())
 }
 
@@ -461,7 +778,7 @@ fn move_counters<H: TokenHost>(
         return Ok(());
     };
     // CR 122.5: the first and second objects are the same object.
-    if src == dst {
+    if src == dst || !host.can_put_counter(dst, kind) {
         return Ok(());
     }
     let have = held(host, CounterTarget::Object(src), kind);

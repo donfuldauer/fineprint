@@ -1264,6 +1264,14 @@ fn req_dsl_003_history_variants() {
             r#"{"CARDS_DRAWN_THIS_TURN":{"player":{"players":"ALL_PLAYERS"}}}"#,
         ),
         (
+            "PERMANENTS_ENTERED_THIS_TURN",
+            r#"{"PERMANENTS_ENTERED_THIS_TURN":{}}"#,
+        ),
+        (
+            "PERMANENTS_ENTERED_THIS_TURN",
+            r#"{"PERMANENTS_ENTERED_THIS_TURN":{"where":{"pred":"IS_TOKEN"}}}"#,
+        ),
+        (
             "PERMANENTS_SACRIFICED_THIS_TURN",
             r#"{"PERMANENTS_SACRIFICED_THIS_TURN":{}}"#,
         ),
@@ -1302,6 +1310,8 @@ fn req_dsl_003_history_variants() {
         r#"{"SPELLS_CAST_THIS_TURN":{"player":null}}"#,
         r#"{"SPELLS_CAST_THIS_TURN":{"where":null}}"#,
         r#"{"SPELLS_CAST_THIS_TURN":{"condition":{"pred":"TAPPED"}}}"#,
+        r#"{"PERMANENTS_ENTERED_THIS_TURN":{"where":null}}"#,
+        r#"{"PERMANENTS_ENTERED_THIS_TURN":{"player":{"ref":"CONTROLLER"}}}"#,
         r#"{"PERMANENTS_SACRIFICED_THIS_TURN":{"player":{"ref":"CONTROLLER"}}}"#,
         r#"{"PERMANENTS_SACRIFICED_THIS_TURN":{"where":null}}"#,
         r#"{"CREATURES_DIED_THIS_TURN":{"player":{"ref":"CONTROLLER"}}}"#,

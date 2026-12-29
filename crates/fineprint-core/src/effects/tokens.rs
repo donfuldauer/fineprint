@@ -317,6 +317,18 @@ enum Attack {
 /// The extra effects a creation applies to its tokens: `tapped`, `attacking` and `counters`.
 #[derive(Clone, Debug, Default)]
 struct Extras {
+    /// When a named player creates the token they own it too.
+    created_by_controller: bool,
+    /// Copy tokens use an independent creator, leaving the copy source in the original scope.
+    creator: Option<PlayerSelectorAST>,
+    include_controller: bool,
+    /// The players who actually create the tokens, in APNAP order.
+    creators: Vec<PlayerId>,
+    attached_to: Option<ReferenceAST>,
+    /// Attach the source after creation. True means optional.
+    attach_source: Option<bool>,
+    attachment: Option<ObjectId>,
+    abilities: Vec<AbilityAST>,
     remember: Option<String>,
     /// The tokens join those already remembered under the key instead of replacing them.
     append: bool,
@@ -427,6 +439,58 @@ fn counters_of(what: &str, key: &str, v: &Value) -> Result<BTreeMap<String, i64>
     Ok(out)
 }
 
+/// Read the open inline specification. A quoted ability is already
+/// compiled by ingest and is subject to the ordinary strict ability decoder.
+/// Both registration and actual play use exactly this path.
+pub(crate) fn inline_template(
+    map: &BTreeMap<String, Value>,
+    mut evaluate: impl FnMut(&ValueExpressionAST) -> Result<i64, Interrupt>,
+) -> Result<(TokenSpec, Vec<AbilityAST>), Interrupt> {
+    if !map.contains_key("compiledAbilities")
+        && ["power", "toughness"]
+            .iter()
+            .all(|key| map.get(*key).is_none_or(Value::is_number))
+    {
+        return Ok((inline_spec(map)?, Vec::new()));
+    }
+    // CR 111.3, 608.2h. Freeze the two copiable values once, before
+    // creating the first token. Registration uses the same decoder
+    // without asking for a live game state.
+    let mut map = map.clone();
+    for key in ["power", "toughness"] {
+        if let Some(value) = map.get_mut(key)
+            && !value.is_number()
+        {
+            let expression = serde_json::from_value::<ValueExpressionAST>(value.take())
+                .map_err(|_| bad("CREATE_TOKEN inline", key, "an integer or value expression"))?;
+            let n = match expression {
+                ValueExpressionAST::Literal(n) => n,
+                _ => evaluate(&expression)?,
+            };
+            *value = Value::from(n);
+        }
+    }
+    let entries = map
+        .remove("compiledAbilities")
+        .map(compiled_abilities)
+        .transpose()?
+        .unwrap_or_default();
+    Ok((inline_spec(&map)?, entries))
+}
+
+fn compiled_abilities(entries: Value) -> Result<Vec<AbilityAST>, Interrupt> {
+    let abilities: Vec<AbilityAST> =
+        serde_json::from_value(entries).map_err(|_| broken("invalid compiled token abilities"))?;
+    if abilities.is_empty()
+        || abilities
+            .iter()
+            .any(|a| matches!(a, AbilityAST::Spell(_)) || a.base().text_span.is_some())
+    {
+        return Err(broken("invalid compiled token ability"));
+    }
+    Ok(abilities)
+}
+
 /// An inline token definition (CR 111.3, CR 111.4): `name`, `colors`, `supertypes`,
 /// `cardTypes` (required, non-empty), `subtypes`, `power`, `toughness`, `abilities`. Without a
 /// name, the name is the subtypes plus the word "Token" (CR 111.4).
@@ -497,12 +561,51 @@ fn modifiers_of(map: Option<&BTreeMap<String, Value>>) -> Result<Extras, Interru
     let mut extras = Extras::default();
     for (key, v) in map.into_iter().flatten() {
         match key.as_str() {
+            "createdByController" => extras.created_by_controller = bool_of(WHAT, key, v)?,
+            "includeController" => extras.include_controller = bool_of(WHAT, key, v)?,
+            "attachSource" => {
+                extras.attach_source = Some(match str_of(WHAT, key, v)?.as_str() {
+                    "REQUIRED" => false,
+                    "OPTIONAL" => true,
+                    _ => return Err(bad(WHAT, key, "REQUIRED or OPTIONAL")),
+                });
+            }
+            "attachedTo" => {
+                let reference = serde_json::from_value(v.clone())
+                    .map_err(|_| bad(WHAT, key, "one object reference"))?;
+                if !matches!(
+                    reference,
+                    ReferenceAST::SelfRef
+                        | ReferenceAST::SourceLki
+                        | ReferenceAST::Equipped
+                        | ReferenceAST::Enchanted
+                        | ReferenceAST::AttachedTo
+                        | ReferenceAST::Target { .. }
+                        | ReferenceAST::Chosen { .. }
+                        | ReferenceAST::Linked { .. }
+                        | ReferenceAST::Bound { .. }
+                        | ReferenceAST::Remembered { .. }
+                ) {
+                    return Err(bad(WHAT, key, "one object reference"));
+                }
+                extras.attached_to = Some(reference);
+            }
             "rememberAs" => extras.remember = Some(memory_key(WHAT, key, v)?),
             "tapped" => extras.tapped = bool_of(WHAT, key, v)?,
             "attacking" => extras.attacking = attack_of(WHAT, key, v)?,
             "counters" => extras.counters = counters_of(WHAT, key, v)?,
             other => return Err(unsupported(&format!("{WHAT} key `{other}`"))),
         }
+    }
+    if extras.attach_source.is_some() && extras.attached_to.is_some() {
+        return Err(bad(WHAT, "attachSource", "absent with attachedTo"));
+    }
+    if extras.include_controller && !extras.created_by_controller {
+        return Err(bad(
+            WHAT,
+            "includeController",
+            "used with createdByController",
+        ));
     }
     Ok(extras)
 }
@@ -551,6 +654,29 @@ fn exceptions_of(
             "cardTypes" => CopyException::SetCardTypes(set_of(strings_of(WHAT, key, v)?)),
             "subtypes" => CopyException::SetSubtypes(set_of(strings_of(WHAT, key, v)?)),
             "addSupertypes" => CopyException::AddSupertypes(set_of(strings_of(WHAT, key, v)?)),
+            "removeSupertypes" => {
+                let types = set_of(strings_of(WHAT, key, v)?);
+                let vocab = RulesVocabulary::bundled().map_err(|_| broken("missing vocabulary"))?;
+                if types.is_empty() || types.iter().any(|s| !vocab.supertypes.contains(s)) {
+                    return Err(broken("invalid supertype removal"));
+                }
+                CopyException::RemoveSupertypes(types)
+            }
+            "compiledAbilities" => {
+                let mut ids = BTreeSet::new();
+                for ability in compiled_abilities(v.clone())? {
+                    if !ids.insert(ability.base().ability_id.clone()) {
+                        return Err(broken("duplicate copy grant id"));
+                    }
+                    if let AbilityAST::Keyword(instance) = &ability {
+                        crate::keywords::ALL_KEYWORDS
+                            .expand(instance)
+                            .map_err(|_| broken("invalid copy keyword"))?;
+                    }
+                    out.push(CopyException::GainAbility(ability));
+                }
+                continue;
+            }
             "addCardTypes" => CopyException::AddCardTypes(set_of(strings_of(WHAT, key, v)?)),
             "addSubtypes" => CopyException::AddSubtypes(set_of(strings_of(WHAT, key, v)?)),
             "power" => CopyException::SetPower(ValueExpressionAST::Literal(int_of(WHAT, key, v)?)),
@@ -563,6 +689,24 @@ fn exceptions_of(
                     continue;
                 }
                 CopyException::SetManaCost(None)
+            }
+            "creator" => {
+                let selector: PlayerSelectorAST = serde_json::from_value(v.clone())
+                    .map_err(|_| bad(WHAT, key, "a player selector"))?;
+                if matches!(&selector,PlayerSelectorAST::Ref(reference) if !matches!(reference,
+                    ReferenceAST::Controller | ReferenceAST::Owner | ReferenceAST::ActivePlayer
+                    | ReferenceAST::DefendingPlayer | ReferenceAST::ThatPlayer | ReferenceAST::EachOpponent
+                    | ReferenceAST::Target{..} | ReferenceAST::Chosen{..} | ReferenceAST::Bound{..}
+                    | ReferenceAST::ControllerOf{..} | ReferenceAST::OwnerOf{..}))
+                {
+                    return Err(bad(WHAT, key, "a player reference"));
+                }
+                extras.creator = Some(selector);
+                continue;
+            }
+            "includeController" => {
+                extras.include_controller = bool_of(WHAT, key, v)?;
+                continue;
             }
             "attacksThisTurnIfAble" => {
                 extras.must_attack = Some(v.clone());
@@ -591,6 +735,9 @@ fn exceptions_of(
             other => return Err(unsupported(&format!("{WHAT} key `{other}`"))),
         };
         out.push(e);
+    }
+    if extras.include_controller && extras.creator.is_none() {
+        return Err(bad(WHAT, "includeController", "used with creator"));
     }
     Ok((out, extras))
 }
@@ -646,11 +793,34 @@ fn bound_player(ctx: &EvalContext, var: &str) -> Result<PlayerId, Interrupt> {
     }
 }
 
-/// Creates one token per card in one batch (CR 701.7a, CR 111.2: the controller of the
-/// instruction owns them and they
-/// enter under `controller`, `None` meaning the owner) and returns the created objects in event
+impl Extras {
+    fn owners<'a>(&'a self, ctx: &'a EvalContext) -> &'a [PlayerId] {
+        if self.creators.is_empty() {
+            std::slice::from_ref(&ctx.controller)
+        } else {
+            &self.creators
+        }
+    }
+}
+
+fn token_creators<H: TokenHost>(
+    host: &H,
+    ctx: &EvalContext,
+    selector: &PlayerSelectorAST,
+    include_controller: bool,
+) -> Result<Vec<PlayerId>, Interrupt> {
+    let mut players = super::players_of(host, ctx, selector)?;
+    if include_controller {
+        players.push(ctx.controller);
+        players = super::in_apnap_order(env(host), &players);
+    }
+    Ok(players)
+}
+
+/// Creates one token per card in one batch (CR 701.7a, CR 111.2).
+/// Tokens enter under `controller`, `None` meaning the owner. Return created objects in event
 /// order; a token a replacement stopped is not created (CR 111.5). Then the `counters` extras
-/// (one batch, token order, kinds ascending) and the `tapped` extra (one batch) follow, the
+/// (one batch, token order, kinds ascending) and any unplanned `tapped` extra (one batch) follow, the
 /// `attacking` extra is applied, and the counter-backed effects of every kind a token received
 /// are registered.
 fn create_cards<H: TokenHost>(
@@ -658,18 +828,30 @@ fn create_cards<H: TokenHost>(
     choices: &mut ChoiceContext<'_>,
     ctx: &EvalContext,
     controller: Option<PlayerId>,
-    cards: Vec<CardId>,
+    cards: Vec<(PlayerId, CardId)>,
     extras: &Extras,
 ) -> Result<Vec<ObjectId>, Interrupt> {
-    let events = cards
+    let events: Vec<_> = cards
         .into_iter()
-        .map(|card| GameEvent::CreateToken {
-            owner: ctx.controller,
+        .map(|(owner, card)| GameEvent::CreateToken {
+            owner,
             card,
             controller,
         })
         .collect();
-    let Some(report) = emit_events(host, choices, events)? else {
+    let entry = if extras.tapped && !events.is_empty() {
+        host.emit_tapped_tokens(choices, &events, extras.attachment)?
+    } else {
+        None
+    };
+    let planned = entry.is_some();
+    let report = if let Some(report) = entry {
+        report
+    } else if let Some(target) = extras.attachment {
+        host.emit_attached_tokens(choices, events, target)?
+    } else if let Some(report) = emit_events(host, choices, events)? {
+        report
+    } else {
         return Ok(Vec::new());
     };
     let created: Vec<ObjectId> = report
@@ -700,7 +882,7 @@ fn create_cards<H: TokenHost>(
         }
     }
     emit_events(host, choices, counter_events)?;
-    if extras.tapped {
+    if extras.tapped && !planned {
         let taps = present
             .iter()
             .copied()
@@ -744,10 +926,28 @@ fn create_from_spec<H: TokenHost>(
         return Ok(Vec::new());
     }
     // Before a definition or a card id is registered: a limit leaves no trace.
-    host.reserve_objects(count)?;
-    let mut cards = Vec::with_capacity(count);
-    for _ in 0..count {
-        cards.push(host.register_token_card(spec).map_err(Interrupt::Error)?);
+    let owners = extras.owners(ctx);
+    let total = count.saturating_mul(owners.len());
+    let amount = i64::try_from(total).unwrap_or(i64::MAX);
+    if amount > MAX_REPEATED_EVENTS {
+        return Err(super::above_limit(
+            crate::choice::WorkLimitKind::TokenCount,
+            "CREATE_TOKEN",
+            amount,
+        ));
+    }
+    host.reserve_objects(total)?;
+    let mut cards = Vec::with_capacity(total);
+    for owner in owners
+        .iter()
+        .flat_map(|owner| std::iter::repeat_n(*owner, count))
+    {
+        let card = if extras.abilities.is_empty() {
+            host.register_token_card(spec)
+        } else {
+            host.register_compiled_token(spec, &extras.abilities)
+        };
+        cards.push((owner, card.map_err(Interrupt::Error)?));
     }
     create_cards(host, choices, ctx, controller, cards, extras)
 }
@@ -765,20 +965,52 @@ fn create_token<H: TokenHost>(
     modifiers: Option<&BTreeMap<String, Value>>,
     controller: Option<&PlayerSelectorAST>,
 ) -> Result<(), Interrupt> {
+    let mut extras = modifiers_of(modifiers)?;
     let spec = match token {
-        TokenSource::Inline(map) => inline_spec(map)?,
+        TokenSource::Inline(map) => {
+            let (spec, abilities) = inline_template(map, |value| value_of(host, ctx, value))?;
+            extras.abilities = abilities;
+            spec
+        }
         TokenSource::Def(id) => host
             .token_definition(id)
             .ok_or_else(|| broken(format!("unknown token definition `{id}`")))?,
     };
-    let extras = modifiers_of(modifiers)?;
-    let n = token_count(host, ctx, Some(count), "CREATE_TOKEN")?;
+    let mut n = token_count(host, ctx, Some(count), "CREATE_TOKEN")?;
+    if let Some(reference) = extras.attached_to.take() {
+        if !spec.front.subtypes.iter().any(|s| s == "Aura") {
+            return Err(unsupported("attachedTo requires an Aura token"));
+        }
+        let candidates = objects_of(host, ctx, &ObjectSelectorAST::Ref(reference))?;
+        match candidates.as_slice() {
+            [id] if host
+                .zones()
+                .object(*id)
+                .is_some_and(|o| o.zone == ZoneId::Battlefield) =>
+            {
+                extras.attachment = Some(*id)
+            }
+            [] | [_] => n = 0,
+            _ => return Err(unsupported("attachedTo requires one permanent")),
+        }
+    }
     // CR 111.2: the creator owns the token; it enters under the named player's control.
-    let under = match controller {
-        Some(sel) => first_player(host, ctx, sel)?,
-        None => None,
+    let under = if extras.created_by_controller {
+        let sel = controller.ok_or_else(|| broken("createdByController requires a controller"))?;
+        extras.creators = token_creators(host, ctx, sel, extras.include_controller)?;
+        if extras.creators.is_empty() {
+            return Ok(());
+        }
+        None
+    } else if let Some(sel) = controller {
+        first_player(host, ctx, sel)?
+    } else {
+        None
     };
     let made = create_from_spec(host, choices, ctx, under, &spec, n, &extras)?;
+    if let Some(optional) = extras.attach_source {
+        host.attach_source_to_created(choices, ctx, &made, optional)?;
+    }
     if let Some(key) = extras.remember {
         host.remember_tokens(ctx.source, &key, made)
             .map_err(Interrupt::Error)?;
@@ -834,7 +1066,11 @@ fn create_copies<H: TokenHost>(
         })
         .collect();
     // Before a definition or a card id is registered: a limit leaves no trace.
-    let total = copied.len().saturating_mul(per_source);
+    let owners = extras.owners(ctx);
+    let total = copied
+        .len()
+        .saturating_mul(per_source)
+        .saturating_mul(owners.len());
     let amount = i64::try_from(total).unwrap_or(i64::MAX);
     if amount > MAX_REPEATED_EVENTS {
         return Err(super::above_limit(
@@ -845,16 +1081,18 @@ fn create_copies<H: TokenHost>(
     }
     host.reserve_objects(total)?;
     let mut cards = Vec::with_capacity(total);
-    for src in copied
-        .into_iter()
-        .flat_map(|id| std::iter::repeat_n(id, per_source))
-    {
-        // CR 707.2: the host copies the copiable values only (no counters, status, damage).
-        if let Some(card) = host
-            .copy_token_card(src, exceptions)
-            .map_err(Interrupt::Error)?
+    for &owner in owners {
+        for src in copied
+            .iter()
+            .flat_map(|id| std::iter::repeat_n(*id, per_source))
         {
-            cards.push(card);
+            // CR 707.2: the host copies the copiable values only (no counters, status, damage).
+            if let Some(card) = host
+                .copy_token_card(src, exceptions)
+                .map_err(Interrupt::Error)?
+            {
+                cards.push((owner, card));
+            }
         }
     }
     if cards.is_empty() {
@@ -875,7 +1113,13 @@ fn create_copy<H: TokenHost>(
     count: Option<&ValueExpressionAST>,
     except: Option<&BTreeMap<String, Value>>,
 ) -> Result<(), Interrupt> {
-    let (exceptions, extras) = exceptions_of(except)?;
+    let (exceptions, mut extras) = exceptions_of(except)?;
+    if let Some(selector) = &extras.creator {
+        extras.creators = token_creators(host, ctx, selector, extras.include_controller)?;
+        if extras.creators.is_empty() {
+            return Ok(());
+        }
+    }
     // CR 702.116a, 508.5: "for each opponent other than defending player".
     if extras.except_defender
         && let Some(Attack::Bound(var)) = &extras.attacking

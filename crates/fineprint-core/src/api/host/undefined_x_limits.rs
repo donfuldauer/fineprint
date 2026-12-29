@@ -44,10 +44,20 @@ fn bodies(i: &Instruction) -> Vec<&[Instruction]> {
         | FollowMove { body, .. }
         | ChooseFrom { body, .. }
         | ForEach { body, .. }
-        | Repeat { body, .. }
+        | Repeat {
+            body, with_x: None, ..
+        }
         | RepeatWhile { body, .. }
-        | May { body, .. }
-        | Unless { body, .. } => vec![body],
+        | May { body, .. } => vec![body],
+        Repeat {
+            with_x: Some(_), ..
+        }
+        | Unless {
+            cost_x: Some(_), ..
+        } => Vec::new(),
+        Unless { body, if_paid, .. } => std::iter::once(body.as_slice())
+            .chain(if_paid.as_deref())
+            .collect(),
         ChooseMode { modes, .. } => modes.iter().map(|m| m.effect.as_slice()).collect(),
         CreateDelayedTrigger { effect, .. } => vec![effect],
         ReflexiveTrigger {

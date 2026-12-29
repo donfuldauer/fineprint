@@ -134,7 +134,8 @@ impl World {
         let mut values = BTreeMap::new();
         'candidate: for id in cost_candidates(self, p, source, &CostAction::Tap, selector) {
             let Some(o) = self.object(id) else { continue };
-            let mut power = o.power;
+            let mut use_toughness = false;
+            let mut bonus = 0_i64;
             for rule in rules.applying(RuleKind::PaymentMethod, p) {
                 let params = &rule.modification.params;
                 if params.get("method").and_then(|s| s.as_str()) != Some(method(key))
@@ -145,17 +146,35 @@ impl World {
                 }
                 match params.get("action").and_then(|s| s.as_str()) {
                     Some("FORBID") => continue 'candidate,
+                    Some("ADD_POWER") => {
+                        if let Some(n) = params
+                            .get("amount")
+                            .and_then(|v| v.as_u64())
+                            .and_then(|n| u32::try_from(n).ok())
+                        {
+                            bonus = bonus.saturating_add(i64::from(n));
+                        }
+                    }
                     Some("SUBSTITUTE")
                         if params
                             .get("characteristic")
                             .is_some_and(|s| s == "TOUGHNESS") =>
                     {
-                        power = o.toughness
+                        use_toughness = true
                     }
                     _ => {}
                 }
             }
-            values.insert(id, power.unwrap_or_default());
+            // CR 609.4. The virtual increase affects only power used
+            // for this method, never substituted toughness or other actions.
+            values.insert(
+                id,
+                if use_toughness {
+                    o.toughness.unwrap_or_default()
+                } else {
+                    o.power.unwrap_or_default().saturating_add(bonus)
+                },
+            );
         }
         Ok(values)
     }
@@ -576,9 +595,7 @@ impl World {
         else {
             return Ok(());
         };
-        self.permanents
-            .set_tapped(id, true)
-            .map_err(|e| failure(format!("entry: {e:?}")))?;
+        // The entry plan already reconciled tapped status with replacements.
         let defenders = AttackHost::defending_players(self);
         let valid = match target {
             AttackTarget::Player(p) => defenders.contains(&p),
@@ -639,6 +656,74 @@ mod tests {
         w.game.set_turn_number(1);
         w.begin_turn(P1).unwrap();
         w.begin_phase(phase).unwrap();
+    }
+
+    /// REQ-DSL-014, REQ-CORE-006. CR 609.4, 702.122a, 702.171a, 702.184c.
+    #[test]
+    fn req_dsl_014_contribution_bonuses_affect_only_the_chosen_procedure() {
+        for method in ["CREW", "SADDLE"] {
+            let (mut w, source) = world(0, 1);
+            begin(&mut w, Phase::PrecombatMain);
+            face(&mut w, source).card_types = vec!["Artifact".into()];
+            let action = grant(&mut w, source, method, json!({"n":3}));
+            let id = GameStartHost::hand(&w, P1)[0];
+            creature(&mut w, id, -1);
+            let id = w
+                .move_card(id, ZoneKind::Battlefield, Some(P1), ZoneChangeCause::Other)
+                .unwrap();
+            assert!(!w.priority_actions(P1).contains(&action));
+            let bonus = |method: &str, amount: i64| {
+                json!({"type":"RULE","kind":"PAYMENT_METHOD",
+                "players":{"ref":"CONTROLLER"},"action":"ADD_POWER","method":method,"amount":amount,"creatures":{"ref":"SELF"}})
+            };
+            let station = json!({"type":"RULE","kind":"STATION_SUBSTITUTE","action":"ADD_POWER","players":{"ref":"CONTROLLER"},"amount":8,"creatures":{"ref":"SELF"}});
+            for bad in [bonus(method, 0), bonus(method, -1), bonus("UNSUPPORTED", 2)] {
+                let a = serde_json::from_value::<fineprint_dsl::ability::AbilityAST>(
+                    json!({"kind":"STATIC","abilityId":"bad","effects":[bad]}),
+                )
+                .unwrap();
+                let fineprint_dsl::ability::AbilityAST::Static(a) = a else {
+                    unreachable!()
+                };
+                assert!(crate::layers::statics::check_static(&a).is_err());
+            }
+            face(&mut w,id).abilities.push(serde_json::from_value(json!({
+                "kind":"STATIC","abilityId":"boost","effects":[station,bonus("CREW",2),bonus("CREW",2),bonus("SADDLE",3)]
+            })).unwrap());
+            w.rebuild_statics().unwrap();
+            assert_eq!(w.station_count(P1, id).unwrap(), 7);
+            assert_eq!(w.object(id).unwrap().power, Some(-1));
+            assert_eq!(w.priority_actions(P1).contains(&action), method == "CREW");
+            if method == "CREW" {
+                w.take_action(P1, &action, &mut ChoiceContext::auto_default())
+                    .unwrap();
+                assert!(w.object(id).unwrap().tapped);
+                assert_eq!(w.object(id).unwrap().power, Some(-1));
+            }
+        }
+    }
+
+    // REQ-DSL-014, REQ-CORE-006. CR 702.122a, 702.171a.
+    #[test]
+    fn req_dsl_014_crew_prohibition_does_not_restrict_saddle() {
+        for key in ["CREW", "SADDLE"] {
+            let (mut w, source) = world(0, 1);
+            begin(&mut w, Phase::PrecombatMain);
+            face(&mut w, source).card_types = vec!["Artifact".into()];
+            let action = grant(&mut w, source, key, json!({"n":2}));
+            let id = GameStartHost::hand(&w, P1)[0];
+            creature(&mut w, id, 3);
+            let id = w
+                .move_card(id, ZoneKind::Battlefield, Some(P1), ZoneChangeCause::Other)
+                .unwrap();
+            assert!(w.priority_actions(P1).contains(&action));
+            face(&mut w,id).abilities.push(serde_json::from_value(json!({
+                "kind":"STATIC","abilityId":"crew.forbid","effects":[{"type":"RULE","kind":"PAYMENT_METHOD",
+                "players":{"players":"ALL_PLAYERS"},"method":"CREW","action":"FORBID","creatures":{"ref":"SELF"}}]
+            })).unwrap());
+            w.rebuild_statics().unwrap();
+            assert_eq!(w.priority_actions(P1).contains(&action), key == "SADDLE");
+        }
     }
 
     // REQ-DSL-014, REQ-EVENT-002. CR 702.122a–e, 702.171a–c, 107.1b.

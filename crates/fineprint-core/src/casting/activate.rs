@@ -55,7 +55,7 @@ use fineprint_dsl::expr::{ObjectSelectorAST, ValueExpressionAST, Zone};
 use super::{
     AnnounceOutcome, CastKind, CastRequest, CastState, CastStep, CostBasis, LockedCost,
     ManaActivation, ManaComponent, ManaPart, PayError, PayOutcome, PayState, PayStopReason,
-    Proposal, ReductionStep, StopReason, announce, determine_total_cost, pay_total_cost,
+    Proposal, ReductionStep, StopReason, announce_with, determine_total_cost, pay_total_cost,
 };
 use crate::actions::TimingContext;
 use crate::choice::{ChoiceContext, ChoiceError, Interrupt};
@@ -714,6 +714,17 @@ pub fn activate<S: ActivateState>(
     ctx: &mut ChoiceContext<'_>,
     request: &CastRequest,
 ) -> Result<ActivateOutcome, Interrupt> {
+    activate_with(state, ctx, request, None)
+}
+
+/// CR 602.2b. The live host can choose an affordable default branch
+/// when the printed activation has no ordinary price.
+pub(crate) fn activate_with<S: ActivateState>(
+    state: &mut S,
+    ctx: &mut ChoiceContext<'_>,
+    request: &CastRequest,
+    default: Option<super::announce::DefaultCost<S>>,
+) -> Result<ActivateOutcome, Interrupt> {
     if !matches!(request.kind, CastKind::Ability { .. }) {
         return Err(procedure_error(
             "activate: the request is not an ability activation".to_owned(),
@@ -732,27 +743,33 @@ pub fn activate<S: ActivateState>(
     let cp = txn.checkpoint();
 
     // CR 602.2a, 602.2b, 601.2a-601.2e: steps 0-5.
-    let (stack_object, proposal) = match announce(&mut txn.state_mut().inner, ctx, request)? {
-        AnnounceOutcome::NotStarted { reason } => {
-            return Ok(ActivateOutcome::NotStarted { reason });
-        }
-        AnnounceOutcome::RolledBack(rb) => {
-            txn.rollback(cp).map_err(txn_error)?;
-            *state = txn.into_state().map_err(txn_error)?.inner;
-            return Ok(ActivateOutcome::RolledBack(ActivateRolledBack {
-                reason: ActivateStopReason::Announce {
-                    step: rb.step,
-                    reason: rb.reason,
-                },
-                state_hash: rb.state_hash,
-                priority_player: rb.priority_player,
-            }));
-        }
-        AnnounceOutcome::Announced {
-            stack_object,
-            proposal,
-        } => (stack_object, proposal),
+    let hints = super::CostHints {
+        entwine: None,
+        default,
+        additional: None,
     };
+    let (stack_object, proposal) =
+        match announce_with(&mut txn.state_mut().inner, ctx, request, &hints)? {
+            AnnounceOutcome::NotStarted { reason } => {
+                return Ok(ActivateOutcome::NotStarted { reason });
+            }
+            AnnounceOutcome::RolledBack(rb) => {
+                txn.rollback(cp).map_err(txn_error)?;
+                *state = txn.into_state().map_err(txn_error)?.inner;
+                return Ok(ActivateOutcome::RolledBack(ActivateRolledBack {
+                    reason: ActivateStopReason::Announce {
+                        step: rb.step,
+                        reason: rb.reason,
+                    },
+                    state_hash: rb.state_hash,
+                    priority_player: rb.priority_player,
+                }));
+            }
+            AnnounceOutcome::Announced {
+                stack_object,
+                proposal,
+            } => (stack_object, proposal),
+        };
 
     // CR 602.2b, 601.2f: step 6, the activation cost is the analog of the mana cost.
     txn.state_mut()

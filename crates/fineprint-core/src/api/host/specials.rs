@@ -21,6 +21,7 @@ pub(super) struct Route {
     pub(super) mega: bool,
     pub(super) end_group: Option<fineprint_base::ids::Timestamp>,
     pub(super) counters: Option<i64>,
+    minimum_x: Option<u64>,
 }
 
 impl Route {
@@ -31,6 +32,7 @@ impl Route {
             mega: false,
             end_group: None,
             counters: None,
+            minimum_x: None,
         }
     }
     fn lock(&self, x: Option<u64>, answers: &[u32]) -> Option<LockedCost> {
@@ -204,7 +206,18 @@ impl World {
             if costs.is_empty() {
                 continue;
             }
+            let minimum_x = if kind == "SUSPEND"
+                && params.get("counterCountFromX").is_some_and(|v| v == true)
+            {
+                if !super::symbols::has_x(&costs) {
+                    continue;
+                }
+                counters.and_then(|n| u64::try_from(n).ok())
+            } else {
+                None
+            };
             routes.push(Route {
+                minimum_x,
                 route_kind: k.keyword.clone(),
                 costs,
                 end_group: None,
@@ -215,13 +228,29 @@ impl World {
         routes
     }
 
+    fn special_purpose(&self, p: PlayerId, id: ObjectId, kind: &str) -> SpendPurpose {
+        use crate::interp::InterpEnv;
+        let mut purpose = SpendPurpose::new(["special"]);
+        if kind == "TURN_FACE_UP" {
+            purpose.tags.insert("special:face-up".into());
+            if self
+                .object(id)
+                .is_some_and(|o| o.characteristics.card_types.contains("Creature"))
+            {
+                purpose.tags.insert("special:creature-up".into());
+            }
+        }
+        self.spending_permissions(p, &mut purpose);
+        purpose
+    }
+
     pub(super) fn payable_routes(&self, p: PlayerId, id: ObjectId, kind: &str) -> Vec<Route> {
         self.action_routes(p, id, kind)
             .into_iter()
             .filter(|route| {
                 let slots = super::symbols::labels(&route.costs, false);
                 super::symbols::any_assignment(&slots, slots.len(), |answers| {
-                    let Some(cost) = route.lock(Some(0), answers) else {
+                    let Some(cost) = route.lock(Some(route.minimum_x.unwrap_or(0)), answers) else {
                         return false;
                     };
                     let ManaPart::Payable(m) = cost.mana() else {
@@ -242,7 +271,7 @@ impl World {
                         &scratch.mana_sources(p),
                         |s| scratch.mana_ability_uses_up_source(p, s.source, &s.ability_id),
                         m,
-                        &SpendPurpose::new(["special"]),
+                        &scratch.special_purpose(p, id, kind),
                         1,
                     )
                     .is_empty()
@@ -304,17 +333,22 @@ impl World {
         if index >= routes.len() {
             return Err(failure("unavailable special cost".into()));
         }
-        let route = routes.remove(index);
+        let mut route = routes.remove(index);
         let slots = super::symbols::labels(&route.costs, false);
-        let x_range =
-            super::symbols::has_x(&route.costs).then(|| (0, self.x_capacity(p, &route.costs)));
+        let x_range = super::symbols::has_x(&route.costs).then(|| {
+            (
+                route.minimum_x.unwrap_or(0),
+                self.x_capacity(p, &route.costs),
+            )
+        });
         let (answers, x) = super::symbols::ask_mana(ctx, p, id, slots, x_range, "CR 107.3d")?;
         let cost = route
             .lock(x, &answers)
             .ok_or_else(|| failure("invalid special cost".into()))?;
         let mut txn = Transactions::new(self.clone());
         let cp = txn.checkpoint();
-        let outcome = casting::pay_locked(&mut txn, cp, ctx, p, id, &cost, None)?;
+        let purpose = casting::PaymentUse::Special(self.special_purpose(p, id, kind));
+        let outcome = casting::pay_locked(&mut txn, cp, ctx, p, id, &cost, purpose)?;
         *self = txn
             .into_state()
             .map_err(|e| failure(format!("payment: {e:?}")))?;
@@ -323,6 +357,10 @@ impl World {
             return Ok(None);
         }
         if let Some(x) = x {
+            if route.minimum_x.is_some() {
+                route.counters =
+                    Some(i64::try_from(x).map_err(|_| failure("invalid suspend X".into()))?);
+            }
             self.memories
                 .get_mut_or_default(id)
                 .set_choice("X", crate::memory::ChoiceValue::Number(x as i64));

@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use fineprint_base::ids::{ObjectId, PlayerId};
-use fineprint_dsl::choice::ChoiceSpec;
+use fineprint_dsl::choice::{ChoiceCandidates, ChoiceSpec};
 use fineprint_dsl::effect::{DurationAST, Instruction, Position as DslPosition};
 use fineprint_dsl::expr::{ObjectSelectorAST, PlayerSelectorAST, ValueExpressionAST, Zone};
 
@@ -62,9 +62,9 @@ fn dispatch<H: EffectHost>(
             choice,
         } => discard(host, choices, ctx, player, count, choice.as_ref()),
         Instruction::Move {
-            attached_to: _,
-            entry_counters: _,
-            attacking: _,
+            attached_to,
+            entry_counters,
+            attacking,
             objects,
             to_zone,
             position,
@@ -74,6 +74,9 @@ fn dispatch<H: EffectHost>(
             transformed,
             choice,
         } => {
+            if attached_to.is_some() || entry_counters.is_some() || *attacking == Some(true) {
+                return Err(unsupported("battlefield entry modifiers"));
+            }
             let spec = MoveSpec {
                 to_zone: *to_zone,
                 position: *position,
@@ -84,37 +87,40 @@ fn dispatch<H: EffectHost>(
             };
             move_objects(host, choices, ctx, objects, &spec, choice.as_ref())
         }
+        // A live host stages entry status before observers see the batch.
+        // A generic host without that staging cannot imitate it with a tap event.
         Instruction::SearchLibrary {
-            tapped: Some(_), ..
-        }
-        | Instruction::SearchLibrary {
-            reveal: Some(_), ..
-        }
-        | Instruction::SearchLibrary {
-            include_graveyard: Some(true),
-            ..
-        }
-        | Instruction::SearchLibrary {
-            include_hand: Some(true),
-            ..
-        }
-        | Instruction::SearchLibrary {
-            under_control_of: Some(_),
-            ..
-        } => Err(unsupported("search options")),
+            tapped: Some(true), ..
+        } => Err(unsupported("tapped")),
         Instruction::SearchLibrary {
+            different_names,
+            remainder_zone,
+            split_chooser,
+            shuffle_first,
+            include_graveyard,
+            include_hand,
+            under_control_of,
             player,
             selector,
             count,
             to_zone,
             position,
             choice,
+            reveal,
             ..
         } => search_library(
             host,
             choices,
             ctx,
             &SearchSpec {
+                different_names: *different_names == Some(true),
+                remainder: *remainder_zone,
+                split_chooser: split_chooser.as_ref(),
+                shuffle_first: *shuffle_first == Some(true),
+                include_graveyard: *include_graveyard == Some(true),
+                include_hand: *include_hand == Some(true),
+                under_control_of: under_control_of.as_ref(),
+                reveal: *reveal == Some(true),
                 player,
                 selector,
                 count,
@@ -219,12 +225,10 @@ fn draw<H: EffectHost>(
     player: &PlayerSelectorAST,
     count: &ValueExpressionAST,
 ) -> Result<(), Interrupt> {
-    // CR 608.2h: the count is determined once.
-    let n = value_of(host, ctx, count)?;
     // CR 121.2c: the active player draws first, then the others in turn order.
-    let players = players_of(host, ctx, player)?;
+    let players = super::player_values(host, ctx, player, count)?;
     let mut draws = Vec::with_capacity(players.len());
-    for p in players {
+    for (p, n) in players {
         // Above the limit, a player who can't draw needs no number.
         let cards = if n <= MAX_REPEATED_EVENTS || host.prohibited(&Prohibited::Draw(p)) {
             super::count_of(n)
@@ -282,9 +286,10 @@ fn mill<H: EffectHost>(
     player: &PlayerSelectorAST,
     count: &ValueExpressionAST,
 ) -> Result<(), Interrupt> {
-    let n = super::count_of(value_of(host, ctx, count)?);
+    let counts = super::player_values(host, ctx, player, count)?;
     let mut events = Vec::new();
-    for p in players_of(host, ctx, player)? {
+    for (p, amount) in counts {
+        let n = super::count_of(amount);
         // CR 701.17b: as many as possible.
         let library = host.zones().contents(ZoneId::Library(p));
         events.extend(library.into_iter().take(n).map(|id| {
@@ -311,10 +316,25 @@ fn discard<H: EffectHost>(
     count: &ValueExpressionAST,
     spec: Option<&ChoiceSpec>,
 ) -> Result<(), Interrupt> {
-    let n = super::count_of(value_of(host, ctx, count)?);
+    let counts = super::player_values(host, ctx, player, count)?;
+    // CR 701.9b. A chooser can be someone other than the owner. Snapshot
+    // the allowed subset once, then restrict each decision to that hand.
+    let eligible = match spec.and_then(|s| s.candidates.as_ref()) {
+        Some(ChoiceCandidates::Selector(selector)) => Some(
+            objects_of(host, ctx, selector)?
+                .into_iter()
+                .collect::<BTreeSet<_>>(),
+        ),
+        Some(_) => return Err(unsupported("DISCARD needs object candidates")),
+        None => None,
+    };
     let mut chosen: Vec<(PlayerId, Vec<ObjectId>)> = Vec::new();
-    for p in players_of(host, ctx, player)? {
-        let hand = host.zones().contents(ZoneId::Hand(p));
+    for (p, amount) in counts {
+        let n = super::count_of(amount);
+        let mut hand = host.zones().contents(ZoneId::Hand(p));
+        if let Some(allowed) = &eligible {
+            hand.retain(|id| allowed.contains(id));
+        }
         let picked = choose_objects(
             host,
             choices,
@@ -323,7 +343,11 @@ fn discard<H: EffectHost>(
                 spec,
                 default_chooser: p,
                 candidates: hand,
-                min: n,
+                min: if spec.is_some_and(|s| s.up_to == Some(true)) {
+                    0
+                } else {
+                    n
+                },
                 max: n,
                 cr: "CR 701.9b",
             },
@@ -366,7 +390,7 @@ struct MoveSpec<'a> {
 
 /// The bounds of a generic choice spec: `min` (default 0) and `max` (default every candidate),
 /// each at least 0.
-fn spec_bounds<H: EffectHost>(
+pub(super) fn spec_bounds<H: EffectHost>(
     host: &H,
     ctx: &EvalContext,
     spec: &ChoiceSpec,
@@ -385,11 +409,11 @@ fn spec_bounds<H: EffectHost>(
 
 /// CR 701.59a. Keep a single pending set until it reaches the required
 /// mana value. No selected card changes zones before the whole set is legal.
-fn choose_evidence<H: EffectHost>(
+pub(crate) fn choose_evidence<H: EffectHost>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
     ctx: &EvalContext,
-    spec: &ChoiceSpec,
+    spec: Option<&ChoiceSpec>,
     candidates: Vec<ObjectId>,
     required: i64,
 ) -> Result<Vec<ObjectId>, Interrupt> {
@@ -408,7 +432,7 @@ fn choose_evidence<H: EffectHost>(
             choices,
             ctx,
             ObjectChoice {
-                spec: Some(spec),
+                spec,
                 default_chooser: ctx.controller,
                 candidates: remaining.keys().copied().collect(),
                 min: 1,
@@ -429,6 +453,100 @@ fn choose_evidence<H: EffectHost>(
     }
     ids.sort_unstable();
     Ok(ids)
+}
+
+/// The ordering includes every selected object exactly once. The
+/// list of card identities stays separate from the preferred top order.
+fn ask_top_order(
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    viewer: PlayerId,
+    ids: Vec<ObjectId>,
+    top: &[ObjectId],
+    spec: &ChoiceSpec,
+) -> Result<Vec<ObjectId>, Interrupt> {
+    use crate::choice::{
+        ChoiceReason, ChoiceResponse, Generated, ResolvedCandidates, ResolvedChoice,
+        generate_request,
+    };
+    let n = ids.len();
+    let resolved = ResolvedChoice {
+        chooser: viewer,
+        candidates: ResolvedCandidates::Objects(ids),
+        min: super::u64_of(n),
+        max: super::u64_of(n),
+        reveal_to: vec![],
+        division: None,
+        default: Some(ChoiceResponse::SubmitOrdering {
+            top: top.to_vec(),
+            bottom: vec![],
+            graveyard: vec![],
+        }),
+        reason: ChoiceReason {
+            cr: "CR 401.4".into(),
+            source: ctx.source,
+        },
+    };
+    let Generated::Ask(req) = generate_request(choices.next_request_id(), spec, resolved)? else {
+        return Err(unsupported("ORDER cannot be random"));
+    };
+    let answer = choices.ask(req.clone())?;
+    req.validate(&answer)
+        .map_err(|_| failure("invalid library permutation"))?;
+    let ChoiceResponse::SubmitOrdering { top, .. } = answer else {
+        return Err(failure("expected top order"));
+    };
+    Ok(top)
+}
+
+/// REQ-DSL-010, REQ-CORE-004. A library's owner may differ from
+/// the player who was told to look and reorder. The cards stay in the
+/// same zone. Recording the chosen positions is private to that player.
+fn order_seen_block<H: EffectHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    mut ids: Vec<ObjectId>,
+    spec: &ChoiceSpec,
+) -> Result<(), Interrupt> {
+    let Some(&first) = ids.first() else {
+        return Ok(());
+    };
+    let Some(ZoneId::Library(owner)) = host.zones().object(first).map(|o| o.zone) else {
+        return Err(unsupported("ORDER needs cards in a library"));
+    };
+    let library = host.zones().contents(ZoneId::Library(owner));
+    let n = ids.len();
+    let top = library
+        .get(..n)
+        .ok_or_else(|| failure("invalid order size"))?;
+    ids.sort_unstable();
+    let mut expected = top.to_vec();
+    expected.sort_unstable();
+    if expected != ids {
+        return Err(unsupported("ORDER needs one top block"));
+    }
+    let viewer = super::chooser_of(host, ctx, Some(spec), ctx.controller)?;
+    if n > 1 {
+        ids = ask_top_order(choices, ctx, viewer, ids, top, spec)?;
+        // Reposition in reverse. A simultaneous batch would ask the owner
+        // a second time and disclose another player's private decision.
+        for &id in ids.iter().rev() {
+            let request = MoveRequest::new(ZoneKind::Library);
+            emit_all(
+                host,
+                choices,
+                vec![zone_change(id, request, ZoneChangeCause::Other)],
+            )?;
+        }
+    }
+    let zones = host.zones().clone();
+    for (index, id) in ids.into_iter().enumerate() {
+        host.knowledge_mut()
+            .set_position_known(&zones, viewer, owner, index, id)
+            .map_err(knowledge_err)?;
+    }
+    Ok(())
 }
 
 /// MOVE (CR 400.3, CR 400.7, CR 614.6): the selected objects (or the ones the chooser picks
@@ -453,6 +571,12 @@ fn move_objects<H: EffectHost>(
     let to = destination("MOVE", m.to_zone).map_err(|why| unsupported(&why))?;
     let mut ids = objects_of(host, ctx, objects)?;
     if let Some(s) = spec {
+        if to == ZoneKind::Library
+            && m.position == Some(DslPosition::Top)
+            && s.kind == fineprint_dsl::choice::ChoiceKind::Order
+        {
+            return order_seen_block(host, choices, ctx, ids, s);
+        }
         if to == ZoneKind::Exile
             && s.min.is_none()
             && s.max.is_none()
@@ -463,7 +587,7 @@ fn move_objects<H: EffectHost>(
             && *required > 0
         {
             let required = *required;
-            ids = choose_evidence(host, choices, ctx, s, ids, required)?;
+            ids = choose_evidence(host, choices, ctx, Some(s), ids, required)?;
         } else {
             let (min, max) = spec_bounds(host, ctx, s, ids.len())?;
             ids = choose_objects(
@@ -491,12 +615,33 @@ fn move_objects<H: EffectHost>(
         face_down: m.face_down,
         controller,
     };
-    let events = ids
-        .into_iter()
-        .map(|id| zone_change(id, request, move_cause(to)))
-        .collect();
-    emit_all(host, choices, events)?;
-    Ok(())
+    // A random library block is ordered by the state PRNG. Sending it
+    // through the ordinary simultaneous-order question would instead give
+    // the owner a chance to choose its order.
+    if to == ZoneKind::Library
+        && m.position.is_some()
+        && spec.is_some_and(|s| s.random == Some(true))
+    {
+        for n in (2..=ids.len()).rev() {
+            let other = super::random_index(host, n);
+            ids.swap(n - 1, other);
+        }
+        for id in ids {
+            emit_all(
+                host,
+                choices,
+                vec![zone_change(id, request, move_cause(to))],
+            )?;
+        }
+        return Ok(());
+    }
+    let reveal = matches!(
+        spec.and_then(|s| s.reveal_to.as_ref()),
+        Some(PlayerSelectorAST::Players(
+            fineprint_dsl::expr::PlayerGroup::AllPlayers
+        ))
+    );
+    transfer(host, choices, ids, request, reveal)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -505,6 +650,14 @@ fn move_objects<H: EffectHost>(
 
 /// The members of a `SEARCH_LIBRARY` instruction.
 struct SearchSpec<'a> {
+    different_names: bool,
+    remainder: Option<Zone>,
+    split_chooser: Option<&'a PlayerSelectorAST>,
+    shuffle_first: bool,
+    include_graveyard: bool,
+    include_hand: bool,
+    under_control_of: Option<&'a PlayerSelectorAST>,
+    reveal: bool,
     player: &'a PlayerSelectorAST,
     selector: &'a ObjectSelectorAST,
     count: &'a ValueExpressionAST,
@@ -513,10 +666,54 @@ struct SearchSpec<'a> {
     choice: Option<&'a ChoiceSpec>,
 }
 
+/// CR 201.2b, 701.23b. A split card can have more than one name.
+/// Request a single pick at a time so no later answer can share even
+/// one of those names. Declining ends this search without a new prompt.
+fn find_different<H: EffectHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    pick: ObjectChoice<'_>,
+) -> Result<Vec<ObjectId>, Interrupt> {
+    let mut names = BTreeMap::new();
+    for id in pick.candidates {
+        if let Some(view) = super::env(host).object(id)
+            && !view.characteristics.names.is_empty()
+        {
+            names.insert(id, view.characteristics.names);
+        }
+    }
+    let max = pick.max;
+    let mut found = Vec::new();
+    while found.len() < max && !names.is_empty() {
+        let choice = choose_objects(
+            host,
+            choices,
+            ctx,
+            ObjectChoice {
+                candidates: names.keys().copied().collect(),
+                spec: pick.spec,
+                default_chooser: pick.default_chooser,
+                cr: pick.cr,
+                min: 0,
+                max: 1,
+            },
+        )?;
+        let Some(&id) = choice.first() else { break };
+        let selected = names
+            .remove(&id)
+            .ok_or_else(|| failure("unknown search pick"))?;
+        names.retain(|_, other| selected.is_disjoint(other));
+        found.push(id);
+    }
+    Ok(found)
+}
+
 /// SEARCH_LIBRARY (CR 701.23a, CR 701.23b, CR 701.23d, CR 701.23e, CR 608.2d): the searcher
-/// looks at their whole library; the chooser finds up to `count` cards matching the selector
+/// looks at the indicated library. An explicit chooser can search a different player's
+/// library. The searcher finds up to `count` cards matching the selector
 /// (none required for a stated quality, CR 701.23b; exactly as many as possible for a plain
-/// quantity, CR 701.23d); the found cards move without being revealed; no shuffle. Several
+/// quantity, CR 701.23d). There is no shuffle unless explicitly requested. Several
 /// players choose in APNAP order (CR 701.23i), then every found card moves in one batch, the
 /// players in that order (CR 101.4, CR 608.2e).
 fn search_library<H: EffectHost>(
@@ -526,12 +723,67 @@ fn search_library<H: EffectHost>(
     s: &SearchSpec<'_>,
 ) -> Result<(), Interrupt> {
     let to = destination("SEARCH_LIBRARY", s.to_zone).map_err(|why| unsupported(&why))?;
+    let controller = if let Some(who) = s.under_control_of {
+        if to != ZoneKind::Battlefield {
+            return Err(unsupported("search controller requires battlefield"));
+        }
+        let eligible = players_of(host, ctx, who)?;
+        match eligible.as_slice() {
+            [] => return Ok(()),
+            [p] => Some(*p),
+            _ => return Err(unsupported("a permanent needs one controller")),
+        }
+    } else {
+        None
+    };
+    if (s.different_names || s.remainder.is_some())
+        && (s.include_graveyard
+            || s.include_hand
+            || s.shuffle_first
+            || s.choice.is_some_and(|c| c.random == Some(true)))
+        || s.split_chooser.is_some() && (s.remainder.is_none() || !s.reveal)
+    {
+        return Err(unsupported("incompatible search options"));
+    }
+    let remainder = s
+        .remainder
+        .map(|zone| destination("SEARCH_LIBRARY", zone).map_err(|why| unsupported(&why)))
+        .transpose()?;
+    if let Some(other) = remainder
+        && (other == to
+            || s.position.is_some()
+            || !matches!(
+                other,
+                ZoneKind::Hand | ZoneKind::Graveyard | ZoneKind::Exile
+            )
+            || !matches!(
+                to,
+                ZoneKind::Hand | ZoneKind::Graveyard | ZoneKind::Exile | ZoneKind::Battlefield
+            ))
+    {
+        return Err(unsupported("invalid split search destination"));
+    }
+    if s.shuffle_first
+        && (s.include_graveyard
+            || s.include_hand
+            || to != ZoneKind::Library
+            || s.position != Some(DslPosition::Top))
+    {
+        return Err(unsupported("shuffleFirst requires LIBRARY TOP"));
+    }
     let n = super::count_of(value_of(host, ctx, s.count)?);
     // The selector is evaluated over libraries: a search always looks in a library.
     let (selector, quantity_only) = match s.selector {
         ObjectSelectorAST::Filter(f) => {
             let mut f = f.clone();
-            f.zones = Some(vec![Zone::Library]);
+            let mut zones = vec![Zone::Library];
+            if s.include_graveyard {
+                zones.push(Zone::Graveyard);
+            }
+            if s.include_hand {
+                zones.push(Zone::Hand);
+            }
+            f.zones = Some(zones);
             let quantity_only = f.predicate.is_none();
             (ObjectSelectorAST::Filter(f), quantity_only)
         }
@@ -540,50 +792,247 @@ fn search_library<H: EffectHost>(
     let matching = objects_of(host, ctx, &selector)?;
     let mut plans: Vec<(PlayerId, Vec<ObjectId>, Vec<ObjectId>)> = Vec::new();
     for p in players_of(host, ctx, s.player)? {
-        let library = host.zones().contents(ZoneId::Library(p));
-        let candidates: Vec<ObjectId> = matching
+        // CR 701.23a–b. Every card in each searched hidden zone
+        // is seen, even when no matching card is found.
+        let mut looked_at = host.zones().contents(ZoneId::Library(p));
+        if s.include_hand {
+            looked_at.extend(host.zones().contents(ZoneId::Hand(p)));
+        }
+        // A combined search has one bound across both zones. Only a
+        // matching card in the hidden zone may go unfound for quality.
+        let mut public = BTreeSet::new();
+        let candidates = matching
             .iter()
             .copied()
-            .filter(|id| library.contains(id))
+            .filter(|id| match host.zones().object(*id).map(|card| card.zone) {
+                Some(ZoneId::Library(owner)) => owner == p,
+                Some(ZoneId::Hand(owner)) if s.include_hand => owner == p,
+                Some(ZoneId::Graveyard(owner)) if s.include_graveyard && owner == p => {
+                    public.insert(*id);
+                    true
+                }
+                _ => false,
+            })
             .collect();
-        // CR 701.23b: a stated quality need not be found; CR 701.23d: a plain quantity must.
-        let min = if quantity_only { n } else { 0 };
-        let found = choose_objects(
-            host,
-            choices,
-            ctx,
-            ObjectChoice {
-                spec: s.choice,
-                default_chooser: p,
-                candidates,
-                min,
-                max: n,
-                cr: "CR 701.23a",
-            },
-        )?;
-        plans.push((p, library, found));
+        let optional = s.choice.is_some_and(|choice| choice.up_to == Some(true));
+        let min = if optional {
+            0
+        } else if quantity_only {
+            n
+        } else {
+            public.len().min(n)
+        };
+        let pick = ObjectChoice {
+            spec: s.choice,
+            default_chooser: p,
+            candidates,
+            min,
+            max: n,
+            cr: "CR 701.23a",
+        };
+        let mut found = if s.different_names {
+            find_different(host, choices, ctx, pick)?
+        } else {
+            choose_objects(host, choices, ctx, pick)?
+        };
+        // CR 701.23b. A hidden selection may fill the last slot.
+        // If the player stopped short of the limit, any remaining
+        // public matches still have to be found to the extent possible.
+        if !optional && found.len() < n && !public.is_empty() {
+            for id in &found {
+                public.remove(id);
+            }
+            let required = (n - found.len()).min(public.len());
+            found.extend(choose_objects(
+                host,
+                choices,
+                ctx,
+                ObjectChoice {
+                    spec: s.choice,
+                    default_chooser: p,
+                    candidates: public.into_iter().collect(),
+                    min: required,
+                    max: required,
+                    cr: "CR 701.23b",
+                },
+            )?);
+            found.sort_unstable();
+        }
+        plans.push((p, looked_at, found));
     }
     let zones = host.zones().clone();
-    for (p, library, _) in &plans {
-        // CR 701.23a: the searcher looks at every card of the library (only that player).
-        for id in library {
+    for (p, looked_at, _) in &plans {
+        // CR 701.23a. The player looking at the cards need not own
+        // the library. That permission does not extend to its owner.
+        let searcher = super::chooser_of(host, ctx, s.choice, *p)?;
+        for id in looked_at {
             host.knowledge_mut()
-                .add_known(&zones, *id, *p)
+                .add_known(&zones, *id, searcher)
                 .map_err(knowledge_err)?;
         }
+        host.searched_library(searcher, *p)?;
+    }
+    if s.shuffle_first {
+        // CR 701.24b. The found cards never leave the library. A reveal
+        // precedes the shuffle, and the shuffle excludes all found cards.
+        for (p, _, found) in plans {
+            let searcher = super::chooser_of(host, ctx, s.choice, p)?;
+            if s.reveal {
+                reveal_search_cards(host, &found)?;
+            }
+            let found = if found.len() > 1 {
+                let mut order =
+                    ChoiceSpec::new(s.player.clone(), fineprint_dsl::choice::ChoiceKind::Order);
+                order.hidden = Some(true);
+                ask_top_order(choices, ctx, searcher, found.clone(), &found, &order)?
+            } else {
+                found
+            };
+            host.shuffle_except_top(p, &found)
+                .map_err(Interrupt::Error)?;
+            // CR 401.4. The order of several cards placed at once stays
+            // private, even if everyone was shown which cards were found.
+            let viewers = if s.reveal && found.len() == 1 {
+                host.players()
+            } else {
+                vec![searcher]
+            };
+            let zones = host.zones().clone();
+            for (index, &object) in found.iter().enumerate() {
+                for &viewer in &viewers {
+                    host.knowledge_mut()
+                        .set_position_known(&zones, viewer, p, index, object)
+                        .map_err(knowledge_err)?;
+                }
+            }
+        }
+        return Ok(());
+    }
+    if let Some(other) = remainder {
+        // CR 608.2d–e. All searches precede the reveal and subdivision.
+        // The cards remain in the library until the simultaneous transfer.
+        if s.reveal {
+            for (_, _, found) in &plans {
+                reveal_search_cards(host, found)?;
+            }
+        }
+        let mut transfers = Vec::new();
+        for (player, _, found) in plans {
+            if found.is_empty() {
+                continue;
+            }
+            let chooser = if let Some(who) = s.split_chooser {
+                let players = players_of(host, ctx, who)?;
+                let [p] = players.as_slice() else {
+                    return Err(unsupported("split search requires one chooser"));
+                };
+                *p
+            } else {
+                super::chooser_of(host, ctx, s.choice, player)?
+            };
+            let first = choose_objects(
+                host,
+                choices,
+                ctx,
+                ObjectChoice {
+                    spec: None,
+                    default_chooser: chooser,
+                    candidates: found.clone(),
+                    min: 1,
+                    max: 1,
+                    cr: "CR 608.2d",
+                },
+            )?;
+            transfers.extend(found.into_iter().map(|id| {
+                (
+                    id,
+                    if first.contains(&id) {
+                        MoveRequest {
+                            controller,
+                            ..MoveRequest::new(to)
+                        }
+                    } else {
+                        MoveRequest::new(other)
+                    },
+                )
+            }));
+        }
+        return move_search_cards(host, choices, transfers, s.reveal);
     }
     let request = MoveRequest {
         position: position_of(s.position),
+        controller,
         ..MoveRequest::new(to)
     };
-    // CR 701.23e: the found cards are not revealed.
-    let events = plans
+    // Keep the selected order. Only the cards that were found are shown.
+    let found = plans
         .into_iter()
         .flat_map(|(_, _, found)| found)
         .filter(|id| host.zones().object(*id).is_some())
-        .map(|id| zone_change(id, request, move_cause(to)))
+        .collect::<Vec<_>>();
+    transfer(host, choices, found, request, s.reveal)
+}
+
+fn reveal_search_cards<H: EffectHost>(host: &mut H, found: &[ObjectId]) -> Result<(), Interrupt> {
+    let zones = host.zones().clone();
+    for &object in found {
+        host.knowledge_mut()
+            .reveal_to_all(&zones, object)
+            .map_err(knowledge_err)?;
+        host.announce_search_reveal(object);
+    }
+    Ok(())
+}
+
+// Only the selected objects are public. Track a selected card through
+// the actual transfer, never through a prevented or substituted event.
+fn transfer<H: EffectHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    found: Vec<ObjectId>,
+    request: MoveRequest,
+    reveal: bool,
+) -> Result<(), Interrupt> {
+    if reveal {
+        reveal_search_cards(host, &found)?;
+    }
+    move_search_cards(
+        host,
+        choices,
+        found.into_iter().map(|id| (id, request)).collect(),
+        reveal,
+    )
+}
+
+fn move_search_cards<H: EffectHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    found: Vec<(ObjectId, MoveRequest)>,
+    reveal: bool,
+) -> Result<(), Interrupt> {
+    let events = found
+        .iter()
+        .map(|&(id, request)| zone_change(id, request, move_cause(request.to)))
         .collect();
-    emit_all(host, choices, events)?;
+    if let Some(report) = emit_all(host, choices, events)?
+        && reveal
+    {
+        // A hidden-zone transfer normally removes information. A revealed
+        // card put into a hand is still known, never an unrelated replacement.
+        let zones = host.zones().clone();
+        let selected: BTreeSet<_> = found.into_iter().map(|(id, _)| id).collect();
+        for event in report.executed.iter().flat_map(|batch| &batch.events) {
+            if let Outcome::ZoneChange(m) = event.outcome
+                && selected.contains(&m.old)
+                && matches!(m.to, ZoneId::Hand(_))
+                && zones.object(m.new).is_some()
+            {
+                host.knowledge_mut()
+                    .reveal_to_all(&zones, m.new)
+                    .map_err(knowledge_err)?;
+            }
+        }
+    }
     Ok(())
 }
 

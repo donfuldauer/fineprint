@@ -510,6 +510,26 @@ fn req_test_001_zone_forms() {
         &["o5"],
         OrderMode::Any
     )));
+    assert!(check(&zone(
+        None,
+        ZoneName::Battlefield,
+        &["o5"],
+        OrderMode::Includes
+    )));
+    assert!(check(&zone(
+        None,
+        ZoneName::Battlefield,
+        &["o5", "o1"],
+        OrderMode::Includes
+    )));
+    for contents in [&[][..], &["o5", "o5"], &["absent"]] {
+        assert!(!check(&zone(
+            None,
+            ZoneName::Battlefield,
+            contents,
+            OrderMode::Includes
+        )));
+    }
     // A zone the host does not report is empty.
     assert!(check(&zone(
         Some("p2"),

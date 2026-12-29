@@ -52,6 +52,10 @@ struct Board<'a> {
 }
 
 impl ObjectWorld for Board<'_> {
+    fn layer_history(&self) -> Option<&crate::events::History> {
+        Some(self.src.events?.history())
+    }
+
     fn layer_inputs(&self) -> Option<crate::layers::LayerInputs<'_>> {
         Some((
             self.src.zones,
@@ -167,6 +171,10 @@ impl ObjectWorld for Board<'_> {
             game: self.src.game,
             zones: self.src.zones,
             permanents: self.src.permanents,
+            leaders: self.src.leaders,
+            entered: &[],
+            starting: None,
+            memories: None, // Choices were bound at installation, never read while projecting.
             history: self.src.events.map_or(&empty, |e| e.history()),
         };
         crate::layers::statics::matches(&board, selector, ctx)

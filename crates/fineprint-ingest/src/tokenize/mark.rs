@@ -124,6 +124,8 @@ pub(super) struct NamePattern {
     pub(super) text: String,
     /// `None` for a self-reference, `Some(name)` for another name.
     pub(super) other: Option<String>,
+    /// Inferred aliases require a recognized self-reference context.
+    pub(super) inferred: bool,
 }
 
 /// The character before byte `i`, if any.
@@ -145,6 +147,215 @@ fn whole_word(text: &str, start: usize, end: usize) -> bool {
     first_ok && last_ok
 }
 
+/// An inferred prefix cannot substitute for part of a longer card name,
+/// a token definition, a quoted ability or a noun in a type restriction.
+fn short_reference(before: &str, after: &str) -> bool {
+    let ends = |phrase: &str| {
+        before
+            .strip_suffix(phrase)
+            .is_some_and(|prefix| !prefix.chars().next_back().is_some_and(is_word_char))
+    };
+    // CR 201.5c. Recognize a complete direct object at a cost,
+    // clause or sentence boundary. Neither a longer proper name nor
+    // an indefinite noun phrase is a self reference.
+    let complete = after.is_empty()
+        || after.starts_with(['.', ',', ':', ';'])
+        || [
+            " and ",
+            " or ",
+            " unless ",
+            " if ",
+            " this turn",
+            " for each ",
+            " without paying ",
+            " from your ",
+            " to pay ",
+            " by ",
+            " while ",
+            " instead",
+            " as ",
+            " before ",
+            " during ",
+            " would ",
+            " other than ",
+        ]
+        .iter()
+        .any(|tail| after.starts_with(tail));
+    if [
+        "sacrifice ",
+        "Sacrifice ",
+        "tap ",
+        "Tap ",
+        "untap ",
+        "Untap ",
+        "regenerate ",
+        "Regenerate ",
+        "exile ",
+        "Exile ",
+        "flip ",
+        "Flip ",
+        "cast ",
+        "Cast ",
+        "discard ",
+        "Discard ",
+        "goad ",
+        "Goad ",
+        "protect ",
+        "Protect ",
+        "dealt to ",
+        "exiled with ",
+        "attached to ",
+        "control of ",
+        "other than ",
+        "you control ",
+        "targets ",
+        "put on ",
+        "blocked by ",
+        "blocking ",
+        "damage to ",
+        "dealt by ",
+        "attacking with ",
+    ]
+    .into_iter()
+    .any(ends)
+    {
+        return complete;
+    }
+    if (ends(": Return ") || ends(", return ") || ends("may return "))
+        && [
+            " to its owner's hand",
+            " to the battlefield",
+            " from your graveyard",
+            " to your hand",
+            " to the command zone",
+        ]
+        .iter()
+        .any(|tail| after.starts_with(tail))
+    {
+        return true;
+    }
+    if ends("that target ") && (after.starts_with(" cost ") || after.starts_with(" can't ")) {
+        return true;
+    }
+    // Do not accept a prefix of a longer proper name. A counter instruction
+    // must end the name at a clause boundary or introduce a count expression.
+    if [
+        "counter on ",
+        "counters on ",
+        "counter from ",
+        "counters from ",
+    ]
+    .into_iter()
+    .any(ends)
+    {
+        return complete;
+    }
+    if ends("transform ") || ends("Transform ") {
+        return complete;
+    }
+    if let Some(attribute) = after.strip_prefix("'s ") {
+        return matches!(
+            attribute.split(|c: char| !is_word_char(c)).next(),
+            Some("power" | "toughness")
+        ) && (before.is_empty()
+            || [
+                "equal to ",
+                "where X is ",
+                "with ",
+                "than ",
+                "Double ",
+                "double ",
+                "Switch ",
+                "switch ",
+                "of ",
+                "If ",
+                "if ",
+            ]
+            .into_iter()
+            .any(ends));
+    }
+    let Some(rest) = after.strip_prefix(' ') else {
+        return false;
+    };
+    if ["When ", "Whenever ", "when ", "whenever "]
+        .into_iter()
+        .any(ends)
+        && (rest.starts_with("or another ") || rest.starts_with("and at least "))
+    {
+        return true;
+    }
+    let verb = rest
+        .split(|c: char| !c.is_alphabetic() && !matches!(c, '\'' | '’'))
+        .next()
+        .unwrap_or_default();
+    matches!(
+        verb,
+        "isn't"
+            | "can't"
+            | "doesn't"
+            | "isn’t"
+            | "can’t"
+            | "doesn’t"
+            | "enters"
+            | "attacks"
+            | "blocks"
+            | "leaves"
+            | "dies"
+            | "becomes"
+            | "deals"
+            | "is"
+            | "has"
+            | "gets"
+            | "gains"
+            | "was"
+            | "would"
+            | "can"
+            | "transforms"
+            | "specializes"
+            | "explores"
+            | "mutates"
+            | "connives"
+            | "adapts"
+            | "endures"
+            | "phases"
+            | "fights"
+            | "loses"
+            | "remains"
+            | "untaps"
+            | "attacked"
+            | "blocked"
+            | "dealt"
+            | "died"
+            | "entered"
+    ) && (before.is_empty()
+        || [
+            "When ",
+            "Whenever ",
+            "when ",
+            "whenever ",
+            "If ",
+            "if ",
+            "As ",
+            "as long as ",
+            "As long as ",
+            "for as long as ",
+            "Until ",
+            "until ",
+            "unless ",
+            "while ",
+            "While ",
+            "may have ",
+            "have ",
+            "and ",
+            "or ",
+        ]
+        .into_iter()
+        .any(ends)
+        || [", ", ". ", "— ", ": "]
+            .iter()
+            .any(|prefix| before.ends_with(prefix)))
+}
+
 /// Finds the name matches: leftmost, then longest, then self before other; non-overlapping.
 fn name_marks(text: &str, names: &[NamePattern]) -> Vec<(usize, usize, Mark)> {
     let mut all = Vec::new();
@@ -152,9 +363,25 @@ fn name_marks(text: &str, names: &[NamePattern]) -> Vec<(usize, usize, Mark)> {
         if p.text.is_empty() {
             continue;
         }
+        // Track quote boundaries in a single pass. A grant can name the
+        // source outside the quotes without making an ambiguous name inside
+        // the granted ability refer to the object receiving it (CR 201.5a).
+        let mut start = 0;
+        let mut quoted = false;
         for (i, _) in text.match_indices(p.text.as_str()) {
             let end = i + p.text.len();
-            if whole_word(text, i, end) {
+            if p.inferred {
+                for _ in text[start..i].match_indices('"') {
+                    quoted = !quoted;
+                }
+                start = end;
+                if quoted {
+                    continue;
+                }
+            }
+            if whole_word(text, i, end)
+                && (!p.inferred || short_reference(&text[..i], &text[end..]))
+            {
                 let mark = p.other.clone().map_or(Mark::SelfRef, Mark::Other);
                 all.push((i, end, mark));
             }

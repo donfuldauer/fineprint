@@ -139,6 +139,96 @@ fn req_arch_000_registration_and_coverage() {
     assert!(result.valid, "{result:?}");
 }
 
+/// REQ-FMT-001, REQ-API-002, REQ-CORE-006. CR 103.2d and 123.2.
+/// Sheets are catalog entries, never objects counted in a deck.
+#[test]
+fn req_fmt_001_sticker_sheet_pool_and_public_selection_replay() {
+    use fineprint_dsl::card::{StatStickerDSL, StickerSheetDSL};
+    let sheet = |n| {
+        let mut d = variant(&format!("test.sheet{n}"), SupportStatus::AutoParsed);
+        let names = [
+            "First".into(),
+            "Synthetic Marker".into(),
+            format!("Index{n}"),
+        ];
+        let face = &mut d.faces[0];
+        face.name = names.join(" ");
+        face.card_types = vec!["Stickers".into()];
+        face.power = None;
+        face.toughness = None;
+        face.mana_cost = None;
+        face.subtypes.clear();
+        face.abilities= ["FLYING","HASTE"].into_iter().map(|keyword|
+            serde_json::from_value(serde_json::json!({"kind":"KEYWORD","abilityId":format!("test.{}",keyword.to_lowercase()),"keyword":keyword})).unwrap()
+        ).collect();
+        d.sticker_sheet = Some(StickerSheetDSL {
+            names,
+            art_count: 3,
+            ability_split: 1,
+            ability_costs: [2, 3],
+            stats: [
+                StatStickerDSL {
+                    tickets: 2,
+                    power: 2,
+                    toughness: 4,
+                },
+                StatStickerDSL {
+                    tickets: 4,
+                    power: 6,
+                    toughness: 6,
+                },
+            ],
+        });
+        d.seal().unwrap()
+    };
+    let mut e = engine();
+    let mut bad = sheet(99);
+    bad.sticker_sheet.as_mut().unwrap().ability_split = 2;
+    let bad = bad.seal().unwrap();
+    assert_eq!(e.register_card_definitions(vec![bad]).rejected.len(), 1);
+    let sheets: Vec<_> = (0..10).map(sheet).collect();
+    let ids: Vec<_> = sheets.iter().map(|d| d.card_def_id.clone()).collect();
+    let report = e.register_card_definitions(sheets);
+    assert!(report.rejected.is_empty(), "{report:?}");
+    let mut cfg = config(TimeoutPolicy::AutoPass);
+    assert!(!e.validate_deck(&deck_of(&ids[0], 5), &cfg.format).valid);
+    let d = &mut cfg.decks[0];
+    d.sticker_sheets = ids[..9].to_vec();
+    assert!(!e.validate_deck(d, &cfg.format).valid);
+    d.sticker_sheets.push(ids[0].clone());
+    assert!(!e.validate_deck(d, &cfg.format).valid);
+    d.sticker_sheets[9] = GREEN.to_string();
+    assert!(!e.validate_deck(d, &cfg.format).valid);
+    d.sticker_sheets = ids.clone();
+    let result = e.validate_deck(d, &cfg.format);
+    assert!(result.valid, "{result:?}");
+    let game = e.create_match(cfg.clone(), 5).unwrap();
+    let view = e.get_player_view(game, Viewer::Spectator).unwrap();
+    assert_eq!(view.players[0].sticker_sheets, ids);
+    let chosen = &view.players[0].chosen_sheets;
+    assert_eq!(chosen.len(), 3);
+    assert!(chosen.windows(2).all(|p| p[0] < p[1]));
+    assert!(chosen.iter().all(|id| ids.contains(id)));
+    assert!(view.players[1].chosen_sheets.is_empty());
+    let bytes = e.serialize_state(game).unwrap();
+    let replayed = e.deserialize_state(&bytes).unwrap();
+    assert_eq!(
+        e.get_player_view(replayed, Viewer::Player(P2))
+            .unwrap()
+            .players[0]
+            .chosen_sheets,
+        *chosen
+    );
+    cfg.format.deck.limited = true;
+    assert!(!e.validate_deck(&cfg.decks[0], &cfg.format).valid);
+    cfg.decks[0].sticker_sheets = vec![ids[1].clone(); 2];
+    let limited = e.create_match(cfg, 5).unwrap();
+    assert_eq!(
+        e.get_omniscient_state(limited).unwrap().players[0].chosen_sheets,
+        vec![ids[1].clone(); 2]
+    );
+}
+
 /// REQ-API-002, REQ-ARCH-000: a database artifact registers its cards and marks the database
 /// loaded even when it is empty.
 #[test]

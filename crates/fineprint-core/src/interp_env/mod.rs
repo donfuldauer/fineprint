@@ -170,6 +170,11 @@ impl<W: ObjectWorld> InterpEnv for StateInterpEnv<'_, W> {
     fn active_player(&self) -> Option<PlayerId> {
         self.game.turn().active_player()
     }
+    fn is_active(&self, id: PlayerId) -> bool {
+        self.active_player().is_some_and(|active| {
+            crate::format::paired::members(self.game, active).any(|p| p == id)
+        })
+    }
     fn turn_number(&self) -> u64 {
         self.game.turn().turn_number()
     }
@@ -278,6 +283,25 @@ impl<W: ObjectWorld> InterpEnv for StateInterpEnv<'_, W> {
         }
         // CR 608.2h, 113.7a.
         Some(referent(self.lki.get(id)?.permanent()?.attached_to()?))
+    }
+    fn attack_target(&self, attacker: ObjectId) -> Option<Referent> {
+        use crate::permanent::AttackTarget;
+        match self.permanents.attack_target(attacker)? {
+            AttackTarget::Player(p) => Some(Referent::Player(p)),
+            AttackTarget::Permanent(o) => Some(Referent::Object(o)),
+        }
+    }
+    fn blocks(&self, blocker: ObjectId, attacker: ObjectId) -> bool {
+        self.permanents.blocks(blocker, attacker)
+    }
+    fn unblocked(&self, attacker: ObjectId) -> bool {
+        self.permanents.unblocked(attacker)
+    }
+    fn blocked(&self, attacker: ObjectId) -> bool {
+        self.permanents.blocked(attacker)
+    }
+    fn blocker_count(&self, attacker: ObjectId) -> i64 {
+        self.permanents.blocker_count(attacker)
     }
     fn defending_player(&self, id: ObjectId) -> Option<PlayerId> {
         self.permanents.defending_player(id)

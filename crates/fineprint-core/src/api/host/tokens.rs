@@ -83,8 +83,10 @@ impl World {
                         | ForEach { body, .. }
                         | Repeat { body, .. }
                         | RepeatWhile { body, .. }
-                        | May { body, .. }
-                        | Unless { body, .. } => pending.extend(body),
+                        | May { body, .. } => pending.extend(body),
+                        Unless { body, if_paid, .. } => {
+                            pending.extend(body.iter().chain(if_paid.iter().flatten()))
+                        }
                         ChooseMode { modes, .. } => {
                             pending.extend(modes.iter().flat_map(|m| &m.effect))
                         }
@@ -308,9 +310,34 @@ fn definition(
 /// The definition of a token with these characteristics (CR 111.3). Play and the check at
 /// registration ([`super::inline_tokens`]) both use it.
 pub(super) fn token_card(spec: &TokenSpec) -> Result<CardDefinitionDSL, ChoiceError> {
+    compiled_token_card(spec, &[])
+}
+
+/// Add the abilities before deriving the id, so different text on otherwise
+/// identical tokens results in distinct replay and copy definitions.
+pub(super) fn compiled_token_card(
+    spec: &TokenSpec,
+    abilities: &[AbilityAST],
+) -> Result<CardDefinitionDSL, ChoiceError> {
+    let mut front = inline(&spec.front)?;
+    let mut ids: std::collections::BTreeSet<_> = front
+        .abilities
+        .iter()
+        .map(|a| a.base().ability_id.as_str())
+        .collect();
+    for ability in abilities {
+        if !ids.insert(&ability.base().ability_id) {
+            return Err(DefinitionError::new("duplicate token ability id".to_owned()).into());
+        }
+        if let AbilityAST::Keyword(instance) = ability {
+            crate::keywords::check_instance(instance)
+                .map_err(|why| DefinitionError::new(format!("invalid token: {why}")))?;
+        }
+    }
+    front.abilities.extend_from_slice(abilities);
     definition(
         LayoutBehavior::Token,
-        inline(&spec.front)?,
+        front,
         spec.back.as_ref().map(inline).transpose()?,
     )
 }
@@ -335,11 +362,74 @@ pub(super) fn check_copy(exceptions: &[CopyException]) -> Result<(), ChoiceError
     let characteristics = crate::objects::Characteristics::from_face(&original, vocabulary)
         .map_err(|e| ChoiceError::Procedure(e.to_string()))?;
     let values = CopiableValues::plain(characteristics);
-    let copy = values.copy_with(&values.characteristics, exceptions);
+    let mut copy = values.copy_with(&values.characteristics, exceptions);
+    // CR 205.3d. A type change drops inherited subtypes that no longer fit.
+    // Registration must still validate every explicitly requested subtype
+    // against the final types, even if the copy operation removed it.
+    for exception in exceptions {
+        if let CopyException::AddSubtypes(names) | CopyException::SetSubtypes(names) = exception {
+            copy.characteristics.subtypes.extend(names.iter().cloned());
+        }
+    }
     definition(LayoutBehavior::Token, copy_face(&copy), None).map(|_| ())
 }
 
 impl TokenHost for World {
+    fn emit_tapped_tokens(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        events: &[GameEvent],
+        attachment: Option<ObjectId>,
+    ) -> Result<Option<crate::replacement::BusReport>, Interrupt> {
+        let mut fixed = BTreeMap::new();
+        if let Some(target) = attachment {
+            for event in events {
+                let GameEvent::CreateToken { card, .. } = event else {
+                    return Err(failure("expected token creation".into()));
+                };
+                fixed.insert(*card, AttachTarget::Permanent(target));
+            }
+        }
+        self.work_scope(|w| {
+            w.emit_proposal(
+                choices,
+                EventBatch::from_events(events.to_vec()),
+                &fixed,
+                false,
+                true,
+            )
+        })
+        .map(Some)
+    }
+
+    fn attach_source_to_created(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &crate::interp::EvalContext,
+        created: &[ObjectId],
+        optional: bool,
+    ) -> Result<(), Interrupt> {
+        let Some(source) = ctx.source else {
+            return Ok(());
+        };
+        self.attach_recipients(choices, ctx, &[source], created, optional, None)
+    }
+
+    fn emit_attached_tokens(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        events: Vec<GameEvent>,
+        target: ObjectId,
+    ) -> Result<crate::replacement::BusReport, Interrupt> {
+        let mut fixed = BTreeMap::new();
+        for event in &events {
+            let GameEvent::CreateToken { card, .. } = event else {
+                return Err(failure("expected token creation".into()));
+            };
+            fixed.insert(*card, AttachTarget::Permanent(target));
+        }
+        self.work_scope(|w| w.emit_fixed_batch(choices, EventBatch::from_events(events), &fixed))
+    }
     fn remember_tokens(
         &mut self,
         source: Option<ObjectId>,
@@ -420,6 +510,13 @@ impl TokenHost for World {
         };
         self.issue_token(def)
     }
+    fn register_compiled_token(
+        &mut self,
+        spec: &TokenSpec,
+        abilities: &[AbilityAST],
+    ) -> Result<CardId, ChoiceError> {
+        self.issue_token(compiled_token_card(spec, abilities)?)
+    }
     fn copy_token_card(
         &mut self,
         source: ObjectId,
@@ -456,7 +553,40 @@ impl TokenHost for World {
                 None => copiable_values(world.game.effects(), &env, source)
                     .map_err(|e| ChoiceError::Procedure(e.to_string()))?,
             };
-            Ok::<_, ChoiceError>(values.copy_with(&values.characteristics, exceptions))
+            // A copy of a copy keeps its earlier grants. Give a fresh id to
+            // any new grant that would otherwise shadow an existing ability.
+            if !exceptions
+                .iter()
+                .any(|e| matches!(e, CopyException::GainAbility(_)))
+            {
+                return Ok::<_, ChoiceError>(values.copy_with(&values.characteristics, exceptions));
+            }
+            let mut exceptions = exceptions.to_vec();
+            let mut ids: std::collections::BTreeSet<_> = values
+                .characteristics
+                .abilities
+                .iter()
+                .map(|a| a.base().ability_id.clone())
+                .collect();
+            for exception in &mut exceptions {
+                let CopyException::GainAbility(ability) = exception else {
+                    continue;
+                };
+                let base = match ability {
+                    AbilityAST::Spell(a) => &mut a.base,
+                    AbilityAST::Activated(a) => &mut a.base,
+                    AbilityAST::Triggered(a) => &mut a.base,
+                    AbilityAST::Static(a) => &mut a.base,
+                    AbilityAST::Replacement(a) => &mut a.base,
+                    AbilityAST::Keyword(a) => &mut a.base,
+                };
+                let mut n = ids.len();
+                while !ids.insert(base.ability_id.clone()) {
+                    base.ability_id = format!("copygrant{n}");
+                    n += 1;
+                }
+            }
+            Ok(values.copy_with(&values.characteristics, &exceptions))
         };
         let values = snapshot(self, physical.as_ref())?;
         let mut front = copy_face(&values);
@@ -604,7 +734,7 @@ impl World {
         self.rebuild_statics()
     }
 
-    fn issue_token(&mut self, def: CardDefinitionDSL) -> Result<CardId, ChoiceError> {
+    pub(super) fn issue_token(&mut self, def: CardDefinitionDSL) -> Result<CardId, ChoiceError> {
         let card = self
             .game
             .issue_card_id()
@@ -696,6 +826,91 @@ mod tests {
         World::include_tokens(&mut cards, &catalog);
         assert!(cards.contains_key("test.a") && cards.contains_key("test.b"));
         assert!(!cards.contains_key("test.unused"));
+    }
+
+    #[test]
+    fn req_sub_001_simultaneous_creators_own_their_share() {
+        use crate::api::test_support::P2;
+        use serde_json::json;
+        for (op, expected) in [
+            (
+                json!({"op":"CREATE_COPY_TOKEN","of":{"ref":"SELF"},
+            "count":{"LITERAL":2},"except":{"creator":{"players":"ALL_PLAYERS"},"tapped":true}}),
+                vec![P1, P1, P2, P2],
+            ),
+            (
+                json!({"op":"CREATE_COPY_TOKEN","of":{"ref":"SELF"},
+            "except":{"creator":{"ref":"EACH_OPPONENT"},"tapped":true}}),
+                vec![P2],
+            ),
+            (
+                json!({"op":"CREATE_TOKEN","inline":{"cardTypes":["Artifact"]},
+            "count":{"LITERAL":1},"controller":{"ref":"EACH_OPPONENT"},
+            "modifiers":{"createdByController":true,"includeController":true,"tapped":true}}),
+                vec![P1, P2],
+            ),
+            (
+                json!({"op":"CREATE_TOKEN","inline":{"cardTypes":["Artifact"]},
+            "count":{"LITERAL":1},"controller":{"players":"ALL_PLAYERS"},
+            "modifiers":{"createdByController":true,"includeController":true,"tapped":true}}),
+                vec![P1, P2],
+            ),
+        ] {
+            let (w, id) = world(0, 0);
+            with_choices(w, |w, c| {
+                let ctx = super::super::environment::context(P1, id);
+                let instr: Instruction = serde_json::from_value(op.clone()).unwrap();
+                w.instruction(c, &ctx, &instr).unwrap();
+                let mut owners = vec![];
+                for token in w.permanents.ids().into_iter().filter(|o| *o != id) {
+                    let record = w.zones.object(token).unwrap();
+                    assert_eq!(record.controller, record.owner);
+                    assert!(w.permanents.get(token).unwrap().status().tapped);
+                    owners.push(record.owner);
+                }
+                owners.sort_unstable();
+                assert_eq!(owners, expected);
+            });
+        }
+    }
+
+    #[test]
+    fn req_sub_001_simultaneous_creators_validate_before_allocating() {
+        use serde_json::json;
+        for bad in [
+            json!({"creator":{"ref":"SELF"}}),
+            json!({"creator":{"ref":"EACH_OPPONENT","bogus":true}}),
+            json!({"creator":{"players":"NO_SUCH_GROUP"}}),
+            json!({"includeController":true}),
+            json!({"creator":{"ref":"CONTROLLER"},"includeController":1}),
+        ] {
+            let map = serde_json::from_value(bad).unwrap();
+            assert!(crate::effects::copy_exceptions(&map).is_err());
+        }
+        let (w, id) = world(0, 0);
+        with_choices(w, |w, c| {
+            let ctx = super::super::environment::context(P1, id);
+            let instr: Instruction = serde_json::from_value(json!({"op":"CREATE_COPY_TOKEN",
+              "of":{"ref":"SELF"},"count":{"LITERAL":crate::effects::MAX_REPEATED_EVENTS},
+              "except":{"creator":{"players":"ALL_PLAYERS"}}}))
+            .unwrap();
+            let defs = w.defs.len();
+            let hash = w.state_hash();
+            // REQ-API-002. An excessive batch emits one work-limit fault.
+            // Resolution continues without allocating cards for any creator.
+            w.instruction(c, &ctx, &instr).expect("the match goes on");
+            let faults = crate::api::host::host_tests::faults(w);
+            let amount = 2 * crate::effects::MAX_REPEATED_EVENTS;
+            assert!(
+                matches!(&faults[..], [(kind, details)] if
+                kind == crate::loops::WORK_LIMIT_EXCEEDED &&
+                details.contains(&format!("token count {amount}"))),
+                "{faults:?}"
+            );
+            assert_eq!(w.state_hash(), hash);
+            assert_eq!(w.defs.len(), defs);
+            assert_eq!(w.permanents.ids().len(), 1);
+        });
     }
 
     #[test]
@@ -831,6 +1046,7 @@ mod tests {
                             controller: Some(P1),
                         }]),
                         &mut hosts,
+                        &BTreeMap::new(),
                     )
                     .unwrap();
                 assert_eq!(batch.events().len(), usize::from(allowed));

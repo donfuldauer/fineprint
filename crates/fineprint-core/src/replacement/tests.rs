@@ -5709,6 +5709,66 @@ fn req_event_001_redirect_damage_orders_and_lineage() {
     assert_ne!(encode_to_vec(&a), encode_to_vec(&b));
 }
 
+/// REQ-EVENT-001. CR 615.12, 615.12a. An unpreventable event still
+/// applies a shield's other instructions once, without consuming it.
+#[test]
+fn req_event_001_unpreventable_preserves_shields_and_followups() {
+    for shield in [Shield::Uses(1), Shield::Pool(2)] {
+        let mut w = World::new();
+        w.add(
+            ReplacementEffect::new(
+                e(1),
+                EventMatcher::new(BusEventKind::Damage),
+                Action::Prevent {
+                    then: vec![life(1, 1)],
+                },
+            )
+            .with_shield(shield),
+        );
+        w.registry.unpreventable.insert((None, false));
+        let mut run = drive(&w, vec![damage_player(2, 3)], false, &[]);
+        assert_eq!(ok(&run).applications, vec![e(1)]);
+        assert_eq!(ok(&run).prevented, 0);
+        assert_eq!(run.state.life(2), 17);
+        assert_eq!(run.state.life(1), 21);
+        assert_eq!(run.state.registry.get(e(1)).unwrap().shield, Some(shield));
+        run.state.registry.unpreventable.clear();
+        let normal = drive(&run.state, vec![damage_player(2, 2)], false, &[]);
+        assert_eq!(ok(&normal).prevented, 2);
+        assert_eq!(normal.state.life(2), 17);
+        assert_eq!(normal.state.life(1), 22);
+        assert!(normal.state.registry.get(e(1)).is_none());
+    }
+}
+
+/// REQ-EVENT-001. CR 615.5, 615.12. Follow-up damage with the same
+/// source enters a fresh prevention window. A live prohibition remains.
+#[test]
+fn req_event_001_unpreventable_instruction_excludes_child_events() {
+    for live in [false, true] {
+        let mut w = World::new();
+        for (player, then) in [(1, vec![damage_player(2, 4)]), (2, vec![])] {
+            let mut matcher = EventMatcher::new(BusEventKind::Damage);
+            matcher.affected_player = Some(p(player));
+            w.add(ReplacementEffect::new(
+                e(player),
+                matcher,
+                Action::Prevent { then },
+            ));
+        }
+        if live {
+            w.registry.unpreventable.insert((None, false));
+        }
+        w.registry.initial_unpreventable = true;
+        let run = drive(&w, vec![damage_player(1, 3)], false, &[]);
+        assert_eq!(ok(&run).applications, vec![e(1), e(2)]);
+        assert_eq!(ok(&run).prevented, if live { 0 } else { 4 });
+        assert_eq!(run.state.life(1), 17);
+        assert_eq!(run.state.life(2), if live { 16 } else { 20 });
+        assert!(!run.state.registry.initial_unpreventable);
+    }
+}
+
 /// REQ-EVENT-001. CR 614.9. A finite shield splits damage in the
 /// same batch. Both portions retain the applied effect and can replay.
 #[test]
@@ -5761,7 +5821,9 @@ fn req_event_001_redirect_pool_allocation_keeps_source_and_amount() {
         )
         .with_shield(Shield::Pool(3)),
     );
-
+    // CR 615.12. Unpreventable damage can still be redirected.
+    w.registry.unpreventable.insert((Some(a), false));
+    w.registry.unpreventable.insert((Some(b), false));
     let events = vec![
         damage_from_to_player(a, 2, 3),
         damage_from_to_player(b, 2, 3),

@@ -5,7 +5,7 @@
 //! Group modal text and preserve additional costs alongside the typed mode AST.
 use super::{
     activated,
-    semantic::{Core, Rule, Targets},
+    semantic::{Core, Rule, Targets, quantity},
     trigger,
 };
 use crate::tokenize::{AbilityKind, TokenizedAbility, TokenizedFace, render_tokens};
@@ -28,7 +28,7 @@ pub(super) fn group_spree(face: &mut TokenizedFace) {
             let mut modes = vec![];
             while lines.peek().is_some_and(|next| {
                 next.section == header.section
-                    && next.body.text.starts_with('•')
+                    && (next.body.text.starts_with('•') || next.body.text.starts_with("+ "))
                     && matches!(next.kind, AbilityKind::Plain)
             }) {
                 let Some(next) = lines.next() else { break };
@@ -47,6 +47,36 @@ pub(super) fn duration(pair: Pair<'_, Rule>) -> Option<Value> {
         "until end of turn" => json!({"kind":"UNTIL_END_OF_TURN"}),
         "until your next turn" => json!({"kind":"UNTIL_YOUR_NEXT_TURN"}),
         "until end of combat" => json!({"kind":"UNTIL_END_OF_COMBAT"}),
+        "for as long as ~ remains on the battlefield" => {
+            json!({"kind":"WHILE_SOURCE_ON_BATTLEFIELD"})
+        }
+        "for as long as you control ~" => {
+            json!({"kind":"WHILE_CONTROLLED_BY","player":{"ref":"CONTROLLER"}})
+        }
+        "for as long as ~ remains tapped"
+        | "for as long as ~ remains untapped"
+        | "for as long as ~ is tapped"
+        | "for as long as ~ is untapped"
+        | "for as long as you control ~ and ~ remains tapped"
+        | "for as long as ~ remains tapped and you control ~" => {
+            // CR 611.2b. Duration predicates run on the player, so test
+            // the source object in its live zone, never a player or LKI.
+            let tapped = if pair.as_str().ends_with("untapped") {
+                "UNTAPPED"
+            } else {
+                "TAPPED"
+            };
+            let mut conditions = vec![
+                json!({"pred":"SAME_AS","ref":"SELF"}),
+                json!({"pred":tapped}),
+            ];
+            if pair.as_str().contains("you control ~") {
+                conditions.push(json!({"pred":"CONTROLLED_BY","player":{"ref":"CONTROLLER"}}));
+            }
+            json!({"kind":"FOR_AS_LONG_AS","predicate":{"pred":"COMPARE","cmp":"GT",
+                "lhs":{"COUNT":{"zones":["BATTLEFIELD"],"op":"AND","conditions":conditions}},
+                "rhs":{"LITERAL":0}}})
+        }
         _ => {
             json!({"kind":"FOR_AS_LONG_AS","predicate":trigger::condition(pair.into_inner().next()?)?})
         }
@@ -57,33 +87,272 @@ pub(super) fn compile(
     vocab: &RulesVocabulary,
     line: &TokenizedAbility,
     id: &str,
-    mut span: (u32, u32),
+    span: (u32, u32),
     costs: &mut BTreeMap<String, CostAST>,
+) -> Option<Vec<AbilityAST>> {
+    let header = render_tokens(&line.body.tokens, "~").to_ascii_lowercase();
+    if let Some((clause, body)) = header.split_once(", ")
+        && let Some(heads) = trigger::disjoint_heads(clause)
+    {
+        // A once-only choice or rate limit requires shared identity. Do
+        // not duplicate those restrictions across the individual events.
+        if body.contains("hasn't been chosen") || body.contains("this ability triggers") {
+            return None;
+        }
+        let mut nodes = vec![];
+        for (i, head) in heads.iter().enumerate() {
+            let mut mode_costs = BTreeMap::new();
+            nodes.extend(compile_header(
+                vocab,
+                line,
+                &format!("{id}e{i}"),
+                span,
+                &mut mode_costs,
+                format!("{head}, {body}"),
+            )?);
+            if !mode_costs.is_empty() {
+                return None;
+            }
+        }
+        return Some(nodes);
+    }
+    compile_header(vocab, line, id, span, costs, header)
+}
+
+// CR 601.2b. Conditions on which modes can be selected use the game
+// state as the spell is announced. Costs and targets are not yet paid
+// or selected, so restrict this grammar to independent state checks.
+fn choice_bounds(header: &str, modes: usize) -> Option<Value> {
+    let pass = header.strip_prefix("choose one. if ")?;
+    let (test, action) = pass.split_once(", ")?;
+    let test = test.strip_suffix(" as you cast ~").unwrap_or(test);
+    let condition = Core::parse(Rule::condition, test).ok()?.next()?;
+    if condition.as_str() != test
+        || !condition.clone().into_inner().all(|item| {
+            matches!(
+                item.as_rule(),
+                Rule::condition_operator
+                    | Rule::opponent_resource
+                    | Rule::controls_test
+                    | Rule::control_pair
+                    | Rule::static_threshold
+                    | Rule::speed_test
+                    | Rule::resource_test
+                    | Rule::zone_count
+            ) || matches!(
+                item.as_str(),
+                "you descended this turn" | "you control a leader" | "you control a commander"
+            ) || (item.as_str() == "~ was cast using teamwork"
+                && item.as_str() == test
+                && action == "choose both instead."
+                && modes == 2)
+        })
+    {
+        return None;
+    }
+    let when = trigger::condition(condition)?;
+    let (min, max) = match action {
+        "you may choose both instead." if modes == 2 => (1, 2),
+        "choose both instead." if modes == 2 => (2, 2),
+        "you may choose two instead." => (1, 2),
+        "choose two instead." => (2, 2),
+        "choose one or more instead." => (1, modes),
+        _ => return None,
+    };
+    Some(json!({"when":when,"min":min,"max":max}))
+}
+
+/// CR 700.2d, 700.2i. Each affordable multiset is one legal option.
+/// This keeps the pawprint budget enforceable by the ordinary mode
+/// chooser, including replays and copies. A player can also choose none.
+/// Process each occurrence in printed order, with fresh target slots.
+fn pawprint_choices(
+    vocab: &RulesVocabulary,
+    line: &TokenizedAbility,
+    id: &str,
+    mut span: (u32, u32),
+    header: &str,
+    mut envelope: Value,
 ) -> Option<Vec<AbilityAST>> {
     let AbilityKind::Modal { modes } = &line.kind else {
         return None;
     };
-    let header = line.body.text.to_ascii_lowercase();
+    let request = header.strip_prefix("choose up to ")?;
+    let (budget, permission) = request.split_once(" {p} worth of modes.")?;
+    let budget = quantity(budget)?;
+    let repeat = match permission {
+        "" => false,
+        " you may choose the same mode more than once." => true,
+        _ => return None,
+    };
+    if budget == 0 || modes.len() < 2 {
+        return None;
+    }
+    let mut text = Vec::new();
+    for mode in modes {
+        span.1 = span.1.checked_add(u32::try_from(mode.tokens.len()).ok()?)?;
+        text.push(render_tokens(&mode.tokens, "~").to_ascii_lowercase());
+    }
+    let mut printed = Vec::new();
+    for line in &text {
+        let (pips, instructions) = line.split_once(" — ")?;
+        let n = u32::try_from(pips.matches("{p}").count()).ok()?;
+        if n == 0 || n > budget || !pips.trim_start_matches("{p}").is_empty() {
+            return None;
+        }
+        let body = Core::parse(Rule::mode_body, instructions)
+            .ok()?
+            .next()?
+            .into_inner()
+            .next()?;
+        if body.as_rule() != Rule::instructions {
+            return None;
+        }
+        printed.push((n, body));
+    }
+    // No recursion or unbounded combinatorial materialization for
+    // untrusted text. Count all expanded occurrences, including targets.
+    let mut work = fineprint_core::choice::ENUMERATION_LIMIT;
+    let mut menu = Vec::new();
+    let mut frontier = vec![(0, budget, Vec::<usize>::new())];
+    let mut slots = Vec::new();
+    while let Some((first, remaining, choices)) = frontier.pop() {
+        for (i, (weight, _)) in printed.iter().enumerate().skip(first) {
+            let Some(rest) = remaining.checked_sub(*weight) else {
+                continue;
+            };
+            let mut selection = choices.clone();
+            selection.push(i);
+            let start = slots.len();
+            let mut effect = Vec::new();
+            let mut key = id.to_string();
+            for &index in &selection {
+                let body = printed[index].1.clone();
+                let cost = u64::try_from(modes[index].tokens.len()).ok()?.max(1);
+                work = work.checked_sub(cost)?;
+                key.push_str(&format!(".m{index}"));
+                let mut targets = Targets {
+                    first_slot: slots.len(),
+                    slots,
+                    spell: true,
+                    ..Targets::default()
+                };
+                effect.extend(targets.sequence(vocab, body)?);
+                slots = targets.slots;
+            }
+            let mut node = json!({"id":key,"effect":effect});
+            if slots.len() > start {
+                node["targets"] = json!(slots[start..]);
+            }
+            menu.push(node);
+            if rest > 0 {
+                frontier.push((i + usize::from(!repeat), rest, selection));
+            }
+        }
+    }
+    envelope["textSpan"] = json!(span);
+    envelope["modes"] = json!({"min":0,"max":1,"modes":menu});
+    trigger::finish(&mut envelope, &text.join(" "))?;
+    Some(vec![serde_json::from_value(envelope).ok()?])
+}
+
+fn compile_header(
+    vocab: &RulesVocabulary,
+    line: &TokenizedAbility,
+    id: &str,
+    mut span: (u32, u32),
+    costs: &mut BTreeMap<String, CostAST>,
+    header: String,
+) -> Option<Vec<AbilityAST>> {
+    let AbilityKind::Modal { modes } = &line.kind else {
+        return None;
+    };
     let spree = header == "spree";
-    let (min, max) = if spree {
+    let mut envelope = json!({"abilityId":id,"kind":"SPELL","effect":[]});
+    if let Some(anchor) = &line.anchor {
+        envelope["abilityWord"] = json!(anchor);
+    }
+    if header.contains(" {p} worth of modes.") {
+        return pawprint_choices(vocab, line, id, span, &header, envelope);
+    }
+    let mut targets = Targets::default();
+    let mut immediate = false;
+    let mut once_per = None;
+    let mut conditional = None;
+    // CR 700.2d. Preserve the printed modes. Each chosen occurrence
+    // gets its own targets when the host expands the proposal.
+    let repeated = header
+        .strip_prefix("choose ")
+        .and_then(|h| h.strip_suffix(". you may choose the same mode more than once."));
+    let (min, max) = if let Some(count) = repeated {
+        let up_to = count.strip_prefix("up to ");
+        let max = usize::try_from(quantity(up_to.unwrap_or(count))?).ok()?;
+        if max == 0 {
+            return None;
+        }
+        (if up_to.is_some() { 0 } else { max }, max)
+    } else if header.starts_with("choose one. if ") {
+        conditional = Some(choice_bounds(&header, modes.len())?);
+        (1, 1)
+    } else if spree {
         (1, modes.len())
     } else {
-        Core::parse(Rule::mode_header, &header).ok()?;
-        let count = if header.starts_with("choose two ") {
-            2
-        } else {
-            1
+        let mut fields = Core::parse(Rule::mode_header, &header)
+            .ok()?
+            .next()?
+            .into_inner();
+        let beginning = fields.next()?;
+        let count = match beginning.as_rule() {
+            Rule::trigger => {
+                immediate = trigger::immediate_subject(&beginning);
+                trigger::apply(beginning, &mut envelope)?;
+                targets.event = true;
+                targets.departure = matches!(
+                    envelope["trigger"]["event"]["kind"].as_str(),
+                    Some("DIES" | "LEAVES_BATTLEFIELD" | "SACRIFICED" | "DESTROYED")
+                ) && envelope["trigger"]["event"]["subject"]["ref"] == "SELF";
+                fields.next()?
+            }
+            Rule::activated_modes => activated::activation(beginning, &mut envelope)?,
+            Rule::mode_number => beginning,
+            _ => return None,
         };
-        (count, count)
+        let choice = count.as_str().strip_prefix("choose ")?.strip_suffix(" —")?;
+        match choice {
+            "one or both" if modes.len() == 2 => (1, 2),
+            "one or more" => (1, modes.len()),
+            "any number" => (0, modes.len()),
+            "one that hasn't been chosen" | "one that hasn't been chosen this turn"
+                if targets.event =>
+            {
+                once_per = Some(if choice.ends_with("this turn") {
+                    "TURN"
+                } else {
+                    "OBJECT"
+                });
+                (1, 1)
+            }
+            other => {
+                let up_to = other.strip_prefix("up to ");
+                let n = usize::try_from(quantity(up_to.unwrap_or(other))?).ok()?;
+                if n == 0 {
+                    return None;
+                }
+                (if up_to.is_some() { 0 } else { n }, n)
+            }
+        }
     };
-    if modes.len() < 2 || modes.len() < max {
+    if modes.len() < 2 || (repeated.is_none() && modes.len() < max) {
         return None;
     }
     let mut compiled = Vec::with_capacity(modes.len());
-    let mut targets = Targets::default();
+    let repeating = repeated.is_some();
+    let mut full_text = header;
     let mut mode_costs = BTreeMap::new();
     for (i, mode) in modes.iter().enumerate() {
         let text = render_tokens(&mode.tokens, "~").to_ascii_lowercase();
+        full_text.push(' ');
+        full_text.push_str(&text);
         let mut parts = Core::parse(Rule::mode_body, &text)
             .ok()?
             .next()?
@@ -101,14 +370,23 @@ pub(super) fn compile(
         if body.as_rule() != Rule::instructions {
             return None;
         }
-        let start = targets.0.len();
-        let effect = body
-            .into_inner()
-            .map(|p| targets.instruction(vocab, p))
-            .collect::<Option<Vec<_>>>()?;
+        // A mode cannot borrow another mode's antecedent.
+        targets.recent_group = None;
+        targets.recent_object = None;
+        targets.recent_permanent = None;
+        targets.recent_player = None;
+        targets.recent_moved = false;
+        targets.immediate_subject = immediate;
+        targets.spell = envelope["kind"] == "SPELL";
+        let start = targets.slots.len();
+        targets.first_slot = start;
+        let effect = targets.sequence(vocab, body)?;
         let mut node = json!({"id":mode_id,"effect":effect});
-        if start < targets.0.len() {
-            node["targets"] = json!(targets.0[start..]);
+        if let Some(payment) = mode_costs.get(&mode_id) {
+            node["cost"] = json!([payment]);
+        }
+        if start < targets.slots.len() {
+            node["targets"] = json!(targets.slots[start..]);
         }
         compiled.push(node);
         span.1 = span.1.checked_add(u32::try_from(mode.tokens.len()).ok()?)?;
@@ -121,11 +399,283 @@ pub(super) fn compile(
             .ok()?,
         );
     }
-    nodes.push(
-        serde_json::from_value(json!({"abilityId":id,"kind":"SPELL","textSpan":span,
-        "modes":{"min":min,"max":max,"modes":compiled},"effect":[]}))
-        .ok()?,
-    );
+    envelope["textSpan"] = json!(span);
+    envelope["modes"] = json!({"min":min,"max":max,"modes":compiled});
+    if repeating {
+        envelope["modes"]["repeatsAllowed"] = json!(true);
+    }
+    if let Some(bounds) = conditional {
+        envelope["modes"]["conditional"] = bounds;
+    }
+    if let Some(period) = once_per {
+        envelope["modes"]["oncePer"] = json!(period);
+    }
+    trigger::finish(&mut envelope, &full_text)?;
+    nodes.push(serde_json::from_value(envelope).ok()?);
     *costs = mode_costs;
     Some(nodes)
+}
+
+/// CR 715.2b, 715.2c. A line shared by multiple chapter numerals creates
+/// an independent trigger for each crossing, even if the effect is identical.
+pub(super) fn chapters(
+    vocab: &RulesVocabulary,
+    line: &TokenizedAbility,
+    id: &str,
+    span: (u32, u32),
+) -> Option<Vec<AbilityAST>> {
+    let AbilityKind::Chapter { chapters } = &line.kind else {
+        return None;
+    };
+    if chapters.is_empty() || chapters.contains(&0) {
+        return None;
+    }
+    let text = render_tokens(&line.body.tokens, "~").to_ascii_lowercase();
+    let body = Core::parse(Rule::mode_body, &text)
+        .ok()?
+        .next()?
+        .into_inner()
+        .next()?;
+    if body.as_rule() != Rule::instructions {
+        return None;
+    }
+    let mut targets = Targets::default();
+    let effect = targets.sequence(vocab, body)?;
+    let mut seen = std::collections::BTreeSet::new();
+    chapters
+        .iter()
+        .map(|n| {
+            if !seen.insert(n) {
+                return None;
+            }
+            let mut chapter = json!({"abilityId":format!("{id}.chapter{n}"),"textSpan":span,
+            "kind":"TRIGGERED","trigger":{"mode":"EVENT","event":{"kind":"COUNTERS_PUT",
+            "subject":{"ref":"SELF"},"filters":{"chapter":n}}},"effect":effect});
+            if !targets.slots.is_empty() {
+                chapter["targets"] = json!(targets.slots);
+            }
+            serde_json::from_value(chapter).ok()
+        })
+        .collect()
+}
+
+// CR 702.155b, 715.2. The entry choice is bounded by the highest printed
+// chapter on this face. A missing final chapter must not silently lower that
+// bound or leave the host an executable choice with no legal domain.
+pub(super) fn bind_read_ahead(lines: &mut [super::ParsedAbility], face: &TokenizedFace) {
+    let last = face
+        .abilities
+        .iter()
+        .zip(lines.iter())
+        .filter_map(|(input, line)| {
+            let AbilityKind::Chapter { chapters } = &input.kind else {
+                return None;
+            };
+            Some((*chapters.last()?, !line.ast.is_empty()))
+        })
+        .max();
+    if matches!(last, Some((_, true))) {
+        return;
+    }
+    for (input, line) in face.abilities.iter().zip(lines) {
+        if line
+            .ast
+            .iter()
+            .any(|a| matches!(a, AbilityAST::Keyword(k) if k.keyword == "READ_AHEAD"))
+        {
+            line.ast.clear();
+            line.mode_costs.clear();
+            line.required_native.clear();
+            line.confidence = 0;
+            line.residue = input.original.clone();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::import::normalize::normalize_card;
+
+    /// REQ-ING-010. Keep an impossible entry choice out of the smoke trial.
+    #[test]
+    fn read_ahead_requires_the_final_chapter_of_its_own_face() {
+        for (tail, valid) in [
+            ("", false),
+            ("\nI — Unknown operation.", false),
+            ("\nI — Draw a card.\nII — Unknown operation.", false),
+            ("\nI — Unknown operation.\nII, III — You gain 2 life.", true),
+            ("\nI, II — Draw two cards.", true),
+        ] {
+            let card = normalize_card(&json!({
+                "oracle_id":"00000000-0000-0000-0000-000000000098", "name":"Synthetic Sequence",
+                "layout":"saga","type_line":"Enchantment — Saga","mana_cost":"{2}",
+                "oracle_text":format!("Read ahead{tail}"),"keywords":["Read ahead"],
+            }))
+            .unwrap();
+            let config = crate::tokenize::TokenizerConfig::default();
+            let grammar = super::super::Grammar::new(RulesVocabulary::bundled().unwrap(), &config);
+            let parsed = grammar.parse(&card);
+            let build = crate::status::build(
+                std::slice::from_ref(&card),
+                &grammar,
+                &crate::status::Overrides::default(),
+                &BTreeMap::new(),
+            )
+            .unwrap();
+            assert!(
+                !build
+                    .issues
+                    .values()
+                    .flatten()
+                    .any(|reason| reason.contains("missing chapter")),
+                "{tail}: {:?}",
+                build.issues
+            );
+            let first = &parsed.abilities[0][0];
+            assert_eq!(first.residue.is_empty(), valid, "{tail}: {parsed:?}");
+            assert_eq!(!first.ast.is_empty(), valid);
+            if !valid {
+                assert!(first.required_native.is_empty());
+                assert_eq!(first.confidence, 0);
+                assert!(!parsed.fully_parsed());
+            }
+        }
+    }
+
+    fn modal(text: &str) -> Option<Value> {
+        modal_nodes(text)?.as_array()?.first().cloned()
+    }
+
+    fn modal_nodes(text: &str) -> Option<Value> {
+        let card = normalize_card(&json!({
+            "oracle_id":"00000000-0000-0000-0000-000000000098", "name":"Synthetic Mode Source",
+            "layout":"normal","type_line":"Creature","mana_cost":"{2}","power":"1","toughness":"2",
+            "oracle_text":text,
+        }))
+        .unwrap();
+        let parsed = super::super::Grammar::new(
+            RulesVocabulary::bundled().unwrap(),
+            &crate::tokenize::TokenizerConfig::default(),
+        )
+        .parse(&card);
+        if !parsed.fully_parsed() {
+            return None;
+        }
+        serde_json::to_value(&parsed.abilities.first()?.first()?.ast).ok()
+    }
+
+    #[test]
+    fn req_ing_009_mode_choice_at_announcement() {
+        let text = "Choose one. If you control a leader as you cast Synthetic Mode Source, you may choose both instead.\n• Draw a card.\n• You gain 3 life.";
+        let parsed = modal(text).unwrap();
+        let set = &parsed["modes"];
+        assert_eq!(set["max"], 1);
+        assert_eq!(set["conditional"]["min"], 1);
+        assert_eq!(set["conditional"]["max"], 2);
+        assert!(
+            set["conditional"]["when"]
+                .to_string()
+                .contains("controlsLeader")
+        );
+        let forced = text
+            .replace("you may choose", "choose")
+            .replace("leader", "creature");
+        assert_eq!(modal(&forced).unwrap()["modes"]["conditional"]["min"], 2);
+        let team = text.replace(
+            "you control a leader as you cast Synthetic Mode Source",
+            "Synthetic Mode Source was cast using teamwork",
+        );
+        assert!(modal(&team).is_none());
+        let team = modal(&team.replace("you may choose", "choose")).unwrap();
+        let bounds = &team["modes"]["conditional"];
+        assert_eq!(bounds["min"], 2);
+        assert_eq!(bounds["when"]["lhs"]["MEMORY"], "costPaid.teamwork");
+        assert!(modal(&text.replace("leader", "creature with invalid quality")).is_none());
+        assert!(modal(&format!("{text}\n• Draw two cards.")).is_none());
+        assert!(
+            modal(&text.replace("you control a leader", "Synthetic Mode Source was kicked"))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn req_ing_009_random_trial_tables_are_indivisible() {
+        let text = "When ~ enters, roll a d8 and add 1.\n1–3 | Draw a card.\n4–7 | You gain 2 life.\n8+ | Draw two cards.";
+        let t = modal(&text.replace('~', "Synthetic Mode Source")).unwrap();
+        let op = &t["effect"][0];
+        assert_eq!(op["op"], "RANDOM_TRIAL");
+        assert_eq!(op["modifier"]["LITERAL"], 1);
+        assert_eq!(op["body"].as_array().unwrap().len(), 3);
+        let choose = "Choose target creature, then roll a d6.\n1-3 | Tap it.\n4-6 | Untap it.";
+        let spell = modal(choose).unwrap();
+        assert_eq!(spell["targets"].as_array().unwrap().len(), 1);
+        assert!(modal(&choose.replace("4-6", "3-6")).is_none());
+        assert!(modal(&choose.replace("4-6", "5-6")).is_none());
+        assert!(modal(&choose.replace("4-6", "4-5")).is_none());
+        assert!(modal(&choose.replace("Untap it", "Unrecognized word")).is_none());
+    }
+
+    #[test]
+    fn req_ing_009_spree_accepts_cost_lines_without_bullets() {
+        let bare = "Spree\n+ {U} — Draw two cards.\n+ {3}{W} — Tap target creature.";
+        let bulleted = bare.replace("+ ", "• + ");
+        let nodes = modal_nodes(bare).unwrap();
+        let old = modal_nodes(&bulleted).unwrap();
+        assert_eq!(nodes[1]["modes"], old[1]["modes"]);
+        assert_eq!(nodes[1]["modes"]["modes"][0]["cost"][0]["mana"], "{U}");
+        assert!(modal(&bare.replace("+ {U}", "+ unknown")).is_none());
+    }
+
+    /// REQ-ING-009. CR 115.3, 700.2. An initial "another" in
+    /// the second mode excludes the source. A later reference within
+    /// that mode still has its own independently numbered slot.
+    #[test]
+    fn req_ing_009_another_cannot_refer_across_modes() {
+        let line = "Whenever this creature enters or attacks, choose one —\n• Tap target creature.\n• Airbend another target nonland permanent you control.";
+        let nodes = modal_nodes(line).unwrap();
+        for entry in nodes.as_array().unwrap() {
+            let target = &entry["modes"]["modes"][1]["targets"][0];
+            assert_eq!(target["slot"], 1);
+            assert!(target.get("previous").is_none());
+            assert!(target["selector"].to_string().contains("SELF"));
+        }
+        assert!(modal_nodes(&line.replace("another target", "a different target")).is_none());
+        let line = "When this creature enters, choose up to one —\n• Counter target spell, activated ability, or triggered ability. Its controller draws a card.\n• Destroy another target creature or luminary. Its controller draws a card.";
+        let nodes = modal_nodes(line).unwrap();
+        let mode = &nodes[0]["modes"]["modes"][1];
+        assert_eq!(mode["effect"][1]["player"]["of"]["slot"], 1);
+        assert!(mode["targets"][0].get("previous").is_none());
+    }
+
+    #[test]
+    fn req_ing_009_disjoint_modal_heads_keep_mode_scope() {
+        let text = "Whenever this creature enters or attacks, choose one —\n• Tap target creature.\n• Draw two cards.";
+        let nodes = modal_nodes(text).unwrap();
+        assert_eq!(nodes.as_array().unwrap().len(), 2);
+        for (i, event) in ["ENTERS", "ATTACKS"].into_iter().enumerate() {
+            assert_eq!(nodes[i]["trigger"]["event"]["kind"], event);
+            assert_eq!(nodes[i]["modes"]["modes"][0]["targets"][0]["slot"], 0);
+        }
+        assert_ne!(nodes[0]["abilityId"], nodes[1]["abilityId"]);
+        assert!(modal(&text.replace("choose one", "choose one that hasn't been chosen")).is_none());
+        assert!(modal(&text.replace("Draw two cards", "Perform an unknown operation")).is_none());
+    }
+
+    #[test]
+    fn req_ing_009_modal_once_per_source_or_turn() {
+        for (scope, period) in [("", "OBJECT"), (" this turn", "TURN")] {
+            let value=modal(&format!("Whenever another creature enters, choose one that hasn't been chosen{scope} —\n• Tap that creature.\n• Draw two cards.")).unwrap();
+            assert_eq!(value["modes"]["oncePer"], period);
+            assert_eq!(
+                value["trigger"]["event"]["bind"]["object"],
+                "$triggerSubject"
+            );
+        }
+        assert!(modal("Choose one that hasn't been chosen —\n• Draw a card.\n• Scry 1.").is_none());
+        assert!(modal("Choose one —\n• Tap two target creatures.\n• Untap them.").is_none());
+        let modes = modal("Choose any number —\n• Draw two cards.\n• You gain 3 life.").unwrap();
+        assert_eq!(modes["modes"]["min"], 0);
+        assert_eq!(modes["modes"]["max"], 2);
+    }
 }

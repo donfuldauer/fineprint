@@ -1041,6 +1041,7 @@ fn record_helper() {
         mana_value: 0,
         keywords: Vec::new(),
         venue_lights: None,
+        sticker_name_lengths: None,
         all_parts: Vec::new(),
         legalities: BTreeMap::new(),
         game_changer: false,
@@ -1283,4 +1284,187 @@ fn pathological_inputs() {
     assert!(matches!(&k.abilities[0].kind, AbilityKind::Modal { modes } if modes.len() == 10_000));
     let _ = tok(&"~".repeat(70_000));
     let _ = tok(&"this ".repeat(20_000));
+}
+
+/// REQ-ING-004(b), CR 201.5c. Inferring a short form requires both
+/// the face's own legendary status and a reference in subject position.
+#[test]
+fn inferred_short_subjects() {
+    use crate::import::normalize::{RelatedPart, normalize_card};
+    use serde_json::json;
+    let record = |name: &str, line: &str| {
+        normalize_card(&json!({
+            "oracle_id":"00000000-0000-0000-0000-000000000901","name":name,
+            "layout":"normal","type_line":"Legendary Creature — Construct","mana_cost":"{2}",
+            "power":"1","toughness":"2","oracle_text":line
+        }))
+        .unwrap()
+    };
+    let count = |r: &NormalizedCardRecord| {
+        self_count(&tokenize_record(r, vocab(), &TokenizerConfig::default())[0].abilities[0].body)
+    };
+    let name = "Zorvak, the Sample";
+    let line = "Whenever Zorvak attacks, Zorvak gets +1/+1 until end of turn.";
+    let mut r = record(name, line);
+    assert_eq!(count(&r), 2);
+    assert_eq!(count(&record("Zorvak Example", line)), 2);
+    assert_eq!(
+        count(&record(
+            "Zorvak Example, Test",
+            "When Zorvak Example enters, draw a card."
+        )),
+        1
+    );
+    for text in [
+        "Whenever Zorvak or another creature attacks, put a +1/+1 counter on Zorvak.",
+        "Remove two charge counters from Zorvak: Transform Zorvak.",
+        "Zorvak's power is equal to Zorvak's toughness.",
+    ] {
+        assert_eq!(count(&record(name, text)), 2, "{text}");
+    }
+    for text in [
+        "Zorvak isn't blue.",
+        "Zorvak can’t attack.",
+        "Whenever Zorvak attacks, Zorvak doesn't untap.",
+    ] {
+        assert_eq!(
+            count(&record(name, text)),
+            text.matches("Zorvak").count(),
+            "{text}"
+        );
+    }
+    for text in ["Zorvak isn a token.", "Zorvak can’taloupe."] {
+        assert_eq!(count(&record(name, text)), 0);
+    }
+    for line in [
+        "{T}, Sacrifice Zorvak: Draw a card.",
+        "At the beginning of your upkeep, sacrifice Zorvak unless you pay {1}.",
+        "When another creature enters, untap Zorvak.",
+        "{G}: Regenerate Zorvak.",
+        "{1}: Return Zorvak to its owner's hand.",
+        "As long as Zorvak is tapped, you have hexproof.",
+        "Whenever an artifact enters, put a +1/+1 counter on Zorvak and draw a card.",
+        "Double Zorvak's power until end of turn.",
+        "Whenever Zorvak attacks, target creature gains \"When Zorvak dies, draw a card.\"",
+    ] {
+        assert_eq!(count(&record(name, line)), 1, "{line}");
+    }
+    assert_eq!(
+        count(&record("Zorvak 99, Test", "Zorvak 99 enters tapped.")),
+        1
+    );
+    for line in [
+        "Sacrifice Zorvak Prime: Draw a card.",
+        "{G}: Return Zorvak Prime to its owner's hand.",
+        "Regenerate Zorvak Prime.",
+        "Untap Zorvak Prime and draw a card.",
+        "Whenever a creature named Zorvak attacks, untap Zorvak.",
+    ] {
+        assert_eq!(count(&record(name, line)), 0, "{line}");
+    }
+    r.faces[0].supertypes.clear();
+    assert_eq!(count(&r), 0);
+    for alias in [
+        "Elf",
+        "Artifact",
+        "Treasure",
+        "Flying",
+        "Token",
+        "Construct",
+    ] {
+        assert_eq!(
+            count(&record(
+                &format!("{alias}, the Sample"),
+                &format!("When {alias} enters, draw a card.")
+            )),
+            0,
+            "{alias}"
+        );
+    }
+    for line in [
+        "When zorvak enters, draw a card.",
+        "When Zorvak Prime enters, draw a card.",
+        "When a creature named Zorvak enters, draw a card.",
+        "When Zorvak enters, create a token named Zorvak.",
+        "Creatures have \"When Zorvak enters, draw a card.\"",
+        "Return Zorvak to its owner's hand.",
+        "Put a +1/+1 counter on Zorvak Prime.",
+        "Put a +1/+1 counter on Zorvak, a creature token named Zorvak.",
+        "Transform Zorvak Prime.",
+        "Somewhen Zorvak enters, draw a card.",
+        "Zorvak's powerstone becomes tapped.",
+    ] {
+        assert_eq!(count(&record(name, line)), 0, "{line}");
+    }
+    let mut r = record(name, line);
+    r.all_parts.push(RelatedPart {
+        id: None,
+        component: Some("token".into()),
+        name: Some("Zorvak".into()),
+    });
+    assert_eq!(count(&r), 0);
+    let mut linked = r.clone();
+    linked.faces[0].card_types = vec!["Luminary".into()];
+    linked.all_parts[0].component = Some("combo_piece".into());
+    linked.all_parts[0].name = Some(format!("{name} Emblem"));
+    assert_eq!(count(&linked), 2);
+    linked.all_parts[0].name = Some("Zorvak, the Other Emblem".into());
+    assert_eq!(count(&linked), 0);
+    linked.faces[0].card_types = vec!["Creature".into()];
+    linked.all_parts[0].name = Some("Zorvak, the Other".into());
+    linked.digital_only = true;
+    assert_eq!(count(&linked), 0);
+    linked.keywords.push("Specialize".into());
+    assert_eq!(count(&linked), 2);
+    linked.all_parts[0].component = Some("token".into());
+    assert_eq!(count(&linked), 0);
+    linked.all_parts[0].component = Some("combo_piece".into());
+    linked.all_parts[0].name = Some("Zorvak".into());
+    assert_eq!(count(&linked), 0);
+    r.all_parts.clear();
+    let mut sibling = r.faces[0].clone();
+    sibling.name = "Zorvak".into();
+    r.faces.push(sibling);
+    assert_eq!(count(&r), 0);
+    r.faces.pop();
+    let mut config = TokenizerConfig::default();
+    config
+        .cards
+        .entry(r.card_def_id.clone())
+        .or_default()
+        .other_names
+        .insert("Zorvak".into());
+    assert_eq!(
+        self_count(&tokenize_record(&r, vocab(), &config)[0].abilities[0].body),
+        0
+    );
+}
+
+/// REQ-ING-004(d). CR 207.2d. Keep captions in the source, and give
+/// the instruction grammar only the text following each caption.
+#[test]
+fn req_ing_004_captioned_bullets_keep_source_and_costs() {
+    let f = tok("Choose one —\n• Cross 17 Bridges — Draw a card.\n• Wait, Listen — Gain 2 life.");
+    let AbilityKind::Modal { modes } = &f.abilities[0].kind else {
+        panic!("expected options")
+    };
+    assert_eq!(modes[0].text, "Draw a card.");
+    assert_eq!(modes[1].text, "Gain 2 life.");
+    assert!(modes[0].original.contains("17 Bridges"));
+    for first in [
+        "{1}",
+        "Pay 2 life",
+        "Sacrifice a creature",
+        "If you control a land",
+        "42",
+    ] {
+        let f = tok(&format!(
+            "Choose one —\n• {first} — Draw a card.\n• Wait — Gain 2 life."
+        ));
+        let AbilityKind::Modal { modes } = &f.abilities[0].kind else {
+            panic!("expected options")
+        };
+        assert!(modes[0].text.starts_with(first));
+        assert!(modes[1].text.starts_with("Wait"));
+    }
 }

@@ -449,7 +449,16 @@ pub(crate) fn prohibits_from(entry: &RuleEntry, zone: Zone) -> bool {
 
 /// Whether the entry's optional `"exceptManaAbilities"` leaves an ability prohibited that is or
 /// is not a mana ability (CR 702.61b; R12: any malformed value prohibits nothing).
-pub(crate) fn prohibits_ability(entry: &RuleEntry, is_mana_ability: bool) -> bool {
+pub(crate) fn prohibits_ability(
+    entry: &RuleEntry,
+    is_mana_ability: bool,
+    has_tap: impl FnOnce() -> bool,
+) -> bool {
+    if let Some(flag) = entry.modification.params.get("tapSymbolOnly")
+        && (flag.as_bool() != Some(true) || !has_tap())
+    {
+        return false;
+    }
     match entry.modification.params.get("exceptManaAbilities") {
         None => true,
         Some(v) => v
@@ -614,6 +623,7 @@ pub(crate) fn activation_prohibition(
     zone: Zone,
     object: ObjectId,
     is_mana_ability: bool,
+    has_tap: impl Fn() -> bool,
     covers: impl Fn(&RuleEntry) -> bool,
 ) -> Option<EffectId> {
     rules
@@ -622,7 +632,7 @@ pub(crate) fn activation_prohibition(
             e.action() == Some(ACTION_ACTIVATE)
                 && zone_matches(e, zone)
                 && object_matches(e, object)
-                && prohibits_ability(e, is_mana_ability)
+                && prohibits_ability(e, is_mana_ability, &has_tap)
                 && covers(e)
         })
         .map(|e| e.id)
@@ -639,6 +649,7 @@ fn check_activate(ctx: &Ctx<'_>, c: &AbilityCandidate) -> Legality {
         c.zone,
         c.object,
         c.is_mana_ability,
+        || ctx.host.activation_has_tap(c),
         |e| ctx.host.prohibition_covers(e, ctx.player, c.object, None),
     ) {
         reasons.push(Reason::Prohibited { by });

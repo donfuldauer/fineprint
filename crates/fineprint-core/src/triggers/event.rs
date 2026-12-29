@@ -113,13 +113,17 @@ impl TriggerEvent {
     /// The player this occurrence affects, by which a `batchBy: "PLAYER"` matcher groups a
     /// batch (REQ-EVENT-002, CR 603.2c, CR 700.1): the subject player (whose card was milled or
     /// discarded, CR 701.9a; who sacrificed, CR 701.21a), otherwise the player in the field
-    /// `recipient` (who was dealt the damage, CR 120.3a). `None` for an occurrence that affects
-    /// no player, such as damage dealt to a permanent.
+    /// `recipient` (who was dealt the damage, CR 120.3a) or the directly attacked
+    /// `defender` (CR 508.1b). An attack on a permanent has no attacked player.
     #[must_use]
     pub fn affected_player(&self) -> Option<PlayerId> {
         self.subject_player
             .or_else(|| match self.fields.get("recipient") {
                 Some(EventField::Player(p)) => Some(*p),
+                _ => None,
+            })
+            .or_else(|| match self.fields.get("defender") {
+                Some(EventField::Player(p)) if self.kinds.contains(&EventKind::Attacks) => Some(*p),
                 _ => None,
             })
     }
@@ -179,7 +183,11 @@ pub(crate) fn subject_shape(kind: EventKind) -> SubjectShape {
         K::TokenCreated => (PlayerSubject::Named, true),
         // CR 112.2: who cast the spell or activated the ability, or controlled the ability that
         // resolved.
-        K::Cast | K::Activated | K::Resolved => (PlayerSubject::Named, true),
+        K::Cast | K::Activated | K::Resolved | K::SpecialActionTaken => {
+            (PlayerSubject::Named, true)
+        }
+        // CR 707.10. The player putting the copy onto the stack.
+        K::Copied => (PlayerSubject::Named, true),
         // CR 119.3, 120.3a: who lost the life. The object is the source of the damage, if any
         // (CR 120.1).
         K::LifeLost => (PlayerSubject::Named, true),
@@ -193,9 +201,13 @@ pub(crate) fn subject_shape(kind: EventKind) -> SubjectShape {
         // has, and day or night, has no player.
         K::DesignationGained => (PlayerSubject::Named, true),
         // The player who did it, or who controls the creature that did.
-        K::Explore | K::Blight | K::Mutated | K::ChaosEnsues | K::RolledDie | K::Traveled => {
-            (PlayerSubject::Named, true)
-        }
+        K::Explore
+        | K::Blight
+        | K::Mutated
+        | K::ChaosEnsues
+        | K::RolledDie
+        | K::FlippedCoin
+        | K::Traveled => (PlayerSubject::Named, true),
         K::Scry
         | K::Surveil
         | K::Venture
@@ -233,18 +245,13 @@ pub(crate) fn subject_shape(kind: EventKind) -> SubjectShape {
         | K::Attached
         | K::Unattached => (PlayerSubject::Never, true),
         // Nothing builds these occurrences yet, so whether they will have an object is open.
-        K::Copied
-        | K::Triggered
-        | K::DamageDealtBatch
-        | K::FlippedCoin
-        | K::PlayerLost
-        | K::SpecialActionTaken => (PlayerSubject::Never, true),
+        K::Triggered | K::DamageDealtBatch | K::PlayerLost => (PlayerSubject::Never, true),
     };
     SubjectShape { player, object }
 }
 
 /// The DSL zone of an engine zone kind.
-fn dsl_zone(kind: ZoneKind) -> Zone {
+pub(crate) fn dsl_zone(kind: ZoneKind) -> Zone {
     match kind {
         ZoneKind::Library => Zone::Library,
         ZoneKind::Hand => Zone::Hand,
@@ -425,22 +432,24 @@ fn own_trigger_events(executed: &ExecutedEvent, lki: &LkiStore, out: &mut Vec<Tr
         },
         GameEvent::Damage {
             source,
+            source_controller,
             target,
             amount,
             combat,
-            ..
         } => {
             let recipient = match target {
                 DamageTarget::Player(p) => EventField::Player(*p),
                 DamageTarget::Object(o) => EventField::Object(*o),
             };
-            out.push(
-                TriggerEvent::new(vec![EventKind::DamageDealt])
-                    .with_object(*source, *source)
-                    .with_field("combat", EventField::Value(FilterValue::Bool(*combat)))
-                    .with_int("amount", *amount)
-                    .with_field("recipient", recipient.clone()),
-            );
+            let mut damage = TriggerEvent::new(vec![EventKind::DamageDealt])
+                .with_object(*source, *source)
+                .with_field("combat", EventField::Value(FilterValue::Bool(*combat)))
+                .with_int("amount", *amount)
+                .with_field("recipient", recipient.clone());
+            if let Some(controller) = source_controller {
+                damage = damage.with_field("damageController", EventField::Player(*controller));
+            }
+            out.push(damage);
             // CR 120.3a, CR 120.4b/c: damage dealt to a player is then processed into that
             // much life loss, a second event. CR 120.8: 0 damage is no damage. CR 120.3b,
             // CR 603.2g: the executor reports damage that caused no life loss.

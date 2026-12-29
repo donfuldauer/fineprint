@@ -199,20 +199,6 @@ fn produce(entry: &ManaSource, output: &ManaOutput, out: &mut Vec<ManaUnit>) {
     out.extend_from_slice(&output.triggered);
 }
 
-/// The cost demand per slot: the six types, then `{S}`, then generic.
-fn demand(cost: &ManaComponent) -> [u64; 8] {
-    [
-        cost.white,
-        cost.blue,
-        cost.black,
-        cost.red,
-        cost.green,
-        cost.colorless,
-        cost.snow,
-        cost.generic,
-    ]
-}
-
 /// Whether a unit of type `t` from a snow (or non-snow) source allowed for the purpose can pay
 /// some symbol of `cost` (CR 107.4a-c, 107.4h). Units for which this is false are never spent by
 /// [`plan_payment`].
@@ -538,7 +524,9 @@ pub(crate) fn preview_auto_tap_with(
     if limit == 0 {
         return Vec::new();
     }
-    let d = demand(cost);
+    let Some(d) = super::plan::payment_demand(cost, purpose) else {
+        return Vec::new();
+    };
     let total: u64 = d.iter().fold(0u64, |a, &x| a.saturating_add(x));
     let considered = sources.get(..MAX_SOURCES).unwrap_or(sources);
 
@@ -848,6 +836,39 @@ mod tests {
         assert_eq!(after.units()[2], expect_unit(Green));
         assert_eq!(s.plan.spent, vec![0, 1, 2]);
         assert_accepted(&pool, s, &c, &any());
+    }
+
+    /// REQ-API-002. CR 609.4b. A source that becomes useful
+    /// through a spending permission must survive preview pruning.
+    #[test]
+    fn req_api_002_flexible_preview_uses_the_same_demand_as_payment() {
+        let pool = pool_of(vec![ManaUnit::new(Blue, o(1))]);
+        let sources = [src(2, &[&[Green]]).taps()];
+        let colors = SpendPurpose::new(["spell", "spend-as:any-color"]);
+        let types = SpendPurpose::new(["spell", "spend-as:any-type"]);
+        for (fee, purpose, allowed) in [
+            (cost(|c| c.white = 2), &colors, true),
+            (cost(|c| c.white = 2), &any(), false),
+            (cost(|c| c.colorless = 2), &colors, false),
+            (cost(|c| c.colorless = 2), &types, true),
+            (cost(|c| c.snow = 2), &types, false),
+            (
+                cost(|c| {
+                    c.red = u64::MAX;
+                    c.generic = 1;
+                }),
+                &colors,
+                false,
+            ),
+        ] {
+            let preview = preview_auto_tap(&pool, &sources, &fee, purpose, 2);
+            assert_eq!(preview.len(), usize::from(allowed));
+            if let Some(plan) = preview.first() {
+                assert_eq!(plan.sources_used(), 1);
+                assert_eq!(plan.produced[0].mana_type, Green);
+                assert_accepted(&pool, plan, &fee, purpose);
+            }
+        }
     }
 
     /// REQ-API-002. CR 605.4a, 107.4h, 106.6. An unrestricted

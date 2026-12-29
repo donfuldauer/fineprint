@@ -1339,3 +1339,53 @@ fn req_cast_003_auto_default_keeps_targets() {
     let out = change_targets(&mut host, &mut ctx, &change_req(ChangeMode::All)).expect("kept");
     assert_eq!(out, ChangeOutcome::Unchanged);
 }
+
+/// REQ-CAST-003. CR 115.7a. No alternative means no prompt and no
+/// replacement. Otherwise an unchanged target is not an answer.
+#[test]
+fn req_cast_003_stack_targets_mandatory_failure_and_replay() {
+    for available in [false, true] {
+        let mut candidates = vec![to(10)];
+        if available {
+            candidates.extend([to(11), to(12)]);
+        }
+        let base = Host::new(
+            view(StackObjectKind::Spell, vec![vec![to(10)]]),
+            vec![spec(1, 1, candidates)],
+        );
+        let start = || {
+            ChoiceSession::start(base.clone(), |s: &mut Host, ctx: &mut ChoiceContext<'_>| {
+                super::change_targets_with_requirement(s, ctx, &change_req(ChangeMode::One), true)
+            })
+            .unwrap()
+        };
+        let mut session = start();
+        if available {
+            let request = session.pending().unwrap().clone();
+            assert!(request.validate(&select(vec![vec![to(10)]])).is_err());
+            let mut replay = start();
+            assert_eq!(replay.pending(), Some(&request));
+            for s in [&mut session, &mut replay] {
+                s.submit(request.request_id, select(vec![vec![to(12)]]))
+                    .unwrap();
+                let Status::Done { output, .. } = s.status() else {
+                    panic!("unexpected prompt")
+                };
+                assert_eq!(
+                    output,
+                    &ChangeOutcome::Changed {
+                        targets: vec![vec![to(12)]]
+                    }
+                );
+            }
+        } else {
+            assert!(matches!(
+                session.status(),
+                Status::Done {
+                    output: ChangeOutcome::Unchanged,
+                    ..
+                }
+            ));
+        }
+    }
+}

@@ -2292,6 +2292,56 @@ fn req_dsl_010_counter_stack_subjects_and_redirects_are_typed() {
     }
 }
 
+/// REQ-DSL-010, CR 701.24b. The exclusion procedure has a single destination.
+#[test]
+fn search_shuffle_first_requires_library_top() {
+    let mut search = catalogue()
+        .into_iter()
+        .find(|case| case.op == "SEARCH_LIBRARY")
+        .unwrap()
+        .min();
+    search.insert("shuffleFirst".into(), json!(true));
+    search.insert("toZone".into(), json!("HAND"));
+    reject::<Instruction>(&text(&search));
+    search.insert("toZone".into(), json!("LIBRARY"));
+    reject::<Instruction>(&text(&search));
+    search.insert("position".into(), json!("BOTTOM"));
+    reject::<Instruction>(&text(&search));
+    search.insert("position".into(), json!("TOP"));
+    let _: Instruction = accept(&text(&search));
+    search.insert("tapped".into(), json!(true));
+    reject::<Instruction>(&text(&search));
+}
+
+/// REQ-DSL-010. CHOOSE_FROM is an object decision with a local group and bounded count.
+#[test]
+fn choose_from_validates_candidates_binding_and_bounds() {
+    let op = json!({"op":"CHOOSE_FROM","choice":{"chooser":plr(),"kind":"OBJECTS",
+        "candidates":{"SELECTOR":obj()},"min":val(),"max":val()},
+        "bind":"$group","body":instrs()});
+    let _: Instruction = accept(&op.to_string());
+    for (member, bad) in [
+        ("kind", json!("PLAYERS")),
+        ("candidates", json!({"PLAYERS":plr()})),
+        ("upTo", json!(true)),
+        ("max", json!(true)),
+    ] {
+        let mut invalid = op.clone();
+        invalid["choice"][member] = bad;
+        reject::<Instruction>(&invalid.to_string());
+    }
+    for key in ["min", "max", "candidates"] {
+        let mut invalid = op.clone();
+        invalid["choice"].as_object_mut().unwrap().remove(key);
+        reject::<Instruction>(&invalid.to_string());
+    }
+    for (key, bad) in [("bind", json!("plain")), ("body", json!([]))] {
+        let mut invalid = op.clone();
+        invalid[key] = bad;
+        reject::<Instruction>(&invalid.to_string());
+    }
+}
+
 /// REQ-DSL-010. A grouped damage op cannot nest arbitrary actions,
 /// ask for a division, or establish an unrelated choice.
 #[test]

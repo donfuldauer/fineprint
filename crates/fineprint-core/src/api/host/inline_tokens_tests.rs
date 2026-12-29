@@ -1522,7 +1522,7 @@ fn refused_modifications() -> Vec<(&'static str, Value, &'static str)> {
         ("6", json!({"op":"ADD_ABILITY"}), ""),
         ("6", json!({"op":"ADD_ABILITIES","abilities":[]}), ""),
         ("7b", odd, ""),
-        ("7d", json!({"op":"SWITCH_PT"}), ""),
+        ("7d", json!({"op":"SWITCH_PT","more":1}), ""),
         // Well-formed, but in a layer that isn't theirs (CR 613.1).
         ("5", json!({"op":"REMOVE_ALL_ABILITIES"}), "layer 5"),
         ("4", flying, "layer 4"),
@@ -1643,6 +1643,7 @@ fn accepted_effects() -> Vec<Value> {
         ("6", json!({"op":"ADD_ABILITIES","abilities":several})),
         ("7b", json!({"op":"SET_BASE_PT","power":3,"toughness":3})),
         ("7c", pump.clone()),
+        ("7d", json!({"op":"SWITCH_PT"})),
     ]
     .into_iter()
     .map(|(layer, m)| json!([change(layer, m)]))
@@ -2784,4 +2785,99 @@ fn req_cast_001_costed_modes_of_spells_and_activated_abilities_are_paid() {
         }
         assert_eq!(why, Vec::<String>::new());
     }
+}
+
+/// REQ-DSL-010, REQ-ING-010a. The token's compiled abilities must be installed
+/// before entry. A malformed grant invalidates the whole token at registration.
+#[test]
+fn req_ing_010a_compiled_token_abilities() {
+    let draw = json!({"op":"DRAW","player":{"ref":"CONTROLLER"},"count":{"LITERAL":1}});
+    let grant = activated("granted", draw.clone());
+    let mut op = token("flying");
+    op["inline"]["compiledAbilities"] = json!([grant]);
+    let def = card(
+        "synthetic-grant",
+        "Sorcery",
+        json!([spell("creator", op.clone())]),
+    );
+    assert_eq!(fault(&def), None);
+    let instruction: Instruction = serde_json::from_value(op.clone()).unwrap();
+    let (w, id) = world(0, 0);
+    with_choices(w, move |w, c| {
+        let ctx = super::environment::context(P1, id);
+        w.instruction(c, &ctx, &instruction).unwrap();
+        assert!(faults(w).is_empty(), "{:?}", faults(w));
+        let created = w
+            .permanents
+            .ids()
+            .into_iter()
+            .find(|o| {
+                w.zones
+                    .object(*o)
+                    .is_some_and(|obj| w.events.markers().is_token(obj.card))
+            })
+            .expect("created token");
+        let token = &w.defs[&w.zones.object(created).unwrap().card];
+        assert_eq!(token.faces[0].abilities.len(), 2);
+        assert_eq!(token.faces[0].abilities[1].base().ability_id, "granted");
+        let copy = w.public_copy_definition(created).expect("copy");
+        assert_eq!(copy.faces[0].abilities, token.faces[0].abilities);
+    });
+    // The outer DSL decoder already rejects null entries.
+    op["inline"]["compiledAbilities"] = Value::Null;
+    assert!(serde_json::from_value::<Instruction>(op.clone()).is_err());
+    for invalid in [
+        json!([]),
+        json!([{}]),
+        json!([spell("spell", draw.clone())]),
+        json!([grant, grant]),
+        json!([activated("token0", draw.clone())]),
+        json!([triggered("bad", token("double-strike"))]),
+        json!([triggered("bad", token("ward"))]),
+    ] {
+        op["inline"]["compiledAbilities"] = invalid.clone();
+        let d = card(
+            "synthetic-fault",
+            "Artifact",
+            json!([activated("held", op.clone())]),
+        );
+        assert!(fault(&d).is_some(), "{invalid}");
+    }
+}
+
+#[test]
+fn req_ing_010a_attached_role_and_copy_token_guards() {
+    for op in [
+        json!({"op":"CREATE_TOKEN","inline":{"cardTypes":["Artifact"]},"count":{"LITERAL":1},"modifiers":{"attachedTo":{"ref":"SELF"}}}),
+        json!({"op":"CREATE_TOKEN","inline":{"cardTypes":["Enchantment"],"subtypes":["Aura"]},"count":{"LITERAL":1},"modifiers":{"attachedTo":{"ref":"CONTROLLER"}}}),
+        json!({"op":"CREATE_COPY_TOKEN","of":{"ref":"SELF"},"except":{"removeSupertypes":["Artifact"]}}),
+        json!({"op":"CREATE_COPY_TOKEN","of":{"ref":"SELF"},"except":{"compiledAbilities":[]}}),
+        json!({"op":"CREATE_COPY_TOKEN","of":{"ref":"SELF"},"except":{"compiledAbilities":[{"kind":"KEYWORD","keyword":"UNKNOWN","abilityId":"local"}]}}),
+    ] {
+        let d = card(
+            "test.maker",
+            "Artifact",
+            json!([activated("held", op.clone())]),
+        );
+        assert!(fault(&d).is_some(), "{op}");
+    }
+}
+
+#[test]
+fn req_cast_002_kicker_target_requires_an_announced_cost() {
+    let mut target = slot(0, &["BATTLEFIELD"]);
+    target["ifCost"] = json!("KICKED");
+    let kicker = json!({"kind":"KEYWORD","abilityId":"extra","keyword":"KICKER",
+        "params":{"multi":false,"cost":[{"cost":"PAY_MANA","mana":"{1}"}]}});
+    let mut held = spell("held", aimed(0));
+    held["targets"] = json!([target]);
+    assert!(fault_of(&held).unwrap().contains("ifCost"));
+    assert!(fault(&card("test.withfee", "Instant", json!([held, kicker]))).is_none());
+    let mut nested = triggered("held", aimed(0));
+    nested["targets"] = json!([target]);
+    assert!(
+        fault(&card("test.misplaced", "Artifact", json!([nested, kicker])))
+            .unwrap()
+            .contains("ifCost")
+    );
 }

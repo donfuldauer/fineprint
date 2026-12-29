@@ -1021,3 +1021,30 @@ fn fetch_and_import_both_bulk_formats() {
         std::fs::remove_dir_all(opts.cache).unwrap();
     }
 }
+
+/// REQ-ING-002. Complete printed self-definitions set color in each zone.
+/// Mana cost symbols still contribute to identity after a color change.
+#[test]
+fn printed_color_definitions_are_distinct_from_cost_colors() {
+    for (text, mask, identity) in [
+        ("Synthetic Prism is all colors.", 31, 31),
+        ("This creature is all colors.\nFlying", 31, 31),
+        ("This token is all colors.", 31, 31),
+        ("Devoid (This card has no color.)", 0, 2),
+        ("Synthetic Prism is colorless.", 0, 2),
+        (
+            "As long as you control a land, Synthetic Prism is all colors.",
+            2,
+            2,
+        ),
+        ("Enchanted creature is all colors.", 2, 2),
+        ("Synthetic Prism is all colors until end of turn.", 2, 2),
+    ] {
+        let card = normalize_card(&json!({"oracle_id":"00000000-0000-0000-0000-000000000095",
+            "name":"Synthetic Prism","type_line":"Creature","layout":"normal","mana_cost":"{U}",
+            "oracle_text":text,"colors":[],"color_identity":[]}))
+        .unwrap();
+        assert_eq!(card.faces[0].computed_colors.bits(), mask, "{text}");
+        assert_eq!(card.color_identity.bits(), identity, "{text}");
+    }
+}

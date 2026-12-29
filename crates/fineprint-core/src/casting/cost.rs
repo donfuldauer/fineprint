@@ -200,7 +200,7 @@ impl ManaComponent {
 
 /// Reduces a cost by one amount (CR 118.7a-d, 118.7g, 107.4h). `parts` are the mana components of
 /// that one cost, in the order the reduction uses them up. No field goes below zero.
-fn reduce_amount(parts: &mut [ManaComponent], amount: Amount) {
+fn reduce_amount(parts: &mut [ManaComponent], amount: Amount, colored_only: bool) {
     let generic = match amount {
         // CR 118.7a: a generic reduction affects only the generic component.
         Amount::Generic(n) => n,
@@ -210,7 +210,9 @@ fn reduce_amount(parts: &mut [ManaComponent], amount: Amount) {
                 *part.colored_mut(c) -= 1;
                 return;
             }
-            1
+            // CR 101.1, 118.7c. An explicit color limitation overrides
+            // the generic fallback for each missing colored symbol.
+            u64::from(!colored_only)
         }
         // CR 118.7b, 118.7d: colorless first, then generic.
         Amount::Colorless => {
@@ -537,7 +539,23 @@ pub fn determine_total_cost(
         };
         let amounts = choose_halves(&symbols, &step.hybrid_halves)?;
         for amount in amounts {
-            reduce_amount(&mut parts, amount);
+            // CR 118.7, 601.2f. A floor on this particular generic
+            // reduction never adds mana and never limits a later effect.
+            let amount = match (amount, entry.modification.params.get("minimumRemaining")) {
+                (Amount::Generic(n), Some(raw)) => {
+                    let Some(floor) = raw.as_u64() else { continue };
+                    let total = parts
+                        .iter()
+                        .fold(0u64, |sum, part| sum.saturating_add(part.total()));
+                    Amount::Generic(n.min(total.saturating_sub(floor)))
+                }
+                (amount, _) => amount,
+            };
+            reduce_amount(
+                &mut parts,
+                amount,
+                entry.modification.params.contains_key("coloredOnly"),
+            );
         }
     }
     let mut waterbend = 0u64;
@@ -846,6 +864,47 @@ mod tests {
         CostStages {
             reductions: entries,
             ..CostStages::default()
+        }
+    }
+
+    // REQ-CAST-001. CR 101.1, 118.7b-c, 601.2f.
+    #[test]
+    fn req_cast_001_colored_only_never_reduces_generic() {
+        for (limited, expected) in [(true, "{4}{W}"), (false, "{2}{W}")] {
+            let mut reduction = entry(1, RuleKind::CostReduction, vec![pay("{G}{R}{G}")]);
+            if limited {
+                reduction
+                    .modification
+                    .params
+                    .insert("coloredOnly".into(), Value::from(true));
+            }
+            let stages = reductions_stage(vec![reduction]);
+            let total =
+                determine_total_cost(&basis("{4}{W}{G}"), &[], &stages, &steps(&[1])).unwrap();
+            assert_eq!(text(&total), expected);
+        }
+    }
+
+    // REQ-CAST-001. CR 118.7, 601.2f. The first reduction is
+    // limited but a later, unrestricted reduction can reach zero.
+    #[test]
+    fn req_cast_001_ordered_reductions_have_individual_floors() {
+        let limited = entry_with(
+            1,
+            RuleKind::CostReduction,
+            Some(vec![pay("{3}")]),
+            BTreeMap::from([("minimumRemaining".to_owned(), Value::from(1))]),
+        );
+        let other = entry(2, RuleKind::CostReduction, vec![pay("{1}")]);
+        let stages = reductions_stage(vec![limited, other]);
+        for (cost, order, n) in [
+            ("{3}", [1, 2], 0),
+            ("{3}", [2, 1], 1),
+            ("{0}", [2, 1], 0),
+            ("{2}{G}", [1, 2], 1),
+        ] {
+            let total = determine_total_cost(&basis(cost), &[], &stages, &steps(&order)).unwrap();
+            assert_eq!(payable(&total).total(), n);
         }
     }
 

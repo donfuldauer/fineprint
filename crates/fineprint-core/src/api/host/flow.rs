@@ -41,6 +41,7 @@ pub(super) struct Flow {
     pub(super) effect_start: Option<usize>,
     pub(super) unlocked: BTreeMap<EffectId, (PlayerSelectorAST, EvalContext)>,
     expiry: BTreeMap<EffectId, (ExpiryHook, EvalContext)>,
+    cast_expiry: BTreeMap<EffectId, ObjectId>,
     pub(super) links: BTreeMap<ObjectId, BTreeMap<String, LinkId>>,
 }
 
@@ -63,6 +64,10 @@ impl Flow {
     /// controllers behind changes of control and the names of links (CR 607.1) change how the
     /// match goes on. Each part is written only when there are any.
     pub(super) fn encode_pending(&self, out: &mut Vec<u8>) {
+        if !self.cast_expiry.is_empty() {
+            out.extend_from_slice(b"cast-expiry");
+            self.cast_expiry.encode_canonical(out);
+        }
         if !self.expiry.is_empty() {
             out.extend_from_slice(b"effect-expiry");
             (self.expiry.len() as u64).encode_canonical(out);
@@ -259,6 +264,16 @@ impl World {
         }
     }
 
+    // CR 106.6, 514.2. Mana riders create layer effects during
+    // payment, outside the resolution context of an instruction.
+    pub(super) fn expire_mana_benefit(&mut self, id: EffectId, payer: PlayerId) {
+        self.play
+            .hooks
+            .flow
+            .expiry
+            .insert(id, (ExpiryHook::EndOfTurnCleanup, EvalContext::new(payer)));
+    }
+
     // CR 611.2a–b. Remember the resolving context, including its controller and targets.
     pub(super) fn expire_flow_effect(
         &mut self,
@@ -280,6 +295,79 @@ impl World {
             self.play.hooks.flow.expiry.insert(id, (hook.clone(), ctx));
         }
         Ok(true)
+    }
+    // CR 601.2f, 601.2i. All applicable next-spell changes apply
+    // together, including reductions that took an already zero cost
+    // no lower. Retire them only once this spell has been paid for.
+    pub(super) fn consume_spell_prices(
+        &mut self,
+        payer: PlayerId,
+        spell: ObjectId,
+    ) -> Result<(), Interrupt> {
+        let prices = &self.play.costs;
+        let mut forced: Vec<_> = prices
+            .reductions
+            .iter()
+            .chain(&prices.increases)
+            .filter_map(|entry| {
+                let id = EffectId::new(entry.modification.params.get("resolvedPriceId")?.as_u64()?);
+                let price = self.play.hooks.flow.post.rule_effect(id)?;
+                (price.source == entry.source
+                    && price.controller == entry.controller
+                    && price.timestamp == entry.timestamp
+                    && price.modification.kind == entry.modification.kind
+                    && price.modification.params.get("nextCast")?.as_bool()?)
+                .then_some(id)
+            })
+            .collect();
+        // CR 601.2i. Protect the paid spell, even if control changes.
+        // A copy does not consume a pending cast or inherit its protection.
+        for entry in self
+            .play
+            .rules
+            .applying(fineprint_dsl::ability::RuleKind::Prohibition, payer)
+        {
+            if entry.action() == Some("COUNTER")
+                && entry
+                    .modification
+                    .params
+                    .get("nextCast")
+                    .and_then(serde_json::Value::as_bool)
+                    == Some(true)
+                && let Some(raw) = entry
+                    .modification
+                    .params
+                    .get("resolvedPriceId")
+                    .and_then(serde_json::Value::as_u64)
+                && let Some(rule) = self.play.hooks.flow.post.rule_effect(EffectId::new(raw))
+                && rule.source == entry.source
+                && rule.controller == entry.controller
+                && rule.timestamp == entry.timestamp
+                && self.combat_selects(entry, "objects", spell)
+            {
+                self.play.protected_spells.insert(spell);
+                forced.push(EffectId::new(raw));
+            }
+        }
+        if !forced.is_empty() {
+            self.expire_flow_with(None, forced)?;
+            self.play.rules = self.live_rules()?;
+        }
+        Ok(())
+    }
+    pub(super) fn expire_cast_grants(&mut self, source: ObjectId) -> Result<(), Interrupt> {
+        let forced: Vec<_> = self
+            .play
+            .hooks
+            .flow
+            .cast_expiry
+            .iter()
+            .filter_map(|(&id, &object)| (object == source).then_some(id))
+            .collect();
+        if forced.is_empty() {
+            return Ok(());
+        }
+        self.expire_flow_with(None, forced)
     }
     pub(super) fn end_resolved_group(
         &mut self,
@@ -363,11 +451,31 @@ impl World {
                     changed.insert(object);
                 }
                 self.play.hooks.flow.expiry.remove(&id);
+                self.play.hooks.flow.cast_expiry.remove(&id);
                 self.play.hooks.flow.unlocked.remove(&id);
                 self.play.hooks.flow.post.remove(id);
                 self.game.remove_effect(id);
             }
             self.expire_pairs();
+        }
+        // CR 611.2b. A permission ends at the first loss of control,
+        // even if the original player later regains that permanent.
+        if self.play.hooks.grants.iter().any(|(_, hook)| {
+            matches!(
+                hook,
+                ExpiryHook::PlayerStopsControlling { .. } | ExpiryHook::SourceLeavesBattlefield(_)
+            )
+        }) {
+            self.play.hooks.grants = std::mem::take(&mut self.play.hooks.grants)
+                .into_iter()
+                .filter(|(_, hook)| match hook {
+                    ExpiryHook::PlayerStopsControlling { object, player } => {
+                        self.combat_object(*object).and_then(|o| o.controller) == Some(*player)
+                    }
+                    ExpiryHook::SourceLeavesBattlefield(id) => self.permanents.get(*id).is_some(),
+                    _ => true,
+                })
+                .collect();
         }
         let mut events = vec![];
         for object in changed {
@@ -421,6 +529,14 @@ impl World {
         let mut ctx = self.flow_context()?.clone();
         ctx.source = source;
         let hook = effects::expiry_hook(self, &ctx, duration).map_err(unasked)?;
+        // CR 611.2b. A duration false at resolution never starts. In
+        // particular it must not generate a transient control-change event.
+        if effects::for_as_long_as_window(self, &ctx, &hook)
+            .map_err(unasked)?
+            .is_some_and(|w| !w.starts)
+        {
+            return Ok(());
+        }
         let timestamp = self.game.stamp_resolved_effect().map_err(err)?;
         for &(object, player) in changes {
             if !self.influence(ctx.controller, player) {
@@ -467,7 +583,211 @@ impl World {
     }
 }
 
+impl World {
+    fn matches_result_noun(&self, id: ObjectId, noun: &str) -> Option<bool> {
+        use crate::interp::InterpEnv;
+        if matches!(noun, "card" | "permanent") {
+            return Some(true);
+        }
+        let view = self.object(id).or_else(|| self.lki(id))?;
+        let types = &view.characteristics.card_types;
+        Some(match noun {
+            "land" | "land_card" => types.contains("Land"),
+            "creature" | "creature_card" => types.contains("Creature"),
+            "nonland_card" => !types.contains("Land"),
+            "artifact" => types.contains("Artifact"),
+            _ => return None,
+        })
+    }
+}
+
 impl FlowHost for World {
+    fn card_names_of_type(&self, kind: &str, required: bool) -> Vec<String> {
+        self.registered_face_names(Some((kind, required)))
+            .into_iter()
+            .collect()
+    }
+
+    fn resolution_words(&self, kind: fineprint_dsl::choice::ChoiceKind) -> Vec<String> {
+        use fineprint_dsl::choice::ChoiceKind;
+        match kind {
+            ChoiceKind::CreatureType => self
+                .vocabulary
+                .subtypes_of("Creature")
+                .map(str::to_owned)
+                .collect(),
+            ChoiceKind::CardName => self.agenda_names().into_iter().collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    fn offer_bound_cast(&self, ctx: &EvalContext, cast: &Instruction) -> Result<bool, Interrupt> {
+        self.nested_cast_offered(ctx, cast)
+    }
+
+    fn record_trial(&mut self, occurrence: crate::triggers::TriggerEvent) -> Result<(), Interrupt> {
+        self.detect_events(&[occurrence])
+    }
+
+    fn departures(
+        &self,
+        mark: u64,
+        action: &Instruction,
+    ) -> Option<Vec<(ObjectId, Option<ObjectId>)>> {
+        use crate::events::Outcome;
+        use crate::interp::InterpEnv;
+        let expected = match action {
+            Instruction::Mill { .. } => ZoneChangeCause::Mill,
+            Instruction::Discard { .. } => ZoneChangeCause::Discard,
+            Instruction::Destroy { .. } => ZoneChangeCause::Destroy,
+            Instruction::Sacrifice { .. } => ZoneChangeCause::Sacrifice,
+            Instruction::Move {
+                to_zone: fineprint_dsl::expr::Zone::Exile,
+                ..
+            } => ZoneChangeCause::Exile,
+            Instruction::Move {
+                to_zone: fineprint_dsl::expr::Zone::Battlefield,
+                ..
+            } => ZoneChangeCause::Other,
+            _ => return None,
+        };
+        let mut ids = std::collections::BTreeMap::new();
+        for batch in self.events.log().batches_since(mark) {
+            for event in &batch.events {
+                let GameEvent::ZoneChange { cause, .. } = event.instance.event() else {
+                    continue;
+                };
+                let Outcome::ZoneChange(m) = &event.outcome else {
+                    continue;
+                };
+                // CR 400.7j, 701.17c. Milling tracks a card even if
+                // a replacement sent it to another public zone. Exiling
+                // requires actual arrival in exile. Only this incarnation
+                // can be seen, even if the card has already moved again.
+                if *cause == expected
+                    && m.old != m.new
+                    && (expected != ZoneChangeCause::Exile || m.to == ZoneId::Exile)
+                    && (expected != ZoneChangeCause::Other || m.to == ZoneId::Battlefield)
+                {
+                    let public = self.zones.is_public_info(m.new) == Some(true)
+                        && self.object(m.new).is_some_and(|o| !o.is_token);
+                    ids.insert(m.old, public.then_some(m.new));
+                }
+            }
+        }
+        Some(ids.into_iter().collect())
+    }
+    fn damage_recipients(&self, mark: u64) -> Option<Vec<ObjectId>> {
+        use crate::events::DamageTarget;
+        // CR 120.4, 120.8, 614.6. The journal contains final recipients,
+        // including redirected damage. No old damage markers are consulted.
+        let mut recipients = std::collections::BTreeSet::new();
+        for batch in self.events.log().batches_since(mark) {
+            for incident in &batch.events {
+                if let GameEvent::Damage {
+                    target: DamageTarget::Object(id),
+                    amount,
+                    ..
+                } = incident.instance.event()
+                    && *amount > 0
+                {
+                    recipients.insert(*id);
+                }
+            }
+        }
+        Some(recipients.into_iter().collect())
+    }
+    fn movement_cards(&self, mark: u64, action: &Instruction) -> Option<Vec<ObjectId>> {
+        let mut ids = self
+            .departures(mark, action)?
+            .into_iter()
+            .filter_map(|(_, new)| new)
+            .collect::<Vec<_>>();
+        ids.sort_unstable();
+        ids.dedup();
+        Some(ids)
+    }
+    fn measured_result(&self, mark: u64, action: &Instruction, key: &str) -> Option<i64> {
+        use crate::events::Outcome;
+        use crate::interp::InterpEnv;
+        use Instruction::*;
+        let action = if let ChooseFrom { body, .. } = action {
+            let [only] = body.as_slice() else {
+                return None;
+            };
+            only
+        } else {
+            action
+        };
+        let suffix = key.strip_prefix("resolution.action.")?;
+        let (verb, noun) = suffix.split_once('.').unwrap_or((suffix, ""));
+        match (verb, action) {
+            ("damage", DealDamage { .. } | DealDamageGroup { .. } | Bite { .. } | Fight { .. })
+            | ("discarded", Discard { .. })
+            | ("sacrificed", Sacrifice { .. })
+            | ("destroyed", Destroy { .. })
+            | ("milled", Mill { .. })
+            | (
+                "exiled",
+                Move {
+                    to_zone: fineprint_dsl::expr::Zone::Exile,
+                    ..
+                },
+            )
+            | ("removed", RemoveCounters { .. } | RemoveSelectedCounters { .. })
+            | (
+                "created",
+                CreateToken { .. } | CreateCopyToken { .. } | CreatePredefinedToken { .. },
+            )
+            | ("tapped" | "untapped", TapOrUntap { .. }) => (),
+            _ => return None,
+        }
+        let mut total = 0_i64;
+        for batch in self.events.log().batches_since(mark) {
+            for entry in &batch.events {
+                let event = entry.instance.event();
+                if !describes_event(std::slice::from_ref(action), event) {
+                    continue;
+                }
+                let n = match (event, &entry.outcome) {
+                    (GameEvent::Damage { amount, .. }, _) if noun.is_empty() => *amount,
+                    (_, Outcome::CountersRemoved { removed }) if noun == "counter" => *removed,
+                    (_, Outcome::TokenCreated { .. }) if noun == "token" => 1,
+                    (GameEvent::Tap { object }, _) if verb == "tapped" => {
+                        i64::from(self.matches_result_noun(*object, noun)?)
+                    }
+                    (GameEvent::Untap { object }, _) if verb == "untapped" => {
+                        i64::from(self.matches_result_noun(*object, noun)?)
+                    }
+                    (GameEvent::ZoneChange { cause, .. }, Outcome::ZoneChange(m))
+                        if m.old != m.new =>
+                    {
+                        if verb == "exiled"
+                            && (*cause != ZoneChangeCause::Exile || m.to != ZoneId::Exile)
+                        {
+                            continue;
+                        }
+                        // CR 608.2h, 400.7. A permanent is checked as it
+                        // left. A milled or exiled card is checked after
+                        // arrival. A token is never a card.
+                        if noun.ends_with("card") {
+                            let view = self.object(m.new).or_else(|| self.lki(m.new))?;
+                            i64::from(!view.is_token && self.matches_result_noun(m.new, noun)?)
+                        } else {
+                            i64::from(
+                                m.from == ZoneId::Battlefield
+                                    && self.matches_result_noun(m.old, noun)?,
+                            )
+                        }
+                    }
+                    _ => 0,
+                };
+                total = total.saturating_add(n);
+            }
+        }
+        Some(total)
+    }
+
     fn execute_nested(
         &mut self,
         choices: &mut ChoiceContext<'_>,
@@ -487,6 +807,20 @@ impl FlowHost for World {
         value: Remembered,
     ) -> Result<(), ChoiceError> {
         let source = source.ok_or_else(|| undone("missing memory source"))?;
+        if key.starts_with("turn.accepted.") && into == MemoryStore::Memory {
+            let current = self
+                .play
+                .hooks
+                .current
+                .as_ref()
+                .ok_or_else(|| undone("missing action context"))?;
+            if !matches!(value, Remembered::Value(1)) {
+                return Err(undone("expected a single accepted action"));
+            }
+            let name = super::triggers::accepted_key(key, current.controller);
+            self.play.used_turn.insert((source, name), 1);
+            return Ok(());
+        }
         let mut entries = Vec::new();
         let memory = self.memories.get_mut_or_default(source);
         match value {
@@ -549,6 +883,20 @@ impl FlowHost for World {
 }
 
 impl ContinuousHost for World {
+    fn expire_on_source_cast(
+        &mut self,
+        effect: EffectId,
+        source: ObjectId,
+    ) -> Result<(), ChoiceError> {
+        if self
+            .zones
+            .object(source)
+            .is_some_and(|o| o.zone == ZoneId::Exile)
+        {
+            self.play.hooks.flow.cast_expiry.insert(effect, source);
+        }
+        Ok(())
+    }
     fn register_layer_group(
         &mut self,
         mut parts: Vec<(EffectId, ContinuousEffect)>,
@@ -618,6 +966,33 @@ impl ContinuousHost for World {
         mut effect: RuleEffect,
     ) -> Result<(), ChoiceError> {
         let ctx = self.flow_context()?;
+        // CR 608.2h, 611.2a. A resolved rule may use an announced X,
+        // or measure a characteristic right now. A later spell must
+        // not supply its own X or re-evaluate the original board.
+        if let Some(amount) = effect.modification.params.get_mut("genericAmount") {
+            let expr = serde_json::from_value(amount.clone()).map_err(undone)?;
+            let value = interp::eval_value(self, ctx, &expr).map_err(undone)?;
+            use fineprint_dsl::ability::{CostAST, RuleKind};
+            if matches!(
+                effect.modification.kind,
+                RuleKind::AttackCost | RuleKind::BlockCost
+            ) {
+                // CR 608.2h, 611.2c. Fix X on resolution but keep the
+                // set of charged creatures open until the declaration.
+                effect.modification.params.remove("genericAmount");
+                if value > 0 {
+                    let mana = fineprint_dsl::mana::ManaCostDSL::parse(&format!("{{{value}}}"))
+                        .map_err(undone)?;
+                    effect
+                        .modification
+                        .cost
+                        .get_or_insert_with(Vec::new)
+                        .push(CostAST::PayMana { mana });
+                }
+            } else {
+                *amount = serde_json::json!({"LITERAL": value.max(0)});
+            }
+        }
         self.bind_rule_references(ctx, &mut effect.modification);
         self.play
             .hooks
@@ -731,11 +1106,18 @@ fn describes_event(body: &[Instruction], event: &GameEvent) -> bool {
                     .as_ref()
                     .is_some_and(|branch| describes_event(branch, event))
         }
-        ForEach { body, .. }
+        FollowDamage { body, .. }
+        | FollowMove { body, .. }
+        | ForEach { body, .. }
         | Repeat { body, .. }
         | RepeatWhile { body, .. }
-        | May { body, .. }
-        | Unless { body, .. } => describes_event(body, event),
+        | May { body, .. } => describes_event(body, event),
+        Unless { body, if_paid, .. } => {
+            describes_event(body, event)
+                || if_paid
+                    .as_ref()
+                    .is_some_and(|branch| describes_event(branch, event))
+        }
         ChooseMode { modes, .. } => modes.iter().any(|m| describes_event(&m.effect, event)),
         ReflexiveTrigger {
             if_action_taken, ..
@@ -751,7 +1133,7 @@ fn describes_event(body: &[Instruction], event: &GameEvent) -> bool {
         }
         Draw { .. } => matches!(event, GameEvent::Draw { .. }),
         TapOrUntap { .. } => matches!(event, GameEvent::Tap { .. } | GameEvent::Untap { .. }),
-        PutCounters { .. } | Proliferate { .. } | MoveCounters { .. } => {
+        PutCounters { .. } | Proliferate { .. } | CopyCounters { .. } | MoveCounters { .. } => {
             matches!(event, GameEvent::AddCounters { .. })
         }
         RemoveCounters { .. } | RemoveSelectedCounters { .. } => {

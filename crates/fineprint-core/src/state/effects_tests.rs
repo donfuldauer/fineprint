@@ -2039,6 +2039,13 @@ fn wire_round_trips_every_variant() {
         ));
     }
     modifications.push((Layer::L6, LayerModification::GrantScavengeAtManaCost));
+    modifications.push((
+        Layer::L3,
+        LayerModification::InsertNameSticker {
+            after: 2,
+            words: "Synthetic Mark".into(),
+        },
+    ));
     for (layer, m) in modifications {
         s.register_effect(resolved_effect(ts, layer, only(&[1]), m), None)
             .unwrap();

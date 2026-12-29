@@ -275,6 +275,7 @@ impl World {
             lessons,
             sticker_sheets,
             chosen_sheets,
+            stickers,
             companion_options,
             companions,
             seats_at_turn_start,
@@ -286,6 +287,8 @@ impl World {
             cost_actions,
             activating,
             paying_on_resolution,
+            paying_kicker,
+            protected_spells,
             announced_sacrifices,
             read_ahead,
             entry_x,
@@ -298,6 +301,18 @@ impl World {
             phased_under,
             previous_casts,
             track_previous_casts,
+            cleanup_spells,
+            stack_grave_exile,
+            attack_history,
+            combat_declarations,
+            combat_power,
+            attacking_players,
+            crimes,
+            targeted_by,
+            chosen_modes,
+            ability_resolutions,
+            dilemmas,
+            first_combat_finished,
             face_down_effects,
             day_night,
             speed_turn,
@@ -316,7 +331,9 @@ impl World {
             combat,
             exiled,
             cast,
+            sacrificed,
             died,
+            entered,
             turns,
             lands,
             pools,
@@ -324,17 +341,15 @@ impl World {
             used_game,
             loyalty,
             attacked,
-            cleanup_spells,
-            attack_history,
-            combat_power,
-            attacking_players,
-            crimes,
             awaken,
             cycling,
             stack,
             nested_cost,
+            nested_x_limit,
+            spending,
             proposals,
             slots,
+            target_controllers,
             cost_layers,
             delayed_costs,
             knowledge,
@@ -351,9 +366,15 @@ impl World {
         let inherent: BTreeSet<String> = inherent.iter().map(|t| format!("{t:?}")).collect();
         if !sticker_sheets.is_empty() {
             put("stickerSheets", &(sticker_sheets, chosen_sheets));
+            if !stickers.is_empty() {
+                put("stickerPlacements", stickers);
+            }
         }
         put("waiting", &(waiting, inherent));
         put("stack", &(stack, proposals, slots, cost_layers));
+        if !target_controllers.is_empty() {
+            put("targetControllers", target_controllers);
+        }
         put(
             "uses",
             &(used_turn, used_game, loyalty, state_triggers, state_keys),
@@ -380,12 +401,21 @@ impl World {
                 (
                     cast,
                     died,
+                    (entered, sacrificed),
                     (
                         attacked,
-                        cleanup_spells,
+                        (cleanup_spells, stack_grave_exile),
                         attack_history,
+                        combat_declarations,
                         combat_power,
                         (attacking_players, crimes),
+                        targeted_by,
+                        (
+                            chosen_modes,
+                            ability_resolutions,
+                            dilemmas,
+                            first_combat_finished,
+                        ),
                     ),
                     awaken,
                     cycling,
@@ -406,10 +436,19 @@ impl World {
         put(
             "costs",
             &(
-                (own_symbols, cost_actions, activating, nested_cost),
+                (own_symbols, cost_actions, activating, nested_cost, spending),
                 (paying_on_resolution, announced_sacrifices, delayed_costs),
             ),
         );
+        if nested_x_limit.is_some() {
+            put("nested_x_limit", nested_x_limit);
+        }
+        if !protected_spells.is_empty() {
+            put("protected_spells", protected_spells);
+        }
+        if paying_kicker.is_some() {
+            put("paying_kicker", paying_kicker);
+        }
         // Counts exactly what remains of shields, delayed triggers and scheduled returns.
         put("hooks", &hooks.lasting());
         Some(())

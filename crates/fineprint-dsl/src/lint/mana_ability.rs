@@ -81,8 +81,10 @@ fn produces(effect: &[crate::effect::Instruction], modes: Option<&ModeSetAST>) -
             Instruction::ForEach { body, .. }
             | Instruction::Repeat { body, .. }
             | Instruction::RepeatWhile { body, .. }
-            | Instruction::May { body, .. }
-            | Instruction::Unless { body, .. } => stack.extend(body),
+            | Instruction::May { body, .. } => stack.extend(body),
+            Instruction::Unless { body, if_paid, .. } => {
+                stack.extend(body.iter().chain(if_paid.iter().flatten()))
+            }
             Instruction::ChooseMode { modes, .. } => {
                 stack.extend(modes.iter().flat_map(|m| &m.effect))
             }

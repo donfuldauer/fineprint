@@ -380,6 +380,55 @@ mod tests {
         c
     }
 
+    #[test]
+    fn req_obj_002_command_emblems_remain_independent() {
+        use crate::interp::{EvalContext, InterpEnv};
+        use fineprint_dsl::expr::PredicateAST;
+        let (w, source) = world(1, 0);
+        with_choices(w, |w, c| {
+            let ctx = EvalContext::new(P1);
+            let power = |w: &World| InterpEnv::object(w, source).unwrap().power.unwrap();
+            let initial = power(w);
+            let action = serde_json::from_value(json!({
+                "op":"CREATE_EMBLEM","player":{"players":"ALL_PLAYERS"},
+                "abilities":[
+                  {"kind":"STATIC","functionsIn":["COMMAND"],"abilityId":"boost",
+                    "effects":[{"type":"CHAR","layer":"7c",
+                    "affected":{"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"},
+                    "modification":{"op":"MODIFY_PT","power":1,"toughness":1}}]},
+                  {"kind":"TRIGGERED","functionsIn":["COMMAND"],"abilityId":"listen",
+                    "trigger":{"mode":"EVENT","event":{"kind":"DIES"}},
+                    "effect":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":1}}]}
+                ]
+            })).unwrap();
+            w.instruction(c, &ctx, &action).unwrap();
+            let command = w.zones.contents(ZoneId::Command);
+            assert_eq!(command.len(), 2);
+            assert_ne!(command[0], command[1]);
+            for (id, owner) in command.into_iter().zip([P1, P2]) {
+                let object = InterpEnv::object(w, id).unwrap();
+                assert_eq!(object.owner, owner);
+                assert_eq!(object.controller, Some(owner));
+                assert!(!object.is_token && object.characteristics.emblem_profile());
+                assert!(
+                    !crate::interp::eval_predicate_object(
+                        w,
+                        &ctx,
+                        &PredicateAST::IsCardOrToken,
+                        &object
+                    )
+                    .unwrap()
+                );
+                assert!(
+                    w.trigger_registrations()
+                        .iter()
+                        .any(|r| r.source == id && r.controller == owner)
+                );
+            }
+            assert_eq!(power(w), initial + 2);
+        });
+    }
+
     fn action(name: &str) -> fineprint_dsl::effect::Instruction {
         use fineprint_dsl::ability::{AbilityBase, KeywordInstanceAST};
         let k = KeywordInstanceAST::new(AbilityBase::new("test"), name);
@@ -407,6 +456,46 @@ mod tests {
             }
             assert!(w.game.native_records().is_empty());
             assert!(w.play.stack.is_empty());
+        });
+    }
+
+    /// REQ-EVENT-002, CR 311.7. A chaos symbol is both a roll and a
+    /// chaos event. An instruction to cause chaos is only the latter.
+    #[test]
+    fn req_event_002_explicit_chaos_never_rolls_a_die() {
+        let (mut w, _) = world(1, 0);
+        w.format = Arc::new(crate::format::world_tour::preset());
+        let card = supplementary(&mut w, P1, "Plane", None, false);
+        let face = &mut Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0];
+        for kind in ["CHAOS_ENSUES", "ROLLED_DIE"] {
+            face.abilities.push(serde_json::from_value(json!({"kind":"TRIGGERED","abilityId":kind,"trigger":{"mode":"EVENT","event":{"kind":kind,"subject":{"ref":"SELF"}}},"effect":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":1}}]})).unwrap());
+        }
+        w.planar_turn(P1).unwrap();
+        with_choices(w, |w, c| {
+            let ctx = crate::interp::EvalContext::new(P2);
+            w.instruction(c, &ctx, &fineprint_dsl::effect::Instruction::ChaosEnsues)
+                .unwrap();
+            assert_eq!(w.play.variants.rolls, 0);
+            assert_eq!(w.play.waiting.len(), 1);
+            assert_eq!(w.play.waiting[0].0.ability_id, "CHAOS_ENSUES");
+            assert_eq!(w.play.waiting[0].0.controller, P1);
+            let plane = w.play.variants.plane.unwrap();
+            for _ in 0..128 {
+                w.play.waiting.clear();
+                w.roll_planar(P1, plane).unwrap();
+                if w.play.waiting.len() == 2 {
+                    break;
+                }
+            }
+            assert_eq!(w.play.waiting.len(), 2);
+            for kind in ["CHAOS_ENSUES", "ROLLED_DIE"] {
+                assert!(
+                    w.play
+                        .waiting
+                        .iter()
+                        .any(|entry| entry.0.ability_id == kind)
+                );
+            }
         });
     }
 

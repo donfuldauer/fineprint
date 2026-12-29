@@ -1801,3 +1801,81 @@ fn req_ing_008_compiled_database_route_checks_a_chosen_x() {
         assert_eq!(e.card_definition("test.device").is_some(), ok);
     }
 }
+
+#[test]
+fn stack_prohibition_protects_only_its_spell_during_resolution() {
+    for protected in [false, true] {
+        let target = json!([{"slot":0,"min":1,"max":1,"selector":{"zones":["STACK"],"pred":"HAS_CARD_TYPE","value":{"name":"Sorcery"}}}]);
+        let counter = json!([{"op":"COUNTER_SPELL","objects":{"ref":"TARGET","slot":0}}]);
+        let mut abilities =
+            vec![json!({"kind":"SPELL","abilityId":"gain","effect":[gain(json!({"LITERAL":3}))]})];
+        if protected {
+            abilities.push(json!({"kind":"STATIC","abilityId":"protect","functionsIn":["STACK"],"effects":[{"type":"RULE","kind":"PROHIBITION","action":"COUNTER","objects":{"ref":"SELF"}}]}));
+        }
+        let mut m = Match::new(&[
+            device(tap("go", Some(target), counter)),
+            card("test.spell", "Sorcery", "{0}", json!(abilities)),
+        ]);
+        m.cast("test.device");
+        assert_eq!(m.until_x(), None);
+        m.cast("test.spell");
+        m.activate("test.device");
+        assert_eq!(m.until_x(), None);
+        assert_eq!(m.life(P1), if protected { 23 } else { 20 });
+    }
+}
+
+#[test]
+fn split_cast_resolves_only_selected_half() {
+    use fineprint_dsl::card::{FaceKind, LayoutBehavior};
+    let half = |id: &str, n| {
+        card(
+            id,
+            "Sorcery",
+            "{0}",
+            json!([{"kind":"SPELL","abilityId":id,"effect":[gain(json!({"LITERAL":n}))]}]),
+        )
+    };
+    let mut split = half("test.left", 2);
+    split.layout = LayoutBehavior::Split;
+    split.faces[0].face_kind = FaceKind::LeftHalf;
+    let mut right = half("test.right", 5).faces.remove(0);
+    right.face_kind = FaceKind::RightHalf;
+    split.faces.push(right);
+    let split = split.seal().unwrap();
+    for (index, life) in [(0, 22), (1, 25)] {
+        let mut m = Match::new(std::slice::from_ref(&split));
+        let action = m
+            .casts()
+            .into_iter()
+            .find(|a| matches!(a, R::InitiateCast{face_index,..} if *face_index==index))
+            .expect("half offered");
+        m.answer(action);
+        assert_eq!(m.until_x(), None);
+        assert_eq!(m.life(P1), life);
+    }
+}
+
+#[test]
+fn prototype_keeps_selected_stats_after_resolution() {
+    use fineprint_dsl::card::{FaceKind, LayoutBehavior};
+    let mut d = card("test.prototype", "Creature", "{0}", json!([]));
+    d.layout = LayoutBehavior::Prototype;
+    d.faces[0].power = Some(ValueExpressionAST::Literal(6));
+    d.faces[0].toughness = Some(ValueExpressionAST::Literal(6));
+    let mut alt = d.faces[0].clone();
+    alt.face_kind = FaceKind::Prototype;
+    alt.power = Some(ValueExpressionAST::Literal(2));
+    alt.toughness = Some(ValueExpressionAST::Literal(3));
+    d.faces.push(alt);
+    let d = d.seal().unwrap();
+    for (index, power) in [(0, 6), (1, 2)] {
+        let mut m = Match::new(std::slice::from_ref(&d));
+        let action=m.casts().into_iter().find(|a| matches!(a, R::InitiateCast{object,face_index,..} if *face_index==index && m.named(*object,"test.prototype"))).expect("form offered");
+        m.answer(action);
+        assert_eq!(m.until_x(), None);
+        let v = m.view();
+        let stats = &v["zones"]["battlefield"][0]["evaluatedCharacteristics"];
+        assert_eq!(stats["power"], power, "{stats}");
+    }
+}

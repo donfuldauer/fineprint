@@ -637,7 +637,8 @@ fn layer_4_set_types() {
         ),
     )]);
     let c = eval(&r, &env, o(1)).characteristics;
-    assert_eq!(c.subtypes, set(["Forest"]));
+    // CR 205.1a. The new type no longer supports the land subtype.
+    assert!(c.subtypes.is_empty());
     assert!(c.supertypes.is_empty());
     assert_eq!(c.card_types, set(["Artifact"]));
 }
@@ -2665,6 +2666,31 @@ fn ledger_from_entries_equals_stamped_ledger() {
     );
 }
 
+/// REQ-LAYER-001, REQ-LAYER-002. CR 205.1a, 205.3d, 613.1d.
+/// Resetting the card types retains only supported old subtypes.
+#[test]
+fn req_layer_002_set_types_drops_only_orphaned_subtypes() {
+    let mut base = creature("test.shape", 3, 4);
+    base.card_types.insert("Land".into());
+    base.subtypes.insert("Island".into());
+    let env = Env::default().with(o(1), base);
+    for (kind, expected) in [("Creature", "Bear"), ("Land", "Island")] {
+        let change = eff(
+            Layer::L4,
+            2,
+            objects([o(1)]),
+            LayerModification::SetTypes {
+                supertypes: None,
+                card_types: Some(set([kind])),
+                subtypes: None,
+            },
+        );
+        let r = registry(vec![(1, change)]);
+        let c = eval(&r, &env, o(1)).characteristics;
+        assert_eq!(c.subtypes, set([expected]));
+    }
+}
+
 // REQ-LAYER-001, REQ-LAYER-002: CR 305.6, 305.7, 613.1d, 613.1f.
 #[test]
 fn basic_type_set_replaces_printed_or_copied_abilities_but_not_grants() {
@@ -3021,4 +3047,179 @@ fn req_ing_007_granted_keyword_is_built_or_refused() {
         let why = build(members.clone()).expect_err("refused");
         assert!(why.contains("keyword"), "{members}: {why}");
     }
+}
+
+/// REQ-LAYER-001/002/005. CR 113.11, 122.1b, 613.1f, 613.7.
+/// A prohibition excludes older and newer grants. Removing it must
+/// restore both printed and granted keyword instances and the counter.
+#[test]
+fn req_layer_005_forbid_keyword_preserves_counter_and_other_abilities() {
+    for stamp in [2, 5, 9] {
+        let mut base = creature("test.prohibition", 2, 3);
+        base.abilities = vec![keyword("flying", "first"), keyword("trample", "other")];
+        let env = Env::default()
+            .with(o(1), base)
+            .counter(o(1), "flying", 1, 5);
+        let target = objects([o(1)]);
+        let mut effects = registry(vec![
+            (
+                1,
+                eff(
+                    Layer::L6,
+                    stamp,
+                    target.clone(),
+                    LayerModification::ForbidKeyword("flying".into()),
+                ),
+            ),
+            (
+                2,
+                eff(
+                    Layer::L6,
+                    4,
+                    target.clone(),
+                    LayerModification::AddAbility(keyword("flying", "second")),
+                ),
+            ),
+            (
+                3,
+                eff(
+                    Layer::L6,
+                    6,
+                    target.clone(),
+                    LayerModification::AddAbility(keyword("flying", "third")),
+                ),
+            ),
+            (
+                4,
+                eff(
+                    Layer::L6,
+                    7,
+                    target,
+                    LayerModification::AddAbility(keyword("reach", "last")),
+                ),
+            ),
+        ]);
+        let mut cache = LayerCache::new();
+        let evaluated = cache.evaluate(&effects, &env, o(1)).unwrap();
+        assert_eq!(evaluated, eval(&effects, &env, o(1)));
+        assert_eq!(
+            evaluated.characteristics.abilities,
+            vec![keyword("trample", "other"), keyword("reach", "last")]
+        );
+        assert!(effects.remove(e(1)));
+        let restored = cache.evaluate(&effects, &env, o(1)).unwrap();
+        assert_eq!(restored, eval(&effects, &env, o(1)));
+        assert_eq!(restored.characteristics.abilities.len(), 6);
+        assert!(
+            restored
+                .characteristics
+                .abilities
+                .contains(&keyword_counter_ability("flying"))
+        );
+    }
+}
+
+/// REQ-LAYER-001. CR 702.11e. A restriction on a keyword also
+/// restricts its defined variants and has no effect on unrelated names.
+#[test]
+fn req_layer_005_forbid_keyword_covers_hexproof_variants() {
+    let mut base = creature("test.variant", 2, 2);
+    base.abilities = vec![
+        keyword("hexproof from white", "printed"),
+        keyword("hexproofish", "distinct"),
+    ];
+    let env = Env::default().with(o(1), base);
+    let target = objects([o(1)]);
+    let effects = registry(vec![
+        (
+            1,
+            eff(
+                Layer::L6,
+                1,
+                target.clone(),
+                LayerModification::ForbidKeyword("HEXPROOF".into()),
+            ),
+        ),
+        (
+            2,
+            eff(
+                Layer::L6,
+                2,
+                target,
+                LayerModification::AddAbility(keyword("hexproof from red", "granted")),
+            ),
+        ),
+    ]);
+    assert_eq!(
+        eval(&effects, &env, o(1)).characteristics.abilities,
+        vec![keyword("hexproofish", "distinct")]
+    );
+}
+
+/// REQ-LAYER-001/002. CR 205.3d, 613.8a. A subtype is applicable at
+/// its layer-4 step; an earlier timestamp cannot hide a dependency.
+#[test]
+fn req_layer_002_subtype_grants_wait_for_supporting_types() {
+    let grant = |t| {
+        eff(
+            Layer::L4,
+            t,
+            objects([o(1)]),
+            LayerModification::AddTypes {
+                supertypes: set([]),
+                card_types: set([]),
+                subtypes: set(["Dryad", "Forest", "Arcane", "Equipment"]),
+            },
+        )
+    };
+    for (kind, expected) in [
+        ("Artifact", "Equipment"),
+        ("Land", "Forest"),
+        ("Creature", "Dryad"),
+        ("Kindred", "Dryad"),
+        ("Instant", "Arcane"),
+        ("Sorcery", "Arcane"),
+    ] {
+        let env = Env::default().with(o(1), noncreature("test.object", kind));
+        let r = registry(vec![(1, grant(1))]);
+        assert_eq!(
+            eval(&r, &env, o(1)).characteristics.subtypes,
+            set([expected])
+        );
+    }
+    for (first, second) in [(1, 2), (2, 1)] {
+        let env = Env::default().with(o(1), noncreature("test.object", "Land"));
+        let animate = eff(
+            Layer::L4,
+            second,
+            objects([o(1)]),
+            LayerModification::AddTypes {
+                supertypes: set([]),
+                card_types: set(["Creature"]),
+                subtypes: set(["Bear"]),
+            },
+        );
+        let r = registry(vec![(1, grant(first)), (2, animate)]);
+        assert_eq!(
+            eval(&r, &env, o(1)).characteristics.subtypes,
+            set(["Dryad", "Forest", "Bear"])
+        );
+    }
+    let env = Env::default().with(o(1), noncreature("test.object", "Land"));
+    let switch = eff(
+        Layer::L4,
+        1,
+        objects([o(1)]),
+        LayerModification::SetTypes {
+            supertypes: None,
+            card_types: None,
+            subtypes: Some(set(["Dryad"])),
+        },
+    );
+    assert!(
+        eval(&registry(vec![(1, switch)]), &env, o(1))
+            .characteristics
+            .subtypes
+            .is_empty()
+    );
 }

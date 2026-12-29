@@ -512,6 +512,11 @@ impl CanonicalEncode for LayerModification {
             }
             LayerModification::SwitchPt => put_variant(out, 17),
             LayerModification::GrantScavengeAtManaCost => put_variant(out, 22),
+            LayerModification::InsertNameSticker { after, words } => {
+                put_variant(out, 23);
+                after.encode_canonical(out);
+                words.encode_canonical(out);
+            }
             LayerModification::SetSourceController => put_variant(out, 18),
             LayerModification::RemoveCardTypes(s) => {
                 put_variant(out, 19);

@@ -77,6 +77,13 @@ pub use engine::{
 };
 pub use fineprint_base::ids::PlayerId;
 pub use host::UNSUPPORTED;
+
+/// Whether the live mana adapter recognizes this ability's cost and fixed output.
+/// Registration and the in-game checks still apply.
+#[must_use]
+pub fn supports_fixed_mana(a: &fineprint_dsl::ability::ActivatedAbilityAST) -> bool {
+    host::World::fixed_production(a).is_ok()
+}
 pub use types::{
     ApiError, CardDatabaseArtifact, CoverageReport, EngineInfo, GameOver, GameOverReason,
     MatchConfig, MatchSessionId, ParityLevel, ParityReport, PlayerAction, PriorityYieldConfig,

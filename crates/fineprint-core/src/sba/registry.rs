@@ -272,6 +272,12 @@ impl<'a> SbaView<'a> {
 
 type Predicate = fn(&SbaView<'_>) -> Vec<SbaSubject>;
 
+#[derive(Clone)]
+enum SubjectScope {
+    World(BTreeSet<(PlayerId, PlayerId)>),
+    IgnoreNonpositiveLife(BTreeSet<PlayerId>),
+}
+
 /// One state-based action of the registry (REQ-SBA-001, SRS 9): id, CR reference, predicate,
 /// action and variant gate.
 #[derive(Clone)]
@@ -285,7 +291,7 @@ pub struct SbaEntry {
     /// In which variants it is active.
     pub gate: VariantGate,
     predicate: Predicate,
-    world_scope: Option<BTreeSet<(PlayerId, PlayerId)>>,
+    scope: Option<SubjectScope>,
 }
 
 impl fmt::Debug for SbaEntry {
@@ -311,9 +317,13 @@ impl SbaEntry {
 
     /// The subjects the entry applies to in `view`, ascending.
     pub(super) fn subjects(&self, view: &SbaView<'_>) -> Vec<SbaSubject> {
-        let mut subjects = match &self.world_scope {
+        let mut subjects = match &self.scope {
             None => (self.predicate)(view),
-            Some(pairs) => limited_world_rule(view, pairs),
+            Some(SubjectScope::World(pairs)) => limited_world_rule(view, pairs),
+            Some(SubjectScope::IgnoreNonpositiveLife(players)) => (self.predicate)(view)
+                .into_iter()
+                .filter(|s| !matches!(s,SbaSubject::Player(p) if players.contains(p)))
+                .collect(),
         };
         subjects.sort();
         subjects.dedup();
@@ -346,10 +356,21 @@ impl SbaRegistry {
             }
         }
     }
+    /// CR 704.5a, 704.6a. A life-only exemption applies to no other loss.
+    pub(crate) fn ignore_nonpositive_life(&mut self, players: BTreeSet<PlayerId>) {
+        if let Some(entry) = self
+            .entries
+            .iter_mut()
+            .find(|e| matches!(e.id, "704.5a" | "704.6a"))
+        {
+            entry.scope = Some(SubjectScope::IgnoreNonpositiveLife(players));
+        }
+    }
+
     /// CR 801.12. Apply the world rule in the affected controller's scope.
     pub(crate) fn scope_worlds(&mut self, pairs: BTreeSet<(PlayerId, PlayerId)>) {
         if let Some(entry) = self.entries.iter_mut().find(|e| e.id == "704.5k") {
-            entry.world_scope = Some(pairs);
+            entry.scope = Some(SubjectScope::World(pairs));
         }
     }
 
@@ -366,7 +387,7 @@ impl SbaRegistry {
                     cr_ref: "CR 704.5a",
                     action: SbaAction::LoseGame,
                     gate: VariantGate::All,
-                    world_scope: None,
+                    scope: None,
                     predicate: life_zero_or_less,
                 },
                 // CR 704.5b, CR 121.4: a player who attempted to draw from an empty library
@@ -376,7 +397,7 @@ impl SbaRegistry {
                     cr_ref: "CR 704.5b",
                     action: SbaAction::LoseGame,
                     gate: VariantGate::All,
-                    world_scope: None,
+                    scope: None,
                     predicate: drew_from_empty_library,
                 },
                 // CR 704.5c: ten or more poison counters; ignored in Paired Teams games.
@@ -385,7 +406,7 @@ impl SbaRegistry {
                     cr_ref: "CR 704.5c",
                     action: SbaAction::LoseGame,
                     gate: VariantGate::Except(GameVariant::PairedTeams),
-                    world_scope: None,
+                    scope: None,
                     predicate: ten_or_more_poison,
                 },
                 // CR 704.5d, CR 111.7: a token in a zone other than the battlefield ceases to
@@ -395,7 +416,7 @@ impl SbaRegistry {
                     cr_ref: "CR 704.5d",
                     action: SbaAction::CeaseToExist,
                     gate: VariantGate::All,
-                    world_scope: None,
+                    scope: None,
                     predicate: token_off_battlefield,
                 },
                 // CR 704.5e, CR 707.10a (exception CR 723.3c): a copy of a spell off the
@@ -406,7 +427,7 @@ impl SbaRegistry {
                     cr_ref: "CR 704.5e",
                     action: SbaAction::CeaseToExist,
                     gate: VariantGate::All,
-                    world_scope: None,
+                    scope: None,
                     predicate: copy_out_of_place,
                 },
                 // CR 704.5f: a creature with toughness 0 or less is put into its owner's
@@ -416,7 +437,7 @@ impl SbaRegistry {
                     cr_ref: "CR 704.5f",
                     action: SbaAction::PutIntoGraveyard,
                     gate: VariantGate::All,
-                    world_scope: None,
+                    scope: None,
                     predicate: toughness_zero_or_less,
                 },
                 // CR 704.5g, CR 702.12b: lethal damage destroys a creature with toughness
@@ -427,7 +448,7 @@ impl SbaRegistry {
                     cr_ref: "CR 704.5g",
                     action: SbaAction::Destroy,
                     gate: VariantGate::All,
-                    world_scope: None,
+                    scope: None,
                     predicate: lethal_damage,
                 },
                 // CR 704.5h, CR 702.2b, CR 702.12b: damage from a deathtouch source since the
@@ -438,7 +459,7 @@ impl SbaRegistry {
                     cr_ref: "CR 704.5h",
                     action: SbaAction::Destroy,
                     gate: VariantGate::All,
-                    world_scope: None,
+                    scope: None,
                     predicate: deathtouch_damage,
                 },
                 // CR 704.5i, CR 306.5c: a luminary with loyalty 0 is put into its owner's
@@ -448,7 +469,7 @@ impl SbaRegistry {
                     cr_ref: "CR 704.5i",
                     action: SbaAction::PutIntoGraveyard,
                     gate: VariantGate::All,
-                    world_scope: None,
+                    scope: None,
                     predicate: zero_loyalty,
                 },
                 // CR 704.5j, CR 201.2a: the legend rule. Two or more legendary permanents with
@@ -459,7 +480,7 @@ impl SbaRegistry {
                     cr_ref: "CR 704.5j",
                     action: SbaAction::LegendChoice,
                     gate: VariantGate::All,
-                    world_scope: None,
+                    scope: None,
                     predicate: legend_rule,
                 },
                 // CR 704.5k: the world rule. All world permanents except the one that has had
@@ -470,7 +491,7 @@ impl SbaRegistry {
                     cr_ref: "CR 704.5k",
                     action: SbaAction::PutIntoGraveyard,
                     gate: VariantGate::All,
-                    world_scope: None,
+                    scope: None,
                     predicate: world_rule,
                 },
                 // CR 704.5m, CR 303.4c, CR 303.4d: an Aura attached to an illegal object or
@@ -480,7 +501,7 @@ impl SbaRegistry {
                     cr_ref: "CR 704.5m",
                     action: SbaAction::PutIntoGraveyard,
                     gate: VariantGate::All,
-                    world_scope: None,
+                    scope: None,
                     predicate: illegal_aura,
                 },
                 // CR 704.5n, CR 301.5, CR 301.5c, CR 301.6: an Equipment or Fortification
@@ -491,7 +512,7 @@ impl SbaRegistry {
                     cr_ref: "CR 704.5n",
                     action: SbaAction::Unattach,
                     gate: VariantGate::All,
-                    world_scope: None,
+                    scope: None,
                     predicate: illegal_equipment,
                 },
                 // CR 704.5p, CR 310.10: an attached battle or creature, or an attached
@@ -502,7 +523,7 @@ impl SbaRegistry {
                     cr_ref: "CR 704.5p",
                     action: SbaAction::Unattach,
                     gate: VariantGate::All,
-                    world_scope: None,
+                    scope: None,
                     predicate: cannot_be_attached,
                 },
                 // CR 704.5q, CR 122.3: N +1/+1 and N -1/-1 counters are removed, N the smaller
@@ -512,7 +533,7 @@ impl SbaRegistry {
                     cr_ref: "CR 704.5q",
                     action: SbaAction::RemoveCounters,
                     gate: VariantGate::All,
-                    world_scope: None,
+                    scope: None,
                     predicate: opposed_counters,
                 },
                 // CR 704.5r: a permanent with more than the N counters of a kind its ability
@@ -522,7 +543,7 @@ impl SbaRegistry {
                     cr_ref: "CR 704.5r",
                     action: SbaAction::RemoveCounters,
                     gate: VariantGate::All,
-                    world_scope: None,
+                    scope: None,
                     predicate: counters_over_limit,
                 },
                 // CR 704.5s, CR 715.2d, CR 715.4: a Saga permanent with one or more chapter
@@ -534,7 +555,7 @@ impl SbaRegistry {
                     cr_ref: "CR 704.5s",
                     action: SbaAction::Sacrifice,
                     gate: VariantGate::All,
-                    world_scope: None,
+                    scope: None,
                     predicate: saga_complete,
                 },
                 // CR 704.5t, CR 309.2c, CR 309.7: a dungeon card with its owner's venture
@@ -546,7 +567,7 @@ impl SbaRegistry {
                     cr_ref: "CR 704.5t",
                     action: SbaAction::RemoveFromGame,
                     gate: VariantGate::All,
-                    world_scope: None,
+                    scope: None,
                     predicate: dungeon_complete,
                 },
                 // CR 704.5v, CR 310.7, CR 310.4c: a Siege battle with defense 0 that isn't the
@@ -557,7 +578,7 @@ impl SbaRegistry {
                     cr_ref: "CR 704.5v",
                     action: SbaAction::PutIntoGraveyard,
                     gate: VariantGate::All,
-                    world_scope: None,
+                    scope: None,
                     predicate: siege_zero_defense,
                 },
                 // CR 704.5w, CR 310.8: a non-Siege battle with defense 0 is put into its owner's
@@ -567,7 +588,7 @@ impl SbaRegistry {
                     cr_ref: "CR 704.5w",
                     action: SbaAction::PutIntoGraveyard,
                     gate: VariantGate::All,
-                    world_scope: None,
+                    scope: None,
                     predicate: non_siege_zero_defense,
                 },
                 // CR 704.5x, CR 310.11, CR 310.9a, CR 310.12a: a battle with no player in the
@@ -578,7 +599,7 @@ impl SbaRegistry {
                     cr_ref: "CR 704.5x",
                     action: SbaAction::ChooseProtector,
                     gate: VariantGate::All,
-                    world_scope: None,
+                    scope: None,
                     predicate: battle_without_protector,
                 },
                 // CR 704.5y, CR 310.11: a battle whose protector can't be its protector: its
@@ -589,7 +610,7 @@ impl SbaRegistry {
                     cr_ref: "CR 704.5y",
                     action: SbaAction::ChooseProtector,
                     gate: VariantGate::All,
-                    world_scope: None,
+                    scope: None,
                     predicate: battle_with_illegal_protector,
                 },
                 // CR 704.5z, CR 303.7a: of the Roles one player controls attached to one
@@ -599,7 +620,7 @@ impl SbaRegistry {
                     cr_ref: "CR 704.5z",
                     action: SbaAction::PutIntoGraveyard,
                     gate: VariantGate::All,
-                    world_scope: None,
+                    scope: None,
                     predicate: role_rule,
                 },
                 // CR 704.5aa, CR 702.179a: a player who controls a permanent with start your
@@ -609,7 +630,7 @@ impl SbaRegistry {
                     cr_ref: "CR 704.5aa",
                     action: SbaAction::SetSpeed,
                     gate: VariantGate::All,
-                    world_scope: None,
+                    scope: None,
                     predicate: engines_without_speed,
                 },
             ],
@@ -686,8 +707,9 @@ fn copy_out_of_place(view: &SbaView<'_>) -> Vec<SbaSubject> {
                         .prepared_source(card, id)
                         .and_then(|source| view.phasing.get(source))
                         .is_some_and(|p| {
-                            p.designations()
-                                .contains_key(crate::layouts::PREPARED_DESIGNATION)
+                            !p.status().phased_out
+                                && p.designations()
+                                    .contains_key(crate::layouts::PREPARED_DESIGNATION)
                         });
                 return !prepared && !matches!(zone, ZoneId::Stack | ZoneId::Battlefield);
             }

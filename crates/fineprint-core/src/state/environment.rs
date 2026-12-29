@@ -358,7 +358,11 @@ impl LayerEnvironment for GameEnvironment<'_> {
         object: ObjectId,
         view: &crate::layers::EvaluatedView<'_>,
     ) -> Option<i64> {
-        self.world.eval_value_with_view(expr, object, view)
+        self.world
+            .eval_value_with_view(expr, object, view)
+            .or_else(|| {
+                crate::layers::statics::off_board_value(self.state, self.world, expr, object, view)
+            })
     }
 
     /// CR 613.8a, 611.3, 113.6: the effect exists while its source has its generating ability.

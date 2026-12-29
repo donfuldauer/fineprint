@@ -2302,3 +2302,54 @@ fn req_ing_009_production_and_identity() {
         none_of(&run(&def), LintId::COLOR_IDENTITY);
     }
 }
+
+#[test]
+fn req_ing_009_nested_trigger_slot_scope() {
+    let action = json!({"op":"TAP_OR_UNTAP","objects":{"ref":"TARGET","slot":0},"action":"TAP"});
+    for mut nested in [
+        json!({"op":"CREATE_DELAYED_TRIGGER","trigger":{"mode":"EVENT","event":{"kind":"DIES"}},"captures":{"$a":{"ref":"TARGET","slot":0}},"oneShot":true}),
+        json!({"op":"REFLEXIVE_TRIGGER","ifActionTaken":[action]}),
+    ] {
+        let findings = |nested: &Value| {
+            let a = activated(json!({"isManaAbility":false,"targets":[slot()],"effect":[nested]}));
+            run(&one_face(vec![a])).with_id(LintId::SCHEMA).count()
+        };
+        nested["effect"] = json!([draw_one()]);
+        assert_eq!(findings(&nested), 0);
+        nested["effect"] = json!([action]);
+        assert_eq!(findings(&nested), 1);
+        nested["targets"] = json!([slot()]);
+        assert_eq!(findings(&nested), 0);
+        nested["targets"][0]["slot"] = json!(1);
+        assert_eq!(findings(&nested), 1);
+    }
+}
+
+/// REQ-ING-009. CR 604.3a, 903.4. The printed definition can
+/// replace color without subtracting mana symbols from identity.
+#[test]
+fn req_ing_009_color_definitions_and_identity() {
+    let colors = |cda: bool, value: Value| {
+        json!({"kind":"STATIC","abilityId":"color","effects":[{
+            "type":"CHAR","layer":"5","isCDA":cda,"affected":{"ref":"SELF"},
+            "modification":{"op":"SET_COLORS","colors":value}
+        }]})
+    };
+    for (cda, declared, color_bits, identity_bits) in [
+        (true, json!([]), 0, 8),
+        (true, json!(["U"]), 2, 10),
+        (false, json!(["U"]), 8, 8),
+    ] {
+        let f = face(Some("{R}"), 0, vec![colors(cda, declared)]);
+        let def = def_of(vec![f], mask(identity_bits));
+        let report = lint_definition(
+            &def,
+            &source(
+                vec![(None, Some(mask(color_bits)))],
+                Some(mask(identity_bits)),
+            ),
+        );
+        assert!(of(&report, LintId::COLORS).is_empty());
+        assert!(of(&report, LintId::COLOR_IDENTITY).is_empty());
+    }
+}

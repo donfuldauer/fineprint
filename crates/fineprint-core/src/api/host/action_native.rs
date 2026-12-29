@@ -207,6 +207,23 @@ impl World {
         }
         match id {
             "native.digital" => self.digital_action(&mut out, choices, &ctx, call.params)?,
+            "native.game.result" if call.params.len() == 2 => {
+                let win = match call.params.get("outcome").and_then(|v| v.as_str()) {
+                    Some("WIN") => true,
+                    Some("LOSE") => false,
+                    _ => return Err(invalid()),
+                };
+                let who =
+                    serde_json::from_value(call.params.get("player").ok_or_else(invalid)?.clone())
+                        .map_err(|_| invalid())?;
+                let players = interp::resolve_players(self, &ctx, &who)
+                    .map_err(|_| invalid())?
+                    .items;
+                if win && players.len() > 1 {
+                    return Err(invalid());
+                }
+                self.result_effect(win, players)?;
+            }
             // CR 701.31a–c, 901.11. A direct instruction neither rolls nor pays for the die.
             "native.action.travel" if call.params.is_empty() => {
                 if !crate::format::world_tour::enabled(&self.format) {
@@ -330,7 +347,16 @@ impl World {
                     ValidatorContract, ValidatorRule,
                 };
                 let other = match opponents.as_slice() {
-                    [] => return Ok(out),
+                    [] => {
+                        // CR 609.3. A missing opponent cannot make the
+                        // following condition reuse an earlier result.
+                        if let Some(source) = ctx.source {
+                            self.memories
+                                .get_mut_or_default(source)
+                                .set_choice("action.clash.won", ChoiceValue::Number(0));
+                        }
+                        return Ok(out);
+                    }
                     &[only] => only,
                     &[first, ..] => {
                         let request = PendingChoiceRequest {
@@ -513,9 +539,13 @@ impl World {
         use crate::mana::{ManaRider, ManaType, ManaUnit};
         use fineprint_dsl::mana::ManaSymbol;
         let source = ctx.source.ok_or_else(invalid)?;
+        if call.key.version() != 1 {
+            return Err(invalid());
+        }
         let mut ast = fineprint_dsl::effect::NativeEffectAST::new(call.key.id(), 1);
         ast.params = call.params.clone();
         let output = ast.mana_production().ok_or_else(invalid)?;
+        let restriction = Self::mana_restriction(&ast, true).map_err(|_| invalid())?;
         let players = if let Some(raw) = call.params.get("player") {
             let sel: PlayerSelectorAST =
                 serde_json::from_value(raw.clone()).map_err(|_| invalid())?;
@@ -526,10 +556,12 @@ impl World {
             vec![ctx.controller]
         };
         let keep = match call.params.get("keepUntil") {
-            None => false,
-            Some(v) if v == "END_OF_COMBAT" => true,
+            None => None,
+            Some(v) if v == "END_OF_COMBAT" => Some("keep_until_end_of_combat"),
+            Some(v) if v == "END_OF_TURN" => Some("keep_until_end_of_turn"),
             _ => return Err(invalid()),
         };
+        let origins = self.mana_origins(source);
         let symbols = output.symbols.symbols();
         if symbols.len().saturating_mul(output.amount.get() as usize) > 4096 {
             return Err(invalid());
@@ -541,12 +573,18 @@ impl World {
                     ManaSymbol::Colorless => ManaType::Colorless,
                     _ => return Err(invalid()),
                 };
-                let unit = ManaUnit::new(t, source);
-                self.play.pools.entry(p).or_default().add(if keep {
-                    unit.with_rider(ManaRider::new("keep_until_end_of_combat"))
-                } else {
-                    unit
-                });
+                let mut unit = ManaUnit::new(t, source);
+                if let Some(r) = &restriction {
+                    unit = unit.restricted(r.clone());
+                }
+                if let Some(rider) = keep {
+                    unit = unit.with_rider(ManaRider::new(rider));
+                }
+                if let Some(b) = Self::mana_benefit(&ast) {
+                    unit = unit.with_rider(Self::bind_benefit(b, ctx.controller));
+                }
+                unit.riders.extend(origins.iter().cloned());
+                self.play.pools.entry(p).or_default().add(unit);
             }
         }
         Ok(())
@@ -558,6 +596,7 @@ impl World {
     /// target and binding context exists, then use the regular duration host.
     pub(super) fn action_parts(
         &mut self,
+        choices: &mut ChoiceContext<'_>,
         ctx: &EvalContext,
         parts: &[fineprint_dsl::ability::StaticEffect],
         duration: &fineprint_dsl::effect::DurationAST,
@@ -567,6 +606,23 @@ impl World {
         let parts = &super::fixed_refs::card_parts(parts)[..];
         let mut out = Vec::new();
         for part in parts {
+            if let StaticEffect::Char(c) = part
+                && let Some(change) =
+                    crate::layers::statics::SubtypeChange::read(c).map_err(DefinitionError::new)?
+            {
+                let (kind, names) = change.domain(self.vocabulary);
+                let name = super::replacement::text(
+                    choices,
+                    ctx.controller,
+                    ctx.source.ok_or_else(invalid)?,
+                    kind,
+                    names,
+                )?;
+                let mut selected = c.clone();
+                selected.modification = change.selected(&name);
+                out.push(StaticEffect::Char(selected));
+                continue;
+            }
             if let StaticEffect::Char(c) = part
                 && let Some(grants) =
                     crate::layers::statics::split_grants(c).map_err(DefinitionError::new)?
@@ -593,6 +649,103 @@ impl World {
                         if ids.contains(&interp::Referent::Object(id)) && let Some(record)=self.zones.object(id) && record.zone==ZoneId::Exile{
                             self.play.exiled.insert(id,(record.owner,self.game.turn().turn_number(),"AIRBEND".into()));
                         }
+                    }
+                }
+                continue;
+            }
+            // CR 611.2, 700.4. Independent of the source after resolution.
+            if r.kind == RuleKind::ZoneRule
+                && r.params.get("action").is_some_and(|v| {
+                    v == "EXILE_IF_DIES" || v == "EXILE_IF_CREATURE_DIES" || v == "EXILE_IF_LEAVES"
+                })
+            {
+                let any_departure = r.params["action"] == "EXILE_IF_LEAVES";
+                if !matches!(
+                    (any_departure, duration),
+                    (true, DurationAST::Permanent) | (false, DurationAST::UntilEndOfTurn)
+                ) || r.params.len() != 2
+                    || r.cost.is_some()
+                    || r.fallback_cost.is_some()
+                {
+                    return Err(invalid());
+                }
+                let raw = r.params.get("objects").ok_or_else(invalid)?;
+                let objects = serde_json::from_value(raw.clone()).map_err(|_| invalid())?;
+                for id in interp::select_objects(self, ctx, &objects)
+                    .map_err(|_| invalid())?
+                    .items
+                {
+                    if self.permanents.get(id).is_some() {
+                        if any_departure {
+                            // CR 400.7, 614.1. This incarnation has exactly
+                            // the same replacement as an unearthed permanent.
+                            self.memories
+                                .get_mut_or_default(id)
+                                .set_choice("unearth.returned", ChoiceValue::Number(1));
+                            continue;
+                        }
+                        self.permanents
+                            .set_designation(
+                                id,
+                                if r.params["action"] == "EXILE_IF_CREATURE_DIES" {
+                                    "exileIfCreatureDies"
+                                } else {
+                                    "exileIfDies"
+                                },
+                                crate::state::DesignationValue::Flag,
+                            )
+                            .map_err(|_| invalid())?;
+                    }
+                }
+                continue;
+            }
+            // A one-step prohibition is consumed even if the usual untap
+            // action has no objects. It is independent of exertion and of
+            // unrelated untaps outside that action.
+            if r.kind == RuleKind::UntapRule
+                && let Some(whose) = r.params.get("nextUntap")
+            {
+                if r.params.get("untaps") != Some(&false.into())
+                    || !matches!(duration, DurationAST::Permanent)
+                {
+                    return Err(invalid());
+                }
+                let label = match whose.as_str() {
+                    Some("OBJECT_CONTROLLER") => "skipUntap".to_owned(),
+                    Some("CONTROLLER") => format!("skipUntap:{}", ctx.controller.get()),
+                    None => {
+                        // CR 611.2a. The target player, unlike "its controller",
+                        // remains the same after a change of control.
+                        let player: PlayerSelectorAST =
+                            serde_json::from_value(whose.clone()).map_err(|_| invalid())?;
+                        if !matches!(
+                            player,
+                            PlayerSelectorAST::Ref(
+                                fineprint_dsl::expr::ReferenceAST::Target { .. }
+                            )
+                        ) {
+                            return Err(invalid());
+                        }
+                        let resolved =
+                            interp::resolve_players(self, ctx, &player).map_err(|_| invalid())?;
+                        match resolved.items.as_slice() {
+                            [] => continue,
+                            [p] => format!("skipUntap:{}", p.get()),
+                            _ => return Err(invalid()),
+                        }
+                    }
+                    _ => return Err(invalid()),
+                };
+                let raw = r.params.get("objects").ok_or_else(invalid)?;
+                let objects = serde_json::from_value(raw.clone()).map_err(|_| invalid())?;
+                for id in interp::select_objects(self, ctx, &objects)
+                    .map_err(|_| invalid())?
+                    .items
+                {
+                    if self.permanents.get(id).is_some() {
+                        self.permanents
+                            .set_designation(id, &label, crate::state::DesignationValue::Flag)
+                            .map_err(|_| invalid())?;
                     }
                 }
                 continue;
@@ -631,7 +784,9 @@ impl World {
                 .items
             {
                 if key == "objects" {
-                    if self.permanents.get(id).is_some() {
+                    if r.params.get("exert").is_some_and(|v| v == true) {
+                        self.exert_permanent(id, ctx.controller, None)?;
+                    } else if self.permanents.get(id).is_some() {
                         self.permanents
                             .set_designation(
                                 id,
@@ -700,9 +855,35 @@ impl World {
         let (key, old, to) = match i {
             Instruction::Move {
                 objects: ObjectSelectorAST::Ref(ReferenceAST::Remembered { key }),
+                to_zone: Zone::Battlefield,
+                ..
+            } if key.starts_with("action.entered.") => {
+                let objects = ctx
+                    .linked
+                    .get(key)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|r| match r {
+                        interp::Referent::Object(id) => Some(*id),
+                        _ => None,
+                    })
+                    .collect();
+                (key.as_str(), objects, ZoneKind::Battlefield)
+            }
+            Instruction::Move {
+                objects: ObjectSelectorAST::Ref(ReferenceAST::Remembered { key }),
                 to_zone: Zone::Exile,
                 ..
-            } if key == "action.airbend.exiled" => {
+            }
+            | Instruction::ExileUntil {
+                objects: ObjectSelectorAST::Ref(ReferenceAST::Remembered { key }),
+                face_down: None | Some(false),
+                ..
+            } if key == "action.airbend.exiled"
+                || key.starts_with("action.impulse.exiled.")
+                || key.starts_with("action.reentry.exiled.")
+                || key.starts_with("action.linked.selection.") =>
+            {
                 let objs = ctx
                     .linked
                     .get(key)
@@ -740,6 +921,27 @@ impl World {
             .collect();
         moved.sort_unstable();
         moved.dedup();
+        // CR 607.2a, 607.3. Store all successful exiles on this source
+        // incarnation. A replacement to another zone creates no link.
+        if let Some(id) = key.strip_prefix("action.linked.selection.") {
+            if moved.is_empty() {
+                return Ok(());
+            }
+            effects::FlowHost::remember(
+                self,
+                ctx.source,
+                &format!("action.linked.exiled.{id}"),
+                MemoryStore::Linked,
+                effects::Remembered::Objects(moved),
+            )
+            .map_err(Interrupt::Error)?;
+            // The zone change preceded link creation. Rebuild only
+            // after the new generation became available to its donor.
+            if let Some(source) = ctx.source.filter(|id| self.permanents.get(*id).is_some()) {
+                self.refresh_statics(&[source])?;
+            }
+            return Ok(());
+        }
         effects::FlowHost::remember(
             self,
             ctx.source,

@@ -929,7 +929,7 @@ impl Session {
         .with_priority(self.pending())
         .with_planar(w.play.variants.planar())
         .with_stack(w.stack_entries())
-        .with_command_damage(&w.play.command.damage)
+        .with_command_state(&w.play.command.damage, w.command_leaders())
         .with_control(&w.play.control)
         .with_events(&w.events)
         .with_play_state(&w.play.pools, &w.play.lands, &w.play.rules)
@@ -1862,6 +1862,7 @@ impl World {
                     .sticker_sheets
                     .clone_from(&self.play.sticker_sheets[&seat]);
                 player.chosen_sheets.clone_from(chosen);
+                player.placed_stickers = self.placed_stickers(seat);
             }
         }
     }
@@ -2057,6 +2058,8 @@ impl IRulesEngine for RulesEngine {
     }
 
     fn register_card_definitions(&mut self, defs: Vec<CardDefinitionDSL>) -> RegistrationReport {
+        let mut defs = defs;
+        let input = crate::support::smoke::prepare_batch(&mut defs);
         let mut accepted = Vec::new();
         let mut rejected = Vec::new();
         for def in defs {
@@ -2074,7 +2077,7 @@ impl IRulesEngine for RulesEngine {
                 continue;
             }
             // R11, R12: the hash must verify; a tampered definition is refused.
-            if let Err(e) = def.verify_hash() {
+            if let Err(e) = def.verify_for_registration() {
                 rejected.push(refuse(e.to_string()));
                 continue;
             }
@@ -2119,6 +2122,10 @@ impl IRulesEngine for RulesEngine {
                     Err(reason) => rejected.push(refuse(reason)),
                 },
             }
+        }
+        if !input.is_empty() {
+            accepted.sort_by_key(|id| input[id]);
+            rejected.sort_by_key(|issue| input[&issue.card_def_id]);
         }
         RegistrationReport {
             accepted,

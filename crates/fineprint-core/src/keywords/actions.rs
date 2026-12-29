@@ -1771,7 +1771,7 @@ fn expand_detain(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError> 
 // CR 701.43a
 // CR 701.43b
 /// EXERT (CR 701.43a, 701.43b): `objects` (default SELF): CREATE_CONTINUOUS_EFFECT with RULE
-/// UNTAP_RULE `{objects, untaps:false}` until the UPKEEP of the controller's next turn (so it
+/// UNTAP_RULE `{objects, untaps:false, exert:true}` until the UPKEEP of the controller's next turn (so it
 /// covers exactly that untap step; several exerts expire together).
 const EXERT: ActionMacro = ActionMacro {
     id: "EXERT",
@@ -1790,6 +1790,7 @@ fn expand_exert(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError> {
             RuleKind::UntapRule,
             vec![
                 (OBJECTS, json(a, OBJECTS, &objects)?),
+                ("exert", Value::Bool(true)),
                 ("untaps", Value::Bool(false)),
             ],
         )],

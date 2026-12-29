@@ -136,7 +136,24 @@ fn resolve_slots(
             Some(view) => push_player(env, &mut out, view.owner),
             None => unresolved(&mut out),
         },
-        ReferenceAST::ControllerOf { .. } | ReferenceAST::OwnerOf { .. } => unresolved(&mut out),
+        ReferenceAST::ControllerOf { of } | ReferenceAST::OwnerOf { of } => {
+            for slot in resolve_slots(env, ctx, of)? {
+                let view = match slot {
+                    Slot::Item(Referent::Object(id))
+                    | Slot::Ignored(Ignored::Gone(Referent::Object(id))) => view_of(env, id),
+                    _ => None,
+                };
+                let player = view.and_then(|v| match r {
+                    ReferenceAST::ControllerOf { .. } => v.controller,
+                    _ => Some(v.owner),
+                });
+                if let Some(p) = player {
+                    push_player(env, &mut out, p);
+                } else {
+                    unresolved(&mut out);
+                }
+            }
+        }
         ReferenceAST::AttackTargetOf { of } => {
             for slot in resolve_slots(env, ctx, of)? {
                 if let Slot::Item(Referent::Object(id)) = slot
@@ -162,14 +179,12 @@ fn resolve_slots(
             None => unresolved(&mut out),
         },
         ReferenceAST::Target { slot } => {
-            let chosen = usize::try_from(*slot)
-                .ok()
-                .and_then(|i| ctx.targets.get(i))
-                .copied()
-                .flatten();
-            match chosen {
-                Some(referent) => push_referent(env, &mut out, referent),
-                None => unresolved(&mut out),
+            let mut targets = ctx.slot_targets(*slot as usize).peekable();
+            if targets.peek().is_none() {
+                unresolved(&mut out);
+            }
+            for referent in targets {
+                push_referent(env, &mut out, referent);
             }
         }
         ReferenceAST::Chosen { key } => match ctx.chosen.get(key) {

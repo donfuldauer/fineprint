@@ -900,8 +900,8 @@ fn req_dsl_010_exile_of_the_permanent_that_is_a_target_works() {
     assert_eq!(m.life(0), 26);
 }
 
-// REQ-API-002. A printed prevention of this form is not read by a live match, whatever its amount
-// is: the damage is dealt and the match goes on.
+// REQ-API-002. An invalid amount disables only its prevention ability.
+// The damage is still dealt and the following instruction still runs.
 #[test]
 fn req_api_002_printed_prevention_never_stops_the_match() {
     for v in unknown() {
@@ -1061,7 +1061,10 @@ fn req_layer_001_broken_statics_never_stop_the_match() {
         let cards = [thing("test.maker", json!([ability])), next.clone()];
         let (m, faults) = play(&cards, &["test.maker", "test.next"], 1);
         assert_eq!(m.life(0), 21);
-        assert!(faults.is_empty(), "{faults:?}");
+        // REQ-NET-004. Both grant paths now install the characteristic
+        // effect. A malformed grant must be skipped and reported once
+        // for the receiving object, just like the printed case above.
+        assert_eq!(faults, [[BROKEN]]);
     }
 }
 

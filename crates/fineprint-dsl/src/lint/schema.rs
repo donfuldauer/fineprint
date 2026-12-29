@@ -16,6 +16,59 @@ use super::walk::CardFacts;
 use super::{CLIP_MESSAGE, Lint, LintId, LintLocation, Severity, clip, push};
 use crate::canonical;
 use crate::card::CardDefinitionDSL;
+use serde_json::Value;
+use std::collections::BTreeSet;
+
+/// In a created ability, TARGET is local. Its captures and the reflexive action
+/// run before the ability is created and keep the surrounding scope. Walk the
+/// already encoded values iteratively, leaving opaque and inline definitions alone.
+fn missing_nested_target(raw: &Value) -> Option<u64> {
+    let mut scopes: Vec<BTreeSet<u64>> = Vec::new();
+    let mut stack = vec![(raw, None::<usize>)];
+    while let Some((value, scope)) = stack.pop() {
+        match value {
+            Value::Array(list) => stack.extend(list.iter().map(|item| (item, scope))),
+            Value::Object(map) => {
+                if let Some(scope) = scope
+                    && value["ref"] == "TARGET"
+                    && let Some(slot) = value["slot"].as_u64()
+                    && !scopes[scope].contains(&slot)
+                {
+                    return Some(slot);
+                }
+                let created = matches!(
+                    value["op"].as_str(),
+                    Some("CREATE_DELAYED_TRIGGER" | "REFLEXIVE_TRIGGER")
+                );
+                for (key, child) in map {
+                    if matches!(
+                        key.as_str(),
+                        "params" | "tokenDef" | "abilities" | "ability"
+                    ) {
+                        continue;
+                    }
+                    if created && key == "effect" {
+                        let slots = value["targets"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|slot| slot["slot"].as_u64())
+                            .collect();
+                        stack.push((child, Some(scopes.len())));
+                        scopes.push(slots);
+                    } else if key == "modes" && value["op"] == "CHOOSE_MODE" && scope.is_some() {
+                        // Instruction modes choose their own targets on resolution.
+                        stack.push((child, None));
+                    } else {
+                        stack.push((child, scope));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
 
 /// One Error per position whose typed value does not encode, with the encoder's (clipped)
 /// message.
@@ -43,6 +96,11 @@ pub(super) fn check(def: &CardDefinitionDSL, facts: &CardFacts<'_>, out: &mut Ve
     for a in &facts.abilities {
         if let Some(e) = a.error {
             fail(a.location(), e);
+        } else if let Some(slot) = missing_nested_target(a.raw) {
+            fail(
+                a.location(),
+                &format!("created ability refers to undeclared target slot {slot}"),
+            );
         }
     }
     for p in &facts.partners {

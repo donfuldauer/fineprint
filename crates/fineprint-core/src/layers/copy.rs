@@ -326,6 +326,17 @@ pub(super) fn apply_exceptions(
             }
         }
     }
+    // CR 205.3d, 707.9b. Finish the copy before dropping orphaned
+    // subtypes. A second exception can restore a parent type. A layer
+    // 1a modification without a copy writes only its specified fields.
+    if own.is_some()
+        && exceptions
+            .iter()
+            .any(|ex| matches!(ex, CopyException::SetCardTypes(_)))
+    {
+        c.subtypes
+            .retain(|s| super::pipeline::accepts_subtype(s, &c.card_types));
+    }
     colors_pinned
 }
 

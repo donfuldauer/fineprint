@@ -17,12 +17,77 @@ fn rules(w: &mut World, id: ObjectId, mut effects: Vec<Value>) {
     let f = &mut Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0];
     for e in &mut effects {
         e["type"] = json!("RULE");
-        e["players"] = json!({"ref":"CONTROLLER"});
+        if e.get("players").is_none() {
+            e["players"] = json!({"ref":"CONTROLLER"});
+        }
     }
     f.abilities.push(
         serde_json::from_value(json!({"abilityId":"live","kind":"STATIC","effects":effects}))
             .unwrap(),
     );
+}
+
+/// REQ-DSL-013, REQ-DSL-015, CR 106.4, 500.5, 514.2. Each retention
+/// condition applies to individual units and has its own expiration.
+#[test]
+fn req_dsl_015_action_mana_retention_and_cleanup() {
+    use fineprint_dsl::effect::Instruction;
+    let (mut w, source) = world(2, 0);
+    w.game.set_active_player(Some(P1)).unwrap();
+    w.game.set_turn_number(1);
+    w.begin_turn(P1).unwrap();
+    w.begin_phase(Phase::Combat).unwrap();
+    rules(
+        &mut w,
+        source,
+        vec![json!({"kind":"MANA_RULE","action":"KEEP_MANA","manaType":"G"})],
+    );
+    with_choices(w, move |w, c| {
+        let mut ctx = crate::interp::EvalContext::new(P1);
+        ctx.source = Some(source);
+        let instruction = |duration: &str| -> Instruction {
+            serde_json::from_value(json!({
+                "op":"NATIVE_EFFECT","id":"native.mana.add","version":1,
+                "params":{"mana":"{G}{U}","keepUntil":duration}
+            }))
+            .unwrap()
+        };
+        // A malformed native call faults at execution. The instruction
+        // host rolls it back, records the fault and continues (REQ-API-002).
+        let malformed = instruction("ALWAYS");
+        let Instruction::NativeEffect(call) = &malformed else {
+            unreachable!()
+        };
+        assert!(World::mana_restriction(call, true).is_err());
+        w.instruction(c, &ctx, &malformed).unwrap();
+        assert!(w.mana_pool(P1).is_empty());
+        w.instruction(c, &ctx, &instruction("END_OF_TURN")).unwrap();
+        for p in [P1, P2] {
+            for color in [ManaType::Green, ManaType::Blue] {
+                w.mana_pool_mut(p).add(ManaUnit::new(color, source));
+            }
+        }
+        w.begin_step(Step::EndOfCombat).unwrap();
+        w.empty_mana_pools().unwrap();
+        assert_eq!(w.mana_pool(P1).len(), 3);
+        assert!(w.mana_pool(P2).is_empty());
+        w.begin_phase(Phase::Ending).unwrap();
+        w.begin_step(Step::End).unwrap();
+        w.empty_mana_pools().unwrap();
+        assert_eq!(w.mana_pool(P1).len(), 3);
+        w.begin_step(Step::Cleanup).unwrap();
+        w.empty_mana_pools().unwrap();
+        assert_eq!(w.mana_pool(P1).len(), 2);
+        for unit in w.mana_pool(P1).units() {
+            assert!(unit.riders.is_empty());
+            assert_eq!(unit.mana_type, ManaType::Green);
+        }
+        w.move_card(source, ZoneKind::Exile, None, ZoneChangeCause::Exile)
+            .unwrap();
+        w.begin_phase(Phase::Beginning).unwrap();
+        w.empty_mana_pools().unwrap();
+        assert!(w.mana_pool(P1).is_empty());
+    });
 }
 
 /// REQ-DSL-013, CR 101.2.
@@ -108,6 +173,31 @@ fn req_event_001_damage_occurs_even_when_life_is_locked() {
 }
 
 /// REQ-DSL-013, CR 101.2.
+#[test]
+fn req_dsl_013_life_immunity_does_not_mask_poison() {
+    let (mut w, source) = world(1, 0);
+    rules(
+        &mut w,
+        source,
+        vec![
+            json!({"kind":"WIN_LOSE_RULE","action":"IGNORE_NONPOSITIVE_LIFE"}),
+            json!({"kind":"WIN_LOSE_RULE","action":"CANT_WIN","players":{"ref":"EACH_OPPONENT"}}),
+        ],
+    );
+    assert!(w.win_prohibited(P2).unwrap());
+    assert!(!w.win_prohibited(P1).unwrap());
+    w.execute_one(GameEvent::LifeChange {
+        player: P1,
+        delta: -22,
+    })
+    .unwrap();
+    with_choices(w, move |w, c| {
+        assert!(w.sba_pass(c).unwrap().lost_players.is_empty());
+        w.game.player_mut(P1).unwrap().set_counter("poison", 10);
+        assert_eq!(w.sba_pass(c).unwrap().lost_players, vec![P1]);
+    });
+}
+
 #[test]
 fn req_dsl_013_loss_immunity_until_source_leaves() {
     let (mut w, source) = world(1, 0);
@@ -583,4 +673,165 @@ fn req_dsl_013_station_selector_uses_snapshot() {
     w.move_card(source, ZoneKind::Exile, None, ZoneChangeCause::Exile)
         .unwrap();
     assert_eq!(w.station_count(P1, tapped).unwrap(), 1);
+}
+
+fn game_effect(w: &mut World, id: ObjectId, outcome: &str, player: Value) -> Result<(), Interrupt> {
+    let op = serde_json::from_value(json!({"op":"NATIVE_EFFECT","id":"native.game.result",
+        "version":1,"params":{"outcome":outcome,"player":player}}))
+    .unwrap();
+    w.instruction(
+        &mut ChoiceContext::auto_default(),
+        &environment::context(P1, id),
+        &op,
+    )
+}
+
+/// REQ-API-002. CR 101.2, 104.2a-b, 104.3e, 104.4a.
+#[test]
+fn req_api_002_explicit_result_respects_prohibitions() {
+    let (w, id) = world(3, 0);
+    let you = json!({"ref":"CONTROLLER"});
+    let all = json!({"players":"ALL_PLAYERS"});
+    let mut direct = w.clone();
+    game_effect(&mut direct, id, "WIN", you.clone()).unwrap();
+    let over = direct.game_over.as_ref().unwrap();
+    assert_eq!(over.winners, [P1]);
+    assert!(over.losers.is_empty());
+    assert_eq!(over.reason, GameOverReason::Effect);
+    let mut both = w.clone();
+    game_effect(&mut both, id, "LOSE", all.clone()).unwrap();
+    let end = both.game_over.unwrap();
+    assert_eq!(end.reason, GameOverReason::Draw);
+    assert_eq!(end.losers, [P1, P2]);
+    let mut blocked = w.clone();
+    rules(
+        &mut blocked,
+        id,
+        vec![
+            json!({"kind":"WIN_LOSE_RULE","action":"CANT_WIN"}),
+            json!({"kind":"WIN_LOSE_RULE","action":"CANT_LOSE"}),
+        ],
+    );
+    for how in ["WIN", "LOSE"] {
+        game_effect(&mut blocked, id, how, you.clone()).unwrap();
+        assert!(blocked.game_over.is_none());
+    }
+    game_effect(&mut blocked, id, "LOSE", all.clone()).unwrap();
+    let end = blocked.game_over.unwrap();
+    assert_eq!(end.winners, [P1]);
+    assert_eq!(end.losers, [P2]);
+    assert_eq!(end.reason, GameOverReason::Effect);
+    let mut invalid = w;
+    for (outcome, who) in [
+        ("INVALID", you),
+        ("WIN", all),
+        ("LOSE", json!({"ref":"UNKNOWN"})),
+    ] {
+        let before = super::host_tests::faults(&invalid).len();
+        game_effect(&mut invalid, id, outcome, who).unwrap();
+        let faults = super::host_tests::faults(&invalid);
+        assert_eq!(faults.len(), before + 1);
+        assert_eq!(faults[before].0, crate::loops::DEFINITION_ERROR);
+        assert!(invalid.game_over.is_none());
+    }
+}
+
+/// REQ-FMT-003. CR 104.3h, 801.14, 810.8a. A limited-range victory
+/// can leave a live game. Paired wins, losses and prohibitions span both seats.
+#[test]
+fn req_api_002_explicit_result_range_and_teams() {
+    let (mut w, id) = world(3, 0);
+    let third = w.game.add_player(20).unwrap();
+    let fourth = w.game.add_player(20).unwrap();
+    let you = json!({"ref":"CONTROLLER"});
+    let mut limited = w.clone();
+    Arc::make_mut(&mut limited.format).players.seat_ranges = vec![Some(1), None, None, None];
+    game_effect(&mut limited, id, "WIN", you.clone()).unwrap();
+    assert!(limited.game_over.is_none());
+    assert!(limited.has_lost(P2) && limited.has_lost(fourth));
+    assert!(!limited.has_lost(P1) && !limited.has_lost(third));
+    let players = &mut Arc::make_mut(&mut w.format).players;
+    players.teams = Some(2);
+    players.shared_team_turns = true;
+    crate::format::paired::install(&mut w.game);
+    let partner = crate::format::paired::partner(&w.game, P1).unwrap();
+    let mut victory = w.clone();
+    game_effect(&mut victory, id, "WIN", you.clone()).unwrap();
+    assert_eq!(victory.game_over.unwrap().winners, [P1, partner]);
+    let mut defeat = w.clone();
+    game_effect(&mut defeat, id, "LOSE", you.clone()).unwrap();
+    assert_eq!(defeat.game_over.unwrap().losers, [P1, partner]);
+    rules(
+        &mut w,
+        id,
+        vec![json!({"kind":"WIN_LOSE_RULE","action":"CANT_LOSE"})],
+    );
+    game_effect(&mut w, id, "LOSE", you).unwrap();
+    assert!(w.game_over.is_none());
+}
+
+/// REQ-CAST-001, REQ-DSL-013. CR 601.2a, 601.2h, 702.51. The
+/// grant applies during preview and keying the spell by its stack id.
+#[test]
+fn req_cast_001_method_grant_follows_origin_until_payment() {
+    use crate::casting::{CastKind, CastRequest};
+    use crate::choice::{ChoiceSession, Status};
+    use crate::keywords::PaymentMethod;
+    use fineprint_dsl::mana::ManaCostDSL;
+    let (mut w, source) = world(1, 1);
+    w.game.set_active_player(Some(P1)).unwrap();
+    w.game.set_turn_number(1);
+    w.begin_turn(P1).unwrap();
+    w.begin_phase(Phase::PrecombatMain).unwrap();
+    let spell = w.zones.contents(ZoneId::Hand(P1))[0];
+    for object in [source, spell] {
+        let card = w.zones.object(object).unwrap().card;
+        let f = &mut Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0];
+        f.card_types = vec!["Creature".into()];
+        f.abilities.clear();
+        f.mana_cost = Some(ManaCostDSL::parse("{1}").unwrap());
+    }
+    w.permanents.set_tapped(source, false).unwrap();
+    let grant = json!({"kind":"PAYMENT_METHOD","method":"convoke","action":"GRANT_SPELL_METHOD",
+        "castOrigin":"HAND","spells":{"zones":["STACK"],"pred":"IS_CREATURE"}});
+    rules(&mut w, source, vec![grant]);
+    w.rebuild_statics().unwrap();
+    let req = CastRequest {
+        object: spell,
+        caster: P1,
+        kind: CastKind::Spell {
+            face_index: 0,
+            cast_mode: "NORMAL".into(),
+        },
+    };
+    assert_eq!(w.granted_methods(P1, spell), vec![PaymentMethod::Convoke]);
+    assert!(w.granted_methods(P2, spell).is_empty());
+    assert!(w.affordable(&req));
+    let mut wrong = w.clone();
+    let moved = wrong
+        .move_card(spell, ZoneKind::Exile, None, ZoneChangeCause::Exile)
+        .unwrap();
+    assert!(wrong.granted_methods(P1, moved).is_empty());
+    let mut removed = w.clone();
+    removed
+        .move_card(source, ZoneKind::Exile, None, ZoneChangeCause::Exile)
+        .unwrap();
+    assert!(!removed.affordable(&req));
+    let mut session = ChoiceSession::start(w, |state, c| state.cast(&req, c)).unwrap();
+    let id = session.pending().unwrap().request_id;
+    session
+        .submit(
+            id,
+            ChoiceResponse::PayCosts {
+                auto_pay: false,
+                methods: vec![(0, vec![source])],
+                mana_abilities: vec![],
+            },
+        )
+        .unwrap();
+    let Status::Done { state, .. } = session.status() else {
+        panic!("payment did not complete");
+    };
+    assert!(!state.stack_is_empty());
+    assert!(state.permanents.get(source).unwrap().status().tapped);
 }

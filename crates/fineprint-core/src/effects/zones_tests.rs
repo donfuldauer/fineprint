@@ -2074,3 +2074,279 @@ fn req_dsl_014_surveil_orders_the_rest_on_top() {
         vec![lib[1], lib[0], lib[2]]
     );
 }
+
+/// REQ-DSL-010, REQ-CORE-004. Reveal only the cards chosen in the search,
+/// keeping the selected card known in hand across the new object identity.
+#[test]
+fn search_reveal_preserves_private_library() {
+    let mut h = Host::new();
+    let hidden = h.card(1, ZoneKind::Library);
+    let show = h.card(1, ZoneKind::Library);
+    let mut action = search(filter(&[Zone::Library], None), 1, None);
+    if let Instruction::SearchLibrary { reveal, .. } = &mut action {
+        *reveal = Some(true);
+    }
+    let input = [select(&[show])];
+    let out = zrun(&h, &ctx1(), &action, &input).done();
+    let id = out.now(h.card_of(show)).unwrap();
+    assert_eq!(
+        out.knowledge.known_to(&out.zones, id).unwrap(),
+        BTreeSet::from([p(1), p(2)])
+    );
+    assert_eq!(
+        out.knowledge.known_to(&out.zones, hidden).unwrap(),
+        BTreeSet::from([p(1)])
+    );
+    assert_resume_matches(zone_exec, &h, &ctx1(), &action, &input);
+}
+
+/// REQ-DSL-010, CR 608.2h, 121.2c. Individual counts include zero.
+#[test]
+fn req_dsl_010_recipient_counts_draw_mill_and_discard() {
+    let mut h = Host::new();
+    hand(&mut h, 2, 1);
+    library(&mut h, 1, 3);
+    library(&mut h, 2, 3);
+    let count = ValueExpressionAST::PlayerAttr {
+        reference: ReferenceAST::Bound {
+            var: "$effectRecipient".to_owned(),
+        },
+        attr: fineprint_dsl::expr::PlayerAttr::HandSize,
+    };
+    let draw = Instruction::Draw {
+        player: all_players(),
+        count: count.clone(),
+    };
+    let out = zrun(&h, &ctx1(), &draw, &[]).done();
+    assert!(out.zone(ZoneId::Hand(p(1))).is_empty());
+    assert_eq!(out.zone(ZoneId::Hand(p(2))).len(), 2);
+    let mill = Instruction::Mill {
+        player: all_players(),
+        count: count.clone(),
+    };
+    let out = zrun(&h, &ctx1(), &mill, &[]).done();
+    assert!(out.zone(ZoneId::Graveyard(p(1))).is_empty());
+    assert_eq!(out.zone(ZoneId::Graveyard(p(2))).len(), 1);
+    let discard = Instruction::Discard {
+        player: all_players(),
+        count,
+        choice: None,
+    };
+    let out = zrun(&h, &ctx1(), &discard, &[]).done();
+    assert!(out.zone(ZoneId::Hand(p(2))).is_empty());
+    assert_eq!(out.zone(ZoneId::Graveyard(p(2))).len(), 1);
+}
+
+/// REQ-DSL-010. CR 201.2b, 701.23b. Finding nothing is legal.
+/// Once one card has been found, its names leave the next candidate set.
+#[test]
+fn req_dsl_010_search_distinct_candidates_and_split_after_reveal() {
+    use crate::choice::{ChoiceOption, ChoiceOptions};
+    let mut h = Host::new();
+    let cards = library(&mut h, 1, 3);
+    let [one, two, three] = [
+        h.card_of(cards[0]),
+        h.card_of(cards[1]),
+        h.card_of(cards[2]),
+    ];
+    let name = h.cards[&one].name.clone();
+    h.cards.get_mut(&two).unwrap().name = name;
+    let mut ins = search(filter(&[Zone::Library], None), 3, None);
+    let Instruction::SearchLibrary {
+        different_names,
+        reveal,
+        remainder_zone,
+        split_chooser,
+        ..
+    } = &mut ins
+    else {
+        unreachable!()
+    };
+    *different_names = Some(true);
+    *reveal = Some(true);
+    *remainder_zone = Some(Zone::Graveyard);
+    *split_chooser = Some(opponents());
+    let args = ctx1();
+    let out = zrun(&h, &args, &ins, &[select(&[])]).done();
+    assert_eq!(out.zone(ZoneId::Library(p(1))), cards);
+    let mut answers = vec![select(&[cards[0]])];
+    let next = zrun(&h, &args, &ins, &answers).pending();
+    assert_eq!((next.chooser, next.min, next.max), (p(1), 0, 1));
+    assert_eq!(
+        next.options,
+        ChoiceOptions::Enumerated(vec![ChoiceOption::Object(cards[2])])
+    );
+    answers.push(select(&[cards[2]]));
+    let next = zrun(&h, &args, &ins, &answers).pending();
+    assert_eq!((next.chooser, next.min, next.max), (p(2), 1, 1));
+    answers.push(select(&[cards[2]]));
+    let out = zrun(&h, &args, &ins, &answers).done();
+    assert_eq!(out.submitted.len(), 1);
+    assert_eq!(out.where_is(three), Some(ZoneId::Hand(p(1))));
+    assert_eq!(out.where_is(one), Some(ZoneId::Graveyard(p(1))));
+    assert_eq!(out.where_is(two), Some(ZoneId::Library(p(1))));
+    assert_eq!(
+        out.knowledge
+            .known_to(&out.zones, out.now(three).unwrap())
+            .unwrap(),
+        BTreeSet::from([p(1), p(2)])
+    );
+    assert_eq!(
+        out.knowledge.known_to(&out.zones, cards[1]).unwrap(),
+        BTreeSet::from([p(1)])
+    );
+    assert_resume_matches(zone_exec, &h, &args, &ins, &answers);
+}
+
+/// REQ-DSL-010. CR 609.3, 701.23d. The first destination still
+/// applies when there aren't enough cards to fill both destinations.
+#[test]
+fn req_dsl_010_search_split_one_card_has_one_destination() {
+    let mut h = Host::new();
+    let card = h.card(1, ZoneKind::Library);
+    let mut ins = search(filter(&[Zone::Library], None), 2, None);
+    let Instruction::SearchLibrary { remainder_zone, .. } = &mut ins else {
+        unreachable!()
+    };
+    *remainder_zone = Some(Zone::Graveyard);
+    let out = zrun(&h, &ctx1(), &ins, &[]).done();
+    assert_eq!(out.where_is(h.card_of(card)), Some(ZoneId::Hand(p(1))));
+    assert!(out.zone(ZoneId::Graveyard(p(1))).is_empty());
+}
+
+/// REQ-DSL-010, CR 701.23a. A different player searches the library.
+/// Only the chooser learns the identities of the unselected cards.
+#[test]
+fn req_dsl_010_search_opposing_library_is_private() {
+    let mut h = Host::new();
+    let own = h.card(1, ZoneKind::Library);
+    let spell = h.card(2, ZoneKind::Library);
+    let other = h.card(2, ZoneKind::Library);
+    let mut pick = ChoiceSpec::new(controller(), ChoiceKind::Objects);
+    pick.hidden = Some(true);
+    pick.reveal_to = Some(controller());
+    let mut ins = search(filter(&[Zone::Library], None), 1, Some(pick));
+    if let Instruction::SearchLibrary {
+        player, to_zone, ..
+    } = &mut ins
+    {
+        *player = opponents();
+        *to_zone = Zone::Exile;
+    }
+    let req = zrun(&h, &ctx1(), &ins, &[]).pending();
+    assert_eq!(req.chooser, p(1));
+    assert_eq!(req.reveal_to, [p(1)]);
+    assert!(req.hidden);
+    assert_eq!((req.min, req.max), (1, 1));
+    let out = zrun(&h, &ctx1(), &ins, &[select(&[spell])]).done();
+    assert_eq!(
+        out.knowledge.known_to(&out.zones, other).unwrap(),
+        BTreeSet::from([p(1)])
+    );
+    assert!(out.knowledge.known_to(&out.zones, own).unwrap().is_empty());
+    assert!(!out.zones.contents(ZoneId::Library(p(2))).contains(&spell));
+    assert_resume_matches(zone_exec, &h, &ctx1(), &ins, &[select(&[spell])]);
+}
+
+/// REQ-DSL-010, REQ-CORE-006. CR 608.2d, 609.3. A targeted player
+/// chooses privately among their own cards. Exact choices clamp to
+/// the available cards and never include the caster's hand.
+#[test]
+fn req_dsl_010_targeted_exile_preserves_chooser_privacy_and_count() {
+    let mut h = Host::new();
+    let own = hand(&mut h, 1, 2);
+    let theirs = hand(&mut h, 2, 3);
+    let mut ctx = ctx1();
+    ctx.targets.push(Some(Referent::Player(p(2))));
+    let ins: Instruction = serde_json::from_value(serde_json::json!({
+        "op":"MOVE","toZone":"EXILE",
+        "objects":{"zones":["HAND"],"pred":"OWNED_BY","player":{"ref":"TARGET","slot":0}},
+        "choice":{"kind":"OBJECTS","chooser":{"ref":"TARGET","slot":0},
+            "min":{"LITERAL":2},"max":{"LITERAL":2},"hidden":true}
+    }))
+    .unwrap();
+    let req = zrun(&h, &ctx, &ins, &[]).pending();
+    assert_eq!(req.chooser, p(2));
+    assert!(req.hidden);
+    assert_eq!((req.min, req.max), (2, 2));
+    let picks = [select(&theirs[..2])];
+    let out = zrun(&h, &ctx, &ins, &picks).done();
+    assert_resume_matches(zone_exec, &h, &ctx, &ins, &picks);
+    assert_eq!(out.zone(ZoneId::Hand(p(2))), vec![theirs[2]]);
+    let final_state = zrun(&out, &ctx, &ins, &[]).done();
+    assert!(final_state.zone(ZoneId::Hand(p(2))).is_empty());
+    assert_eq!(final_state.zone(ZoneId::Hand(p(1))), own);
+    assert_eq!(final_state.zone(ZoneId::Exile).len(), 3);
+}
+
+/// REQ-DSL-010, REQ-CORE-006. CR 400.3, 401.4. A stolen object goes
+/// to the owner's library. The chooser is specified independently.
+#[test]
+fn req_dsl_010_library_end_choice_checks_owner_and_decider() {
+    for from in [ZoneKind::Battlefield, ZoneKind::Stack, ZoneKind::Graveyard] {
+        let mut h = Host::new();
+        let original = library(&mut h, 2, 1)[0];
+        let object = h.create_full(2, 1, from, &["Artifact"], None);
+        let card = h.card_of(object);
+        let mut ctx = ctx1();
+        ctx.targets.push(Some(Referent::Object(object)));
+        let target = ReferenceAST::Target { slot: 0 };
+        for chooser in [1, 2] {
+            let player = if chooser == 1 {
+                controller()
+            } else {
+                PlayerSelectorAST::Ref(ReferenceAST::OwnerOf {
+                    of: Box::new(target.clone()),
+                })
+            };
+            let ins = Instruction::PutOnTopOrBottom {
+                objects: ObjectSelectorAST::Ref(target.clone()),
+                player,
+                choice: None,
+            };
+            let req = zrun(&h, &ctx, &ins, &[]).pending();
+            assert_eq!(req.chooser, p(chooser));
+            assert_eq!((req.min, req.max), (0, 1));
+            for bottom in [false, true] {
+                let answer = [if bottom {
+                    select(&[object])
+                } else {
+                    select(&[])
+                }];
+                let out = zrun(&h, &ctx, &ins, &answer).done();
+                let new = out.zone(ZoneId::Library(p(2)));
+                assert_eq!(new.len(), 2);
+                assert_eq!(new[usize::from(!bottom)], original);
+                assert_eq!(out.card_of(new[usize::from(bottom)]), card);
+                assert_resume_matches(zone_exec, &h, &ctx, &ins, &answer);
+            }
+        }
+    }
+}
+
+/// REQ-DSL-010. CR 110.2a, 701.23. Enter under the stated
+/// controller while retaining the original ownership.
+#[test]
+fn req_dsl_010_search_controller_of_entry() {
+    let mut h = Host::new();
+    let old = h.create_full(1, 1, ZoneKind::Library, &["Creature"], Some((2, 2)));
+    let card = h.card_of(old);
+    let mut ins = search(filter(&[Zone::Library], None), 1, None);
+    if let Instruction::SearchLibrary {
+        to_zone,
+        under_control_of,
+        ..
+    } = &mut ins
+    {
+        *to_zone = Zone::Battlefield;
+        *under_control_of = Some(opponents());
+    }
+    let out = zrun(&h, &ctx1(), &ins, &[]).done();
+    let current = out.zones.object(out.now(card).unwrap()).unwrap();
+    assert_eq!(current.controller, p(2));
+    assert_eq!(current.owner, p(1));
+    if let Instruction::SearchLibrary { to_zone, .. } = &mut ins {
+        *to_zone = Zone::Hand;
+    }
+    assert!(serde_json::to_value(ins).is_err());
+}

@@ -222,8 +222,8 @@ impl Known for Worded {
     fn unbracketed(&self) -> Result<TextTokenStream, String> {
         Definition.unbracketed()
     }
-    fn selector(&self, sel: &ObjectSelectorAST) -> Result<ObjectSelectorAST, String> {
-        selector(sel, Zone::Battlefield, &self.0)
+    fn selector(&self, sel: &ObjectSelectorAST, zone: Zone) -> Result<ObjectSelectorAST, String> {
+        selector(sel, zone, &self.0)
     }
 }
 
@@ -260,5 +260,24 @@ fn req_layer_001_a_text_changing_static_ability_selects_without_text_words() {
     assert_eq!(
         refused("6", &grant(), json!({"textToken":"w"}), false),
         None
+    );
+}
+
+// REQ-ING-007/008, REQ-LAYER-003. One grant generation is a bounded
+// operation. Registration must not accept an extra recursive level.
+#[test]
+fn req_layer_003_reject_nested_static_generators() {
+    let direct = ability(&json!([on_self(
+        "7c",
+        json!({"op":"MODIFY_PT","power":1,"toughness":1})
+    )]));
+    let effect = on_self("6", json!({"op":"ADD_ABILITY","ability":direct}));
+    assert!(fixed(&json!([effect])).is_ok());
+    let nested = ability(&json!([effect]));
+    let twice = on_self("6", json!({"op":"ADD_ABILITY","ability":nested}));
+    assert!(
+        fixed(&json!([twice]))
+            .unwrap_err()
+            .contains("nested static grant")
     );
 }

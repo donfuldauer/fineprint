@@ -757,6 +757,94 @@ fn put_on_creature_and_players_one_batch_players_first() {
     );
 }
 
+#[test]
+fn req_dsl_010_divided_counters_resume_as_one_batch() {
+    use crate::choice::ChoiceTarget;
+    let mut host = THost::new();
+    let first = host.creature(1);
+    let second = host.creature(1);
+    let ctx = ctx_refs(1, vec![Referent::Object(first), Referent::Object(second)]);
+    let op = Instruction::PutCounters {
+        objects: objs(),
+        kind: "charge".into(),
+        count: lit(5),
+        maximum_total: None,
+        divided: Some(true),
+    };
+    let answer = ChoiceResponse::SubmitDivision {
+        assignments: vec![
+            (ChoiceTarget::Object(first), 2),
+            (ChoiceTarget::Object(second), 3),
+        ],
+    };
+    let result = trun(
+        counter_exec,
+        &host,
+        &ctx,
+        &op,
+        std::slice::from_ref(&answer),
+    )
+    .done();
+    assert_eq!(
+        result.submitted(),
+        vec![vec![
+            add_ev(obj_t(first), "charge", 2),
+            add_ev(obj_t(second), "charge", 3)
+        ]]
+    );
+    assert_tresume(counter_exec, &host, &ctx, &op, &[answer]);
+}
+
+#[test]
+fn req_dsl_010_copy_counters_locks_each_amount_before_one_batch() {
+    let mut host = THost::new();
+    let first = host.creature(1);
+    let second = host.creature(1);
+    host.give(obj_t(first), "charge", 2);
+    host.give(obj_t(first), "+1/+1", 1);
+    host.give(obj_t(second), "charge", 5);
+    host.give(pl_t(1), "energy", 4);
+    let ctx = ctx_refs(
+        1,
+        vec![
+            Referent::Object(second),
+            Referent::Player(p(1)),
+            Referent::Object(first),
+        ],
+    );
+    let op = Instruction::CopyCounters {
+        from: None,
+        objects: objs(),
+        kind: None,
+    };
+    let (result, ok) = tdirect(counter_exec, &host, &ctx, &op);
+    ok.unwrap();
+    assert_eq!(
+        result.submitted(),
+        vec![vec![
+            add_ev(pl_t(1), "energy", 4),
+            add_ev(obj_t(first), "+1/+1", 1),
+            add_ev(obj_t(first), "charge", 2),
+            add_ev(obj_t(second), "charge", 5)
+        ]]
+    );
+    assert_eq!(result.ocount(second, "charge"), 10);
+    let mut ctx = ctx_refs(1, vec![Referent::Object(second)]);
+    ctx.source = Some(first);
+    let op = Instruction::CopyCounters {
+        from: Some(fineprint_dsl::expr::ObjectSelectorAST::Ref(
+            fineprint_dsl::expr::ReferenceAST::SelfRef,
+        )),
+        objects: objs(),
+        kind: Some("charge".into()),
+    };
+    let (result, ok) = tdirect(counter_exec, &host, &ctx, &op);
+    ok.unwrap();
+    assert_eq!(result.ocount(second, "charge"), 7);
+    assert_eq!(result.ocount(second, "+1/+1"), 0);
+    assert_eq!(result.ocount(first, "charge"), 2);
+}
+
 /// REQ-SUB-002 (CR 122.1, CR 107.14, CR 107.17): open counter kinds (energy, experience, ticket,
 /// any string) go on players and objects and register no effect.
 #[test]
@@ -1485,4 +1573,63 @@ fn req_dsl_014_bolster_ties() {
     assert_eq!(result.ocount(first, "+1/+1"), 0);
     assert_eq!(result.ocount(second, "+1/+1"), 2);
     assert_eq!(result.ocount(opponent, "+1/+1"), 0);
+}
+
+/// REQ-DSL-010. Select only available kinds, choose how many of the
+/// first kind to remove, and remove them together after the choices.
+#[test]
+fn req_dsl_010_selected_removal_resumes_before_one_batch() {
+    let mut host = THost::new();
+    let object = host.creature(1);
+    host.give(obj_t(object), "charge", 2);
+    host.give(obj_t(object), "flux", 3);
+    let ctx = ctx_refs(1, vec![Referent::Object(object)]);
+    let op = Instruction::RemoveSelectedCounters {
+        objects: objs(),
+        kind: None,
+        count: Some(lit(4)),
+        up_to: Some(true),
+    };
+    let number = |n| ChoiceResponse::SubmitChoiceValue {
+        value: crate::choice::ChoiceValue::Number(n),
+    };
+    let answers = [
+        number(3),
+        ChoiceResponse::SelectModes { modes: vec![1] },
+        number(2),
+    ];
+    let out = trun(counter_exec, &host, &ctx, &op, &answers).done();
+    assert_eq!(out.ocount(object, "charge"), 1);
+    assert_eq!(out.ocount(object, "flux"), 1);
+    assert_eq!(out.submitted().len(), 1);
+    assert_eq!(out.submitted()[0].len(), 2);
+    assert_tresume(counter_exec, &host, &ctx, &op, &answers);
+    let none = trun(counter_exec, &host, &ctx, &op, &[number(0)]).done();
+    assert!(none.submitted().is_empty());
+}
+
+#[test]
+fn req_dsl_010_selected_removal_handles_missing_kinds_and_groups() {
+    let mut host = THost::new();
+    let a = host.creature(1);
+    let b = host.creature(2);
+    host.give(obj_t(a), "charge", 3);
+    host.give(obj_t(b), "other", 1);
+    host.give(obj_t(b), "charge", 2);
+    let ctx = ctx_refs(1, vec![Referent::Object(a), Referent::Object(b)]);
+    for kind in [None, Some("charge"), Some("absent")] {
+        let op = Instruction::RemoveSelectedCounters {
+            objects: objs(),
+            kind: kind.map(str::to_string),
+            count: None,
+            up_to: None,
+        };
+        let (out, r) = tdirect(counter_exec, &host, &ctx, &op);
+        r.unwrap();
+        let present = kind != Some("absent");
+        assert_eq!(out.submitted().len(), usize::from(present));
+        assert_eq!(out.ocount(a, "charge"), if present { 0 } else { 3 });
+        assert_eq!(out.ocount(b, "other"), i64::from(kind.is_some()));
+        assert_eq!(out.ocount(b, "charge"), if present { 0 } else { 2 });
+    }
 }

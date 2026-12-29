@@ -69,6 +69,7 @@ mod keywords_payments;
 mod payments;
 mod play;
 mod player_subjects;
+mod prevention;
 pub(super) use play::Intervention;
 pub(crate) use player_subjects::check_event_subjects;
 mod puzzle;
@@ -86,6 +87,7 @@ mod specials;
 mod spell_keywords;
 mod stack;
 mod state;
+mod stickers;
 mod symbols;
 mod tokens;
 mod trigger_keywords;
@@ -198,8 +200,82 @@ pub(super) struct World {
     pub(super) game_over: Option<GameOver>,
 }
 
+impl crate::layers::statics::StaticFacts for World {
+    fn command_casts(&self, player: PlayerId) -> i64 {
+        self.leader_cast_count(player)
+    }
+    fn crime_this_turn(&self, player: PlayerId) -> bool {
+        self.play.crimes.contains(&player)
+    }
+    fn declared_attacker(&self, id: ObjectId) -> bool {
+        self.play.attacked.contains(&id)
+    }
+    fn sacrifices(&self) -> &[crate::interp::ObjectView] {
+        &self.play.sacrificed
+    }
+    fn turn_events(&self) -> &crate::events::EventLog {
+        self.events.log()
+    }
+    fn linked_exiles(&self, source: ObjectId, link: &str) -> Vec<ObjectId> {
+        let Some(id) = self
+            .play
+            .hooks
+            .flow
+            .links
+            .get(&source)
+            .and_then(|names| names.get(link))
+        else {
+            return Vec::new();
+        };
+        let Some(memory) = self.memories.get(source) else {
+            return Vec::new();
+        };
+        let mut ids = memory
+            .linked()
+            .resolve_objects(*id, &self.zones, Some(ZoneKind::Exile));
+        ids.retain(|&id| self.zones.object(id).is_some_and(|o| !o.face_down));
+        ids.sort_unstable();
+        ids.dedup();
+        ids
+    }
+    // CR 103.1. Later turns do not change the recorded starter.
+    fn day_night_fact(&self) -> i64 {
+        use crate::designations::{DayNight, DesignationHost};
+        match self.day_night() {
+            DayNight::Neither => 0,
+            DayNight::Day => 1,
+            DayNight::Night => 2,
+        }
+    }
+    fn started_game(&self, player: PlayerId) -> Option<i64> {
+        self.starting_player.map(|first| i64::from(first == player))
+    }
+    fn starting_life(&self, player: PlayerId) -> i64 {
+        self.initial_life(player, self.format.starting_life)
+    }
+}
+
+impl World {
+    pub(super) fn command_leaders(&self) -> &BTreeMap<CardId, PlayerId> {
+        &self.play.command.leaders
+    }
+
+    // CR 103.4, 902.4. One computation for setup and later comparisons.
+    fn initial_life(&self, player: PlayerId, base: i64) -> i64 {
+        if crate::format::raid_boss::enabled(&self.format) && player.get() == 1 {
+            40
+        } else {
+            base.saturating_add(self.persona_modifiers(player).1)
+        }
+    }
+}
+
 /// The objects as the layer system and LKI read them.
 pub(super) struct Board<'a> {
+    memories: &'a MemoryTable,
+    leaders: &'a BTreeMap<CardId, PlayerId>,
+    entered: &'a [crate::interp::ObjectView],
+    starting: &'a World,
     planar: Option<(ObjectId, PlayerId)>,
     game: &'a GameState,
     zones: &'a Zones,
@@ -223,6 +299,10 @@ struct Departed<'a> {
 impl<'a> Board<'a> {
     pub(super) fn of(w: &'a World) -> Board<'a> {
         Board {
+            memories: &w.memories,
+            leaders: &w.play.command.leaders,
+            entered: &w.play.entered,
+            starting: w,
             planar: w.play.variants.planar(),
             game: &w.game,
             zones: &w.zones,
@@ -244,6 +324,20 @@ pub(crate) fn modal_query(
     back: bool,
 ) -> LayoutQuery {
     use crate::layouts::{CastChoice, FaceUp};
+    if def.layout == fineprint_dsl::card::LayoutBehavior::Split && query.zone == ZoneKind::Stack {
+        use crate::objects::SplitHalf;
+        query.cast = CastChoice::SplitHalf(if back {
+            SplitHalf::Right
+        } else {
+            SplitHalf::Left
+        });
+    }
+    if def.layout == fineprint_dsl::card::LayoutBehavior::Prototype
+        && back
+        && matches!(query.zone, ZoneKind::Stack | ZoneKind::Battlefield)
+    {
+        query.cast = CastChoice::Prototype;
+    }
     if back && query.zone == ZoneKind::Stack {
         use fineprint_dsl::card::LayoutBehavior;
         match def.layout {
@@ -298,6 +392,10 @@ pub(crate) fn mana_value_source(
 }
 
 impl ObjectWorld for Board<'_> {
+    fn layer_history(&self) -> Option<&crate::events::History> {
+        Some(self.events.history())
+    }
+
     fn base_mana_value_provenance(&self, id: ObjectId) -> crate::layers::ManaValueProvenance {
         let departed = self.departed.filter(|d| d.record.object() == id);
         let (card, zone, permanent) = match (self.zones.object(id), departed) {
@@ -439,6 +537,10 @@ impl Board<'_> {
             game: self.game,
             zones: self.zones,
             permanents: self.permanents,
+            memories: Some(self.memories),
+            leaders: Some(self.leaders),
+            entered: self.entered,
+            starting: Some(self.starting),
             history: self.events.history(),
         }
     }
@@ -605,7 +707,8 @@ impl World {
     }
 
     /// Executes `events` as one simultaneous batch (nothing when empty).
-    fn execute(&mut self, events: Vec<GameEvent>) -> Result<(), Interrupt> {
+    fn execute(&mut self, mut events: Vec<GameEvent>) -> Result<(), Interrupt> {
+        events.retain(|e| self.permits_counter_event(e));
         if events.is_empty() {
             return Ok(());
         }
@@ -621,6 +724,9 @@ impl World {
 
     /// Executes one event.
     fn execute_one(&mut self, event: GameEvent) -> Result<(), Interrupt> {
+        if !self.permits_counter_event(&event) {
+            return Ok(());
+        }
         if let GameEvent::Draw { player } = event
             && self.draw_prohibited(player)
         {
@@ -644,6 +750,10 @@ impl World {
 
     /// Records the end of the game when at most one player has not lost (a game of two).
     fn check_game_over(&mut self) {
+        self.check_result_after_losses(GameOverReason::StateBasedAction);
+    }
+
+    fn check_result_after_losses(&mut self, reason: GameOverReason) {
         if self.game_over.is_some() {
             return;
         }
@@ -665,7 +775,7 @@ impl World {
         let reason = if winners.is_empty() {
             GameOverReason::Draw
         } else {
-            GameOverReason::StateBasedAction
+            reason
         };
         self.finish_loss(winners, losers, reason);
     }
@@ -972,19 +1082,12 @@ impl GameStartHost for World {
     }
 
     fn set_player_life(&mut self, player: PlayerId, life: i64) -> Result<(), Interrupt> {
-        // CR 902.4.
-        let life = life.saturating_add(self.persona_modifiers(player).1);
+        let life = self.initial_life(player, life);
         let mut p = self
             .game
             .player_mut(player)
             .ok_or_else(|| failure("unknown player".to_owned()))?;
-        p.set_life(
-            if crate::format::raid_boss::enabled(&self.format) && player.get() == 1 {
-                40
-            } else {
-                life
-            },
-        );
+        p.set_life(life);
         Ok(())
     }
 
@@ -1237,16 +1340,22 @@ impl World {
                 self.sba_env.illegal_equipment_targets.insert((id, target));
             }
         }
-        self.sba_env.cannot_lose = snap.loss_immunity()?;
+        let rules = snap.live_rules()?;
+        self.sba_env.cannot_lose = snap.exempt_players(&rules, "CANT_LOSE");
+        let mut life_only = snap.exempt_players(&rules, "IGNORE_NONPOSITIVE_LIFE");
         if crate::format::paired::enabled(&self.format) {
             self.sba_env.variant = crate::sba::GameVariant::PairedTeams;
             registry.team_losses();
+            for seat in life_only.clone() {
+                life_only.extend(crate::format::paired::partner(&self.game, seat));
+            }
             for seat in self.sba_env.cannot_lose.clone() {
                 self.sba_env
                     .cannot_lose
                     .extend(crate::format::paired::partner(&self.game, seat));
             }
         }
+        registry.ignore_nonpositive_life(life_only);
         let view_env = self.sba_env.clone();
         let mut post = |ctx: &EventContext<'_>,
                         view: &mut dyn FnMut(
@@ -1255,6 +1364,10 @@ impl World {
             &dyn SbaEnvironment,
         )| {
             let after = Board {
+                memories: ctx.memories,
+                leaders: &snap.play.command.leaders,
+                entered: &snap.play.entered,
+                starting: &snap,
                 planar: snap.play.variants.planar(),
                 game: ctx.game,
                 zones: ctx.zones,
@@ -1323,6 +1436,7 @@ impl World {
         }
         self.report_saturation();
         self.replacements.command_choices.clear();
+        self.replacements.blocked_regeneration.clear();
         // An applied effect used itself up; the others last for this pass only.
         for (id, healed) in destruction {
             if self.replacements.remove(id).is_none() && out.is_ok() {
@@ -1370,7 +1484,8 @@ impl World {
         self.sba_env.illegal_equipment_targets = old_equip;
         if out.is_ok()
             && let Err(e) = self
-                .observe_batches(&snap)
+                .split_stickers(&snap, choices)
+                .and_then(|()| self.observe_batches(&snap))
                 .and_then(|()| self.place_entry_lore(choices))
         {
             self.play.error = Some(e);
@@ -1422,6 +1537,7 @@ impl TurnHost for World {
         if self.game_over.is_some() {
             return Ok(());
         }
+        self.play.hooks.flow.delayed.expire_turn();
         self.planar_turn(active)?;
         self.play.seats_at_turn_start = self
             .game
@@ -1435,6 +1551,19 @@ impl TurnHost for World {
         for (p, _) in &self.play.cast {
             *self.play.previous_casts.entry(*p).or_default() += 1;
         }
+        self.play.track_previous_casts =
+            !self.play.previous_casts.is_empty() && self.uses_turn_fact("turn.lastMaxSpells");
+        self.play.attack_history.clear();
+        self.play.combat_power.clear();
+        self.play.attacking_players.clear();
+        self.play.crimes.clear();
+        self.play.dilemmas.clear();
+        self.play.ability_resolutions.clear();
+        self.play.first_combat_finished = false;
+        self.play.targeted_by.clear();
+        self.play
+            .chosen_modes
+            .retain(|(object, _, _), turn| !*turn && self.zones.object(*object).is_some());
         self.play.cast.clear();
         self.play.read_ahead.clear();
         self.play.grave_count = 0;
@@ -1442,8 +1571,11 @@ impl TurnHost for World {
         self.play.freerunning.clear();
         self.play.discarded.clear();
         self.play.died.clear();
+        self.play.sacrificed.clear();
+        self.play.entered.clear();
         self.play.used_turn.clear();
         self.play.attacked.clear();
+        self.play.combat_declarations.clear();
         self.play.loyalty.clear();
         // CR 302.6, 500.1. Advance the shared turn clock once before
         // recording each member's control cutoff and expiring effects.
@@ -1469,6 +1601,14 @@ impl TurnHost for World {
             return Ok(());
         }
         self.end_upkeep_reveals(None);
+        // CR 506.8c–e. Unqualified "before" refers to the first
+        // combat, even if another combat immediately follows.
+        if self.events.phase() == Some(Phase::Combat)
+            && !self.play.first_combat_finished
+            && (self.uses_turn_fact("castOnly") || self.uses_turn_fact("turn.firstCombat"))
+        {
+            self.play.first_combat_finished = true;
+        }
         self.execute_one(GameEvent::PhaseBegins { phase })?;
         self.scheme_phase(phase)?;
         self.carnival_phase(phase)
@@ -1477,6 +1617,10 @@ impl TurnHost for World {
     fn begin_step(&mut self, step: Step) -> Result<(), Interrupt> {
         if self.game_over.is_some() {
             return Ok(());
+        }
+        self.play.combat.attacked_this_step.clear();
+        if step == Step::DeclareBlockers && self.uses_turn_fact("COMBAT_AFTER_BLOCKERS") {
+            self.play.combat.blockers_step_begun = true;
         }
         self.end_upkeep_reveals(Some(step));
         self.execute_one(GameEvent::StepBegins { step })?;
@@ -1493,26 +1637,32 @@ impl TurnHost for World {
             return Ok(());
         }
         let rules = self.live_rules()?;
-        if self.events.phase() == Some(Phase::Combat)
-            && self.events.step() != Some(Step::EndOfCombat)
-        {
-            for (&p, pool) in &mut self.play.pools {
-                if Self::keep_mana(&rules, p) {
-                    continue;
-                }
-                for unit in pool.empty() {
-                    if unit
-                        .riders
-                        .iter()
-                        .any(|r| r.id == "keep_until_end_of_combat")
-                    {
-                        pool.add(unit);
-                    }
+        // CR 106.4, 500.5, 514.2. A delayed loss applies only to the
+        // units it granted. Strip expired riders even if a static rule
+        // independently keeps a unit through the boundary.
+        let combat = self.events.phase() == Some(Phase::Combat)
+            && self.events.step() != Some(Step::EndOfCombat);
+        let turn = self.events.step() != Some(Step::Cleanup);
+        self.play.pools.retain(|&p, pool| {
+            for mut unit in pool.empty() {
+                let mut retained = false;
+                unit.riders.retain(|r| {
+                    let active = match r.id.as_str() {
+                        "keep_until_end_of_combat" => combat,
+                        "keep_until_end_of_turn" => turn,
+                        _ => return true,
+                    };
+                    retained |= active;
+                    active
+                });
+                if retained || Self::keep_mana(&rules, p, Some(unit.mana_type)) {
+                    pool.add(unit);
                 }
             }
-        } else {
-            self.play.pools.retain(|&p, _| Self::keep_mana(&rules, p));
-        }
+            // Preserve the canonical empty-pool entries of the existing
+            // combat and unrestricted retention paths.
+            combat || !pool.is_empty() || Self::keep_mana(&rules, p, None)
+        });
         Ok(())
     }
 
@@ -1542,23 +1692,42 @@ impl TurnHost for World {
         if self.game_over.is_some() {
             return UntapOptions::default();
         }
-        let forced = self
+        let rules = self.live_rules().ok();
+        let (choosable, forced) = self
             .permanents
             .ids()
             .into_iter()
             .filter(|&id| {
                 self.permanents.get(id).is_some_and(|p| {
-                    self.live_controller(id) == Some(active)
+                    let Some(controller) = self.live_controller(id) else {
+                        return false;
+                    };
+                    let allowed = if controller == active {
+                        p.designation("skipUntap").is_none()
+                            && rules
+                                .as_ref()
+                                .is_none_or(|rules| self.can_untap_in_step(rules, id))
+                    } else {
+                        rules.as_ref().is_some_and(|rules| {
+                            self.untaps_on_other_step(rules, active, controller, id)
+                        })
+                    };
+                    allowed
                         && p.status().tapped
+                        && !p.status().phased_out
+                        && p.designation(&format!("skipUntap:{}", active.get()))
+                            .is_none()
                         && p.designation(&format!("exertedBy:{}", active.get()))
                             .is_none()
                 })
             })
-            .collect();
-        UntapOptions {
-            forced,
-            choosable: Vec::new(),
-        }
+            .partition(|&id| {
+                self.live_controller(id) == Some(active)
+                    && rules
+                        .as_ref()
+                        .is_some_and(|rules| self.may_skip_untap(rules, id))
+            });
+        UntapOptions { forced, choosable }
     }
 
     fn untap(
@@ -1567,8 +1736,9 @@ impl TurnHost for World {
         permanents: &[ObjectId],
         choices: &mut ChoiceContext<'_>,
     ) -> Result<(), Interrupt> {
+        let permanents = self.limit_untaps(active, permanents, choices)?;
         self.return_exiled(choices)?;
-        self.clear_exertions(active)?;
+        self.clear_untap_restrictions(active)?;
         let events = permanents
             .iter()
             .map(|&object| GameEvent::Untap { object })
@@ -1662,6 +1832,11 @@ impl TurnHost for World {
             self.permanents
                 .clear_designation(id, "saddled")
                 .map_err(|e| failure(format!("saddle cleanup: {e:?}")))?;
+            for marker in ["exileIfDies", "exileIfCreatureDies"] {
+                self.permanents
+                    .clear_designation(id, marker)
+                    .map_err(|e| failure(format!("departure replacement cleanup: {e:?}")))?;
+            }
         }
         self.events.markers_mut().clear_all_damage();
         let active = self

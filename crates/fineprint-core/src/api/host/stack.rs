@@ -14,6 +14,7 @@ use crate::resolve::{EntryKind, TargetRecord};
 pub(super) struct StormSnapshot {
     entry: crate::resolve::StackEntry,
     slots: Vec<fineprint_dsl::ability::TargetSlotAST>,
+    target_controllers: std::collections::BTreeMap<ObjectId, PlayerId>,
     proposal: Proposal,
     card: CardId,
     back: bool,
@@ -45,6 +46,12 @@ impl World {
         Some(StormSnapshot {
             entry: self.play.stack.iter().find(|e| e.id == id)?.clone(),
             slots: self.play.slots.get(&id).cloned().unwrap_or_default(),
+            target_controllers: self
+                .play
+                .target_controllers
+                .get(&id)
+                .cloned()
+                .unwrap_or_default(),
             proposal: self.play.proposals.get(&id).cloned().unwrap_or_default(),
             card: record.card,
             back: self.play.back_faces.contains(&id),
@@ -128,18 +135,59 @@ impl CopyState for World {
         let spell = matches!(entry.kind, EntryKind::Spell(_));
         self.copy_slots(id)
             .iter()
-            .map(|s| TargetSlotSpec {
-                distinct_groups: false,
-                constraint: None,
-                previous: None,
-                groups: Vec::new(),
-                min: s.min.into(),
-                max: s.max.into(),
-                candidates: self
+            .map(|s| {
+                let candidates: Vec<_> = self
                     .script_candidates(&ctx, s, &entry.instructions, spell)
                     .into_iter()
                     .filter(|t| *t != ChoiceTarget::Object(id))
-                    .collect(),
+                    .collect();
+                let groups = if s.previous.is_some()
+                    || s.per_opponent == Some(true)
+                    || s.single_graveyard == Some(true)
+                    || s.group.is_some()
+                {
+                    let mut pool = candidates.clone();
+                    pool.extend(
+                        entry
+                            .targets
+                            .iter()
+                            .filter(|t| t.slot == s.slot)
+                            .map(|t| t.target),
+                    );
+                    if s.per_opponent == Some(true) {
+                        self.controller_groups(
+                            &pool,
+                            self.play
+                                .target_controllers
+                                .get(&id)
+                                .or_else(|| self.storm_snapshot(id).map(|v| &v.target_controllers)),
+                        )
+                    } else {
+                        self.target_partitions(s, &pool)
+                    }
+                } else {
+                    vec![]
+                };
+                let (min, max) = s.bounds(ctx.x);
+                TargetSlotSpec {
+                    distinct_groups: s.distinct_groups(),
+                    constraint: self.slot_constraint(
+                        s,
+                        candidates.iter().copied().chain(
+                            entry
+                                .targets
+                                .iter()
+                                .filter(|t| t.slot == s.slot)
+                                .map(|t| t.target),
+                        ),
+                        ctx.x,
+                    ),
+                    previous: s.previous,
+                    groups,
+                    min: min.into(),
+                    max: max.into(),
+                    candidates,
+                }
             })
             .collect()
     }
@@ -166,6 +214,10 @@ impl CopyState for World {
             .collect()
     }
     fn retarget(&mut self, id: ObjectId, targets: &[Vec<ChoiceTarget>]) {
+        if self.play.target_controllers.contains_key(&id) {
+            let declared = self.copy_slots(id).to_vec();
+            self.remember_target_controllers(id, &declared, targets);
+        }
         let mut slots = self.division_slots(id);
         if let Some(p) = self.play.proposals.get_mut(&id) {
             if let Some(d) = &mut p.division {
@@ -215,11 +267,8 @@ impl CopyState for World {
                     _ => None,
                 })
                 .collect();
-            for target in new {
-                if let Err(err) = self.targeted(controller, id, target) {
-                    self.play.error = Some(err);
-                    break;
-                }
+            if let Err(err) = self.targeted_set(controller, id, new) {
+                self.play.error = Some(err);
             }
         }
     }
@@ -314,12 +363,34 @@ impl World {
         if let EntryKind::Triggered(trigger) = &mut entry.kind {
             trigger.controller = p;
         }
+        let spell = matches!(entry.kind, EntryKind::Spell(_));
         self.play.stack.push(entry);
         self.play
             .slots
             .insert(id, self.copy_slots(original).to_vec());
         self.play.proposals.insert(id, proposal.clone());
+        if let Some(bindings) = self
+            .play
+            .target_controllers
+            .get(&original)
+            .or_else(|| self.storm_snapshot(original).map(|v| &v.target_controllers))
+            .filter(|m| !m.is_empty())
+            .cloned()
+        {
+            self.play.target_controllers.insert(id, bindings);
+        }
         self.retarget(id, &proposal.targets);
+        // CR 707.10. This occurrence has its own stack identity. It does
+        // not increment the cast ledger or fire a spell-cast trigger.
+        self.detect_events(&[crate::triggers::TriggerEvent::new(vec![
+            fineprint_dsl::ability::EventKind::Copied,
+        ])
+        .with_object(None, Some(id))
+        .with_player(p)
+        .with_field(
+            "spell",
+            crate::triggers::EventField::Value(fineprint_dsl::ability::FilterValue::Bool(spell)),
+        )])?;
         Ok(id)
     }
 }
@@ -352,21 +423,7 @@ impl World {
         object: ObjectId,
         alt: Option<Vec<CostAST>>,
     ) -> Result<(), Interrupt> {
-        self.cast_nested_as(choices, caster, object, alt, FRONT_OR_CHOSEN)
-    }
-
-    /// CR 712.8a, 712.8c. As [`World::cast_nested`], with the back face up.
-    fn cast_transformed(
-        &mut self,
-        choices: &mut ChoiceContext<'_>,
-        caster: PlayerId,
-        object: ObjectId,
-        alt: Option<Vec<CostAST>>,
-    ) -> Result<(), Interrupt> {
-        if !self.may_be_transformed_spell(object) {
-            return Ok(());
-        }
-        self.cast_nested_as(choices, caster, object, alt, BACK_UP)
+        self.cast_nested_as(choices, caster, object, alt, FRONT_OR_CHOSEN, None)
     }
 
     /// CR 712.2, 111.8. Only a card with a nonmodal double-faced layout of its own can be cast
@@ -379,44 +436,251 @@ impl World {
                 .is_some_and(|o| !self.events.markers().is_token(o.card))
     }
 
-    /// CR 608.2d, 608.2g. Whether `caster` could now cast one of `objects` transformed, so that
-    /// the option to do so exists.
-    pub(super) fn transformed_cast_offered(
+    /// CR 608.2d, 608.2g. An optional cast during resolution must have
+    /// an available legal face, even if the spell costs no mana.
+    pub(super) fn nested_cast_offered(
         &self,
         ctx: &EvalContext,
         i: &Instruction,
     ) -> Result<bool, Interrupt> {
+        let Instruction::CastFrom { objects, .. } = i else {
+            return Ok(false);
+        };
+        let local = Self::moved_source(ctx, objects);
+        let ids = interp::select_objects(self, &local, objects)
+            .map_err(broken)?
+            .items;
+        let (remaining, budget) = self.casting_limits(&local, i)?;
+        if remaining == 0 {
+            return Ok(false);
+        }
+        self.cast_candidates(&local, i, &ids, budget)
+            .map(|options| !options.is_empty())
+    }
+
+    // CR 608.2h. A dynamic upper bound is evaluated once, even if
+    // a later cast affects the number or characteristics it counted.
+    fn casting_limits(
+        &self,
+        ctx: &EvalContext,
+        i: &Instruction,
+    ) -> Result<(i64, Option<i64>), Interrupt> {
         let Instruction::CastFrom {
-            objects,
-            without_paying,
-            alt_cost,
+            max_spells,
+            max_mana_value,
             ..
         } = i
         else {
-            return Ok(false);
+            return Err(failure("expected casting instruction".into()));
         };
-        let ids = interp::select_objects(self, &Self::moved_source(ctx, objects), objects)
-            .map_err(broken)?
-            .items;
-        for id in ids {
-            let Some(record) = self
-                .zones
-                .object(id)
-                .filter(|_| self.may_be_transformed_spell(id))
+        let read = |n: &fineprint_dsl::expr::ValueExpressionAST| {
+            interp::eval_value(self, ctx, n)
+                .map(|v| v.max(0))
+                .map_err(broken)
+        };
+        Ok((
+            max_spells
+                .as_ref()
+                .map(read)
+                .transpose()?
+                .unwrap_or(i64::MAX),
+            max_mana_value.as_ref().map(read).transpose()?,
+        ))
+    }
+
+    // CR 601.3, 608.2g. A spell restriction applies to the chosen
+    // face, not the characteristics of the card in its current zone.
+    fn cast_candidates(
+        &self,
+        ctx: &EvalContext,
+        i: &Instruction,
+        ids: &[ObjectId],
+        budget: Option<i64>,
+    ) -> Result<Vec<(String, CastRequest)>, Interrupt> {
+        let Instruction::CastFrom {
+            offer,
+            spell_filter,
+            without_paying,
+            alt_cost,
+            transformed,
+            spend_as,
+            ..
+        } = i
+        else {
+            return Err(failure("expected casting instruction".into()));
+        };
+        let mut probe = self.clone();
+        probe.play.rules = self.live_rules()?;
+        let mut available = vec![];
+        for &id in ids {
+            let Some(record) = self.zones.object(id) else {
+                continue;
+            };
+            if matches!(record.zone, ZoneId::Stack | ZoneId::Battlefield)
+                || (offer.is_some() || spell_filter.is_some())
+                    && self
+                        .play
+                        .knowledge
+                        .can_identify(&self.zones, ctx.controller, id)
+                        != Ok(true)
+            {
+                continue;
+            }
+            let faces = if *transformed == Some(true) {
+                if !self.may_be_transformed_spell(id) {
+                    continue;
+                }
+                BACK_UP
+            } else {
+                FRONT_OR_CHOSEN
+            };
+            probe.play.nested_cost = nested_cost(*without_paying, alt_cost).map(|cost| (id, cost));
+            probe.play.spending = Some((id, *spend_as));
+            for (label, req) in probe.nested_options(ctx.controller, id, faces) {
+                if spell_filter.is_some() || budget.is_some() {
+                    let CastKind::Spell {
+                        face_index,
+                        cast_mode,
+                    } = &req.kind
+                    else {
+                        continue;
+                    };
+                    let Some(view) =
+                        probe.proposed_view(ctx.controller, id, *face_index, cast_mode)
+                    else {
+                        continue;
+                    };
+                    if budget.is_some_and(|limit| view.mana_value > limit) {
+                        continue;
+                    }
+                    if let Some(filter) = spell_filter
+                        && !interp::eval_predicate_object(&probe, ctx, filter, &view)
+                            .map_err(broken)?
+                    {
+                        continue;
+                    }
+                }
+                available.push((label, req));
+            }
+        }
+        Ok(available)
+    }
+
+    // CR 608.2g. Lock the referenced cards only once. Each cast can
+    // consume resources or otherwise change which spells are legal.
+    fn offer_casts(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        i: &Instruction,
+        mut ids: Vec<ObjectId>,
+    ) -> Result<(), Interrupt> {
+        use fineprint_dsl::effect::CastOffer;
+        let Instruction::CastFrom {
+            offer,
+            without_paying,
+            alt_cost,
+            spend_as,
+            exile_on_graveyard,
+            ..
+        } = i
+        else {
+            return Err(failure("expected casting instruction".into()));
+        };
+        let (mut remaining, mut budget) = self.casting_limits(ctx, i)?;
+        while remaining > 0 && !ids.is_empty() {
+            let available = self.cast_candidates(
+                ctx,
+                i,
+                if offer.is_some() { &ids } else { &ids[..1] },
+                budget,
+            )?;
+            let Some(req) = Self::select_cast(
+                choices,
+                ctx.controller,
+                ctx.source,
+                &available,
+                offer.is_some(),
+                true,
+            )?
+            else {
+                if offer.is_some() {
+                    break;
+                }
+                ids.remove(0);
+                continue;
+            };
+            let id = req.object;
+            ids.retain(|o| *o != id);
+            let card = self.zones.object(id).map(|o| o.card);
+            self.play.rules = self.live_rules()?;
+            let previous_limit = self.play.nested_x_limit;
+            self.play.nested_x_limit = budget.and_then(|left| {
+                let CastKind::Spell {
+                    face_index,
+                    cast_mode,
+                } = &req.kind
+                else {
+                    return None;
+                };
+                let face = self.spell_face(id, *face_index, cast_mode)?;
+                let n = super::symbols::mana_x_count(face.mana_cost.as_ref()?);
+                let fixed = self
+                    .proposed_view(ctx.controller, id, *face_index, cast_mode)?
+                    .mana_value;
+                Some((id, u64::try_from(left - fixed).ok()?.checked_div(n)?))
+            });
+            let result = self.with_cast_cost(
+                id,
+                nested_cost(*without_paying, alt_cost),
+                *spend_as,
+                |world| world.cast_with_timing(req, choices, true),
+            );
+            self.play.nested_x_limit = previous_limit;
+            result?;
+            let Some(spell) = card
+                .and_then(|card| self.zones.object_of_card(card))
+                .filter(|new| {
+                    *new != id
+                        && self
+                            .zones
+                            .object(*new)
+                            .is_some_and(|o| o.zone == ZoneId::Stack)
+                })
             else {
                 continue;
             };
-            if matches!(record.zone, ZoneId::Stack | ZoneId::Battlefield) {
-                continue;
+            remaining -= 1;
+            if let Some(left) = &mut budget {
+                let value = crate::interp::InterpEnv::object(self, spell)
+                    .ok_or_else(|| failure("missing cast spell".into()))?
+                    .mana_value;
+                if value > *left {
+                    return Err(failure("total mana value exceeded".into()));
+                }
+                *left -= value;
             }
-            let mut probe = self.clone();
-            probe.play.rules = self.live_rules()?;
-            probe.play.nested_cost = nested_cost(*without_paying, alt_cost).map(|c| (id, c));
-            if !probe.nested_options(ctx.controller, id, BACK_UP).is_empty() {
-                return Ok(true);
+            self.mark_cast_destination(id, card, *exile_on_graveyard);
+            if *offer == Some(CastOffer::One) {
+                break;
             }
         }
-        Ok(false)
+        Ok(())
+    }
+
+    fn mark_cast_destination(&mut self, id: ObjectId, card: Option<CardId>, exile: Option<bool>) {
+        // CR 400.7. Only the card actually cast by this action
+        // receives the replacement. A skipped cast creates none.
+        if exile == Some(true)
+            && let Some(spell) = card.and_then(|card| self.zones.object_of_card(card))
+            && spell != id
+            && self
+                .zones
+                .object(spell)
+                .is_some_and(|o| o.zone == ZoneId::Stack)
+        {
+            self.play.stack_grave_exile.insert(spell);
+        }
     }
 
     /// CR 400.7j. The context in which `objects` finds what SELF became when an earlier
@@ -443,6 +707,7 @@ impl World {
         object: ObjectId,
         alt: Option<Vec<CostAST>>,
         faces: Faces,
+        spend_as: Option<fineprint_dsl::effect::SpendAs>,
     ) -> Result<(), Interrupt> {
         let Some(record) = self.zones.object(object) else {
             return Ok(());
@@ -459,10 +724,24 @@ impl World {
             return Ok(());
         }
         self.play.rules = rules;
+        self.with_cast_cost(object, alt, spend_as, |world| {
+            world.choose_nested_face(choices, caster, object, faces)
+        })
+    }
+
+    fn with_cast_cost(
+        &mut self,
+        object: ObjectId,
+        alt: Option<Vec<CostAST>>,
+        spend_as: Option<fineprint_dsl::effect::SpendAs>,
+        action: impl FnOnce(&mut Self) -> Result<(), Interrupt>,
+    ) -> Result<(), Interrupt> {
         let was_reversed = self.play.reversed;
         let previous = self.play.nested_cost.take();
         self.play.nested_cost = alt.map(|nodes| (object, nodes));
-        let result = self.choose_nested_face(choices, caster, object, faces);
+        let previous_spending = self.play.spending.replace((object, spend_as));
+        let result = action(self);
+        self.play.spending = previous_spending;
         self.play.nested_cost = previous;
         self.play.reversed = was_reversed;
         result
@@ -511,45 +790,72 @@ impl World {
         object: ObjectId,
         faces: Faces,
     ) -> Result<(), Interrupt> {
-        use crate::choice::*;
         let options = self.nested_options(caster, object, faces);
-        let selected = match options.as_slice() {
-            [] => return Ok(()),
-            [(_, req)] => req,
-            _ => {
-                let question = PendingChoiceRequest {
-                    request_id: choices.next_request_id(),
-                    chooser: caster,
-                    choice_type: ChoiceType::ChooseModes,
-                    reason: ChoiceReason {
-                        cr: "CR 601.2a".into(),
-                        source: Some(object),
-                    },
-                    min: 1,
-                    max: 1,
-                    hidden: false,
-                    reveal_to: vec![],
-                    default_on_timeout: ChoiceResponse::SelectModes { modes: vec![0] },
-                    options: ChoiceOptions::Validator(ValidatorContract {
-                        min: 1,
-                        max: 1,
-                        rule: ValidatorRule::Payload,
-                    }),
-                    payload: ChoicePayload::ChooseModes {
-                        labels: options.iter().map(|(name, _)| name.clone()).collect(),
-                        repeats_allowed: false,
-                        mode_costs: vec![],
-                    },
-                };
-                let answer = choices.ask(question.clone())?;
-                question.validate(&answer).map_err(failure)?;
-                let ChoiceResponse::SelectModes { modes } = answer else {
-                    return Err(failure("expected spell face".into()));
-                };
-                &options[modes[0] as usize].1
-            }
+        let Some(req) = Self::select_cast(choices, caster, Some(object), &options, false, false)?
+        else {
+            return Ok(());
         };
-        self.cast_with_timing(selected, choices, true)
+        self.cast_with_timing(req, choices, true)
+    }
+
+    fn select_cast<'a>(
+        choices: &mut ChoiceContext<'_>,
+        caster: PlayerId,
+        source: Option<ObjectId>,
+        options: &'a [(String, CastRequest)],
+        optional: bool,
+        private: bool,
+    ) -> Result<Option<&'a CastRequest>, Interrupt> {
+        use crate::choice::*;
+        if options.is_empty() {
+            return Ok(None);
+        }
+        if !optional && options.len() == 1 {
+            return Ok(Some(&options[0].1));
+        }
+        let mut labels = vec![];
+        if optional {
+            labels.push("Stop casting".to_owned())
+        }
+        for (name, req) in options {
+            labels.push(if private {
+                format!("{} ({})", name, req.object.get())
+            } else {
+                name.clone()
+            });
+        }
+        let question = PendingChoiceRequest {
+            request_id: choices.next_request_id(),
+            chooser: caster,
+            choice_type: ChoiceType::ChooseModes,
+            reason: ChoiceReason {
+                cr: "CR 601.2a".into(),
+                source,
+            },
+            min: 1,
+            max: 1,
+            hidden: private,
+            reveal_to: if private { vec![caster] } else { vec![] },
+            default_on_timeout: ChoiceResponse::SelectModes { modes: vec![0] },
+            options: ChoiceOptions::Validator(ValidatorContract {
+                min: 1,
+                max: 1,
+                rule: ValidatorRule::Payload,
+            }),
+            payload: ChoicePayload::ChooseModes {
+                labels,
+                repeats_allowed: false,
+                mode_costs: vec![],
+            },
+        };
+        let answer = choices.ask(question.clone())?;
+        question.validate(&answer).map_err(failure)?;
+        let ChoiceResponse::SelectModes { modes } = answer else {
+            return Err(failure("expected spell face".into()));
+        };
+        Ok((modes[0] as usize)
+            .checked_sub(usize::from(optional))
+            .map(|index| &options[index].1))
     }
 
     // CR 707.10b. Abilities have a separate stack identity but no card
@@ -562,6 +868,9 @@ impl World {
         script: &[Instruction],
         spell: bool,
     ) -> Vec<ChoiceTarget> {
+        if slot.if_cost.is_some() && slot.max == 0 {
+            return vec![];
+        }
         let mut out = if spell {
             self.spell_candidates(ctx, slot)
         } else {
@@ -570,7 +879,7 @@ impl World {
         if super::carnival::augment(script) {
             out.retain(|t| matches!(t,ChoiceTarget::Object(id) if self.can_augment(*id)));
         }
-        if let ObjectSelectorAST::Filter(filter)=&slot.selector
+        if slot.stack_kind.is_none() && slot.stack_targets.is_none() && let ObjectSelectorAST::Filter(filter)=&slot.selector
             && filter.predicate.is_none() && filter.count.is_none()
             && filter.zones.as_ref().is_some_and(|z|z.contains(&Zone::Stack))
             && script.iter().any(|i|matches!(i,
@@ -599,12 +908,44 @@ impl World {
         let moved =
             matches!(i, Instruction::CastFrom { .. }).then(|| Self::moved_source(ctx, objects));
         let ctx = moved.as_ref().unwrap_or(ctx);
-        let ids = if let ObjectSelectorAST::Ref(fineprint_dsl::expr::ReferenceAST::Target { slot }) =
-            objects
-            && let Some(Some(interp::Referent::Object(target))) = ctx.targets.get(*slot as usize)
-            && self.play.stack.iter().any(|entry| entry.id == *target)
-        {
-            vec![*target]
+        let direct =
+            if let ObjectSelectorAST::Ref(fineprint_dsl::expr::ReferenceAST::Target { slot }) =
+                objects
+            {
+                ctx.slot_targets(*slot as usize)
+                    .filter_map(|r| match r {
+                        interp::Referent::Object(id)
+                            if self.play.stack.iter().any(|e| e.id == id) =>
+                        {
+                            Some(id)
+                        }
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            } else if let ObjectSelectorAST::Ref(fineprint_dsl::expr::ReferenceAST::Bound { var }) =
+                objects
+                && matches!(i, Instruction::CopySpellOrAbility { .. })
+            {
+                // CR 602.2a. An ability has a stack identity but no card
+                // in the stack zone. Never substitute the source card.
+                ctx.bindings
+                    .get(var)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|r| match r {
+                        interp::Referent::Object(id)
+                            if self.play.stack.iter().any(|e| e.id == *id) =>
+                        {
+                            Some(*id)
+                        }
+                        _ => None,
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+        let ids = if !direct.is_empty() {
+            direct
         } else if let Some(spell) = self.epic_original(ctx, objects) {
             vec![spell]
         } else {
@@ -612,6 +953,22 @@ impl World {
                 .map_err(broken)?
                 .items
         };
+        if matches!(
+            i,
+            Instruction::CastFrom {
+                max_spells: Some(_),
+                ..
+            } | Instruction::CastFrom {
+                max_mana_value: Some(_),
+                ..
+            } | Instruction::CastFrom { offer: Some(_), .. }
+                | Instruction::CastFrom {
+                    spell_filter: Some(_),
+                    ..
+                }
+        ) {
+            return self.offer_casts(choices, ctx, i, ids);
+        }
         // CR 101.4, 707.10. The original effect selects the objects.
         // The copying players choose new targets in APNAP order.
         let copiers = if let Instruction::CopySpellOrAbility { copier, .. } = i {
@@ -679,7 +1036,12 @@ impl World {
                     } else {
                         (ctx.controller, ChangeMode::All)
                     };
-                    change_targets(
+                    let required = mode == ChangeMode::One
+                        && choice
+                            .as_ref()
+                            .and_then(|c| c.min.as_ref())
+                            .is_some_and(|min| interp::eval_value(self, ctx, min) == Ok(1));
+                    crate::casting::change_targets_with_requirement(
                         self,
                         choices,
                         &ChangeRequest {
@@ -687,21 +1049,30 @@ impl World {
                             chooser,
                             mode,
                         },
+                        required,
                     )?;
                     self.check_action()?;
                 }
                 Instruction::CastFrom {
+                    exile_on_graveyard,
+                    spend_as,
                     without_paying,
                     alt_cost,
                     transformed,
                     ..
                 } => {
+                    let card = self.zones.object(id).map(|o| o.card);
                     let cost = nested_cost(*without_paying, alt_cost);
-                    if *transformed == Some(true) {
-                        self.cast_transformed(choices, ctx.controller, id, cost)?;
+                    let faces = if *transformed == Some(true) {
+                        if !self.may_be_transformed_spell(id) {
+                            continue;
+                        }
+                        BACK_UP
                     } else {
-                        self.cast_nested(choices, ctx.controller, id, cost)?;
-                    }
+                        FRONT_OR_CHOSEN
+                    };
+                    self.cast_nested_as(choices, ctx.controller, id, cost, faces, *spend_as)?;
+                    self.mark_cast_destination(id, card, *exile_on_graveyard);
                 }
                 _ => unreachable!(),
             }
@@ -734,6 +1105,12 @@ impl World {
                 .as_bool()
                 .ok_or_else(|| broken("expected withoutPaying boolean"))?,
         };
+        let optional = match call.params.get("optional") {
+            None => false,
+            Some(v) => v
+                .as_bool()
+                .ok_or_else(|| broken("expected optional boolean"))?,
+        };
         let originals = match self.encoded_card(call) {
             Some(card) => vec![card],
             None => {
@@ -763,6 +1140,28 @@ impl World {
                 .with_context(|ec| ec.create_card_copy(card, call.controller, zone, None))
                 .map_err(|e| failure(e.to_string()))?;
             self.note_double_faced_copy(card);
+            if optional {
+                // CR 707.12, 608.2d, 704.5e. The copy exists before the
+                // decision. If not cast, it lasts until the next SBA.
+                let scope = super::environment::context(call.controller, copy);
+                let cast = Instruction::CastFrom {
+                    max_spells: None,
+                    max_mana_value: None,
+                    offer: None,
+                    spell_filter: None,
+                    objects: ObjectSelectorAST::Ref(fineprint_dsl::expr::ReferenceAST::SelfRef),
+                    without_paying: Some(free),
+                    alt_cost: None,
+                    transformed: None,
+                    exile_on_graveyard: None,
+                    spend_as: None,
+                };
+                if !self.nested_cast_offered(&scope, &cast)?
+                    || !crate::effects::ask_yes_no(choices, &ctx, call.controller, "CR 707.12")?
+                {
+                    continue;
+                }
+            }
             self.cast_nested(choices, call.controller, copy, free.then(Vec::new))?;
         }
         Ok(crate::native::NativeOutput::default())
@@ -774,6 +1173,18 @@ use fineprint_dsl::card::CardFaceDSL;
 use fineprint_dsl::expr::{PredicateAST, SelectorFilter, Zone};
 
 impl World {
+    pub(super) fn object_host(&self, id: ObjectId) -> AttachTarget {
+        if self
+            .zones
+            .object(id)
+            .is_some_and(|obj| matches!(obj.zone, ZoneId::Graveyard(_)))
+        {
+            AttachTarget::Card(id)
+        } else {
+            AttachTarget::Permanent(id)
+        }
+    }
+
     // CR 115.1b, 303.4a. The keyword supplies the target even on a face
     // without an explicit spell ability. All enchant restrictions apply.
     pub(super) fn enchant_slots(face: &CardFaceDSL) -> Option<Vec<TargetSlotAST>> {
@@ -853,12 +1264,138 @@ impl World {
         legal
     }
 
+    // CR 702.65, 701.12a,d–e. An exchange is a single event, not two
+    // independent moves. The hand card and the old Aura must have the same
+    // owner, and no new attachment choice is made for an attached Aura.
+    pub(super) fn resolve_aura_swap(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        entry: &crate::resolve::StackEntry,
+    ) -> Result<bool, Interrupt> {
+        use crate::choice::*;
+        if !matches!(entry.kind, EntryKind::Activated)
+            || self
+                .memories
+                .get(entry.id)
+                .and_then(|m| m.choice("activation.auraSwap"))
+                != Some(&crate::memory::ChoiceValue::Number(1))
+        {
+            return Ok(false);
+        }
+        let player = entry.controller;
+        let Some(source) = entry.source else {
+            return Ok(true);
+        };
+        let Some(outgoing) = self
+            .zones
+            .object(source)
+            .filter(|o| o.zone == ZoneId::Battlefield && o.owner == player)
+            .map(|o| o.card)
+        else {
+            return Ok(true);
+        };
+        let attached = self.permanents.attached_to(source);
+        let candidates = self
+            .zones
+            .contents(ZoneId::Hand(player))
+            .into_iter()
+            .filter(|card| {
+                let Some(face) = self.face(*card) else {
+                    return false;
+                };
+                if !face.subtypes.iter().any(|s| s == "Aura") {
+                    return false;
+                }
+                let mut ctx = EvalContext::new(player);
+                ctx.source = Some(*card);
+                self.enchant_candidates(&ctx, face)
+                    .into_iter()
+                    .any(|target| {
+                        let host = match target {
+                            ChoiceTarget::Player(p) => AttachTarget::Player(p),
+                            ChoiceTarget::Object(id) if id != source && id != *card => {
+                                self.object_host(id)
+                            }
+                            _ => return false,
+                        };
+                        attached.is_none_or(|old| old == host)
+                            && self.attachment_rules_allow(*card, host)
+                            && self.sba_env.aura_can_enchant(*card, host)
+                    })
+            })
+            .collect::<Vec<_>>();
+        if candidates.is_empty() {
+            return Ok(true);
+        }
+        let request = PendingChoiceRequest {
+            request_id: choices.next_request_id(),
+            chooser: player,
+            choice_type: ChoiceType::SelectObjectsFromZone,
+            reason: ChoiceReason {
+                cr: "CR 702.65a".into(),
+                source: Some(source),
+            },
+            min: 0,
+            max: 1,
+            hidden: true,
+            reveal_to: vec![],
+            default_on_timeout: ChoiceResponse::SubmitObjectSelection { objects: vec![] },
+            options: ChoiceOptions::Validator(ValidatorContract {
+                min: 0,
+                max: 1,
+                rule: ValidatorRule::Payload,
+            }),
+            payload: ChoicePayload::SelectObjectsFromZone { candidates },
+        };
+        let response = choices.ask(request.clone())?;
+        request.validate(&response).map_err(failure)?;
+        let ChoiceResponse::SubmitObjectSelection { objects } = response else {
+            return Err(failure("expected an optional Aura exchange".into()));
+        };
+        let [card] = objects.as_slice() else {
+            return Ok(true);
+        };
+        let Some(incoming) = self.zones.object(*card).map(|o| o.card) else {
+            return Ok(true);
+        };
+        let batch = EventBatch::from_events(vec![
+            GameEvent::ZoneChange {
+                object: source,
+                request: MoveRequest::new(ZoneKind::Hand),
+                cause: ZoneChangeCause::Other,
+            },
+            GameEvent::ZoneChange {
+                object: *card,
+                request: MoveRequest::new(ZoneKind::Battlefield),
+                cause: ZoneChangeCause::Other,
+            },
+        ]);
+        // A replacement can prevent either half. Commit the batch, including
+        // triggers and history, only when both moves and the attachment work.
+        let mut staged = self.clone();
+        staged
+            .work_scope(|w| w.emit_batch(choices, batch, attached.map(|host| (incoming, host))))?;
+        if let Some(old) = staged.zones.object_of_card(outgoing)
+            && staged
+                .zones
+                .object(old)
+                .is_some_and(|o| o.zone == ZoneId::Hand(player))
+            && let Some(new) = staged.zones.object_of_card(incoming)
+            && let Some(host) = staged.permanents.attached_to(new)
+            && attached.is_none_or(|expected| expected == host)
+        {
+            *self = staged;
+        }
+        Ok(true)
+    }
+
     // CR 303.4f-g. Choose before moving the Aura, without targeting.
     pub(super) fn choose_aura_hosts(
         &self,
         c: &mut ChoiceContext<'_>,
         batch: EventBatch,
         attachments: &mut Vec<(CardId, AttachTarget)>,
+        fixed: &BTreeMap<CardId, AttachTarget>,
     ) -> Result<EventBatch, Interrupt> {
         use crate::choice::*;
         let mut events = Vec::new();
@@ -890,9 +1427,34 @@ impl World {
                     .map(|f| (*card, controller.unwrap_or(*owner), None, f)),
                 _ => None,
             };
+            // CR 303.4g, 303.4i. A specified host is mandatory, even
+            // when another legal host is available. Restrict the plan to
+            // this MOVE's origin IDs, excluding unrelated entry events.
+            let specified = entering.and_then(|(_, _, source, _)| {
+                let plan = self.play.hooks.entering.as_ref()?;
+                if !plan.origins.contains(&source?) {
+                    return None;
+                }
+                plan.attached_to.as_deref()
+            });
+            let requested = match specified {
+                Some([host])
+                    if self.permanents.get(*host).is_some()
+                        && !batch.events().iter().any(|ev| {
+                            matches!(ev.event(),
+                        GameEvent::ZoneChange {object,..} if object==host)
+                        }) =>
+                {
+                    Some(*host)
+                }
+                _ => None,
+            };
             if let Some((card, chooser, source, face)) = entering
                 && face.subtypes.iter().any(|s| s == "Aura")
             {
+                if specified.is_some() && requested.is_none() {
+                    continue;
+                }
                 let mut ctx = EvalContext::new(chooser);
                 ctx.source = source;
                 let mut legal = self.enchant_candidates(&ctx, face);
@@ -915,11 +1477,16 @@ impl World {
                 };
                 legal.retain(|t|{
                     let host=match t{
-                        ChoiceTarget::Object(o) if Some(*o)!=source && !batch.events().iter().any(|ev|matches!(ev.event(),GameEvent::ZoneChange{object,..} if object==o))=>AttachTarget::Permanent(*o),
+                        ChoiceTarget::Object(o) if Some(*o)!=source && !batch.events().iter().any(|ev|matches!(ev.event(),GameEvent::ZoneChange{object,..} if object==o))=>self.object_host(*o),
                         ChoiceTarget::Player(p)=>AttachTarget::Player(*p),
                         _=>return false
                     };
-                    view.attachment_rules_allow(aura,host)&&view.sba_env.aura_can_enchant(aura,host)
+                    // CR 701.12e. The exchange fixes the host. It cannot
+                    // silently move the Aura onto a different object.
+                    requested.is_none_or(|id| host == AttachTarget::Permanent(id))
+                        && fixed.get(&card).is_none_or(|requested| host == *requested)
+                        && view.attachment_rules_allow(aura,host)
+                        && view.sba_env.aura_can_enchant(aura,host)
                 });
                 let Some(&first) = legal.first() else {
                     continue;
@@ -971,10 +1538,21 @@ impl World {
                 attachments.push((
                     card,
                     match selected {
-                        ChoiceTarget::Object(o) => AttachTarget::Permanent(o),
+                        ChoiceTarget::Object(o) => self.object_host(o),
                         ChoiceTarget::Player(p) => AttachTarget::Player(p),
                     },
                 ));
+            } else if let Some((card, _, Some(id), face)) = entering
+                && let Some(host) = requested
+                && face
+                    .subtypes
+                    .iter()
+                    .any(|t| matches!(t.as_str(), "Equipment" | "Fortification"))
+                && self.legal_attachment(id, host)
+            {
+                // CR 301.5, 301.6. A failed attempt to attach a non-Aura
+                // still leaves the permanent on the battlefield.
+                attachments.push((card, AttachTarget::Permanent(host)));
             }
             events.push(instance.clone());
         }
@@ -985,3 +1563,48 @@ impl World {
 #[cfg(test)]
 #[path = "stack_tests.rs"]
 mod tests;
+
+impl World {
+    // CR 723.3a-c. The designation belongs to the permanent, the
+    // alternative characteristics to a separate card copy. Exile
+    // permission follows current control, not the owner of the copy.
+    pub(super) fn prepare_permanent(
+        &mut self,
+        id: ObjectId,
+        phasing_in: bool,
+    ) -> Result<(), Interrupt> {
+        use crate::layouts::PREPARED_DESIGNATION as PREPARED;
+        let Some(p) = self.permanents.get(id) else {
+            return Ok(());
+        };
+        if p.status().phased_out
+            || p.status().face_down
+            || p.designation(PREPARED).is_some() != phasing_in
+        {
+            return Ok(());
+        }
+        let Some(source) = self.zones.object(id).and_then(|o| self.defs.get(&o.card)) else {
+            return Ok(());
+        };
+        if source.layout != fineprint_dsl::card::LayoutBehavior::Preparation {
+            return Ok(());
+        }
+        let controller = self.live_controller(id).unwrap_or_else(|| p.controller());
+        let def = source.clone();
+        // Validate the alternative spell before allocating identities.
+        crate::layouts::prepare_spell_characteristics(&def, self.vocabulary)
+            .map_err(|e| failure(e.to_string()))?;
+        self.reserve_objects(1)?;
+        let card = self
+            .game
+            .issue_card_id()
+            .map_err(|e| failure(e.to_string()))?;
+        self.with_context(|ec| ec.create_card_copy(card, controller, ZoneKind::Exile, Some(id)))
+            .map_err(|e| failure(e.to_string()))?;
+        Arc::make_mut(&mut self.defs).insert(card, def);
+        self.permanents
+            .set_designation(id, PREPARED, crate::state::DesignationValue::Flag)
+            .map_err(|e| failure(e.to_string()))?;
+        Ok(())
+    }
+}

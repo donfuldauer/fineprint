@@ -194,6 +194,10 @@ pub(super) enum ModificationWire {
     SetSourceController,
     RemoveCardTypes(BTreeSet<String>),
     GrantScavengeAtManaCost,
+    InsertNameSticker {
+        after: u32,
+        words: String,
+    },
 }
 
 /// [`Characteristics`].
@@ -550,6 +554,12 @@ fn modification_to_wire(m: &LayerModification) -> ModificationWire {
         },
         LayerModification::SwitchPt => ModificationWire::SwitchPt,
         LayerModification::GrantScavengeAtManaCost => ModificationWire::GrantScavengeAtManaCost,
+        LayerModification::InsertNameSticker { after, words } => {
+            ModificationWire::InsertNameSticker {
+                after: *after,
+                words: words.clone(),
+            }
+        }
         LayerModification::SetSourceController => ModificationWire::SetSourceController,
     }
 }
@@ -781,6 +791,9 @@ fn modification_from_wire(m: ModificationWire) -> Result<LayerModification, Stat
         }
         ModificationWire::SwitchPt => LayerModification::SwitchPt,
         ModificationWire::GrantScavengeAtManaCost => LayerModification::GrantScavengeAtManaCost,
+        ModificationWire::InsertNameSticker { after, words } => {
+            LayerModification::InsertNameSticker { after, words }
+        }
         ModificationWire::SetSourceController => LayerModification::SetSourceController,
     })
 }

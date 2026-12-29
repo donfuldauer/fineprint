@@ -24,6 +24,8 @@ use fineprint_dsl::expr::Zone;
 enum Step {
     /// A move of the ability's own source that is part of the batch.
     SourceMoves,
+    /// Captured before the permanent leaves, independent of control.
+    Shuffle(PlayerId),
     /// Carried out after the batch.
     Do(Box<Instruction>),
 }
@@ -130,6 +132,17 @@ impl PassReplacements for LiveRedirects<'_> {
                     }
                     _ => vec![],
                 };
+                // CR 701.24c. The face-up source is already public. Capture
+                // its owner for the shuffle, even if a later replacement
+                // moves it somewhere else (e.g. to the command zone).
+                let followup = if rule.reveal_and_shuffle() {
+                    w.zones.object(object).map(|card| Followup {
+                        rule: rule.clone(),
+                        steps: vec![Step::Shuffle(card.owner)],
+                    })
+                } else {
+                    followup.clone()
+                };
                 for to in destinations {
                     let matcher = EventMatcher {
                         affected_object: Some(object),
@@ -216,7 +229,7 @@ impl Rule {
         found.retain(|&id| {
             w.permanents.get(id).is_some_and(|p| {
                 let controller = w.live_controller(id).unwrap_or(p.controller());
-                w.influence(self.controller, controller)
+                w.influence(self.controller, controller) && self.matches_damage_history(w, id)
             })
         });
         found.into_iter().collect()
@@ -327,6 +340,7 @@ impl World {
             let outcome: Result<(), Interrupt> = steps.iter().try_for_each(|step| {
                 match step {
                     Step::SourceMoves => follows = true,
+                    Step::Shuffle(owner) => self.shuffle_library(*owner)?,
                     Step::Do(i) => self.instruction(choices, &ctx, i)?,
                 }
                 if follows

@@ -59,6 +59,18 @@ pub(super) fn uses_x(node: &impl serde::Serialize) -> bool {
     fn read(v: &Value) -> bool {
         match v {
             Value::Object(map) if map.contains_key("abilityId") => false,
+            Value::Object(map)
+                if map.contains_key("withX") && map.get("op").is_some_and(|op| op == "REPEAT") =>
+            {
+                ["times", "withX"]
+                    .iter()
+                    .any(|&key| map[key] == "X" || read(&map[key]))
+            }
+            Value::Object(map)
+                if map.contains_key("costX") && map.get("op").is_some_and(|op| op == "UNLESS") =>
+            {
+                map["costX"] == "X" || read(&map["costX"])
+            }
             Value::Object(map) => map.iter().any(|(key, v)| match (key.as_str(), v) {
                 (
                     "count" | "amount" | "n" | "times" | "lhs" | "rhs" | "delta" | "minTotalMV"
@@ -70,6 +82,11 @@ pub(super) fn uses_x(node: &impl serde::Serialize) -> bool {
                     s == "X"
                         && (map.contains_key("cmp")
                             || map.get("op").is_some_and(|op| op == "REMEMBER"))
+                }
+                ("xBound", Value::String(s))
+                    if map.contains_key("selector") && map.contains_key("slot") =>
+                {
+                    matches!(s.as_str(), "EXACT" | "UP_TO")
                 }
                 ("mana", Value::String(s)) => map.contains_key("cost") && s.contains("{X}"),
                 ("altCost", _) => false,
@@ -102,12 +119,14 @@ fn needs_x(i: &Instruction) -> bool {
         } => uses_x(player) || uses_x(modifier),
         ChooseFrom { choice, .. } => uses_x(choice),
         ForEach { iterator, .. } => uses_x(iterator),
-        Repeat { times, .. } => uses_x(times),
+        Repeat { times, with_x, .. } => uses_x(times) || with_x.as_ref().is_some_and(uses_x),
         FollowDamage { .. } | FollowMove { .. } | May { .. } => false,
-        Unless { cost, .. } => uses_x(cost),
+        Unless { cost, cost_x, .. } => cost_x.as_ref().map_or_else(|| uses_x(cost), uses_x),
         ChooseMode { modes, .. } => modes.iter().any(|m| uses_x(&m.targets)),
         // CR 603.12. The reflexive ability uses the X of the object that creates it.
-        ReflexiveTrigger { effect, .. } => uses_x(effect),
+        ReflexiveTrigger {
+            effect, targets, ..
+        } => uses_x(effect) || uses_x(targets),
         _ => uses_x(i),
     }
 }
@@ -266,7 +285,7 @@ impl World {
         a: &TriggeredAbilityAST,
         fields: &mut BTreeMap<String, EventField>,
     ) {
-        if uses_x(&a.effect) {
+        if uses_x(&a.effect) || uses_x(&a.targets) {
             let x = self.payment_x().unwrap_or(0);
             fields.insert(TRIGGER_X.into(), EventField::Value(FilterValue::Int(x)));
         }

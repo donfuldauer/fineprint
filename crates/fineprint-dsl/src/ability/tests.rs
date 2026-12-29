@@ -2383,6 +2383,21 @@ fn req_dsl_005_mode_cost_round_trip() {
     }
 }
 
+#[test]
+fn req_dsl_005_trigger_mode_period() {
+    for period in ["TURN", "OBJECT"] {
+        let mut ability: serde_json::Value = serde_json::from_str(MIN_TRIGGERED).unwrap();
+        let modes = serde_json::json!({"min":1,"max":1,"oncePer":period,"modes":[{"id":"a","effect":[{"op":"DRAW","player":{"ref":"CONTROLLER"},"count":{"LITERAL":2}}]}]});
+        ability["modes"] = modes.clone();
+        let parsed = serde_json::from_value::<AbilityAST>(ability.clone()).unwrap();
+        assert_eq!(serde_json::to_value(parsed).unwrap(), ability);
+        ability["modes"]["oncePer"] = serde_json::json!("PLAYER");
+        assert!(serde_json::from_value::<AbilityAST>(ability).is_err());
+        let spell = serde_json::json!({"kind":"SPELL","abilityId":"s","effect":[],"modes":modes});
+        assert!(serde_json::from_value::<AbilityAST>(spell).is_err());
+    }
+}
+
 /// REQ-DSL-005. Single-graveyard targeting requires an exclusive zone.
 #[test]
 fn req_dsl_005_single_graveyard() {

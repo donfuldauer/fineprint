@@ -610,3 +610,32 @@ fn property_plan_repeatable() {
         assert_eq!(plan_payment(&pool.clone(), &c, &purpose), first);
     }
 }
+
+/// REQ-CAST-001. CR 118.14, 609.4b. Color and type are distinct,
+/// neither changes snow requirements or a unit's spending restrictions.
+#[test]
+fn req_cast_001_spending_as_preserves_snow_and_restrictions() {
+    let color = SpendPurpose::new(["spell", "spend-as:any-color"]);
+    let kind = SpendPurpose::new(["spell", "spend-as:any-type"]);
+    let red = pool_of(vec![unit(ManaType::Red)]);
+    let blue = cost(|c| c.blue = 1);
+    let colorless = cost(|c| c.colorless = 1);
+    assert!(plan_payment(&red, &blue, &any()).is_none());
+    assert!(plan_payment(&red, &blue, &color).is_some());
+    assert!(plan_payment(&red, &colorless, &color).is_none());
+    assert!(plan_payment(&red, &colorless, &kind).is_some());
+    assert!(plan_payment(&red, &cost(|c| c.snow = 1), &kind).is_none());
+    let incompatible = pool_of(vec![
+        unit(ManaType::Red).restricted(ManaRestriction::only_for(["ability"])),
+    ]);
+    assert!(plan_payment(&incompatible, &blue, &kind).is_none());
+    let mut mixed = pool_of(vec![unit(ManaType::White).snow(), unit(ManaType::Green)]);
+    let both = cost(|c| {
+        c.colorless = 1;
+        c.snow = 1;
+    });
+    let plan = plan_payment(&mixed, &both, &kind).unwrap();
+    let paid = spend(&mut mixed, &plan);
+    assert_eq!(paid, [unit(ManaType::White).snow(), unit(ManaType::Green)]);
+    assert_eq!(both.colorless, 1);
+}

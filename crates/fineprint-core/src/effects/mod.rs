@@ -81,21 +81,27 @@ mod tokens_tests;
 #[cfg(test)]
 mod zones_tests;
 
+pub(crate) use continuous::for_as_long_as_window;
 pub use continuous::{
     ContinuousHost, ExpiryHook, TurnEvent, execute_continuous_instruction, expiry_hook,
     hook_expires,
 };
+pub(crate) use counters::announced_counters;
 pub use counters::{ensure_counter_rules, execute_counter_instruction, resolve_rad_counters};
 pub(crate) use damage::announced_damage;
+pub(crate) use damage::subject_parts;
 pub use damage::{REGENERATION_SHIELD, execute_damage_instruction};
 pub(crate) use flow::MAX_REPEAT;
 pub(crate) use flow::ask_yes_no;
 pub use flow::{FlowHost, Remembered, VoteChoice, execute_flow_instruction};
 pub use state::{DoubleFaced, KeywordAction, StateHost, execute_state_instruction};
+#[cfg(test)]
+pub(crate) use tokens::inline_spec;
 pub use tokens::{
     TokenFaceSpec, TokenHost, TokenSpec, execute_token_instruction, token_spec_from_vocabulary,
 };
-pub(crate) use tokens::{check_modifiers, copy_exceptions, inline_spec};
+pub(crate) use tokens::{check_modifiers, copy_exceptions, inline_template};
+pub(crate) use zones::choose_evidence;
 pub use zones::execute_zone_instruction;
 
 use std::collections::BTreeSet;
@@ -324,6 +330,25 @@ pub trait EffectHost: InterpEnv {
     /// # Errors
     /// A host failure.
     fn clear_damage_and_remove_from_combat(&mut self, object: ObjectId) -> Result<(), ChoiceError>;
+    /// CR 118.12. Pay during resolution. The success branch has its
+    /// own context for information about the objects used as payment.
+    ///
+    /// # Errors
+    /// Returns an interrupt for choices or failures, including hosts without a cost engine.
+    fn pay_resolution_cost(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        payer: PlayerId,
+        cost: &[CostAST],
+        mandatory: bool,
+        context: &mut EvalContext,
+    ) -> Result<bool, Interrupt> {
+        if mandatory {
+            return Err(unsupported("required resolution payment"));
+        }
+        self.pay_unless_cost(choices, payer, cost, context.source)
+    }
+
     /// "unless" payment (CR 118.12a): ask `payer` whether to pay `cost` and pay it; Ok(true) iff paid.
     ///
     /// # Errors
@@ -437,6 +462,52 @@ fn value_of<H: EffectHost>(
     v: &ValueExpressionAST,
 ) -> Result<i64, Interrupt> {
     eval_value(env(host), ctx, v).map_err(interp_err)
+}
+
+/// CR 608.2h. A total independent of the recipients is evaluated once.
+/// When the expression reads the local recipient, take one snapshot per
+/// recipient in the same world before any choices or events. Do not leak the
+/// local name into later instructions, including continuations after a choice.
+fn recipient_values<H: EffectHost, T: Copy>(
+    host: &H,
+    ctx: &EvalContext,
+    amount: &ValueExpressionAST,
+    recipients: Vec<T>,
+    referent: impl Fn(T) -> crate::interp::Referent,
+) -> Result<Vec<(T, i64)>, Interrupt> {
+    const LOCAL: &str = "$effectRecipient";
+    if !ctx.bindings.contains_key(LOCAL) {
+        match eval_value(env(host), ctx, amount) {
+            Ok(total) => return Ok(recipients.into_iter().map(|who| (who, total)).collect()),
+            Err(InterpError::UnboundVariable(var)) if var == LOCAL => (),
+            Err(err) => return Err(interp_err(err)),
+        }
+    }
+    let mut scoped = ctx.clone();
+    recipients
+        .into_iter()
+        .map(|who| {
+            scoped
+                .bindings
+                .insert(LOCAL.to_owned(), vec![referent(who)]);
+            Ok((who, value_of(host, &scoped, amount)?))
+        })
+        .collect()
+}
+
+fn player_values<H: EffectHost>(
+    host: &H,
+    ctx: &EvalContext,
+    players: &PlayerSelectorAST,
+    amount: &ValueExpressionAST,
+) -> Result<Vec<(PlayerId, i64)>, Interrupt> {
+    recipient_values(
+        host,
+        ctx,
+        amount,
+        players_of(host, ctx, players)?,
+        crate::interp::Referent::Player,
+    )
 }
 
 /// A count as a `usize`: 0 for a value at or below 0.

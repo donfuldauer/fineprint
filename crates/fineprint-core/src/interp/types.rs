@@ -214,6 +214,10 @@ pub trait InterpEnv {
     fn attacked_this_turn(&self, _player: PlayerId) -> bool {
         false
     }
+    /// How many spells or abilities this player chose modes for this turn.
+    fn dilemmas_this_turn(&self, _player: PlayerId) -> i64 {
+        0
+    }
     /// Largest number of spells cast by any single player on the preceding turn.
     fn last_turn_max_spells(&self) -> i64 {
         0
@@ -371,6 +375,40 @@ fineprint_base::impl_canonical_struct!(EvalContext {
 });
 
 impl EvalContext {
+    // CR 115.3. Multiple picks for one instance of "target" share a
+    // slot. Keep the first in the public scalar view and the rest in a
+    // private list. A DSL variable cannot contain a period.
+    pub(crate) fn add_target(&mut self, slot: usize, target: Referent) {
+        if self.targets.len() <= slot {
+            self.targets.resize(slot + 1, None);
+        }
+        if self.targets[slot].is_none() {
+            self.targets[slot] = Some(target);
+        } else {
+            self.bindings
+                .entry(format!("$target.rest.{slot}"))
+                .or_default()
+                .push(target);
+        }
+    }
+
+    pub(crate) fn slot_targets(&self, slot: usize) -> impl Iterator<Item = Referent> + '_ {
+        self.targets
+            .get(slot)
+            .copied()
+            .flatten()
+            .into_iter()
+            .flat_map(move |first| {
+                std::iter::once(first).chain(
+                    self.bindings
+                        .get(&format!("$target.rest.{slot}"))
+                        .into_iter()
+                        .flatten()
+                        .copied(),
+                )
+            })
+    }
+
     /// A context for an ability controlled by `controller` (REQ-DSL-003): source, X and
     /// "that player" `None`; targets, chosen values, bindings and links empty.
     #[must_use]

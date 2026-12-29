@@ -68,7 +68,6 @@ impl StateTriggers {
         memory: &mut MemoryTable,
         turn: u64,
     ) -> Vec<WaitingTrigger> {
-        let turn = i64::try_from(turn).unwrap_or(i64::MAX);
         let mut regs = env.registrations(StateView::PostEvent);
         regs.sort_by(|a, b| {
             (a.source, &a.ability.base.ability_id).cmp(&(b.source, &b.ability.base.ability_id))
@@ -96,13 +95,8 @@ impl StateTriggers {
             {
                 continue;
             }
-            if let Some(limit) = &reg.ability.limit {
-                let name = &key.1;
-                let used = super::detect::counts(memory, reg.source, name, turn);
-                if !super::detect::within(limit, used) {
-                    continue;
-                }
-                super::detect::record(memory, reg.source, name, turn, used);
+            if !reg.count_if_allowed(memory, &key.1, turn) {
+                continue;
             }
             self.outstanding.insert(key);
             out.push(WaitingTrigger {

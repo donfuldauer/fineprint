@@ -169,7 +169,7 @@ fn put_serde<T: Serialize>(out: &mut Vec<u8>, value: &T) {
 /// each field in declaration order; sets and integers through their own canonical encoding,
 /// the mana cost as its canonical text, color masks as their bits, and the placeholder DSL
 /// trees (rules text, abilities, power, toughness) through [`put_serde`].
-fn encode_characteristics(c: &Characteristics, out: &mut Vec<u8>) {
+pub(crate) fn encode_characteristics(c: &Characteristics, out: &mut Vec<u8>) {
     c.names.encode_canonical(out);
     c.mana_cost
         .as_ref()

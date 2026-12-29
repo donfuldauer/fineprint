@@ -3,6 +3,8 @@
 // https://mozilla.org/MPL/2.0/.
 
 //! Match-local action bookkeeping and the priority action adapter.
+mod colored_mana;
+mod land_mana;
 use crate::choice::Decided;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -28,13 +30,39 @@ use fineprint_dsl::card::CardFaceDSL;
 use fineprint_dsl::expr::Zone;
 use fineprint_dsl::mana::ManaCostDSL;
 
+// CR-128. The zone is always the battlefield. Reuse the LKI encoding
+// for the fully evaluated characteristics, including their text trees.
+fn encode_entrant(view: &crate::interp::ObjectView, out: &mut Vec<u8>) {
+    view.id.encode_canonical(out);
+    view.owner.encode_canonical(out);
+    view.controller.encode_canonical(out);
+    crate::memory::encode_characteristics(&view.characteristics, out);
+    view.mana_value.encode_canonical(out);
+    view.power.encode_canonical(out);
+    view.toughness.encode_canonical(out);
+    view.loyalty.encode_canonical(out);
+    view.defense.encode_canonical(out);
+    view.timestamp.encode_canonical(out);
+    view.zone_position.encode_canonical(out);
+    view.is_token.encode_canonical(out);
+    view.face_down.encode_canonical(out);
+    view.tapped.encode_canonical(out);
+    view.attacking.encode_canonical(out);
+    view.blocking.encode_canonical(out);
+    view.entered_this_turn.encode_canonical(out);
+    view.was_cast.encode_canonical(out);
+    view.keywords.encode_canonical(out);
+    view.designations.encode_canonical(out);
+    view.counters.encode_canonical(out);
+}
+
 /// The most mana that one activation of a mana ability adds. Definitions are untrusted.
 const MAX_MANA_UNITS: usize = 4096;
 
 /// Why the live host can't run an activated ability as a mana ability
 /// ([`World::fixed_production`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum NoMana<'a> {
+pub(in crate::api) enum NoMana<'a> {
     /// It isn't declared as one.
     NotMana,
     Loyalty,
@@ -234,6 +262,7 @@ pub(crate) struct Play {
     pub(in crate::api) lessons: BTreeMap<PlayerId, Vec<String>>,
     pub(crate) sticker_sheets: BTreeMap<PlayerId, Vec<String>>,
     pub(crate) chosen_sheets: BTreeMap<PlayerId, Vec<String>>,
+    pub(super) stickers: BTreeMap<(PlayerId, u32), super::stickers::Placement>,
     pub(crate) companion_options: BTreeMap<PlayerId, BTreeMap<ObjectId, String>>,
     pub(super) companions: BTreeMap<PlayerId, (ObjectId, CardId)>,
     pub(super) seats_at_turn_start: Vec<PlayerId>,
@@ -256,6 +285,11 @@ pub(crate) struct Play {
     /// Whether a payment that a resolving spell or ability asks for is being made (CR 118.12).
     /// Set only during the payment: never encoded or hashed.
     pub(super) paying_on_resolution: bool,
+    /// CR 702.33. Scope restricted mana to this announced kicked spell
+    /// while paying. Never encoded or hashed.
+    pub(super) paying_kicker: Option<ObjectId>,
+    /// CR 106.6. Only these exact spells paid with protected mana.
+    pub(super) protected_spells: BTreeSet<ObjectId>,
     pub(super) announced_sacrifices: BTreeMap<ObjectId, Vec<super::payments::Sacrifice>>,
     pub(super) read_ahead: BTreeSet<ObjectId>,
     pub(super) entry_x: BTreeMap<ObjectId, i64>,
@@ -271,6 +305,8 @@ pub(crate) struct Play {
     pub(super) track_previous_casts: bool,
     /// CR 307.5a. Spells which schedule a sacrifice upon becoming permanents.
     pub(super) cleanup_spells: BTreeSet<ObjectId>,
+    /// CR 614.1a. The cast spell only, never copies or another incarnation.
+    pub(super) stack_grave_exile: BTreeSet<ObjectId>,
     /// CR 608.2i. The unique declarations relevant to turn counts.
     pub(super) attack_history: BTreeSet<(ObjectId, PlayerId, Option<PlayerId>)>,
     /// CR 508.1, 608.2i. Power of each player's declared attackers this combat.
@@ -279,6 +315,15 @@ pub(crate) struct Play {
     pub(super) attacking_players: BTreeSet<PlayerId>,
     /// CR 700.13. Only the first qualifying announcement of the turn matters.
     pub(super) crimes: BTreeSet<PlayerId>,
+    /// The spell or ability controller and each targeted incarnation this turn.
+    pub(super) targeted_by: BTreeMap<PlayerId, BTreeSet<ObjectId>>,
+    // CR-136. Mode choice belongs to the source and ability instance,
+    // not the player. A true flag expires when the next turn starts.
+    pub(super) chosen_modes: BTreeMap<(ObjectId, String, u32), bool>,
+    /// CR 707.10b. The source incarnation and printed ability identify the series.
+    pub(super) ability_resolutions: BTreeMap<(ObjectId, String), i64>,
+    pub(super) dilemmas: BTreeMap<PlayerId, i64>,
+    pub(super) first_combat_finished: bool,
     pub(super) face_down_effects: BTreeMap<ObjectId, fineprint_base::ids::EffectId>,
     pub(in crate::api) day_night: Option<crate::designations::DayNight>,
     pub(super) speed_turn: BTreeMap<PlayerId, u64>,
@@ -317,6 +362,8 @@ pub(crate) struct Play {
     pub(super) exiled: BTreeMap<ObjectId, (PlayerId, u64, String)>,
     pub(super) cast: Vec<(PlayerId, crate::interp::ObjectView)>,
     pub(super) died: Vec<crate::interp::ObjectView>,
+    pub(super) sacrificed: Vec<crate::interp::ObjectView>,
+    pub(super) entered: Vec<crate::interp::ObjectView>,
     pub(super) turns: BTreeMap<PlayerId, u64>,
     pub(crate) lands: BTreeMap<PlayerId, i64>,
     pub(crate) pools: BTreeMap<PlayerId, ManaPool>,
@@ -327,6 +374,9 @@ pub(crate) struct Play {
     /// CR 702.142a. The creatures declared as attackers this turn, kept only in a match with a
     /// card that asks for it.
     pub(super) attacked: BTreeSet<ObjectId>,
+    /// CR 508.1, 509.1. Declaration history by interval, populated only
+    /// for conditions used by the match. Keys are HAS_DESIGNATION kinds.
+    pub(super) combat_declarations: BTreeMap<String, BTreeSet<ObjectId>>,
     /// CR 118.9a, 702.113a. The awaken ability whose cost each spell on the stack was cast for,
     /// kept only for a spell that has several.
     pub(super) awaken: BTreeMap<ObjectId, String>,
@@ -337,8 +387,14 @@ pub(crate) struct Play {
     // Zones stores card-backed spells. This list orders both spells and cardless abilities.
     pub(super) stack: Vec<StackEntry>,
     pub(super) nested_cost: Option<(ObjectId, Vec<CostAST>)>,
+    // CR 107.3, 202.3e. Exists only while announcing this specific spell.
+    pub(super) nested_x_limit: Option<(ObjectId, u64)>,
+    /// CR 118.14. Scoped to one in-progress announcement or payment.
+    /// A nested cast without a spending grant suppresses other routes.
+    pub(super) spending: Option<(ObjectId, Option<fineprint_dsl::effect::SpendAs>)>,
     pub(super) proposals: BTreeMap<ObjectId, casting::Proposal>,
     pub(super) slots: BTreeMap<ObjectId, Vec<TargetSlotAST>>,
+    pub(super) target_controllers: BTreeMap<ObjectId, BTreeMap<ObjectId, PlayerId>>,
     pub(super) cost_layers: BTreeMap<ObjectId, (String, fineprint_base::ids::EffectId)>,
     pub(super) delayed_costs: BTreeMap<ObjectId, (PlayerId, TriggeredAbilityAST)>,
     pub(super) waiting: Vec<(PendingTrigger, TriggeredAbilityAST)>,
@@ -465,6 +521,10 @@ impl Play {
             out.extend_from_slice(b"previous-spells");
             self.previous_casts.encode_canonical(out);
         }
+        if !self.stack_grave_exile.is_empty() {
+            out.extend_from_slice(b"stack-grave-exile");
+            self.stack_grave_exile.encode_canonical(out);
+        }
         if !self.cleanup_spells.is_empty() {
             out.extend_from_slice(b"cleanup-spells");
             self.cleanup_spells.encode_canonical(out);
@@ -484,6 +544,43 @@ impl Play {
         if !self.crimes.is_empty() {
             out.extend_from_slice(b"crimes-this-turn");
             self.crimes.encode_canonical(out);
+        }
+        if !self.targeted_by.is_empty() {
+            out.extend_from_slice(b"targeted-by-this-turn");
+            self.targeted_by.encode_canonical(out);
+        }
+        if !self.sacrificed.is_empty() {
+            out.extend_from_slice(b"permanents-sacrificed-this-turn");
+            fineprint_base::encode::put_len(out, self.sacrificed.len());
+            for view in &self.sacrificed {
+                encode_entrant(view, out);
+            }
+        }
+        if !self.entered.is_empty() {
+            out.extend_from_slice(b"permanents-entered-this-turn");
+            fineprint_base::encode::put_len(out, self.entered.len());
+            for view in &self.entered {
+                encode_entrant(view, out);
+            }
+        }
+        if !self.protected_spells.is_empty() {
+            out.extend_from_slice(b"mana-protected-spells");
+            self.protected_spells.encode_canonical(out);
+        }
+        if self.first_combat_finished {
+            out.extend_from_slice(b"first-combat-finished");
+        }
+        if !self.ability_resolutions.is_empty() {
+            out.extend_from_slice(b"ability-resolutions");
+            self.ability_resolutions.encode_canonical(out);
+        }
+        if !self.dilemmas.is_empty() {
+            out.extend_from_slice(b"dilemmas-faced");
+            self.dilemmas.encode_canonical(out);
+        }
+        if !self.chosen_modes.is_empty() {
+            out.extend_from_slice(b"trigger-modes-chosen");
+            self.chosen_modes.encode_canonical(out);
         }
         if !self.speed_turn.is_empty() {
             out.extend_from_slice(b"speed-turn");
@@ -525,6 +622,17 @@ impl Play {
             out.extend_from_slice(b"outside-lessons");
             self.lessons.encode_canonical(out);
         }
+        if !self.stickers.is_empty() {
+            out.extend_from_slice(b"sticker-placements");
+            (self.stickers.len() as u64).encode_canonical(out);
+            for (&(seat, slot), placement) in &self.stickers {
+                seat.encode_canonical(out);
+                slot.encode_canonical(out);
+                placement.object.encode_canonical(out);
+                placement.after.encode_canonical(out);
+                placement.effects.encode_canonical(out);
+            }
+        }
         if !self.sticker_sheets.is_empty() {
             out.extend_from_slice(b"sticker-sheets");
             self.sticker_sheets.encode_canonical(out);
@@ -541,6 +649,10 @@ impl Play {
         if !self.attacked.is_empty() {
             out.extend_from_slice(b"attacked-this-turn");
             self.attacked.encode_canonical(out);
+        }
+        if !self.combat_declarations.is_empty() {
+            out.extend_from_slice(b"combat-declarations");
+            self.combat_declarations.encode_canonical(out);
         }
         self.lands.encode_canonical(out);
         self.pools.encode_canonical(out);
@@ -592,6 +704,10 @@ impl Play {
                 g.object.encode_canonical(out);
                 g.who.encode_canonical(out);
                 g.also_as.encode_canonical(out);
+                if g.exile_on_graveyard {
+                    // CR-249. Not a valid Option<ObjectId> discriminant.
+                    out.extend_from_slice(b"exile-on-graveyard");
+                }
                 g.source.encode_canonical(out);
                 g.granted_by.encode_canonical(out);
                 encode_expiry(expiry, out);
@@ -635,6 +751,10 @@ impl Play {
     /// CR-098, REQ-NFR-006, REQ-CORE-006. The parts of the live state that change how the match
     /// goes on and that no other part covers. Each is written only when there is something in it.
     fn encode_live(&self, out: &mut Vec<u8>) {
+        if !self.target_controllers.is_empty() {
+            out.extend_from_slice(b"target-controller-bindings");
+            self.target_controllers.encode_canonical(out);
+        }
         // CR 730.5. The children that ended in the resolution that still asks something.
         if !self.returned_children.is_empty() {
             out.extend_from_slice(b"returned-children");
@@ -816,6 +936,19 @@ pub(super) fn keyword(face: &CardFaceDSL, k: &str) -> bool {
 }
 
 impl World {
+    pub(super) fn own_cast_permission(
+        rule: &fineprint_dsl::ability::RuleModification,
+        zone: &str,
+    ) -> bool {
+        rule.kind == RuleKind::CastPermission
+            && rule.params.get("action").is_some_and(|v| v == "CAST")
+            && rule.params.get("zone").is_some_and(|v| v == zone)
+            && rule
+                .params
+                .get("objects")
+                .is_some_and(|v| v.get("ref").is_some_and(|r| r == "SELF"))
+    }
+
     pub(super) fn face(&self, id: ObjectId) -> Option<&CardFaceDSL> {
         let prepared = self
             .zones
@@ -857,6 +990,8 @@ impl World {
                 || !matches!(
                     def.layout,
                     fineprint_dsl::card::LayoutBehavior::DfcModal
+                        | fineprint_dsl::card::LayoutBehavior::Split
+                        | fineprint_dsl::card::LayoutBehavior::Prototype
                         | fineprint_dsl::card::LayoutBehavior::Room
                         | fineprint_dsl::card::LayoutBehavior::Omen
                         | fineprint_dsl::card::LayoutBehavior::Adventurer
@@ -935,7 +1070,8 @@ impl World {
 
     /// Whether a continuous effect could change the activated abilities of this object
     /// (CR 613.1a, 613.1d, 613.1f). If not, they are those of its faces. A card outside the
-    /// battlefield is changed only by a resolved effect that names it (CR 611.2c).
+    /// battlefield can change through a resolved effect that names it
+    /// (CR 611.2c) or a static grant in its current zone (CR 611.3a).
     pub(super) fn abilities_modified(&self, id: ObjectId) -> bool {
         use crate::layers::{Affected, LayerModification as M};
         let permanent = self.permanents.get(id);
@@ -943,10 +1079,20 @@ impl World {
             && self.game.effects().iter().any(|(_, e)| {
                 let here = match &e.affected {
                     Affected::Objects(set) => set.contains(&id),
+                    Affected::Selector(fineprint_dsl::expr::ObjectSelectorAST::Filter(sel))
+                        if permanent.is_none() =>
+                    {
+                        self.zones.object(id).is_some_and(|record| {
+                            let zone = super::environment::zone(record.zone.kind());
+                            matches!(zone, Zone::Hand | Zone::Graveyard)
+                                && sel.zones.as_deref() == Some(&[zone])
+                        })
+                    }
                     _ => permanent.is_some(),
                 };
                 here && match &e.modification {
                     M::AddAbility(AbilityAST::Activated(_))
+                    | M::GrantScavengeAtManaCost
                     | M::RemoveAllAbilities
                     | M::RemoveAbility { .. } => true,
                     M::AddAbility(AbilityAST::Keyword(k)) => {
@@ -1007,6 +1153,16 @@ impl World {
         self.marked_abilities(id, None)
             .iter()
             .any(|(a, mark)| mark.luminary && a.base.ability_id == name)
+    }
+
+    pub(super) fn activation_keyword(&self, id: ObjectId, name: &str) -> Option<&'static str> {
+        self.marked_abilities(id, None)
+            .into_iter()
+            .find_map(|(a, mark)| {
+                (a.base.ability_id == name)
+                    .then_some(mark.keyword)
+                    .flatten()
+            })
     }
 
     /// Whether the activated ability offered as `name`, printed or granted, is that of `keyword`.
@@ -1088,6 +1244,83 @@ impl World {
         id.starts_with("intrinsic:") && self.production(object, id).is_some()
     }
 
+    /// CR 903.4. Only a complete, ordered set of the five choices, each
+    /// containing precisely one unprinted color, is a leader-bound palette.
+    /// Return ordinary output calls, for use after filtering.
+    pub(super) fn leader_modes(
+        a: &ActivatedAbilityAST,
+    ) -> Option<Vec<fineprint_dsl::effect::InstructionMode>> {
+        use fineprint_dsl::{
+            effect::Instruction,
+            expr::{PlayerSelectorAST, ReferenceAST},
+        };
+        let [
+            Instruction::ChooseMode {
+                chooser: PlayerSelectorAST::Ref(ReferenceAST::Controller),
+                min: 1,
+                max: 1,
+                modes,
+            },
+        ] = a.effect.as_slice()
+        else {
+            return None;
+        };
+        if a.cost != [CostAST::TapSource] || modes.len() != 5 {
+            return None;
+        }
+        for (mode, color) in modes.iter().zip(["W", "U", "B", "R", "G"]) {
+            let [Instruction::NativeEffect(call)] = mode.effect.as_slice() else {
+                return None;
+            };
+            if mode.targets.is_some()
+                || mode.id != color
+                || call.id != "native.mana.add"
+                || call.version != 1
+                || call.params.len() != 2
+                || call.layers.is_some()
+                || call.rule_kinds.is_some()
+                || call.params.get("chosenColor").and_then(|v| v.as_str()) != Some(color)
+                || !call
+                    .params
+                    .get("onlyLeaderColor")
+                    .is_some_and(|v| v == true)
+            {
+                return None;
+            }
+        }
+        let mut result = modes.clone();
+        for mode in &mut result {
+            if let [Instruction::NativeEffect(call)] = mode.effect.as_mut_slice() {
+                call.params.remove("onlyLeaderColor");
+            }
+        }
+        Some(result)
+    }
+
+    /// The union of the player's leaders applies regardless of their zones.
+    pub(super) fn leader_outputs(
+        &self,
+        p: PlayerId,
+        a: &ActivatedAbilityAST,
+    ) -> Option<Vec<fineprint_dsl::effect::InstructionMode>> {
+        let mut modes = Self::leader_modes(a)?;
+        let colors = self
+            .play
+            .command
+            .leaders
+            .iter()
+            .filter(|(_, owner)| **owner == p)
+            .filter_map(|(card, _)| self.defs.get(card))
+            .fold(0u8, |mask, def| mask | def.color_identity.bits());
+        modes.retain(|mode| {
+            fineprint_dsl::mana::Color::ALL.into_iter().any(|color| {
+                color.letter().to_string() == mode.id
+                    && crate::objects::color_mask(color).bits() & colors != 0
+            })
+        });
+        Some(modes)
+    }
+
     // Intrinsic land abilities and fixed-output mana instructions resolve immediately.
     pub(super) fn production(&self, object: ObjectId, id: &str) -> Option<Vec<ManaType>> {
         if let Some(subtype) = id.strip_prefix("intrinsic:") {
@@ -1103,13 +1336,254 @@ impl World {
                 _ => return None,
             }]);
         }
-        Self::fixed_production(&self.activation(object, id)?).ok()
+        let mut ability = self.activation(object, id)?;
+        let mut units = Self::fixed_production(&ability).ok()?;
+        if matches!(
+            ability.effect.as_slice(),
+            [fineprint_dsl::effect::Instruction::If { .. }]
+        ) {
+            let p = self.live_controller(object)?;
+            let mut trial = self.clone();
+            trial.permanents.set_tapped(object, true).ok()?;
+            units = trial.mana_branch(p, object, &mut ability)?;
+        }
+        if let Some(modes) = self
+            .live_controller(object)
+            .and_then(|p| self.preview_mana_modes(p, object, &ability))
+        {
+            let controller = self.live_controller(object)?;
+            // Display the largest possible quantity without committing
+            // to a color. Auto-payment prices each legal branch separately.
+            let mut best = Vec::new();
+            for mode in &modes {
+                let output = self.mode_units(controller, object, mode)?;
+                if output.len() > best.len() {
+                    best = output;
+                }
+            }
+            return Some(best);
+        }
+        if let Some(times) = Self::mana_factor(&ability) {
+            if Self::paid_mana_factor(&ability).is_some() {
+                // A manual choice must precede production (CR 605.3b).
+                return Some(Vec::new());
+            }
+            let maximum;
+            let times = if let [_, CostAST::RemoveCounters { kind, .. }] = ability.cost.as_slice() {
+                maximum = fineprint_dsl::expr::ValueExpressionAST::Literal(
+                    self.events
+                        .markers()
+                        .counter(object, kind)
+                        .saturating_add(Self::counter_mana_bonus(&ability)?)
+                        .min((MAX_MANA_UNITS / units.len()) as i64),
+                );
+                &maximum
+            } else {
+                times
+            };
+            return self
+                .counted_units(self.live_controller(object)?, object, times, &units)
+                .map(|(units, _)| units);
+        }
+        Some(units)
+    }
+
+    // CR 605.3b, 608.2h. Resolve the condition after paying the
+    // activation cost. A preview uses a private post-tap view.
+    pub(super) fn mana_branch(
+        &self,
+        p: PlayerId,
+        object: ObjectId,
+        a: &mut ActivatedAbilityAST,
+    ) -> Option<Vec<ManaType>> {
+        use fineprint_dsl::effect::Instruction;
+        let [
+            Instruction::If {
+                cond,
+                then,
+                otherwise: Some(other),
+            },
+        ] = a.effect.as_slice()
+        else {
+            return None;
+        };
+        let ctx = self.linked_context(p, object);
+        let holds = crate::interp::eval_predicate_player(self, &ctx, cond, p).ok()?;
+        a.effect = if holds { then.clone() } else { other.clone() };
+        Self::fixed_production(a).ok()
+    }
+
+    pub(super) fn mana_guard(test: &fineprint_dsl::expr::PredicateAST) -> bool {
+        use fineprint_dsl::expr::{PredicateAST as P, ValueExpressionAST as V};
+        let public = |s: &ObjectSelectorAST| matches!(s,ObjectSelectorAST::Filter(filter) if filter.zones.as_deref()==Some(&[Zone::Battlefield]));
+        let atom = |test: &P| match test {
+            P::Controls {
+                selector,
+                player: None,
+            } => public(selector),
+            P::Compare { lhs, rhs, .. } => {
+                matches!(lhs.as_ref(),V::Count(s) if public(s))
+                    && matches!(rhs.as_ref(), V::Literal(0..))
+            }
+            _ => false,
+        };
+        match test {
+            P::And(terms) | P::Or(terms) => !terms.is_empty() && terms.iter().all(atom),
+            P::Not(term) => atom(term),
+            _ => atom(test),
+        }
+    }
+
+    // CR 605.1a. Each alternative must itself be an untargeted
+    // production of mana. Forbid recursion and prevent a restriction
+    // from being stripped by the selection of a conditional output.
+    fn guarded_units(
+        a: &ActivatedAbilityAST,
+        effects: &[fineprint_dsl::effect::Instruction],
+    ) -> Option<Vec<ManaType>> {
+        use fineprint_dsl::effect::Instruction;
+        let plain = |items: &[Instruction]| {
+            !items.is_empty() && items.iter().all(|item|matches!(item,
+            Instruction::NativeEffect(call) if call.id=="native.mana.add" && call.params.keys().all(|k|matches!(k.as_str(),"mana"|"player"|"amount"|"chosenColor"))))
+        };
+        let legal = match effects {
+            [Instruction::ChooseMode { modes, .. }] => modes.iter().all(|m| plain(&m.effect)),
+            _ => plain(effects),
+        };
+        if !legal {
+            return None;
+        }
+        let mut branch = a.clone();
+        branch.effect = effects.to_vec();
+        Self::fixed_production(&branch).ok()
+    }
+
+    /// CR 605.3b. For a choice of a single color the choice surrounds
+    /// the repetition. All branches must quote the same expression.
+    pub(super) fn mana_factor(
+        a: &ActivatedAbilityAST,
+    ) -> Option<&fineprint_dsl::expr::ValueExpressionAST> {
+        use fineprint_dsl::effect::Instruction;
+        let path = match a.effect.as_slice() {
+            [Instruction::ChooseMode { modes, .. }] => modes.first()?.effect.as_slice(),
+            other => other,
+        };
+        if let [
+            Instruction::Repeat {
+                times,
+                with_x: None,
+                ..
+            },
+        ] = path
+        {
+            Some(times)
+        } else {
+            None
+        }
+    }
+
+    /// CR 608.2h. This quantity is unknown until exactly one specific
+    /// object has been spent. Reject unbound or ambiguous memory keys.
+    pub(super) fn paid_mana_factor(a: &ActivatedAbilityAST) -> Option<(&str, i64)> {
+        use fineprint_dsl::expr::{MathOp, ValueExpressionAST as V};
+        let (key, bonus) = match Self::mana_factor(a)? {
+            V::Memory(key) => (key, 0),
+            V::Math {
+                op: MathOp::Add,
+                lhs,
+                rhs,
+            } => {
+                let (V::Literal(n), V::Memory(key)) = (lhs.as_ref(), rhs.as_ref()) else {
+                    return None;
+                };
+                if !(1..=MAX_MANA_UNITS as i64).contains(n) {
+                    return None;
+                }
+                (key, *n)
+            }
+            _ => return None,
+        };
+        let (verb, field) = key.strip_prefix("cost.object.")?.split_once('.')?;
+        if !matches!(field, "power" | "toughness" | "manaValue") {
+            return None;
+        }
+        let mut paid = a
+            .cost
+            .iter()
+            .filter(|c| !matches!(c, CostAST::TapSource | CostAST::PayMana { .. }));
+        match (verb, paid.next()?, paid.next()) {
+            (
+                "sacrificed",
+                CostAST::Sacrifice {
+                    count: V::Literal(1),
+                    ..
+                },
+                None,
+            )
+            | (
+                "discarded",
+                CostAST::Discard {
+                    count: V::Literal(1),
+                    ..
+                },
+                None,
+            )
+            | (
+                "exiled",
+                CostAST::ExileFromZone {
+                    count: Some(V::Literal(1)),
+                    ..
+                },
+                None,
+            ) => Some((key, bonus)),
+            _ => None,
+        }
+    }
+
+    /// CR 107.3d. A counted mana output can include a fixed initial
+    /// unit. Only the variable part consumes the chosen counters.
+    pub(super) fn counter_mana_bonus(a: &ActivatedAbilityAST) -> Option<i64> {
+        use fineprint_dsl::expr::{MathOp, ValueExpressionAST as V};
+        let times = Self::mana_factor(a)?;
+        match times {
+            V::X => Some(0),
+            V::Math {
+                op: MathOp::Add,
+                lhs,
+                rhs,
+            } if matches!(lhs.as_ref(), V::X) => match rhs.as_ref() {
+                V::Literal(n) if (1..=MAX_MANA_UNITS as i64).contains(n) => Some(*n),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// CR 605.3b. Re-evaluate public state and source
+    /// counters, with the same expansion bound as direct mana production.
+    pub(super) fn counted_units(
+        &self,
+        player: PlayerId,
+        source: ObjectId,
+        times: &fineprint_dsl::expr::ValueExpressionAST,
+        unit: &[ManaType],
+    ) -> Option<(Vec<ManaType>, usize)> {
+        let ctx = self.linked_context(player, source);
+        // CR 107.1b. A negative power or toughness produces no mana.
+        let count =
+            usize::try_from(crate::interp::eval_value(self, &ctx, times).ok()?.max(0)).ok()?;
+        if unit.is_empty() || unit.len().checked_mul(count)? > MAX_MANA_UNITS {
+            return None;
+        }
+        Some((unit.repeat(count), count))
     }
 
     /// The mana that the activated mana ability `a` makes, one unit per symbol. This is the only
     /// judge of such an ability, here and at registration (REQ-ING-008). It is asked very often, so
     /// the reason is only described by [`NoMana::describe`].
-    pub(super) fn fixed_production(a: &ActivatedAbilityAST) -> Result<Vec<ManaType>, NoMana<'_>> {
+    pub(in crate::api) fn fixed_production(
+        a: &ActivatedAbilityAST,
+    ) -> Result<Vec<ManaType>, NoMana<'_>> {
         if a.base.is_mana_ability != Some(true) {
             return Err(NoMana::NotMana);
         }
@@ -1125,9 +1599,132 @@ impl World {
                 }
             )
         };
+        // A fixed positive number of selected objects is paid through
+        // the ordinary cost picker. Check their availability before offering.
+        use fineprint_dsl::expr::{ReferenceAST::SelfRef, ValueExpressionAST::Literal};
+        let selected = |cost: &CostAST| {
+            matches!(cost,
+            CostAST::Sacrifice { selector:ObjectSelectorAST::Filter(filter), count:Literal(1..) }
+                if filter.predicate.is_some() && filter.zones.as_deref() == Some(&[Zone::Battlefield]))
+                || matches!(cost, CostAST::Discard {selector:ObjectSelectorAST::Filter(filter), count:Literal(1..),random:None|Some(false)}
+                if filter.zones.as_deref()==Some(&[Zone::Hand]))
+                || matches!(cost,CostAST::ExileFromZone{
+                    selector:ObjectSelectorAST::Filter(filter),zone:zone @ (Zone::Hand | Zone::Graveyard),count:Some(Literal(1..)),min_total_mv:None
+                } if filter.zones.as_deref()==Some(&[*zone]))
+                // CR 701.9. Discarding the hand can include zero cards.
+                // A count over any other player's hand is not equivalent.
+                || matches!(cost, CostAST::Discard {
+                    selector: hand @ ObjectSelectorAST::Filter(filter),
+                    count: fineprint_dsl::expr::ValueExpressionAST::Count(counted),
+                    random: None | Some(false),
+                } if counted.as_ref() == hand
+                    && filter.zones.as_deref() == Some(&[Zone::Hand])
+                    && filter.count.is_none() && filter.ordering.is_none()
+                    && matches!(filter.predicate.as_deref(), Some(fineprint_dsl::expr::PredicateAST::OwnedBy {
+                        player: PlayerSelectorAST::Ref(ReferenceAST::Controller)
+                    })))
+        };
+        let spends = |cost: &CostAST| {
+            itself(cost)
+                || matches!(
+                    cost,
+                    CostAST::ReturnToHand {
+                        selector: ObjectSelectorAST::Ref(SelfRef)
+                    }
+                )
+                || matches!(cost,CostAST::Sacrifice {..} if selected(cost))
+        };
+        // CR 122.1, 701.26a. A counted resource or creature payment must be
+        // checked against the live board before offering the mana ability.
+        let resource = |cost: &CostAST| {
+            matches!(
+                cost,
+                CostAST::RemoveSelectedCounters {
+                    amount: Literal(1..),
+                    ..
+                } | CostAST::PutCounters {
+                    on: ObjectSelectorAST::Ref(SelfRef),
+                    amount: Literal(1..),
+                    ..
+                } | CostAST::RemoveCounters {
+                    from: ObjectSelectorAST::Ref(SelfRef),
+                    amount: Literal(1..),
+                    ..
+                } | CostAST::PayEnergy {
+                    amount: Literal(1..)
+                }
+            ) || matches!(cost, CostAST::ExileFromZone {
+                 zone: Zone::Battlefield, selector:ObjectSelectorAST::Ref(SelfRef),
+                 count:Some(Literal(1)), min_total_mv:None,
+             } if a.base.functions_in.as_deref().is_none_or(|zs|zs==[Zone::Battlefield]))
+                || matches!(cost, CostAST::TapObjects{selector:ObjectSelectorAST::Filter(f),count:Literal(1..)} if f.predicate.is_some() && f.zones.as_deref()==Some(&[Zone::Battlefield]))
+        };
+        let exile_self = |cost: &CostAST| {
+            matches!(cost,CostAST::ExileFromZone{
+            zone:zone @ (Zone::Hand|Zone::Graveyard),selector:ObjectSelectorAST::Ref(SelfRef),
+            count:Some(Literal(1)),min_total_mv:None,
+        } if a.base.functions_in.as_deref()==Some(&[*zone]))
+        };
+        let life = |cost: &CostAST| {
+            matches!(
+                cost,
+                CostAST::PayLife {
+                    amount: Literal(1..)
+                }
+            )
+        };
+        let chosen_counters = matches!(
+            a.cost.as_slice(),
+            [first,CostAST::RemoveCounters{from:ObjectSelectorAST::Ref(SelfRef),amount:fineprint_dsl::expr::ValueExpressionAST::X,..}]
+            if *first==CostAST::TapSource || matches!(first,CostAST::PayMana{mana} if Self::fixed_input(mana).is_some())
+        ) && Self::counter_mana_bonus(a).is_some();
         match a.cost.as_slice() {
+            _ if chosen_counters => {}
+            [cost] if spends(cost) || selected(cost) || resource(cost) => {}
+            [CostAST::TapSource, cost] if resource(cost) => {}
+            [CostAST::Forage] | [CostAST::TapSource, CostAST::Forage | CostAST::ExertSource] => {}
+            [
+                CostAST::PayMana { mana },
+                CostAST::TapSource,
+                CostAST::ExertSource,
+            ] if Self::fixed_input(mana).is_some() => {}
+            [cost] if exile_self(cost) => {}
+            [
+                CostAST::TapSource,
+                CostAST::CollectEvidence { n: Literal(1..) },
+            ] => {}
+            [CostAST::PayMana { mana }, cost]
+                if Self::fixed_input(mana).is_some()
+                    && (life(cost)
+                        || exile_self(cost)
+                        || resource(cost)
+                        || matches!(cost, CostAST::UntapSource)) => {}
+            [CostAST::PayMana { mana }, CostAST::TapSource, cost]
+                if Self::fixed_input(mana).is_some() && life(cost) => {}
+            [CostAST::PayMana { mana }] if Self::fixed_input(mana).is_some() => {}
+            [
+                CostAST::PayLife {
+                    amount: fineprint_dsl::expr::ValueExpressionAST::Literal(n),
+                },
+            ] if *n > 0 => {}
+            [CostAST::TapSource, cost] if selected(cost) => {}
+            [cost, last] | [CostAST::TapSource, cost, last]
+                if matches!(cost, CostAST::Discard { .. }) && selected(cost) && itself(last) => {}
+            [CostAST::PayMana { mana }, cost]
+                if Self::fixed_input(mana).is_some() && spends(cost) => {}
+            [CostAST::PayMana { mana }, CostAST::TapSource, cost]
+                if Self::fixed_input(mana).is_some()
+                    && (itself(cost) || selected(cost) || resource(cost)) => {}
             [CostAST::TapSource] => {}
-            [cost] | [CostAST::TapSource, cost] | [cost, CostAST::TapSource] if itself(cost) => {}
+            [CostAST::PayMana { mana }, CostAST::TapSource]
+                if Self::fixed_input(mana).is_some() => {}
+            [
+                CostAST::TapSource,
+                CostAST::PayLife {
+                    amount: fineprint_dsl::expr::ValueExpressionAST::Literal(n),
+                },
+            ] if *n > 0 => {}
+            [CostAST::TapSource, cost] | [cost, CostAST::TapSource] if itself(cost) => {}
             costs => {
                 let payable = |cost: &CostAST| *cost == CostAST::TapSource || itself(cost);
                 return Err(NoMana::Cost(costs.iter().find(|cost| !payable(cost))));
@@ -1139,15 +1736,239 @@ impl World {
         if a.modes.is_some() {
             return Err(NoMana::Mode);
         }
+        use fineprint_dsl::{
+            effect::Instruction,
+            expr::{PlayerSelectorAST, ReferenceAST},
+        };
+        if let [
+            Instruction::If {
+                cond,
+                then,
+                otherwise: Some(other),
+            },
+        ] = a.effect.as_slice()
+        {
+            if a.cost != [CostAST::TapSource] || !Self::mana_guard(cond) {
+                return Err(NoMana::Mode);
+            }
+            let first = Self::guarded_units(a, then).ok_or(NoMana::Mode)?;
+            let second = Self::guarded_units(a, other).ok_or(NoMana::Mode)?;
+            return Ok(if first.len() > second.len() {
+                first
+            } else {
+                second
+            });
+        }
+        if Self::land_output_set(a) || Self::color_output_set(a) {
+            // CR 106.7. Only the live state can supply the eligible
+            // types. Do not assume any one of them is available.
+            return Ok(Vec::new());
+        }
+        if let Some(modes) = Self::leader_modes(a) {
+            return Self::fixed_units(&modes[0].effect).map_err(|_| NoMana::Mode);
+        }
+        let (effects, _) = Self::mana_instructions(a);
+        let factor = Self::mana_factor(a);
+        if let Some(times) = factor {
+            use fineprint_dsl::expr::{ObjectAttr, ValueExpressionAST};
+            let count = match times {
+                ValueExpressionAST::X | ValueExpressionAST::Math { .. } => chosen_counters,
+                ValueExpressionAST::Count(selector)
+                | ValueExpressionAST::Distinct { selector, .. }
+                | ValueExpressionAST::Aggregate { selector, .. } => {
+                    matches!(selector.as_ref(),ObjectSelectorAST::Filter(f) if matches!(f.zones.as_deref(),Some([Zone::Battlefield] | [Zone::Graveyard])))
+                }
+                ValueExpressionAST::PlayerAttr {
+                    reference: ReferenceAST::Controller,
+                    attr: fineprint_dsl::expr::PlayerAttr::Devotion(colors),
+                } => !colors.is_empty() && colors.iter().all(|color| matches!(color,
+                    fineprint_dsl::expr::WordRef::Name(color_word) if matches!(color_word.as_str(), "white"|"blue"|"black"|"red"|"green")
+                )),
+                ValueExpressionAST::Memory(key) => matches!(
+                    key.as_str(),
+                    "source.counters" | "controller.basicLandTypes"
+                        | "controller.totalPower"
+                        | "controller.greatestPower"
+                        | "controller.partySize"
+                ),
+                ValueExpressionAST::History(history) => {
+                    use fineprint_dsl::expr::HistoryQuery;
+                    matches!(
+                        history.as_ref(),
+                        HistoryQuery::CardsDrawnThisTurn {
+                            player: PlayerSelectorAST::Ref(ReferenceAST::Controller)
+                        } | HistoryQuery::LifeGainedThisTurn {
+                            player: PlayerSelectorAST::Ref(ReferenceAST::Controller)
+                        } | HistoryQuery::LifeLostThisTurn {
+                            player: PlayerSelectorAST::Ref(ReferenceAST::Controller)
+                        }
+                    )
+                }
+                ValueExpressionAST::Attr {
+                    reference: ReferenceAST::SelfRef,
+                    attr: ObjectAttr::Counters(_) | ObjectAttr::Power | ObjectAttr::Toughness,
+                } => true,
+                _ => false,
+            };
+            let tapping = matches!(
+                a.cost.as_slice(),
+                [CostAST::TapSource] | [CostAST::PayMana { .. }, CostAST::TapSource]
+            );
+            // CR 608.2h. Sacrificing the source locks exactly its own
+            // pre-departure attributes, not a count over a changed board.
+            let sacrificed_source = matches!(
+                a.cost.as_slice(), [cost] | [CostAST::TapSource, cost] if itself(cost)
+            ) && matches!(
+                times,
+                ValueExpressionAST::Attr {
+                    reference: SelfRef,
+                    ..
+                }
+            );
+            if ((!tapping && !chosen_counters && !sacrificed_source) || !count)
+                && Self::paid_mana_factor(a).is_none()
+            {
+                return Err(NoMana::Output(
+                    effects.first(),
+                    "has unsupported repeat production",
+                ));
+            }
+        }
+        // A repeated choice can distribute the quantity across colors.
+        // In contrast, a repeated branch produces only the one chosen color.
+        let distributed = matches!(effects,[Instruction::Repeat { body, .. }] if matches!(body.as_slice(),[Instruction::ChooseMode {..}]));
+        let effects = if distributed {
+            let [Instruction::Repeat { body, .. }] = effects else {
+                return Err(NoMana::Mode);
+            };
+            if factor.is_none() {
+                return Err(NoMana::Mode);
+            }
+            body.as_slice()
+        } else if let [Instruction::Repeat { body, .. }] = effects {
+            if factor.is_none()
+                || !matches!(body.as_slice(),[Instruction::NativeEffect(call)] if call.id=="native.mana.add" && !call.params.contains_key("onlyChosenColor"))
+            {
+                return Err(NoMana::Output(
+                    effects.first(),
+                    "has unsupported repeat production",
+                ));
+            }
+            let units = Self::fixed_units(body)?;
+            if chosen_counters && units.len() != 1 {
+                return Err(NoMana::Output(
+                    effects.first(),
+                    "requires one unit per counter",
+                ));
+            }
+            return Ok(units);
+        } else {
+            effects
+        };
+        if let [
+            Instruction::ChooseMode {
+                chooser: PlayerSelectorAST::Ref(ReferenceAST::Controller),
+                min: 1,
+                max: 1,
+                modes,
+            },
+        ] = effects
+        {
+            // Only fixed, untargeted outputs with the same spending rule
+            // qualify. The availability estimate uses the largest branch.
+            let mut best = Vec::new();
+            let mut restriction = None;
+            for mode in modes {
+                if mode.targets.is_some() {
+                    return Err(NoMana::Target);
+                }
+                let output = match (factor, mode.effect.as_slice()) {
+                    (None, effects) => effects,
+                    (Some(_), [Instruction::NativeEffect(_)]) if distributed => {
+                        mode.effect.as_slice()
+                    }
+                    (
+                        Some(expected),
+                        [
+                            Instruction::Repeat {
+                                times,
+                                body,
+                                with_x: None,
+                            },
+                        ],
+                    ) if !distributed && times == expected && body.len() == 1 => body.as_slice(),
+                    _ => return Err(NoMana::Mode),
+                };
+                let Some(Instruction::NativeEffect(call)) = output.first() else {
+                    return Err(NoMana::Mode);
+                };
+                if call.id == "native.mana.reveal_top"
+                    || call.params.contains_key("onlyChosenColor")
+                    || factor.is_some() && call.id != "native.mana.add"
+                {
+                    return Err(NoMana::Mode);
+                }
+                let units = Self::fixed_units(output)?;
+                if factor.is_some() && units.len() != 1 {
+                    return Err(NoMana::Mode);
+                }
+                let current = (
+                    Self::mana_restriction(call, false).map_err(|_| NoMana::Mode)?,
+                    Self::mana_benefit(call),
+                );
+                if restriction
+                    .replace(current.clone())
+                    .is_some_and(|prior| prior != current)
+                {
+                    return Err(NoMana::Mode);
+                }
+                if units.len() > best.len() {
+                    best = units;
+                }
+            }
+            return if best.is_empty() {
+                Err(NoMana::Mode)
+            } else {
+                Ok(best)
+            };
+        }
+        Self::fixed_units(effects)
+    }
+
+    pub(super) fn fixed_units(
+        effect: &[fineprint_dsl::effect::Instruction],
+    ) -> Result<Vec<ManaType>, NoMana<'_>> {
         let mut units = Vec::new();
-        for instruction in &a.effect {
+        let mut restriction = None;
+        for instruction in effect {
             let refuse = |why| NoMana::Output(Some(instruction), why);
             let unknown = refuse("is no fixed production of mana");
             let fineprint_dsl::effect::Instruction::NativeEffect(n) = instruction else {
                 return Err(unknown);
             };
             let output = n.mana_production().ok_or(unknown)?;
-            if n.id == "native.mana.reveal_top" && a.effect.len() != 1 {
+            // CR 106.3. The entry choice fixes every unit. A later
+            // unit cannot switch colors or remove the choice gate.
+            if (n.params.contains_key("onlyChosenColor")
+                || matches!(effect.first(), Some(fineprint_dsl::effect::Instruction::NativeEffect(first))
+                    if first.params.contains_key("onlyChosenColor")))
+                && effect.first() != Some(instruction)
+            {
+                return Err(refuse("requires a single stored color"));
+            }
+            // CR 106.6. The planner models one restriction for an entire output.
+            let current = (
+                Self::mana_restriction(n, false)
+                    .map_err(|_| refuse("has invalid mana parameters"))?,
+                Self::mana_benefit(n),
+            );
+            if restriction
+                .replace(current.clone())
+                .is_some_and(|prior| prior != current)
+            {
+                return Err(refuse("has inconsistent spending restrictions"));
+            }
+            if n.id == "native.mana.reveal_top" && effect.len() != 1 {
                 return Err(refuse("must be the only instruction"));
             }
             // This adapter only services fixed production paid to the controller.
@@ -1232,8 +2053,9 @@ impl World {
             for s in self.intrinsic_types(id, live.as_ref()) {
                 let name = format!("intrinsic:{s}");
                 if !perm.status().tapped
+                    && self.mana_input_available(p, id, &name, None)
                     && (!creature
-                        || self.has_live_haste(id)
+                        || self.activation_haste(p, id)
                         || perm.controlled_continuously_since_start_of(
                             self.play.turns.get(&p).copied().unwrap_or_default(),
                         ))
@@ -1245,6 +2067,8 @@ impl World {
                 let name = &a.base.ability_id;
                 if (!perm.status().tapped || !a.cost.contains(&CostAST::TapSource))
                     && Self::fixed_production(&a).is_ok()
+                    && self.matches_stored_color(id, &a)
+                    && self.mana_input_available(p, id, &a.base.ability_id, Some(&a))
                     && casting::check_activation(
                         &CastRequest {
                             caster: p,
@@ -1261,12 +2085,49 @@ impl World {
                 }
             }
         }
+        // CR 113.6b, 602.2. Only self-exile costs with an explicit
+        // matching zone qualify. Never inspect another player's hand.
+        for (origin, kind) in [
+            (ZoneId::Hand(p), Zone::Hand),
+            (ZoneId::Graveyard(p), Zone::Graveyard),
+        ] {
+            for id in self.zones.contents(origin) {
+                if !self.face(id).is_some_and(|f|f.abilities.iter().any(|a|
+                    matches!(a,AbilityAST::Activated(a) if a.base.is_mana_ability==Some(true) && a.base.functions_in.as_deref()==Some(&[kind])))) {
+                    continue;
+                }
+                for a in self.activated_abilities(id, None) {
+                    if a.base.functions_in.as_deref() == Some(&[kind])
+                        && matches!(a.cost.last(),Some(CostAST::ExileFromZone {
+                            zone,selector:ObjectSelectorAST::Ref(fineprint_dsl::expr::ReferenceAST::SelfRef),..
+                        }) if *zone==kind)
+                        && Self::fixed_production(&a).is_ok()
+                        && self.matches_stored_color(id, &a)
+                        && self.mana_input_available(p, id, &a.base.ability_id, Some(&a))
+                        && casting::check_activation(
+                            &CastRequest {
+                                caster: p,
+                                object: id,
+                                kind: CastKind::Ability {
+                                    ability_id: a.base.ability_id.clone(),
+                                },
+                            },
+                            &self.facts(p, id, &a),
+                        )
+                        .is_none()
+                    {
+                        out.push((id, a.base.ability_id));
+                    }
+                }
+            }
+        }
         out.sort();
         out.dedup();
         out
     }
 
     pub(super) fn available_pool(&self, p: PlayerId, exclude: Option<ObjectId>) -> ManaPool {
+        let listeners = self.mana_listeners();
         let mut pool = self.mana_pool(p).clone();
         // CR 118.3, 605.3a. One source can be tapped for mana once and then sacrificed for mana
         // by another ability, unless one ability does both.
@@ -1284,18 +2145,44 @@ impl World {
                     (false, true) => sacrifice,
                     (_, false) => tap,
                 };
-                if units.len() > best.len() {
-                    *best = units;
+                let extra =
+                    Self::triggered_preview(&listeners, id, taps, &units).unwrap_or_default();
+                if units.len() + extra.len() > best.len() {
+                    let snow = self.is_snow(id);
+                    let origins = self.mana_origins(id);
+                    let restriction = self.output_restriction(id, &a);
+                    let benefit = self
+                        .activation(id, &a)
+                        .as_ref()
+                        .and_then(Self::output_benefit);
+                    *best = units
+                        .into_iter()
+                        .map(|kind| {
+                            let unit = ManaUnit::new(kind, id);
+                            let unit = if let Some(b) = benefit.clone() {
+                                unit.with_rider(Self::bind_benefit(b, p))
+                            } else {
+                                unit
+                            };
+                            let mut unit = if snow { unit.snow() } else { unit };
+                            unit.riders.extend(origins.iter().cloned());
+                            match &restriction {
+                                Some(r) => unit.restricted(r.clone()),
+                                None => unit,
+                            }
+                        })
+                        .chain(extra)
+                        .collect();
                 }
             }
         }
-        for (id, [mut units, sacrifice, both]) in largest {
+        for [mut units, sacrifice, both] in largest.into_values() {
             units.extend(sacrifice);
             if both.len() > units.len() {
                 units = both;
             }
             for t in units {
-                pool.add(ManaUnit::new(t, id));
+                pool.add(t);
             }
         }
         pool
@@ -1382,10 +2269,16 @@ impl World {
                 }
                 // CR 116.2a, 305.2a, 614.6, 712.9. A skipped or redirected
                 // movement never puts this land onto the battlefield.
+                let origin = self.zones.object(*object).map(|o| (o.card, o.zone));
                 let entered = self.put_onto_battlefield(choices, p, *object);
                 self.play.play_back = None;
                 if entered? {
                     *self.play.lands.entry(p).or_default() += 1;
+                    if let Some((card, from)) = origin
+                        && let Some(land) = self.zones.object_of_card(card)
+                    {
+                        self.land_played(p, *object, land, from)?;
+                    }
                 }
             }
             ChoiceResponse::InitiateCast {
@@ -1407,7 +2300,7 @@ impl World {
                 if self.production(*object, ability_id).is_some() {
                     let first = choices.next_request_id();
                     let paid =
-                        self.activate_mana_with_choices(choices, p, *object, ability_id, 0)?;
+                        self.activate_mana_atomically(choices, p, *object, ability_id, None)?;
                     if paid.is_err() {
                         if choices.next_request_id() == first {
                             return Err(refused(choices, "the mana ability can't be activated"));
@@ -1431,7 +2324,10 @@ impl World {
                     let cycling = self.begin_cycling(*object, ability_id);
                     // CR 608.2h. The cost can remove what the source is attached to.
                     let host = crate::interp::InterpEnv::attached_to(self, *object);
-                    let outcome = casting::activate(self, choices, &req);
+                    let saved_paid = self.play.hooks.activation_paid.replace((0, false));
+                    let outcome =
+                        casting::activate_with(self, choices, &req, Some(World::default_cost));
+                    self.play.hooks.activation_paid = saved_paid;
                     self.play.own_symbols = None;
                     match outcome? {
                         ActivateOutcome::Activated {
@@ -1499,16 +2395,67 @@ impl World {
         })
     }
 
+    // CR 601.3b-d. Re-read the conditional permission on the face being
+    // proposed. This confers timing, never permission to cast from a zone.
+    fn own_flash(&self, req: &CastRequest) -> Vec<RuleModification> {
+        let CastKind::Spell {
+            cast_mode,
+            face_index,
+        } = &req.kind
+        else {
+            return vec![];
+        };
+        if super::resolve::face_down_cast(req).is_some() || cast_mode == "PLOT" {
+            return vec![];
+        }
+        let grants = |r: &RuleModification| {
+            r.kind == RuleKind::TimingPermission
+                && r.params.get("action").is_some_and(|v| v == "CAST")
+                && r.params.get("timing").is_some_and(|v| v == "INSTANT")
+                && r.params
+                    .get("objects")
+                    .is_some_and(|v| v.get("ref").is_some_and(|v| v == "SELF"))
+        };
+        if !self.spell_face(req.object,*face_index,cast_mode).is_some_and(|f|f.abilities.iter().any(|a|
+            matches!(a,AbilityAST::Static(s) if s.effects.iter().any(|e|matches!(e,StaticEffect::Rule(r) if grants(r))))
+        )){
+            return vec![];
+        }
+        self.spell_rules(req.object, *face_index, cast_mode)
+            .into_iter()
+            .filter(grants)
+            .collect()
+    }
+
+    // CR 118.9a, 601.2b. Non-keyword alternatives confer no casting permission.
+    // Their costs are selected by index during the ordinary announcement.
+    pub(super) fn printed_alternative(rule: &RuleModification) -> bool {
+        rule.kind == RuleKind::AltCostGrant
+            && rule
+                .params
+                .get("keyword")
+                .is_some_and(|v| v == "ALTERNATIVE")
+            && rule.params.len() == 1
+            && rule.cost.as_ref().is_some_and(|c| !c.is_empty())
+    }
+
     /// CR 118.9. The cast modes of the alternative costs of `object`. One bound to certain
     /// zones counts only if `from` is one of them.
     fn alternative_modes(
         &self,
+        player: PlayerId,
         registry: &crate::keywords::KeywordRegistry,
         object: ObjectId,
         from: Option<&str>,
     ) -> Vec<&'static str> {
-        self.cost_rules(object, 0)
+        let mut modes: Vec<_> = self
+            .cost_rules(object, 0)
             .into_iter()
+            .chain(
+                self.cost_rules(object, 1)
+                    .into_iter()
+                    .filter(Self::printed_alternative),
+            )
             .filter(|rule| {
                 rule.kind == RuleKind::AltCostGrant
                     && rule.params.get("from").is_none_or(|v| {
@@ -1518,12 +2465,21 @@ impl World {
             })
             .filter_map(|rule| {
                 let id = rule.params.get("keyword")?.as_str()?;
+                if Self::printed_alternative(&rule) {
+                    return Some("ALTERNATIVE");
+                }
                 (id == "MORPH"
                     || crate::keywords::cost_kind(id)
                         == Some(crate::keywords::CostKind::Alternative))
                 .then(|| registry.get(id).map(|m| m.id))?
             })
-            .collect()
+            .collect();
+        if !modes.contains(&"ALTERNATIVE")
+            && (0..=1).any(|index| !self.granted_alternatives(player, object, index).is_empty())
+        {
+            modes.push("ALTERNATIVE");
+        }
+        modes
     }
 
     /// CR 401.2, 401.5. The top card of the library of `p`, if `p` knows it. Nobody is offered a
@@ -1539,17 +2495,38 @@ impl World {
     /// next card stays unknown until that is finished (CR 401.5).
     pub(super) fn refresh_rules(&mut self) -> Result<(), Interrupt> {
         self.play.rules = self.live_rules()?;
-        for p in self.zones.players() {
-            if !Self::looks_at_library_top(&self.play.rules, p)
-                || self.library_top_seen(p).is_some()
+        let players = self.zones.players();
+        for &p in &players {
+            let reveal = |action: &str| {
+                self.play
+                    .rules
+                    .applying(RuleKind::ZoneRule, p)
+                    .any(|e| e.action() == Some(action))
+            };
+            if reveal("REVEAL_HAND") {
+                for card in self.zones.contents(ZoneId::Hand(p)) {
+                    self.play
+                        .knowledge
+                        .reveal_to_all(&self.zones, card)
+                        .map_err(|e| failure(format!("revealed hand: {e:?}")))?;
+                }
+            }
+            let public = reveal("REVEAL_TOP");
+            if !public
+                && (!Self::looks_at_library_top(&self.play.rules, p)
+                    || self.library_top_seen(p).is_some())
             {
                 continue;
             }
             if let Some(&top) = self.library(p).first() {
-                self.play
-                    .knowledge
-                    .set_position_known(&self.zones, p, p, 0, top)
-                    .map_err(|e| failure(format!("library top: {e:?}")))?;
+                for &viewer in &players {
+                    if public || viewer == p {
+                        self.play
+                            .knowledge
+                            .set_position_known(&self.zones, viewer, p, 0, top)
+                            .map_err(|e| failure(format!("library top: {e:?}")))?;
+                    }
+                }
             }
         }
         Ok(())
@@ -1585,6 +2562,9 @@ impl World {
             rules
                 .applying(kind, p)
                 .any(|e| e.action() == Some(action) && crate::actions::names_library(e))
+        }) || rules.applying(RuleKind::ZoneRule, p).any(|e| {
+            matches!(e.action(), Some("LOOK_AT_TOP" | "REVEAL_TOP"))
+                && crate::actions::names_library(e)
         })
     }
 
@@ -1618,7 +2598,7 @@ impl World {
                     (0..=1).any(|face| self.permission_covers(e, p, id, face, Some("NORMAL")))
                         // CR 702.37c. It may describe only the spell of an alternative cost.
                         || self
-                            .alternative_modes(&registry, id, unbound_from(zone))
+                            .alternative_modes(p,&registry, id, unbound_from(zone))
                             .into_iter()
                             .any(|mode| {
                                 let face = u32::from(self.casts_transformed(id, mode));
@@ -1651,11 +2631,142 @@ impl World {
         id: ObjectId,
         (face, mode): (u32, &str),
     ) -> bool {
-        self.spell_face(id, face, mode).is_some()
+        self.spell_face(id, face, mode)
+            .is_some_and(|f| matches!(mode, "MORPH" | "DISGUISE") || self.cast_window(p, id, f))
             && crate::actions::cast_prohibition(rules, p, zone, id, |e| {
                 self.prohibition_covers(e, p, id, Some((face, mode)))
             })
             .is_none()
+    }
+
+    // CR 101.2, 601.3, 708.2. A restriction printed on a spell
+    // follows the offered face, regardless of payment or permission.
+    // A face-down spell has no such printed abilities.
+    pub(super) fn cast_window_open(&self, req: &CastRequest) -> bool {
+        let CastKind::Spell {
+            face_index,
+            cast_mode,
+        } = &req.kind
+        else {
+            return true;
+        };
+        super::resolve::face_down_cast(req).is_some()
+            || self
+                .spell_face(req.object, *face_index, cast_mode)
+                .is_none_or(|face| self.cast_window(req.caster, req.object, face))
+    }
+
+    fn cast_window(&self, p: PlayerId, source: ObjectId, face: &CardFaceDSL) -> bool {
+        use crate::interp::InterpEnv;
+        face.abilities.iter().all(|a| {
+            let AbilityAST::Static(s) = a else {
+                return true;
+            };
+            s.effects.iter().all(|effect| {
+                let StaticEffect::Rule(rule) = effect else {
+                    return true;
+                };
+                if rule.kind != RuleKind::Prohibition {
+                    return true;
+                }
+                let Some(window) = rule.params.get("castOnly") else {
+                    return true;
+                };
+                let combat = self.events.phase() == Some(Phase::Combat);
+                let step = self.events.step();
+                let opponent = || {
+                    InterpEnv::active_player(self)
+                        .is_some_and(|active| InterpEnv::opponents(self, p, active))
+                };
+                let first = !self.play.first_combat_finished;
+                let precombat = matches!(
+                    self.events.phase(),
+                    Some(Phase::Beginning | Phase::PrecombatMain)
+                );
+                let before_attackers = combat && step == Some(Step::BeginningOfCombat);
+                let before_blockers =
+                    before_attackers || combat && step == Some(Step::DeclareAttackers);
+                let before_damage =
+                    before_blockers || combat && step == Some(Step::DeclareBlockers);
+                match window.as_str() {
+                    Some("CONDITION") => rule
+                        .params
+                        .get("castCondition")
+                        .and_then(|raw| serde_json::from_value(raw.clone()).ok())
+                        .is_some_and(|pred| {
+                            self.object(source).is_some_and(|obj| {
+                                crate::interp::eval_predicate_object(
+                                    self,
+                                    &self.linked_context(p, source),
+                                    &pred,
+                                    &obj,
+                                ) == Ok(true)
+                            })
+                        }),
+                    Some("YOUR_COMBAT_BEFORE_BLOCKERS") => {
+                        before_blockers && InterpEnv::is_active(self, p)
+                    }
+                    Some("YOUR_COMBAT") => combat && InterpEnv::is_active(self, p),
+                    Some("YOUR_DECLARE_ATTACKERS") => {
+                        combat
+                            && step == Some(Step::DeclareAttackers)
+                            && InterpEnv::is_active(self, p)
+                    }
+                    Some("YOUR_END_STEP") => {
+                        step == Some(Step::End) && InterpEnv::is_active(self, p)
+                    }
+                    Some("YOUR_UPKEEP") => {
+                        step == Some(Step::Upkeep) && InterpEnv::is_active(self, p)
+                    }
+                    Some("OPPONENT_UPKEEP") => step == Some(Step::Upkeep) && opponent(),
+                    Some("OPPONENT_AFTER_UPKEEP") => {
+                        opponent()
+                            && (step == Some(Step::Draw)
+                                || matches!(
+                                    self.events.phase(),
+                                    Some(
+                                        Phase::PrecombatMain
+                                            | Phase::Combat
+                                            | Phase::PostcombatMain
+                                            | Phase::Ending
+                                    )
+                                ))
+                    }
+                    Some("OPPONENT_BEFORE_ATTACKERS") => {
+                        opponent() && first && (precombat || before_attackers)
+                    }
+                    Some("PRECOMBAT_OR_BEFORE_BLOCKERS") => (first && precombat) || before_blockers,
+                    Some("BEFORE_ATTACKERS") => first && (precombat || before_attackers),
+                    Some("BEFORE_BLOCKERS") => first && (precombat || before_blockers),
+                    Some("BEFORE_COMBAT_DAMAGE") => first && (precombat || before_damage),
+                    Some("AFTER_COMBAT") => !first,
+                    Some("ATTACKED_THIS_STEP") => {
+                        combat
+                            && step == Some(Step::DeclareAttackers)
+                            && self.play.combat.attacked_this_step.contains(&p)
+                    }
+                    Some("DECLARE_ATTACKERS") => combat && step == Some(Step::DeclareAttackers),
+                    Some("DECLARE_BLOCKERS") => combat && step == Some(Step::DeclareBlockers),
+                    Some("OPPONENT_DECLARE_BLOCKERS") => {
+                        combat && step == Some(Step::DeclareBlockers) && opponent()
+                    }
+                    Some("COMBAT_BEFORE_BLOCKERS") => {
+                        combat
+                            && matches!(
+                                step,
+                                Some(Step::BeginningOfCombat | Step::DeclareAttackers)
+                            )
+                    }
+                    Some("COMBAT_AFTER_BLOCKERS") => combat && self.play.combat.blockers_step_begun,
+                    Some("OPPONENT_COMBAT") => combat && opponent(),
+                    Some("COMBAT") => combat,
+                    Some("YOUR_TURN") => InterpEnv::is_active(self, p),
+                    Some("OPPONENT_TURN") => opponent(),
+                    Some("CAST_ANOTHER") => self.play.cast.iter().any(|(caster, _)| *caster == p),
+                    _ => false,
+                }
+            })
+        })
     }
 
     // CR 734.1. Searching creates a private casting window, with the normal
@@ -1808,12 +2919,25 @@ impl World {
         ctx: &mut ChoiceContext<'_>,
         during_resolution: bool,
     ) -> Result<(), Interrupt> {
+        if !self.cast_window_open(req) {
+            self.play.reversed = true;
+            return Ok(());
+        }
+        let (exile, spend_as) = self.cast_route(req, ctx, during_resolution)?;
+        let limited = if during_resolution || exile {
+            None
+        } else {
+            self.limited_cast_route(req, ctx)?
+        };
         let prepared = self.prepared_cast_source(req.object, req.caster);
         let mut txn = Transactions::new(self.clone());
         let cp = txn.checkpoint();
+        let spending = txn.state().play.spending;
+        txn.state_mut().play.spending = Some((req.object, spend_as));
         let hints = casting::CostHints {
             entwine: self.entwine_cost(req),
             default: Some(World::default_cost),
+            additional: Some(World::default_additional),
         };
         let AnnounceOutcome::Announced {
             stack_object,
@@ -1826,15 +2950,29 @@ impl World {
             return Ok(());
         };
         txn.state_mut().check_action()?;
+        let price_use = self.alternative_usage(req, proposal.costs.alternative);
         if matches!(&req.kind,CastKind::Spell{cast_mode,..} if cast_mode=="SNEAK") {
             txn.state_mut().play.sneak.insert(stack_object, None);
         }
         let spec = txn.state().keyword_cost_spec(req);
         let (alternative, additional) = txn.state().chosen_costs(req, &proposal);
-        if (!spec.alternative_costs.is_empty() && alternative.is_none())
+        // CR 118.8a, 118.9a, 601.2b. The typed printed costs are checked by
+        // announcement and locked with the others. Only keyword instances
+        // belong to the keyword registry's multiplicity checks.
+        let keyword_alternative = alternative
+            .as_deref()
+            .filter(|cost_tag| *cost_tag != "ALTERNATIVE");
+        let keyword_additions = additional
+            .iter()
+            .filter(|p| !p.keyword.starts_with("ADDITIONAL."))
+            .cloned()
+            .collect::<Vec<_>>();
+        let printed =
+            matches!(&req.kind, CastKind::Spell{cast_mode,..} if cast_mode=="ALTERNATIVE");
+        if ((!spec.alternative_costs.is_empty() || printed) && alternative.is_none())
             || crate::keywords::check_cost_choice(
-                &alternative.as_deref().into_iter().collect::<Vec<_>>(),
-                &additional,
+                &keyword_alternative.into_iter().collect::<Vec<_>>(),
+                &keyword_additions,
             )
             .is_err()
         {
@@ -1843,17 +2981,40 @@ impl World {
             return Ok(());
         }
         txn.state_mut().note_awaken(req, stack_object, &proposal);
+        // CR 307.5a. Inspect the stack before this spell was put on it.
+        // During resolution the caster has no priority, even in a main phase.
+        let outside = during_resolution || !self.timing(req.caster).sorcery_timing();
+        let timing = if outside { self.own_flash(req) } else { vec![] };
+        let supplied = timing.iter().any(|rule| {
+            rule.params
+                .get("ifAdditional")
+                .is_none_or(|key| additional.iter().any(|p| key == &p.keyword))
+        });
+        if outside
+            && timing.iter().any(|rule| {
+                rule.params
+                    .get("sacrificeAtCleanup")
+                    .is_some_and(|v| v == true)
+            })
+        {
+            txn.state_mut().play.cleanup_spells.insert(stack_object);
+        }
         // CR 702.48a, 608.2g. Require offering only if it supplied timing.
         if !during_resolution
             && let CastKind::Spell {
                 cast_mode,
                 face_index,
             } = &req.kind
-            && cast_mode == "NORMAL"
-            && self.face_at(req.object, *face_index).is_some_and(|face| {
-                keyword(face, "OFFERING") && !has_type(face, "Instant") && !keyword(face, "Flash")
-            })
-            && !self.timing(req.caster).sorcery_timing()
+            && outside
+            && !supplied
+            && cast_mode != "SNEAK"
+            && self
+                .spell_face(req.object, *face_index, cast_mode)
+                .is_some_and(|face| {
+                    (!timing.is_empty() || (cast_mode == "NORMAL" && keyword(face, "OFFERING")))
+                        && !has_type(face, "Instant")
+                        && !keyword(face, "Flash")
+                })
             && !self.timing_permission(req.caster, req.object)
             && !additional
                 .iter()
@@ -1903,7 +3064,9 @@ impl World {
                 .get_mut_or_default(stack_object)
                 .set_choice("gift", crate::memory::ChoiceValue::Player(player));
         }
-        let mut stages = txn.state().spell_stages(req, stack_object);
+        let mut stages = txn
+            .state()
+            .targeted_spell_stages(req, stack_object, &proposal);
         txn.state()
             .apply_harmonize_reduction(&mut stages, req.caster, &proposal.costs);
         txn.state_mut().play.costs = stages;
@@ -1926,10 +3089,11 @@ impl World {
             .costs
             .additional
             .iter()
-            .filter_map(|&i| {
-                let rule = super::payments::additional_at(&rules, i as usize)?;
-                rule.params.get("minTotalPower")?.as_i64()
-            })
+            .filter_map(|&i| super::payments::additional_at(&rules, i as usize))
+            .chain(rules.iter().filter(|rule| {
+                super::payments::automatic_payments(rule, proposal.modes.len()) != 0
+            }))
+            .filter_map(|rule| rule.params.get("minTotalPower")?.as_i64())
             .collect();
         // CR 702.180b. The tap is part of this transaction, so cancellation restores it.
         if let Some(id) = proposal.costs.harmonize {
@@ -1964,8 +3128,28 @@ impl World {
                     crate::memory::ChoiceValue::Number((cost.life_payment() / 2) as i64),
                 );
         }
+        // CR 601.2c, 601.2i. The payment transaction queues cast
+        // triggers before the finalized script is bound. Expose only the
+        // announced target groups, keeping any existing X decisions.
+        if !proposal.targets.is_empty() {
+            txn.state_mut()
+                .play
+                .proposals
+                .entry(stack_object)
+                .or_default()
+                .targets
+                .clone_from(&proposal.targets);
+        }
+        // Only the announced spell on the stack may use this permission.
+        // Restore the previous scope before committing or reversing.
+        txn.state_mut().play.spending = Some((stack_object, spend_as));
+        let previous_kicker = txn.state().play.paying_kicker;
+        txn.state_mut().play.paying_kicker =
+            crate::keywords::was_cast_with(&history, "kicker").then_some(stack_object);
         let result =
             casting::pay_total_cost(&mut txn, cp, ctx, req.caster, stack_object, &cost, history)?;
+        txn.state_mut().play.spending = spending;
+        txn.state_mut().play.paying_kicker = previous_kicker;
         txn.state_mut()
             .play
             .announced_sacrifices
@@ -1976,6 +3160,19 @@ impl World {
         self.play.hooks.tapped_for_cost.clear();
         if matches!(result, PayOutcome::Committed { .. }) {
             self.finish_entry(req, stack_object, &proposal)?;
+            if let Some(key) = price_use {
+                self.play.used_turn.insert(key, 1);
+            }
+            if let Some((key, _)) = &limited {
+                self.play.used_turn.insert(key.clone(), 1);
+            }
+            if exile || limited.is_some_and(|(_, redirect)| redirect) {
+                self.play.stack_grave_exile.insert(stack_object);
+            }
+            // CR 601.2i. Keep mana abilities live throughout payment.
+            if matches!(req.kind, CastKind::Spell { .. }) {
+                self.expire_cast_grants(req.object)?;
+            }
             if let Some(source) = prepared
                 && self.permanents.get(source).is_some()
             {
@@ -1990,7 +3187,408 @@ impl World {
     }
 }
 
+/// The permission source and ability, plus its exile-on-graveyard rider.
+type LimitedCastRoute = ((ObjectId, String), bool);
+
+impl World {
+    /// CR 118.14. Retain both the timing and spell/land restrictions
+    /// on permissions with a spending qualifier.
+    fn grant_terms(
+        grant: &crate::effects::PlayPermission,
+    ) -> (Option<&str>, Option<fineprint_dsl::effect::SpendAs>) {
+        use fineprint_dsl::effect::SpendAs;
+        let mode = grant.also_as.as_deref();
+        if let Some((base, permission)) = mode.and_then(|m| m.split_once(':'))
+            && matches!(
+                base,
+                "PLAY" | "CAST_ONLY" | "PLAY_DURING_NEXT_TURN" | "CAST_DURING_NEXT_TURN"
+            )
+        {
+            let spending = match permission {
+                "ANY_TYPE" => Some(SpendAs::AnyType),
+                "ANY_COLOR" => Some(SpendAs::AnyColor),
+                _ => None,
+            };
+            return (Some(base), spending);
+        }
+        (mode, None)
+    }
+
+    fn grant_supports_mode(
+        &self,
+        req: &CastRequest,
+        grant: &crate::effects::PlayPermission,
+        expiry: &crate::effects::ExpiryHook,
+    ) -> bool {
+        if grant.object != req.object
+            || grant.who != req.caster
+            || !self.may_use_play_grant(grant, expiry, false)
+        {
+            return false;
+        }
+        let CastKind::Spell { cast_mode, .. } = &req.kind else {
+            return false;
+        };
+        if Self::free_grant(grant) {
+            return cast_mode == "WITHOUT_PAYING";
+        }
+        if cast_mode == "NORMAL" {
+            return true;
+        }
+        // A zone-specific alternative cost provides a different route.
+        let Some(record) = self.zones.object(req.object) else {
+            return false;
+        };
+        let zone = super::environment::zone(record.zone.kind());
+        let registry = crate::keywords::KeywordRegistry::with_all();
+        self.alternative_modes(req.caster, &registry, req.object, unbound_from(zone))
+            .contains(&cast_mode.as_str())
+    }
+
+    fn free_grant(grant: &crate::effects::PlayPermission) -> bool {
+        matches!(
+            Self::grant_terms(grant).0,
+            Some(
+                "CAST_WITHOUT_PAYING"
+                    | "PLAY_WITHOUT_PAYING"
+                    | "CAST_FREE_DURING_NEXT_TURN"
+                    | "PLAY_FREE_DURING_NEXT_TURN"
+            )
+        )
+    }
+
+    // CR 601.3. Spending a permission is distinct from casting the
+    // same card by another route. Choose before announcement, record
+    // after a committed payment. Nested casts have their own permission.
+    fn limited_cast_route(
+        &self,
+        req: &CastRequest,
+        ctx: &mut ChoiceContext<'_>,
+    ) -> Result<Option<LimitedCastRoute>, Interrupt> {
+        use crate::choice::*;
+        let CastKind::Spell {
+            face_index,
+            cast_mode,
+        } = &req.kind
+        else {
+            return Ok(None);
+        };
+        let zone = match self.zones.object(req.object).map(|card| card.zone) {
+            Some(ZoneId::Graveyard(p)) if p == req.caster => "GRAVEYARD",
+            Some(ZoneId::Hand(p)) if p == req.caster && cast_mode == "WITHOUT_PAYING" => "HAND",
+            Some(ZoneId::Library(p))
+                if p == req.caster
+                    && cast_mode == "WITHOUT_PAYING"
+                    && self.library_top_seen(p) == Some(req.object) =>
+            {
+                "LIBRARY"
+            }
+            _ => return Ok(None),
+        };
+        let routes: Vec<_> = self
+            .play
+            .rules
+            .applying(RuleKind::CastPermission, req.caster)
+            .filter_map(|entry| {
+                let params = &entry.modification.params;
+                let key = params.get("usageKey")?.as_str()?;
+                let source = entry.source?;
+                (key.starts_with("turn.accepted.cast.")
+                    && params.get("zone").is_some_and(|z| z == zone)
+                    && entry.action() == Some(crate::actions::ACTION_CAST)
+                    && self.permission_covers(
+                        entry,
+                        req.caster,
+                        req.object,
+                        *face_index,
+                        Some(cast_mode),
+                    ))
+                .then(|| {
+                    (
+                        (source, key.to_owned()),
+                        params.get("exileOnGraveyard").is_some_and(|v| v == true),
+                    )
+                })
+            })
+            .collect();
+        if routes.is_empty() {
+            return Ok(None);
+        }
+        if zone == "GRAVEYARD"
+            && cast_mode != "NORMAL"
+            && !self
+                .alternative_modes(
+                    req.caster,
+                    &crate::keywords::KeywordRegistry::with_all(),
+                    req.object,
+                    unbound_from(Zone::Graveyard),
+                )
+                .contains(&cast_mode.as_str())
+        {
+            return Ok(None);
+        }
+        // Reuse ordinary permission discovery, including self-casts,
+        // flashback, face choices and active grants from resolution.
+        let mut ordinary = self.clone();
+        for (key, _) in &routes {
+            ordinary.play.used_turn.insert(key.clone(), 1);
+        }
+        ordinary
+            .play
+            .hooks
+            .grants
+            .retain(|(g, _)| !g.exile_on_graveyard);
+        ordinary.refresh_rules()?;
+        let plain = crate::actions::priority_actions(&ordinary, req.caster).contains(
+            &ChoiceResponse::InitiateCast {
+                object: req.object,
+                face_index: *face_index,
+                cast_mode: cast_mode.clone(),
+            },
+        );
+        if routes.len() == 1 && !plain {
+            return Ok(routes.into_iter().next());
+        }
+        let mut labels = Vec::new();
+        if plain {
+            labels.push("Cast without using a limited permission".to_owned());
+        }
+        for (ordinal, ((source, _), redirect)) in routes.iter().enumerate() {
+            let rider = if *redirect {
+                " and exile instead of the graveyard"
+            } else {
+                ""
+            };
+            labels.push(format!(
+                "Use permission {} from permanent {}{rider}",
+                ordinal + 1,
+                source.get()
+            ));
+        }
+        let request = PendingChoiceRequest {
+            request_id: ctx.next_request_id(),
+            chooser: req.caster,
+            choice_type: ChoiceType::ChooseModes,
+            reason: ChoiceReason {
+                cr: "CR 601.3".into(),
+                source: Some(req.object),
+            },
+            min: 1,
+            max: 1,
+            hidden: false,
+            reveal_to: vec![],
+            default_on_timeout: ChoiceResponse::SelectModes { modes: vec![0] },
+            options: ChoiceOptions::Validator(ValidatorContract {
+                min: 1,
+                max: 1,
+                rule: ValidatorRule::Payload,
+            }),
+            payload: ChoicePayload::ChooseModes {
+                labels,
+                repeats_allowed: false,
+                mode_costs: vec![],
+            },
+        };
+        let response = ctx.ask(request.clone())?;
+        request.validate(&response).map_err(failure)?;
+        let ChoiceResponse::SelectModes { modes } = response else {
+            return Err(failure("expected a permission".into()));
+        };
+        match modes.as_slice() {
+            [0] if plain => Ok(None),
+            [index] => routes
+                .get(*index as usize - usize::from(plain))
+                .cloned()
+                .map(Some)
+                .ok_or_else(|| failure("invalid permission".into())),
+            _ => Err(failure("expected a single permission".into())),
+        }
+    }
+
+    /// CR 118.14, 601.3, 614.1a. A different permission may allow the
+    /// same spell without the exile replacement. Do not charge one
+    /// permission's price while using another's spending benefit.
+    fn cast_route(
+        &self,
+        req: &CastRequest,
+        ctx: &mut ChoiceContext<'_>,
+        nested: bool,
+    ) -> Result<(bool, Option<fineprint_dsl::effect::SpendAs>), Interrupt> {
+        use crate::choice::*;
+        let CastKind::Spell {
+            face_index,
+            cast_mode,
+        } = &req.kind
+        else {
+            return Ok((false, None));
+        };
+        if nested
+            || !self
+                .play
+                .hooks
+                .grants
+                .iter()
+                .any(|(g, d)| g.exile_on_graveyard && self.grant_supports_mode(req, g, d))
+        {
+            return Ok((false, self.cast_spending(req)));
+        }
+        let mut ordinary = self.clone();
+        ordinary
+            .play
+            .hooks
+            .grants
+            .retain(|(g, _)| !g.exile_on_graveyard);
+        let plain = ordinary.cast_candidates(req.caster).iter().any(|c| {
+            c.object == req.object && c.face_index == *face_index && c.cast_mode == *cast_mode
+        });
+        let mut marked = self.clone();
+        marked
+            .play
+            .hooks
+            .grants
+            .retain(|(g, _)| g.exile_on_graveyard);
+        if !plain {
+            return Ok((true, marked.cast_spending(req)));
+        }
+        if marked
+            .spell_face(req.object, *face_index, cast_mode)
+            .is_none_or(|f| !marked.castable(req, f))
+        {
+            return Ok((false, ordinary.cast_spending(req)));
+        }
+        let request = PendingChoiceRequest {
+            request_id: ctx.next_request_id(),
+            chooser: req.caster,
+            choice_type: ChoiceType::ChooseModes,
+            reason: ChoiceReason {
+                cr: "CR 601.3".into(),
+                source: Some(req.object),
+            },
+            min: 1,
+            max: 1,
+            hidden: false,
+            reveal_to: vec![],
+            default_on_timeout: ChoiceResponse::SelectModes { modes: vec![0] },
+            options: ChoiceOptions::Validator(ValidatorContract {
+                min: 1,
+                max: 1,
+                rule: ValidatorRule::Payload,
+            }),
+            payload: ChoicePayload::ChooseModes {
+                labels: vec![
+                    "Cast without the exile replacement".into(),
+                    "Cast with exile instead of the graveyard".into(),
+                ],
+                repeats_allowed: false,
+                mode_costs: vec![],
+            },
+        };
+        let response = ctx.ask(request.clone())?;
+        request.validate(&response).map_err(failure)?;
+        let ChoiceResponse::SelectModes { modes } = response else {
+            return Err(failure("expected a casting permission".into()));
+        };
+        Ok(if modes.first() == Some(&1) {
+            (true, marked.cast_spending(req))
+        } else {
+            (false, ordinary.cast_spending(req))
+        })
+    }
+
+    pub(super) fn cast_spending(
+        &self,
+        req: &CastRequest,
+    ) -> Option<fineprint_dsl::effect::SpendAs> {
+        use fineprint_dsl::effect::SpendAs;
+        if !matches!(req.kind, CastKind::Spell { .. }) {
+            return None;
+        }
+        if let Some((id, spending)) = self.play.spending
+            && id == req.object
+        {
+            return spending;
+        }
+        let mut best = None;
+        for (grant, expiry) in &self.play.hooks.grants {
+            if let Some(spending) = Self::grant_terms(grant).1
+                && self.grant_supports_mode(req, grant, expiry)
+            {
+                best = Some(spending);
+                if spending == SpendAs::AnyType {
+                    break;
+                }
+            }
+        }
+        best
+    }
+
+    // CR 305.1, 601.2a, 701.18b. A permission to cast a spell
+    // doesn't also authorize playing a land face. "During" delays
+    // the start of a permission until the next actual turn of the
+    // named player, including extra and shared turns.
+    fn may_use_play_grant(
+        &self,
+        grant: &crate::effects::PlayPermission,
+        expiry: &crate::effects::ExpiryHook,
+        land: bool,
+    ) -> bool {
+        // CR 406.3. Do not leak an unknown face through a list of
+        // available lands or spells after a face-down pile is shuffled.
+        if self
+            .zones
+            .object(grant.object)
+            .is_some_and(|o| o.face_down && o.zone == ZoneId::Exile)
+            && self
+                .play
+                .knowledge
+                .can_identify(&self.zones, grant.who, grant.object)
+                != Ok(true)
+        {
+            return false;
+        }
+        let mode = Self::grant_terms(grant).0;
+        if land
+            && matches!(
+                mode,
+                Some(
+                    "CAST_ONLY"
+                        | "CAST_DURING_NEXT_TURN"
+                        | "CAST_WITHOUT_PAYING"
+                        | "CAST_FREE_DURING_NEXT_TURN"
+                )
+            )
+        {
+            return false;
+        }
+        if !matches!(
+            mode,
+            Some(
+                "CAST_DURING_NEXT_TURN"
+                    | "PLAY_DURING_NEXT_TURN"
+                    | "CAST_FREE_DURING_NEXT_TURN"
+                    | "PLAY_FREE_DURING_NEXT_TURN"
+            )
+        ) {
+            return true;
+        }
+        let crate::effects::ExpiryHook::CleanupOfNextTurnOf { player, after_turn } = expiry else {
+            return false;
+        };
+        let turn = self.game.turn();
+        turn.turn_number() > *after_turn
+            && turn
+                .active_player()
+                .is_some_and(|active| crate::format::paired::allied(&self.game, active, *player))
+    }
+}
+
 impl ActionHost for World {
+    fn activation_has_tap(&self, c: &AbilityCandidate) -> bool {
+        self.activation(c.object, &c.ability_id)
+            .map_or(c.is_mana_ability && c.requires_tap_symbol, |a| {
+                a.cost.contains(&CostAST::TapSource)
+            })
+    }
     fn rule_set(&self) -> &RuleSet {
         &self.play.rules
     }
@@ -2002,6 +3600,15 @@ impl ActionHost for World {
         face_index: u32,
         cast_mode: Option<&str>,
     ) -> bool {
+        if entry.modification.kind == RuleKind::CastPermission
+            && entry
+                .modification
+                .params
+                .get("onlyMode")
+                .is_some_and(|mode| mode.as_str() != cast_mode)
+        {
+            return false;
+        }
         if !entry.modification.params.contains_key("objects") {
             return true;
         }
@@ -2060,9 +3667,12 @@ impl ActionHost for World {
             .contents(ZoneId::Hand(p))
             .into_iter()
             .map(|id| (id, Zone::Hand, None));
-        let grants = self.play.hooks.grants.iter().filter_map(|(grant, _)| {
+        let grants = self.play.hooks.grants.iter().filter_map(|(grant, expiry)| {
             let zone = self.zones.object(grant.object)?.zone;
-            (grant.who == p && zone != ZoneId::Hand(p)).then(|| {
+            (grant.who == p
+                && zone != ZoneId::Hand(p)
+                && self.may_use_play_grant(grant, expiry, true))
+            .then(|| {
                 (
                     grant.object,
                     super::environment::zone(zone.kind()),
@@ -2133,12 +3743,73 @@ impl ActionHost for World {
             } else {
                 "COMMAND"
             };
-            for mode in self.alternative_modes(&registry, object, Some(from)) {
+            for mode in self.alternative_modes(p, &registry, object, Some(from)) {
                 origins.push((object, zone, mode, permission.clone()));
             }
         }
+        // CR 113.6, 601.3. A source-specific permission is distinct
+        // from a resolved grant and cannot apply to a second card.
+        let mut self_cast = Vec::new();
         for object in self.zones.contents(ZoneId::Graveyard(p)) {
-            for rule in self.cost_rules(object, 0) {
+            let rules = self.cost_rules(object, 0);
+            for rule in &rules {
+                if Self::own_cast_permission(rule, "GRAVEYARD") {
+                    if let Some(mode) = rule.params.get("onlyMode") {
+                        // CR 118.8, 118.9. The attached price belongs
+                        // only to this permission, never to other casts.
+                        if let Some(price) = match mode.as_str() {
+                            Some("GRAVEYARD_ALTERNATIVE") => Some("GRAVEYARD_ALTERNATIVE"),
+                            Some("GRAVEYARD_ADDITIONAL")
+                                if self.face(object).is_some_and(|f| f.mana_cost.is_some()) =>
+                            {
+                                Some("GRAVEYARD_ADDITIONAL")
+                            }
+                            _ => None,
+                        } && rule.cost.as_ref().is_some_and(|cost| !cost.is_empty())
+                            && rules
+                                .iter()
+                                .filter(|r| {
+                                    Self::own_cast_permission(r, "GRAVEYARD")
+                                        && r.params.get("onlyMode") == Some(mode)
+                                })
+                                .count()
+                                == 1
+                        {
+                            origins.push((
+                                object,
+                                Zone::Graveyard,
+                                price,
+                                Some("OWN_GRAVEYARD".into()),
+                            ));
+                            continue;
+                        }
+                        // An explicit permission can name an otherwise
+                        // zone-bound alternative cost. Do not offer the
+                        // normal cost or a keyword the card lacks.
+                        if let Some(mode) = match mode.as_str() {
+                            Some("WARP") => Some("WARP"),
+                            Some("BLITZ") => Some("BLITZ"),
+                            _ => None,
+                        } && rules.iter().any(|r| {
+                            r.kind == RuleKind::AltCostGrant
+                                && r.params.get("keyword").is_some_and(|v| v == mode)
+                        }) {
+                            origins.push((
+                                object,
+                                Zone::Graveyard,
+                                mode,
+                                Some("OWN_GRAVEYARD".into()),
+                            ));
+                        }
+                    } else {
+                        self_cast.push((
+                            object,
+                            Zone::Graveyard,
+                            "NORMAL",
+                            Some("OWN_GRAVEYARD".into()),
+                        ));
+                    }
+                }
                 if rule.kind == fineprint_dsl::ability::RuleKind::PlayPermission
                     && rule.params.get("keyword").is_some_and(|k| k == "MAYHEM")
                 {
@@ -2177,6 +3848,16 @@ impl ActionHost for World {
             }
         }
         for object in self.zones.contents(ZoneId::Exile) {
+            if self
+                .zones
+                .object(object)
+                .is_some_and(|o| o.owner == p && !o.face_down)
+                && self.cost_rules(object, 0).iter().any(|r| {
+                    Self::own_cast_permission(r, "EXILE") && !r.params.contains_key("onlyMode")
+                })
+            {
+                self_cast.push((object, Zone::Exile, "NORMAL", Some("OWN_EXILE".into())));
+            }
             if self.prepared_cast_source(object, p).is_some() {
                 origins.push((object, Zone::Exile, "NORMAL", Some("PREPARED".into())));
             }
@@ -2211,16 +3892,47 @@ impl ActionHost for World {
                 list.push((object, Zone::Exile, kind.as_str(), Some(kind.clone())));
             }
         }
-        for (grant, _) in &self.play.hooks.grants {
+        for (grant, expiry) in &self.play.hooks.grants {
             if grant.who == p
+                && self.may_use_play_grant(grant, expiry, false)
                 && let Some(o) = self.zones.object(grant.object)
             {
-                general.push((
+                // CR 118.9a. A granted alternative price can't be
+                // combined with another one. Other permissions for
+                // this object may independently allow normal casting.
+                let free = Self::free_grant(grant);
+                let list = if free { &mut origins } else { &mut general };
+                list.push((
                     grant.object,
                     super::environment::zone(o.zone.kind()),
-                    "NORMAL",
+                    if free { "WITHOUT_PAYING" } else { "NORMAL" },
                     Some("PLAY_PERMISSION".into()),
                 ));
+            }
+        }
+        // CR 118.9a. A free cast from the hand or library is not an
+        // unrestricted permission to cast another face at normal cost.
+        for entry in self.play.rules.applying(RuleKind::CastPermission, p) {
+            let params = &entry.modification.params;
+            if !params
+                .get("onlyMode")
+                .is_some_and(|m| m == "WITHOUT_PAYING")
+                || !params.contains_key("usageKey")
+            {
+                continue;
+            }
+            let zone = match params.get("zone").and_then(serde_json::Value::as_str) {
+                Some("HAND") => Zone::Hand,
+                Some("LIBRARY") => Zone::Library,
+                _ => continue,
+            };
+            let cards = if zone == Zone::Hand {
+                self.zones.contents(ZoneId::Hand(p))
+            } else {
+                self.library_top_seen(p).into_iter().collect()
+            };
+            for object in cards {
+                origins.push((object, zone, "WITHOUT_PAYING", Some("LIMITED_FREE".into())));
             }
         }
         general.extend(
@@ -2230,9 +3942,10 @@ impl ActionHost for World {
         );
         // CR 118.9, 702.37c. A permission to cast the card allows its alternative
         // costs too, except one bound to a zone, which has its own permission.
+        general.extend(self_cast);
         for (object, zone, normal, permission) in general {
             origins.push((object, zone, normal, permission.clone()));
-            for mode in self.alternative_modes(&registry, object, unbound_from(zone)) {
+            for mode in self.alternative_modes(p, &registry, object, unbound_from(zone)) {
                 origins.push((object, zone, mode, permission.clone()));
             }
         }
@@ -2246,10 +3959,45 @@ impl ActionHost for World {
                 (0..=1).map(move |index| (object, zone, mode, permission.clone(), index))
             })
             .filter_map(|(object, zone, mode, own_permission, face_index)| {
-                if face_index != 0 && own_permission.as_deref() == Some("ADVENTURE") {
+                if face_index != 0
+                    && matches!(
+                        own_permission.as_deref(),
+                        Some("ADVENTURE" | "OWN_GRAVEYARD" | "OWN_EXILE")
+                    )
+                {
+                    return None;
+                }
+                if own_permission.as_deref() == Some("LIMITED_FREE")
+                    && !self
+                        .play
+                        .rules
+                        .applying(RuleKind::CastPermission, p)
+                        .any(|entry| {
+                            let params = &entry.modification.params;
+                            params.contains_key("usageKey")
+                                && params.get("onlyMode").is_some_and(|m| m == mode)
+                                && params.get("zone").is_some_and(|z| {
+                                    z == if zone == Zone::Hand {
+                                        "HAND"
+                                    } else {
+                                        "LIBRARY"
+                                    }
+                                })
+                                && self.permission_covers(entry, p, object, face_index, Some(mode))
+                        })
+                {
                     return None;
                 }
                 // CR 712.8c. A transformed cast is judged by the back face alone.
+                if mode == "ALTERNATIVE"
+                    && !self
+                        .cost_rules(object, face_index)
+                        .iter()
+                        .any(Self::printed_alternative)
+                    && self.granted_alternatives(p, object, face_index).is_empty()
+                {
+                    return None;
+                }
                 let f = self.spell_face(object, face_index, mode)?;
                 if f.abilities.iter().any(
                     |a| matches!(a,AbilityAST::Activated(a) if super::carnival::augment(&a.effect)),
@@ -2301,7 +4049,14 @@ impl ActionHost for World {
                                 && keyword(f, "OFFERING")
                                 && self.has_offering(&req))
                             || has_type(f, "Instant")
-                            || keyword(f, "Flash")),
+                            || keyword(f, "Flash")
+                            || self.own_flash(&req).iter().any(|rule| {
+                                rule.params.get("ifAdditional").is_none_or(|key| {
+                                    key.as_str().is_some_and(|k| {
+                                        self.offered_with_payment(&req, f, true, Some(k))
+                                    })
+                                })
+                            })),
                     own_permission,
                 })
             })
@@ -2316,7 +4071,9 @@ impl ActionHost for World {
                     .activation(object, &ability_id)
                     .is_none_or(|a| a.cost.contains(&CostAST::TapSource)),
                 ability_id,
-                zone: Zone::Battlefield,
+                zone: self.zones.object(object).map_or(Zone::Battlefield, |o| {
+                    super::environment::zone(o.zone.kind())
+                }),
                 timing: None,
                 limits: None,
                 uses_this_turn: 0,
@@ -2690,6 +4447,7 @@ impl World {
         choices: &mut ChoiceContext<'_>,
     ) -> Result<(), Interrupt> {
         let first = choices.next_request_id();
+        let mut revealed = std::collections::BTreeSet::new();
         for &object in cards {
             if !self.pregame(p).contains(&object) {
                 if choices.next_request_id() == first {
@@ -2707,11 +4465,39 @@ impl World {
             {
                 self.put_onto_battlefield(choices, p, object)?;
             } else {
+                // CR 103.6b. The card stays in the hand and may be
+                // selected only once. The delayed trigger keeps the
+                // original player even if the card later moves.
+                if !revealed.insert(object) {
+                    return Err(refused(
+                        choices,
+                        "an opening card can be revealed only once",
+                    ));
+                }
+                let pending = self
+                    .face(object)
+                    .into_iter()
+                    .flat_map(|f| &f.abilities)
+                    .filter_map(|a| match a {
+                        AbilityAST::Keyword(k) if k.keyword == "REVEAL_FROM_OPENING_HAND" => {
+                            Some(crate::support::opening_reveal(k))
+                        }
+                        _ => None,
+                    })
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(failure)?;
                 self.play
                     .knowledge
                     .reveal_to_all(&self.zones, object)
                     .map_err(|e| failure(format!("{e:?}")))?;
                 self.publish(Domain::CardRevealed { object });
+                for action in pending.into_iter().flatten() {
+                    self.play
+                        .hooks
+                        .flow
+                        .delayed
+                        .register(object, p, action, BTreeMap::new(), true);
+                }
             }
         }
         Ok(())

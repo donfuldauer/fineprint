@@ -2,18 +2,143 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
-activated = { (loyalty | costs) ~ ": " ~ (add_mana | instructions) ~ restriction* }
-loyalty = @{ signed | "0" }
-costs = { cost ~ (", " ~ cost)* }
-cost = _{ tap | untap | life_payment | discard | sacrifice | mana }
+activated = { (loyalty | choice_costs | costs) ~ ": " ~ (add_mana ~ &(". activate " | ". this ability costs " | "."? ~ EOI) | reversible_form | exile_grant | instructions) ~ restriction* }
+loyalty = @{ "-x" | signed | "0" }
+// CR 602.2b. Each option belongs to the same activation. Common
+// symbols are paid once; a tap repeated on both sides stays common.
+choice_costs = { (alternative_taps | ((!tap ~ mana ~ ", ")? ~ (tap ~ ", ")? ~ alternative_pair)) ~ &": " }
+alternative_taps = { mana ~ ", {t} or " ~ mana ~ ", {t}" }
+alternative_pair = { alternative_item ~ " or " ~ alternative_item }
+alternative_item = _{ life_payment | sacrifice | discard | mana }
+costs = { cost ~ (", " ~ cost)* ~ sacrifice_after_counters? }
+sacrifice_after_counters = { " and sacrifice it" }
+grant_payment = { ("sacrifice " | "tap " | "exile ") ~ "^" }
+detach_payment = { "unattach " ~ ("~" | "^") }
+cost = _{ detach_payment | grant_payment | tap | untap | exert_cost | tap_attachment | value_payment | common_payment | mana }
 tap = { "{t}" }
 untap = { "{q}" }
-life_payment = { "pay " ~ number ~ " life" }
-discard = { "discard a card" }
-sacrifice = { "sacrifice " ~ ("~" | article ~ permanent) }
+exert_cost = { "exert ~" }
+life_payment = { "pay " ~ (fractional_life | number ~ " life") }
+fractional_life = { portion ~ "your life, rounded " ~ rounding_word }
+discard = { "discard " ~ ("~" | "your hand" | "another card named ~" | payment_cards ~ " at random"?) }
+sacrifice = { "sacrifice " ~ ("~" | sacrifice_attachment | sacrifice_set | payment_object) }
+sacrifice_attachment = { "enchanted " ~ ("artifact" | "creature" | "land" | "permanent") }
+sacrifice_set = { ("all " ~ "other "? ~ (payment_types | types | qualified) ~ " you control") | ("half the " ~ (payment_types | types | qualified) ~ " you control, rounded " ~ ("up" | "down")) }
 mana = @{ ("{" ~ (ASCII_ALPHANUMERIC | "/")+ ~ "}")+ }
-add_mana = { "add " ~ ("{w}" | "{u}" | "{b}" | "{r}" | "{g}" | "{c}") }
-restriction = { ". activate " ~ (timing | limit | activate_if) }
-timing = { "only as a sorcery" | "only during your turn" | "only during combat" }
-limit = { "only once each turn" | "only once per turn" | "only once each game" }
-activate_if = { "only if " ~ condition }
+add_mana = { "add " ~ ("{w}" | "{u}" | "{b}" | "{r}" | "{g}" | "{c}")+ }
+mana_scaled = { (mana ~ (" or " ~ mana)? ~ multiplier) | ("an amount of " ~ mana ~ " equal to " ~ value_of) | ("x mana of any one color, where x is " ~ value_of) }
+flashback_set = { "each " ~ ("instant and sorcery" | "instant or sorcery" | "sorcery" | "instant") ~ " card" }
+flashback_grant = { (flashback_set | yard_target) ~ " in your graveyard gains flashback until end of turn. the flashback cost is equal to its mana cost" }
+// CR 106.6. Parse the complete qualifying sentence with the same
+// spending validator used by standalone and activated production.
+mana_terms = { (". spend this mana only to " | ". this mana can't be spent to " | ". when you spend this mana to cast " | ". if this mana is spent on " | ". if that mana is spent on " | ". if any of this mana is spent on " | ". if any of that mana is spent on ") ~ (!("." | "\"" | NEWLINE) ~ ANY)+ }
+mana_instruction = { "add " ~ (mana_scaled | (number ~ " " ~ mana) | mana ~ (" or " ~ mana)? | "one mana of any color" | number ~ (" mana of any one color" | " mana in any combination of colors")) ~ mana_terms? ~ (". until end of turn, you don't lose this mana as steps and phases end")? }
+activator_turn = { "only during their turn" | "only during their draw step" }
+activation_players = { ("any player" | "only your opponents" | "only ~'s owner" | "only the controller of the enchanted creature") ~ " may activate this ability" }
+// CR 602.2b. A cost adjustment is part of the same ability even if
+// the ability is granted, copied, or activated from outside play.
+intrinsic_direction = { "less" | "more" }
+intrinsic_attribute = { ", where x is the " ~ quality_term ~ " of the creature it targets" }
+intrinsic_each = { " for each " ~ ("color of " | (kind ~ " counter on ")) ~ "the creature it targets" }
+
+intrinsic_price = { "this ability costs {" ~ activation_amount ~ "} " ~ intrinsic_direction ~ " to activate" ~
+    (cost_target | intrinsic_attribute | intrinsic_each | (" " ~ static_during) |
+      " for each " ~ static_count | " if " ~ condition | ", where x is " ~ (power_aggregate | stat_value)) }
+restriction = { ". " ~ intrinsic_price | ". " ~ activation_players ~ ((" but " | " and ") ~ (activator_turn | timing))? | "."? ~ " activate " ~ (timing | limit | activate_grave | activate_if) ~ (" and " ~ (timing | limit | activate_grave | activate_if))? }
+timing = {
+    "only during your turn, before attackers are declared"
+    | "only during your upkeep" | "only during any upkeep step"
+    | "only during your draw step" | "only during an opponent's upkeep"
+    | "only during the declare attackers step"
+    | "only during the declare blockers step"
+    | "only during the end of combat step"
+    | "only as a sorcery" | "only as an instant" | "only during your turn" | "only during combat" | "only during an opponent's turn" | "only during your opponents' turns" }
+limit = { ("only " | "no more than ") ~ ("once" | "twice" | number ~ " times") ~ (" each turn" | " per turn" | " each game" | " per game")? }
+activate_grave = { "only if " ~ grave_test }
+activate_if = { "only if " ~ (power_total_test | condition) ~ (" or if " ~ (power_total_test | condition)){0,4} }
+
+grant_alternative = { ("once each turn, " | "once during each of your turns, ")? ~ "you may " ~ ((life_payment | energy_cost | evidence_cost | "pay " ~ mana) ~ " rather than pay the mana cost for " ~ ("a " | "an ")? ~ (spell_kind ~ " ")? ~ ("spells" | "spell") ~ " you cast" ~ grant_origin? ~ grant_unowned? ~ (alternative_quality | ", where x is that spell's mana value")? | "cast " ~ ("a " | "an ") ~ (spell_kind ~ " ")? ~ "spell by paying life equal to its mana value rather than paying its mana cost" | "cast " ~ (spell_kind ~ " ")? ~ "spells" ~ alternative_quality? ~ grant_origin? ~ " without paying their mana costs") }
+grant_unowned = { " that you don't own" }
+alternative_quality = { " with " ~ &"mana value " ~ stat_quality ~ (", where x is the number of " ~ kind ~ " counters on ~")? }
+grant_origin = { " from exile" | " from your hand" | " from your graveyard" }
+casting_cost = { grant_alternative | scaled_payment | additional_payment | alternative_payment | free_cast | cast_restriction }
+cast_restriction = { "cast " ~ ("~" | "this spell") ~ " only " ~ cast_window }
+cast_window = {
+    "during the declare attackers step and only if you've been attacked this step"
+    | "during the declare attackers step"
+    | "during the declare blockers step on an opponent's turn"
+    | "during the declare blockers step"
+    | "during combat before blockers are declared"
+    | "during combat after blockers are declared"
+    | "during combat on an opponent's turn"
+    | "during combat on your turn before blockers are declared"
+    | "during combat on your turn"
+    | "during combat"
+    | "during your declare attackers step"
+    | "during your end step"
+    | "during your upkeep"
+    | "during an opponent's upkeep"
+    | "during your turn"
+    | "during an opponent's turn, before attackers are declared"
+    | "during an opponent's turn after their upkeep step"
+    | "during an opponent's turn"
+    | "before combat or during combat before blockers are declared"
+    | "before the combat damage step"
+    | "before attackers are declared"
+    | "before blockers are declared"
+    | "after combat"
+    | "if you've cast another spell this turn"
+    | "if you've cast another " ~ spell_kind ~ " spell this turn"
+    | "if " ~ condition
+}
+scaled_payment = { "as an additional cost to cast " ~ ("this spell" | "~") ~ ", you may " ~ scaled_input ~ ". " ~ ("this spell" | "~") ~ " costs {" ~ integer ~ "} less to cast for each " ~ scaled_output ~ " this way" }
+scaled_input = { "sacrifice any number of " ~ qualified ~ "s"? | "tap any number of untapped " ~ qualified ~ "s"? ~ " you control" | "exile any number of " ~ (spell_kind ~ " ")? ~ "cards from your " ~ ("hand" | "graveyard") }
+scaled_output = { ("permanent" | "creature" | "artifact" | "land" | "enchantment") ~ (" sacrificed" | " tapped") | "card exiled" }
+additional_payment = { "as an additional cost to cast " ~ ("this spell" | "~") ~ ", " ~ cost_optional? ~ extra_payment ~ ((" and " ~ extra_payment) | fallback_payment)? }
+fallback_payment = { " or " ~ extra_payment }
+free_cast = { "if " ~ (leader_available | condition) ~ ", you may cast " ~ ("~" | "this spell") ~ " without paying its mana cost" }
+leader_available = { "you control a leader" }
+alternative_payment = { intervening? ~ "you may " ~ extra_payment ~ (" and " ~ extra_payment)? ~ " rather than pay " ~ ("this spell" | "~") ~ "'s mana cost" }
+cost_optional = { "you may " }
+value_payment = { ("exile " ~ value_card ~ (" from your hand" | " from your graveyard")) | ("discard " ~ value_card) }
+value_card = { ("a " | "an ") ~ (spell_kind ~ " ")? ~ "card with mana value " ~ number }
+extra_payment = _{ value_payment | common_payment | "pay " ~ mana }
+
+blight_payment = { "blight " ~ number }
+mill_payment = { "mill " ~ quantity ~ " card" ~ "s"? }
+equipment_terms = { SOI ~ restriction+ ~ EOI }
+keyword_payments = { SOI ~ keyword_payment ~ (", " ~ keyword_payment)* ~ EOI }
+keyword_payment = _{ mana | sacrifice | discard | exile_cost | tap_cost | life_payment | energy_cost | evidence_cost | return_cost | reveal_cost | blight_payment | mill_payment }
+common_payment = _{ behold_cost | blight_payment | mill_payment | life_payment | discard | sacrifice | energy_cost | evidence_cost | forage_cost | waterbend_cost | all_source_counters | counters_cost | selected_counter_cost | tap_cost | exile_cost | library_cost | return_cost | reveal_cost }
+payment_cards = { (another_card ~ " " | quantity ~ " " ~ "other "?) ~ (spell_kind ~ " ")? ~ "card" ~ "s"? ~ (" or " ~ spell_kind ~ " card" ~ "s"?)? }
+// Keep "or pay" and other payment verbs out of the subtype list.
+another_card = { "another" }
+payment_or = { qualified ~ " or " ~ ("an " | "a " | "another ") ~ qualified }
+payment_object = { (article | number ~ " " ~ "other "?) ~ (payment_or | qualified ~ &fallback_verb | payment_types | types | qualified) ~ "s"? ~ quality? }
+fallback_verb = _{ " or " ~ ("blight " | "mill " | "pay " | "discard " | "sacrifice " | "collect evidence " | "forage" | "waterbend " | "remove " | "put " | "tap " | "exile " | "return " | "reveal ") }
+energy_cost = { "pay " ~ ("{e}"+ | number ~ " {e}") }
+evidence_cost = { "collect evidence " ~ integer }
+forage_cost = { "forage" }
+waterbend_cost = { "waterbend " ~ mana }
+all_source_counters = { "remove " ~ all_counters ~ " from ~" }
+counters_cost = { ("remove " ~ counter ~ " from " | "put " ~ counter ~ " on ") ~ ("~" | payment_object ~ " you control") }
+selected_counter_cost = { "remove " ~ quantity ~ " " ~ (kind ~ " " ~ &"counter")? ~ "counter" ~ "s"? ~ " from " ~ ("~" | ("among " ~ qualified | payment_object) ~ " you control") }
+payment_types = { qualified ~ (", " ~ !"and/or " ~ qualified){0,5} ~ (", and/or " | " and/or ") ~ qualified }
+tap_attachment = { "tap enchanted " ~ ("land" | "creature" | "permanent" | "artifact") }
+tap_cost = { "tap " ~ (article | number ~ " ") ~ ("other ")? ~ "untapped " ~ (payment_types | types | qualified) ~ "s"? ~ " you control" ~ quality? }
+top_library = { "the top " ~ (number ~ " cards" | "card") ~ " of your library" }
+top_graveyard = { "the top " ~ (spell_kind ~ " ")? ~ "card of your graveyard" }
+library_payment_destination = _{ " on top of " | " on the bottom of " }
+library_cost = { "put " ~ ("~" ~ ((" from your graveyard" | " from your hand") ~ library_payment_destination ~ "your library" | library_payment_destination ~ "its owner's library") | ("a " | "an ") ~ (spell_kind ~ " ")? ~ "card from your " ~ ("hand" | "graveyard") ~ library_payment_destination ~ "your library") }
+exile_cost = { "exile " ~ (top_library | top_graveyard | "~" ~ (" from your graveyard" | " from your hand")? | payment_cards ~ (" from your graveyard" | " from your hand") | payment_object ~ " you control") }
+return_cost = { "return " ~ ("~" ~ " to its owner's hand" | payment_object ~ " you control to " ~ ("its owner's hand" | "their owner's hand" | "their owners' hands")) }
+behold_object = { "behold " ~ ("an " | "a ") ~ qualified }
+behold_cost = { behold_object ~ " and exile it"? }
+reveal_cost = { "reveal " ~ ("your hand" | ("~" | payment_cards) ~ " from your hand") }
+
+// CR 611.2. A one-use rule and a duration may apply together.
+counter_guard = { ((&"target " ~ spell_target) | ("the next " ~ next_spell ~ " you cast" ~ price_turn?) | (!"~" ~ spells ~ " you cast" ~ price_turn)) ~ " can't be countered" }
+temporary_price = { ("the next " ~ next_spell ~ (" you cast" | " " ~ player ~ " casts") ~ price_turn? ~ " costs " | !"~" ~ spells ~ (" you cast" | " " ~ player ~ " casts") ~ price_turn ~ " cost ") ~ "{" ~ price_symbols ~ "} " ~ direction ~ " to cast" ~ price_value? }
+next_spell = { (spell_kind ~ " ")? ~ "spell" }
+price_turn = { " this turn" }
+price_value = { ", where x is " ~ ("~'s power" | stat_value) ~ " as this ability resolves" }

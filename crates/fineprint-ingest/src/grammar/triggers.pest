@@ -2,15 +2,232 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
-trigger = { (event | phase) ~ ", " ~ intervening? }
-event = { ("when " | "whenever ") ~ event_subject ~ " " ~ event_verb }
-event_subject = { "~" | (article | batch) ~ permanent ~ "s"? ~ controller? }
+source_damage = { when_word ~ "a source" ~ (" you control" | " an opponent controls")? ~ " other than ~"? ~ " deals " ~ (number ~ " or more ")? ~ ("combat " | "noncombat ")? ~ "damage" ~ (" to " ~ ("a player" | "an opponent" | "you" | "~" | "a creature"))? }
+trigger = { (state_trigger | source_damage | variant_event | zone_event | forced_discard | passive_activation | player_event | event | phase | counter_event) ~ trigger_timing? ~ trigger_source_check? ~ trigger_zone? ~ ", " ~ intervening? }
+// CR 603.2, 614.12. These refer to the spell on the stack. Do
+// not put counters on the spell or wait for a permanent to enter.
+cast_entry = { ("that creature" | "it") ~ " enters" ~ " the battlefield"? ~ (" tapped" ~ (" and"? ~ cast_marks)? | cast_marks) }
+cast_marks = _{ " with " ~ incoming_counter ~ (", " ~ !"and " ~ next_mark){0,6} ~ ((", and " | " and ") ~ next_mark)? ~ " on it" }
+next_mark = { (quantity ~ " ")? ~ "additional "? ~ kind ~ " counter" ~ "s"? }
+trigger_source_check = { " while " ~ (("~ " ~ ("is tapped" | "is untapped" | &"has " ~ source_counter)) | power_total_test | controls_test) }
+trigger_zone = { " while ~ is in your graveyard" }
+trigger_timing = { " during " ~ ("combat" | "your main phase" | "your turn" | "an opponent's turn" | "each opponent's turn") }
+state_trigger = { "when " ~ &("you control " | "you have " | "~ has " | "you don't control " | "there are " | "a player has " | "an opponent has " | "an opponent controls ") ~ condition }
+when_word = _{ "when " | "whenever " }
+designation_change = { "~ becomes level 2" | "~ becomes level 3" | "~ becomes monstrous" | "you become the monarch" | "you take the initiative" | "the ring tempts you" | "day becomes night or night becomes day" | "night becomes day or day becomes night" | "day becomes night" | "night becomes day" }
+variant_event = { when_word ~ ("the creature ~ haunts dies" | designation_change | "you unlock this door" | "you fully unlock a room" | "chaos ensues" | "you set ~ in motion" | "you crank ~" | "you encounter ~" | "you planeswalk to ~" | "you travel to ~") }
+event = { when_word ~ event_subject ~ chosen_subject? ~ " " ~ event_verb }
+chosen_subject = { " of the chosen " ~ ("type" | "color") ~ controller? }
+event_subject = { "~ or equipped creature" | "~ or enchanted creature" | "your leader" | "your commander" | ("~ or another " ~ trigger_kind ~ controller? ~ (!chosen_quality ~ quality)?) | "~" | ("enchanted " ~ ("creature" | "land" | "permanent" | "artifact" | "enchantment" | "island" | "swamp" | "plains" | "forest" | "mountain")) | "equipped creature" | (article | batch) ~ trigger_kind ~ controller? ~ (!chosen_quality ~ quality)? }
+trigger_kind = _{ (trigger_color_pair | (qualified ~ " and/or " ~ qualified) | types | qualified | permanent) ~ "s"? }
+trigger_color_pair = @{ color ~ " or " ~ color ~ " " ~ qualified }
 article = { "a " | "an " | "another " }
 batch = { "one or more " ~ "other "? }
-event_verb = { ("enter" ~ "s"? ~ " the battlefield"?) | "dies" | "die" | ("attack" ~ "s"?) | ("block" ~ "s"?) | ("leave" ~ "s"? ~ " the battlefield") }
-phase = { "at the beginning of " ~ whose ~ step }
-whose = { "your " | "each " | "each opponent's " }
-step = { "upkeep" | "draw step" | "end step" | "combat" }
-intervening = { "if " ~ condition ~ ", " }
-condition = { "you control " ~ article ~ permanent }
-delayed = { "at the beginning of the next end step, " ~ effect }
+combatant = @{ ("a " | "an " | "one or more ") ~ (shared_modifiers | qualified) ~ quality? }
+event_verb = {
+    ("enter" ~ "s"? ~ " the battlefield"? ~ (" from a graveyard" | " from your graveyard" | " from an opponent's graveyard" | " from your hand" | " from your library" | " from exile" | " untapped" | " tapped")? ~ entry_controller?) | "dies" | "die"
+    | ("dealt damage by ~ this turn " ~ ("dies" | "die"))
+    | (("is " | "are ") ~ (("put into " ~ ("an opponent's" | "your" | "a") ~ " graveyard" ~ " from the battlefield"?) | "exiled from the battlefield"))
+    | (("is " | "are ") ~ "returned to " ~ ("your hand" | "an opponent's hand" | "its owner's hand" | "their owners' hands") ~ " from the battlefield"?)
+    | "exploits a creature"
+    | ("and at least " ~ number ~ " other creatures attack")
+    | ("attack" ~ "s"? ~ (" alone" | " and isn't blocked" | " for the first time each turn" | " a player alone" | " an opponent alone" | " a battle" | " a luminary" | " a player" | " an opponent" | " one of your opponents" ~ " or a luminary an opponent controls"? | " you or a luminary you control" | " you" | " while saddled" | " while " ~ controls_test)?)
+    | ("block" ~ "s"? ~ (" " ~ combatant)?) | ("leave" ~ "s"? ~ " the battlefield" ~ " without dying"?)
+    | ("deal" ~ "s"? ~ (" combat" | " noncombat")? ~ " damage" ~ ( " to one or more players" | " to one or more opponents" | " to one of your opponents" | " to a player" ~ (" or luminary" | " or battle")? | " to an opponent" | " to you" | " to a creature" | " to a luminary" | " to a battle")?)
+    | ("become" ~ "s"? ~ (" tapped" | " untapped" | " blocked" ~ (" by " ~ combatant)? | " the target of a spell" ~ " or ability"? ~ (" you control" ~ " for the first time each turn"? | " an opponent controls")? | " unattached"
+        | (" attached to " ~ ("~" | "you" | "a player" | "an opponent" | ("a creature" | "a permanent" | "a land" | "an artifact") ~ (" you control" | " you don't control" | " an opponent controls")?))))
+    | (("is " | "are ") ~ ("turned face up" | "dealt " ~ ("combat " | "noncombat ")? ~ "damage" | "sacrificed" | "destroyed"))
+    | ("phase" ~ "s"? ~ (" in" | " out")) | ("specialize" ~ "s"?) | ("transform" ~ "s"? ~ " into ~"?) | (("mutate" | "explore") ~ "s"?)
+}
+entry_controller = { " under your control" | " under an opponent's control" }
+counter_event = { when_word ~ (
+    ("one or more " ~ optional_counter_mark ~ "counters are " ~ ("put on " | "removed from "))
+    | (counter_actor ~ " one or more " ~ optional_counter_mark ~ "counters " ~ ("on " | "from "))
+    | ("the last " ~ counter_mark ~ " counter is removed from ")
+    | ("the " ~ placement_index ~ " " ~ counter_mark ~ " counter is put on ")
+    | (("a " | "an ") ~ individual_mark ~ "counter is " ~ ("put on " | "removed from "))
+    | (counter_actor ~ (" a " | " an ") ~ individual_mark ~ "counter " ~ ("on " | "from "))
+) ~ event_subject ~ " while it's exiled"? }
+placement_index = @{ "first" | "second" | "third" | "fourth" | "fifth" | "sixth" | "seventh" | "eighth" | "ninth" | "tenth" | "eleventh" | "twelfth" }
+counter_actor = { "you put" | "you remove" | "an opponent puts" | "an opponent removes" | "a player puts" | "a player removes" }
+individual_mark = _{ (counter_mark ~ " " ~ &"counter ")? }
+optional_counter_mark = _{ (counter_mark ~ " " ~ &"counters")? }
+counter_mark = @{ kind }
+zone_event = { when_word ~ (("~" | card_subject) ~ " " ~ (("is" | "are") ~ " put into " ~ yard ~ " from " ~ origin | "leave" ~ "s"? ~ " " ~ yard)) }
+card_subject = { ("a " | "an " | "another " | "one or more ") ~ (library_filter ~ " ")? ~ "card" ~ "s"? }
+yard = { "your graveyard" | "a graveyard" | "an opponent's graveyard" }
+origin = { "anywhere" | "the battlefield" | "your library" | "your hand" | "the stack" }
+forced_discard = { when_word ~ "a spell or ability an opponent controls causes you to discard " ~ ("~" | "a card") }
+player_event = { when_word ~ actor ~ (" " | &"'re ") ~ player_action }
+attacking_group = { trigger_kind ~ quality? }
+actor = { "you" | "an opponent" | "a player" | "enchanted player" }
+ordinal = { ("your " | "their ") ~ ("first" | "second" | "third" | "fourth" | "fifth" | "sixth") }
+activated_event_source = @{ trigger_kind }
+attached_activation = { "enchanted creature" | "equipped creature" | "enchanted artifact" | "enchanted luminary" | "enchanted land" | "enchanted permanent" }
+passive_activation = { when_word ~ ("an ability" | "a loyalty ability") ~ " of " ~ attached_activation ~ " is activated" }
+activation_condition = { "it isn't a mana ability" | "life was paid to activate it" | "one or more permanents were sacrificed to activate it" }
+// CR 115.9. Keep this noun independent of the casting subject.
+announcement_recipient = _{ " that targets " ~ "only "? ~ (
+    ("a single " ~ ("creature" | "permanent" | "nonland permanent") ~ (" you control" | " you don't control" | " an opponent controls")?)
+    | "you or a creature you control" | "you or a permanent you control"
+    | "an opponent or a creature an opponent controls" | "an opponent or a permanent an opponent controls"
+    | "a creature or player" | "a creature or a player" | "a player" | "an opponent" | "you" | "~"
+    | ("a creature" | "a permanent" | "an artifact" | "an enchantment" | "a land" | "a luminary" | "a battle") ~
+        (" you control" | " you don't control" | " an opponent controls")?) }
+player_action = {
+    ("tap" ~ "s"? ~ " " ~ ("~" | "enchanted land" | (("a " | "an ") ~ trigger_kind)) ~ " for mana")
+    | ("get" ~ "s"? ~ " one or more " ~ counter_resource)
+    | (("shuffle" ~ "s"? | "search" ~ "es"?) ~ " " ~ ("a library" | "their library" | "your library"))
+    | ("complete" ~ "s"? ~ " a dungeon") | ("proliferate" ~ "s"?)
+    | ("play" ~ "s"? ~ (" a land" | " a card" | " " ~ ("a " | "an ") ~ played_land) ~ (" from " ~ ("exile" | "your hand" | "a graveyard" | "your graveyard" | "anywhere other than your hand"))?)
+    | ("activate" ~ "s"? ~ (" a mana ability" | " an exhaust ability" ~ " that isn't a mana ability"? | " a boast ability" ~ " that isn't a mana ability"? | (" a loyalty ability" | " an ability") ~ (" of " ~ attached_activation | (" of a " | " of an ") ~ activated_event_source ~ (" on the battlefield" | " they control" | " you control")?)? ~ (" that isn't a mana ability" | announcement_recipient)?))
+    | ("roll" ~ "s"? ~ (" a die's highest natural result" | " a die" | " one or more dice" | " to visit your venues" | " a " ~ "natural "? ~ ASCII_DIGIT+)) | (("win" | "lose") ~ "s"? ~ " a coin flip") | ("flip" ~ "s"? ~ " a coin")
+    | (("is " | "are " | "'re ") ~ "dealt " ~ ("combat " | "noncombat ")? ~ "damage") | ("put" ~ "s"? ~ " a sticker on " ~ event_subject) | ("exert" ~ "s"? ~ " " ~ event_subject) | ("face" ~ "s"? ~ " a dilemma") | ("commit" ~ "s"? ~ " a crime") | ("expend" ~ "s"? ~ " " ~ number)
+    | ("gain" ~ "s"? ~ " life" ~ " for the first time each turn"?) | ("lose" ~ "s"? ~ " life" ~ " for the first time each turn"?) | ("draw" ~ "s"? ~ (" a card" ~ (" except the first one " ~ ("you draw in each of your" | "they draw in each of their") ~ " draw steps")? | " " ~ ordinal ~ " card each turn"))
+    | (("cycle or discard" | "cycles or discards" | "discard" ~ "s"?) ~ " " ~ (card_subject | "~"))
+    | (("copy" | "copies") ~ " " ~ ("a " | "an ") ~ (spell_kind ~ " ")? ~ "spell" ~ (" with " ~ stat_quality)?)
+    | ("cast" ~ "s"? ~ " " ~ ("~" | "your leader" | "your commander" | "a kicked spell" | "a spell using teamwork" | "a spell other than " ~ ("your" | "their") ~ " first spell each turn" | ordinal ~ " " ~ (spell_kind ~ " ")? ~ "spell" ~ (" with " ~ printed_symbol)? ~ (" each turn" | " in a turn" | " during each opponent's turn") | ("a " | "an ") ~ (spell_kind ~ " ")? ~ "spell" ~ (" for its " ~ ASCII_ALPHA+ ~ " cost" | (" that's both " ~ color ~ " and " ~ color) | " of the chosen color" | " of the chosen type" | " you don't own" | (" with " ~ (printed_symbol | stat_quality | word)) | (" that has " ~ ("an adventure" | word)) | announcement_recipient)? ~ (" from " ~ ("exile" | "a graveyard" | "your graveyard" | "your hand" | "anywhere other than your hand"))?))
+    | ("cycle" ~ "s"? ~ " " ~ (card_subject | "~")) | (("mill" | "seek" | "conjure") ~ "s"? ~ " " ~ card_subject)
+    | ("sacrifice" ~ "s"? ~ " " ~ event_subject) | ("attack" ~ "s"? ~ (((" a player" | " an opponent" | " you and/or luminaries you control" | " you and/or a luminary you control" | " you" | " a luminary you control" | " enchanted player" | " one of your opponents" | " one or more of your opponents") ~ (" with " ~ number ~ " or more " ~ attacking_group)?) | (" with " ~ number ~ " or more " ~ attacking_group) | " with your leader" | " with your commander" | (" while " ~ power_total_test))?) | ("create" ~ "s"? ~ (" a token" | " one or more tokens" ~ " for the first time each turn"? | (" a " | " an ") ~ created_token ~ " token" | " one or more " ~ created_token ~ " tokens"))
+    | "scry" | "scries" | ("surveil" ~ "s"?)
+}
+phase = { ("at the beginning of " ~ (host_step | post_step | combat_turn | whose ~ step)) | "at end of combat" ~ (" on your turn" | " on each opponent's turn")? }
+host_step = { "the " ~ step ~ " of enchanted " ~ ("creature" | "permanent" | "land" | "artifact" | "enchantment") ~ "'s controller" }
+post_step = { "each of your postcombat main phases" | "each of your second main phases" }
+combat_turn = { "combat on " ~ ("your turn" | "each turn" | "each opponent's turn") }
+whose = { "your " | "enchanted player's " | "each opponent's " | "each player's " | "each " | "the " }
+step = { "upkeep" | "draw step" | "end step" | "combat" | "first main phase" | "precombat main phase" | "second main phase" | "postcombat main phase" | "end of combat step" }
+intervening = { "if " ~ (activation_condition | entry_alternative | combat_record | event_object_test | event_turn_test | event_player_test | tribute_test | spent_test | power_total_test | grave_intervening | previous_type | caster_test | condition) ~ ", " }
+combat_record = { "~ " ~ ("attacked or blocked" | "attacked" | "blocked" | "didn't attack or block" | "didn't attack" | "didn't block") ~ " this " ~ ("turn" | "combat") }
+event_object_test = { (("it's " | "it is ") ~ ("not a token" | "on the battlefield" | permanent_state))
+    | ("it " ~ &"has " ~ source_counter)
+    | (("it" | "that creature") ~ " entered this turn")
+    | ((("it was cast" ~ !" using teamwork") | "it wasn't cast" | "it was not cast") ~ cast_source?) }
+event_turn_test = { "it's not their turn" | "it isn't their turn" | "it's their turn" }
+event_player_test = { ("defending player " | "that player " | "that opponent ") ~ (
+    ("controls " ~ ("no " | "a " | "an ") ~ trigger_kind ~ quality?)
+    | "controls more lands than you" | "controls more creatures than you" | "has more cards in hand than you"
+    | ("has " ~ (comparison | "no") ~ (" life" | " card" ~ "s"? ~ (" in hand" | " in their hand" | " in their graveyard" | " in their library"))) | "is poisoned"
+) }
+tribute_test = { "tribute was paid" | "tribute wasn't paid" }
+spent_symbols = @{ ("{" ~ ("w" | "u" | "b" | "r" | "g" | "c") ~ "}"){1,32} }
+spent_test = { paid_mana ~ " was spent to cast " ~ ("it" | "~") }
+spent_runtime = { mana_origin ~ " was spent to activate this ability" | paid_mana ~ " was spent to cast " ~ ("that spell" | "~") }
+mana_origin = { (guard_amount ~ " ")? ~ "mana from " ~ ("a treasure" | "a creature" | "creatures" | "treasures") }
+paid_mana = _{ mana_origin | "no colored mana" | "no mana" | spent_symbols | color ~ " mana"
+    | (("at least " ~ number) | comparison) ~ (" " ~ color ~ " mana" | " mana" ~ " of the same color"?) }
+power_total_test = { "creatures you control have total power " ~ number ~ " or greater" }
+grave_test = { "~ is in your graveyard" }
+grave_intervening = { grave_test ~ (" or on the battlefield" | " and " ~ (turn_test | player_test | controls_test))? }
+previous_type = { ("~" | "it" | "that creature") ~ " was " ~ permanent_state }
+appearance = _{ "equipped" | "enchanted" | "modified" | color ~ (" or " ~ color)? }
+permanent_state = { appearance | "attacking or blocking" | "attacking" | "blocking" | "tapped" | "untapped" | "legendary" | ("a " | "an ") ~ trigger_kind }
+caster_test = { ("you cast " | "you didn't cast " | "you did not cast ") ~ ("it" | "~") ~ (" from your hand" | " from your graveyard" | " from exile")? }
+field_or_yard = { "you control " ~ ("a " | "an ") ~ qualified ~ " or there is " ~ ("a " | "an ") ~ qualified ~ " card in your graveyard" }
+field_presence = { ((("there is " | "there's ") ~ article | "there are " ~ guard_amount ~ " ") ~ field_group ~ " on the battlefield")
+    | (article ~ field_group ~ " is on the battlefield")
+    | (guard_amount ~ " " ~ field_group ~ " are on the battlefield") }
+field_group = { trigger_kind ~ quality? }
+empty_field = { ("there are no " ~ trigger_kind ~ " on the battlefield") | ("no " ~ trigger_kind ~ " are on the battlefield") }
+attack_power = { "you attacked with creatures with total power " ~ number ~ " or greater this combat" }
+condition = { condition_atom ~ (condition_operator ~ condition_atom){0,7} }
+condition_operator = { " and " | " or " }
+cast_origin = { "~ was cast" ~ cast_source }
+cast_source = _{ " from " ~ ("your graveyard" | "a graveyard" | "your hand" | "anywhere other than your hand" | "exile" | "a library" | "the command zone") }
+starter_test = { "you " ~ ("weren't" | "were not" | "were") ~ " the starting player" }
+starting_life = { ("your life total is " ~ ("less than or equal to " | "greater than or equal to " | "less than " | "greater than " | "equal to " | "at least ") ~ "half "? ~ "your starting life total")
+    | ("you have at least " ~ number ~ " life more than your starting life total") }
+evidence_test = { "evidence was collected" | "evidence wasn't collected" }
+sacrifice_quality_test = { ("a " | "an ") ~ qualified ~ " was sacrificed this way" }
+beheld_test = { ("a " | "an ") ~ qualified ~ " was beheld" }
+day_condition = { ("it's " | "it is ") ~ ("day" | "night" | "neither day nor night") }
+dilemma_test = { ("you faced" | "you've faced") ~ " a dilemma this turn" }
+attacking_test = { (article | guard_amount ~ " ") ~ attacking_group ~ (" is attacking" | " are attacking") ~ " you"? }
+condition_atom = _{ sacrifice_quality_test | evidence_test | attacking_test | dilemma_test | day_condition | beheld_test | source_stat_test | attached_tap_test | starter_test | starting_life | player_history | personal_history | cast_pair | cast_origin | entered_history | opponent_resource | quantified_history | owned_exile | attack_size | zone_count | resource_test | control_pair | attack_power | empty_field | field_presence | field_or_yard | full_party | counter_on_test | shared_name_test | distinct_test | player_fact | opponent_more | speed_test | static_threshold | controls_test | typed_hand | player_test | source_test | turn_test | history_test | printed_alternative_test | cost_test }
+control_pair = { "you control " ~ ("a " | "an ") ~ qualified ~ condition_operator ~ ("a " | "an ") ~ qualified }
+guard_amount = { ("at least " | "fewer than " | "more than " | "less than " | "exactly ") ~ number | comparison | "no" }
+entry_noun = { trigger_kind ~ quality? }
+entered_history = {
+    "you had " ~ (guard_amount ~ " " | article) ~ entry_noun ~ " enter" ~ " the battlefield"? ~ " under your control this turn"
+    | (guard_amount ~ " " | article) ~ entry_noun ~ " entered" ~ " the battlefield"? ~ (" under your control" | " under an opponent's control")? ~ " this turn"
+}
+opponent_resource = {
+    "no opponent has more life than that player"
+    |     "you have " ~ guard_amount ~ " opponent" ~ "s"?
+    | ("a player has " | "an opponent has ") ~ guard_amount ~ (" life" | " card" ~ "s"? ~ (" in hand" | " in their hand" | " in their graveyard"))
+    | "an opponent has more " ~ ("life" | "cards in hand" | "cards in their graveyard") ~ " than you"
+    | "you have more " ~ ("life" | "cards in hand" | "cards in your graveyard") ~ " than each opponent"
+    | "you have fewer " ~ ("cards in hand" | "cards in your graveyard") ~ " than an opponent"
+    | "you have less life than an opponent"
+}
+resource_test = { ("your library" | "your hand" | "your graveyard") ~ (" is empty" | (" has " ~ guard_amount ~ " card" ~ "s"? ~ " in it"?)) }
+zone_count = {
+    ("there's " | "there " ~ ("is " | "are ") | "you have ") ~ (article | guard_amount ~ " ") ~ (yard_family ~ " ")? ~ "card" ~ "s"? ~ " in " ~ ("your graveyard" | "all graveyards" | "your opponents' graveyards")
+    | guard_amount ~ " " ~ (yard_family ~ " ")? ~ "card" ~ "s"? ~ (" is in " | " are in ") ~ ("your graveyard" | "all graveyards" | "your opponents' graveyards")
+}
+quantified_history = {
+    (("you " | "you've " | "you have " | "an opponent " | "an opponent has ") ~ "sacrificed " ~ (guard_amount ~ " " | article) ~ qualified ~ " this turn")
+    | ("an opponent cast " | "you cast " | "you've cast " | "you have cast " | "you haven't cast " | "you didn't cast " | "you have not cast ") ~ (guard_amount ~ " " | article) ~ (spell_kind ~ " ")? ~ "spell" ~ "s"? ~ " this turn"
+    | (guard_amount ~ " " | article) ~ ("nontoken " | "token ")? ~ "creature" ~ "s"? ~ " died" ~ (" under your control" | " under an opponent's control")? ~ " this turn"
+}
+shared_name_test = { "you control " ~ guard_amount ~ " " ~ ("lands" | "creatures" | "artifacts" | "enchantments" | "permanents") ~ " with the same name" }
+distinct_test = { "you control " ~ guard_amount ~ " " ~ qualified ~ " with different " ~ ("powers" | "toughnesses" | "mana values" | "names") }
+player_fact = { "an opponent was dealt damage this turn" | "you haven't cast a spell from your hand this turn" | "you didn't cast a spell this turn"
+    | "there is no monarch" | "an opponent is poisoned" | ("an opponent has " ~ comparison ~ " poison counters")
+    | "a nonland permanent left the battlefield this turn or a spell was warped this turn"
+    | "a card left your graveyard this turn" | "a creature died under your control this turn"
+    | "you have the city's blessing" | "you have an enduring story" | "you've completed a dungeon" | "you have completed a dungeon" | "you've committed a crime this turn" | "you committed a crime this turn" | "you gained or lost life this turn" | "a permanent you controlled left the battlefield this turn" | "a permanent left the battlefield under your control this turn" | "you descended this turn" |
+    "you're the monarch" | "you are the monarch" | "you have the initiative"
+    | "you control " ~ ("a " | "your ") ~ ("leader" | "commander") }
+opponent_more = {
+    "an opponent controls " ~ ("at least " ~ number ~ " ")? ~ "more " ~ comparison_objects ~ " than you"
+    | "you control more " ~ comparison_objects ~ " than each opponent"
+    | "you control fewer " ~ comparison_objects ~ " than an opponent"
+}
+comparison_objects = { "lands" | "creatures" | "artifacts" }
+speed_test = { "you have max speed" }
+turn_test = {
+    "it's the first combat phase of the turn" | "it's your main phase" | "it's your turn" | "it's not your turn" | "it isn't your turn"
+    | "you attacked this turn" | "you didn't attack this turn" | "you haven't attacked this turn" | "you didn't attack with a creature this turn" | "you haven't attacked with a creature this turn"
+    | "no spells were cast last turn" | "a player cast two or more spells last turn"
+}
+cast_pair = { ("you cast " | "you've cast " | "you have cast ") ~ "both " ~ ("a " | "an ") ~ spell_kind ~ " spell and " ~ ("a " | "an ") ~ spell_kind ~ " spell this turn" }
+player_history = {
+    ("an opponent " | "a player ") ~ (("lost " | "gained ") ~ (guard_amount ~ " ")? ~ "life" | "drew " ~ guard_amount ~ " card" ~ "s"?) ~ (" this turn" | " last turn")
+}
+personal_history = {
+    ("you " ~ (("lost " | "gained ") ~ (guard_amount ~ " ")? ~ "life"
+        | "drew " ~ (guard_amount ~ " " | article) ~ "card" ~ "s"?
+        | "cast " ~ (guard_amount ~ " " | article) ~ "spell" ~ "s"?) ~ " last turn")
+    | ("you " ~ (("discarded " | "have discarded ") ~ (guard_amount ~ " " | article) ~ "card" ~ "s"?
+        | ("created " | "have created ") ~ (guard_amount ~ " " | article) ~ "token" ~ "s"?) ~ " this turn")
+    | ("you've " ~ ("discarded " ~ (guard_amount ~ " " | article) ~ "card" ~ "s"?
+        | "created " ~ (guard_amount ~ " " | article) ~ "token" ~ "s"?) ~ " this turn")
+}
+history_test = {
+    ("you gained " | "you lost " | "you've gained " | "you've lost " | "you have gained " | "you have lost ") ~ (comparison ~ " ")? ~ "life this turn"
+    | "a creature died this turn" | (comparison ~ " creatures died this turn")
+    | ("you cast " | "you've cast ") ~ ("a " | "an ") ~ (spell_kind ~ " ")? ~ "spell this turn"
+    | ("you drew " | "you've drawn ") ~ comparison ~ " card" ~ "s"? ~ " this turn"
+}
+// Only named alternative payments identified in SpellHistory. Printed
+// additional costs without a linked instance do not use this grammar.
+paid_keyword = { "prowl" | "surge" | "spectacle" | "freerunning" | "madness" | "emerge" | "mayhem" | "sneak" }
+entry_alternative = { "its " ~ paid_keyword ~ " cost was paid" }
+printed_alternative_test = { "~'s " ~ paid_keyword ~ " cost was paid" }
+cost_test = { "the gift " ~ ("wasn't" | "was") ~ " promised" | ("it " | "~ ") ~ ("was kicked" ~ (" twice" | " with its " ~ mana ~ " kicker")? | "was bargained" | "was cast using teamwork" | "escaped" | "didn't escape") }
+source_counter = { ("has " | "had ") ~ ("a counter on it" | ("no " | comparison ~ " ")? ~ "counters on it" | ("no " | "a " | "an " | comparison ~ " ") ~ counter_mark ~ " counter" ~ "s"? ~ " on it") }
+source_stat_test = { "~'s " ~ ("power" | "toughness") ~ " is " ~ ("at least " ~ number | "less than " ~ number | "greater than " ~ number | number ~ (" or greater" | " or less" | " or more")?) }
+attached_tap_test = { "enchanted " ~ ("land" | "creature" | "permanent" | "artifact") ~ " is " ~ ("untapped" | "tapped") }
+counter_on_test = { "there are " ~ (comparison | "no") ~ " " ~ counter_mark ~ " counters on ~" }
+controls_test = { (("a player controls " | "any player controls ") ~ ("a " | "an ") ~ trigger_kind ~ quality?) | ("your team controls " | "you control " | "you don't control " | "no opponent controls " | "an opponent controls " | "your opponents control ") ~ (article | "no " ~ "other "? | guard_amount ~ " " ~ "other "?) ~ trigger_kind ~ quality? ~ " other than ~"? }
+comparison = { number ~ (" or more" | " or less" | " or fewer")? }
+typed_hand = { ("you have " | "there are " | "there is " | "there's ") ~ (article | guard_amount ~ " ") ~ spell_kind ~ " card" ~ "s"? ~ (" in hand" | " in your hand") }
+owned_exile = { ("an opponent owns " ~ article ~ (yard_family ~ " ")? ~ "card in exile") | ("you own " ~ (article | guard_amount ~ " ") ~ (yard_family ~ " ")? ~ "card" ~ "s"? ~ " in exile") }
+attack_size = { ("you attacked with " | "you've attacked with ") ~ guard_amount ~ " creature" ~ "s"? ~ " this turn" }
+player_test = { "you have " ~ guard_amount ~ (" life" | " card" ~ "s"? ~ (" in hand" | " in your hand" | " in your graveyard" | " in your library")) }
+source_test = { "it " ~ source_counter | "~ " ~ ("is on the battlefield" | "is prepared" | "isn't prepared" | ("was cast" ~ !" using teamwork") | "wasn't cast" | "is tapped" | "is untapped" | "is attacking or blocking" | "is blocked" | "is attacking" | "is blocking" | "entered this turn" | source_counter | (("is " | "isn't ") ~ ("a " | "an ") ~ trigger_kind)) }
+delayed = { ("at the beginning of " ~ ("the next " | "your next ") ~ ("upkeep" | "end step" | "draw step" | "combat" | "first main phase" | "second main phase")) ~ ", " ~ (mandatory_payment | optional_payment | unless_payment | effect) }
+
+played_land = { ("legendary" | "basic" | "nonbasic" | "snow" | "artifact") ~ " land" | "island" | "swamp" | "mountain" | "plains" | "forest" | "desert" | "gate" }
+created_token = { "artifact creature" | "creature" | "artifact" | "treasure" | "food" | "clue" | "blood" | "map" }

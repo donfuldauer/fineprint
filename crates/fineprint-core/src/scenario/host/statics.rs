@@ -13,6 +13,10 @@ fn inputs<'a>(board: &'a Board<'a>) -> shared::Board<'a> {
         game: board.game,
         zones: board.zones,
         permanents: board.permanents,
+        leaders: None,
+        entered: &[],
+        starting: None,
+        memories: None,
         history: board.events.history(),
     }
 }
@@ -29,8 +33,9 @@ pub(super) fn refresh(world: &mut World) -> Result<(), String> {
     refresh_with_rules(world, true)
 }
 pub(super) fn refresh_with_rules(world: &mut World, strict: bool) -> Result<(), String> {
-    world.game = shared::rebuild(&inputs(&Board::of(world)), strict)
-        .map_err(unsupported)?
-        .0;
+    let board = Board::of(world);
+    let mut source = inputs(&board);
+    source.memories = Some(&world.memories);
+    world.game = shared::rebuild(&source, strict).map_err(unsupported)?.0;
     Ok(())
 }

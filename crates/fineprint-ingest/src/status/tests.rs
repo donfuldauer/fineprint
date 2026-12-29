@@ -302,3 +302,222 @@ fn keys_and_selectors_are_unambiguous() {
     let grammar = Grammar::new(RulesVocabulary::bundled().unwrap(), &config);
     assert!(build(&[r.clone(), r], &grammar, &archive, &BTreeMap::new()).is_err());
 }
+
+/// REQ-ING-003. A planar trigger operates in command.
+#[test]
+fn supplementary_triggers_do_not_require_the_battlefield() {
+    let card = normalize_card(&json!({
+        "oracle_id":ID, "name":"Synthetic Plane", "layout":"planar",
+        "type_line":"Plane", "oracle_text":"At the beginning of your upkeep, mill two cards."
+    }))
+    .unwrap();
+    let built = initial(&card);
+    let def = &built.definitions[ID];
+    assert_eq!(
+        json!(def.faces[0].abilities[0])["functionsIn"],
+        json!(["COMMAND"])
+    );
+    assert_ne!(
+        def.support_status,
+        SupportStatus::Unsupported,
+        "{:?}",
+        built.issues
+    );
+}
+
+/// REQ-ING-003, REQ-ING-010. Layout labels stay outside the type vocabulary.
+#[test]
+fn token_and_command_layouts_survive_registration_and_replay() {
+    for (layout, line, rules) in [
+        ("token", "Token Creature — Bird", "Flying"),
+        ("normal", "Dungeon", ""),
+        ("normal", "Conspiracy", ""),
+        ("normal", "Conspiracy", "Hidden agenda"),
+        (
+            "emblem",
+            "Emblem",
+            "Whenever you draw a card, you gain 1 life.",
+        ),
+    ] {
+        let mut raw = json!({"oracle_id":ID,"layout":layout,"name":"Synthetic marker","type_line":line,"oracle_text":rules});
+        if layout == "token" {
+            raw["power"] = json!("1");
+            raw["toughness"] = json!("1");
+            raw["keywords"] = json!(["Flying"]);
+        }
+        let built = initial(&normalize_card(&raw).unwrap());
+        let def = &built.definitions[ID];
+        assert_eq!(
+            def.support_status,
+            SupportStatus::AutoParsed,
+            "{layout}: {:?} {:?}",
+            built.issues,
+            def.known_gaps
+        );
+        crate::tests::run_smoke(def).unwrap();
+    }
+    let mut input = record("");
+    input.faces[0].subtypes = vec!["Time".into(), "Keeper".into()];
+    let built = initial(&input);
+    assert_eq!(built.definitions[ID].faces[0].subtypes, ["Time Keeper"]);
+    assert_eq!(
+        built.definitions[ID].support_status,
+        SupportStatus::AutoParsed
+    );
+}
+
+/// REQ-ING-008, CR 605.1a. Loyalty production uses the stack.
+#[test]
+fn loyalty_output_is_not_a_mana_ability() {
+    let input=normalize_card(&json!({"oracle_id":ID,"name":"Synthetic Luminary","layout":"normal","type_line":"Luminary","loyalty":"3","mana_cost":"{2}","oracle_text":"+1: Add {R}{R}.","color_identity":["R"]})).unwrap();
+    let built = initial(&input);
+    let def = &built.definitions[ID];
+    assert_eq!(
+        def.support_status,
+        SupportStatus::AutoParsed,
+        "{:?} {:?}",
+        built.issues,
+        def.known_gaps
+    );
+    assert_eq!(
+        def.faces[0].abilities[0].base().is_mana_ability,
+        Some(false)
+    );
+    crate::tests::run_smoke(def).unwrap();
+}
+
+#[test]
+fn source_characteristics_follow_the_face_layout() {
+    for (layout, back) in [
+        ("transform", ""),
+        ("flip", ""),
+        ("split", "{3}"),
+        ("modal_dfc", "{3}"),
+    ] {
+        let r = normalize_card(&json!({"oracle_id":ID,"name":"Trial","layout":layout,
+        "card_faces":[
+            {"name":"First","type_line":"Artifact","mana_cost":"{2}","oracle_text":""},
+            {"name":"Second","type_line":"Artifact","mana_cost":back,"oracle_text":""}
+        ]}))
+        .unwrap();
+        let built = initial(&r);
+        assert!(
+            built.definitions.contains_key(ID),
+            "{layout}: {:?}",
+            built.issues
+        );
+        assert!(
+            !built
+                .issues
+                .values()
+                .flatten()
+                .any(|x| x.contains("FPL-MANA-VALUE")),
+            "{layout}: {:?}",
+            built.issues
+        );
+    }
+}
+
+#[test]
+fn devoid_changes_color_but_keeps_mana_identity() {
+    for (text, mismatch) in [("Devoid", false), ("Flying", true)] {
+        let r = normalize_card(&json!({"oracle_id":ID,"name":"Trial","layout":"normal","type_line":"Creature",
+            "mana_cost":"{U}","power":"2","toughness":"2","oracle_text":text,"keywords":[text],"colors":[],"color_identity":["U"]})).unwrap();
+        let built = initial(&r);
+        assert_eq!(built.definitions[ID].color_identity.bits(), 2);
+        assert_eq!(
+            built
+                .issues
+                .values()
+                .flatten()
+                .any(|x| x.contains("FPL-COLORS")),
+            mismatch,
+            "{:?}",
+            built.issues
+        );
+    }
+}
+
+#[test]
+fn prototype_materializes_printed_alternative() {
+    let r = normalize_card(&json!({"oracle_id":ID,"name":"Trial","layout":"prototype","type_line":"Artifact Creature",
+        "mana_cost":"{6}","power":"6","toughness":"6","oracle_text":"Prototype {2}{U} — 2/3\nFlying","keywords":["Prototype","Flying"],"colors":[],"color_identity":["U"]})).unwrap();
+    let built = initial(&r);
+    let def = &built.definitions[ID];
+    assert_eq!(
+        def.support_status,
+        SupportStatus::AutoParsed,
+        "{:?} {:?}",
+        built.issues,
+        def.known_gaps
+    );
+    assert_eq!(def.faces.len(), 2);
+    assert_eq!(
+        def.faces[1].power,
+        Some(fineprint_dsl::card::ValueExpressionAST::Literal(2))
+    );
+    assert_eq!(
+        def.faces[1].mana_cost,
+        Some(fineprint_dsl::mana::ManaCostDSL::parse("{2}{U}").unwrap())
+    );
+    crate::tests::run_smoke(def).unwrap();
+}
+
+#[test]
+fn partner_matches_the_deck_validator_marker() {
+    for line in ["Partner", "Partner—Friends forever"] {
+        let mut r = record(line);
+        r.keywords = vec!["Partner".into()];
+        let built = initial(&r);
+        let d = &built.definitions[ID];
+        assert_eq!(
+            d.support_status,
+            SupportStatus::AutoParsed,
+            "{line}: {:?} {:?}",
+            built.issues,
+            d.known_gaps
+        );
+        let a = serde_json::to_value(&d.faces[0].abilities[0]).unwrap();
+        assert_eq!(a["keyword"], "PARTNER");
+        if line != "Partner" {
+            assert_eq!(a["params"]["variant"], "friends forever");
+        }
+    }
+}
+
+#[test]
+fn req_ing_006_pregame_permissions_are_not_play_effects() {
+    let leader = initial(&record("Synthetic Subject can be your leader."));
+    let def = &leader.definitions[ID];
+    assert_eq!(
+        def.support_status,
+        SupportStatus::AutoParsed,
+        "{:?}",
+        leader.issues
+    );
+    assert!(def.leader_eligibility.as_ref().unwrap().eligible);
+    for text in [
+        "If Synthetic Subject is in your opening hand, you may begin the game with it on the battlefield.",
+        "Partner with Synthetic Unit, Lead",
+        "Choose a Background",
+        "Doctor's companion",
+    ] {
+        let b = initial(&record(text));
+        let d = &b.definitions[ID];
+        assert_eq!(
+            d.support_status,
+            SupportStatus::AutoParsed,
+            "{text} {:?}",
+            b.issues
+        );
+        assert!(d.leader_eligibility.is_none());
+    }
+    for line in [
+        "Synthetic Subject can be your leader if you control a token.",
+        "If Synthetic Subject is in your opening hand, you may begin the game with it on the battlefield tapped.",
+    ] {
+        let b = initial(&record(line));
+        assert_ne!(b.definitions[ID].support_status, SupportStatus::AutoParsed);
+        assert!(b.definitions[ID].leader_eligibility.is_none());
+    }
+}

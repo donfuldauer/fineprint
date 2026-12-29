@@ -640,7 +640,16 @@ fn req_cast_001_convoke_reassigns_dual_color() {
                 "kind":"KEYWORD","abilityId":"assist","keyword":"CONVOKE"
             }))
             .unwrap(),
+            serde_json::from_value(json!({
+                "kind":"REPLACEMENT","abilityId":"entryCounter",
+                "match":{"event":"ENTERS","affected":{"ref":"SELF"}},
+                "replaceWith":[{"op":"MODIFY_EVENT","set":{"counterKind":"charge",
+                    "counterCount":3,"counterMultiplier":"CREATURES_CONVOKED"}}]
+            }))
+            .unwrap(),
         ];
+        face(&mut w, req.object).card_types = vec!["Artifact".into()];
+        let cast_card = w.zones.object(req.object).unwrap().card;
         let lib = w.zones.contents(ZoneId::Library(P))[0];
         let card = w.zones.object(lib).unwrap().card;
         w.execute_one(GameEvent::ZoneChange {
@@ -662,14 +671,36 @@ fn req_cast_001_convoke_reassigns_dual_color() {
         face(&mut w, if reverse { b } else { a }).color_indicator = ColorBitmask::new(3);
         assert!(w.affordable(&req));
         let run = |w: &mut World, c: &mut ChoiceContext<'_>| w.cast(&req, c);
-        let mut session = ChoiceSession::start(w, run).unwrap();
+        // A single creature cannot pay for both symbols. The failed
+        // attempt neither taps that creature nor registers a convoker.
+        let mut underpaid = ChoiceSession::start(w.clone(), run).unwrap();
+        underpaid
+            .submit(
+                underpaid.pending().unwrap().request_id,
+                ChoiceResponse::PayCosts {
+                    auto_pay: false,
+                    methods: vec![(0, vec![a])],
+                    mana_abilities: vec![],
+                },
+            )
+            .unwrap();
+        let Status::Done {
+            state: cancelled, ..
+        } = underpaid.status()
+        else {
+            panic!("stuck")
+        };
+        assert!(cancelled.stack_is_empty());
+        assert!(!cancelled.permanents.get(a).unwrap().status().tapped);
+        assert_eq!(cancelled.convoker_count(req.object), 0);
+        let mut session = ChoiceSession::start(w.clone(), run).unwrap();
         let id = session.pending().unwrap().request_id;
         session
             .submit(
                 id,
                 ChoiceResponse::PayCosts {
                     auto_pay: false,
-                    methods: vec![(0, vec![a, b])],
+                    methods: vec![(0, if reverse { vec![b, a] } else { vec![a, b] })],
                     mana_abilities: vec![],
                 },
             )
@@ -678,6 +709,17 @@ fn req_cast_001_convoke_reassigns_dual_color() {
             panic!("unpaid")
         };
         assert!(!state.stack_is_empty());
+        let stack = state.zones.object_of_card(cast_card).unwrap();
+        assert_eq!(state.convoker_count(stack), 2);
+        let replay = ChoiceSession::replay(w, run, session.answers()).unwrap();
+        assert_eq!(session.state_hash(), replay.state_hash());
+        let mut resolved = state.clone();
+        resolved
+            .resolve_top(&mut ChoiceContext::auto_default())
+            .unwrap();
+        let entered = resolved.zones.object_of_card(cast_card).unwrap();
+        let view = crate::interp::InterpEnv::object(&resolved, entered).unwrap();
+        assert_eq!(view.counters.get("charge"), Some(&6));
         assert!(
             [a, b]
                 .iter()
@@ -746,4 +788,183 @@ fn req_cast_001_fourteen_hybrids_with_one_white() {
         .add(ManaUnit::new(ManaType::White, source));
     assert!(w.affordable(&req));
     assert_eq!(w.payable_routes(P, req.object, "SUSPEND").len(), 1);
+}
+
+/// REQ-API-002, REQ-CAST-001. CR 107.3, 116.2f, 702.62a.
+/// The minimum affects availability. The announced amount controls
+/// both payment and the time counters placed on the new identity.
+#[test]
+fn req_api_002_variable_suspend_payment() {
+    use crate::choice::{ChoiceSession, Status};
+    let (mut w, source) = world(1, 1);
+    main_phase(&mut w);
+    let object = spell(&mut w, "{7}").object;
+    face(&mut w, object).abilities = serde_json::from_value(json!([{
+        "kind":"KEYWORD","abilityId":"delay","keyword":"SUSPEND",
+        "params":{"n":1,"counterCountFromX":true,"cost":{"cost":"PAY_MANA","mana":"{X}{G}"}}
+    }]))
+    .unwrap();
+    let action = ChoiceResponse::SpecialAction {
+        object,
+        kind: "SUSPEND".into(),
+    };
+    let unit = crate::mana::ManaUnit::new(ManaType::Green, source);
+    w.mana_pool_mut(P).add(unit.clone());
+    assert!(!w.priority_actions(P).contains(&action));
+    w.mana_pool_mut(P).add(unit.clone());
+    w.mana_pool_mut(P).add(unit);
+    assert!(w.priority_actions(P).contains(&action));
+    let run = |w: &mut World, c: &mut ChoiceContext<'_>| w.take_action(P, &action, c);
+    for value in [1, 2] {
+        let mut session = ChoiceSession::start(w.clone(), run).unwrap();
+        let prompt = session.pending().unwrap();
+        let mut answer = prompt.default_on_timeout.clone();
+        let ChoiceResponse::ConfigureCosts { x, .. } = &mut answer else {
+            panic!("expected X")
+        };
+        assert_eq!(*x, Some(1));
+        *x = Some(0);
+        assert!(prompt.validate(&answer).is_err());
+        let ChoiceResponse::ConfigureCosts { x, .. } = &mut answer else {
+            unreachable!()
+        };
+        *x = Some(value);
+        session.submit(prompt.request_id, answer).unwrap();
+        for _ in 0..6 {
+            let Some(next) = session.pending() else { break };
+            session.submit_default(next.request_id).unwrap();
+        }
+        let Status::Done { state, .. } = session.status() else {
+            panic!("unfinished")
+        };
+        assert!(state.zones.object(object).is_none());
+        let exile = state.zones.contents(ZoneId::Exile)[0];
+        assert_eq!(state.events.markers().counter(exile, "time"), value as i64);
+        assert_eq!(state.mana_pool(P).len(), 2 - value as usize);
+        let replay = ChoiceSession::replay(w.clone(), run, session.answers()).unwrap();
+        assert_eq!(replay.state_hash(), session.state_hash());
+    }
+}
+
+/// REQ-CAST-001. CR 106.6, 116.2b, 702.37. An explicit
+/// special action price restriction applies to both preview and payment.
+#[test]
+fn req_cast_001_temporary_prices_special_use_only() {
+    use crate::interp::InterpEnv;
+    use crate::mana::{ManaRestriction, ManaUnit};
+    let (mut w, source) = world(1, 1);
+    main_phase(&mut w);
+    let object = spell(&mut w, "{9}").object;
+    let card = w.zones.object(object).unwrap().card;
+    face(&mut w,object).abilities=serde_json::from_value(json!([{
+        "kind":"KEYWORD","keyword":"MORPH","abilityId":"turn","params":{"cost":{"cost":"PAY_MANA","mana":"{G}"}}
+    }])).unwrap();
+    for _ in 0..3 {
+        w.mana_pool_mut(P).add(ManaUnit::new(ManaType::Red, source));
+    }
+    let mut ctx = ChoiceContext::auto_default();
+    w.take_action(
+        P,
+        &ChoiceResponse::InitiateCast {
+            object,
+            face_index: 0,
+            cast_mode: "MORPH".into(),
+        },
+        &mut ctx,
+    )
+    .unwrap();
+    w.resolve_top(&mut ctx).unwrap();
+    let id = w.zones.object_of_card(card).unwrap();
+    assert!(w.object(id).unwrap().face_down);
+    let flip = ChoiceResponse::SpecialAction {
+        object: id,
+        kind: "TURN_FACE_UP".into(),
+    };
+    for tag in [
+        "ability",
+        "spell:face-down",
+        "special:face-up",
+        "special:creature-up",
+    ] {
+        let mut branch = w.clone();
+        branch.mana_pool_mut(P).add(
+            ManaUnit::new(ManaType::Green, source).restricted(ManaRestriction::only_for([tag])),
+        );
+        let allowed = tag.starts_with("special:");
+        assert_eq!(branch.priority_actions(P).contains(&flip), allowed, "{tag}");
+        if allowed {
+            branch
+                .take_action(P, &flip, &mut ChoiceContext::auto_default())
+                .unwrap();
+            assert!(!branch.object(id).unwrap().face_down);
+            assert!(branch.mana_pool(P).is_empty());
+        }
+    }
+}
+
+/// REQ-CAST-002. CR 702.194. The additional payment is selected together
+/// with the modes, announced once, and reversed if power is insufficient.
+#[test]
+fn req_cast_002_teamwork_both_modes() {
+    use crate::casting::{CastState, Proposal};
+    use crate::choice::{ChoicePayload, ChoiceSession, Status};
+    use fineprint_dsl::expr::ValueExpressionAST;
+
+    let (mut w, id) = world(1, 1);
+    let helper = face(&mut w, id);
+    helper.card_types = vec!["Creature".into()];
+    helper.power = Some(ValueExpressionAST::Literal(2));
+    helper.toughness = Some(ValueExpressionAST::Literal(2));
+    w.permanents.set_tapped(id, false).unwrap();
+    let req = spell(&mut w, "{0}");
+    let card = face(&mut w, req.object);
+    card.card_types = vec!["Instant".into()];
+    card.subtypes.clear();
+    card.abilities = serde_json::from_value(json!([
+        {"kind":"KEYWORD","abilityId":"cost","keyword":"TEAMWORK","params":{"n":2}},
+        {"kind":"SPELL","abilityId":"spell","effect":[],"modes":{
+            "min":1,"max":1,"conditional":{"min":2,"max":2,
+                "when":{"pred":"COMPARE","cmp":"GE","lhs":{"MEMORY":"costPaid.teamwork"},"rhs":{"LITERAL":1}}},
+            "modes":[{"id":"a","effect":[]},{"id":"b","effect":[]}]} }
+    ])).unwrap();
+    main_phase(&mut w);
+    assert_eq!(w.mode_spec(&req).unwrap().max, 1);
+    assert!(w.cost_spec(&req, &[0]).additional_costs.is_empty());
+    for (both, available) in [(false, true), (true, true), (true, false)] {
+        let p = Proposal {
+            modes: if both { vec![0, 1] } else { vec![0] },
+            ..Default::default()
+        };
+        let (_, extras) = w.chosen_costs(&req, &p);
+        assert_eq!(extras.len(), usize::from(both));
+        if both {
+            assert_eq!(extras[0].keyword, "TEAMWORK");
+            assert_eq!(extras[0].times, 1);
+        }
+        let mut initial = w.clone();
+        initial.permanents.set_tapped(id, !available).unwrap();
+        let run = |state: &mut World, ctx: &mut ChoiceContext<'_>| state.cast(&req, ctx);
+        let mut session = ChoiceSession::start(initial.clone(), run).unwrap();
+        let first = session.pending().unwrap();
+        assert!(
+            matches!(&first.payload, ChoicePayload::ChooseCostsAndX { additional_costs, .. }
+            if additional_costs.len() == 1 && additional_costs[0].starts_with("Teamwork"))
+        );
+        let mut answer = first.default_on_timeout.clone();
+        if both && let ChoiceResponse::ConfigureCosts { additional, .. } = &mut answer {
+            additional.push(0);
+        }
+        session.submit(first.request_id, answer).unwrap();
+        for _ in 0..8 {
+            let Some(next) = session.pending() else { break };
+            session.submit_default(next.request_id).unwrap();
+        }
+        let Status::Done { state, .. } = session.status() else {
+            panic!("incomplete cast")
+        };
+        assert_eq!(state.play.stack.is_empty(), both && !available);
+        assert_eq!(state.permanents.get(id).unwrap().status().tapped, both);
+        let replay = ChoiceSession::replay(initial, run, session.answers()).unwrap();
+        assert_eq!(replay.state_hash(), session.state_hash());
+    }
 }

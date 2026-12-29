@@ -77,6 +77,9 @@ pub enum Selection {
 pub(super) struct Scratch {
     /// The object as evaluated so far.
     pub state: Evaluated,
+    /// CR 113.11. Per-object, per-evaluation only. Trial orderings
+    /// must not change the active prohibitions of the real application.
+    pub forbidden_keywords: Vec<String>,
     /// The P/T pair in layer 7.
     pub pt: Option<(i64, i64)>,
 }
@@ -120,10 +123,25 @@ type BoardStep<'a> = (Keyed<'a>, Option<ObjectId>);
 fn reversible(step: Step<'_>) -> bool {
     match step {
         Step::Counter(..) => true,
+        // CR 205.3d, 613.8a. If another layer-4 effect could make a
+        // subtype applicable, compare actual outputs on the general path.
+        Step::Effect(
+            _,
+            ContinuousEffect {
+                modification:
+                    LayerModification::AddTypes {
+                        card_types,
+                        subtypes,
+                        ..
+                    },
+                ..
+            },
+        ) => subtypes
+            .iter()
+            .all(|s| super::pipeline::accepts_subtype(s, card_types)),
         Step::Effect(_, e) => matches!(
             e.modification,
-            LayerModification::AddTypes { .. }
-                | LayerModification::AddAbility(_)
+            LayerModification::AddAbility(_)
                 | LayerModification::GrantScavengeAtManaCost
                 | LayerModification::RemoveAllAbilities
                 | LayerModification::ModifyPt { .. }

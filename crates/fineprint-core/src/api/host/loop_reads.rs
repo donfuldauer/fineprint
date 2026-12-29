@@ -439,7 +439,8 @@ impl Reads<'_> {
 
     fn filters(&self, filters: &BTreeMap<String, FilterValue>) -> bool {
         filters.iter().any(|(key, value)| {
-            self.word(key)
+            key == "damagedBySourceThisTurn"
+                || self.word(key)
                 || match value {
                     FilterValue::Bool(_)
                     | FilterValue::Int(_)
@@ -534,6 +535,7 @@ impl Reads<'_> {
             | LayerModification::SetPt { .. }
             | LayerModification::ModifyPt { .. }
             | LayerModification::GrantScavengeAtManaCost
+            | LayerModification::InsertNameSticker { .. }
             | LayerModification::SetSourceController
             | LayerModification::SwitchPt => false,
         }
@@ -815,9 +817,9 @@ impl Reads<'_> {
                 self.kind(kind) || self.objects(objects) || self.value(count)
             }
             Instruction::Move {
-                attached_to: _,
-                entry_counters: _,
-                attacking: _,
+                attached_to,
+                entry_counters,
+                attacking,
                 objects,
                 to_zone: _,
                 position: _,
@@ -829,6 +831,11 @@ impl Reads<'_> {
             } => {
                 // A choice asks a player or draws a random number, and either ends the run.
                 choice.is_some()
+                    || *attacking == Some(true)
+                    || attached_to.as_ref().is_some_and(|s| self.objects(s))
+                    || entry_counters
+                        .as_ref()
+                        .is_some_and(|map| map.values().any(|v| self.value(v)))
                     || self.objects(objects)
                     || under_control_of.as_ref().is_some_and(|p| self.players(p))
             }
@@ -853,7 +860,7 @@ impl Reads<'_> {
             | Instruction::Regenerate { objects }
             | Instruction::RemoveFromCombat { objects }
             | Instruction::BecomeBlocked { objects }
-            | Instruction::PutSticker { objects, .. }
+            | Instruction::PutSticker { objects, kind: _ }
             | Instruction::TapOrUntap { objects, action: _ } => self.objects(objects),
             Instruction::If {
                 cond,
@@ -888,8 +895,8 @@ impl Reads<'_> {
             // These read a life total or counters, ask a player, use memory or leave something
             // behind that isn't an event, or nothing shows that they don't.
             Instruction::Discard { .. }
-            | Instruction::RandomTrial { .. }
             | Instruction::LibraryUntil { .. }
+            | Instruction::RandomTrial { .. }
             | Instruction::FollowDamage { .. }
             | Instruction::FollowMove { .. }
             | Instruction::ChooseFrom { .. }

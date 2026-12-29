@@ -1748,3 +1748,55 @@ fn next_turn_permission_reaches_cleanup() {
         &cleanup(5, vec![p(2)])
     ));
 }
+
+/// REQ-EVENT-002. A payment creates a distinct trigger with the outer
+/// subject and player, without aliasing targets or other private choices.
+#[test]
+fn req_event_002_reflexive_payment_keeps_the_event_subject() {
+    for accept in [true, false] {
+        let mut h = CHost::new();
+        let src = h.creature(1);
+        let attacker = h.creature(2);
+        let mut ctx = sctx(1, Some(src), &[]);
+        ctx.bindings
+            .insert("$triggerSubject".into(), vec![Referent::Object(attacker)]);
+        ctx.bindings
+            .insert("$eventPlayer".into(), vec![Referent::Player(p(2))]);
+        ctx.bindings
+            .insert("$secret".into(), vec![Referent::Object(src)]);
+        let mut ins = reflexive(Vec::new());
+        let Instruction::ReflexiveTrigger { payment, .. } = &mut ins else {
+            unreachable!()
+        };
+        *payment = Some(vec![CostAST::PayLife { amount: lit(1) }]);
+        let mut session = ChoiceSession::start(h, move |x, ch| {
+            execute_continuous_instruction(x, ch, &ctx, &ins)
+        })
+        .unwrap();
+        let request = session.pending().unwrap().request_id;
+        session
+            .submit(
+                request,
+                if accept {
+                    ChoiceResponse::Yes
+                } else {
+                    ChoiceResponse::No
+                },
+            )
+            .unwrap();
+        let Status::Done { state, .. } = session.status() else {
+            panic!("unexpected prompt")
+        };
+        if accept {
+            assert_eq!(
+                state.queued[0][0].bindings,
+                BTreeMap::from([
+                    ("$triggerSubject".into(), EventField::Object(attacker)),
+                    ("$eventPlayer".into(), EventField::Player(p(2))),
+                ])
+            );
+        } else {
+            assert!(state.queued.is_empty());
+        }
+    }
+}

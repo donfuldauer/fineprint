@@ -875,6 +875,32 @@ mod tests {
             .expect("dead");
         assert_eq!(w.play.grave_count, 1);
         assert_eq!(w.cost_rules(spell, 0).len(), 2);
+        // The entered object's history distinguishes the announced
+        // payment from every other available alternative (CR 400.7d).
+        for mode in ["PROWL", "FREERUNNING"] {
+            let req = CastRequest {
+                caster: P1,
+                object: spell,
+                kind: CastKind::Spell {
+                    face_index: 0,
+                    cast_mode: mode.into(),
+                },
+            };
+            let mut proposal = crate::casting::Proposal::default();
+            proposal.costs.alternative = Some(0);
+            let (alt, additional) = w.chosen_costs(&req, &proposal);
+            assert_eq!(alt.as_deref(), Some(mode));
+            let mut history = crate::memory::SpellHistory::default();
+            crate::keywords::record_spell_history(&mut history, alt.as_deref(), &additional);
+            assert_eq!(
+                crate::keywords::paid_times(&history, "prowl"),
+                u64::from(mode == "PROWL")
+            );
+            assert_eq!(
+                crate::keywords::paid_times(&history, "freerunning"),
+                u64::from(mode == "FREERUNNING")
+            );
+        }
         w.begin_turn(P2).expect("next turn");
         assert!(w.cost_rules(spell, 0).is_empty());
         assert_eq!(w.play.grave_count, 0);
@@ -955,6 +981,67 @@ mod tests {
             assert_eq!(c.colors, fineprint_dsl::card::ColorBitmask::NONE);
         }
     }
+    /// REQ-LAYER-005, REQ-EVENT-002. CR 113.7a, 702.85.
+    /// Both grants fire at casting. Removing the grant does not
+    /// cancel waiting triggers or make later spells inherit them.
+    #[test]
+    fn req_layer_005_stack_grants_preserve_cast_origin_and_multiplicity() {
+        let (mut w, source) = world(0, 2);
+        let card = w.zones.object(source).unwrap().card;
+        let face = &mut Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0];
+        face.abilities = serde_json::from_value(json!([{
+            "kind":"STATIC","abilityId":"stack.grants",
+            "effects":[{"type":"RULE","kind":"ZONE_RULE","action":"GRANT_CAST_TRIGGER",
+                "players":{"ref":"CONTROLLER"},"spells":{"zones":["STACK"],"pred":"IS_CREATURE"},
+                "castOrigin":"HAND","count":2,"keyword":"CASCADE"}]
+        }]))
+        .unwrap();
+        let ids = w.zones.contents(ZoneId::Hand(P1));
+        for &id in &ids {
+            let card = w.zones.object(id).unwrap().card;
+            let face = &mut Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0];
+            face.card_types = vec!["Creature".into()];
+            face.abilities.clear();
+        }
+        w.rebuild_statics().unwrap();
+        let mut other = w.clone();
+        let exiled = other
+            .move_card(ids[0], ZoneKind::Exile, None, ZoneChangeCause::Exile)
+            .unwrap();
+        let from_exile = other
+            .move_card(exiled, ZoneKind::Stack, Some(P1), ZoneChangeCause::Other)
+            .unwrap();
+        other.queue_cast_triggers(P1, from_exile);
+        assert!(other.play.waiting.is_empty());
+        let first = w
+            .move_card(ids[0], ZoneKind::Stack, Some(P1), ZoneChangeCause::Other)
+            .unwrap();
+        w.queue_cast_triggers(P1, first);
+        assert_eq!(w.play.waiting.len(), 2);
+        assert_ne!(
+            w.play.waiting[0].1.base.ability_id,
+            w.play.waiting[1].1.base.ability_id
+        );
+        w.move_card(source, ZoneKind::Exile, None, ZoneChangeCause::Exile)
+            .unwrap();
+        let second = w
+            .move_card(ids[1], ZoneKind::Stack, Some(P1), ZoneChangeCause::Other)
+            .unwrap();
+        w.queue_cast_triggers(P1, second);
+        assert_eq!(w.play.waiting.len(), 2);
+        assert!(w.play.waiting.iter().all(|(t, _)| t.source == Some(first)));
+        let mut choices = ChoiceContext::auto_default();
+        w.stack_waiting(&[P1, P2], &mut choices).unwrap();
+        assert_eq!(w.play.stack.len(), 2);
+        for _ in 0..2 {
+            let trigger = w.play.stack.pop().unwrap();
+            assert!(
+                w.resolve_keyword_instruction(&mut choices, &trigger, 0)
+                    .unwrap()
+            );
+        }
+    }
+
     #[test]
     // CR 702.40a, 702.85a. Even a structurally identical printed script
     // must keep its own instructions rather than inherit a keyword operation.
@@ -1167,6 +1254,61 @@ mod tests {
             );
         });
     }
+    /// REQ-DSL-014, REQ-ING-009. CR 702.62b, 608.2b. Losing
+    /// the last time counter ends eligibility before the cast trigger resolves.
+    #[test]
+    fn req_dsl_014_suspended_targets_need_exile_keyword_and_time() {
+        use crate::choice::ChoiceTarget::Object;
+        let (mut w, permanent) = world(0, 2);
+        let cards = w.zones.contents(ZoneId::Hand(P1));
+        grant(
+            &mut w,
+            cards[0],
+            "SUSPEND",
+            json!({"n":2,"cost":{"cost":"PAY_MANA","mana":"{4}"}}),
+        );
+        let exiled = w
+            .move_card(cards[0], ZoneKind::Exile, None, ZoneChangeCause::Other)
+            .unwrap();
+        let other = w
+            .move_card(cards[1], ZoneKind::Exile, None, ZoneChangeCause::Other)
+            .unwrap();
+        let slot = serde_json::from_value(json!({"slot":0,"min":1,"max":1,
+        "selector":{"zones":["BATTLEFIELD","EXILE"],"op":"OR","conditions":[
+            {"pred":"IS_PERMANENT"},
+            {"op":"AND","conditions":[{"op":"NOT","condition":{"pred":"IS_PERMANENT"}},
+                {"pred":"HAS_KEYWORD","keyword":"SUSPEND"},{"pred":"HAS_COUNTER","kind":"time"}]}
+        ]}}))
+        .unwrap();
+        let ctx = w.linked_context(P1, permanent);
+        let visible = |world: &World| world.raw_candidates(&ctx, &slot);
+        assert!(visible(&w).contains(&Object(permanent)));
+        assert!(!visible(&w).contains(&Object(exiled)));
+        for id in [exiled, other] {
+            w.execute_one(GameEvent::AddCounters {
+                target: CounterTarget::Object(id),
+                kind: "time".into(),
+                amount: 1,
+            })
+            .unwrap();
+        }
+        assert!(visible(&w).contains(&Object(exiled)));
+        assert!(!visible(&w).contains(&Object(other)));
+        let remove = serde_json::from_value(json!({
+            "op":"REMOVE_COUNTERS","objects":{"ref":"SELF"},"kind":"time","count":{"LITERAL":4}
+        }))
+        .unwrap();
+        w.instruction(
+            &mut crate::choice::ChoiceContext::auto_default(),
+            &w.linked_context(P1, exiled),
+            &remove,
+        )
+        .unwrap();
+        assert!(!visible(&w).contains(&Object(exiled)));
+        assert_eq!(w.play.waiting.len(), 1);
+        assert_eq!(w.play.waiting[0].0.source, Some(exiled));
+    }
+
     #[test]
     // CR 702.62a.
     fn req_dsl_014_suspend_functions_only_in_exile() {
@@ -1571,6 +1713,114 @@ mod tests {
         grant(w, id, keyword, json!(null));
         w.move_card(id, ZoneKind::Battlefield, Some(p), ZoneChangeCause::Other)
             .unwrap()
+    }
+
+    #[test]
+    fn req_event_002_exploit_sacrifice_only() {
+        let (mut w, other) = world(1, 0);
+        let card = w.library(P1)[0];
+        grant(&mut w, card, "EXPLOIT", json!(null));
+        let key = w.zones.object(card).unwrap().card;
+        Arc::make_mut(&mut w.defs).get_mut(&key).unwrap().faces[0].abilities.push(
+            serde_json::from_value(json!({"kind":"TRIGGERED","abilityId":"exploited","effect":[],
+                "trigger":{"mode":"EVENT","event":{"kind":"SACRIFICED","subject":{"pred":"IS_CREATURE"},
+                    "filters":{"exploitSource":{"pred":"SAME_AS","ref":"SELF"}}}}})).unwrap());
+        let source = w
+            .move_card(
+                card,
+                ZoneKind::Battlefield,
+                Some(P1),
+                ZoneChangeCause::Other,
+            )
+            .unwrap();
+        assert_eq!(w.play.waiting.len(), 1);
+        let mut unrelated = w.clone();
+        unrelated
+            .move_card(other, ZoneKind::Graveyard, None, ZoneChangeCause::Sacrifice)
+            .unwrap();
+        assert_eq!(unrelated.play.waiting.len(), 1);
+        for victim in [None, Some(other), Some(source)] {
+            let mut session = ChoiceSession::start(w.clone(), |w, c| {
+                w.stack_waiting(&[P1, P2], c)?;
+                w.resolve_top(c)
+            })
+            .unwrap();
+            let q = session.pending().unwrap();
+            session
+                .submit(
+                    q.request_id,
+                    if victim.is_some() {
+                        ChoiceResponse::Yes
+                    } else {
+                        ChoiceResponse::No
+                    },
+                )
+                .unwrap();
+            if let Some(victim) = victim {
+                let q = session.pending().unwrap();
+                session
+                    .submit(
+                        q.request_id,
+                        ChoiceResponse::SubmitObjectSelection {
+                            objects: vec![victim],
+                        },
+                    )
+                    .unwrap();
+            }
+            let Status::Done { state, .. } = session.status() else {
+                panic!("resolution")
+            };
+            assert_eq!(state.play.waiting.len(), usize::from(victim.is_some()));
+            if victim.is_some() {
+                assert_eq!(state.play.waiting[0].0.ability_id, "exploited");
+            }
+        }
+    }
+
+    #[test]
+    fn req_event_002_tribute_choice_survives_departure() {
+        for pay in [false, true] {
+            let (mut w, _) = world(1, 0);
+            let card = w.library(P1)[0];
+            grant(&mut w, card, "TRIBUTE", json!({"n":2}));
+            let key = w.zones.object(card).unwrap().card;
+            Arc::make_mut(&mut w.defs).get_mut(&key).unwrap().faces[0].abilities.push(
+                serde_json::from_value(json!({"kind":"TRIGGERED","abilityId":"tribute","effect":[],
+                    "trigger":{"mode":"EVENT","event":{"kind":"ENTERS","subject":{"ref":"SELF"}}},
+                    "interveningIf":{"pred":"COMPARE","cmp":"EQ","lhs":{"MEMORY":"tribute.paid"},"rhs":{"LITERAL":i64::from(pay)}}})).unwrap());
+            let mut session =
+                ChoiceSession::start(w, move |w, c| w.put_onto_battlefield(c, P1, card)).unwrap();
+            let q = session.pending().unwrap();
+            session
+                .submit(
+                    q.request_id,
+                    if pay {
+                        ChoiceResponse::Yes
+                    } else {
+                        ChoiceResponse::No
+                    },
+                )
+                .unwrap();
+            let Status::Done { state, .. } = session.status() else {
+                panic!("tribute")
+            };
+            let mut w = state.clone();
+            let source = w.zones.object_of_card(key).unwrap();
+            let entry = StackEntry {
+                id: ObjectId::new(921),
+                controller: P1,
+                owner: P1,
+                source: Some(source),
+                kind: EntryKind::Triggered(w.play.waiting.pop().unwrap().0),
+                targets: vec![],
+                has_intervening_if: true,
+                instructions: vec![],
+            };
+            assert!(w.trigger_condition(&entry));
+            w.move_card(source, ZoneKind::Graveyard, None, ZoneChangeCause::Other)
+                .unwrap();
+            assert!(w.trigger_condition(&entry));
+        }
     }
 
     fn resolve_pair(w: World, p: PlayerId, answers: Vec<ChoiceResponse>) -> World {

@@ -78,6 +78,22 @@ thread_local! {
 }
 
 impl FlowHost for CHost {
+    fn card_names_of_type(&self, kind: &str, required: bool) -> Vec<String> {
+        match (kind, required) {
+            ("Land", false) | ("Artifact", true) => vec!["Synthetic, Test's Instrument".into()],
+            ("Land", true) => vec!["Sample".into()],
+            _ => vec![],
+        }
+    }
+
+    fn resolution_words(&self, kind: ChoiceKind) -> Vec<String> {
+        match kind {
+            ChoiceKind::CreatureType => vec!["Wizard".into(), "Fox".into()],
+            ChoiceKind::CardName => vec!["Synthetic, Test's Instrument".into(), "Sample".into()],
+            _ => Vec::new(),
+        }
+    }
+
     fn work_exhausted(&self) -> bool {
         ASKED.set(ASKED.get() + 1);
         self.nested.len() >= BUDGET.get()
@@ -1110,4 +1126,284 @@ fn req_dsl_014_action_each_opponent() {
     let out = frun(&h, &ctx, &villain, &answers).done();
     assert_eq!(out.t.h.life(2), 24);
     assert_eq!(out.t.h.life(3), 22);
+}
+
+/// REQ-DSL-010, REQ-DSL-011. Both answers select exactly one branch, including after resume.
+#[test]
+fn unless_paid_consequence_and_resume() {
+    let h = CHost::new();
+    let c = sctx(1, None, &[]);
+    let mut step = unless(opponents());
+    if let Instruction::Unless { if_paid, .. } = &mut step {
+        *if_paid = Some(vec![gain(7)]);
+    }
+    for (choice, life) in [(ChoiceResponse::Yes, 7), (ChoiceResponse::No, 4)] {
+        let answers = [choice];
+        let out = frun(&h, &c, &step, &answers).done();
+        assert_eq!(out.life(1), h.life(1) + life);
+        assert_eq!(out.t.h.unless_asks, vec![p(2)]);
+        assert_resume(&h, &c, &step, &answers);
+    }
+}
+
+/// REQ-DSL-010, REQ-DSL-011, CR 608.2d. A resolution choice
+/// neither targets nor changes who controls the effect.
+#[test]
+fn req_dsl_010_player_binding_and_replay() {
+    use serde_json::json;
+    let h = CHost::new();
+    let c = sctx(1, None, &[]);
+    let make = |players| {
+        serde_json::from_value::<Instruction>(json!({
+        "op":"CHOOSE_FROM","bind":"$person","choice":{
+          "kind":"PLAYER","chooser":{"ref":"CONTROLLER"},
+          "candidates":{"PLAYERS":players},"min":{"LITERAL":1},"max":{"LITERAL":1}
+        },"body":[
+            {"op":"GAIN_LIFE","player":{"ref":"BOUND","var":"$person"},"amount":{"LITERAL":5}},
+            {"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":1}}
+        ]}))
+        .unwrap()
+    };
+    let ins = make(json!({"players":"ALL_PLAYERS"}));
+    let req = frun(&h, &c, &ins, &[]).pending();
+    assert_eq!(req.choice_type, ChoiceType::ChoosePlayer);
+    assert_eq!(req.chooser, p(1));
+    let answers = [ChoiceResponse::SubmitPlayer { player: p(2) }];
+    let out = frun(&h, &c, &ins, &answers).done();
+    assert_eq!(out.life(2), h.life(2) + 5);
+    assert_eq!(out.life(1), h.life(1) + 1);
+    assert_resume(&h, &c, &ins, &answers);
+    let one = make(json!({"ref":"EACH_OPPONENT"}));
+    assert_eq!(frun(&h, &c, &one, &[]).done().life(2), h.life(2) + 5);
+}
+
+/// REQ-CORE-004, REQ-DSL-010, CR 700.3. Neither the division nor
+/// its labels may identify a private card. Piles may be empty.
+#[test]
+fn req_dsl_010_player_binding_public_piles() {
+    use crate::choice::{AllowedValues, ChoiceValue};
+    use crate::zones::ZoneKind;
+    use serde_json::json;
+    let mut h = CHost::new();
+    let a = h.t.h.card(1, ZoneKind::Library);
+    let b = h.t.h.card(1, ZoneKind::Library);
+    let c = sctx(1, None, &[b, a]);
+    let ins: Instruction = serde_json::from_value(json!({"op":"CHOOSE_FROM","bind":"$take",
+        "choice":{"kind":"OBJECTS","chooser":{"ref":"CONTROLLER"},"min":{"LITERAL":0},
+            "max":{"LITERAL":2},"candidates":{"SELECTOR":{"ref":"BOUND","var":"$objs"}}},
+        "pileChooser":{"ref":"EACH_OPPONENT"},
+        "body":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},
+            "amount":{"COUNT":{"ref":"BOUND","var":"$take"}}}]}))
+    .unwrap();
+    let zones = h.zones().clone();
+    h.knowledge_mut().reveal_to_all(&zones, a).unwrap();
+    h.knowledge_mut().add_known(&zones, b, p(1)).unwrap();
+    assert!(matches!(frun(&h, &c, &ins, &[]), FRun::Failed(_)));
+    h.knowledge_mut().reveal_to_all(&zones, b).unwrap();
+    let req = frun(&h, &c, &ins, &[]).pending();
+    assert_eq!((req.chooser, req.min, req.max), (p(1), 0, 2));
+    for split in [vec![], vec![a], vec![b, a]] {
+        let answers = vec![ChoiceResponse::SubmitObjectSelection {
+            objects: split.clone(),
+        }];
+        let pick = frun(&h, &c, &ins, &answers).pending();
+        assert_eq!(pick.chooser, p(2));
+        let ChoicePayload::ChooseOptionOrValue {
+            option_type,
+            allowed: AllowedValues::Texts(labels),
+        } = pick.payload
+        else {
+            panic!("expected piles")
+        };
+        assert_eq!(option_type, "PILE");
+        assert_eq!(labels.len(), 2);
+        assert_ne!(labels[0], labels[1]);
+        assert!(labels.iter().all(|label| !label.contains("OBJ_")));
+        for (i, label) in labels.into_iter().enumerate() {
+            let mut done = answers.clone();
+            done.push(ChoiceResponse::SubmitChoiceValue {
+                value: ChoiceValue::Text(label),
+            });
+            let out = frun(&h, &c, &ins, &done).done();
+            let n = i64::try_from(split.len()).unwrap();
+            assert_eq!(out.life(1), h.life(1) + if i == 0 { n } else { 2 - n });
+            assert_resume(&h, &c, &ins, &done);
+        }
+    }
+}
+
+/// REQ-CORE-004, REQ-DSL-010. The private divider can see every card,
+/// while the picker sees only the face-up subset and the other size.
+#[test]
+fn req_dsl_010_player_binding_private_piles() {
+    use crate::choice::{AllowedValues, ChoiceValue};
+    use crate::zones::ZoneKind;
+    use serde_json::json;
+    let mut h = CHost::new();
+    let a = h.t.h.card(1, ZoneKind::Library);
+    let b = h.t.h.card(1, ZoneKind::Library);
+    let ca = h.t.h.card_of(a);
+    let cb = h.t.h.card_of(b);
+    h.t.h.cards.get_mut(&ca).unwrap().name = "Public sample".into();
+    h.t.h.cards.get_mut(&cb).unwrap().name = "Private sample".into();
+    let c = sctx(1, None, &[b, a]);
+    let ins:Instruction=serde_json::from_value(json!({"op":"CHOOSE_FROM","bind":"$take",
+        "choice":{"kind":"OBJECTS","chooser":{"ref":"CONTROLLER"},"min":{"LITERAL":0},
+            "max":{"LITERAL":2},"hidden":true,"candidates":{"SELECTOR":{"ref":"BOUND","var":"$objs"}}},
+        "pileChooser":{"ref":"EACH_OPPONENT"},
+        "body":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},
+            "amount":{"COUNT":{"ref":"BOUND","var":"$take"}}}]})).unwrap();
+    assert!(matches!(frun(&h, &c, &ins, &[]), FRun::Failed(_)));
+    let zones = h.zones().clone();
+    for id in [a, b] {
+        h.knowledge_mut().add_known(&zones, id, p(1)).unwrap();
+    }
+    let req = frun(&h, &c, &ins, &[]).pending();
+    assert_eq!(req.chooser, p(1));
+    assert!(req.hidden);
+    let mut answers = vec![ChoiceResponse::SubmitObjectSelection { objects: vec![a] }];
+    let pick = frun(&h, &c, &ins, &answers).pending();
+    let mut unseen = h.clone();
+    unseen.t.h.cards.get_mut(&cb).unwrap().name = "Changed hidden sample".into();
+    assert_eq!(
+        pick,
+        frun(&unseen, &sctx(1, None, &[a, b]), &ins, &answers).pending()
+    );
+    assert_eq!(pick.chooser, p(2));
+    let ChoicePayload::ChooseOptionOrValue {
+        allowed: AllowedValues::Texts(labels),
+        ..
+    } = pick.payload
+    else {
+        panic!("expected piles")
+    };
+    assert_eq!(
+        labels,
+        ["Face-up pile (1) — Public sample", "Face-down pile (1)"]
+    );
+    answers.push(ChoiceResponse::SubmitChoiceValue {
+        value: ChoiceValue::Text(labels[1].clone()),
+    });
+    let out = frun(&h, &c, &ins, &answers).done();
+    assert!(out.knowledge().can_identify(out.zones(), p(2), a).unwrap());
+    assert!(!out.knowledge().can_identify(out.zones(), p(2), b).unwrap());
+    assert_resume(&h, &c, &ins, &answers);
+}
+
+/// REQ-DSL-010, CR 201.4. Skip hidden names outside the registered domain.
+#[test]
+fn req_dsl_010_player_binding_word_and_replay() {
+    use crate::zones::ZoneKind;
+    use serde_json::json;
+    let mut h = CHost::new();
+    let name = "Synthetic, Test's Instrument";
+    let id = h.t.h.card(1, ZoneKind::Library);
+    let card = h.t.h.card_of(id);
+    h.t.h.cards.get_mut(&card).unwrap().name = name.to_owned();
+    let ctx = sctx(1, None, &[]);
+    let ins:Instruction = serde_json::from_value(json!({"op":"CHOOSE_FROM","bind":"$word",
+        "choice":{"kind":"CARD_NAME","chooser":{"ref":"CONTROLLER"}},
+        "body":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},
+            "amount":{"COUNT":{"zones":["LIBRARY"],"pred":"HAS_NAME","value":{"chosen":"$word"}}}}]})).unwrap();
+    for (word, n) in [(name, 1), ("Sample", 0)] {
+        let answers = [ChoiceResponse::SubmitCardName { name: word.into() }];
+        assert_eq!(frun(&h, &ctx, &ins, &answers).done().life(1), h.life(1) + n);
+        assert_resume(&h, &ctx, &ins, &answers);
+    }
+    let bad = [ChoiceResponse::SubmitCardName {
+        name: "Synthetic".into(),
+    }];
+    assert!(matches!(frun(&h, &ctx, &ins, &bad), FRun::Failed(..)));
+}
+
+/// REQ-DSL-010, REQ-DSL-011. A registered but disallowed face must
+/// not be accepted when a choice is resumed (CR 201.4).
+#[test]
+fn req_dsl_010_filtered_name_and_color_choices() {
+    use serde_json::json;
+    let h = CHost::new();
+    let ctx = sctx(1, None, &[]);
+    let step = |kind: &str, candidates: serde_json::Value| {
+        serde_json::from_value::<Instruction>(json!(
+            {"op":"CHOOSE_FROM","bind":"$word","choice":{"kind":kind,"chooser":{"ref":"CONTROLLER"},
+            "candidates":candidates},"body":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":1}}]}
+        ))
+    };
+    for predicate in [
+        json!({"op":"NOT","condition":{"pred":"HAS_CARD_TYPE","value":{"name":"Land"}}}),
+        json!({"pred":"HAS_CARD_TYPE","value":{"name":"Artifact"}}),
+    ] {
+        let ins = step("CARD_NAME", json!({"SELECTOR":predicate})).unwrap();
+        let yes = [ChoiceResponse::SubmitCardName {
+            name: "Synthetic, Test's Instrument".into(),
+        }];
+        assert_eq!(frun(&h, &ctx, &ins, &yes).done().life(1), h.life(1) + 1);
+        assert_resume(&h, &ctx, &ins, &yes);
+        let no = [ChoiceResponse::SubmitCardName {
+            name: "Sample".into(),
+        }];
+        assert!(matches!(frun(&h, &ctx, &ins, &no), FRun::Failed(..)));
+    }
+    assert!(step("CARD_NAME", json!({"SELECTOR":{"pred":"IS_PLAYER"}})).is_err());
+    assert!(step("COLOR", json!({"ENUM":["W","C"]})).is_err());
+    assert!(step("COLOR", json!({"ENUM":["W","G"]})).is_ok());
+}
+
+/// REQ-DSL-010, REQ-DSL-011. CR 101.4, 118.12a. Each payer is asked
+/// once in turn order before a single instruction for everyone unpaid.
+#[test]
+fn req_dsl_010_first_payer_stops_and_replays() {
+    let h = CHost::with_players(4, 3);
+    let c = sctx(1, None, &[]);
+    let ins = Instruction::Unless {
+        first_payer: Some("$first".into()),
+        cost_x: None,
+        unpaid_bind: None,
+        mandatory: None,
+        if_paid: Some(vec![marker()]),
+        payer: opponents(),
+        cost: vec![CostAST::Forage],
+        body: vec![marker(), marker()],
+    };
+    use ChoiceResponse::{No, Yes};
+    let answers = [No, Yes];
+    let out = frun(&h, &c, &ins, &answers).done();
+    assert_eq!(out.t.h.unless_asks, vec![p(3), p(4)]);
+    assert_eq!(
+        bound(&out, "REMEMBER", "$first"),
+        vec![vec![Referent::Player(p(4))]]
+    );
+    assert_resume(&h, &c, &ins, &answers);
+    let none = [No, No, No];
+    let unpaid = frun(&h, &c, &ins, &none).done();
+    assert_eq!(unpaid.t.h.unless_asks, vec![p(3), p(4), p(2)]);
+    assert_eq!(ops(&unpaid).len(), 2);
+    assert_resume(&h, &c, &ins, &none);
+}
+
+#[test]
+fn req_dsl_010_unpaid_group_stays_simultaneous_and_replays() {
+    let h = CHost::with_players(4, 3);
+    let c = sctx(1, None, &[]);
+    let ins = Instruction::Unless {
+        first_payer: None,
+        cost_x: None,
+        unpaid_bind: Some("$unpaid".into()),
+        mandatory: None,
+        if_paid: None,
+        payer: opponents(),
+        cost: vec![CostAST::Forage],
+        body: vec![marker()],
+    };
+    use ChoiceResponse::{No, Yes};
+    let answers = [No, Yes, No];
+    let out = frun(&h, &c, &ins, &answers).done();
+    assert_eq!(out.t.h.unless_asks, vec![p(3), p(4), p(2)]);
+    assert_eq!(
+        bound(&out, "REMEMBER", "$unpaid"),
+        vec![vec![Referent::Player(p(3)), Referent::Player(p(2))]]
+    );
+    assert_resume(&h, &c, &ins, &answers);
+    let paid = frun(&h, &c, &ins, &[Yes, Yes, Yes]).done();
+    assert!(ops(&paid).is_empty());
 }

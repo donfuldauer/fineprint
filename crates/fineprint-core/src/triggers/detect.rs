@@ -7,9 +7,9 @@
 //! matcher triggers once per batch, or once per affected player with `batchBy: "PLAYER"`
 //! (CR 603.2c, CR 700.1).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use fineprint_base::ids::{ObjectId, PlayerId};
+use fineprint_base::ids::{EffectId, ObjectId, PlayerId};
 use fineprint_dsl::ability::{
     ActivationLimit, BatchBy, EventBatch as DslEventBatch, EventKind, EventMatcher, EventSubject,
     FilterValue, Trigger, TriggeredAbilityAST,
@@ -18,6 +18,7 @@ use fineprint_dsl::expr::{ObjectSelectorAST, PlayerGroup, PredicateAST, Referenc
 
 use super::event::{EventField, PlayerSubject, TriggerEvent, subject_shape};
 use super::lookback::{LookBackKind, StateView, look_back_kind};
+use crate::events::DamageTarget;
 use crate::memory::{ChoiceValue, Memory, MemoryTable};
 
 /// The reserved binding with the affected player of a `batchBy: "PLAYER"` triggering, which
@@ -25,6 +26,9 @@ use crate::memory::{ChoiceValue, Memory, MemoryTable};
 /// `.` can't occur in a DSL variable, so neither `bind` nor a delayed trigger's captured
 /// bindings can set or replace it.
 pub const BATCH_PLAYER: &str = "$batch.player";
+
+/// Numeric amount of an event, independent of the source's X.
+pub(crate) const EVENT_AMOUNT: &str = "$eventAmount";
 
 /// A triggered ability as registered on an object (REQ-EVENT-002). Only abilities with a
 /// [`Trigger::Event`] trigger are considered by [`detect`]; others are ignored.
@@ -43,6 +47,23 @@ pub struct TriggerRegistration {
     pub controller: PlayerId,
     /// The ability.
     pub ability: TriggeredAbilityAST,
+}
+
+impl TriggerRegistration {
+    /// Apply the shared post-event limit after an intervening condition succeeds.
+    /// Event listeners with pre-event memory also account for departed sources.
+    pub(crate) fn count_if_allowed(&self, memory: &mut MemoryTable, name: &str, turn: u64) -> bool {
+        let Some(limit) = &self.ability.limit else {
+            return true;
+        };
+        let turn = i64::try_from(turn).unwrap_or(i64::MAX);
+        let used = counts(memory, self.source, name, turn);
+        if !within(limit, used) {
+            return false;
+        }
+        record(memory, self.source, name, turn, used);
+        true
+    }
 }
 
 /// The game state as seen by trigger detection (REQ-EVENT-002). The integration unit implements
@@ -258,6 +279,8 @@ fn matches(
     reg: &TriggerRegistration,
     matcher: &EventMatcher,
     event: &TriggerEvent,
+    first_block: bool,
+    attackers: usize,
 ) -> bool {
     let subject_ok = match &matcher.subject {
         None => true,
@@ -287,6 +310,85 @@ fn matches(
             matches!(event.fields.get("to"), Some(EventField::Value(FilterValue::Zone(to)))
                 if !matches!(to, Zone::Battlefield | Zone::Graveyard))
         }
+        FilterValue::Int(n) if key == "threshold" && matches!(matcher.kind, EventKind::ManaExpended | EventKind::CountersPut) => {
+            matches!(
+                (event.fields.get("before"), event.fields.get("after")),
+                (Some(EventField::Value(FilterValue::Int(before))),
+                 Some(EventField::Value(FilterValue::Int(after))))
+                if *n > 0 && before < n && n <= after
+            )
+        }
+        // CR 603.4, 603.6a. The caster and zone of that stack object
+        // cannot change later. A player may be distinct from the owner
+        // of the card, the origin zone or the resulting permanent.
+        FilterValue::Bool(test) if matcher.kind == EventKind::Enters
+            && matches!(
+                key.as_str(),
+                "castByYou" | "castByYouFromHand" | "castByYouFromGraveyard" | "castByYouFromExile"
+            ) =>
+        {
+            let field = match key.as_str() {
+                "castByYouFromHand" => Some("fromCasterHand"),
+                "castByYouFromGraveyard" => Some("fromCasterGraveyard"),
+                "castByYouFromExile" => Some("fromCasterExile"),
+                _ => None,
+            };
+            let cast = event.fields.get("caster") == Some(&EventField::Player(reg.controller))
+                && field.is_none_or(|name| {
+                    matches!(event.fields.get(name), Some(EventField::Value(FilterValue::Bool(true))))
+                });
+            cast == *test
+        }
+        FilterValue::Bool(true) if key == "hasSource" && matcher.kind == EventKind::DamageDealt => {
+            event.subject_post.is_some()
+        }
+        FilterValue::Bool(true) if key == "otherSource" && matcher.kind == EventKind::DamageDealt => {
+            event.subject_post.is_some_and(|id| id != reg.source)
+        }
+        FilterValue::Int(minimum) if key == "minimumDamage" && matcher.kind == EventKind::DamageDealt => {
+            matches!(event.fields.get("amount"), Some(EventField::Value(FilterValue::Int(n))) if *minimum > 0 && n >= minimum)
+        }
+        FilterValue::Bool(true) if key == "perCounter" => {
+            matches!(matcher.kind, EventKind::CountersPut | EventKind::CountersRemoved)
+                && matcher.batch != Some(DslEventBatch::OneOrMore)
+                && matches!(event.fields.get("amount"), Some(EventField::Value(FilterValue::Int(n))) if *n > 0)
+        }
+        // Count only the matching occurrences in the finished group.
+        FilterValue::Int(n) if key == "minEvents" => {
+            *n > 0 && matcher.batch == Some(DslEventBatch::OneOrMore)
+        }
+        FilterValue::Int(minimum)
+            if key == "minAttackers" && matcher.kind == EventKind::Attacks =>
+        {
+            usize::try_from(*minimum).is_ok_and(|n| attackers >= n)
+        }
+        FilterValue::Bool(true)
+            if key == "damagedBySourceThisTurn" && matcher.kind == EventKind::Dies =>
+        {
+            event
+                .subject_pre
+                .is_some_and(|target| env.damaged_by_this_turn(view, reg.source, target))
+        }
+        // A single recipient can be affected by multiple simultaneous events.
+        FilterValue::Bool(true) if key == "perRecipient" => {
+            recipient_group(matcher, event).is_some()
+        }
+        // CR 509.3c. A transition is distinct from a blocker/attacker pair.
+        FilterValue::Bool(test)
+            if key == "firstBlock" && matcher.kind == EventKind::BecomesBlocked =>
+        {
+            first_block == *test
+        }
+        // CR 603.2. This is one event, even when more than one slot
+        // names the same recipient or multiple recipients qualify.
+        FilterValue::Predicate(p)
+            if key == "announcedTarget"
+                && matches!(matcher.kind, EventKind::Cast | EventKind::Activated) =>
+        {
+            event.fields.iter().any(|(name, field)| {
+                name.starts_with("announced.") && env.predicate_holds(view, reg, p, Some(field))
+            })
+        }
         FilterValue::Predicate(p) => env.predicate_holds(view, reg, p, event.fields.get(key)),
         FilterValue::Bool(_)
         | FilterValue::Int(_)
@@ -297,9 +399,32 @@ fn matches(
     })
 }
 
+/// For “a creature is dealt damage” or “one or more counters on a creature”
+/// group simultaneous occurrences by the affected player or permanent.
+fn recipient_group(matcher: &EventMatcher, event: &TriggerEvent) -> Option<DamageTarget> {
+    if !matches!(
+        matcher.filters.as_ref()?.get("perRecipient"),
+        Some(FilterValue::Bool(true))
+    ) {
+        return None;
+    }
+    match matcher.kind {
+        EventKind::DamageDealt => match event.fields.get("recipient") {
+            Some(EventField::Object(id)) => Some(DamageTarget::Object(*id)),
+            Some(EventField::Player(id)) => Some(DamageTarget::Player(*id)),
+            _ => None,
+        },
+        EventKind::CountersPut | EventKind::CountersRemoved => {
+            event.subject_post.map(DamageTarget::Object)
+        }
+        _ => None,
+    }
+}
+
 /// The bindings `matcher.bind` captures from `event` in `view`: reserved field `object` is the
 /// subject object's id in the view (a pre-event id under look-back), `player` the subject
-/// player; any other field is read from `event.fields`. Absent values are not bound.
+/// player. For zone changes `objectAfter` names the destination incarnation even under
+/// look-back (CR 400.7, 603.10a). Absent values are not bound.
 fn bindings(
     matcher: &EventMatcher,
     event: &TriggerEvent,
@@ -312,6 +437,7 @@ fn bindings(
     for (field, var) in bind {
         let value = match field.as_str() {
             "object" => subject_object(event, view).map(EventField::Object),
+            "objectAfter" => event.subject_post.map(EventField::Object),
             "player" => event.subject_player.map(EventField::Player),
             _ => event.fields.get(field).cloned(),
         };
@@ -416,6 +542,7 @@ struct Candidate<'a> {
     reg: &'a EventReg<'a>,
     player: Option<PlayerId>,
     indices: Vec<usize>,
+    additional: BTreeSet<EffectId>,
 }
 
 /// Detects which event-triggered abilities trigger on `events`, one batch of simultaneous
@@ -474,7 +601,9 @@ pub fn detect_with_pre_event_memory(
     events: &[TriggerEvent],
 ) -> Vec<WaitingTrigger> {
     let mut counted = pre_memory.clone();
-    detect_in_scope(env, &mut counted, memory, turn, events, |_, _, _| true)
+    detect_in_scope(env, &mut counted, memory, turn, events, |_, _, _| {
+        Some(BTreeSet::new())
+    })
 }
 
 /// Copies to `counted` the trigger-limit counts that `current` holds and `counted` does not yet
@@ -517,7 +646,11 @@ pub(crate) fn detect_in_scope(
     memory: &mut MemoryTable,
     turn: u64,
     events: &[TriggerEvent],
-    visible: impl Fn(StateView, PlayerId, &TriggerEvent) -> bool,
+    mut modifiers: impl FnMut(
+        StateView,
+        &TriggerRegistration,
+        &TriggerEvent,
+    ) -> Option<BTreeSet<EffectId>>,
 ) -> Vec<WaitingTrigger> {
     if events.is_empty() {
         return Vec::new();
@@ -531,17 +664,32 @@ pub(crate) fn detect_in_scope(
     let mut candidates: Vec<Candidate<'_>> = Vec::new();
     // CR 603.2c, CR 603.10a: ONE_OR_MORE groups by ability instance, across views, and by
     // affected player if the matcher asks for it (CR 700.1).
-    let mut grouped: BTreeMap<(ObjectId, &str, Option<PlayerId>), usize> = BTreeMap::new();
+    let mut grouped = BTreeMap::<_, usize>::new();
+    let attackers = events
+        .iter()
+        .filter(|event| event.kinds.contains(&EventKind::Attacks))
+        .count();
+    let mut blocked = BTreeSet::new();
     for (i, event) in events.iter().enumerate() {
+        let first_block = event.kinds.contains(&EventKind::BecomesBlocked)
+            && event.subject_post.is_some_and(|id| blocked.insert(id))
+            && !matches!(
+                event.fields.get("alreadyBlocked"),
+                Some(EventField::Value(FilterValue::Bool(true)))
+            );
         for (view, regs) in [(StateView::PreEvent, &pre), (StateView::PostEvent, &post)] {
             for er in regs {
                 if !event.kinds.contains(&er.matcher.kind)
                     || view_for(env, er.look_back, event) != view
-                    || !visible(view, er.reg.controller, event)
-                    || !matches(env, view, er.reg, er.matcher, event)
+                    || !matches(env, view, er.reg, er.matcher, event, first_block, attackers)
                 {
                     continue;
                 }
+                // CR 603.2c–d, 801.7. Exclude suppressed occurrences
+                // before forming groups or consuming any limits.
+                let Some(additional) = modifiers(view, er.reg, event) else {
+                    continue;
+                };
                 let player = match er.matcher.batch_by {
                     None => None,
                     // CR 603.2c: "a player ..." is no event of an occurrence without a player.
@@ -559,6 +707,11 @@ pub(crate) fn detect_in_scope(
                     // CR 509.3c: a new blocker on an already blocked attacker
                     // is still a pair occurrence, but no new transition.
                     if er.matcher.kind == EventKind::BecomesBlocked
+                        && !er
+                            .matcher
+                            .filters
+                            .as_ref()
+                            .is_some_and(|f| f.contains_key("by"))
                         && matches!(
                             event.fields.get("alreadyBlocked"),
                             Some(EventField::Value(FilterValue::Bool(true)))
@@ -570,8 +723,10 @@ pub(crate) fn detect_in_scope(
                         er.reg.source,
                         er.reg.ability.base.ability_id.as_str(),
                         player,
+                        recipient_group(er.matcher, event),
                     );
                     if let Some(&c) = grouped.get(&key) {
+                        candidates[c].additional.extend(additional);
                         let indices = &mut candidates[c].indices;
                         if indices.last() != Some(&i) {
                             indices.push(i);
@@ -585,6 +740,7 @@ pub(crate) fn detect_in_scope(
                     reg: er,
                     player,
                     indices: vec![i],
+                    additional,
                 });
             }
         }
@@ -610,6 +766,16 @@ pub(crate) fn detect_in_scope(
     let turn = i64::try_from(turn).unwrap_or(i64::MAX);
     let mut out = Vec::new();
     for cand in candidates {
+        if let Some(FilterValue::Int(n)) = cand
+            .reg
+            .matcher
+            .filters
+            .as_ref()
+            .and_then(|m| m.get("minEvents"))
+            && !usize::try_from(*n).is_ok_and(|n| cand.indices.len() >= n)
+        {
+            continue;
+        }
         let reg = cand.reg.reg;
         let ability = &reg.ability;
         let ability_id = &ability.base.ability_id;
@@ -624,6 +790,17 @@ pub(crate) fn detect_in_scope(
                     if cand.reg.matcher.bind.as_ref().and_then(|b| b.get("object")) == Some(&name) {
                         continue;
                     }
+                    if cand
+                        .reg
+                        .matcher
+                        .bind
+                        .as_ref()
+                        .and_then(|b| b.get("recipient"))
+                        == Some(&name)
+                        && recipient_group(cand.reg.matcher, &events[index]).is_some()
+                    {
+                        continue;
+                    }
                     if let EventField::Object(id) = value {
                         lists.entry(name).or_default().push(id);
                     }
@@ -635,6 +812,70 @@ pub(crate) fn detect_in_scope(
                 }
             }
         }
+        // CR 603.2c. Count this occurrence's matches only. In particular
+        // independent simultaneous attack groups must not count each other.
+        if cand.reg.matcher.batch == Some(DslEventBatch::OneOrMore)
+            && let Some(var) = cand
+                .reg
+                .matcher
+                .bind
+                .as_ref()
+                .and_then(|b| b.get("batchCount"))
+        {
+            let total = i64::try_from(cand.indices.len()).unwrap_or(i64::MAX);
+            binds.insert(var.clone(), EventField::Value(FilterValue::Int(total)));
+        }
+        // Simultaneous damage from several sources can be a single
+        // occurrence for one recipient. Other named captures retain their
+        // existing first-match or list semantics.
+        if cand
+            .reg
+            .matcher
+            .bind
+            .as_ref()
+            .and_then(|b| b.get("amount"))
+            .is_some_and(|var| var == EVENT_AMOUNT)
+        {
+            let total = cand.indices.iter().try_fold(0i64, |sum, &index| {
+                match events[index].fields.get("amount") {
+                    Some(EventField::Value(FilterValue::Int(n))) if *n >= 0 => {
+                        Some(sum.saturating_add(*n))
+                    }
+                    _ => None,
+                }
+            });
+            let Some(total) = total else {
+                continue;
+            };
+            binds.insert(
+                EVENT_AMOUNT.into(),
+                EventField::Value(FilterValue::Int(total)),
+            );
+        }
+        // CR 122.6, 603.2c. A single event may put or remove many
+        // counters. Grouped listeners retain the total, while individual
+        // listeners receive one occurrence (and amount) for each counter.
+        let individual = matches!(
+            cand.reg
+                .matcher
+                .filters
+                .as_ref()
+                .and_then(|f| f.get("perCounter")),
+            Some(FilterValue::Bool(true))
+        );
+        let occurrences = if individual {
+            let Some(EventField::Value(FilterValue::Int(n))) =
+                events[cand.indices[0]].fields.get("amount")
+            else {
+                continue;
+            };
+            if let Some(var) = cand.reg.matcher.bind.as_ref().and_then(|b| b.get("amount")) {
+                binds.insert(var.clone(), EventField::Value(FilterValue::Int(1)));
+            }
+            usize::try_from(*n).unwrap_or(usize::MAX)
+        } else {
+            1
+        };
         if let Some(p) = cand.player {
             binds.insert(BATCH_PLAYER.to_owned(), EventField::Player(p));
         }
@@ -644,32 +885,42 @@ pub(crate) fn detect_in_scope(
         {
             continue;
         }
-        // SRS 8.2 item 8: limits per ability instance, tracked in Memory (CR 603.2h).
-        if let Some(limit) = &ability.limit {
-            let key = env.limit_key(cand.view, reg);
-            let c = counts(counted, reg.source, &key, turn);
-            if !within(limit, c) {
-                continue;
+        // CR 603.2d. Each applicable effect adds one triggering,
+        // even if multiple occurrences matched it in this group.
+        for _ in 0..occurrences.saturating_mul(cand.additional.len().saturating_add(1)) {
+            // A single compressed event can carry an arbitrarily large
+            // integer. Leave the overflow visible to judge_triggers, which
+            // rejects the whole added batch and reports the work limit.
+            if individual && out.len() > super::MAX_WAITING_TRIGGERS {
+                break;
             }
-            record(counted, reg.source, &key, turn, c);
-            let alive = *survives
-                .entry(reg.source)
-                .or_insert_with(|| env.source_survives(reg.source));
-            if alive {
-                record(memory, reg.source, &key, turn, c);
+            // SRS 8.2 item 8: limits per ability instance, tracked in Memory (CR 603.2h).
+            if let Some(limit) = &ability.limit {
+                let key = env.limit_key(cand.view, reg);
+                let c = counts(counted, reg.source, &key, turn);
+                if !within(limit, c) {
+                    break;
+                }
+                record(counted, reg.source, &key, turn, c);
+                let alive = *survives
+                    .entry(reg.source)
+                    .or_insert_with(|| env.source_survives(reg.source));
+                if alive {
+                    record(memory, reg.source, &key, turn, c);
+                }
             }
+            out.push(WaitingTrigger {
+                source: reg.source,
+                controller: reg.controller,
+                ability_id: ability_id.clone(),
+                look_back: match cand.view {
+                    StateView::PreEvent => cand.reg.look_back,
+                    StateView::PostEvent => None,
+                },
+                event_indices: cand.indices.clone(),
+                bindings: binds.clone(),
+            });
         }
-        out.push(WaitingTrigger {
-            source: reg.source,
-            controller: reg.controller,
-            ability_id: ability_id.clone(),
-            look_back: match cand.view {
-                StateView::PreEvent => cand.reg.look_back,
-                StateView::PostEvent => None,
-            },
-            event_indices: cand.indices,
-            bindings: binds,
-        });
     }
     out
 }

@@ -206,3 +206,39 @@ fn req_cast_001_alternative_cost_after_an_adventure() {
     assert_eq!(t.life(1), 21);
     assert_eq!(modes(&t), ["EVOKE"]);
 }
+
+/// REQ-CAST-001, CR 118.9a, 601.2f. A permission for a free cast
+/// does not also grant another alternative cost.
+#[test]
+fn req_cast_001_free_permission_is_an_alternative_cost() {
+    let probe = card(
+        "test.probe",
+        "Creature",
+        &[],
+        "{9}",
+        json!([{"kind":"KEYWORD","abilityId":"ev","keyword":"EVOKE","params":{"cost":[{"cost":"PAY_MANA","mana":"{0}"}]}}]),
+    );
+    let shift = sorcery(
+        "test.shift",
+        Value::Null,
+        json!([
+            {"op":"MOVE","objects":{"zones":["HAND"],"pred":"OWNED_BY","player":{"ref":"CONTROLLER"}},"toZone":"EXILE"},
+            {"op":"PLAY_PERMISSION_GRANT","objects":{"zones":["EXILE"]},
+            "duration":{"kind":"UNTIL_END_OF_TURN"},"who":{"ref":"CONTROLLER"},"alsoAs":"PLAY_WITHOUT_PAYING"}
+        ]),
+        &[],
+    );
+    let mut t = Table::new(&[(probe, 1), (shift, 1)], 2, 0);
+    t.act("test.shift", None);
+    assert_eq!(modes(&t), ["WITHOUT_PAYING"]);
+    let answer = offers(&t)[0].1.clone();
+    t.answer(answer);
+    for _ in 0..40 {
+        if t.count("battlefield", "test.probe") == 1 {
+            break;
+        }
+        t.step();
+    }
+    assert_eq!(t.count("battlefield", "test.probe"), 1);
+    assert_eq!(t.count("exile", "test.probe"), 0);
+}

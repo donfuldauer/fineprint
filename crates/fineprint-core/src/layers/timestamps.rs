@@ -91,6 +91,19 @@ impl TimestampLedger {
         self.counters.get(&(holder, kind.to_owned())).copied()
     }
 
+    /// CR 123.4. A current sticker, regardless of type or ticket cost.
+    pub(crate) fn stickered(&self, host: ObjectId) -> bool {
+        self.stickers
+            .range((host, 0)..=(host, u32::MAX))
+            .next()
+            .is_some()
+    }
+
+    /// CR 123.5. This only clears a single placement, never other stamps.
+    pub(crate) fn clear_sticker(&mut self, host: ObjectId, sticker: u32) {
+        self.stickers.remove(&(host, sticker));
+    }
+
     /// The timestamp of sticker `sticker` on `host` (CR 613.7k), if any.
     #[must_use]
     pub fn sticker_timestamp(&self, host: ObjectId, sticker: u32) -> Option<Timestamp> {

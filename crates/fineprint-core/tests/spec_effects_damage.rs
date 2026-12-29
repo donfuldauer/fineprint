@@ -766,10 +766,9 @@ fn d6_prevent_combat_only() {
     assert_eq!(h.life(P2), STARTING_LIFE - 4, "combat damage is prevented");
 }
 
-/// REQ-DSL-010: PREVENT with a `source` is unsupported: the error and no change.
+/// REQ-DSL-010, CR 615.2. Mixed simultaneous damage keeps its source identities.
 #[test]
-fn d6_prevent_with_source_is_unsupported() {
-    // Brief: `unsupported by effects:`.
+fn d6_prevent_with_source_only_blocks_named_object() {
     let mut h = Host::new();
     let s = h.add(ZoneKind::Battlefield, P2, Card::Creature(2, 2));
     let cx = ctx_src(P1, s);
@@ -785,14 +784,17 @@ fn d6_prevent_with_source_is_unsupported() {
         include_controller: None,
         gain_prevented_life: None,
     };
-    let r = run(h, DAMAGE, &cx, &instr);
-    assert!(
-        r.procedure_error().starts_with("unsupported by effects:"),
-        "{}",
-        r.procedure_error()
+    let other = h.add(ZoneKind::Battlefield, P2, Card::Creature(2, 2));
+    let r = run(h, DAMAGE, &cx, &instr).ok();
+    let (h, report) = bus(
+        r.after,
+        vec![
+            dmg(Some(s), Some(P2), pplayer(P1), 5),
+            dmg(Some(other), Some(P2), pplayer(P1), 3),
+        ],
     );
-    r.assert_world_unchanged();
-    assert!(r.calls().is_empty());
+    assert_eq!(report.prevented, 5);
+    assert_eq!(h.life(P1), STARTING_LIFE - 3);
 }
 
 // =============================================================================================

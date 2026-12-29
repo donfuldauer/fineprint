@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use fineprint_base::ids::{EffectId, ObjectId, PlayerId, Timestamp};
 use fineprint_dsl::ability::{
     AbilityBase, Affected as DslAffected, Layer, Modification, RuleModification, StaticEffect,
-    StepId, Trigger, TriggeredAbilityAST,
+    StepId, TargetSlotAST, Trigger, TriggeredAbilityAST,
 };
 use fineprint_dsl::effect::{DurationAST, Instruction};
 use fineprint_dsl::expr::{Cmp, ObjectSelectorAST, PredicateAST, ValueExpressionAST, Zone};
@@ -373,27 +373,36 @@ fn dispatch<H: FlowHost>(
             lock_affected_set.unwrap_or(true),
         ),
         Instruction::CreateDelayedTrigger {
-            this_turn: Some(true),
-            ..
-        } => Err(super::unsupported("turn-limited delayed trigger")),
-        Instruction::CreateDelayedTrigger {
-            targets: Some(_), ..
-        }
-        | Instruction::ReflexiveTrigger {
-            targets: Some(_), ..
-        } => Err(super::unsupported("nested targets")),
-        Instruction::CreateDelayedTrigger {
             trigger,
             effect,
+            targets,
             captures,
             one_shot,
-            ..
-        } => create_delayed(host, ctx, trigger, effect, captures.as_ref(), *one_shot),
+            this_turn,
+            duration,
+        } => create_delayed(
+            host,
+            ctx,
+            trigger,
+            effect,
+            targets.as_deref(),
+            captures.as_ref(),
+            (*one_shot, *this_turn == Some(true), duration.as_ref()),
+        ),
         Instruction::ReflexiveTrigger {
             if_action_taken,
+            payment,
             effect,
-            ..
-        } => reflexive(host, choices, ctx, if_action_taken, effect),
+            targets,
+        } => reflexive(
+            host,
+            choices,
+            ctx,
+            if_action_taken,
+            payment.as_deref(),
+            effect,
+            targets.as_deref(),
+        ),
         other => Err(wrong_family("continuous", other.name())),
     }
 }
@@ -410,7 +419,7 @@ fn host_err(e: ChoiceError) -> Interrupt {
 /// The "for as long as" window of `duration` (CR 611.2b), or `None` for every other kind.
 /// `starts` is whether the condition holds now; the duration cannot have ended before the
 /// first application, because the effect is registered at once.
-fn for_as_long_as_window<H: ContinuousHost>(
+pub(crate) fn for_as_long_as_window<H: ContinuousHost>(
     host: &H,
     ctx: &EvalContext,
     hook: &ExpiryHook,
@@ -463,17 +472,65 @@ fn create_continuous<H: ContinuousHost>(
     // CR 613.7b: one timestamp per effect, shared by all of its parts.
     let ids: Vec<EffectId> = effects.iter().map(|_| host.next_effect_id()).collect();
     let timestamp = host.new_timestamp();
+    let mut cast_linked = BTreeSet::new();
     let mut group: Vec<(EffectId, ContinuousEffect)> = Vec::new();
     let mut post: Vec<PostPart> = Vec::new();
     for (id, effect) in ids.iter().copied().zip(effects) {
         match effect {
             StaticEffect::Char(c) => {
+                if let Some((power, toughness)) =
+                    crate::layers::statics::double_stats(c).map_err(broken)?
+                {
+                    // CR 608.2h, 701.10b-c. Sample all current values before
+                    // any part of the group changes a creature. Repeating
+                    // the instruction later takes a new snapshot.
+                    let DslAffected::Selector(selector) = &c.affected else {
+                        return Err(broken("no selector for doubling"));
+                    };
+                    let mut first = Some(id);
+                    for object in objects_of(host, ctx, selector)? {
+                        let Some(view) = host.object(object) else {
+                            continue;
+                        };
+                        if !view.characteristics.card_types.contains("Creature") {
+                            continue;
+                        }
+                        let change = LayerModification::ModifyPt {
+                            power: if power { view.power.unwrap_or(0) } else { 0 },
+                            toughness: if toughness {
+                                view.toughness.unwrap_or(0)
+                            } else {
+                                0
+                            },
+                        };
+                        group.push((
+                            first.take().unwrap_or_else(|| host.next_effect_id()),
+                            ContinuousEffect {
+                                source: ctx.source,
+                                controller: ctx.controller,
+                                timestamp,
+                                layer: c.layer,
+                                is_cda: false,
+                                origin: EffectOrigin::Resolved,
+                                affected: Affected::Objects(BTreeSet::from([object])),
+                                modification: change,
+                            },
+                        ));
+                    }
+                    continue;
+                }
                 // CR 611.2c, CR 613.6: the host's register_group locks a selector now.
                 let affected = match &c.affected {
                     DslAffected::Selector(sel) => Affected::Selector(sel.clone()),
                     DslAffected::SameAsLayer(l) => Affected::SameAsLayer(*l),
                 };
-                let modification = if c.modification.op == Modification::REPLACE_TEXT_WORD {
+                let modification = if let Some(grant) =
+                    crate::layers::statics::cast_linked_grant(c).map_err(broken)?
+                {
+                    cast_linked.insert(id);
+                    host.compile_modification(c.layer, &grant, ctx)
+                        .map_err(host_err)?
+                } else if c.modification.op == Modification::REPLACE_TEXT_WORD {
                     compile_text_effect(c)
                         .map_err(|e| broken(format!("registering a continuous effect: {e}")))?
                 } else {
@@ -564,6 +621,11 @@ fn create_continuous<H: ContinuousHost>(
     registered.sort_unstable();
     for id in registered {
         host.expire_effect(id, duration).map_err(host_err)?;
+        if cast_linked.contains(&id)
+            && let Some(source) = ctx.source
+        {
+            host.expire_on_source_cast(id, source).map_err(host_err)?;
+        }
     }
     Ok(())
 }
@@ -573,15 +635,20 @@ fn create_continuous<H: ContinuousHost>(
 // ---------------------------------------------------------------------------------------------
 
 /// The ability a delayed or reflexive trigger carries: base id `delayed`, the given trigger
-/// and effect, every optional member absent.
-fn delayed_ability(trigger: &Trigger, effect: &[Instruction]) -> TriggeredAbilityAST {
+/// and effect, plus its own slots. Target choices are made on placement,
+/// independent of the spell or ability that installed this trigger.
+fn delayed_ability(
+    trigger: &Trigger,
+    effect: &[Instruction],
+    targets: Option<&[TargetSlotAST]>,
+) -> TriggeredAbilityAST {
     TriggeredAbilityAST {
         base: AbilityBase::new("delayed"),
         trigger: trigger.clone(),
         intervening_if: None,
         optional: None,
         limit: None,
-        targets: None,
+        targets: targets.map(<[TargetSlotAST]>::to_vec),
         modes: None,
         effect: effect.to_vec(),
     }
@@ -597,8 +664,9 @@ fn create_delayed<H: ContinuousHost>(
     ctx: &EvalContext,
     trigger: &Trigger,
     effect: &[Instruction],
+    targets: Option<&[TargetSlotAST]>,
     captures: Option<&BTreeMap<String, ObjectSelectorAST>>,
-    one_shot: bool,
+    (one_shot, this_turn, duration): (bool, bool, Option<&DurationAST>),
 ) -> Result<(), Interrupt> {
     // CR 603.7d, CR 603.7e: the source of the creating spell or ability.
     let source = ctx
@@ -638,7 +706,20 @@ fn create_delayed<H: ContinuousHost>(
             captured.insert(key, value);
         }
     }
-    let ability = delayed_ability(trigger, effect);
+    if let Some(lifetime) = duration {
+        captured.insert(
+            crate::triggers::TURN_SCOPE.into(),
+            EventField::Value(fineprint_dsl::ability::FilterValue::Name(
+                lifetime.kind().into(),
+            )),
+        );
+    } else if this_turn {
+        captured.insert(
+            crate::triggers::TURN_SCOPE.into(),
+            EventField::Value(fineprint_dsl::ability::FilterValue::Bool(true)),
+        );
+    }
+    let ability = delayed_ability(trigger, effect, targets);
     // CR 603.7a: it exists (and can trigger) only from now on; the host's store owns that.
     host.register_delayed_trigger(source, ctx.controller, ability, captured, one_shot)
         .map_err(host_err)?;
@@ -665,22 +746,47 @@ fn reflexive<H: FlowHost>(
     choices: &mut ChoiceContext<'_>,
     ctx: &EvalContext,
     if_action_taken: &[Instruction],
+    payment: Option<&[fineprint_dsl::ability::CostAST]>,
     effect: &[Instruction],
+    targets: Option<&[TargetSlotAST]>,
 ) -> Result<(), Interrupt> {
     // CR 603.12 follows CR 603.7d-e for the source and controller.
     let source = ctx
         .source
         .ok_or_else(|| broken("REFLEXIVE_TRIGGER needs a source"))?;
-    let mark = host.event_mark();
-    // CR 608.2c: in the order written.
-    for instruction in if_action_taken {
-        host.execute_nested(choices, ctx, instruction)?;
-    }
-    // CR 603.12: it triggers based on whether the event occurred earlier during the resolution.
-    let n = host.action_occurrences_since(mark, if_action_taken);
-    let ability = delayed_ability(&reflexive_placeholder(), effect);
+    let n = if let Some(cost) = payment {
+        // CR 118.12, 603.12. One accepted payment creates one trigger,
+        // independent of how many mana abilities or cost events it needed.
+        if cost.is_empty() || !if_action_taken.is_empty() {
+            return Err(broken("invalid reflexive payment"));
+        }
+        u32::from(host.pay_unless_cost(choices, ctx.controller, cost, Some(source))?)
+    } else {
+        let mark = host.event_mark();
+        // CR 608.2c: in the order written.
+        for instruction in if_action_taken {
+            host.execute_nested(choices, ctx, instruction)?;
+        }
+        host.action_occurrences_since(mark, if_action_taken)
+    };
+    let ability = delayed_ability(&reflexive_placeholder(), effect, targets);
     // CR 603.12a: once per occurrence.
-    let pending = reflexive_triggers(source, ctx.controller, &ability, BTreeMap::new(), n, false);
+    // A payment does not introduce a new object antecedent. Preserve
+    // the outer event's identities under their lexical names, without
+    // reusing target slots or leaking unrelated choices into this trigger.
+    let mut captured = BTreeMap::new();
+    if n > 0 && payment.is_some() {
+        for key in ["$triggerSubject", "$eventPlayer", "$eventDefender"] {
+            if let Some([item]) = ctx.bindings.get(key).map(Vec::as_slice) {
+                let field = match item {
+                    Referent::Object(o) => EventField::Object(*o),
+                    Referent::Player(p) => EventField::Player(*p),
+                };
+                captured.insert(key.to_owned(), field);
+            }
+        }
+    }
+    let pending = reflexive_triggers(source, ctx.controller, &ability, captured, n, false);
     if !pending.is_empty() {
         host.queue_triggers(pending).map_err(host_err)?;
     }

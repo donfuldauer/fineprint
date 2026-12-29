@@ -667,6 +667,57 @@ impl ReplacementEffect {
     }
 }
 
+/// CR 615.10. Apply the limit to each matching damage event independently.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DamageAllowance {
+    Prevent(i64),
+    Leave(i64),
+}
+impl DamageAllowance {
+    pub(crate) fn prevented(self, amount: i64) -> i64 {
+        match self {
+            Self::Prevent(n) => amount.min(n.max(0)),
+            Self::Leave(n) => amount.saturating_sub(n).max(0),
+        }
+    }
+}
+
+/// CR 611.2c. These group predicates survive between damage batches.
+/// The selected objects are deliberately not frozen at registration.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LivePrevention {
+    pub controller: PlayerId,
+    pub source: Option<Box<fineprint_dsl::expr::PredicateAST>>,
+    pub source_zone: Option<fineprint_dsl::expr::Zone>,
+    pub recipient: Option<Box<fineprint_dsl::expr::PredicateAST>>,
+    pub include_controller: bool,
+}
+
+impl CanonicalEncode for LivePrevention {
+    fn encode_canonical(&self, out: &mut Vec<u8>) {
+        self.controller.encode_canonical(out);
+        crate::layers::put_typed(out, &self.source);
+        crate::layers::put_typed(out, &self.source_zone);
+        crate::layers::put_typed(out, &self.recipient);
+        self.include_controller.encode_canonical(out);
+    }
+}
+
+pub(crate) type DamageResults = BTreeMap<(EffectId, DamageTarget), (DamageResult, i64)>;
+
+/// CR 614.6, 615.5. A printed ability binds to the actual recipient.
+/// Only the actor and the instruction survive into the result batch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum DamageResult {
+    Gain(PlayerId),
+    Counters {
+        actor: PlayerId,
+        kind: String,
+        remove: bool,
+        once: bool,
+    },
+}
+
 /// The replacement and prevention effects in force, by ascending [`EffectId`] (REQ-EVENT-001).
 ///
 /// The caller keeps it equal to the effects in force; the bus consumes shields and removes
@@ -678,8 +729,32 @@ pub struct ReplacementRegistry {
     // graveyard and exile replacement in addition to hand and library.
     pub(crate) declined_returns: BTreeMap<ObjectId, ZoneKind>,
     pub(crate) command_choices: BTreeMap<ObjectId, (PlayerId, bool)>,
-    // Transient filter for effects installed on a single proposed damage batch.
+    // Life gain is a positive LifeChange. This transient set belongs
+    // to one proposed batch, not to persistent rules or shields.
+    pub(crate) gain_only: std::collections::BTreeSet<EffectId>,
+    // CR 701.19c. A transient filter on the proposed destruction batch.
+    // The shield itself remains until it is actually applied or expires.
+    pub(crate) blocked_regeneration: std::collections::BTreeSet<EffectId>,
+    // CR 615.10. A printed allowance applies anew to each event.
+    pub(crate) per_event: BTreeMap<EffectId, DamageAllowance>,
+    // A source filter for a single batch or a resolved shield (CR 615.2).
     pub(crate) damage_sources: BTreeMap<EffectId, std::collections::BTreeSet<ObjectId>>,
+    pub(crate) live_prevention: BTreeMap<EffectId, LivePrevention>,
+    // CR 615.5. The beneficiary of an already resolved shield is fixed.
+    pub(crate) gain_prevented_life: BTreeMap<EffectId, PlayerId>,
+    // Both maps are transitory. They are drained before publishing the registry.
+    pub(crate) printed_results: BTreeMap<EffectId, DamageResult>,
+    pub(crate) damage_results: DamageResults,
+    // Derived for one damage batch only, like command_choices.
+    // CR 615.12. Per-batch source and combat status only. Redirection
+    // keeps these facts even when the recipient changes.
+    pub(crate) unpreventable: std::collections::BTreeSet<(Option<ObjectId>, bool)>,
+    // CR 615.5, 615.12. One instruction bars prevention only for
+    // its own batch, never for separate events after it.
+    pub(crate) initial_unpreventable: bool,
+    /// Transient room per recipient for a capped PUT_COUNTERS proposal.
+    pub(crate) counter_ceiling: Option<(String, BTreeMap<CounterTarget, i64>)>,
+    pub(crate) damage_targets: BTreeMap<EffectId, std::collections::BTreeSet<DamageTarget>>,
     // Chosen sources retain their identity and a quality rechecked
     // before each damage batch. See CR 609.7.
     pub(crate) chosen_sources:
@@ -732,6 +807,12 @@ impl ReplacementRegistry {
     pub fn remove(&mut self, id: EffectId) -> Option<ReplacementEffect> {
         self.damage_sources.remove(&id);
         self.chosen_sources.remove(&id);
+        self.live_prevention.remove(&id);
+        self.gain_prevented_life.remove(&id);
+        self.printed_results.remove(&id);
+        self.damage_targets.remove(&id);
+        self.per_event.remove(&id);
+        self.gain_only.remove(&id);
         self.redirects.remove(&id);
         self.effects.remove(&id)
     }
@@ -778,10 +859,41 @@ impl ReplacementRegistry {
     }
 }
 
+impl ReplacementRegistry {
+    // Record only the amount handled by this effect after earlier reductions
+    // and pool allocation. Consumption may immediately retire the effect.
+    pub(super) fn record_damage(&mut self, id: EffectId, target: DamageTarget, n: i64) {
+        let Some(result) = self.printed_results.get(&id).cloned().or_else(|| {
+            self.gain_prevented_life
+                .get(&id)
+                .copied()
+                .map(DamageResult::Gain)
+        }) else {
+            return;
+        };
+        let once = matches!(result, DamageResult::Counters { once: true, .. });
+        if n > 0 || once {
+            let (_, total) = self
+                .damage_results
+                .entry((id, target))
+                .or_insert((result, 0));
+            *total = if once { 1 } else { total.saturating_add(n) };
+        }
+    }
+}
+
 impl CanonicalEncode for ReplacementRegistry {
     /// The count, then each id and effect ascending (REQ-NFR-006).
     fn encode_canonical(&self, out: &mut Vec<u8>) {
         self.effects.encode_canonical(out);
+        if !self.gain_prevented_life.is_empty() {
+            out.extend_from_slice(b"gainPreventedLife");
+            self.gain_prevented_life.encode_canonical(out);
+        }
+        if !self.live_prevention.is_empty() {
+            out.extend_from_slice(b"livePrevention");
+            self.live_prevention.encode_canonical(out);
+        }
         if !self.chosen_sources.is_empty() {
             out.extend_from_slice(b"chosenDamageSources");
             (self.chosen_sources.len() as u64).encode_canonical(out);
@@ -790,6 +902,10 @@ impl CanonicalEncode for ReplacementRegistry {
                 object.encode_canonical(out);
                 crate::layers::put_typed(out, quality);
             }
+        }
+        if !self.damage_sources.is_empty() {
+            out.extend_from_slice(b"damageSources");
+            self.damage_sources.encode_canonical(out);
         }
     }
 }

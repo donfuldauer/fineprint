@@ -62,10 +62,9 @@ impl World {
                     {
                         returning.insert(id);
                     }
-                } else if self.live_controller(id) == Some(active)
-                    && !p.status().face_down
-                    && self.face(id).is_some_and(|f| play::keyword(f, "PHASING"))
-                {
+                } else if self.combat_object(id).is_some_and(|card| {
+                    card.controller == Some(active) && super::combat::has(&card, "PHASING")
+                }) {
                     leaving.insert(id);
                 }
             }
@@ -109,7 +108,7 @@ impl World {
                 TriggerEvent::new(vec![EventKind::PhasedOut]).with_object(Some(id), Some(id)),
             );
         }
-        for id in returning {
+        for &id in &returning {
             self.permanents.set_phased_out(id, false).map_err(err)?;
             self.permanents
                 .clear_designation(id, "indirectPhasing")
@@ -119,6 +118,9 @@ impl World {
                 .push(TriggerEvent::new(vec![EventKind::PhasedIn]).with_object(Some(id), Some(id)));
         }
         self.refresh_statics(&changed)?;
+        for id in returning {
+            self.prepare_permanent(id, true)?;
+        }
         self.observe(&before, &events)
     }
 
@@ -382,7 +384,7 @@ impl StateHost for World {
         self.detect_events(&events).map_err(unasked)
     }
     fn goaded_by(&self, id: ObjectId) -> BTreeSet<PlayerId> {
-        crate::combat::AttackHost::goaded_by(self, id)
+        self.live_goaders(id)
     }
     fn goad(&mut self, id: ObjectId, by: PlayerId) -> Result<(), ChoiceError> {
         self.permanents
@@ -428,6 +430,7 @@ impl StateHost for World {
             mutations: vec![crate::sandbox::PermanentMutation::Meld { partner: ids[1] }],
         })
         .map_err(err)?;
+        self.combine_stickers(ids[0], ids[1]).map_err(unasked)?;
         Ok(ids[0])
     }
     fn merge(
@@ -478,6 +481,7 @@ impl StateHost for World {
             self.expire_face_down().map_err(unasked)?;
         }
         self.pop_entry(spell);
+        self.combine_stickers(onto, spell).map_err(unasked)?;
         // CR 702.140e: the merged permanent has the abilities of every component.
         self.refresh_statics(&[spell, onto]).map_err(unasked)?;
         Ok(onto)

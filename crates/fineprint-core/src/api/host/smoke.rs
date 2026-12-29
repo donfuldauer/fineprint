@@ -28,15 +28,56 @@ impl SpellTrial {
     /// Run once with instructions, or as a negative control with the same cast and
     /// targets but no effect. A control still makes the same final zone change.
     pub(crate) fn resolve(self, control: bool) -> Result<Self, String> {
-        self.resolve_face(control, 0)
+        self.resolve_face(control, 0, &BTreeMap::new(), [], true)
     }
 
-    pub(crate) fn resolve_face(self, control: bool, face_index: u32) -> Result<Self, String> {
+    pub(crate) fn resolve_face<'a>(
+        self,
+        control: bool,
+        face_index: u32,
+        catalog: &BTreeMap<String, CardDefinitionDSL>,
+        helpers: impl IntoIterator<Item = (ObjectId, &'a crate::support::smoke::TrialPermanent)>,
+        check_state: bool,
+    ) -> Result<Self, String> {
         let [spell] = self.zones.contents(ZoneId::Stack)[..] else {
             return Err("expected one spell".into());
         };
         let card = self.zones.object(spell).ok_or("missing spell")?.card;
         let mut world = self.world(card)?;
+        if !catalog.is_empty() {
+            Arc::make_mut(&mut world.catalog).extend(catalog.clone());
+        }
+        for (id, helper) in helpers {
+            for (kind, &amount) in &helper.counters {
+                world
+                    .execute_one(crate::events::GameEvent::AddCounters {
+                        target: crate::events::CounterTarget::Object(id),
+                        kind: kind.clone(),
+                        amount,
+                    })
+                    .map_err(|e| e.to_string())?;
+            }
+            if let Some(hit) = helper.prior_hit(id) {
+                world.execute_one(hit).map_err(|e| e.to_string())?;
+            }
+        }
+        // A bare registration trial has no scenario phase. Match the
+        // exported setup for a spell that ends combat. A client-supplied
+        // phase, including a main phase, must always take precedence.
+        if !check_state
+            && world.events.phase().is_none()
+            && world.events.step().is_none()
+            && world
+                .face_at(spell, face_index)
+                .is_some_and(|face| crate::support::smoke::ends_combat(&face.abilities))
+        {
+            world
+                .execute_one(crate::events::GameEvent::StepBegins {
+                    step: crate::events::Step::DeclareBlockers,
+                })
+                .map_err(|e| e.to_string())?;
+        }
+        world.trial_name_catalog(card, face_index)?;
         world.trial_supplements(card)?;
         world.play.inline_subgames = true;
         let prepared = |x| {
@@ -54,16 +95,20 @@ impl SpellTrial {
                 })
                 .map_err(|_| error)
         })?;
-        let (state, asked) = Self::run_trial(ready, &mut 1)?;
+        let (state, asked) = Self::run_trial(ready, &mut 1, check_state)?;
         // CR 107.3f. A live match has to be able to carry out every X that a player can choose.
         if (announced || asked)
             && let Ok((ready, _)) = prepared(MAX_CHOSEN_X)
         {
             let mut x = MAX_CHOSEN_X;
-            let result = Self::run_trial(ready, &mut x);
+            let result = Self::run_trial(ready, &mut x, check_state);
             result.map_err(|e| format!("with X = {x}: {e}"))?;
         }
-        Ok(Self {
+        Ok(Self::capture(&state))
+    }
+
+    fn capture(state: &World) -> Self {
+        Self {
             game: state.game.clone(),
             zones: state.zones.clone(),
             ids: state.ids.clone(),
@@ -73,7 +118,15 @@ impl SpellTrial {
             events: state.events.clone(),
             replacements: state.replacements.clone(),
             defs: Arc::clone(&state.defs),
-        })
+        }
+    }
+
+    /// Read a newly entered permanent after applying its continuous effects and counters,
+    /// before the scenario host performs state-based actions.
+    pub(crate) fn entrant(self, card: CardId) -> Result<crate::interp::ObjectView, String> {
+        let object = self.zones.object_of_card(card).ok_or("missing entrant")?;
+        crate::interp::InterpEnv::object(&self.world(card)?, object)
+            .ok_or_else(|| "cannot evaluate entrant".into())
     }
 
     /// The live world of this trial of `card`.
@@ -93,6 +146,9 @@ impl SpellTrial {
             "open-duel"
         })
         .ok_or("missing format preset")?;
+        // CR 103.1. The isolated prepaid game skips the pregame choices.
+        // Its first seat starts, including when a later trial changes priority.
+        let starting_player = self.game.turn_order().first().copied();
         Ok(World {
             catalog: Arc::new(
                 self.defs
@@ -113,10 +169,8 @@ impl SpellTrial {
             play: Default::default(),
             sba_env: StoredSbaEnvironment::default(),
             format: Arc::new(format),
-            start: StartOptions {
-                starting_player: None,
-            },
-            starting_player: None,
+            start: StartOptions { starting_player },
+            starting_player,
             turn_state: TurnState::new(),
             scheduler: None,
             game_over: None,
@@ -130,7 +184,7 @@ impl SpellTrial {
         object: ObjectId,
         player: PlayerId,
         face_index: u32,
-    ) -> Result<(), String> {
+    ) -> Result<Self, String> {
         let card = self.zones.object(object).ok_or("missing land")?.card;
         let mut world = self.world(card)?;
         if face_index == 1 {
@@ -155,16 +209,16 @@ impl SpellTrial {
         }
         match state.work_fault() {
             Some(fault) => Err(fault.to_owned()),
-            None => Ok(()),
+            None => Ok(Self::capture(state)),
         }
     }
 
     /// Resolves the prepared spell, and whether that asked for an X, which is `x` then, or the
     /// nearest value that is offered.
-    fn run_trial(world: World, x: &mut u64) -> Result<(World, bool), String> {
+    fn run_trial(world: World, x: &mut u64, check_state: bool) -> Result<(World, bool), String> {
         let mut asked = false;
         // Each choice replay needs its own turn plan, just as in live resolution.
-        let mut session = ChoiceSession::start(world, |world, choices| {
+        let mut session = ChoiceSession::start(world, move |world, choices| {
             let active = world
                 .game
                 .turn()
@@ -173,6 +227,22 @@ impl SpellTrial {
             let mut plan = TurnScheduler::new(active);
             plan.next_turn(world.game.turn_order(), &|_| true, false)
                 .ok_or_else(|| failure("missing trial turn".into()))?;
+            // CR 725.2g. Restore the same segment in the scheduler
+            // and the event state. Play consumes the segment before
+            // offering priority, so a replay must do the same.
+            use crate::turn::{control::PlanItem, steps::Segment};
+            let segment = match (world.events.phase(), world.events.step()) {
+                (_, Some(step)) => Segment::Step(step),
+                (Some(crate::events::Phase::PostcombatMain), _) => Segment::PostcombatMain,
+                _ => Segment::PrecombatMain,
+            };
+            loop {
+                match plan.next_item() {
+                    Some(PlanItem::Segment(step)) if step == segment => break,
+                    None => return Err(failure("trial segment unavailable".into())),
+                    _ => (),
+                }
+            }
             choices.plan = Some(plan);
             let outcome = world.resolve_host_top(choices)?;
             // A response can leave its target and copies on the stack.
@@ -180,15 +250,21 @@ impl SpellTrial {
             // self-replicating scripts independently of the prompt budget.
             for _ in 0..64 {
                 if world.play.stack.is_empty() {
-                    return Ok(outcome);
+                    break;
                 }
                 world.resolve_host_top(choices)?;
             }
-            if world.play.stack.is_empty() {
-                Ok(outcome)
-            } else {
-                Err(failure("trial stack budget exhausted".into()))
+            if !world.play.stack.is_empty() {
+                return Err(failure("trial stack budget exhausted".into()));
             }
+            // CR 704.3–4. A live replacement can redirect lethal damage's
+            // zone change. Check after all instructions, before discarding
+            // the live host. Registration separately inspects the entrant
+            // at the instant of entry (before state-based actions).
+            if check_state && !crate::turn::heartbeat::check_after_resolution(world, choices)? {
+                return Err(failure("trial state-based checks did not settle".into()));
+            }
+            Ok(outcome)
         })
         .map_err(|e| e.explain())?;
         for _ in 0..64 {
@@ -230,6 +306,81 @@ impl SpellTrial {
 }
 
 impl World {
+    // REQ-ING-010a, CR 201.4. Isolated trials often contain only the subject
+    // spell. Supply a public face for each otherwise empty class of card names.
+    // No card is added to a zone or to the registered definitions. This keeps
+    // the normal resolution choice and its type checks in both trial paths.
+    fn trial_name_catalog(&mut self, subject: CardId, face: u32) -> Result<(), String> {
+        use fineprint_dsl::ability::AbilityAST;
+        use fineprint_dsl::effect::Instruction as I;
+        use std::collections::BTreeSet;
+
+        let base = self.defs.get(&subject).ok_or("missing trial subject")?;
+        let Some(side) = base.faces.get(face as usize) else {
+            return Err("missing trial face".into());
+        };
+        let mut pending = Vec::new();
+        let mut filters = BTreeSet::new();
+        for a in &side.abilities {
+            if let AbilityAST::Spell(spell) = a {
+                pending.extend(&spell.effect);
+                if let Some(set) = &spell.modes {
+                    pending.extend(set.modes.iter().flat_map(|m| &m.effect));
+                }
+            }
+        }
+        while let Some(i) = pending.pop() {
+            match i {
+                I::ChooseFrom { choice, body, .. } => {
+                    if let Some(filter) = choice.card_name_type() {
+                        filters.insert(filter);
+                    }
+                    pending.extend(body);
+                }
+                I::If {
+                    then, otherwise, ..
+                } => {
+                    pending.extend(then);
+                    pending.extend(otherwise.iter().flatten());
+                }
+                I::ForEach { body, .. }
+                | I::Repeat { body, .. }
+                | I::RepeatWhile { body, .. }
+                | I::May { body, .. } => pending.extend(body),
+                I::Unless { body, if_paid, .. } => {
+                    pending.extend(body);
+                    pending.extend(if_paid.iter().flatten());
+                }
+                I::ChooseMode { modes, .. } => pending.extend(modes.iter().flat_map(|m| &m.effect)),
+                _ => (),
+            }
+        }
+        for (kind, required) in filters {
+            if !self.vocabulary.is_card_type(kind)
+                || !self
+                    .registered_face_names(Some((kind, required)))
+                    .is_empty()
+            {
+                continue;
+            }
+            let ty = if required {
+                kind
+            } else if kind == "Artifact" {
+                "Creature"
+            } else {
+                "Artifact"
+            };
+            let mut helper = crate::support::smoke::target(base, ty)?;
+            helper.card_def_id.push_str(&format!("-catalog-{ty}"));
+            helper.faces[0].name = format!("Synthetic {ty} Name");
+            let helper = helper.seal().map_err(|e| e.to_string())?;
+            Arc::make_mut(&mut self.catalog)
+                .entry(helper.card_def_id.clone())
+                .or_insert(helper);
+        }
+        Ok(())
+    }
+
     // CR 901.5–6, 904.9, 701.45a, 701.51. Give variant actions real
     // supplementary inputs, without registering any synthetic helper cards.
     fn trial_supplements(&mut self, subject: CardId) -> Result<(), String> {
@@ -276,10 +427,6 @@ impl World {
     // Give the synthetic spell a legal player target so the trial can
     // exercise a change of target as well as a direct copy or counter.
     fn trial_response_target(&mut self, p: PlayerId, def: CardDefinitionDSL) -> Result<(), String> {
-        use fineprint_dsl::{
-            ability::TargetSlotAST,
-            expr::{PredicateAST, SelectorFilter},
-        };
         let card = self.game.issue_card_id().map_err(|e| e.to_string())?;
         let facts = super::resolve::spell_facts(&def.faces[0]);
         Arc::make_mut(&mut self.defs).insert(card, def);
@@ -297,7 +444,24 @@ impl World {
             instructions: vec![],
             has_intervening_if: false,
         });
-        let slot = TargetSlotAST {
+        Ok(())
+    }
+
+    // CR 115.9. Construct a real target announcement for the latest
+    // synthetic stack entry. Repeated occurrences use separate slots.
+    fn trial_stack_targets(
+        &mut self,
+        controller: PlayerId,
+        source: ObjectId,
+        restriction: Option<&fineprint_dsl::ability::StackTargets>,
+    ) -> Result<(), String> {
+        use fineprint_dsl::{
+            ability::{StackTargets, TargetSlotAST},
+            expr::{PredicateAST, SelectorFilter},
+        };
+        let entry = self.play.stack.last().ok_or("missing trial stack entry")?;
+        let (id, p) = (entry.id, entry.controller);
+        let mut slot = TargetSlotAST {
             x_bound: None,
             single_graveyard: None,
             per_opponent: None,
@@ -317,15 +481,203 @@ impl World {
                 ordering: None,
             }),
         };
+        let (count, target) = match restriction {
+            Some(StackTargets::Source(test)) => {
+                use crate::interp::InterpEnv;
+                let ctx = environment::context(controller, source);
+                let origin = self
+                    .zones
+                    .contents(ZoneId::Battlefield)
+                    .into_iter()
+                    .find(|id| {
+                        self.object(*id).is_some_and(|o| {
+                            crate::interp::eval_predicate_object(self, &ctx, test, &o) == Ok(true)
+                        })
+                    })
+                    .ok_or("missing trial ability source")?;
+                let entry = self
+                    .play
+                    .stack
+                    .last_mut()
+                    .ok_or("missing trial stack entry")?;
+                entry.source = Some(origin);
+                if let EntryKind::Triggered(t) = &mut entry.kind {
+                    t.source = Some(origin);
+                }
+                return Ok(());
+            }
+            Some(StackTargets::Count(n)) if *n > 64 => {
+                return Err("trial stack target budget exhausted".into());
+            }
+            Some(StackTargets::Count(n)) => (*n, ChoiceTarget::Player(p)),
+            None => (1, ChoiceTarget::Player(p)),
+            Some(StackTargets::Matches(pred) | StackTargets::Only(pred)) => {
+                let mut check = slot.clone();
+                let ObjectSelectorAST::Filter(filter) = &mut check.selector else {
+                    unreachable!()
+                };
+                filter.predicate = Some(pred.clone());
+                let options =
+                    self.raw_candidates(&environment::context(controller, source), &check);
+                let ctx = environment::context(p, id);
+                let mut found = None;
+                for current in options {
+                    let ObjectSelectorAST::Filter(filter) = &mut slot.selector else {
+                        unreachable!()
+                    };
+                    filter.predicate = Some(Box::new(match current {
+                        ChoiceTarget::Player(_) => PredicateAST::IsPlayer,
+                        ChoiceTarget::Object(_) => PredicateAST::IsPermanent,
+                    }));
+                    if self.candidates(&ctx, &slot).contains(&current) {
+                        found = Some(current);
+                        break;
+                    }
+                }
+                (1, found.ok_or("missing matching inner target")?)
+            }
+        };
         self.bind(
             id,
             super::resolve::Script {
-                slots: vec![slot],
+                slots: (0..count)
+                    .map(|i| TargetSlotAST {
+                        slot: i,
+                        ..slot.clone()
+                    })
+                    .collect(),
                 ..Default::default()
             },
-            &[vec![ChoiceTarget::Player(p)]],
+            &vec![vec![target]; count as usize],
         )
         .map_err(|e| format!("trial target binding: {e:?}"))
+    }
+
+    // CR 113.9. A real response target with no zone object. Using a
+    // synthetic spell here would fail to exercise the ability path.
+    fn trial_stack_ability(&mut self, p: PlayerId, triggered: bool) -> Result<(), String> {
+        let id = self.ids.issue().map_err(|e| e.to_string())?;
+        let kind = if triggered {
+            EntryKind::Triggered(crate::triggers::PendingTrigger {
+                snapshot: None,
+                occurrences: vec![],
+                origin: crate::triggers::TriggerOrigin::Event,
+                controller: p,
+                source: None,
+                ability_id: "trial.trigger".into(),
+                bindings: BTreeMap::new(),
+                optional: false,
+                responds_to_trigger: false,
+                targets: vec![],
+                modes: None,
+            })
+        } else {
+            EntryKind::Activated
+        };
+        self.play.stack.push(StackEntry {
+            id,
+            source: None,
+            owner: p,
+            controller: p,
+            kind,
+            targets: vec![],
+            instructions: vec![],
+            has_intervening_if: false,
+        });
+        Ok(())
+    }
+
+    // A trial starts after the cost has been paid. Build an eligible
+    // payment in a separate world so the cost's last known attributes
+    // are real, but the helper never becomes a target in the scenario.
+    // Live casting records the same attributes in payments.rs.
+    fn trial_paid_attributes(
+        &mut self,
+        req: &CastRequest,
+        modes: &[u32],
+        face_index: u32,
+    ) -> Result<(), String> {
+        use crate::interp::InterpEnv;
+        use fineprint_dsl::{
+            ability::CostAST,
+            expr::{ValueExpressionAST::Literal, Zone},
+        };
+        let id = req.object;
+        for cost in self.extra_nodes(req, modes, &Default::default()) {
+            let (verb, kind, selector) = match &cost {
+                CostAST::Sacrifice {
+                    count: Literal(1),
+                    selector,
+                } => ("sacrificed", ZoneKind::Battlefield, selector),
+                CostAST::Discard {
+                    count: Literal(1),
+                    selector,
+                    ..
+                } => ("discarded", ZoneKind::Hand, selector),
+                CostAST::ExileFromZone {
+                    zone,
+                    count: Some(Literal(1)),
+                    selector,
+                    ..
+                } => {
+                    let from = match zone {
+                        Zone::Graveyard => ZoneKind::Graveyard,
+                        Zone::Hand => ZoneKind::Hand,
+                        Zone::Battlefield => ZoneKind::Battlefield,
+                        _ => continue,
+                    };
+                    ("exiled", from, selector)
+                }
+                _ => continue,
+            };
+            let face = self.face_at(id, face_index).ok_or("missing prepaid face")?;
+            let subject = self.zones.object(id).ok_or("missing prepaid subject")?.card;
+            let Some(mut wanted) = Wanted::of(selector, &face.text) else {
+                continue;
+            };
+            if wanted.types.is_empty() && kind == ZoneKind::Battlefield {
+                wanted.types.push("Creature");
+            }
+            let helper = wanted.off_board(
+                self.defs
+                    .get(&subject)
+                    .ok_or("missing prepaid definition")?,
+                true,
+            )?;
+            let mut payment = self.clone();
+            let card = payment.game.issue_card_id().map_err(|e| e.to_string())?;
+            Arc::make_mut(&mut payment.defs).insert(card, helper);
+            let object = payment
+                .zones
+                .create_object(&mut payment.ids, card, req.caster, MoveRequest::new(kind))
+                .map_err(|e| e.to_string())?;
+            if kind == ZoneKind::Battlefield {
+                payment
+                    .permanents
+                    .enter(object, req.caster, 0)
+                    .map_err(|e| e.to_string())?;
+            }
+            let ctx = environment::context(req.caster, id);
+            let Ok(found) = crate::interp::select_objects(&payment, &ctx, selector) else {
+                continue;
+            };
+            if !found.items.contains(&object) {
+                continue;
+            }
+            let view = payment.object(object).ok_or("missing trial payment")?;
+            let record = self.memories.get_mut_or_default(id);
+            for (stat, amount) in [
+                ("power", view.power.unwrap_or_default()),
+                ("toughness", view.toughness.unwrap_or_default()),
+                ("manaValue", view.mana_value),
+            ] {
+                record.set_choice(
+                    &format!("cost.object.{verb}.{stat}"),
+                    crate::memory::ChoiceValue::Number(amount),
+                );
+            }
+        }
+        Ok(())
     }
 
     /// Announces the trial's spell with X = `x`, if one of its costs has an X, and with targets
@@ -363,33 +715,42 @@ impl World {
                     .flat_map(|mode| mode.targets.iter().flatten()),
             );
             let mut responses = BTreeMap::new();
-            for s in slots.filter(|s| s.min > 0) {
+            for s in slots.filter(|s| {
+                s.min > 0
+                    && !s
+                        .if_cost
+                        .is_some_and(|condition| condition.requires_payment())
+            }) {
                 let ObjectSelectorAST::Filter(f) = &s.selector else {
                     continue;
                 };
-                if !f
-                    .zones
-                    .as_ref()
-                    .is_some_and(|z| z.contains(&fineprint_dsl::expr::Zone::Stack))
-                {
+                use fineprint_dsl::expr::Zone;
+                let Some(zones) = &f.zones else { continue };
+                let graveyard = !zones.contains(&Zone::Stack) && zones.contains(&Zone::Graveyard);
+                if !graveyard && !zones.contains(&Zone::Stack) {
                     continue;
                 }
-                // CR 305.9. A land is never a spell.
-                let wanted = Wanted::of(&s.selector);
-                let own = wanted.as_ref().is_some_and(|w| w.controlled || w.owned);
-                let types = wanted
-                    .map(|w| w.types)
-                    .filter(|t| !t.is_empty() && !t.contains(&"Land"))
-                    .unwrap_or(vec!["Instant"]);
+                let face = self.face_at(id, face_index).ok_or("missing trial face")?;
+                let mut wanted = Wanted::of(&s.selector, &face.text).unwrap_or_default();
+                wanted.satisfy_group(s.group);
+                let own = wanted.controlled || wanted.owned;
                 // Different slots can share candidates. Within one slot all
                 // targets must be distinct, so use the largest minimum.
-                let count = responses.entry((types, own)).or_insert(0u32);
+                let key = s
+                    .stack_targets
+                    .as_ref()
+                    .map(serde_json::to_string)
+                    .transpose()
+                    .map_err(|e| e.to_string())?;
+                let (_, count) = responses
+                    .entry((wanted, own, graveyard, s.stack_kind, key))
+                    .or_insert((s.stack_targets.as_ref(), 0u32));
                 *count = (*count).max(s.min);
             }
-            if responses.values().copied().map(u64::from).sum::<u64>() > 64 {
+            if responses.values().map(|(_, n)| u64::from(*n)).sum::<u64>() > 64 {
                 return Err("trial stack budget exhausted".into());
             }
-            for ((types, own), count) in responses {
+            for ((wanted, own, graveyard, stack_kind, _), (restriction, count)) in responses {
                 let opponent = self
                     .game
                     .turn_order()
@@ -397,11 +758,37 @@ impl World {
                     .copied()
                     .find(|q| *q != p)
                     .ok_or("missing trial opponent")?;
-                let subject = self.defs.get(&o.card).ok_or("missing trial subject")?;
-                let target = crate::support::smoke::target_of(subject, &types)?;
                 let caster = if own { p } else { opponent };
+                if let Some(scope) = stack_kind {
+                    use fineprint_dsl::ability::StackTargetKind as K;
+                    if !matches!(scope, K::Spell | K::SpellOrAbility) {
+                        for _ in 0..count {
+                            self.trial_stack_ability(caster, scope == K::Triggered)?;
+                            if restriction.is_some() {
+                                self.trial_stack_targets(p, id, restriction)?;
+                            }
+                        }
+                        continue;
+                    }
+                }
+                let subject = self.defs.get(&o.card).ok_or("missing trial subject")?;
+                let target = wanted.off_board(subject, graveyard)?;
                 for _ in 0..count {
-                    self.trial_response_target(caster, target.clone())?;
+                    if graveyard {
+                        let card = self.game.issue_card_id().map_err(|e| e.to_string())?;
+                        self.zones
+                            .create_object(
+                                &mut self.ids,
+                                card,
+                                caster,
+                                MoveRequest::new(ZoneKind::Graveyard),
+                            )
+                            .map_err(|e| e.to_string())?;
+                        Arc::make_mut(&mut self.defs).insert(card, target.clone());
+                    } else {
+                        self.trial_response_target(caster, target.clone())?;
+                        self.trial_stack_targets(p, id, restriction)?;
+                    }
                 }
             }
         }
@@ -426,14 +813,18 @@ impl World {
                 }
                 let index = u32::try_from(index).map_err(|e| e.to_string())?;
                 ctx.x = value(self.announced_x(&req, &[index], any_x));
-                if mode
-                    .targets
-                    .iter()
-                    .flatten()
-                    .all(|slot| self.spell_candidates(&ctx, slot).len() >= slot.min as usize)
-                {
+                if mode.targets.iter().flatten().all(|slot| {
+                    slot.if_cost
+                        .is_some_and(|condition| condition.requires_payment())
+                        || self.spell_candidates(&ctx, slot).len() >= slot.bounds(ctx.x).0 as usize
+                }) {
                     modes.push(index);
                 }
+            }
+            if set.repeats_allowed == Some(true)
+                && let Some(last) = modes.last().copied()
+            {
+                modes.resize(count, last);
             }
             if modes.len() < set.min as usize {
                 return Err("no legal modes".into());
@@ -444,13 +835,89 @@ impl World {
         let x = self.announced_x(&req, &modes, any_x);
         ctx.x = value(x);
         let undefined = self.announces_undefined_x(&req, &modes);
+        self.trial_paid_attributes(&req, &modes, face_index)?;
         let mut script = script.select(&modes);
+        // CR 601.2b-c. The regular trial has not announced any optional
+        // additional payment. A conditional follower cannot require a
+        // second distinct target or displace the first slot's selection.
+        script.freeze_optional_targets(false);
         let mut targets = Vec::new();
-        for slot in &script.slots {
+        for (slot_index, slot) in script.slots.iter().enumerate() {
+            let (min, max) = slot.bounds(ctx.x);
             let mut candidates = self.spell_candidates(&ctx, slot);
             candidates.sort_by_key(|t| matches!(t,ChoiceTarget::Player(q) if *q==p));
-            candidates.truncate(slot.min.max(1).min(slot.max) as usize);
-            if candidates.len() < slot.min as usize {
+            if slot.per_opponent == Some(true) {
+                let groups = self.controller_groups(&candidates, None);
+                let expected = self.opponent_target_count(p);
+                if min > 0 && groups.len() != expected {
+                    return Err("missing a legal target for an opponent".into());
+                }
+                targets.push(
+                    groups
+                        .into_iter()
+                        .filter_map(|g| g.first().copied())
+                        .collect(),
+                );
+                continue;
+            }
+            if slot.previous.is_some() {
+                let Some(i) = slot_index.checked_sub(1) else {
+                    return Err("missing prior target".into());
+                };
+                let prior = &script.slots[i];
+                let s = crate::choice::TargetSlot {
+                    min: u64::from(min),
+                    max: u64::from(max),
+                    legal: candidates,
+                    current: vec![],
+                    groups: self.target_partitions(slot, &self.spell_candidates(&ctx, slot)),
+                    previous: slot.previous,
+                    distinct_groups: false,
+                    constraint: None,
+                };
+                let (first, second) = self
+                    .spell_candidates(&ctx, prior)
+                    .into_iter()
+                    .filter_map(|target| {
+                        let mut selected: Vec<_> = s
+                            .legal
+                            .iter()
+                            .copied()
+                            .filter(|item| s.follows(Some(&[target]), &[*item]))
+                            .collect();
+                        selected.truncate(min.max(1).min(max) as usize);
+                        (selected.len() >= min as usize && s.follows(Some(&[target]), &selected))
+                            .then_some((target, selected))
+                    })
+                    .max_by_key(|(_, selected)| selected.len())
+                    .ok_or_else(|| "no compatible targets".to_owned())?;
+                targets[i] = vec![first];
+                targets.push(second);
+                continue;
+            }
+            if let Some(crate::choice::TargetConstraint::Total {
+                max: cap, values, ..
+            }) = self.slot_constraint(slot, candidates.iter().copied(), ctx.x)
+            {
+                // CR 601.2c. The default probe picks at most one for
+                // these optional slots. It must fit on its own.
+                candidates.retain(|t| values.get(t).is_some_and(|n| *n <= cap));
+            }
+            if slot.group.is_some() && slot.distinct_groups() {
+                candidates = self
+                    .target_partitions(slot, &candidates)
+                    .into_iter()
+                    .filter_map(|g| g.into_iter().next())
+                    .collect();
+            } else if slot.single_graveyard == Some(true) || slot.group.is_some() {
+                candidates = self
+                    .target_partitions(slot, &candidates)
+                    .into_iter()
+                    .find(|g| g.len() >= min as usize)
+                    .unwrap_or_default();
+            }
+            candidates.truncate(min.max(1).min(max) as usize);
+            if candidates.len() < min as usize {
                 return Err("no legal targets".into());
             }
             targets.push(candidates);
@@ -538,6 +1005,159 @@ mod tests {
         }
     }
 
+    /// REQ-ING-010a. A condition about the starting player must
+    /// resolve in a prepaid trial even when the game start was skipped.
+    #[test]
+    fn req_ing_010a_prepaid_starting_player_is_the_first_seat() {
+        for expected in [0, 1] {
+            let mut t = trial(true, "IS_CREATURE");
+            let id = t.zones.contents(ZoneId::Stack)[0];
+            let card = t.zones.object(id).unwrap().card;
+            let mut d = t.defs[&card].clone();
+            d.faces[0].abilities=serde_json::from_value(json!([{
+                "kind":"SPELL","abilityId":"opening-turn",
+                "effect":[{"op":"IF","cond":{"pred":"COMPARE","cmp":"EQ",
+                    "lhs":{"MEMORY":"controller.startedGame"},"rhs":{"LITERAL":expected}},
+                    "then":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":3}}]}]
+            }])).unwrap();
+            Arc::make_mut(&mut t.defs).insert(card, d.seal().unwrap());
+            let result = t.resolve(false).unwrap();
+            assert_eq!(
+                result.game.player(CASTER).unwrap().life(),
+                20 + 3 * expected
+            );
+        }
+    }
+
+    /// REQ-ING-010a. Snapshot the object matching a required additional
+    /// cost without leaving its helper on the battlefield or in a yard.
+    #[test]
+    fn req_ing_010a_prepaid_object_attributes() {
+        for (cost, zone, verb) in [
+            ("SACRIFICE", "BATTLEFIELD", "sacrificed"),
+            ("EXILE_FROM_ZONE", "GRAVEYARD", "exiled"),
+            ("DISCARD", "HAND", "discarded"),
+        ] {
+            let mut t = trial(true, "IS_CREATURE");
+            let id = t.zones.contents(ZoneId::Stack)[0];
+            let card = t.zones.object(id).unwrap().card;
+            let mut d = t.defs[&card].clone();
+            let mut fee = json!({"cost":cost,"count":{"LITERAL":1},"selector":{"pred":"IS_CREATURE","zones":[zone]}});
+            if cost == "EXILE_FROM_ZONE" {
+                fee["zone"] = json!(zone);
+            }
+            let spell = json!({"kind":"SPELL","abilityId":"paid-stat","effect":[
+                {"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"MEMORY":format!("cost.object.{verb}.power")}}
+            ]});
+            let additional = json!({"kind":"STATIC","abilityId":"extra","functionsIn":["STACK"],"effects":[{
+                    "type":"RULE","kind":"ADDITIONAL_COST_REQUIRE","cost":[fee],"keyword":"ADDITIONAL.extra","optional":false
+            }]});
+            d.faces[0].abilities = serde_json::from_value(json!([additional, spell])).unwrap();
+            Arc::make_mut(&mut t.defs).insert(card, d.seal().unwrap());
+            let before = t.game.player(CASTER).unwrap().life();
+            let cards = t.defs.len();
+            let out = t.resolve(false).unwrap();
+            assert_eq!(out.game.player(CASTER).unwrap().life(), before + 1);
+            assert_eq!(out.defs.len(), cards);
+            assert_eq!(out.zones.contents(ZoneId::Graveyard(CASTER)).len(), 1);
+        }
+    }
+
+    // REQ-ING-010a. The normal cast returns the single selected card.
+    // The paid route is exercised separately by the casting tests.
+    #[test]
+    fn req_ing_010a_trial_unpaid_follower_does_not_take_a_target() {
+        let mut t = trial(true, "IS_CREATURE");
+        let spell = t.zones.contents(ZoneId::Stack)[0];
+        let card = t.zones.object(spell).unwrap().card;
+        let mut d = t.defs[&card].clone();
+        let sel = json!({"zones":["GRAVEYARD"],"op":"AND","conditions":[
+            {"pred":"OWNED_BY","player":{"ref":"CONTROLLER"}},{"pred":"IS_CREATURE"}]});
+        d.faces[0].abilities=serde_json::from_value(json!([
+            {"kind":"KEYWORD","abilityId":"fee","keyword":"KICKER",
+            "params":{"cost":[{"cost":"PAY_MANA","mana":"{1}"}]}},
+            {"kind":"SPELL","abilityId":"paired","targets":[
+                {"slot":0,"min":1,"max":1,"selector":sel},
+                {"slot":1,"min":1,"max":1,"selector":sel,"previous":"DIFFERENT","ifCost":"KICKED"}],
+            "effect":[
+                {"op":"MOVE","objects":{"ref":"TARGET","slot":0},"toZone":"HAND"},
+                {"op":"IF","cond":{"pred":"COMPARE","cmp":"GE","lhs":{"MEMORY":"costPaid.kicker"},"rhs":{"LITERAL":1}},
+                "then":[{"op":"MOVE","objects":{"ref":"TARGET","slot":1},"toZone":"HAND"}]}]}
+        ])).unwrap();
+        Arc::make_mut(&mut t.defs).insert(card, d.seal().unwrap());
+        let result = t.resolve(false).unwrap();
+        assert_eq!(result.zones.contents(ZoneId::Hand(CASTER)).len(), 1);
+        assert_eq!(result.zones.contents(ZoneId::Graveyard(CASTER)).len(), 1);
+    }
+
+    // REQ-ING-010a. A graveyard target must be a real, owned card of the requested type.
+    #[test]
+    fn req_ing_010a_trial_returns_owned_graveyard_target() {
+        for (kind, count) in [
+            ("Creature", 1),
+            ("Land", 1),
+            ("Sorcery", 1),
+            ("Instant", 1),
+            ("Creature", 2),
+            ("Artifact", 3),
+        ] {
+            let mut t = trial(true, "IS_CREATURE");
+            let spell = t.zones.contents(ZoneId::Stack)[0];
+            let card = t.zones.object(spell).unwrap().card;
+            let mut d = t.defs[&card].clone();
+            d.faces[0].abilities =
+                vec![serde_json::from_value(json!({
+                "kind":"SPELL","abilityId":"take",
+                "targets":[{"slot":0,"min":count,"max":count,"selector":{"zones":["GRAVEYARD"],
+                    "op":"AND","conditions":[{"pred":"OWNED_BY","player":{"ref":"CONTROLLER"}},
+                    {"pred":"HAS_CARD_TYPE","value":{"name":kind}}]}}],
+                "effect":[{"op":"MOVE","objects":{"ref":"TARGET","slot":0},"toZone":"HAND"}]
+            })).unwrap()];
+            Arc::make_mut(&mut t.defs).insert(card, d.seal().unwrap());
+            let result = t.resolve(false).unwrap();
+            let hand = result.zones.contents(ZoneId::Hand(CASTER));
+            assert_eq!(hand.len(), count);
+            for id in hand {
+                let helper = result.zones.object(id).unwrap();
+                assert_eq!(result.defs[&helper.card].faces[0].card_types, [kind]);
+            }
+            assert_eq!(result.zones.contents(ZoneId::Graveyard(CASTER)).len(), 1);
+            assert!(result.zones.is_empty(ZoneId::Graveyard(OTHER)));
+        }
+    }
+
+    /// REQ-ING-010a, CR 201.4. A type-filtered choice sees a public
+    /// name without fabricating a matching object in the library.
+    #[test]
+    fn req_ing_010a_trial_filtered_name_domains() {
+        for (kind, required) in [("Creature", true), ("Artifact", true), ("Instant", false)] {
+            let mut t = trial(false, "IS_CREATURE");
+            let spell = t.zones.contents(ZoneId::Stack)[0];
+            let card = t.zones.object(spell).unwrap().card;
+            let mut predicate = json!({"pred":"HAS_CARD_TYPE","value":{"name":kind}});
+            if !required {
+                predicate = json!({"op":"NOT","condition":predicate});
+            }
+            let mut def = t.defs[&card].clone();
+            def.faces[0].card_types = vec!["Instant".into()];
+            def.faces[0].abilities=vec![serde_json::from_value(json!({
+                "kind":"SPELL","abilityId":"select","effect":[{
+                    "op":"CHOOSE_FROM","choice":{"chooser":{"ref":"CONTROLLER"},
+                        "kind":"CARD_NAME","candidates":{"SELECTOR":predicate}},
+                    "bind":"$word","body":[{"op":"DRAW","player":{"ref":"CONTROLLER"},"count":{"LITERAL":1}}]
+                }]
+            })).unwrap()];
+            let def = def.seal().unwrap();
+            for slot in Arc::make_mut(&mut t.defs).values_mut() {
+                *slot = def.clone();
+            }
+            let n = t.defs.len();
+            let result = t.resolve(false).unwrap();
+            assert_eq!(result.defs.len(), n);
+            assert_eq!(result.zones.contents(ZoneId::Hand(CASTER)).len(), 1);
+        }
+    }
+
     /// REQ-ING-010a, REQ-TEST-001, CR 614.1c. Trials share the entry choices of live spells.
     #[test]
     fn req_ing_010a_trial_as_enters_choice() {
@@ -562,6 +1182,74 @@ mod tests {
                 .and_then(|m| m.choice("chosenType")),
             Some(crate::memory::ChoiceValue::CreatureType(_))
         ));
+    }
+
+    /// REQ-ING-010a. Color and card name choices keep distinct memory types.
+    #[test]
+    fn trial_entry_stores_color_and_registered_card_name() {
+        for kind in ["COLOR", "CARD_NAME"] {
+            let mut trial = trial(false, "IS_CREATURE");
+            let spell = trial.zones.contents(ZoneId::Stack)[0];
+            let card = trial.zones.object(spell).unwrap().card;
+            let mut def = CardDefinitionDSL::from_json(include_bytes!(
+                "../../../../../tests/fixtures/cards/replacement/choose_entry.json"
+            ))
+            .unwrap();
+            let mut ability = serde_json::json!(def.faces[0].abilities[0]);
+            ability["replaceWith"][0]["choice"]["kind"] = serde_json::json!(kind);
+            def.faces[0].abilities[0] = serde_json::from_value(ability).unwrap();
+            Arc::make_mut(&mut trial.defs).insert(card, def.seal().unwrap());
+            let result = trial.resolve(false).unwrap();
+            let object = result.zones.object_of_card(card).unwrap();
+            let selected = result
+                .memories
+                .get(object)
+                .and_then(|m| m.choice("chosenType"))
+                .unwrap();
+            use crate::memory::ChoiceValue;
+            match selected {
+                ChoiceValue::Color(value) => {
+                    assert_eq!(kind, "COLOR");
+                    assert_eq!(value, "W");
+                }
+                ChoiceValue::CardName(value) => {
+                    assert_eq!(kind, "CARD_NAME");
+                    assert!(
+                        result
+                            .defs
+                            .values()
+                            .flat_map(|def| &def.faces)
+                            .any(|face| face.name == *value)
+                    );
+                }
+                _ => panic!("unexpected entry choice"),
+            }
+        }
+    }
+
+    /// REQ-ING-010a, REQ-CAST-003. A trial counter must see a real target
+    /// announcement, including the subject seat, not a relaxed predicate.
+    #[test]
+    fn req_ing_010a_trial_stack_target_restrictions() {
+        for filter in [
+            json!({"count":2}),
+            json!({"matches":{"pred":"SAME_AS","ref":"CONTROLLER"}}),
+            json!({"only":{"pred":"IS_PLAYER"}}),
+        ] {
+            let mut t = trial(true, "IS_CREATURE");
+            let spell = t.zones.contents(ZoneId::Stack)[0];
+            let card = t.zones.object(spell).unwrap().card;
+            let mut d = t.defs[&card].clone();
+            d.faces[0].abilities=vec![serde_json::from_value(json!({
+                "kind":"SPELL","abilityId":"object",
+                "targets":[{"slot":0,"min":1,"max":1,"selector":{"zones":["STACK"]},"stackKind":"SPELL","stackTargets":filter}],
+                "effect":[{"op":"COUNTER_SPELL","objects":{"ref":"TARGET","slot":0}}]
+            })).unwrap()];
+            Arc::make_mut(&mut t.defs).insert(card, d.seal().unwrap());
+            let result = t.resolve(false).unwrap();
+            assert!(result.zones.is_empty(ZoneId::Stack));
+            assert_eq!(result.zones.contents(ZoneId::Graveyard(OTHER)).len(), 1);
+        }
     }
 
     /// CR 601.2c. The trial budget bounds the number of fixtures.

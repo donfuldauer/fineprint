@@ -2993,6 +2993,46 @@ fn req_net_003_grouped_targets() {
     reject(&ask, &answer(vec![b, b]));
 }
 
+#[test]
+fn req_net_003_distinct_target_groups() {
+    let [a, b, c, d, hidden] = [2, 3, 4, 5, 6].map(|n| ChoiceTarget::Object(o(n)));
+    let mut slot = TargetSlot {
+        min: 2,
+        max: 4,
+        legal: vec![a, b, c],
+        current: vec![d],
+        groups: vec![vec![b, d], vec![c, a, hidden]],
+        distinct_groups: true,
+        constraint: None,
+        previous: None,
+    }
+    .constrain();
+    assert_eq!(slot.minimum_targets(), vec![a, b]);
+    assert_eq!(slot.max, 2);
+    assert_eq!(slot.groups, vec![vec![a, c], vec![b, d]]);
+    let mut same = slot.clone();
+    same.distinct_groups = false;
+    assert_ne!(encode_to_vec(&slot), encode_to_vec(&same));
+    let mut ask = manual(
+        ChoiceType::ChooseTargets,
+        payload_for(ChoiceType::ChooseTargets),
+        ChoiceResponse::PassPriority,
+    );
+    ask.payload = ChoicePayload::ChooseTargets {
+        slots: vec![slot.clone()],
+        may_keep_illegal: true,
+    };
+    let answer = |pair| ChoiceResponse::SelectTargets {
+        targets: vec![pair],
+    };
+    assert_eq!(ask.validate(&answer(vec![a, d])), Ok(()));
+    reject(&ask, &answer(vec![a, c]));
+    reject(&ask, &answer(vec![b, hidden]));
+    slot.legal = vec![a, c];
+    slot.current.clear();
+    assert!(slot.constrain().legal.is_empty());
+}
+
 /// REQ-NET-003, REQ-CAST-003. CR 115.7e. Validate the final pair,
 /// preserve legal timeout answers and never publish hidden options.
 #[test]

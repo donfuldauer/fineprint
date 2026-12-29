@@ -191,6 +191,13 @@ pub enum LayerModification {
     SetController(PlayerId),
     /// Layer 3 (CR 613.1c): replaces the rules text.
     SetText(TextTokenStream),
+    /// CR 123.6. Insert after a fixed number of words in the current name.
+    InsertNameSticker {
+        /// The original insertion point, retained through text and copy changes.
+        after: u32,
+        /// The entire name sticker, possibly several words.
+        words: String,
+    },
     /// Layer 3 (CR 612.1, 612.2, 613.1c): the text-changing effect `REPLACE_TEXT_WORD`. Every
     /// rewritable word of the rules text with this `category` and exactly the value `from`
     /// becomes `to`; literal text, name references and card-name words are never rewritten, and
@@ -288,9 +295,9 @@ impl LayerModification {
             LayerModification::SetController(_) | LayerModification::SetSourceController => {
                 &[Layer::L2]
             }
-            LayerModification::SetText(_) | LayerModification::ReplaceTextWord { .. } => {
-                &[Layer::L3]
-            }
+            LayerModification::SetText(_)
+            | LayerModification::InsertNameSticker { .. }
+            | LayerModification::ReplaceTextWord { .. } => &[Layer::L3],
             LayerModification::AddTypes { .. }
             | LayerModification::SetTypes { .. }
             | LayerModification::RemoveCardTypes(_)
@@ -349,6 +356,20 @@ impl ContinuousEffects {
     #[must_use]
     pub fn new() -> ContinuousEffects {
         ContinuousEffects::default()
+    }
+
+    /// CR 400.7a. A resolved effect follows the individual spell, never
+    /// the card or another spell that copied it. Keeping the same registry
+    /// entry preserves linked layers, timestamps and scheduled expiry.
+    pub(crate) fn spell_became_permanent(&mut self, spell: ObjectId, permanent: ObjectId) {
+        for effect in self.effects.values_mut() {
+            if effect.origin == EffectOrigin::Resolved
+                && let Affected::Objects(objects) = &mut effect.affected
+                && objects.remove(&spell)
+            {
+                objects.insert(permanent);
+            }
+        }
     }
 
     /// Registers `effect` under `id`.

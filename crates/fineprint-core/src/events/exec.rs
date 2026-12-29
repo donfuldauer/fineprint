@@ -705,6 +705,15 @@ impl EventContext<'_> {
             }
             self.permanents.leave(moved.old)?;
         }
+        // CR 400.7, 701.3d. Attachment is to this object, not the card's
+        // next incarnation. Publish the same unattachment as for a permanent.
+        if matches!(moved.from, ZoneId::Graveyard(_)) {
+            let host = AttachTarget::Card(moved.old);
+            for attachment in self.permanents.attachments_of(host) {
+                self.permanents.detach(attachment)?;
+                unattached.push(UnattachRecord { attachment, host });
+            }
+        }
         if moved.to == ZoneId::Battlefield {
             let controller = self
                 .zones

@@ -292,6 +292,7 @@ impl CharacteristicsProvider for CachedProvider<'_> {
 #[derive(Clone, Debug, Default)]
 pub struct LayerCache {
     observed: Option<[LayerChange; 3]>,
+    history: Option<(u64, crate::events::History)>,
     version: StateVersion,
     entries: BTreeMap<(StateVersion, ObjectId), Evaluated>,
     /// The registry of the last evaluation; `None` before the first.
@@ -417,6 +418,15 @@ impl LayerCache {
     // Each changed container reports its last cause. Coalescing writes is safe because
     // every cause invalidates the whole board. A change of tracking mode also flushes it.
     fn sync_inputs(&mut self, env: &dyn LayerEnvironment) {
+        // CR 604.3. A new turn can reset a formula without moving
+        // any permanent or altering the continuous-effect registry.
+        let current = env.layer_history();
+        if self.history.as_ref().map(|(turn, h)| (*turn, h)) != current {
+            if self.snapshot.is_some() {
+                self.invalidate(Invalidation::PlayerValue);
+            }
+            self.history = current.map(|(turn, ledger)| (turn, ledger.clone()));
+        }
         let inputs = env
             .layer_inputs()
             .map(|(z, p, m)| [&z.layer_change, &p.layer_change, &m.layer_change]);

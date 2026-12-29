@@ -3,27 +3,151 @@
 // https://mozilla.org/MPL/2.0/.
 
 // Core rules. Explicit spaces keep token boundaries significant.
-ability = { SOI ~ (activated | trigger? ~ instructions | static_ability | replacement | optional_pair | choose_word) ~ "."? ~ EOI }
-instructions = { (delayed | effect) ~ (". " ~ (delayed | effect))* }
-effect = _{ draw | life | damage | destroy | exile | put | remove | token | pump | prevent_turn }
+ability = { SOI ~ (casting_cost ~ &("."? ~ EOI) | activated ~ &("."? ~ EOI) | add_mana ~ &("."? ~ EOI) | trigger ~ (cast_entry | instructions) ~ (trigger_limit | action_limit)? | instructions ~ &("."? ~ EOI) | static_ability ~ &("."? ~ EOI) | replacement | choose_word) ~ "."? ~ EOI }
+library_action = { ("scry " | "surveil ") ~ integer }
+delayed_draw = { "draw a card at the beginning of the next turn's upkeep" }
+keyword_action = {
+    behold_object |
+    ("chaos ensues" | "investigate" | "learn" | "recruit" | "open a venue" | "roll to visit your venues" | "travel" | "assemble a device" | "proliferate" | "populate" | "time travel" | "manifest dread"
+        | "the ring tempts you" | "venture into the dungeon") ~ (" " ~ ("once" | "twice" | number ~ " times"))?
+    | ("earthbend " | "empower ally ") ~ number
+    | ("manifest " | "cloak ") ~ "the top card of your library"
+    | ("discover " | "incubate " | "blight " | "monstrosity " | "bolster " | "adapt " | "support " | "endure ") ~ number
+    | "amass " ~ (!number ~ word ~ " ")? ~ number
+    | ("exert " | "detain " | "suspect " | "airbend " | "heal " | "goad ") ~ subject
+    | subject ~ (" explores" | " connives" | " endures " ~ number)
+}
+effect = _{ computed | basic_effect }
+emblem = { ("you get " | player ~ (" gets " | " get ")) ~ "an emblem with " ~ quoted_grant ~ (" and " ~ quoted_grant)* }
+sticker_choice = { "put " ~ ("a sticker" | "a name sticker" | "an art sticker" | "an ability sticker" | "a power and toughness sticker") ~ " on " ~ ("a nonland permanent you own" | "a creature you own" | "a creature card in your graveyard" | "it" | "~") }
+basic_effect = _{ group_selection | timed_combat_tax | sticker_choice | counter_guard | temporary_price | flashback_grant | emblem | become_prepared | game_result | digital_action | player_ban_turn | forbid_regeneration_turn | no_prevention_turn | extra_land_turn | skip_untap | switch_pt | double_stats | turn_action | mana_instruction | player_counters | player_designation | keyword_action | flash_turn | temporary_disable | combat_limit | exchange_life | life_total | shuffle_player | draw | life | discard_cards | mill | fight | forced_damage | damage | destroy | empty_yard | zone_effect | put | remove | double_counters | copy_counters | move_counters | token | resolution_options | pump_deals | pump | become_blocked | temporary_form | redirect_damage | prevent_turn | tap_object | withdraw | regenerate | stack_action | counter_spell | sacrifice_effect }
+tap_object = { ("tap or untap " | "untap or tap " | "tap " | "untap ") ~ (joined_targets | prior_group | tap_group | subject) }
+redirect_damage = { ("the next " ~ number | "all") ~ " damage that would be dealt to " ~ redirect_recipient ~ " this turn is dealt to " ~ redirect_recipient ~ " instead" }
+redirect_recipient = { "you" | "target player" | "target opponent" | "any target" | subject }
+// CR 509.1h. Match the combat action before the open type list in
+// become_form, including when a second instruction follows it.
+become_blocked = { subject ~ (" becomes blocked" | " become blocked") ~ !(ASCII_ALPHA | " by ") }
+withdraw = { "remove " ~ subject ~ " from combat" }
+regenerate = { "regenerate " ~ subject }
+stack_ability = { "target " ~ stack_instance ~ controller? }
+stack_instance = { "activated or triggered ability" | "activated ability" | "triggered ability" | "spell, activated ability, or triggered ability" | "spell or ability" }
+copy_pronoun = { "it" | "that ability" }
+copy_count = { " twice" | " " ~ number ~ " times" | multiplier }
+copy_condition = { " if " ~ runtime_test ~ &new_targets }
+ability_source = { " from " ~ ("a " | "an ") ~ (!"source" ~ word ~ " "){1,6} ~ "source" }
+stack_filter = { ability_source | (" with " ~ ("a single" | number) ~ " target" ~ "s"?) | (" that targets " ~ "only "? ~ ("you or " ~ stack_permanent | "you" | "~" | "a player" | "an opponent" | stack_permanent)) }
+stack_permanent = { ("a " | "an ") ~ "single "? ~ (types | qualified) ~ controller? ~ quality? }
+stack_action = { ("copy " ~ (stack_ability | spell_target | copy_pronoun) ~ stack_filter? ~ copy_count? ~ copy_condition? ~ new_targets? ) | ("choose new targets for " ~ (stack_ability | spell_target) ~ stack_filter?) | ("change the target of " ~ (stack_ability | spell_target) ~ stack_filter) }
+new_targets = { (". you may choose " | " and you may choose " | " and may choose ") ~ ("new targets" | "a new target") ~ " for " ~ ("the copies" | "those copies" | "the copy" | "that copy") }
+counter_spell = { "counter " ~ (stack_counter_event | stack_ability | spell_target) ~ stack_filter? ~ counter_tax? ~ (counter_redirect | counter_paid)? }
+stack_counter_event = { "that spell or ability" | "that ability" | "it" }
+counter_tax = { ((" unless its controller pays " | " unless that spell's controller pays " | " unless that ability's controller pays " | " unless that player pays ") ~ (counter_twice | extra_life | mana ~ (counter_additive | multiplier | (" and " ~ extra_life) | counter_second | counter_value)?)) | (" unless its controller " ~ counter_zone) }
+counter_second = { " or " ~ mana }
+counter_zone = { "discards their hand" | "exiles all cards from their graveyard" }
+counter_twice = { "twice {x}" }
+counter_value = { ", where x is its mana value" }
+counter_additive = { " plus an additional " ~ mana ~ multiplier }
+counter_paid = { (". if they do, " | ". if that player does, ") ~ consequence }
+counter_redirect = { ". if that spell is countered this way, " ~ counter_destination ~ (" instead of putting it into its owner's graveyard" | " instead of into that player's graveyard" | " instead of into its owner's graveyard") }
+counter_destination = { "exile it" | "put it on top of its owner's library" | "put it on the bottom of its owner's library" | "put it into its owner's hand" }
+sacrifice_effect = { (player ~ " sacrifices " | "sacrifice ") ~ ("~" | event_object | (sacrifice_subset | article | sacrifice_all | number ~ " ") ~ filtered_group ~ (" of their choice" | " of your choice")?) }
+sacrifice_all = { "all " }
+sacrifice_subset = { ("any number of " | "up to " ~ number ~ " ") ~ "other "? }
+empty_yard = { "exile " ~ ("all " ~ (spell_kind ~ " ")? ~ "cards " ~ ("in " | "from "))? ~ yard_owner }
+yard_owner = { "all graveyards" | "your graveyard" | player ~ "'s graveyard" | "all opponents' graveyards" }
 integer = @{ ASCII_DIGIT+ }
-number = @{ "x" | ASCII_DIGIT+ | "one" | "two" | "three" | "four" | "five" | "six" | "seven" | "eight" | "nine" | "ten" }
+// Longer words must precede their prefixes (e.g. eight and eighteen).
+number = @{ "x" | ASCII_DIGIT+ | "one hundred" | ("twenty" | "thirty" | "forty" | "fifty" | "sixty" | "seventy" | "eighty" | "ninety") ~ ("-" ~ unit_digit)? | "ten" | "eleven" | "twelve" | "thirteen" | "fourteen" | "fifteen" | "sixteen" | "seventeen" | "eighteen" | "nineteen" | unit_digit }
+unit_digit = _{ "one" | "two" | "three" | "four" | "five" | "six" | "seven" | "eight" | "nine" }
 quantity = @{ "an" | "a" | number }
-draw = { (player ~ " draws " | "draw ") ~ quantity ~ " card" ~ "s"? }
-life = { (player ~ " " | "you ")? ~ (gain | lose) ~ " " ~ number ~ " life" }
 gain = { "gain" ~ "s"? }
 lose = { "lose" ~ "s"? }
-damage = { ("~ deals " | "deal ") ~ number ~ " damage to " ~ recipient }
-destroy = { "destroy " ~ object }
-exile = { "exile " ~ object }
-kind = @{ "+1/+1" | "-1/-1" | "first strike" | "double strike" | ASCII_ALPHA+ }
+destroy = { "destroy " ~ (joined_targets | subject) ~ no_regen? }
+no_regen = { ". " ~ ("it" | "they" | "that creature" | "the creature" | "that permanent" | "those creatures") ~ " can't be regenerated" ~ !" this turn" }
+forbid_regeneration_turn = { (subject | filtered_group) ~ " can't be regenerated this turn" }
+// Source labels are finite. Do not allow arbitrary alphanumeric
+// identifiers as creature names, keyword parameters, or counters.
+catalog_label = _{ (("kin" ~ "08" ~ ASCII_DIGIT)
+                   | ("beacon" ~ "08" ~ '0'..'7')
+                   | ("realm" ~ "08" ~ '0'..'2')
+                   | (("kin" | "beacon" | "realm") ~ "0" ~ (('1'..'7' ~ ASCII_DIGIT) | ("0" ~ '1'..'9'))))
+                   ~ "s"? ~ !ASCII_ALPHANUMERIC }
+kind = @{ catalog_label | ("+" ~ ASCII_DIGIT{1,5} ~ "/+" ~ ASCII_DIGIT{1,5}) | ("-" ~ ASCII_DIGIT{1,5} ~ "/-" ~ ASCII_DIGIT{1,5}) | "first strike" | "double strike" | ASCII_ALPHA+ }
 counter = _{ quantity ~ " " ~ kind ~ " counter" ~ "s"? }
-put = { "put " ~ counter ~ " on " ~ subject }
-remove = { "remove " ~ counter ~ " from " ~ subject }
 signed = @{ ("+" | "-") ~ ASCII_DIGIT+ }
-pump = { (creature | self_ref) ~ (" gets " | " get ") ~ signed ~ "/" ~ signed ~ " " ~ duration }
+pump_deals = { pump ~ " and deals " ~ damage_payload }
+pump = { (prior_group | attached_creature | creature | self_ref | target_controlled_change | creature_group) ~ " also"? ~ (stats ~ (" and " ~ grants)? | " " ~ grants) ~ " " ~ duration ~ multiplier? ~ (" and " ~ combat_action)? }
+stats = { " " ~ boost_clause }
+boost_clause = _{ ("gets " | "get " | "each get ") ~ (signed | x_stat) ~ "/" ~ (signed | x_stat) ~ multiplier? }
+grants = { ("gains " | "gain " | "each gain " | "also gains " | "also gain ") ~ temp_granted ~ ((", and " | " and " | ", ") ~ temp_granted)* }
+target_controlled_change = { ((qualified ~ " and " ~ qualified) | types | qualified) ~ (" target player controls" | " target opponent controls" | " that player controls" | " that opponent controls") ~ quality? }
+creature_group = { ("other " | "all ")? ~ filtered_group ~ chosen_quality? }
 self_ref = { "~" }
-word = @{ (ASCII_ALPHA | "-" | "'")+ }
+word = @{ catalog_label | (ASCII_ALPHA | "-" | "'")+ }
 color = { "white" | "blue" | "black" | "red" | "green" | "colorless" }
-inline = { integer ~ "/" ~ integer ~ " " ~ (color ~ " ")? ~ (word ~ " " ~ "creature" | "creature") }
-token = { "create " ~ quantity ~ " " ~ (inline | word) ~ " token" ~ "s"? }
+// CR 508.1c-d, 509.1b-c. Requirements can apply either per eligible
+// blocker or once per attacking object. Keep the two forms separate.
+flash_turn = { (duration ~ ", you may cast " ~ spells ~ " as though they had flash") | ("you may cast " ~ spells ~ " this turn as though they had flash") }
+temporary_disable = { duration ~ ", " ~ disable_turn_body | disable_turn_body ~ (" this turn" | " " ~ duration) }
+disable_turn_body = _{ (creature ~ " can't attack or block" ~ (", and " | " and ") ~ no_activate) | no_activate | ("activated abilities of " ~ creature ~ " can't be activated") }
+forced_damage = { damage ~ (". " | " and ") ~ ("the" | "that" | "this") ~ " damage can't be prevented" }
+player_ban_turn = { (duration ~ ", " ~ ban_subject ~ " can't " ~ ban_action) | (ban_subject ~ " can't " ~ ban_action ~ (" this turn" | " " ~ duration)) }
+ban_subject = { "players" | "each player" | "your opponents" | "each opponent" | "you" | "target player" | "target opponent" | "that player" | "that opponent" }
+ban_action = { "play lands" | "gain life" | "lose life" | "draw cards" | ("cast " ~ !"~" ~ spells) }
+no_prevention_turn = { no_prevention ~ " this turn" }
+extra_land_turn = { "you may play " ~ ("up to ")? ~ ("an additional land" | number ~ " additional land" ~ "s"?) ~ " this turn" }
+evasion_subject = _{ self_ref | attached_creature | creature | target_controlled_change | creature_group }
+evasion_window = { "this turn" | "this combat" }
+evasion_short = { "can't " ~ ("attack or block" | "be blocked" | "attack" | "block") }
+evasion_exception = { "can't be blocked " ~ ("this turn" | "this combat") ~ " except by " ~ blocker_filter }
+evasion_specific = _{ block_only | block_prohibited | max_blockers | min_blockers | blocked_by | allowed_by | evasion_short }
+timed_evasion = _{ (duration ~ ", " ~ evasion_subject ~ " " ~ evasion_specific) | (evasion_subject ~ " " ~ (evasion_exception | (evasion_specific ~ " " ~ (evasion_window | duration)))) }
+combat_limit = { timed_evasion | ("all creatures able to block " ~ (self_ref | attached_creature | creature) ~ lure_turn) | ((self_ref | attached_creature | creature | target_controlled_change | creature_group) ~ " " ~ combat_action) }
+lure_turn = { " this turn do so" }
+combat_action = { "assigns its combat damage this turn as though it weren't blocked" | "assign their combat damage this turn as though they weren't blocked" | "assigns no combat damage this turn" | "assign no combat damage this turn" | ("can't " ~ ("attack or block" | "be blocked" | "attack" | ("block" ~ (" " ~ combat_object)?)) ~ " this turn")
+    | (("attack" ~ "s"? ~ (" " ~ combat_opponent)? | "block" ~ "s"? ~ (" " ~ combat_object)? | "must be blocked" ~ " each combat"?) ~ " this turn if able")
+    | ("can attack this turn as though " ~ ("it" | "they") ~ " didn't have defender")
+    | ("can block " ~ ("any number of creatures" | ("an" | number) ~ " additional creature" ~ "s"?) ~ " this turn") }
+combat_object = { self_ref | attached_creature | creature }
+combat_opponent = { "target opponent" | "you" | "that opponent" | "that player" }
+action_limit = { ". do this only once each turn" }
+trigger_limit = { ". this ability triggers only once " ~ ("each turn" | "per turn") }
+
+attached_creature = { "enchanted creature" | "equipped creature" }
+turn_recipient = { "target player" | "target opponent" | "that player" | "that opponent" | "each player" | "each opponent" }
+turn_action = {
+    ("you "? ~ "take " | turn_recipient ~ " takes ") ~ ("an extra turn" | "two extra turns") ~ " after this one"
+    | ("you "? ~ "skip your next " | turn_recipient ~ " skips their next ") ~ ("two turns" | "turn" | "combat phase" | "untap step" | "draw step" | "upkeep step" | "end step")
+    | (("after this " ~ ("main " | "combat ")? ~ "phase, there is an additional combat phase")
+        | ("there is an additional combat phase after this " ~ ("main " | "combat ")? ~ "phase")) ~ " followed by an additional main phase"?
+    | "end the turn" | "end the combat phase"
+}
+
+double_stats = { (duration ~ ", double " ~ doubling | "double " ~ doubling ~ " " ~ duration) }
+doubling = _{ (("the " ~ double_fields ~ " of " ~ subject) | (double_owner ~ " " ~ double_fields)) ~ (" " ~ number ~ " times")? }
+double_owner = { switch_subject | subject ~ "'s" }
+double_fields = { "power and toughness" | "power" | "toughness" }
+switch_pt = { "switch " ~ switch_subject ~ " power and toughness " ~ duration }
+switch_subject = { "its" | ("~" | "enchanted creature" | "equipped creature" | "that creature" | "each creature" | target_prefix ~ "creature") ~ "'s" }
+skip_untap = { (prior_group | target_controlled_change | subject) ~ (" doesn't untap during " | " don't untap during ") ~ untap_window }
+tap_group = { "them" }
+prior_group = { "those creatures" | "those permanents" | "those lands" | "those artifacts" | "they" }
+untap_window = { "their next untap step" | "that player's next untap step" | "that opponent's next untap step" | ("its controller's untap step " ~ duration) | "your next untap step" | "its controller's next untap step" | "their controller's next untap step" | "their controllers' next untap steps" }
+
+game_result = { "you win the game" | "you lose the game" | player ~ (" wins the game" | " loses the game") }
+
+become_prepared = { ("~" | "it") ~ " becomes " ~ ("unprepared" | "prepared") }
+
+// CR 101.4. Keep the decision and the one simultaneous consequence
+// together. The common pool also sets the boundary of "the rest".
+group_selection = { gather_start? ~ gather_players ~ " chooses " ~ (gather_list | gather_objects) ~ gather_outcome }
+gather_start = { "starting with you, " }
+gather_players = { "each player" | "each opponent" | "each other player" }
+gather_list = { ("from among the " ~ gather_pool ~ " they control " ~ gather_types) | (gather_types ~ " from among the " ~ gather_pool ~ " they control") }
+gather_pool = { "nonland permanents" | "permanents" }
+gather_types = { gather_type ~ (", " ~ !("and ") ~ gather_type){0,5} ~ (", and " | " and ") ~ gather_type }
+gather_type = { ("an " | "a ") ~ permanent }
+gather_objects = { "up to "? ~ quantity ~ " " ~ (gather_yard | gather_owned) }
+gather_yard = { (card_kind ~ " ")? ~ "card" ~ "s"? ~ " in their graveyard" }
+gather_owned = { (types | qualified) ~ " they control" }
+gather_outcome = { (", then " | " and " | ". ") ~ ("sacrifices the rest" | "exiles the rest" | "destroy the rest" | "you gain control of those creatures" | "put those cards onto the battlefield under your control" | "return those creatures to their owners' hands" | "return all nonland permanents not chosen this way to their owners' hands") }

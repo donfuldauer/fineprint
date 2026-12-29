@@ -130,7 +130,10 @@ impl Fixing<'_> {
             | PredicateAST::ControlledBy { player }
             | PredicateAST::OwnedBy { player }
             | PredicateAST::PlayerHasMaxSpeed { player } => self.players(player),
-            PredicateAST::SameAs { reference } => self.reference(reference),
+            PredicateAST::SameAs { reference }
+            | PredicateAST::Shares {
+                with: reference, ..
+            } => self.reference(reference),
             PredicateAST::Controls { selector, player } => {
                 self.selector(selector);
                 if let Some(player) = player {
@@ -236,11 +239,12 @@ impl World {
             };
             // CR 611.2. What the resolving effect refers to is known only now.
             let bound = match &reference {
-                ReferenceAST::Target { slot } => match ctx.targets.get(*slot as usize) {
-                    Some(Some(Referent::Object(id))) => id.get().into(),
-                    _ => continue,
-                },
-                ReferenceAST::Bound { .. }
+                ReferenceAST::Target { .. }
+                | ReferenceAST::ControllerOf { .. }
+                | ReferenceAST::AttackTargetOf { .. }
+                | ReferenceAST::GrantSource { .. }
+                | ReferenceAST::OwnerOf { .. }
+                | ReferenceAST::Bound { .. }
                 | ReferenceAST::Remembered { .. }
                 | ReferenceAST::Linked { .. }
                 | ReferenceAST::Chosen { .. }
@@ -281,7 +285,12 @@ impl World {
                     if ids.is_empty() && !unattached {
                         continue;
                     }
-                    ids.into()
+                    // Preserve the scalar representation of single targets in saved games.
+                    if matches!(reference, ReferenceAST::Target { .. }) && ids.len() == 1 {
+                        ids[0].into()
+                    } else {
+                        ids.into()
+                    }
                 }
                 _ => continue,
             };

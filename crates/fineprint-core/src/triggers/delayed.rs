@@ -138,7 +138,52 @@ impl CanonicalEncode for DelayedTriggers {
     }
 }
 
+// A dot cannot occur in a DSL capture name. Carry the lifetime with
+// other creation-time facts so it survives suspension and replay and
+// contributes to loop equivalence only for turn-limited registrations.
+pub(crate) const TURN_SCOPE: &str = "$timing.thisTurn";
+
 impl DelayedTriggers {
+    /// CR 603.7b. Only registrations expire, never queued triggers.
+    pub(crate) fn expire_turn(&mut self) {
+        self.entries.retain(|_, d| {
+            use fineprint_dsl::ability::FilterValue as F;
+            match d.captured.get(TURN_SCOPE) {
+                Some(EventField::Value(F::Bool(true))) => false,
+                Some(EventField::Value(F::Name(kind))) => kind != "UNTIL_END_OF_TURN",
+                _ => true,
+            }
+        });
+    }
+
+    /// A duration ends detection, never an ability already in the queue.
+    /// The host reports actual turn starts for every active teammate. For
+    /// the end of the controller's next turn, arm the cleanup boundary
+    /// only once that next turn begins (CR 603.7b, 514.2).
+    pub(crate) fn expire_at(&mut self, event: &crate::effects::TurnEvent) {
+        use crate::effects::TurnEvent as T;
+        use fineprint_dsl::ability::FilterValue as F;
+        self.entries.retain(|_, d| {
+            let Some(EventField::Value(boundary)) = d.captured.get_mut(TURN_SCOPE) else {
+                return true;
+            };
+            match (boundary, event) {
+                (F::Bool(true), T::PlayerCleanup { .. } | T::CleanupStep) => false,
+                (F::Name(kind), T::CombatPhaseEnds) => kind != "UNTIL_END_OF_COMBAT",
+                (F::Name(kind), T::PlayerCleanup { .. } | T::CleanupStep) => {
+                    kind != "UNTIL_END_OF_TURN"
+                }
+                (F::Name(kind), T::TurnBegins { player, .. }) if *player == d.controller => {
+                    if kind == "UNTIL_END_OF_YOUR_NEXT_TURN" {
+                        *kind = "UNTIL_END_OF_TURN".into();
+                    }
+                    kind != "UNTIL_YOUR_NEXT_TURN"
+                }
+                _ => true,
+            }
+        });
+    }
+
     /// No delayed trigger.
     #[must_use]
     pub fn new() -> DelayedTriggers {
