@@ -10,15 +10,13 @@ name: Lumen
 on:
   push:
     branches: [main]
-    paths: &paths
+    paths:
       - "clients/decklist/**"
       - "clients/lumen/**"
       - "bindings/wasm-js/**"
       - "crates/fineprint-bindings/**"
       - "xtask/src/lumen_db.rs"
       - ".github/workflows/lumen.yml"
-  pull_request:
-    paths: *paths
   workflow_dispatch:
 
 permissions:
@@ -29,8 +27,8 @@ env:
   CARGO_INCREMENTAL: "0"
 
 concurrency:
-  group: lumen-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: lumen-${{ github.sha }}
+  cancel-in-progress: false
 
 jobs:
   build:
