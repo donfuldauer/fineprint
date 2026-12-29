@@ -24,6 +24,7 @@ enum Zone {
     #[default]
     Main,
     Side,
+    Companion,
     Leader,
     Ignore,
 }
@@ -38,9 +39,8 @@ fn section(raw: &str) -> Option<Zone> {
     Some(match s.as_str() {
         "deck" | "cards" | "decklist" | "main" | "mainboard" | "main deck" | "maindeck"
         | "main deck cards" | "mainboards" | "decklist main" | "library" | "md" => Zone::Main,
-        "sideboard" | "sideboards" | "side" | "side board" | "sb" | "companion" | "companions" => {
-            Zone::Side
-        }
+        "sideboard" | "sideboards" | "side" | "side board" | "sb" => Zone::Side,
+        "companion" | "companions" => Zone::Companion,
         "commander" | "commanders" | "command zone" | "commandzone" | "commander(s"
         | "signature spell" | "oathbreaker" | "cmdr" | "cm" => Zone::Leader,
         "considering" | "maybeboard" | "maybe" | "tokens" | "token" | "acquireboard"
@@ -129,6 +129,7 @@ struct List {
     name: String,
     main: BTreeMap<String, u32>,
     side: BTreeMap<String, u32>,
+    companions: BTreeSet<String>,
     leaders: Vec<String>,
     warnings: BTreeSet<String>,
     errors: Vec<String>,
@@ -149,7 +150,9 @@ impl List {
         let Ok(count) = qty.trim().parse::<u32>() else {
             return self.problem(format!("Entry {line}: invalid count ‘{qty}’."));
         };
-        if !(1..=1000).contains(&count) || (zone == Zone::Leader && count != 1) {
+        if !(1..=1000).contains(&count)
+            || (matches!(zone, Zone::Leader | Zone::Companion) && count != 1)
+        {
             return self.problem(format!("Entry {line}: invalid quantity {count} for {raw}."));
         }
         let raw = raw.trim();
@@ -172,6 +175,10 @@ impl List {
                 "Entry {line}: ‘{raw}’ is missing from this collection."
             ));
         };
+        if zone == Zone::Companion {
+            self.companions.insert(id);
+            return;
+        }
         if zone == Zone::Leader {
             if self.leaders.len() >= 1000 {
                 return self.problem("Too many command-zone cards.".into());
@@ -198,7 +205,15 @@ impl List {
                 .into(),
         );
     }
-    fn finish(self) -> Result<Value, String> {
+    fn finish(mut self) -> Result<Value, String> {
+        // Arena can repeat the designated companion in its full sideboard.
+        // Use that count when present, independent of section order.
+        for id in self.companions {
+            self.side.entry(id).or_insert(1);
+        }
+        if self.side.len() > 1000 {
+            return Err("Deck exceeds the 1,000-entry or copy limit.".into());
+        }
         if !self.errors.is_empty() {
             return Err(self.errors.join("\n"));
         }

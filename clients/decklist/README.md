@@ -34,7 +34,8 @@ Sideboard
 A missing quantity defaults to one. Repeated entries combine within their section.
 In a plain list without headings, a blank line starts a sideboard. Use explicit
 headings if you want blank lines between groups. Commanders count toward the main
-deck total. Companions go to the sideboard. Maybeboards and token sections are skipped.
+deck total. Companions go to the sideboard. If a companion is also listed there, the
+sideboard count is used once. Maybeboards and token sections are skipped.
 
 ## Matching and limits
 

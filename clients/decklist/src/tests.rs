@@ -96,6 +96,7 @@ fn malformed_or_ambiguous_lists_fail_as_a_unit() {
         "{",
         "1 Sample A\nSB: 1 Bogus",
         "Commander\n2 Sample A",
+        "Deck\n1 Sample A\nCompanion\n2 Front",
         "Commander\n1 Sample A\n1 Sample A",
         r#"{"decks":[]}"#,
         r#"{"main":[],"commandZone":["missing"]}"#,
@@ -137,4 +138,19 @@ fn additional_public_export_variants() {
         assert_eq!(r["deck"]["main"][0]["count"], 2, "{text}");
         assert_eq!(r["deck"]["sideboard"][0]["cardDefId"], "c", "{text}");
     }
+}
+
+#[test]
+fn companion_is_a_designation_when_the_sideboard_also_lists_it() {
+    let one = json!([{"cardDefId":"c","count":1}]);
+    for input in [
+        "Companion\n1 Front\nDeck\n4 Sample A\nSideboard\n1 Front // Back",
+        "Deck\n4 Sample A\nSideboard\n1 Front\nCompanion\n1 Front",
+        "Deck\n4 Sample A\nCompanion\n1 Front",
+        r#"{"boards":{"mainboard":{"Sample A":4},"companions":{"Front":1},"sideboard":{"Front":1}}}"#,
+    ] {
+        assert_eq!(read(input)["deck"]["sideboard"], one, "{input}");
+    }
+    let repeated = read("Deck\n4 Sample A\nCompanion\n1 Front\nSideboard\n1 Front\n2 Front");
+    assert_eq!(repeated["deck"]["sideboard"][0]["count"], 3);
 }
