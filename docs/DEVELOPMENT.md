@@ -364,7 +364,7 @@ run is a fault at registration"). Under `Warn` such a card can still be played,
 and the ability is dropped as described above.
 Registration still does not guarantee that every ability will run: it does not
 try abilities other than those of a spell, and it does not check which events a
-replacement can watch or the zone of a mana ability.
+replacement can watch.
 It also refuses token instructions, characteristic modifications and granted
 keywords that play can never carry out, in every ability, branch and face
 (`api/host/inline_tokens.rs`; `docs/DECISIONS.md`, "#442 — Modifications that
@@ -461,6 +461,20 @@ lacks the proposal needed for announcement and payment. The mana adapter
 handles intrinsic lands, fixed WUBRGC output (up to 4096 units per activation)
 and the registered reveal-top producer. Arbitrary mana programs remain
 unsupported.
+
+A mana ability can have any combination of costs that the payment pipeline can
+pay without a payment window of its own (`payments/mana_costs.rs`;
+`docs/DECISIONS.md`, "#449"): `{T}`, `{Q}`, life, energy, tapping, sacrificing,
+discarding, exiling, returning, revealing, counters, exerting, detaching,
+beholding, blighting, evidence and forage, also in a `COMPOSITE`. One mana part
+without X is paid from the mana that is already in the pool. `{0}`, `{X}`,
+`WATERBEND`, `PAY_ONE_OF`, `LOYALTY` and every cost that moves cards to or from
+a library are faults at registration, and so is a mana ability that functions
+outside the battlefield without exiling or discarding its own card there. The
+auto-tap solver, the default payment and the highest X count only abilities that
+cost `{T}`, the sacrifice of their source, or both. The player activates all
+others, at priority or in the payment window, and an offer counts their mana
+only once it is in the pool.
 
 Costs use the announcement and payment pipeline. Choose hybrid and life-paid
 symbols in written order, including symbols on selected modes and additional

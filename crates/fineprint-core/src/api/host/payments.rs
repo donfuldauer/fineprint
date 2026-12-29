@@ -5,8 +5,11 @@
 //! Payment and activation interfaces over the same world as priority and resolution.
 mod cost_ways;
 mod counter_costs;
+mod mana_costs;
 mod mana_triggers;
 mod spell_benefits;
+
+pub(super) use mana_costs::CostFault;
 
 use super::environment::context;
 use super::play::{has_type, keyword};
@@ -3428,7 +3431,9 @@ impl World {
         Option<&[fineprint_dsl::effect::Instruction]>,
     ) {
         use fineprint_dsl::{ability::EventSubject, effect::Instruction, expr::PlayerSelectorAST};
-        let tap_only = a.cost == [CostAST::TapSource];
+        let costs = Self::mana_cost_items(a);
+        let costs: &[CostAST] = &costs;
+        let tap_only = *costs == [CostAST::TapSource];
         let supported = |last: &Instruction| match last {
             Instruction::DealDamage {
                 unpreventable: None | Some(false),
@@ -3445,7 +3450,7 @@ impl World {
                 count: ValueExpressionAST::Literal(1..),
                 ..
             } => matches!(
-                a.cost.as_slice(),
+                costs,
                 [CostAST::TapSource]
                     | [CostAST::PayMana { .. }, CostAST::TapSource]
                     | [
@@ -3484,7 +3489,7 @@ impl World {
                     },
                 then,
                 otherwise: None,
-            } => matches!(a.cost.as_slice(),
+            } => matches!(costs,
                 [CostAST::TapSource,CostAST::RemoveCounters{kind,from:ObjectSelectorAST::Ref(ReferenceAST::SelfRef),amount:ValueExpressionAST::Literal(1..)}]
                 if matches!(lhs.as_ref(),ValueExpressionAST::Attr{reference:ReferenceAST::SelfRef,attr:fineprint_dsl::expr::ObjectAttr::Counters(name)} if name==kind)
                 && **rhs==ValueExpressionAST::Literal(0)
@@ -3816,17 +3821,11 @@ impl PayState for World {
             .available_mana_abilities(p)
             .into_iter()
             .filter_map(|(id, name)| {
-                // A taxed production cannot count its own payment toward
-                // the next cost. Pool-spending filters require explicit input.
-                let ability=self.activation(id,&name);
-                let costs=ability.as_ref().map_or(&[CostAST::TapSource][..],|a|a.cost.as_slice());
-                let input=costs.iter().find_map(|item| match item {
-                    CostAST::PayMana{mana}=>Some(mana),
-                    _=>None,
-                });
-                if (input.is_some() || self.extra_mana_input(costs,ability.as_ref()))
-                    && !self.mana_input_plans(p,id,&name,input).iter().any(|plan|plan.spent.is_empty())
-                {return None;}
+                // CR 118.3c. Never let automatic payment decide what else to spend.
+                let ability = self.activation(id, &name);
+                if !self.pays_automatically(p, id, &name, ability.as_ref()) {
+                    return None;
+                }
                 // CR-026. A single tap with fixed alternatives is one
                 // source, not a collection of separately tappable sources.
                 if let Some(options) = ability.as_ref().and_then(|a| self.tap_alternatives(p, id, a))
@@ -3853,7 +3852,7 @@ impl PayState for World {
                     source.source_is_snow = self.is_snow(id);
                     return Some(source);
                 }
-                // Never let automatic payment decide which other card to spend.
+                // Nor what to make.
                 if ability.is_some_and(|a| {
                     matches!(
                         a.effect.first(),
@@ -3864,24 +3863,6 @@ impl PayState for World {
                     ) || matches!(a.effect.as_slice(),[fineprint_dsl::effect::Instruction::If{then,otherwise:Some(other),..}]
                         if then.iter().chain(other).any(|item|matches!(item,fineprint_dsl::effect::Instruction::ChooseMode{..})))
                     || Self::mana_instructions(&a).1.is_some()
-                        || a.cost.iter().any(|c| {
-                            matches!(
-                                c,
-                                CostAST::Discard { .. }
-                                    | CostAST::ExertSource
-                                    | CostAST::Detach { .. }
-                                    | CostAST::TapObjects { .. }
-                                    | CostAST::ExileFromZone {..}
-                                    | CostAST::PutInLibrary {..}
-                                    | CostAST::CollectEvidence {..}
-                                    | CostAST::Forage
-                                    | CostAST::UntapSource
-                                    | CostAST::Sacrifice {
-                                        selector: ObjectSelectorAST::Filter(_) | ObjectSelectorAST::Ref(ReferenceAST::GrantSource { .. }),
-                                        ..
-                                    }
-                            )
-                        })
                 }) {
                     return None;
                 }
@@ -3912,18 +3893,8 @@ impl PayState for World {
     }
     fn mana_ability_uses_up_source(&self, _: PlayerId, id: ObjectId, name: &str) -> bool {
         // CR 118.3. A moved source cannot pay a subsequent cost.
-        self.activation(id, name).is_some_and(|a| {
-            a.cost.iter().any(|c| {
-                matches!(
-                    c,
-                    CostAST::Sacrifice { .. }
-                        | CostAST::ExileFromZone { .. }
-                        | CostAST::ReturnToHand { .. }
-                        | CostAST::PutInLibrary { .. }
-                        | CostAST::ReturnManyToHand { .. }
-                )
-            })
-        })
+        self.activation(id, name)
+            .is_some_and(|a| Self::moves_own_source(&a.cost))
     }
     fn activate_mana_ability(
         &mut self,
@@ -5176,6 +5147,16 @@ impl World {
         {
             return false;
         }
+        if Self::mana_cost_needs_search(costs) {
+            let mana_paid = |item: &CostAST| match item {
+                CostAST::PayMana { mana } => !self
+                    .mana_input_plans(p, source, name, Some(mana))
+                    .is_empty(),
+                _ => true,
+            };
+            return costs.iter().all(mana_paid)
+                && self.mana_cost_is_payable(p, source, name, costs);
+        }
         costs.iter().all(|item| match item {
             CostAST::Sacrifice {
                 selector: selector @ ObjectSelectorAST::Filter(_),
@@ -6087,6 +6068,12 @@ impl World {
         let ahead = self.play.items_ahead.take();
         let activating = self.activation_with_key(id, name);
         let activating = std::mem::replace(&mut self.play.activating, activating);
+        // CR 601.2h, 602.2b. The picks for one item have to leave the others payable.
+        let others = mana_costs::other_items(&costs);
+        if others.len() > 1 {
+            self.begin_items(p, id, &others);
+        }
+        let mut library_touching = false;
         // CR 118.12. The mana ability's own cost is not the payment it is activated for.
         let on_resolution = std::mem::replace(&mut self.play.paying_on_resolution, false);
         if self.extra_mana_input(&costs, ability.as_ref()) {
@@ -6120,8 +6107,10 @@ impl World {
                 crate::mana::spend(self.mana_pool_mut(p), plan);
                 continue;
             }
-            if let Err(error) = self.pay_cost_item_with_choices(ctx, p, id, item)? {
-                return Ok(Err(error));
+            casting::take_turn(self, item);
+            match self.pay_cost_item_with_choices(ctx, p, id, item)? {
+                Ok(paid) => library_touching |= paid.library_touching,
+                Err(error) => return Ok(Err(error)),
             }
         }
         let captured = std::mem::replace(&mut self.play.hooks.paid_attributes, outer_attributes);
@@ -6304,7 +6293,7 @@ impl World {
             self.mana_pool_mut(p)
                 .add(if snow { unit.snow() } else { unit });
         }
-        let library_touching = reveal.is_some();
+        library_touching |= reveal.is_some();
         for instruction in tail.unwrap_or_default() {
             let context = self.linked_context(p, id);
             self.instruction(ctx, &context, instruction)?;
@@ -8890,7 +8879,9 @@ mod printed_cost_tests {
         face.abilities.push(serde_json::from_value(json!({"kind":"TRIGGERED","abilityId":"listener","isManaAbility":true,
             "trigger":{"mode":"EVENT","event":{"kind":"ACTIVATED","subject":{"ref":"SELF"}}},
             "effect":[{"op":"NATIVE_EFFECT","id":"native.mana.add","version":1,"params":{"mana":"{R}"}}]})).unwrap());
-        assert_eq!(w.available_pool(PLAYER, None).len(), 2);
+        // CR 118.3c (#449). Life is never spent, or counted as mana, without the player.
+        assert_eq!(w.available_mana_abilities(PLAYER), [(id, "pay".into())]);
+        assert!(w.available_pool(PLAYER, None).is_empty());
         w.activate_mana_ability(PLAYER, id, "pay").unwrap();
         assert_eq!(w.game.player(PLAYER).unwrap().life(), 19);
         assert_eq!(
@@ -8927,7 +8918,7 @@ mod printed_cost_tests {
                     "filters":{"tappedForMana":true,"player":{"pred":"SAME_AS","ref":"CONTROLLER"}}}},
                 "effect":[{"op":"DRAW","player":{"ref":"CONTROLLER"},"count":{"LITERAL":1}}]
             })).unwrap());
-            assert_eq!(w.available_pool(PLAYER, None).len(), 1);
+            assert_eq!(w.available_pool(PLAYER, None).len(), usize::from(tap));
             assert!(w.play.waiting.is_empty());
             w.activate_mana_ability(PLAYER, id, "pay").unwrap();
             assert_eq!(w.play.waiting.len(), usize::from(land && tap));
@@ -11716,11 +11707,13 @@ mod printed_cost_tests {
         w.game.set_turn_number(1);
         w.begin_turn(PLAYER).unwrap();
         w.permanents.set_tapped(id, true).unwrap();
-        assert_eq!(w.mana_sources(PLAYER).len(), 1);
+        // CR 118.3c (#449). The solver leaves it to the player.
+        assert_eq!(w.available_mana_abilities(PLAYER), [(id, "pay".into())]);
+        assert!(w.mana_sources(PLAYER).is_empty());
         w.activate_mana_ability(PLAYER, id, "pay").unwrap();
         assert_eq!(w.events.markers().counter(id, "-0/-1"), 2);
         assert_eq!(w.mana_pool(PLAYER).len(), 2);
-        assert!(w.mana_sources(PLAYER).is_empty());
+        assert!(w.available_mana_abilities(PLAYER).is_empty());
         assert!(w.activate_mana_ability(PLAYER, id, "pay").is_err());
         assert_eq!(w.events.markers().counter(id, "-0/-1"), 2);
         w.begin_turn(PlayerId::new(2)).unwrap();

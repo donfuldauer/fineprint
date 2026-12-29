@@ -115,6 +115,11 @@ fn req_ing_008_mana_abilities_with_a_supported_cost_have_no_fault() {
             vec!["TAP_SOURCE", "SACRIFICE"],
         ),
         ("Sacrifice Synthetic Offer", vec!["SACRIFICE"]),
+        (
+            "{T}, Sacrifice a creature, Sacrifice a creature",
+            vec!["TAP_SOURCE", "SACRIFICE", "SACRIFICE"],
+        ),
+        ("Discard a card, Discard a card", vec!["DISCARD", "DISCARD"]),
     ] {
         for output in ["{G}", "{C}", "{U}{G}"] {
             let one = format!("{cost}: Add {output}.");
@@ -142,11 +147,6 @@ fn req_ing_008_mana_abilities_with_another_cost_are_unsupported() {
         ("{T}, Pay 0 life: Add {C}.", "PAY_LIFE"),
         ("{X}, {T}: Add {C}.", "PAY_MANA"),
         ("{X}: Add {G}.", "PAY_MANA"),
-        (
-            "{T}, Sacrifice a creature, Sacrifice a creature: Add {G}.",
-            "SACRIFICE",
-        ),
-        ("Discard a card, Discard a card: Add {R}.", "DISCARD"),
     ];
     each(&texts, |r, item| {
         assert!(mana_costs(r).iter().any(|c| c == item), "{r:?}");

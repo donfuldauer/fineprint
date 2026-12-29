@@ -58,6 +58,11 @@ fn cost_of_life() -> Value {
     json!({"cost":"PAY_LIFE","amount":{"LITERAL":1}})
 }
 
+/// A cost that makes an ability no mana ability (CR 605.1a).
+fn mill() -> Value {
+    json!({"cost":"MILL","amount":{"LITERAL":1}})
+}
+
 /// Asserts that registration accepts a card with only `ability`.
 fn usable(kind: &str, ability: &Value) {
     let d = card("test.maker", kind, json!([ability]));
@@ -164,8 +169,8 @@ fn req_ing_008_granted_and_later_abilities_are_judged() {
         ),
         (
             json!({"kind":"ACTIVATED","abilityId":"inner","isManaAbility":true,
-                "cost":[cost_of_life(), cost_of_life()],"effect":[native("native.mana.add", 1)]}),
-            "ACTIVATED ability inner: a mana ability can't have the cost PAY_LIFE",
+                "cost":[cost_of_life(), mill()],"effect":[native("native.mana.add", 1)]}),
+            "ACTIVATED ability inner: a mana ability can't have the cost MILL",
         ),
     ];
     for (ability, why) in inner {
@@ -213,7 +218,11 @@ fn req_ing_008_mana_abilities_that_the_adapter_cannot_run_are_faults() {
     };
     let pay = json!({"cost":"PAY_MANA","mana":"{1}"});
     for (cost, name) in [
-        (json!([cost_of_life(), cost_of_life()]), "cost PAY_LIFE"),
+        (json!([cost_of_life(), mill()]), "cost MILL"),
+        (
+            json!([{"cost":"COMPOSITE","costs":[tap(), mill()]}]),
+            "cost MILL",
+        ),
         (
             json!([tap(), {"cost":"PAY_LIFE","amount":{"LITERAL":0}}]),
             "cost PAY_LIFE",
@@ -222,11 +231,25 @@ fn req_ing_008_mana_abilities_that_the_adapter_cannot_run_are_faults() {
             json!([{"cost":"PAY_MANA","mana":"{X}"}, tap()]),
             "cost PAY_MANA",
         ),
-        (json!([tap(), sacrifice(itself(), 1), pay]), "cost PAY_MANA"),
-        (json!([{"cost":"UNTAP_SOURCE"}]), "cost UNTAP_SOURCE"),
+        (
+            json!([tap(), {"cost":"PAY_MANA","mana":"{0}"}]),
+            "cost PAY_MANA",
+        ),
+        (
+            json!([tap(), {"cost":"WATERBEND","mana":"{1}"}]),
+            "cost WATERBEND",
+        ),
+        (
+            json!([{"cost":"PUT_IN_LIBRARY","zone":"HAND","selector":{"zones":["HAND"]},"bottom":true}]),
+            "cost PUT_IN_LIBRARY",
+        ),
+        (
+            json!([{"cost":"LOYALTY","delta":{"LITERAL":1}}]),
+            "cost LOYALTY",
+        ),
         (json!([tap(), sacrifice(itself(), 2)]), "cost SACRIFICE"),
         (
-            json!([sacrifice(json!({"zones":["BATTLEFIELD"]}), 1)]),
+            json!([sacrifice(json!({"zones":["HAND"]}), 1)]),
             "cost SACRIFICE",
         ),
         (
@@ -234,11 +257,27 @@ fn req_ing_008_mana_abilities_that_the_adapter_cannot_run_are_faults() {
             "combination of costs",
         ),
         (json!([tap(), tap()]), "combination of costs"),
+        (json!([pay, tap(), pay]), "combination of costs"),
+        (
+            json!([sacrifice(itself(), 1), {"cost":"RETURN_TO_HAND","selector":itself()}]),
+            "combination of costs",
+        ),
     ] {
         let ability = mana(cost, json!([add()]));
         refused(&ability, &[name]);
         unusable("Artifact", &ability, &[name]);
         unusable("Land", &ability, &[name]);
+    }
+
+    // CR 113.6b: nothing offers one in exile, or in a hand that its card doesn't leave.
+    for zones in [
+        json!(["EXILE"]),
+        json!(["HAND"]),
+        json!(["BATTLEFIELD", "HAND"]),
+    ] {
+        let mut ability = mana(json!([cost_of_life()]), json!([add()]));
+        ability["functionsIn"] = zones;
+        refused(&ability, &["zone"]);
     }
 
     let mut loyalty = mana(json!([tap()]), json!([add()]));
@@ -339,6 +378,11 @@ fn req_ing_008_mana_abilities_that_work_stay_accepted() {
             json!([sacrifice(itself(), 1)]),
             json!([tap(), sacrifice(itself(), 1)]),
             json!([sacrifice(itself(), 1), tap()]),
+            json!([cost_of_life(), cost_of_life()]),
+            json!([tap(), sacrifice(itself(), 1), {"cost":"PAY_MANA","mana":"{1}"}]),
+            json!([{"cost":"UNTAP_SOURCE"}]),
+            json!([sacrifice(json!({"zones":["BATTLEFIELD"]}), 2)]),
+            json!([{"cost":"COMPOSITE","costs":[tap(), cost_of_life()]}]),
         ] {
             for kind in ["Artifact", "Land"] {
                 usable(kind, &mana(cost.clone(), effect.clone()));
@@ -596,8 +640,8 @@ fn req_ing_008_play_leaves_out_an_ability_with_an_unsupported_mode() {
 #[test]
 fn req_ing_008_the_first_cost_that_cannot_be_paid_is_named() {
     has(
-        &paid_mana(json!([cost_of_life(), {"cost":"PAY_MANA","mana":"{1}"}])),
-        "cost PAY_LIFE",
+        &paid_mana(json!([cost_of_life(), mill(), {"cost":"PAY_MANA","mana":"{X}"}])),
+        "cost MILL",
     );
 }
 
@@ -625,9 +669,9 @@ fn req_ing_008_a_loyalty_ability_is_named_before_its_cost() {
 /// REQ-ING-008: a mana ability with a bad cost and a target is refused for the cost.
 #[test]
 fn req_ing_008_a_cost_is_named_before_a_target() {
-    let mut a = paid_mana(json!([cost_of_life(), cost_of_life()]));
+    let mut a = paid_mana(json!([mill()]));
     a["targets"] = json!([{"slot":0,"min":1,"max":1,"selector":{"pred":"IS_PLAYER"}}]);
-    has(&a, "cost PAY_LIFE");
+    has(&a, "cost MILL");
 }
 
 /// REQ-ING-008: the limit of 4096 counts the symbols times the amount.
