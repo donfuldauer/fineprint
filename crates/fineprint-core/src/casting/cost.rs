@@ -794,7 +794,12 @@ mod tests {
             controller: PlayerId::new(1),
             source: None,
             timestamp: Timestamp::new(id),
-            modification: RuleModification { kind, cost, params },
+            modification: RuleModification {
+                kind,
+                cost,
+                fallback_cost: None,
+                params,
+            },
         }
     }
 

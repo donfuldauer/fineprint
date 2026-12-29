@@ -168,6 +168,13 @@ pub(crate) fn subject_shape(kind: EventKind) -> SubjectShape {
         K::Drawn | K::Discarded | K::Milled | K::Sacrificed => (PlayerSubject::Named, true),
         // CR 702.29c, 702.29d: who cycled the card. It is one occurrence with the discard.
         K::Cycled => (PlayerSubject::Named, true),
+        // CR 701.43. The exerting player and the exerted permanent.
+        K::Exerted | K::StickerPlaced => (PlayerSubject::Named, true),
+        // EXT-DIGITAL. The player and the post-action object.
+        K::Sought | K::Conjured | K::Specialized => (PlayerSubject::Named, true),
+        K::CardPlayed => (PlayerSubject::Named, true),
+        K::SearchedLibrary | K::Shuffled => (PlayerSubject::Named, false),
+        K::DungeonCompleted | K::Proliferated => (PlayerSubject::Named, false),
         // CR 111.2: the creator of the token.
         K::TokenCreated => (PlayerSubject::Named, true),
         // CR 112.2: who cast the spell or activated the ability, or controlled the ability that
@@ -186,10 +193,16 @@ pub(crate) fn subject_shape(kind: EventKind) -> SubjectShape {
         // has, and day or night, has no player.
         K::DesignationGained => (PlayerSubject::Named, true),
         // The player who did it, or who controls the creature that did.
-        K::Explore | K::Blight | K::Mutated | K::RolledDie | K::Traveled => {
+        K::Explore | K::Blight | K::Mutated | K::ChaosEnsues | K::RolledDie | K::Traveled => {
             (PlayerSubject::Named, true)
         }
-        K::Scry | K::Surveil | K::Venture | K::Waterbend => (PlayerSubject::Named, false),
+        K::Scry
+        | K::Surveil
+        | K::Venture
+        | K::Waterbend
+        | K::CrimeCommitted
+        | K::FacedDilemma
+        | K::ManaExpended => (PlayerSubject::Named, false),
         // Other kinds of a draw, discard, mill or sacrifice, or of the creation of a token.
         K::ZoneChange
         | K::Enters
@@ -223,8 +236,6 @@ pub(crate) fn subject_shape(kind: EventKind) -> SubjectShape {
         K::Copied
         | K::Triggered
         | K::DamageDealtBatch
-        | K::SearchedLibrary
-        | K::Shuffled
         | K::FlippedCoin
         | K::PlayerLost
         | K::SpecialActionTaken => (PlayerSubject::Never, true),
@@ -502,8 +513,22 @@ fn own_trigger_events(executed: &ExecutedEvent, lki: &LkiStore, out: &mut Vec<Tr
                     EventField::Player(controller.unwrap_or(*owner)),
                 )
         }
-        GameEvent::Attach { attachment, .. } => {
-            TriggerEvent::new(vec![EventKind::Attached]).with_same_object(*attachment)
+        GameEvent::Attach { attachment, target } => {
+            // CR 701.3b–d. Lock the new host on this attachment, even if
+            // the attachment is moved again before the trigger resolves.
+            use crate::permanent::AttachTarget;
+            let recipient = match *target {
+                AttachTarget::Permanent(id) | AttachTarget::Card(id) => EventField::Object(id),
+                AttachTarget::Player(id) => EventField::Player(id),
+            };
+            let mut event = TriggerEvent::new(vec![EventKind::Attached])
+                .with_same_object(*attachment)
+                .with_field("recipient", recipient);
+            if matches!(target, AttachTarget::Permanent(_)) {
+                event =
+                    event.with_field("permanentHost", EventField::Value(FilterValue::Bool(true)));
+            }
+            event
         }
         // CR 701.3d, CR 603.10c: one occurrence for the event itself, whatever its records.
         GameEvent::Unattach { attachment } | GameEvent::UnattachFrom { attachment, .. } => {

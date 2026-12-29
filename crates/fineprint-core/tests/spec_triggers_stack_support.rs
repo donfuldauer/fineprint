@@ -131,6 +131,15 @@ pub fn with_if(mut a: TriggeredAbilityAST, tag: &str) -> TriggeredAbilityAST {
 /// A target slot.
 pub fn slot(n: u32, min: u32, max: u32) -> TargetSlotAST {
     TargetSlotAST {
+        x_bound: None,
+        single_graveyard: None,
+        per_opponent: None,
+        group: None,
+        total: None,
+        previous: None,
+        stack_kind: None,
+        stack_targets: None,
+        if_cost: None,
         slot: n,
         selector: sel(),
         min,
@@ -154,7 +163,14 @@ pub fn mode(id: &str, targets: Vec<TargetSlotAST>) -> ModeAST {
 
 /// A mode set.
 pub fn modeset(min: u32, max: u32, modes: Vec<ModeAST>) -> ModeSetAST {
-    ModeSetAST { min, max, modes }
+    ModeSetAST {
+        min,
+        max,
+        once_per: None,
+        conditional: None,
+        repeats_allowed: None,
+        modes,
+    }
 }
 
 pub fn reg(source: u64, controller: PlayerId, ability: TriggeredAbilityAST) -> TriggerRegistration {

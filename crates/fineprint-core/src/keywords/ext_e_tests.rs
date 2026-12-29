@@ -216,7 +216,10 @@ const TABLE: &[Row] = &[
         "Power-up",
         "702.193",
         &["702.193a", "702.193b"],
-        &[("cost", ParamKind::Cost, true)],
+        &[
+            ("cost", ParamKind::Cost, true),
+            ("ability", ParamKind::Instructions, false),
+        ],
     ),
     (
         "SNEAK",
@@ -663,6 +666,32 @@ fn req_dsl_014_power_up_shape() {
     assert_eq!(r["ability"], json!(kid(0)));
     assert_eq!(r["reduceByManaCostOf"], json!({"ref": "SELF"}));
     assert!(w[1]["condition"].to_string().contains("ENTERED_THIS_TURN"));
+}
+
+/// REQ-DSL-014. CR 702.193a. The body may not override either price or limit.
+#[test]
+fn req_dsl_014_power_up_with_activation() {
+    let cost = mana("{7}{R}");
+    let body = json!({"kind":"ACTIVATED","abilityId":"test.body","cost":[cost],
+        "effect":draw_one(),"timing":"SORCERY"});
+    let params = |body: &Value| json!({"cost":cost,"ability":body});
+    let valid = wire(&ex("POWER_UP", params(&body)));
+    assert_eq!(valid[0]["effect"], draw_one());
+    assert_eq!(valid[0]["timing"], "SORCERY");
+    assert_eq!(valid[0]["limits"][0]["perGame"], 1);
+    assert_eq!(valid[0]["abilityId"], valid[1]["effects"][0]["ability"]);
+    for (field, value) in [
+        ("cost", json!([mana("{0}")])),
+        ("effect", json!([])),
+        ("limits", json!([{"perGame":5}])),
+        ("functionsIn", json!(["HAND"])),
+        ("isLoyalty", json!(true)),
+        ("isManaAbility", json!(true)),
+    ] {
+        let mut bad = body.clone();
+        bad[field] = value;
+        let _ = err("POWER_UP", params(&bad));
+    }
 }
 
 /// REQ-DSL-014; CR 702.194a, 702.194b: an optional additional cost on the stack: tap creatures

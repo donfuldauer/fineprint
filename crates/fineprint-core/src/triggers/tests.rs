@@ -2028,7 +2028,7 @@ fn req_event_002_mapping_remaining_rows() {
                 .with_player(p(1))
                 .with_field("to", zone_val(Zone::Battlefield))
                 .with_field("controller", EventField::Player(p(1))),
-            same(EventKind::Attached, 5),
+            same(EventKind::Attached, 5).with_field("recipient", EventField::Player(p(2))),
             same(EventKind::Unattached, 5),
         ]
     );
@@ -3122,10 +3122,18 @@ fn req_event_002_cr_701_3d_records_normalise_after_own_occurrences() {
     ]));
     assert_eq!(got.len(), 8);
     // CR 701.3d: moving to a new host is ATTACHED, then UNATTACHED from the old host.
-    assert_eq!(got[0], attached_occ(5));
+    assert_eq!(
+        got[0],
+        attached_occ(5)
+            .with_field("recipient", EventField::Object(o(2)))
+            .with_field("permanentHost", EventField::Value(FilterValue::Bool(true)))
+    );
     assert_eq!(got[1], unattached_occ(5));
     // A first attach is ATTACHED only.
-    assert_eq!(got[2], attached_occ(6));
+    assert_eq!(
+        got[2],
+        attached_occ(6).with_field("recipient", EventField::Player(p(1)))
+    );
     // The host's zone change, then its own link, then its attachments in record order.
     assert_eq!(got[3].subject_pre, Some(o(3)));
     assert!(got[3].kinds.contains(&EventKind::Dies));
@@ -3225,6 +3233,8 @@ fn req_event_002_cr_701_3d_unattached_from_real_execution() {
     assert_eq!(tes.len(), 1);
     assert_eq!(tes[0].kinds, vec![EventKind::Attached]);
     assert!(run(&env, &tes).is_empty());
+    assert_eq!(tes[0].fields["recipient"], EventField::Object(a));
+    assert_eq!(tes[0].subject_post, Some(eq));
     // Same host (CR 701.3b): nothing.
     assert!(norm(attach(eq, a)).is_empty());
     // Moving to another host: ATTACHED then UNATTACHED; the matcher triggers once.
@@ -3232,6 +3242,9 @@ fn req_event_002_cr_701_3d_unattached_from_real_execution() {
     assert_eq!(tes.len(), 2);
     assert_eq!(tes[0].kinds, vec![EventKind::Attached]);
     assert_eq!(unattached(&tes), vec![same(eq)]);
+    assert_eq!(tes[0].fields["recipient"], EventField::Object(b));
+    assert_eq!(tes[0].subject_post, Some(eq));
+    assert!(!tes[1].fields.contains_key("recipient"));
     let got = run(&env, &tes);
     assert_eq!(got.len(), 1);
     assert_eq!(got[0].event_indices, vec![1]);
@@ -3770,6 +3783,15 @@ impl PlacementEnv for ModePlaces {
 /// A slot that needs from `min` to `max` targets.
 fn target_slot(min: u32, max: u32) -> TargetSlotAST {
     TargetSlotAST {
+        x_bound: None,
+        single_graveyard: None,
+        per_opponent: None,
+        group: None,
+        total: None,
+        previous: None,
+        stack_kind: None,
+        stack_targets: None,
+        if_cost: None,
         slot: 0,
         selector: self_sel(),
         min,
@@ -3790,7 +3812,14 @@ fn choice_mode(id: &str, costed: bool, slot: Option<TargetSlotAST>) -> ModeAST {
 /// A waiting trigger with `min` to `max` of `modes`.
 fn modal(min: u32, max: u32, modes: Vec<ModeAST>) -> PendingTrigger {
     let mut a = ability("modal", Trigger::Event(matcher(EventKind::Enters)));
-    a.modes = Some(ModeSetAST { min, max, modes });
+    a.modes = Some(ModeSetAST {
+        min,
+        max,
+        once_per: None,
+        conditional: None,
+        repeats_allowed: None,
+        modes,
+    });
     PendingTrigger::from_waiting(waiting(1, 1), &a, TriggerOrigin::Event)
 }
 

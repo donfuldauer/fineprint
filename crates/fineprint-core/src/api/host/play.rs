@@ -232,6 +232,8 @@ pub(crate) struct Play {
     pub(crate) command: Command,
     pub(super) digital: super::digital::Digital,
     pub(in crate::api) lessons: BTreeMap<PlayerId, Vec<String>>,
+    pub(crate) sticker_sheets: BTreeMap<PlayerId, Vec<String>>,
+    pub(crate) chosen_sheets: BTreeMap<PlayerId, Vec<String>>,
     pub(crate) companion_options: BTreeMap<PlayerId, BTreeMap<ObjectId, String>>,
     pub(super) companions: BTreeMap<PlayerId, (ObjectId, CardId)>,
     pub(super) seats_at_turn_start: Vec<PlayerId>,
@@ -265,6 +267,18 @@ pub(crate) struct Play {
     pub(super) suspend_haste: BTreeMap<ObjectId, (PlayerId, fineprint_base::ids::EffectId)>,
     pub(super) phased_under: BTreeMap<ObjectId, PlayerId>,
     pub(super) previous_casts: BTreeMap<PlayerId, i64>,
+    /// The previous turn's casts affect more than day/night in this match.
+    pub(super) track_previous_casts: bool,
+    /// CR 307.5a. Spells which schedule a sacrifice upon becoming permanents.
+    pub(super) cleanup_spells: BTreeSet<ObjectId>,
+    /// CR 608.2i. The unique declarations relevant to turn counts.
+    pub(super) attack_history: BTreeSet<(ObjectId, PlayerId, Option<PlayerId>)>,
+    /// CR 508.1, 608.2i. Power of each player's declared attackers this combat.
+    pub(super) combat_power: BTreeMap<PlayerId, Option<i64>>,
+    /// Players who declared attackers this turn, fixed at declaration time.
+    pub(super) attacking_players: BTreeSet<PlayerId>,
+    /// CR 700.13. Only the first qualifying announcement of the turn matters.
+    pub(super) crimes: BTreeSet<PlayerId>,
     pub(super) face_down_effects: BTreeMap<ObjectId, fineprint_base::ids::EffectId>,
     pub(in crate::api) day_night: Option<crate::designations::DayNight>,
     pub(super) speed_turn: BTreeMap<PlayerId, u64>,
@@ -447,6 +461,29 @@ impl Play {
                 crate::designations::DayNight::Neither => 0,
             });
             self.previous_casts.encode_canonical(out);
+        } else if self.track_previous_casts && !self.previous_casts.is_empty() {
+            out.extend_from_slice(b"previous-spells");
+            self.previous_casts.encode_canonical(out);
+        }
+        if !self.cleanup_spells.is_empty() {
+            out.extend_from_slice(b"cleanup-spells");
+            self.cleanup_spells.encode_canonical(out);
+        }
+        if !self.attack_history.is_empty() {
+            out.extend_from_slice(b"attack-history");
+            self.attack_history.encode_canonical(out);
+        }
+        if !self.combat_power.is_empty() {
+            out.extend_from_slice(b"attack-power");
+            self.combat_power.encode_canonical(out);
+        }
+        if !self.attacking_players.is_empty() {
+            out.extend_from_slice(b"attacking-players-this-turn");
+            self.attacking_players.encode_canonical(out);
+        }
+        if !self.crimes.is_empty() {
+            out.extend_from_slice(b"crimes-this-turn");
+            self.crimes.encode_canonical(out);
         }
         if !self.speed_turn.is_empty() {
             out.extend_from_slice(b"speed-turn");
@@ -487,6 +524,11 @@ impl Play {
         if !self.lessons.is_empty() {
             out.extend_from_slice(b"outside-lessons");
             self.lessons.encode_canonical(out);
+        }
+        if !self.sticker_sheets.is_empty() {
+            out.extend_from_slice(b"sticker-sheets");
+            self.sticker_sheets.encode_canonical(out);
+            self.chosen_sheets.encode_canonical(out);
         }
         if !self.companion_options.is_empty() {
             out.extend_from_slice(b"companion-options");
@@ -738,6 +780,11 @@ pub(super) fn encode_expiry(expiry: &crate::effects::ExpiryHook, out: &mut Vec<u
             object.encode_canonical(out);
         }
         ExpiryHook::Never => out.push(7),
+        ExpiryHook::CleanupOfNextTurnOf { player, after_turn } => {
+            out.push(8);
+            player.encode_canonical(out);
+            after_turn.encode_canonical(out);
+        }
     }
 }
 
@@ -899,17 +946,22 @@ impl World {
                     _ => permanent.is_some(),
                 };
                 here && match &e.modification {
-                    M::AddAbility(AbilityAST::Activated(_)) | M::RemoveAllAbilities => true,
+                    M::AddAbility(AbilityAST::Activated(_))
+                    | M::RemoveAllAbilities
+                    | M::RemoveAbility { .. } => true,
                     M::AddAbility(AbilityAST::Keyword(k)) => {
                         activated_keywords::names_activated_keyword(&k.keyword)
                     }
-                    M::RemoveKeyword(k) => activated_keywords::names_activated_keyword(k),
+                    M::RemoveKeyword(k) | M::ForbidKeyword(k) => {
+                        activated_keywords::names_activated_keyword(k)
+                    }
                     M::CopyValues(_)
                     | M::CopyValuesWithProvenance { .. }
                     | M::ApplyCopyExceptions(_)
                     | M::FaceDown(_)
                     | M::AddTypes { .. }
                     | M::SetTypes { .. }
+                    | M::RemoveCardTypes(_)
                     | M::RemoveSubtypes(_) => true,
                     _ => false,
                 }
@@ -2287,7 +2339,7 @@ impl ActionHost for World {
             // zone is required except for the variant command-zone objects.
             let perm = self.permanents.get(object);
             let (zone, default_active) = if let Some(perm) = perm {
-                if self.live_controller(object) != Some(p)
+                if perm.status().phased_out
                     || perm.status().face_down && !self.abilities_modified(object)
                 {
                     continue;
@@ -2321,7 +2373,13 @@ impl ActionHost for World {
                     });
                 (zone, variant)
             };
+            // CR 602.2. Only a public battlefield ability can provide
+            // explicit permission to another player. Check before costs.
+            let controlled = perm.is_none() || self.live_controller(object) == Some(p);
             for a in self.activated_abilities(object, None) {
+                if !controlled && a.activators.is_none() {
+                    continue;
+                }
                 if super::carnival::augment(&a.effect) {
                     if zone != Zone::Hand
                         || !crate::format::ext_carnival::enabled(&self.format)
@@ -2440,6 +2498,20 @@ impl World {
     }
     fn specials(&self, p: PlayerId) -> Vec<SpecialCandidate> {
         let mut out = vec![];
+        for object in self
+            .end_routes(p)
+            .map(|(id, _)| id)
+            .collect::<BTreeSet<_>>()
+        {
+            if !self.payable_routes(p, object, "END_EFFECT").is_empty() {
+                out.push(SpecialCandidate {
+                    kind: "END_EFFECT".into(),
+                    object,
+                    could_begin_to_cast: false,
+                    available: true,
+                });
+            }
+        }
         if let Some(&(object, _)) = self.play.companions.get(&p)
             && !self.payable_routes(p, object, "COMPANION").is_empty()
         {
@@ -2513,6 +2585,9 @@ impl World {
         let Some(route) = self.pay_special(p, id, action_kind, choices)? else {
             return Ok(());
         };
+        if let Some(stamp) = route.end_group {
+            return self.end_resolved_group(id, p, stamp);
+        }
         if action_kind == "COMPANION" {
             return self.take_companion(p, id);
         }

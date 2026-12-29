@@ -36,6 +36,9 @@ pub struct ManaOutput {
     pub restrictions: Vec<ManaRestriction>,
     /// Riders carried by every unit of this output (CR 106.6, 106.6a).
     pub riders: Vec<ManaRider>,
+    /// Ordered additional units from triggered mana abilities (CR 605.4a).
+    /// These have their own sources, snow status, restrictions and riders.
+    pub triggered: Vec<ManaUnit>,
 }
 
 impl ManaOutput {
@@ -47,6 +50,7 @@ impl ManaOutput {
             types: types.to_vec(),
             restrictions: Vec::new(),
             riders: Vec::new(),
+            triggered: Vec::new(),
         }
     }
 
@@ -192,6 +196,7 @@ fn produce(entry: &ManaSource, output: &ManaOutput, out: &mut Vec<ManaUnit>) {
             riders: output.riders.clone(),
         });
     }
+    out.extend_from_slice(&output.triggered);
 }
 
 /// The cost demand per slot: the six types, then `{S}`, then generic.
@@ -225,14 +230,19 @@ fn useful_units(
     d: &[u64; 8],
     purpose: &SpendPurpose,
 ) -> u64 {
+    let extra = output
+        .triggered
+        .iter()
+        .filter(|u| u.allowed_for(purpose) && could_pay(u.mana_type, u.source_is_snow, d))
+        .fold(0u64, |acc, _| acc.saturating_add(1));
     if !output.restrictions.iter().all(|r| r.allows(purpose)) {
-        return 0;
+        return extra;
     }
     output
         .types
         .iter()
         .filter(|&&t| could_pay(t, entry.source_is_snow, d))
-        .fold(0u64, |acc, _| acc.saturating_add(1))
+        .fold(extra, |acc, _| acc.saturating_add(1))
 }
 
 /// A usable entry after pruning.
@@ -549,7 +559,11 @@ pub(crate) fn preview_auto_tap_with(
             continue;
         }
         let mut seen = [false; 6];
-        for t in src.outputs.iter().flat_map(|o| o.types.iter()) {
+        for t in src.outputs.iter().flat_map(|o| {
+            o.types
+                .iter()
+                .chain(o.triggered.iter().map(|u| &u.mana_type))
+        }) {
             if let Some(s) = seen.get_mut(t.index()) {
                 *s = true;
             }
@@ -834,6 +848,29 @@ mod tests {
         assert_eq!(after.units()[2], expect_unit(Green));
         assert_eq!(s.plan.spent, vec![0, 1, 2]);
         assert_accepted(&pool, s, &c, &any());
+    }
+
+    /// REQ-API-002. CR 605.4a, 107.4h, 106.6. An unrestricted
+    /// triggered unit can pay even if the activating source's output cannot.
+    #[test]
+    fn req_api_002_triggered_mana_has_its_own_source() {
+        let mut output =
+            ManaOutput::new(&[Blue]).restricted(ManaRestriction::only_for(["ability"]));
+        let unit = ManaUnit::new(Green, o(17)).snow();
+        output.triggered.push(unit.clone());
+        let sources = [ManaSource::new(o(8), "test.trigger", vec![output])];
+        let pool = ManaPool::new();
+        let c = cost(|c| c.snow = 1);
+        let solutions = preview_auto_tap(&pool, &sources, &c, &any(), 4);
+        assert_eq!(solutions.len(), 1);
+        let s = &solutions[0];
+        assert_accepted(&pool, s, &c, &any());
+        assert_eq!(s.plan.spent, [1]);
+        assert_eq!(s.produced[1], unit);
+        assert_eq!(s.produced[0].source, o(8));
+        assert!(!s.produced[0].source_is_snow);
+        let too_much = cost(|c| c.generic = 2);
+        assert!(preview_auto_tap(&pool, &sources, &too_much, &any(), 4).is_empty());
     }
 
     /// REQ-API-002: the builders set exactly the documented fields.

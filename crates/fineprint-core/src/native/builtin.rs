@@ -54,6 +54,7 @@ pub(super) fn builtins() -> Vec<NativeSpec> {
             "native.action.travel",
             "native.damage.remove_all",
             "native.digital",
+            "native.game.result",
             "native.mana.add",
             "native.permanent.unattach",
             "native.subgame.start",

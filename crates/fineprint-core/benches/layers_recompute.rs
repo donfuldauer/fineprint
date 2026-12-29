@@ -331,6 +331,7 @@ fn leader_board() -> Board {
                 count: 99,
             },
         ],
+        sticker_sheets: Vec::new(),
         command_zone: vec![leader.card_def_id.clone()],
         sideboard: Vec::new(),
     };

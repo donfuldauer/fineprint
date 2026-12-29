@@ -126,13 +126,16 @@ fn catalogue() -> Vec<Case> {
         ),
         case(
             "MOVE",
-            vec![("objects", obj()), ("toZone", json!("GRAVEYARD"))],
+            vec![("objects", obj()), ("toZone", json!("BATTLEFIELD"))],
             vec![
                 ("position", json!("BOTTOM")),
                 ("faceDown", json!(true)),
                 ("tapped", json!(true)),
                 ("underControlOf", plr()),
                 ("transformed", json!(true)),
+                ("entryCounters", json!({"charge":{"LITERAL":3}})),
+                ("attachedTo", obj()),
+                ("attacking", json!(true)),
                 ("choice", ch()),
             ],
         ),
@@ -170,12 +173,19 @@ fn catalogue() -> Vec<Case> {
         case(
             "PLAY_PERMISSION_GRANT",
             vec![("objects", obj()), ("duration", dur()), ("who", plr())],
-            vec![("alsoAs", json!("test.as"))],
+            vec![
+                ("alsoAs", json!("test.as")),
+                ("exileOnGraveyard", json!(true)),
+            ],
         ),
         case(
             "DEAL_DAMAGE",
             vec![("source", obj()), ("recipients", subj()), ("amount", val())],
-            vec![("divided", json!(true)), ("choice", ch())],
+            vec![
+                ("divided", json!(true)),
+                ("unpreventable", json!(true)),
+                ("choice", ch()),
+            ],
         ),
         case("FIGHT", vec![("first", obj()), ("second", obj())], vec![]),
         case("BITE", vec![("source", obj()), ("target", obj())], vec![]),
@@ -202,6 +212,11 @@ fn catalogue() -> Vec<Case> {
                 ("recipients", obj()),
                 ("amount", val()),
                 ("combatOnly", json!(true)),
+                ("chooseSource", json!(true)),
+                ("nextTime", json!(true)),
+                ("liveGroups", json!(true)),
+                ("includeController", json!(true)),
+                ("gainPreventedLife", json!(true)),
             ],
         ),
         case(
@@ -227,7 +242,7 @@ fn catalogue() -> Vec<Case> {
                 ("kind", json!("test.counter")),
                 ("count", val()),
             ],
-            vec![],
+            vec![("divided", json!(true))],
         ),
         case(
             "REMOVE_COUNTERS",
@@ -262,15 +277,19 @@ fn catalogue() -> Vec<Case> {
         case(
             "CREATE_COPY_TOKEN",
             vec![("of", obj())],
-            vec![("except", json!({"": true}))],
+            vec![("except", json!({"": true})), ("count", val())],
         ),
         case("POPULATE", vec![], vec![]),
-        case("AMASS", vec![("n", val())], vec![]),
+        case(
+            "AMASS",
+            vec![("n", val())],
+            vec![("subtype", json!("Wizard"))],
+        ),
         case("INCUBATE", vec![("n", val())], vec![]),
         case(
             "COPY_SPELL_OR_ABILITY",
             vec![("objects", obj())],
-            vec![("newTargets", json!(true))],
+            vec![("newTargets", json!(true)), ("copier", plr())],
         ),
         case(
             "CHANGE_TARGETS",
@@ -281,6 +300,12 @@ fn catalogue() -> Vec<Case> {
             "CAST_FROM",
             vec![("objects", obj())],
             vec![
+                ("exileOnGraveyard", json!(true)),
+                ("maxSpells", val()),
+                ("maxManaValue", val()),
+                ("offer", json!("ONE")),
+                ("spellFilter", json!({"pred":"IS_CREATURE"})),
+                ("spendAs", json!("ANY_TYPE")),
                 ("withoutPaying", json!(true)),
                 ("altCost", costs()),
                 ("transformed", json!(true)),
@@ -360,7 +385,10 @@ fn catalogue() -> Vec<Case> {
                 ("effect", instrs()),
                 ("oneShot", json!(true)),
             ],
-            vec![("captures", json!({"$it": {"ref":"SELF"}}))],
+            vec![
+                ("captures", json!({"$it": {"ref":"SELF"}})),
+                ("thisTurn", json!(true)),
+            ],
         ),
         case(
             "REFLEXIVE_TRIGGER",
@@ -377,7 +405,11 @@ fn catalogue() -> Vec<Case> {
             vec![("iterator", obj()), ("body", instrs())],
             vec![("bind", json!("$each_1"))],
         ),
-        case("REPEAT", vec![("times", val()), ("body", instrs())], vec![]),
+        case(
+            "REPEAT",
+            vec![("times", val()), ("body", instrs())],
+            vec![("withX", val())],
+        ),
         case(
             "REPEAT_WHILE",
             vec![("cond", pred()), ("maxIter", json!(10)), ("body", instrs())],
@@ -406,7 +438,7 @@ fn catalogue() -> Vec<Case> {
                 ("choice", ch()),
                 ("store", json!("test.votes")),
             ],
-            vec![],
+            vec![("controllerFirst", json!(true))],
         ),
         case(
             "REMEMBER",
@@ -429,7 +461,139 @@ fn catalogue() -> Vec<Case> {
                 ("ruleKinds", json!(["SKIP"])),
             ],
         ),
+        case(
+            "CHOOSE_FROM",
+            vec![
+                (
+                    "choice",
+                    json!({"chooser":plr(),"kind":"OBJECTS","max":val(),
+                                    "upTo":true,"candidates":{"SELECTOR":obj()}}),
+                ),
+                ("bind", json!("$group")),
+                ("body", instrs()),
+            ],
+            vec![],
+        ),
+        case(
+            "DEAL_DAMAGE_GROUP",
+            vec![(
+                "body",
+                json!([
+                    {"op":"DEAL_DAMAGE","source":obj(),"recipients":plr(),"amount":val()},
+                    {"op":"DEAL_DAMAGE","source":obj(),"recipients":obj(),"amount":val()}
+                ]),
+            )],
+            vec![],
+        ),
+        case(
+            "COPY_COUNTERS",
+            vec![("objects", obj())],
+            vec![("from", obj()), ("kind", json!("charge"))],
+        ),
+        case(
+            "LIBRARY_UNTIL",
+            vec![("player", plr()), ("filter", pred()), ("body", instrs())],
+            vec![
+                ("count", val()),
+                ("exile", json!(true)),
+                ("combined", json!(true)),
+            ],
+        ),
+        case(
+            "RANDOM_TRIAL",
+            vec![("player", plr()), ("action", json!("ROLL_DIE"))],
+            vec![
+                ("sides", json!(20)),
+                ("modifier", val()),
+                ("body", instrs()),
+            ],
+        ),
+        case("CHAOS_ENSUES", vec![], vec![]),
+        case(
+            "REMOVE_SELECTED_COUNTERS",
+            vec![("objects", obj())],
+            vec![
+                ("kind", json!("charge")),
+                ("count", val()),
+                ("upTo", json!(true)),
+            ],
+        ),
+        case(
+            "FOLLOW_MOVE",
+            vec![
+                ("bind", json!("$moved")),
+                (
+                    "body",
+                    json!([
+                        {"op":"DESTROY","objects":obj()},
+                        {"op":"DRAW","player":plr(),"count":val()}
+                    ]),
+                ),
+            ],
+            vec![
+                ("before", json!({"pred":"IS_CREATURE"})),
+                ("controllerBind", json!("$former")),
+                ("previousBind", json!("$original")),
+            ],
+        ),
+        case("REMOVE_FROM_COMBAT", vec![("objects", obj())], vec![]),
+        case(
+            "EXCHANGE_LIFE",
+            vec![("first", plr()), ("second", plr())],
+            vec![],
+        ),
+        case(
+            "REDIRECT_DAMAGE",
+            vec![("from", subj()), ("to", subj()), ("duration", dur())],
+            vec![("amount", val())],
+        ),
+        case(
+            "CREATE_EMBLEM",
+            vec![
+                ("player", plr()),
+                (
+                    "abilities",
+                    json!([{"abilityId":"watch","kind":"TRIGGERED","functionsIn":["COMMAND"],"trigger":{"mode":"EVENT","event":{"kind":"DIES"}},"effect":[{"op":"DRAW","player":{"ref":"CONTROLLER"},"count":{"LITERAL":1}}]}]),
+                ),
+            ],
+            vec![],
+        ),
+        case(
+            "FOLLOW_DAMAGE",
+            vec![
+                ("bind", json!("$dealt")),
+                (
+                    "body",
+                    json!([{"op":"DEAL_DAMAGE","source":obj(),"recipients":subj(),"amount":val()},
+                           {"op":"DRAW","player":plr(),"count":val()}]),
+                ),
+            ],
+            vec![],
+        ),
+        case("BECOME_BLOCKED", vec![("objects", obj())], vec![]),
+        case(
+            "PUT_STICKER",
+            vec![("objects", obj())],
+            vec![("kind", json!("ART"))],
+        ),
     ]
+}
+
+/// REQ-DSL-010. No branch can consume damage from another action.
+#[test]
+fn req_dsl_010_follow_damage_needs_a_damage_action_and_consequence() {
+    for body in [
+        json!([]),
+        json!([{"op":"DEAL_DAMAGE","source":obj(),"recipients":plr(),"amount":val()}]),
+        json!([{"op":"DESTROY","objects":obj()},{"op":"DRAW","player":plr(),"count":val()}]),
+    ] {
+        assert!(
+            serde_json::from_value::<Instruction>(
+                json!({"op":"FOLLOW_DAMAGE","bind":"$dealt","body":body})
+            )
+            .is_err()
+        );
+    }
 }
 
 /// The JSON text of a map.
@@ -467,11 +631,11 @@ fn ctrl() -> PlayerSelectorAST {
 // ---------------------------------------------------------------------------------------------
 // Catalogue
 
-/// REQ-DSL-010: `NAMES` lists 72 distinct ops in catalogue order, and the test catalogue covers
+/// REQ-DSL-010: `NAMES` lists 87 distinct ops in catalogue order, and the test catalogue covers
 /// exactly those ops.
 #[test]
 fn req_dsl_010_names_catalogue_order() {
-    assert_eq!(Instruction::NAMES.len(), 72);
+    assert_eq!(Instruction::NAMES.len(), 87);
     for (i, n) in Instruction::NAMES.iter().enumerate() {
         assert!(!Instruction::NAMES[..i].contains(n), "{n} twice");
     }
@@ -550,10 +714,10 @@ fn req_dsl_010_false_flags_distinct_from_absent() {
             assert_ne!(absent, with_true, "{} {k}", c.op);
         }
     }
-    assert_eq!(seen, 11);
+    assert_eq!(seen, 26);
 }
 
-/// REQ-DSL-010 (rule A6): `op` must be one of the 72 names exactly.
+/// REQ-DSL-010 (rule A6): `op` must be one of the 87 names exactly.
 #[test]
 fn req_dsl_010_op_rules() {
     reject::<Instruction>(r#"{"op":"populate"}"#);
@@ -579,6 +743,9 @@ fn req_dsl_010_typed_fields() {
     assert_eq!(
         m,
         Instruction::Move {
+            attached_to: None,
+            entry_counters: None,
+            attacking: None,
             objects: self_sel(),
             to_zone: Zone::Library,
             position: Some(Position::Top),
@@ -595,6 +762,7 @@ fn req_dsl_010_typed_fields() {
     assert_eq!(
         d,
         Instruction::DealDamage {
+            unpreventable: None,
             source: self_sel(),
             recipients: EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::Target {
                 slot: 0
@@ -836,7 +1004,7 @@ fn req_dsl_015_native_invalid_not_written() {
 // ---------------------------------------------------------------------------------------------
 // DurationAST
 
-/// REQ-DSL-010: all nine duration kinds, standalone and embedded; `KINDS` and `kind()` agree.
+/// REQ-DSL-010: all duration kinds, standalone and embedded; `KINDS` and `kind()` agree.
 #[test]
 fn req_dsl_010_duration_kinds() {
     let docs = [
@@ -849,8 +1017,9 @@ fn req_dsl_010_duration_kinds() {
         json!({"kind":"WHILE_CONTROLLED_BY","player":{"ref":"CONTROLLER"}}),
         json!({"kind":"PERMANENT"}),
         json!({"kind":"PERPETUAL"}),
+        json!({"kind":"UNTIL_END_OF_YOUR_NEXT_TURN"}),
     ];
-    assert_eq!(DurationAST::KINDS.len(), 9);
+    assert_eq!(DurationAST::KINDS.len(), 10);
     for (i, d) in docs.iter().enumerate() {
         let dur = accept::<DurationAST>(&d.to_string());
         assert_eq!(dur.kind(), DurationAST::KINDS[i]);
@@ -1304,30 +1473,51 @@ fn req_dsl_010_hand_built_invalid_not_written() {
     let bad = [
         Instruction::Waterbend { cost: vec![] },
         Instruction::CounterSpell {
+            abilities: None,
+            destination: None,
+            generic_unless: None,
             objects: self_sel(),
             unless: Some(vec![]),
         },
         Instruction::CastFrom {
+            max_spells: None,
+            max_mana_value: None,
+            offer: None,
+            spell_filter: None,
+            exile_on_graveyard: None,
+            spend_as: None,
             objects: self_sel(),
             without_paying: None,
             alt_cost: Some(vec![]),
             transformed: None,
         },
         Instruction::Unless {
+            mandatory: None,
+            first_payer: None,
+            cost_x: None,
+            unpaid_bind: None,
+            if_paid: None,
             payer: ctrl(),
             cost: vec![],
             body: body.clone(),
         },
         Instruction::Unless {
+            mandatory: None,
+            first_payer: None,
+            cost_x: None,
+            unpaid_bind: None,
+            if_paid: None,
             payer: ctrl(),
             cost: cost.clone(),
             body: vec![],
         },
         Instruction::May {
+            bind: None,
             player: ctrl(),
             body: vec![],
         },
         Instruction::Repeat {
+            with_x: None,
             times: ValueExpressionAST::X,
             body: vec![],
         },
@@ -1357,30 +1547,43 @@ fn req_dsl_010_hand_built_invalid_not_written() {
             body: body.clone(),
         },
         Instruction::ReflexiveTrigger {
+            payment: None,
+            targets: None,
             if_action_taken: vec![],
             effect: body.clone(),
         },
         Instruction::ReflexiveTrigger {
+            payment: None,
+            targets: None,
             if_action_taken: body.clone(),
             effect: vec![],
         },
         Instruction::CreateDelayedTrigger {
+            targets: None,
             trigger: Trigger::State(PredicateAST::IsLand),
             effect: vec![],
             captures: None,
             one_shot: true,
+            this_turn: None,
+            duration: None,
         },
         Instruction::CreateDelayedTrigger {
+            targets: None,
             trigger: Trigger::State(PredicateAST::IsLand),
             effect: body.clone(),
             captures: Some(BTreeMap::new()),
             one_shot: true,
+            this_turn: None,
+            duration: None,
         },
         Instruction::CreateDelayedTrigger {
+            targets: None,
             trigger: Trigger::State(PredicateAST::IsLand),
             effect: body.clone(),
             captures: Some([("nodollar".to_owned(), self_sel())].into_iter().collect()),
             one_shot: false,
+            this_turn: None,
+            duration: None,
         },
         Instruction::CreateContinuousEffect {
             effects: vec![],
@@ -1388,6 +1591,8 @@ fn req_dsl_010_hand_built_invalid_not_written() {
             lock_affected_set: None,
         },
         Instruction::PutCounters {
+            maximum_total: None,
+            divided: None,
             objects: self_sel(),
             kind: String::new(),
             count: ValueExpressionAST::X,
@@ -1408,10 +1613,12 @@ fn req_dsl_010_hand_built_invalid_not_written() {
             count: None,
         },
         Instruction::CreateCopyToken {
+            count: None,
             of: self_sel(),
             except: Some(BTreeMap::new()),
         },
         Instruction::PlayPermissionGrant {
+            exile_on_graveyard: None,
             objects: self_sel(),
             duration: DurationAST::Permanent,
             who: ctrl(),
@@ -1426,6 +1633,7 @@ fn req_dsl_010_hand_built_invalid_not_written() {
             profile: Some("\u{fdd0}".to_owned()),
         },
         Instruction::Vote {
+            controller_first: None,
             voters: ctrl(),
             choice: ChoiceSpec::new(ctrl(), ChoiceKind::Player),
             store: String::new(),
@@ -1443,6 +1651,7 @@ fn req_dsl_010_hand_built_invalid_not_written() {
         no_encode(b);
         // and nested inside a valid parent
         no_encode(&Instruction::May {
+            bind: None,
             player: ctrl(),
             body: vec![b.clone()],
         });
@@ -1487,6 +1696,7 @@ fn req_dsl_010_delayed_and_reflexive_triggers() {
         Instruction::ReflexiveTrigger {
             if_action_taken,
             effect,
+            ..
         } => {
             assert_eq!(if_action_taken[0].name(), "SACRIFICE");
             assert_eq!(effect[0].name(), "GAIN_LIFE");
@@ -1733,7 +1943,8 @@ fn req_dsl_011_choice_members() {
             "SACRIFICE",
             "PROLIFERATE",
             "CHANGE_TARGETS",
-            "VOTE"
+            "VOTE",
+            "CHOOSE_FROM"
         ]
     );
     for c in catalogue() {
@@ -1756,6 +1967,12 @@ fn req_dsl_011_choice_members() {
             json!({"chooser":{"ref":"CONTROLLER"},"kind":"NUMBER","upTo":true,"max":{"LITERAL":2}}),
         );
         instr(&text(&m));
+        if c.op == "CHOOSE_FROM" {
+            // CR-258. Public numeric choices have no hidden domain.
+            m["choice"]["hidden"] = json!(true);
+            reject::<Instruction>(&text(&m));
+            instr(&text(&c.full()));
+        }
     }
 }
 
@@ -1909,6 +2126,7 @@ fn req_dsl_010_hand_built_round_trip() {
             count: ValueExpressionAST::Literal(1),
         },
         Instruction::DealDamage {
+            unpreventable: None,
             source: self_sel(),
             recipients: EventSubject::Players(PlayerGroup::AllPlayers),
             amount: ValueExpressionAST::X,
@@ -1927,6 +2145,7 @@ fn req_dsl_010_hand_built_round_trip() {
             source: RememberSource::Value(ValueExpressionAST::Literal(1)),
         },
         Instruction::Vote {
+            controller_first: None,
             voters: PlayerSelectorAST::Players(PlayerGroup::AllPlayers),
             choice: ChoiceSpec::new(ctrl(), ChoiceKind::Player),
             store: "test.v".to_owned(),
@@ -1942,4 +2161,585 @@ fn req_dsl_010_hand_built_round_trip() {
         let back: Instruction = serde_json::from_slice(&bytes).expect("decode");
         assert_eq!(back, v);
     }
+}
+
+/// REQ-DSL-010. Old forms keep their wire identity. Newly created triggered
+/// abilities have their own checked target slots, selected at placement.
+#[test]
+fn req_dsl_010_nested_slots_and_optional_branches() {
+    let minimal = |op: &str| {
+        catalogue()
+            .into_iter()
+            .find(|case| case.op == op)
+            .unwrap()
+            .min()
+    };
+    for op in ["REFLEXIVE_TRIGGER", "CREATE_DELAYED_TRIGGER"] {
+        let mut document = minimal(op);
+        let slot = json!({"slot":0,"selector":{"pred":"IS_CREATURE"},"min":1,"max":1});
+        document.insert("targets".into(), json!([slot]));
+        let _: Instruction = accept(&text(&document));
+        for invalid in [json!([]), json!([slot, slot]), json!(null)] {
+            document.insert("targets".into(), invalid);
+            reject::<Instruction>(&text(&document));
+        }
+    }
+    let mut search = minimal("SEARCH_LIBRARY");
+    search.insert("toZone".into(), json!("BATTLEFIELD"));
+    search.insert("tapped".into(), json!(true));
+    search.insert("reveal".into(), json!(true));
+    let _: Instruction = accept(&text(&search));
+    search.insert("tapped".into(), json!("yes"));
+    reject::<Instruction>(&text(&search));
+    let mut plural = minimal("UNLESS");
+    plural.insert("payer".into(), json!({"ref":"EACH_OPPONENT"}));
+    plural.insert("unpaidBind".into(), json!("$debtors"));
+    let _: Instruction = accept(&text(&plural));
+    for (key, bad) in [
+        ("unpaidBind", json!("nonvariable")),
+        ("unpaidBind", json!(false)),
+        ("mandatory", json!(true)),
+        ("payer", json!({"ref":"CONTROLLER"})),
+        ("ifPaid", instrs()),
+    ] {
+        let mut invalid = plural.clone();
+        invalid.insert(key.into(), bad);
+        reject::<Instruction>(&text(&invalid));
+    }
+    let mut payment = minimal("UNLESS");
+    payment.insert("ifPaid".into(), instrs());
+    let _: Instruction = accept(&text(&payment));
+    payment.insert("body".into(), json!([]));
+    let _: Instruction = accept(&text(&payment));
+    payment.insert("ifPaid".into(), json!([]));
+    reject::<Instruction>(&text(&payment));
+}
+
+/// REQ-DSL-010. CR 701.47a, 701.47d. Preserve old encodings and reject non-creature words.
+#[test]
+fn amass_subtype_is_a_creature_type() {
+    let mut doc = json!({"op":"AMASS","n":{"LITERAL":2}});
+    let op: Instruction = serde_json::from_value(doc.clone()).unwrap();
+    assert_eq!(serde_json::to_value(op).unwrap(), doc);
+    for invalid in [json!("Forest"), json!(""), json!("wizard"), json!(false)] {
+        doc["subtype"] = invalid;
+        assert!(serde_json::from_value::<Instruction>(doc.clone()).is_err());
+    }
+}
+
+/// REQ-DSL-010. CR 603.12. Payment and action are mutually exclusive.
+#[test]
+fn req_dsl_010_reflexive_payment_is_exclusive() {
+    let mut doc = json!({
+        "op":"REFLEXIVE_TRIGGER",
+        "payment":[{"cost":"PAY_LIFE","amount":{"LITERAL":2}}],
+        "effect":[{"op":"POPULATE"}]
+    });
+    let op: Instruction = serde_json::from_value(doc.clone()).unwrap();
+    assert_eq!(serde_json::to_value(op).unwrap(), doc);
+    for action in [json!([]), json!([{"op":"POPULATE"}])] {
+        doc["ifActionTaken"] = action;
+        assert!(serde_json::from_value::<Instruction>(doc.clone()).is_err());
+    }
+    doc.as_object_mut().unwrap().remove("ifActionTaken");
+    doc["payment"] = json!([]);
+    assert!(serde_json::from_value::<Instruction>(doc).is_err());
+}
+
+#[test]
+fn req_dsl_010_counter_stack_subjects_and_redirects_are_typed() {
+    use crate::ability::TargetSlotAST;
+    let target = json!({"ref":"TARGET","slot":0});
+    let mut slot =
+        json!({"slot":0,"selector":{"zones":["STACK"]},"min":1,"max":1,"stackKind":"ACTIVATED"});
+    for kind in [
+        "ABILITY",
+        "TRIGGERED",
+        "ACTIVATED",
+        "SPELL",
+        "SPELL_OR_ABILITY",
+    ] {
+        slot["stackKind"] = json!(kind);
+        let typed: TargetSlotAST = serde_json::from_value(slot.clone()).unwrap();
+        assert_eq!(serde_json::to_value(typed).unwrap(), slot);
+    }
+    for selector in [
+        json!({"zones":["BATTLEFIELD"]}),
+        json!({"zones":["STACK"],"pred":"IS_CREATURE"}),
+        json!({"ref":"SELF"}),
+    ] {
+        slot["selector"] = selector;
+        assert!(serde_json::from_value::<TargetSlotAST>(slot.clone()).is_err());
+    }
+    let good = json!({"op":"COUNTER_SPELL","objects":target,"genericUnless":{"LITERAL":2},"destination":"LIBRARY_TOP"});
+    let typed: Instruction = serde_json::from_value(good.clone()).unwrap();
+    assert_eq!(serde_json::to_value(typed).unwrap(), good);
+    for (key, v) in [
+        (
+            "unless",
+            json!([{"cost":"PAY_LIFE","amount":{"LITERAL":2}}]),
+        ),
+        ("abilities", json!(true)),
+        ("destination", json!("BATTLEFIELD")),
+        ("genericUnless", json!({"op":"BROKEN"})),
+    ] {
+        let mut bad = good.clone();
+        bad[key] = v;
+        assert!(
+            serde_json::from_value::<Instruction>(bad.clone()).is_err(),
+            "{bad}"
+        );
+    }
+}
+
+/// REQ-DSL-010. A grouped damage op cannot nest arbitrary actions,
+/// ask for a division, or establish an unrelated choice.
+#[test]
+fn req_dsl_010_grouped_damage_only_accepts_fixed_assignments() {
+    let hit = json!({"op":"DEAL_DAMAGE","source":obj(),"recipients":plr(),"amount":val()});
+    let group = |body: Value| json!({"op":"DEAL_DAMAGE_GROUP","body":body});
+    instr(&group(json!([hit, hit])).to_string());
+    let mut forced = hit.clone();
+    forced["unpreventable"] = json!(true);
+    instr(&group(json!([forced, forced])).to_string());
+    reject::<Instruction>(&group(json!([forced, hit])).to_string());
+    let mut divided = hit.clone();
+    divided["divided"] = json!(true);
+    let mut chosen = hit.clone();
+    chosen["choice"] = json!({"kind":"YES_NO","chooser":plr()});
+    for body in [
+        json!([]),
+        json!([hit]),
+        json!([hit,{"op":"DRAW","player":plr(),"count":val()}]),
+        json!([hit, divided]),
+        json!([hit, chosen]),
+        json!([hit, group(json!([hit, hit]))]),
+    ] {
+        reject::<Instruction>(&group(body).to_string());
+    }
+}
+
+/// REQ-DSL-010. The same-zone shuffle is incompatible with a combined search.
+#[test]
+fn search_multiple_zones_uses_an_explicit_boolean() {
+    let mut search = catalogue()
+        .into_iter()
+        .find(|case| case.op == "SEARCH_LIBRARY")
+        .unwrap()
+        .min();
+    for invalid in [json!("true"), json!(1), json!(null)] {
+        let mut with_hand = search.clone();
+        with_hand.insert("includeHand".into(), invalid.clone());
+        reject::<Instruction>(&text(&with_hand));
+        search.insert("includeGraveyard".into(), invalid);
+        reject::<Instruction>(&text(&search));
+    }
+    search.insert("includeGraveyard".into(), json!(true));
+    let op: Instruction = accept(&text(&search));
+    let encoded = serde_json::to_value(op).unwrap();
+    assert_eq!(encoded["includeGraveyard"], true);
+    assert!(encoded.get("includeHand").is_none());
+    search.insert("includeHand".into(), json!(true));
+    let op: Instruction = accept(&text(&search));
+    assert_eq!(serde_json::to_value(op).unwrap()["includeHand"], true);
+    search.insert("toZone".into(), json!("LIBRARY"));
+    search.insert("position".into(), json!("TOP"));
+    search.insert("shuffleFirst".into(), json!(true));
+    reject::<Instruction>(&text(&search));
+    search.remove("includeGraveyard");
+    reject::<Instruction>(&text(&search));
+    search.remove("includeHand");
+    search.insert("includeGraveyard".into(), json!(true));
+    reject::<Instruction>(&text(&search));
+}
+
+/// REQ-DSL-010. Bound MAY has the same variable syntax as FOR_EACH.
+#[test]
+fn may_group_binds_only_a_valid_variable() {
+    let mut may = json!({"op":"MAY","player":{"players":"ALL_PLAYERS"},"body":[{"op":"POPULATE"}]});
+    for bind in [json!("bad"), json!("$"), json!(false), json!(null)] {
+        may["bind"] = bind;
+        reject::<Instruction>(&may.to_string());
+    }
+    may["bind"] = json!("$choosing");
+    let op: Instruction = accept(&may.to_string());
+    assert_eq!(json!(op), may);
+}
+
+#[test]
+fn req_dsl_010_entry_counters_are_typed() {
+    let mut v = json!({"op":"MOVE","objects":{"ref":"SELF"},"toZone":"BATTLEFIELD","entryCounters":{"charge":"X","stun":{"LITERAL":1}},"attacking":true});
+    let action: Instruction = serde_json::from_value(v.clone()).unwrap();
+    assert_eq!(serde_json::to_value(action).unwrap(), v);
+    for bad in [
+        json!({}),
+        json!({"":"X"}),
+        json!({"charge":2}),
+        json!({"charge":null}),
+        json!(null),
+    ] {
+        v["entryCounters"] = bad;
+        assert!(serde_json::from_value::<Instruction>(v.clone()).is_err());
+    }
+    for field in [
+        json!({"entryCounters":{"charge":"X"}}),
+        json!({"attacking":true}),
+    ] {
+        let mut v = json!({"op":"MOVE","objects":{"ref":"SELF"},"toZone":"EXILE"});
+        v.as_object_mut()
+            .unwrap()
+            .extend(field.as_object().unwrap().clone());
+        assert!(serde_json::from_value::<Instruction>(v).is_err());
+    }
+}
+
+/// REQ-DSL-010. CR 118.12. A mandatory unit payment is a strict
+/// extension of the optional form. Partial multi-object payments are not.
+#[test]
+fn req_dsl_010_required_resolution_payment() {
+    let mut doc = json!({
+        "op":"UNLESS","payer":{"ref":"CONTROLLER"},
+        "cost":[{"cost":"SACRIFICE","selector":{"ref":"SELF"},"count":{"LITERAL":1}}],
+        "body":[],"ifPaid":[{"op":"DRAW","player":{"ref":"CONTROLLER"},"count":{"LITERAL":1}}]
+    });
+    for flag in [None, Some(true), Some(false)] {
+        if let Some(value) = flag {
+            doc["mandatory"] = json!(value);
+        }
+        let op: Instruction = serde_json::from_value(doc.clone()).unwrap();
+        assert_eq!(serde_json::to_value(op).unwrap(), doc);
+    }
+    doc["mandatory"] = json!(true);
+    doc["cost"] = json!([{"cost":"PAY_MANA","mana":"{2}{U}"}]);
+    let op = serde_json::from_value::<Instruction>(doc.clone()).unwrap();
+    assert_eq!(serde_json::to_value(op).unwrap(), doc);
+    for cost in [
+        json!({"cost":"DISCARD","selector":{"ref":"SELF"},"count":{"LITERAL":2}}),
+        json!({"cost":"PAY_LIFE","amount":{"LITERAL":2}}),
+        json!({"cost":"PAY_MANA","mana":"{X}"}),
+        json!({"cost":"PAY_MANA","mana":"{U/R}"}),
+    ] {
+        doc["cost"] = json!([cost]);
+        assert!(serde_json::from_value::<Instruction>(doc.clone()).is_err());
+    }
+}
+
+#[test]
+fn req_dsl_010_first_payer() {
+    let doc = json!({"op":"UNLESS","payer":{"players":"ALL_PLAYERS"},
+        "cost":[{"cost":"PAY_MANA","mana":"{2}"}],"firstPayer":"$first",
+        "body":[{"op":"DRAW","player":{"ref":"CONTROLLER"},"count":{"LITERAL":1}}]});
+    let instruction: Instruction = serde_json::from_value(doc.clone()).unwrap();
+    assert_eq!(serde_json::to_value(instruction).unwrap(), doc);
+    for (key, value) in [
+        ("mandatory", json!(true)),
+        ("payer", json!({"ref":"CONTROLLER"})),
+        ("unpaidBind", json!("$other")),
+        ("firstPayer", json!("bad")),
+    ] {
+        let mut bad = doc.clone();
+        bad[key] = value;
+        assert!(serde_json::from_value::<Instruction>(bad).is_err(), "{key}");
+    }
+}
+
+#[test]
+fn req_dsl_010_local_payment_x() {
+    let mut doc = json!({"op":"UNLESS","payer":{"ref":"CONTROLLER"},
+        "costX":{"LITERAL":2},"body":[{"op":"DRAW","player":{"ref":"CONTROLLER"},"count":"X"}]});
+    for cost in [
+        json!({"cost":"PAY_MANA","mana":"{X}"}),
+        json!({"cost":"PAY_LIFE","amount":"X"}),
+    ] {
+        doc["cost"] = json!([cost]);
+        let instruction: Instruction = serde_json::from_value(doc.clone()).unwrap();
+        assert_eq!(serde_json::to_value(instruction).unwrap(), doc);
+    }
+    for cost in [
+        json!({"cost":"PAY_MANA","mana":"{X}{R}"}),
+        json!({"cost":"PAY_MANA","mana":"{Y}"}),
+        json!({"cost":"PAY_LIFE","amount":{"LITERAL":2}}),
+    ] {
+        doc["cost"] = json!([cost]);
+        assert!(serde_json::from_value::<Instruction>(doc.clone()).is_err());
+    }
+}
+
+#[test]
+fn req_dsl_010_random_trial_shape() {
+    let coin = json!({"op":"RANDOM_TRIAL","player":plr(),"action":"FLIP_COIN"});
+    assert_eq!(
+        serde_json::to_value(instr(&coin.to_string())).unwrap(),
+        coin
+    );
+    for (key, value) in [
+        ("sides", json!(2)),
+        ("modifier", val()),
+        ("body", json!([])),
+        ("action", json!("OTHER")),
+    ] {
+        let mut bad = coin.clone();
+        bad[key] = value;
+        reject::<Instruction>(&bad.to_string());
+    }
+    for sides in [json!(0), json!(-1), json!(4294967296u64), json!("6")] {
+        reject::<Instruction>(
+            &json!({"op":"RANDOM_TRIAL","player":plr(),"action":"ROLL_DIE","sides":sides})
+                .to_string(),
+        );
+    }
+}
+
+#[test]
+fn req_dsl_010_search_different_names_and_remainder() {
+    let valid = json!({"op":"SEARCH_LIBRARY","player":{"ref":"CONTROLLER"},"count":{"LITERAL":3},
+        "selector":{"zones":["LIBRARY"],"pred":"IS_CREATURE"},"toZone":"HAND",
+        "remainderZone":"GRAVEYARD","differentNames":true,"reveal":true,
+        "splitChooser":{"ref":"TARGET","slot":0}});
+    let instruction: Instruction = serde_json::from_value(valid.clone()).unwrap();
+    assert_eq!(serde_json::to_value(instruction).unwrap(), valid);
+    for (key, value) in [
+        ("reveal", json!(false)),
+        ("remainderZone", json!("HAND")),
+        ("remainderZone", json!("BATTLEFIELD")),
+        ("includeGraveyard", json!(true)),
+        ("includeHand", json!(true)),
+        ("shuffleFirst", json!(true)),
+        ("differentNames", json!(1)),
+        ("position", json!("TOP")),
+    ] {
+        let mut bad = valid.clone();
+        bad[key] = value;
+        assert!(serde_json::from_value::<Instruction>(bad).is_err(), "{key}");
+    }
+    let mut bad = valid;
+    bad.as_object_mut().unwrap().remove("remainderZone");
+    assert!(serde_json::from_value::<Instruction>(bad).is_err());
+}
+
+#[test]
+fn req_dsl_005_cost_target_slots() {
+    use crate::ability::TargetSlotAST;
+    let mut slot = json!({"slot":0,"selector":{"pred":"IS_PLAYER"},"min":1,"max":1});
+    let unconditional: TargetSlotAST = serde_json::from_value(slot.clone()).unwrap();
+    assert_eq!(unconditional.if_cost, None);
+    assert_eq!(serde_json::to_value(unconditional).unwrap(), slot);
+    for flag in [
+        "KICKED",
+        "NOT_KICKED",
+        "GIFT",
+        "NOT_GIFT",
+        "BARGAINED",
+        "NOT_BARGAINED",
+        "TEAMWORK",
+        "NOT_TEAMWORK",
+    ] {
+        slot["ifCost"] = json!(flag);
+        let typed: TargetSlotAST = serde_json::from_value(slot.clone()).unwrap();
+        assert_eq!(
+            typed.if_cost.unwrap().requires_payment(),
+            !flag.starts_with("NOT_")
+        );
+        assert_eq!(serde_json::to_value(typed).unwrap(), slot);
+    }
+    for invalid in [json!("false"), json!(false), json!("UNKNOWN"), json!(null)] {
+        slot["ifCost"] = invalid;
+        assert!(serde_json::from_value::<TargetSlotAST>(slot.clone()).is_err());
+    }
+}
+
+#[test]
+fn req_dsl_010_player_selection_is_singular() {
+    let mut action = json!({"op":"CHOOSE_FROM","choice":{"chooser":plr(),"kind":"PLAYER",
+        "candidates":{"PLAYERS":plr()},"min":{"LITERAL":1},"max":{"LITERAL":1}},
+        "bind":"$person","body":instrs()});
+    let _: Instruction = accept(&action.to_string());
+    action["choice"]["max"] = json!({"LITERAL":2});
+    assert!(serde_json::from_value::<Instruction>(action.clone()).is_err());
+    action["choice"]["max"] = json!({"LITERAL":1});
+    action["choice"]["candidates"] = json!({"SELECTOR":obj()});
+    assert!(serde_json::from_value::<Instruction>(action).is_err());
+}
+
+#[test]
+fn req_dsl_010_public_pile_division() {
+    let mut action = json!({"op":"CHOOSE_FROM","choice":{"chooser":plr(),"kind":"OBJECTS",
+        "candidates":{"SELECTOR":obj()},"min":{"LITERAL":0},"max":val()},
+        "bind":"$pile","pileChooser":plr(),"body":instrs()});
+    let _: Instruction = accept(&action.to_string());
+    action["choice"]["hidden"] = json!(true);
+    let _: Instruction = accept(&action.to_string());
+    action["choice"]["revealTo"] = plr();
+    assert!(serde_json::from_value::<Instruction>(action.clone()).is_err());
+    action["choice"].as_object_mut().unwrap().remove("revealTo");
+    action["choice"]["min"] = json!({"LITERAL":1});
+    assert!(serde_json::from_value::<Instruction>(action).is_err());
+}
+
+#[test]
+fn req_dsl_010_word_selection_uses_its_domain() {
+    for (kind, pred) in [
+        ("COLOR", "HAS_COLOR"),
+        ("CREATURE_TYPE", "HAS_SUBTYPE"),
+        ("CARD_NAME", "HAS_NAME"),
+    ] {
+        let mut action = json!({"op":"CHOOSE_FROM","choice":{"chooser":plr(),"kind":kind},
+            "bind":"$word","body":[{"op":"DESTROY","objects":{"zones":["BATTLEFIELD"],"pred":pred,"value":{"chosen":"$word"}}}]});
+        let _: Instruction = accept(&action.to_string());
+        action["choice"]["hidden"] = json!(true);
+        assert!(serde_json::from_value::<Instruction>(action.clone()).is_err());
+        action["choice"].as_object_mut().unwrap().remove("hidden");
+        action["body"][0]["objects"]["value"]["chosen"] = json!("invalid");
+        assert!(serde_json::from_value::<Instruction>(action).is_err());
+    }
+}
+
+#[test]
+fn req_dsl_010_follow_move_is_a_nonempty_sequence() {
+    let mut effect = json!({"op":"FOLLOW_MOVE","bind":"$after","body":[
+        {"op":"MILL","player":plr(),"count":val()},
+        {"op":"DRAW","player":plr(),"count":val()}
+    ]});
+    let _: Instruction = accept(&effect.to_string());
+    let mut arrival = effect.clone();
+    arrival["body"][0] = json!({"op":"MOVE","objects":obj(),"toZone":"BATTLEFIELD"});
+    let _: Instruction = accept(&arrival.to_string());
+    for (field, filter) in [
+        ("before", json!({"pred":"TAPPED"})),
+        ("controllerBind", json!("$old")),
+        ("previousBind", json!("$original")),
+    ] {
+        let mut filtered = arrival.clone();
+        filtered[field] = filter;
+        assert!(serde_json::from_value::<Instruction>(filtered).is_err());
+    }
+    let mut departure = effect.clone();
+    departure["before"] = json!({"pred":"TAPPED"});
+    assert!(serde_json::from_value::<Instruction>(departure.clone()).is_err());
+    departure["body"][0] = json!({"op":"MOVE","objects":obj(),"toZone":"EXILE"});
+    for name in ["$after", "former"] {
+        departure["controllerBind"] = json!(name);
+        assert!(serde_json::from_value::<Instruction>(departure.clone()).is_err());
+    }
+    departure["controllerBind"] = json!("$former");
+    let _: Instruction = accept(&departure.to_string());
+    for name in ["$after", "$former", "invalid"] {
+        departure["previousBind"] = json!(name);
+        assert!(serde_json::from_value::<Instruction>(departure.clone()).is_err());
+    }
+    departure["previousBind"] = json!("$original");
+    let _: Instruction = accept(&departure.to_string());
+    for action in [
+        json!({"op":"DRAW","player":plr(),"count":val()}),
+        json!({"op":"MOVE","objects":obj(),"toZone":"EXILE","faceDown":true}),
+        json!({"op":"MOVE","objects":obj(),"toZone":"HAND"}),
+    ] {
+        effect["body"][0] = action;
+        assert!(serde_json::from_value::<Instruction>(effect.clone()).is_err());
+    }
+    effect["body"] = json!([{"op":"MILL","player":plr(),"count":val()}]);
+    assert!(serde_json::from_value::<Instruction>(effect).is_err());
+}
+
+#[test]
+fn req_dsl_010_attached_entry_requires_a_battlefield_move() {
+    let mut v = json!({"op":"MOVE","objects":{"ref":"SELF"},"toZone":"BATTLEFIELD","attachedTo":{"ref":"TARGET","slot":1}});
+    let step: Instruction = serde_json::from_value(v.clone()).unwrap();
+    assert_eq!(serde_json::to_value(step).unwrap(), v);
+    v["toZone"] = json!("HAND");
+    assert!(serde_json::from_value::<Instruction>(v.clone()).is_err());
+    v["toZone"] = json!("BATTLEFIELD");
+    v["attachedTo"] = json!({"ref":"UNKNOWN"});
+    assert!(serde_json::from_value::<Instruction>(v).is_err());
+}
+
+#[test]
+fn req_dsl_010_delayed_trigger_endpoints() {
+    let mut v = json!({"op":"CREATE_DELAYED_TRIGGER","oneShot":false,
+        "trigger":{"mode":"EVENT","event":{"kind":"DIES"}},
+        "effect":[{"op":"POPULATE"}]});
+    for duration in [
+        "UNTIL_END_OF_TURN",
+        "UNTIL_END_OF_COMBAT",
+        "UNTIL_YOUR_NEXT_TURN",
+        "UNTIL_END_OF_YOUR_NEXT_TURN",
+    ] {
+        v["duration"] = json!({"kind":duration});
+        let ast = serde_json::from_value::<Instruction>(v.clone()).unwrap();
+        assert_eq!(serde_json::to_value(ast).unwrap(), v);
+    }
+    v["thisTurn"] = json!(true);
+    assert!(serde_json::from_value::<Instruction>(v.clone()).is_err());
+    v.as_object_mut().unwrap().remove("thisTurn");
+    v["duration"] = json!({"kind":"PERMANENT"});
+    assert!(serde_json::from_value::<Instruction>(v).is_err());
+}
+
+/// REQ-DSL-010, REQ-DSL-011. The chooser picks a bounded public
+/// number without a second candidates domain.
+#[test]
+fn req_dsl_010_choice_number_scope_bounds() {
+    let mut sample = json!({"op":"CHOOSE_FROM","bind":"$qty","choice":{"chooser":plr(),"kind":"NUMBER","upTo":true,"max":{"LITERAL":3}},"body":instrs()});
+    let _: Instruction = accept(&sample.to_string());
+    for (name, bad) in [
+        ("random", json!(true)),
+        ("hidden", json!(true)),
+        ("min", val()),
+        ("revealTo", plr()),
+        ("candidates", json!({"SELECTOR":obj()})),
+        ("max", json!({"LITERAL":-1})),
+    ] {
+        let mut invalid = sample.clone();
+        invalid["choice"][name] = bad;
+        reject::<Instruction>(&invalid.to_string());
+    }
+    sample["choice"].as_object_mut().unwrap().remove("upTo");
+    reject::<Instruction>(&sample.to_string());
+    sample["choice"]["min"] = json!({"LITERAL":1});
+    let _: Instruction = accept(&sample.to_string());
+    sample["choice"].as_object_mut().unwrap().remove("max");
+    reject::<Instruction>(&sample.to_string());
+}
+
+/// REQ-DSL-010. The placement ceiling is a nonnegative integral total.
+#[test]
+fn req_dsl_010_counter_ceiling() {
+    let mut sample =
+        json!({"op":"PUT_COUNTERS","objects":obj(),"kind":"spark","count":val(),"maximumTotal":3});
+    let _: Instruction = accept(&sample.to_string());
+    for bad in [json!(-1), json!(null), json!(4294967296_u64), json!("1")] {
+        sample["maximumTotal"] = bad;
+        reject::<Instruction>(&sample.to_string());
+    }
+    sample["maximumTotal"] = json!(0);
+    let _: Instruction = accept(&sample.to_string());
+    sample["divided"] = json!(true);
+    reject::<Instruction>(&sample.to_string());
+}
+
+/// REQ-DSL-010, REQ-DSL-011. CR 101.4, 608.2d.
+#[test]
+fn req_dsl_010_each_chooser_has_a_local_object_scope() {
+    let selector = json!({"zones":["BATTLEFIELD"],"pred":"CONTROLLED_BY","player":{"ref":"BOUND","var":"$seat"}});
+    let pick = json!({"op":"CHOOSE_FROM","bind":"$group","eachChooser":"$seat",
+        "alsoChoose":[selector],"startWithController":true,
+        "choice":{"chooser":{"players":"ALL_PLAYERS"},"kind":"OBJECTS","candidates":{"SELECTOR":selector},
+            "min":{"LITERAL":1},"max":{"LITERAL":1}},
+        "body":[{"op":"DESTROY","objects":{"ref":"BOUND","var":"$group"}}]});
+    let instruction: Instruction = serde_json::from_value(pick.clone()).unwrap();
+    assert_eq!(serde_json::to_value(instruction).unwrap(), pick);
+    for (key, value) in [
+        ("eachChooser", json!("$group")),
+        ("eachChooser", json!("seat")),
+        ("alsoChoose", json!([])),
+        ("alsoChoose", json!([{"players":"ALL_PLAYERS"}])),
+        ("pileChooser", json!({"ref":"CONTROLLER"})),
+    ] {
+        let mut bad = pick.clone();
+        bad[key] = value;
+        assert!(serde_json::from_value::<Instruction>(bad).is_err(), "{key}");
+    }
+    let mut single = pick.clone();
+    single.as_object_mut().unwrap().remove("eachChooser");
+    assert!(serde_json::from_value::<Instruction>(single).is_err());
 }

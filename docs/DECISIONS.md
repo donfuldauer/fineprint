@@ -19026,3 +19026,18 @@ The first two are accepted because the game state doesn't say which mode, text o
 - *Sampling the pairs of child and parent cards.* A child game numbers the library cards from top to bottom, so in a fork inside it the real pairs tell the hidden order of the library around it, in the save and the checkpoint. `main` has this leak too. Pairing the cards in the order of the sampled library removes it. But where a public card had gone to a graveyard before the child game, it made the checkpoint of the fork differ in 16 comparisons in which `main` had equal ones, because the sampled library then follows the graveyard. This change must not add such a difference. Left to #494.
 - *The full digest in the key and the save of a determinized fork*, with an exception for modes: then two forks that go on differently have different keys. This was built first. But it also told apart forks that differ in the cards which a delayed trigger captured in another player's hand, in a text that depended on that hand, and in the order of two activated abilities, where `main` doesn't.
 - *Setting `hidden` on requests like a search:* the flag means that the choice itself is secret, its size included, and views, events and clients read it. The fork doesn't need it any more.
+
+## Card instruction and host contract extensions
+
+The parser and the game host share the typed instructions in the DSL.
+Keep the contract changes and the migration of existing callers together
+on the integration branch. The implementation and corpus checks follow
+before that branch reaches main. See the additions to
+contracts/CHANGE_REQUESTS.md starting at CR-113.
+
+Optional fields preserve the prior encoding when no new value is supplied.
+Rust consumers that construct records directly or exhaustively match the
+affected enums need to update their source. Include those updates with
+the interface changes. A decoder accepting a new operation provides no
+evidence about its behavior in a match. Keep the support label tied to
+the engine and the tests run for that definition.

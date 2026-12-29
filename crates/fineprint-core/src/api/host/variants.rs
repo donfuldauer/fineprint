@@ -163,7 +163,20 @@ impl World {
             Some(1) => "CHAOS_ENSUES",
             _ => "BLANK",
         };
-        self.detect_events(&[occurrence(EventKind::RolledDie, p, id, symbol)])
+        let mut event = occurrence(EventKind::RolledDie, p, id, symbol);
+        if symbol == "CHAOS_ENSUES" {
+            event.kinds.push(EventKind::ChaosEnsues);
+        }
+        self.detect_events(&[event])
+    }
+
+    // CR 311.7. Explicit chaos applies to the current plane. There
+    // is no die roll, no entropy consumption and no special action.
+    pub(super) fn chaos_ensues(&mut self) -> Result<(), Interrupt> {
+        if let (Some(p), Some(id)) = (self.play.variants.controller, self.play.variants.plane) {
+            self.detect_events(&[occurrence(EventKind::ChaosEnsues, p, id, "CHAOS_ENSUES")])?;
+        }
+        Ok(())
     }
     // CR 904.9. A turn-based action before the first main-phase priority.
     pub(super) fn scheme_phase(&mut self, phase: Phase) -> Result<(), Interrupt> {

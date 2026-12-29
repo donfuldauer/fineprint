@@ -70,9 +70,10 @@ use crate::txn::{Transactional, Transactions, TxnError, TxnId};
 /// REQ-CAST-001).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ActivationFacts {
-    /// The ability's controller (its owner if it has no controller); only they may activate
-    /// (CR 602.2).
+    /// The source's controller, or its owner if it has no controller.
     pub controller: PlayerId,
+    /// CR 602.2. If present, the printed clause replaces the controller rule.
+    pub permitted_activators: Option<Vec<PlayerId>>,
     /// The ability's timing restriction; `None` means `INSTANT`.
     pub timing: Option<ActivationTiming>,
     /// The ability's per-turn / per-game limits (CR 602.5b).
@@ -203,6 +204,8 @@ pub enum CostAction {
     Tap,
     /// Untap (CR 701.26b).
     Untap,
+    /// Unattach from the present host (CR 701.3d).
+    Detach,
     /// Sacrifice (CR 701.21a).
     Sacrifice,
     /// Discard (CR 701.9a-b).
@@ -229,8 +232,20 @@ pub enum CostAction {
         /// How many.
         amount: u64,
     },
+    /// Put a card in its owner's library (CR 400.3, 401.2, 734.1).
+    PutInLibrary {
+        /// Zone from which the payer moves the object.
+        zone: Zone,
+        /// Put it on the bottom instead of on top.
+        bottom: bool,
+    },
     /// Return to its owner's hand (CR 400.3).
     ReturnToHand,
+    /// Reveal a hand card or designate a controlled permanent (CR 701.4).
+    Behold {
+        /// Exile that object as part of payment.
+        exile: bool,
+    },
     /// Reveal (CR 701.20a-b).
     Reveal,
 }
@@ -356,7 +371,10 @@ fn remove_first(list: &mut Vec<CostAction>, item: &CostAction) -> bool {
 fn moves(action: &CostAction) -> bool {
     matches!(
         action,
-        CostAction::Sacrifice | CostAction::ReturnToHand | CostAction::Exile { .. }
+        CostAction::Sacrifice
+            | CostAction::ReturnToHand
+            | CostAction::Exile { .. }
+            | CostAction::PutInLibrary { .. }
     )
 }
 
@@ -366,7 +384,9 @@ fn moves(action: &CostAction) -> bool {
 fn uses_up(action: &CostAction) -> bool {
     match action {
         CostAction::Tap | CostAction::Untap => true,
-        CostAction::Exile { zone } => *zone == Zone::Battlefield,
+        CostAction::Exile { zone } | CostAction::PutInLibrary { zone, .. } => {
+            *zone == Zone::Battlefield
+        }
         _ => moves(action),
     }
 }
@@ -374,6 +394,59 @@ fn uses_up(action: &CostAction) -> bool {
 /// Host seam for paying cost nodes (REQ-DSL-007). Card-agnostic (R4). All lists ascending by
 /// [`ObjectId`].
 pub trait CostHost {
+    /// Exert this permanent for the paying player (CR 701.43).
+    ///
+    /// # Errors
+    /// Refuse unsupported hosts or a missing source.
+    fn exert_source(
+        &mut self,
+        _player: PlayerId,
+        _source: ObjectId,
+    ) -> Result<ManaActivation, PayError> {
+        Err(PayError::Unpayable)
+    }
+
+    /// Remove a chosen combination of counters as one cost (CR 122.1).
+    ///
+    /// # Errors
+    /// Refuse an unsupported operation or insufficient matching counters.
+    fn remove_selected_counters(
+        &mut self,
+        _player: PlayerId,
+        _source: ObjectId,
+        _from: &ObjectSelectorAST,
+        _kind: Option<&str>,
+        _amount: u64,
+        _among: bool,
+    ) -> Result<ManaActivation, PayError> {
+        Err(PayError::Unpayable)
+    }
+
+    /// Pay an ordered mill cost (CR 701.17b).
+    ///
+    /// # Errors
+    /// Refuse an unsupported operation or an insufficient library.
+    fn mill_cost(
+        &mut self,
+        _player: PlayerId,
+        _source: ObjectId,
+        _amount: u64,
+    ) -> Result<ManaActivation, PayError> {
+        Err(PayError::Unpayable)
+    }
+    /// Place -1/-1 counters and record the keyword action (CR 701.68).
+    ///
+    /// # Errors
+    /// Refuse an unsupported operation or the absence of a legal creature.
+    fn blight_cost(
+        &mut self,
+        _player: PlayerId,
+        _source: ObjectId,
+        _amount: u64,
+    ) -> Result<ManaActivation, PayError> {
+        Err(PayError::Unpayable)
+    }
+
     /// The own symbols of the cost being paid, if the host tracks them over a whole cost with
     /// several items. `None` (the default): each [`pay_cost_node`] call tracks its own node.
     fn own_symbols(&self) -> Option<&OwnSymbols> {
@@ -500,6 +573,11 @@ pub trait ActivateState: CastState + PayState + CostHost {
         proposal: &Proposal,
     ) -> Vec<CostBasis>;
 
+    /// CR 602.2b, 601.2c, 601.2f. Finalize conditional activation prices after
+    /// targets and costs are selected, before asking for reduction order. Hosts
+    /// whose stages are independent of the proposal need no update.
+    fn refresh_activation_costs(&mut self, _req: &CastRequest, _proposal: &Proposal) {}
+
     /// The cost-effect stages of the rule set (`COST_INCREASE` / `COST_REDUCTION` /
     /// `COST_MINIMUM` / `COST_SET`).
     fn cost_stages(&self) -> &CostStages;
@@ -553,8 +631,14 @@ pub fn check_activation(
     request: &CastRequest,
     facts: &ActivationFacts,
 ) -> Option<ActivationRefusal> {
-    // CR 602.2: only the object's controller (or its owner) can activate its abilities.
-    if request.caster != facts.controller {
+    // CR 602.2. Explicit printed permissions replace the ordinary rule.
+    if !facts
+        .permitted_activators
+        .as_ref()
+        .map_or(request.caster == facts.controller, |players| {
+            players.contains(&request.caster)
+        })
+    {
         return Some(ActivationRefusal::NotController);
     }
     // CR 602.1b, 602.5d, 602.5e, 307.5, 117.1a: the ability's own timing restriction.
@@ -593,16 +677,7 @@ pub fn check_activation(
 
 /// Whether `timing` allows activating now (CR 602.5d, 602.5e, 307.5, 117.1a).
 fn timing_allows(timing: ActivationTiming, ctx: &TimingContext) -> bool {
-    match timing {
-        // CR 602.5e, 117.1a: any time the player has priority.
-        ActivationTiming::Instant => true,
-        // CR 602.5d, 307.5: own turn, main phase, empty stack.
-        ActivationTiming::Sorcery => ctx.sorcery_timing(),
-        ActivationTiming::YourTurn => ctx.is_own_turn(),
-        // CR 800.4j: with no active player it is nobody's turn, so not an opponent's either.
-        ActivationTiming::OpponentTurn => ctx.active_player.is_some() && !ctx.is_own_turn(),
-        ActivationTiming::CombatOnly => ctx.in_combat(),
-    }
+    ctx.activation_requirement(timing).is_none()
 }
 
 /// CR 602.5a, 302.6, 702.10c: a creature's {T}/{Q} ability can't be activated unless the creature
@@ -680,6 +755,9 @@ pub fn activate<S: ActivateState>(
     };
 
     // CR 602.2b, 601.2f: step 6, the activation cost is the analog of the mana cost.
+    txn.state_mut()
+        .inner
+        .refresh_activation_costs(request, &proposal);
     let live = &txn.state().inner;
     let basis = live.cost_basis(request, stack_object, &proposal);
     let additional = live.additional_cost_bases(request, stack_object, &proposal);
@@ -999,6 +1077,15 @@ impl<S: PayState + CostHost> PayState for LoyaltyMerge<S> {
         self.inner.record_cast(player, stack_object, history);
     }
 
+    fn mana_spent_on_cast(
+        &mut self,
+        player: PlayerId,
+        stack_object: ObjectId,
+        spent: &[ManaUnit],
+    ) -> Result<(), Interrupt> {
+        self.inner.mana_spent_on_cast(player, stack_object, spent)
+    }
+
     fn queue_cast_triggers(&mut self, player: PlayerId, stack_object: ObjectId) {
         self.inner.queue_cast_triggers(player, stack_object);
     }
@@ -1072,6 +1159,7 @@ impl<S: PayState + CostHost> LoyaltyMerge<S> {
 pub fn cost_node_is_late(node: &CostAST) -> bool {
     match node {
         CostAST::Discard { random, .. } => *random == Some(true),
+        CostAST::Mill { .. } => true,
         CostAST::ExileFromZone { zone, .. } => *zone == Zone::Library,
         CostAST::Composite { costs } => costs.iter().any(cost_node_is_late),
         _ => false,
@@ -1246,6 +1334,31 @@ fn pay_node<S: CostHost + PayState>(
             };
             pick_and_apply(state, player, source, &action, from, 1, own)
         }
+        // CR 122.1, 601.2h. Choose the full set before removing any counter.
+        CostAST::RemoveSelectedCounters {
+            from,
+            kind,
+            amount,
+            among,
+        } => {
+            let n = count_amount(state, player, source, amount)?;
+            if n == 0 {
+                return Ok(done);
+            }
+            state.remove_selected_counters(player, source, from, kind.as_deref(), n, *among)
+        }
+        // CR 701.17, 701.68.
+        CostAST::Blight { amount } | CostAST::Mill { amount } => {
+            let n = count_amount(state, player, source, amount)?;
+            if n == 0 {
+                return Ok(done);
+            }
+            if matches!(node, CostAST::Blight { .. }) {
+                state.blight_cost(player, source, n)
+            } else {
+                state.mill_cost(player, source, n)
+            }
+        }
         // CR 122.1.
         CostAST::PutCounters { on, kind, amount } => {
             let a = count_amount(state, player, source, amount)?;
@@ -1259,6 +1372,39 @@ fn pay_node<S: CostHost + PayState>(
             pick_and_apply(state, player, source, &action, on, 1, own)
         }
         // CR 400.3: to its owner's hand.
+        CostAST::ReturnManyToHand { selector, count } => {
+            let k = count_amount(state, player, source, count)?;
+            pick_and_apply(
+                state,
+                player,
+                source,
+                &CostAction::ReturnToHand,
+                selector,
+                k,
+                own,
+            )
+        }
+        CostAST::PutInLibrary {
+            zone,
+            selector,
+            bottom,
+        } => {
+            let mut paid = pick_and_apply(
+                state,
+                player,
+                source,
+                &CostAction::PutInLibrary {
+                    zone: *zone,
+                    bottom: *bottom,
+                },
+                selector,
+                1,
+                own,
+            )?;
+            // CR 734.1. This move survives reversal of a later payment.
+            paid.library_touching = true;
+            Ok(paid)
+        }
         CostAST::ReturnToHand { selector } => pick_and_apply(
             state,
             player,
@@ -1269,6 +1415,27 @@ fn pay_node<S: CostHost + PayState>(
             own,
         ),
         // CR 701.20a-b: the card stays where it is.
+        CostAST::Behold { selector, exile } => pick_and_apply(
+            state,
+            player,
+            source,
+            &CostAction::Behold { exile: *exile },
+            selector,
+            1,
+            own,
+        ),
+        CostAST::RevealMany { selector, count } => {
+            let required = count_amount(state, player, source, count)?;
+            pick_and_apply(
+                state,
+                player,
+                source,
+                &CostAction::Reveal,
+                selector,
+                required,
+                own,
+            )
+        }
         CostAST::Reveal { selector } => {
             pick_and_apply(state, player, source, &CostAction::Reveal, selector, 1, own)
         }
@@ -1286,6 +1453,18 @@ fn pay_node<S: CostHost + PayState>(
             apply(state, player, source, &action, &chosen)
         }
         // CR 701.61a: exile three cards from the graveyard or sacrifice a Food.
+        CostAST::ExertSource => state.exert_source(player, source),
+        CostAST::Detach { object } => pick_and_apply(
+            state,
+            player,
+            source,
+            &CostAction::Detach,
+            &ObjectSelectorAST::Ref(object.clone()),
+            1,
+            own,
+        ),
+        // CR 601.2b. Only the announced branch may enter payment.
+        CostAST::PayOneOf { .. } => Err(PayError::Unpayable),
         CostAST::Forage => {
             let action = CostAction::Exile {
                 zone: Zone::Graveyard,

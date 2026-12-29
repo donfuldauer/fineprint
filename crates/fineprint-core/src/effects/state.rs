@@ -710,8 +710,20 @@ fn exchange_control<H: StateHost>(
     let a = permanents_of(host, ctx, first)?;
     let b = permanents_of(host, ctx, second)?;
     // CR 701.12a: if the entire exchange can't be completed, no part of it occurs.
-    let ([a], [b]) = (a.as_slice(), b.as_slice()) else {
-        return Ok(());
+    // CR 115.3. A single instance of "target" for the pair
+    // shares one slot. Both objects must still be legal.
+    let (a, b) = match (a.as_slice(), b.as_slice()) {
+        ([a], [b]) => (a, b),
+        ([a, b], _)
+            if first == second
+                && matches!(
+                    first,
+                    ObjectSelectorAST::Ref(fineprint_dsl::expr::ReferenceAST::Target { .. })
+                ) =>
+        {
+            (a, b)
+        }
+        _ => return Ok(()),
     };
     let ca = host.object(*a).and_then(|v| v.controller);
     let cb = host.object(*b).and_then(|v| v.controller);

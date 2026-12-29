@@ -268,6 +268,7 @@ fn keys(h: &CHost) -> Vec<String> {
 
 fn vote(kind: ChoiceKind, candidates: Option<ChoiceCandidates>) -> Instruction {
     Instruction::Vote {
+        controller_first: None,
         voters: all_players(),
         choice: ChoiceSpec {
             candidates,
@@ -380,6 +381,7 @@ fn if_errors_propagate() {
         &Instruction::If {
             cond: truth(true),
             then: vec![Instruction::Repeat {
+                with_x: None,
                 times: lit(5000),
                 body: vec![marker()],
             }],
@@ -506,6 +508,7 @@ fn repeat_counts_and_limit() {
     let h = CHost::new();
     let c = sctx(1, None, &[]);
     let rep = |n: i64| Instruction::Repeat {
+        with_x: None,
         times: lit(n),
         body: vec![marker(), marker()],
     };
@@ -530,6 +533,7 @@ fn repeat_property_bounded_and_deterministic() {
     let c = sctx(1, None, &[]);
     for n in -5..=40 {
         let ins = Instruction::Repeat {
+            with_x: None,
             times: lit(n),
             body: vec![gain(1)],
         };
@@ -598,6 +602,7 @@ fn repeat_while_property() {
 
 fn may(player: PlayerSelectorAST) -> Instruction {
     Instruction::May {
+        bind: None,
         player,
         body: vec![gain(3)],
     }
@@ -634,6 +639,11 @@ fn may_with_nobody_is_ignored() {
 
 fn unless(payer: PlayerSelectorAST) -> Instruction {
     Instruction::Unless {
+        mandatory: None,
+        first_payer: None,
+        cost_x: None,
+        unpaid_bind: None,
+        if_paid: None,
         payer,
         cost: vec![CostAST::Forage],
         body: vec![gain(4)],
@@ -772,6 +782,36 @@ fn choose_mode_without_question() {
 // VOTE
 // ---------------------------------------------------------------------------------------------
 
+/// REQ-DSL-010. CR 701.38a. Start with a nonactive controller,
+/// preserve every public vote, and count an unchosen option as zero.
+#[test]
+fn vote_controller_first_counts_all_modes_in_printed_order() {
+    let mut h = CHost::with_players(3, 2);
+    let src = h.creature(1);
+    let c = sctx(1, Some(src), &[]);
+    let mut ins = vote(
+        ChoiceKind::Mode,
+        Some(ChoiceCandidates::Enum(vec!["rain".into(), "dust".into()])),
+    );
+    let Instruction::Vote {
+        controller_first, ..
+    } = &mut ins
+    else {
+        unreachable!()
+    };
+    *controller_first = Some(true);
+    assert_eq!(frun(&h, &c, &ins, &[]).pending().chooser, p(1));
+    let answers = [0, 1, 2].map(|_| ChoiceResponse::SelectModes { modes: vec![1] });
+    let out = frun(&h, &c, &ins, &answers).done();
+    assert_eq!(
+        votes(&out),
+        [1, 2, 3].map(|i| (p(i), VoteChoice::Mode("dust".into())))
+    );
+    assert_eq!(out.remembered[0].3, Remembered::Value(0));
+    assert_eq!(out.remembered[1].3, Remembered::Value(3));
+    assert_resume(&h, &c, &ins, &answers);
+}
+
 /// REQ-DSL-010, REQ-DSL-011: each voter votes in APNAP order, starting with the active player
 /// (CR 701.38a); the chooser of each request is the voter; the votes, in order, are stored in
 /// Memory under `store`.
@@ -891,6 +931,7 @@ fn vote_random_hidden_and_empty() {
     let c = sctx(1, None, &[a]);
     for kind in [ChoiceKind::YesNo, ChoiceKind::Player] {
         let ins = Instruction::Vote {
+            controller_first: None,
             voters: all_players(),
             choice: ChoiceSpec {
                 random: Some(true),
@@ -903,6 +944,7 @@ fn vote_random_hidden_and_empty() {
         assert_eq!(out.t.h.random_calls.len(), 2);
     }
     let ins = Instruction::Vote {
+        controller_first: None,
         voters: all_players(),
         choice: ChoiceSpec {
             random: Some(true),
@@ -917,6 +959,7 @@ fn vote_random_hidden_and_empty() {
         vec![(p(1), VoteChoice::Object(a)), (p(2), VoteChoice::Object(a))]
     );
     let ins = Instruction::Vote {
+        controller_first: None,
         voters: all_players(),
         choice: ChoiceSpec {
             random: Some(true),
@@ -928,6 +971,7 @@ fn vote_random_hidden_and_empty() {
     let out = frun(&h, &c, &ins, &[]).done();
     assert_eq!(votes(&out)[0].1, VoteChoice::Mode("test.only".to_owned()));
     let ins = Instruction::Vote {
+        controller_first: None,
         voters: all_players(),
         choice: ChoiceSpec {
             hidden: Some(true),

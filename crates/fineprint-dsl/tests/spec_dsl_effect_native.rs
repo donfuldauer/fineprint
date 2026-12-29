@@ -392,10 +392,11 @@ fn duration_docs() -> Vec<Value> {
         json!({"kind":"WHILE_CONTROLLED_BY","player":{"ref":"CONTROLLER"}}),
         json!({"kind":"PERMANENT"}),
         json!({"kind":"PERPETUAL"}),
+        json!({"kind":"UNTIL_END_OF_YOUR_NEXT_TURN"}),
     ]
 }
 
-/// REQ-DSL-010 (requirement 5, brief D): `DurationAST::KINDS` is the nine kinds in order;
+/// REQ-DSL-010 (requirement 5, brief D): `DurationAST::KINDS` is the duration kinds in order;
 /// each standalone document decodes, round-trips, and `kind()` names it.
 #[test]
 fn req_dsl_010_duration_kinds_standalone() {
@@ -409,6 +410,7 @@ fn req_dsl_010_duration_kinds_standalone() {
         "WHILE_CONTROLLED_BY",
         "PERMANENT",
         "PERPETUAL",
+        "UNTIL_END_OF_YOUR_NEXT_TURN",
     ];
     assert_eq!(DurationAST::KINDS, kinds);
     for (doc, k) in duration_docs().iter().zip(kinds) {
@@ -437,6 +439,7 @@ fn req_dsl_010_duration_rust_shapes() {
         DurationAST::WhileControlledBy { player: whose },
         DurationAST::Permanent,
         DurationAST::Perpetual,
+        DurationAST::UntilEndOfYourNextTurn,
     ];
     for (v, doc) in values.iter().zip(duration_docs()) {
         assert_eq!(serde_json::to_value(v).unwrap(), doc);
@@ -630,6 +633,8 @@ fn req_dsl_010_invalid_values_fail_to_serialise() {
     let rule: StaticEffect = from(json!({"type":"RULE","kind":"SKIP"}));
     let bads = vec![
         Instruction::PutCounters {
+            maximum_total: None,
+            divided: None,
             objects: objs(),
             kind: String::new(),
             count: val(1),
@@ -645,6 +650,7 @@ fn req_dsl_010_invalid_values_fail_to_serialise() {
             otherwise: None,
         },
         Instruction::May {
+            bind: None,
             player: plr(),
             body: vec![],
         },
@@ -710,10 +716,13 @@ fn req_dsl_010_invalid_values_fail_to_serialise() {
         },
         // Nested invalid value deep inside a valid one.
         Instruction::May {
+            bind: None,
             player: plr(),
             body: vec![Instruction::If {
                 cond: pred(),
                 then: vec![Instruction::PutCounters {
+                    maximum_total: None,
+                    divided: None,
                     objects: objs(),
                     kind: String::new(),
                     count: val(1),
@@ -729,6 +738,8 @@ fn req_dsl_010_invalid_values_fail_to_serialise() {
     let goods: Vec<(Instruction, Value)> = vec![
         (
             Instruction::PutCounters {
+                maximum_total: None,
+                divided: None,
                 objects: objs(),
                 kind: "test_counter".into(),
                 count: val(2),
@@ -756,6 +767,7 @@ fn req_dsl_010_invalid_values_fail_to_serialise() {
         ),
         (
             Instruction::May {
+                bind: None,
                 player: plr(),
                 body: vec![Instruction::Populate],
             },

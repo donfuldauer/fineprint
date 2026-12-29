@@ -186,6 +186,10 @@ impl CopyState for Host {
 
 fn spec(min: u64, max: u64, candidates: Vec<ChoiceTarget>) -> TargetSlotSpec {
     TargetSlotSpec {
+        distinct_groups: false,
+        constraint: None,
+        previous: None,
+        groups: Vec::new(),
         min,
         max,
         candidates,

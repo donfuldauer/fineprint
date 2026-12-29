@@ -133,6 +133,7 @@ impl Match {
         }
         c.decks = vec![
             DeckSubmission {
+                sticker_sheets: Vec::new(),
                 command_zone: vec![],
                 main,
                 sideboard: vec![],
@@ -1546,6 +1547,7 @@ fn req_ing_010_deep_nesting_is_bounded() {
     let mut effect = vec![
         square,
         Instruction::Repeat {
+            with_x: None,
             times: count,
             body: vec![],
         },

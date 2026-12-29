@@ -85,6 +85,7 @@ fn definition() -> CardDefinitionDSL {
         leader_eligibility: None,
         legalities,
         digital_only: false,
+        sticker_sheet: None,
         related_tokens: None,
     }
 }
@@ -295,7 +296,7 @@ fn req_dsl_001_version_parse() {
 /// REQ-DSL-001 (SRS §14.1 item 5): a different major version is rejected with a clear error.
 #[test]
 fn req_dsl_001_version_check() {
-    assert_eq!(DSL_VERSION, "2.0");
+    assert_eq!(DSL_VERSION, "2.1");
     assert_eq!(DSL_MAJOR, 2);
     assert_eq!(
         check_dsl_version(DSL_VERSION).map(|v| v.major),
@@ -2074,19 +2075,29 @@ fn req_dsl_010_partner_ability_new_as_into() {
     );
 }
 
-/// REQ-NFR-006, REQ-DSL-003, REQ-DSL-010, REQ-DSL-012. The DSL 2.0 fixture has a pinned
+/// REQ-NFR-006, REQ-DSL-003, REQ-DSL-010, REQ-DSL-012. The DSL 2.0 and 2.1 fixtures each have a pinned
 /// canonical digest and round-trips through the checked loader without changing any bytes.
 #[test]
 fn req_nfr_006_typed_positions_keep_the_fixture_hash() {
-    let sealed = sealed();
-    assert_eq!(
-        sealed.definition_hash,
-        "ddee40e498e6cdcf171871f99411915b772b69495eacddcf4ec2109096ce2e83"
-    );
-    let canonical = sealed.to_canonical_json().expect("canonical");
-    assert_eq!(canonicalize(&canonical).expect("stable"), canonical);
-    assert_eq!(CardDefinitionDSL::from_json(&canonical), Ok(sealed.clone()));
-    assert_eq!(sealed.clone().seal(), Ok(sealed));
+    for (version, digest) in [
+        (
+            "2.0",
+            "ddee40e498e6cdcf171871f99411915b772b69495eacddcf4ec2109096ce2e83",
+        ),
+        (
+            "2.1",
+            "e2d26e8e8690a533d720c65add6db5f87962e75bf0683de938cf2d45f97cb720",
+        ),
+    ] {
+        let mut example = definition();
+        example.dsl_version = version.to_string();
+        let sealed = example.seal().expect("seal");
+        assert_eq!(sealed.definition_hash, digest);
+        let canonical = sealed.to_canonical_json().expect("canonical");
+        assert_eq!(canonicalize(&canonical).expect("stable"), canonical);
+        assert_eq!(CardDefinitionDSL::from_json(&canonical), Ok(sealed.clone()));
+        assert_eq!(sealed.clone().seal(), Ok(sealed));
+    }
 }
 
 /// REQ-NFR-006, REQ-DSL-001 (#232): an AST position has a single spelling. A non-canonical
@@ -2278,4 +2289,40 @@ fn req_dsl_003_typed_views_never_panic() {
             decode_all(&v);
         }
     }
+}
+
+#[test]
+fn req_dsl_003_grant_provenance_is_reserved_to_live_attachment_grants() {
+    let make = |reference: Value| {
+        json!({
+            "kind":"ACTIVATED","abilityId":"granted",
+            "cost":[{"cost":"SACRIFICE","selector":reference,"count":{"LITERAL":1}}],
+            "effect":[{"op":"DRAW","player":{"ref":"CONTROLLER"},"count":{"LITERAL":1}}]
+        })
+    };
+    let card = |reference: Value| {
+        let mut def = definition();
+        def.faces[0].abilities = vec![ability_of(json!({
+            "kind":"STATIC","abilityId":"grant","effects":[
+                {"type":"CHAR","layer":"6","affected":{"ref":"EQUIPPED"},
+                 "modification":{"op":"ADD_ABILITY","ability":make(reference)}}
+            ]
+        }))];
+        def
+    };
+    let template = json!({"ref":"GRANT_SOURCE"});
+    let d = card(template.clone()).seal().expect("template");
+    d.verify_for_registration().expect("allowed");
+    assert_eq!(
+        CardDefinitionDSL::from_json(&d.to_canonical_json().unwrap()).unwrap(),
+        d
+    );
+    let mut forged = card(json!({"ref":"GRANT_SOURCE","grantObject":3}));
+    forged.definition_hash = forged.compute_hash().unwrap();
+    assert!(forged.verify_for_registration().is_err());
+    assert!(CardDefinitionDSL::from_json(&forged.to_canonical_json().unwrap()).is_err());
+    assert!(forged.seal().is_err());
+    let mut standalone = definition();
+    standalone.faces[0].abilities = vec![ability_of(make(template))];
+    assert!(standalone.seal().is_err());
 }

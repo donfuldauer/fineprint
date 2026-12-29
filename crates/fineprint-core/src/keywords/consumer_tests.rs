@@ -496,6 +496,10 @@ impl CastState for Caster {
         _costs: &CostChoice,
     ) -> Vec<TargetSlotSpec> {
         vec![TargetSlotSpec {
+            distinct_groups: false,
+            constraint: None,
+            previous: None,
+            groups: Vec::new(),
             min: 0,
             max: 1,
             candidates: self.candidates.clone(),

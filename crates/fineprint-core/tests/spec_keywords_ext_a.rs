@@ -246,7 +246,7 @@ const TABLE: [Row; 25] = [
     Row {
         id: "SUSPEND",
         cr_ref: "702.62",
-        params: &[("n", true), ("cost", true)],
+        params: &[("n", true), ("cost", true), ("counterCountFromX", false)],
         kinds: &[K::S, K::T],
         redundant: false,
     },
@@ -343,6 +343,8 @@ fn valid_value(name: &str, variant: u8) -> Value {
     match (name, variant) {
         ("cost", 0) => cost_a(),
         ("cost", _) => cost_b(),
+        // The ordinary fixtures pay fixed prices.
+        ("counterCountFromX", _) => json!(false),
         ("n", 0) => json!(2),
         ("n", _) => json!(5),
         ("quality", 0) => quality_a(),
@@ -377,7 +379,7 @@ fn wrong_values(param: &str) -> Vec<Value> {
             json!({"cost": "TEST_NOT_A_COST"}),
         ],
         "quality" => vec![json!(3), json!("IS_CREATURE"), Value::Null, json!(true)],
-        "leader" => vec![
+        "leader" | "counterCountFromX" => vec![
             json!("false"),
             json!("true"),
             json!(0),
@@ -888,7 +890,7 @@ fn check_params(id: &str) {
         let want_kind = match param {
             "n" => Some(ParamKind::Count),
             "cost" => Some(ParamKind::Cost),
-            "megamorph" | "leader" => Some(ParamKind::Flag),
+            "megamorph" | "leader" | "counterCountFromX" => Some(ParamKind::Flag),
             _ => None,
         };
         if let Some(k) = want_kind {
@@ -1570,4 +1572,25 @@ fn req_dsl_014_vanishing_semantics() {
     for (i, a) in bare.abilities.iter().enumerate() {
         assert_eq!(a.base().ability_id, format!("{AID}.k{i}"), "{id}: ids");
     }
+}
+
+/// REQ-DSL-014. CR 107.3, 702.62a. A variable count requires
+/// a corresponding X in the mana fee.
+#[test]
+fn req_dsl_014_suspend_variable() {
+    let build = |mana: &str| {
+        inst(
+            AID,
+            "SUSPEND",
+            Some(BTreeMap::from([
+                ("n".into(), json!(1)),
+                ("counterCountFromX".into(), json!(true)),
+                ("cost".into(), json!({"cost":"PAY_MANA","mana":mana})),
+            ])),
+        )
+    };
+    assert!(reg().expand(&build("{4}")).is_err());
+    let expanded = expand_ok(&build("{X}{3}"));
+    assert!(has_string_ci(&ej(&expanded), "X"));
+    assert!(ej(&expanded).to_string().contains("minimumX"));
 }

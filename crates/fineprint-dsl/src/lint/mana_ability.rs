@@ -203,10 +203,12 @@ fn activated(act: &ActivatedAbilityAST, a: &AbilityFacts<'_>, fail: &mut impl Fn
     let library_cost = any_cost(&act.cost, |c| {
         matches!(
             c,
-            CostAST::ExileFromZone {
-                zone: Zone::Library,
-                ..
-            }
+            CostAST::Mill { .. }
+                | CostAST::PutInLibrary { .. }
+                | CostAST::ExileFromZone {
+                    zone: Zone::Library,
+                    ..
+                }
         )
     });
     if library_cost || moves_library_card(&[a.raw.get("effect"), a.raw.get("modes")]) {

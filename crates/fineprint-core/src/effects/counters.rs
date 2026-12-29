@@ -73,6 +73,8 @@ fn dispatch<H: TokenHost>(
 ) -> Result<(), Interrupt> {
     match instruction {
         Instruction::PutCounters {
+            maximum_total: _,
+            divided: _,
             objects,
             kind,
             count,

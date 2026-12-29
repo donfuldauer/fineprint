@@ -105,7 +105,7 @@ impl World {
                 object(attachment)
                     && match target {
                         AttachTarget::Player(p) => seat(p),
-                        AttachTarget::Permanent(id) => object(id),
+                        AttachTarget::Permanent(id) | AttachTarget::Card(id) => object(id),
                     }
             }
             _ => true,
@@ -518,6 +518,7 @@ mod tests {
                 source: Some(jail),
                 granted_by: P1,
                 also_as: None,
+                exile_on_graveyard: false,
             };
             let kept = w.library(P2)[0];
             w.play.hooks.grants = vec![

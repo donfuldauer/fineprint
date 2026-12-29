@@ -1040,6 +1040,7 @@ fn record_helper() {
         source_color_identity: None,
         mana_value: 0,
         keywords: Vec::new(),
+        venue_lights: None,
         all_parts: Vec::new(),
         legalities: BTreeMap::new(),
         game_changer: false,

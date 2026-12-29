@@ -135,10 +135,44 @@ impl std::fmt::Display for Unsupported<'_> {
 fn unsupported_in(i: &Instruction) -> Option<Unsupported<'_>> {
     use Instruction::*;
     match i {
+        RandomTrial { .. }
+        | LibraryUntil { .. }
+        | PutSticker { .. }
+        | BecomeBlocked { .. }
+        | CreateDelayedTrigger {
+            this_turn: Some(true),
+            ..
+        }
+        | CreateDelayedTrigger {
+            targets: Some(_), ..
+        }
+        | ReflexiveTrigger {
+            targets: Some(_), ..
+        }
+        | SearchLibrary {
+            tapped: Some(_), ..
+        }
+        | SearchLibrary {
+            reveal: Some(_), ..
+        }
+        | Unless {
+            mandatory: Some(true),
+            ..
+        }
+        | Unless {
+            if_paid: Some(_), ..
+        } => Some(Unsupported {
+            instruction: i,
+            why: NativeError::Malformed("instruction extension requires host support".to_owned()),
+        }),
         If {
             then, otherwise, ..
         } => first_unsupported(then.iter().chain(otherwise.iter().flatten())),
-        ForEach { body, .. }
+        DealDamageGroup { body }
+        | FollowDamage { body, .. }
+        | FollowMove { body, .. }
+        | ChooseFrom { body, .. }
+        | ForEach { body, .. }
         | Repeat { body, .. }
         | RepeatWhile { body, .. }
         | May { body, .. }
@@ -148,7 +182,14 @@ fn unsupported_in(i: &Instruction) -> Option<Unsupported<'_>> {
         ReflexiveTrigger {
             if_action_taken,
             effect,
+            ..
         } => first_unsupported(if_action_taken.iter().chain(effect)),
+        CreateEmblem { abilities, .. } => abilities.iter().find_map(|a| match a {
+            fineprint_dsl::ability::AbilityAST::Triggered(t) => {
+                unsupported_in_script(&t.effect, t.modes.as_ref())
+            }
+            _ => None,
+        }),
         NativeEffect(ast) => NativeRegistry::builtin()
             .check_instruction(ast)
             .err()
@@ -161,6 +202,7 @@ fn unsupported_in(i: &Instruction) -> Option<Unsupported<'_>> {
         | Remember { .. }
         | EmpowerAlly { .. }
         | SetDesignation { .. }
+        | ChaosEnsues
         | Venture
         | RingTempts
         | IncreaseSpeed { .. }
@@ -209,13 +251,18 @@ fn unsupported_in(i: &Instruction) -> Option<Unsupported<'_>> {
         | GainLife { .. }
         | LoseLife { .. }
         | SetLife { .. }
+        | RedirectDamage { .. }
+        | ExchangeLife { .. }
         | Prevent { .. }
         | Regenerate { .. }
+        | RemoveFromCombat { .. }
         | Destroy { .. }
         | Sacrifice { .. }
         | CounterSpell { .. }
         | PutCounters { .. }
         | RemoveCounters { .. }
+        | RemoveSelectedCounters { .. }
+        | CopyCounters { .. }
         | MoveCounters { .. }
         | Proliferate { .. }
         | TapOrUntap { .. } => None,
@@ -350,6 +397,7 @@ impl World {
         }
         match i {
             EmpowerAlly { n } => self.empower_ally(choices, ctx, n)?,
+            ChaosEnsues => self.chaos_ensues()?,
             SetDesignation { .. } | Venture | RingTempts | IncreaseSpeed { .. } => {
                 crate::designations::execute_designation_instruction(self, choices, ctx, i)?;
                 self.check_action()?;
@@ -442,17 +490,24 @@ impl World {
                     }
                 }
             }
-            DealDamage { .. }
+            DealDamageGroup { .. }
+            | DealDamage { .. }
             | Fight { .. }
             | Bite { .. }
             | GainLife { .. }
             | LoseLife { .. }
             | SetLife { .. }
+            | RedirectDamage { .. }
+            | ExchangeLife { .. }
             | Prevent { .. }
             | Regenerate { .. }
             | Destroy { .. }
             | Sacrifice { .. }
             | CounterSpell { .. } => effects::execute_damage_instruction(self, choices, ctx, i)?,
+            CreateEmblem { player, abilities } => {
+                let recipients = effects::players_of(self, ctx, player)?;
+                self.give_emblems(&recipients, abilities)?;
+            }
             CreatePredefinedToken { .. }
             | CreateCopyToken { .. }
             | Populate
@@ -499,6 +554,13 @@ impl World {
                     }]
                 ) && !self.transformed_cast_offered(ctx, &body[0])? => {}
             If { .. }
+            | RandomTrial { .. }
+            | LibraryUntil { .. }
+            | PutSticker { .. }
+            | BecomeBlocked { .. }
+            | FollowDamage { .. }
+            | FollowMove { .. }
+            | ChooseFrom { .. }
             | ForEach { .. }
             | Repeat { .. }
             | RepeatWhile { .. }
@@ -551,6 +613,20 @@ impl World {
                     }
                 }
             }
+            RemoveFromCombat { objects } => {
+                // CR 506.4. This changes participation only. Regeneration
+                // additionally clears marked damage under CR 701.19a.
+                for id in interp::select_objects(self, ctx, objects)
+                    .map_err(broken)?
+                    .items
+                {
+                    if self.permanents.get(id).is_some() {
+                        self.permanents
+                            .remove_from_combat(id)
+                            .map_err(|e| failure(format!("remove from combat: {e}")))?;
+                    }
+                }
+            }
             TapOrUntap { objects, action } => {
                 let ids = interp::select_objects(self, ctx, objects)
                     .map_err(broken)?
@@ -571,6 +647,8 @@ impl World {
             }
             PutCounters { .. }
             | RemoveCounters { .. }
+            | RemoveSelectedCounters { .. }
+            | CopyCounters { .. }
             | MoveCounters { .. }
             | Proliferate { .. } => effects::execute_counter_instruction(self, choices, ctx, i)?,
         }
@@ -866,6 +944,7 @@ impl World {
             let target = match host {
                 AttachTarget::Player(p) => Some(p),
                 AttachTarget::Permanent(o) => self.live_controller(o),
+                AttachTarget::Card(o) => self.zones.object(o).map(|card| card.owner),
             };
             if target.is_some_and(|p| !self.influence(source, p)) {
                 return false;
@@ -889,7 +968,9 @@ impl World {
                                 && !self.combat_selects(r, "attachments", id)
                     }
                     Some("ENCHANT") if self.combat_selects(r, "attachment", id) => match host {
-                        AttachTarget::Permanent(target) => self.combat_selects(r, "object", target),
+                        AttachTarget::Permanent(target) | AttachTarget::Card(target) => {
+                            self.combat_selects(r, "object", target)
+                        }
                         AttachTarget::Player(player) => params.get("player").is_some_and(|v| {
                             v.as_bool() == Some(true)
                                 || serde_json::from_value(v.clone()).is_ok_and(|s| {

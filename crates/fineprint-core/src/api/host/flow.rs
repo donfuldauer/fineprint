@@ -281,10 +281,37 @@ impl World {
         }
         Ok(true)
     }
+    pub(super) fn end_resolved_group(
+        &mut self,
+        source: ObjectId,
+        controller: PlayerId,
+        timestamp: Timestamp,
+    ) -> Result<(), Interrupt> {
+        let forced = self
+            .game
+            .effects()
+            .iter()
+            .filter_map(|(id, effect)| {
+                (effect.origin == EffectOrigin::Resolved
+                    && effect.timestamp == timestamp
+                    && effect.source == Some(source)
+                    && effect.controller == controller)
+                    .then_some(id)
+            })
+            .collect();
+        self.expire_flow_with(None, forced)
+    }
     pub(super) fn expire_flow(&mut self, event: Option<&TurnEvent>) -> Result<(), Interrupt> {
+        self.expire_flow_with(event, vec![])
+    }
+    fn expire_flow_with(
+        &mut self,
+        event: Option<&TurnEvent>,
+        mut forced: Vec<EffectId>,
+    ) -> Result<(), Interrupt> {
         let mut changed = std::collections::BTreeSet::new();
         loop {
-            let mut remove = Vec::new();
+            let mut remove = std::mem::take(&mut forced);
             let mut broken = Vec::new();
             // CR 800.4a. Expire control even when the original effect had no duration.
             remove.extend(
@@ -727,11 +754,15 @@ fn describes_event(body: &[Instruction], event: &GameEvent) -> bool {
         PutCounters { .. } | Proliferate { .. } | MoveCounters { .. } => {
             matches!(event, GameEvent::AddCounters { .. })
         }
-        RemoveCounters { .. } => matches!(event, GameEvent::RemoveCounters { .. }),
+        RemoveCounters { .. } | RemoveSelectedCounters { .. } => {
+            matches!(event, GameEvent::RemoveCounters { .. })
+        }
         GainLife { .. } => matches!(event,GameEvent::LifeChange{delta,..} if *delta>0),
         LoseLife { .. } => matches!(event,GameEvent::LifeChange{delta,..} if *delta<0),
-        SetLife { .. } => matches!(event, GameEvent::LifeChange { .. }),
-        DealDamage { .. } | Bite { .. } | Fight { .. } => matches!(event, GameEvent::Damage { .. }),
+        SetLife { .. } | ExchangeLife { .. } => matches!(event, GameEvent::LifeChange { .. }),
+        DealDamageGroup { .. } | DealDamage { .. } | Bite { .. } | Fight { .. } => {
+            matches!(event, GameEvent::Damage { .. })
+        }
         CreateToken { .. } | CreatePredefinedToken { .. } | CreateCopyToken { .. } | Populate => {
             matches!(event, GameEvent::CreateToken { .. })
         }

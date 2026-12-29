@@ -127,6 +127,8 @@ wire_enum! {
         Waterbend => "WATERBEND",
         /// `DESIGNATION_GAINED` (filter `kind`).
         DesignationGained => "DESIGNATION_GAINED",
+        /// A chaos symbol was rolled or an effect explicitly caused chaos (CR 311.7).
+        ChaosEnsues => "CHAOS_ENSUES",
         /// `ROLLED_DIE`.
         RolledDie => "ROLLED_DIE",
         /// `FLIPPED_COIN`.
@@ -139,6 +141,28 @@ wire_enum! {
         SpecialActionTaken => "SPECIAL_ACTION_TAKEN",
         /// A mutating creature spell merged into the subject permanent.
         Mutated => "MUTATED",
+        /// One announcement targeting an opponent or their qualifying objects.
+        CrimeCommitted => "CRIME_COMMITTED",
+        /// One modal announcement, regardless of how many modes were chosen (CR 700.17).
+        FacedDilemma => "FACED_DILEMMA",
+        /// Mana spent casting spells this turn (filter `threshold`).
+        ManaExpended => "MANA_EXPENDED",
+        /// A player exerted a permanent, optionally as a linked attack cost.
+        Exerted => "EXERTED",
+        /// A successful seek into a hand in a digital game.
+        Sought => "SOUGHT",
+        /// Creation of a real card by a digital conjure action.
+        Conjured => "CONJURED",
+        /// EXT-DIGITAL. A physical card took on its specialized definition.
+        Specialized => "SPECIALIZED",
+        /// CR 601.2i, 305.2. A spell was cast as a card or a land card played.
+        CardPlayed => "CARD_PLAYED",
+        /// CR 309. A player completed a dungeon.
+        DungeonCompleted => "DUNGEON_COMPLETED",
+        /// CR 701.34. One proliferation, including one with no recipients.
+        Proliferated => "PROLIFERATED",
+        /// CR 123.3. A player puts a sticker on an owned object.
+        StickerPlaced => "STICKER_PLACED",
     }
 }
 
@@ -161,6 +185,8 @@ wire_enum! {
         /// discarded, who sacrificed, or who was dealt the damage. An event that affects no
         /// player does not trigger the ability.
         Player => "PLAYER",
+        /// One trigger per declaring player in a shared ATTACKS batch.
+        AttackingPlayer => "ATTACKING_PLAYER",
     }
 }
 
@@ -378,6 +404,7 @@ pub struct EventMatcher {
     /// Field tests, by event field name (may be empty when present).
     pub filters: Option<BTreeMap<String, FilterValue>>,
     /// Event fields captured into `$vars` for the effect (may be empty when present).
+    /// With ONE_OR_MORE, batchCount captures the number of matched events in this group.
     pub bind: Option<BTreeMap<String, String>>,
     /// Per-event or per-batch triggering.
     pub batch: Option<EventBatch>,
@@ -407,6 +434,9 @@ impl EventMatcher {
         }
         if let Some(b) = &self.bind {
             check_bind(b)?;
+        }
+        if self.batch_by == Some(BatchBy::AttackingPlayer) && self.kind != EventKind::Attacks {
+            return Err("ATTACKING_PLAYER requires ATTACKS".to_owned());
         }
         if self.batch_by.is_some() && self.batch != Some(EventBatch::OneOrMore) {
             return Err("batchBy needs \"batch\": \"ONE_OR_MORE\"".to_owned());

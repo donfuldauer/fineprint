@@ -48,6 +48,7 @@ fn record(layout: &str, faces: Vec<NormalizedFace>) -> NormalizedCardRecord {
         source_color_identity: None,
         mana_value: 0,
         keywords: Vec::new(),
+        venue_lights: None,
         all_parts: Vec::new(),
         legalities: Default::default(),
         game_changer: false,

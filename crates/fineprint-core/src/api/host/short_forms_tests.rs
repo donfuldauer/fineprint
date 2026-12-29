@@ -118,6 +118,7 @@ impl Bench {
         c.starting_player = Some(P1);
         c.decks = vec![
             DeckSubmission {
+                sticker_sheets: Vec::new(),
                 command_zone: vec![],
                 main: vec![DeckEntry {
                     card_def_id: FILLER.into(),

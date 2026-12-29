@@ -389,7 +389,9 @@ impl World {
             self.journal.push(observed);
             for link in &e.unattached {
                 let host = match link.host {
-                    AttachTarget::Permanent(id) => self.object_name(id, before),
+                    AttachTarget::Permanent(id) | AttachTarget::Card(id) => {
+                        self.object_name(id, before)
+                    }
                     AttachTarget::Player(p) => self.player_name(p),
                 };
                 self.journal.push(ObservedEvent {
@@ -411,7 +413,7 @@ impl World {
         let obj = |id: ObjectId| Value::String(self.object_name(id, before));
         let player = |id: PlayerId| Value::String(self.player_name(id));
         let attach = |t: AttachTarget| match t {
-            AttachTarget::Permanent(o) => obj(o),
+            AttachTarget::Permanent(o) | AttachTarget::Card(o) => obj(o),
             AttachTarget::Player(p) => player(p),
         };
         let (name, fields): (&str, Value) = match event {

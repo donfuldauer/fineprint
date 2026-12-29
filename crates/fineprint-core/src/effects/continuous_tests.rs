@@ -643,6 +643,7 @@ fn all_durations(pred: PredicateAST) -> Vec<DurationAST> {
         },
         DurationAST::Permanent,
         DurationAST::Perpetual,
+        DurationAST::UntilEndOfYourNextTurn,
     ]
 }
 
@@ -657,7 +658,7 @@ fn hook_err(h: &CHost, c: &EvalContext, d: &DurationAST) -> String {
 // The duration table (REQ-DSL-010; CR 514.2, 500.4, 500.5a, 611.2a, 611.2b)
 // ---------------------------------------------------------------------------------------------
 
-/// REQ-DSL-010: `expiry_hook` maps each of the nine duration kinds (CR 514.2, 500.4, 500.5a,
+/// REQ-DSL-010: `expiry_hook` maps each duration kind (CR 514.2, 500.4, 500.5a,
 /// 611.2a, 611.2b).
 #[test]
 fn expiry_hook_maps_every_duration_kind() {
@@ -690,6 +691,10 @@ fn expiry_hook_maps_every_duration_kind() {
             },
             ExpiryHook::Never,
             ExpiryHook::Never,
+            ExpiryHook::CleanupOfNextTurnOf {
+                player: p(1),
+                after_turn: 5
+            },
         ]
     );
 }
@@ -1317,6 +1322,7 @@ fn wrong_family_is_refused() {
         &h,
         &c,
         &Instruction::Repeat {
+            with_x: None,
             times: lit(1),
             body: vec![gain(1)],
         },
@@ -1384,10 +1390,13 @@ fn delayed_trigger_captures_objects_now() {
         }),
     );
     let ins = Instruction::CreateDelayedTrigger {
+        targets: None,
         trigger: test_trigger(),
         effect: vec![gain(1)],
         captures: Some(captures),
         one_shot: true,
+        this_turn: None,
+        duration: None,
     };
     let (out, r) = cdirect(&h, &c, &ins);
     r.unwrap();
@@ -1426,10 +1435,13 @@ fn delayed_trigger_without_captures_and_gone_objects() {
         &h,
         &c,
         &Instruction::CreateDelayedTrigger {
+            targets: None,
             trigger: test_trigger(),
             effect: vec![gain(1)],
             captures: None,
             one_shot: false,
+            this_turn: None,
+            duration: None,
         },
     );
     r.unwrap();
@@ -1441,10 +1453,13 @@ fn delayed_trigger_without_captures_and_gone_objects() {
         &h,
         &c,
         &Instruction::CreateDelayedTrigger {
+            targets: None,
             trigger: test_trigger(),
             effect: vec![gain(1)],
             captures: Some(captures),
             one_shot: true,
+            this_turn: None,
+            duration: None,
         },
     );
     r.unwrap();
@@ -1492,10 +1507,13 @@ fn delayed_trigger_captures_players_now() {
         &h,
         &c,
         &Instruction::CreateDelayedTrigger {
+            targets: None,
             trigger: test_trigger(),
             effect: vec![gain(1)],
             captures: Some(captures),
             one_shot: true,
+            this_turn: None,
+            duration: None,
         },
     );
     r.unwrap();
@@ -1517,10 +1535,13 @@ fn delayed_trigger_needs_a_source() {
         &h,
         &sctx(1, None, &[]),
         &Instruction::CreateDelayedTrigger {
+            targets: None,
             trigger: test_trigger(),
             effect: vec![gain(1)],
             captures: None,
             one_shot: true,
+            this_turn: None,
+            duration: None,
         },
     );
     assert_eq!(err_text(r), "CREATE_DELAYED_TRIGGER needs a source");
@@ -1533,6 +1554,8 @@ fn delayed_trigger_needs_a_source() {
 
 fn reflexive(if_action_taken: Vec<Instruction>) -> Instruction {
     Instruction::ReflexiveTrigger {
+        payment: None,
+        targets: None,
         if_action_taken,
         effect: vec![gain(5)],
     }
@@ -1604,6 +1627,8 @@ fn reflexive_trigger_runs_actions_through_execute_nested() {
         },
         gain(1),
         Instruction::PutCounters {
+            maximum_total: None,
+            divided: None,
             objects: objs(),
             kind: "+1/+1".to_owned(),
             count: lit(1),
@@ -1615,6 +1640,7 @@ fn reflexive_trigger_runs_actions_through_execute_nested() {
         },
         cce(vec![rule_part()], DurationAST::UntilEndOfTurn, None),
         Instruction::Repeat {
+            with_x: None,
             times: lit(2),
             body: vec![gain(1)],
         },
@@ -1651,6 +1677,7 @@ fn reflexive_trigger_action_failure_propagates() {
         &h,
         &sctx(1, Some(src), &[]),
         &reflexive(vec![Instruction::Repeat {
+            with_x: None,
             times: lit(5000),
             body: vec![gain(1)],
         }]),
@@ -1692,4 +1719,32 @@ fn reflexive_trigger_resume_is_deterministic() {
         Status::Pending(r) => panic!("unexpected pending {r:?}"),
     }
     let _ = &mut h;
+}
+
+/// REQ-DSL-010. A next-turn permission outlasts this cleanup and all
+/// intervening turns, including extra turns taken by the other team.
+#[test]
+fn next_turn_permission_reaches_cleanup() {
+    let h = ExpiryHook::CleanupOfNextTurnOf {
+        player: p(1),
+        after_turn: 5,
+    };
+    let cleanup = |n, seats: Vec<PlayerId>| TurnEvent::PlayerCleanup {
+        active: seats,
+        turn: n,
+    };
+    assert!(!hook_expires(&h, &cleanup(5, vec![p(1)])));
+    assert!(!hook_expires(&h, &cleanup(6, vec![p(2)])));
+    assert!(!hook_expires(
+        &h,
+        &TurnEvent::TurnBegins {
+            player: p(1),
+            turn: 7
+        }
+    ));
+    assert!(hook_expires(&h, &cleanup(7, vec![p(3), p(1)])));
+    assert!(hook_expires(
+        &ExpiryHook::EndOfTurnCleanup,
+        &cleanup(5, vec![p(2)])
+    ));
 }

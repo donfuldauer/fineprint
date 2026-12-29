@@ -125,6 +125,11 @@ pub trait LayerEnvironment {
         None
     }
 
+    /// Turn and history read by live characteristics. The default has no ledger.
+    fn layer_history(&self) -> Option<(u64, &crate::events::History)> {
+        None
+    }
+
     /// Every object to evaluate, ascending [`ObjectId`].
     fn objects(&self) -> Vec<ObjectId>;
 
@@ -462,7 +467,12 @@ pub(super) fn declared_pt_adjustment(step: &Step<'_>, from: &Scratch) -> Option<
 pub(super) fn apply_step(scratch: &mut Scratch, step: &Step<'_>) {
     match step {
         Step::Effect(_, effect) => {
-            apply_effect(&mut scratch.state, &mut scratch.pt, &effect.modification);
+            apply_effect(
+                &mut scratch.state,
+                &mut scratch.pt,
+                &effect.modification,
+                Some(effect.controller),
+            );
         }
         Step::Counter(kind, amount) => {
             apply_counter(&mut scratch.state, &mut scratch.pt, kind, *amount);
@@ -819,6 +829,8 @@ pub(crate) fn intrinsic_mana(c: &mut Characteristics) {
             timing: None,
             limits: None,
             activate_only_if: None,
+            activation_price: None,
+            activators: None,
             is_loyalty: None,
             targets: None,
             modes: None,
@@ -860,6 +872,9 @@ pub(crate) static SIEGE_DEFEAT: LazyLock<TriggeredAbilityAST> = LazyLock::new(||
         modes: None,
         effect: vec![
             Instruction::Move {
+                attached_to: None,
+                entry_counters: None,
+                attacking: None,
                 objects: this(),
                 to_zone: DslZone::Exile,
                 position: None,
@@ -870,8 +885,15 @@ pub(crate) static SIEGE_DEFEAT: LazyLock<TriggeredAbilityAST> = LazyLock::new(||
                 choice: None,
             },
             Instruction::May {
+                bind: None,
                 player: PlayerSelectorAST::Ref(ReferenceAST::Controller),
                 body: vec![Instruction::CastFrom {
+                    max_spells: None,
+                    max_mana_value: None,
+                    offer: None,
+                    spell_filter: None,
+                    exile_on_graveyard: None,
+                    spend_as: None,
                     objects: this(),
                     without_paying: Some(true),
                     alt_cost: None,
@@ -897,6 +919,7 @@ pub(super) fn apply_effect(
     state: &mut Evaluated,
     pt: &mut Option<(i64, i64)>,
     m: &LayerModification,
+    controller: Option<PlayerId>,
 ) {
     let c = &mut state.characteristics;
     match m {
@@ -925,6 +948,7 @@ pub(super) fn apply_effect(
         }
         // CR 613.1b
         LayerModification::SetController(p) => state.controller = Some(*p),
+        LayerModification::SetSourceController => state.controller = controller,
         // CR 613.1c
         LayerModification::SetText(t) => c.rules_text = t.clone(),
         // CR 612.1, 612.2, 613.1c: rewrite the words of the object's own text, written back only
@@ -977,6 +1001,20 @@ pub(super) fn apply_effect(
         }
         // CR 613.1d
         LayerModification::RemoveSubtypes(s) => c.subtypes.retain(|t| !s.contains(t)),
+        LayerModification::RemoveCardTypes(types) => {
+            // CR 205.1a, 205.3d. A subtype can belong to more than
+            // one type. Preserve it if any remaining type supports it.
+            let removed: Vec<_> = types.intersection(&c.card_types).cloned().collect();
+            c.card_types.retain(|ty| !types.contains(ty));
+            if !removed.is_empty()
+                && let Ok(vocab) = fineprint_dsl::vocab::RulesVocabulary::bundled()
+            {
+                c.subtypes.retain(|s| {
+                    !removed.iter().any(|ty| vocab.is_subtype_of(ty, s))
+                        || c.card_types.iter().any(|ty| vocab.is_subtype_of(ty, s))
+                });
+            }
+        }
         // CR 613.1e
         LayerModification::SetColors(m) => c.colors = *m,
         // CR 613.1e
@@ -985,10 +1023,33 @@ pub(super) fn apply_effect(
         }
         // CR 613.1f
         LayerModification::AddAbility(a) => c.abilities.push(a.clone()),
+        LayerModification::GrantScavengeAtManaCost => {
+            // CR 118.6, 702.97a. A missing mana cost is unpayable.
+            // The layer-1 result, including an explicit {0}, supplies the cost.
+            if let Some(mana) = &c.mana_cost {
+                let mut grant = KeywordInstanceAST::new(
+                    AbilityBase::new("grant.SCAVENGE".to_owned()),
+                    "SCAVENGE",
+                );
+                grant.params = Some(
+                    [(
+                        "cost".into(),
+                        serde_json::json!({"cost":"PAY_MANA","mana":mana}),
+                    )]
+                    .into(),
+                );
+                c.abilities.push(AbilityAST::Keyword(grant));
+            }
+        }
         // CR 613.1f
         LayerModification::RemoveAllAbilities => c.abilities.clear(),
         // CR 613.1f, 702.11e
-        LayerModification::RemoveKeyword(k) => c.abilities.retain(|a| !is_keyword(a, k)),
+        LayerModification::RemoveAbility { ability_id, .. } => {
+            c.abilities.retain(|a| &a.base().ability_id != ability_id);
+        }
+        LayerModification::RemoveKeyword(k) | LayerModification::ForbidKeyword(k) => {
+            c.abilities.retain(|a| !is_keyword(a, k));
+        }
         // CR 613.4a, 613.4b
         LayerModification::SetPt { power, toughness } => {
             if let Some((p, t)) = pt.as_mut() {
@@ -1186,6 +1247,30 @@ mod static_controller_tests {
             effects.register(STEAL, steal_s(t)).expect("register steal");
         }
         effects
+    }
+
+    // REQ-LAYER-002/005. CR 613.1b, 613.8a. A change to the source's
+    // controller changes the result for the target even if the selector
+    // and affected set are unchanged.
+    #[test]
+    fn req_layer_002_live_control_follows_its_source_in_either_order() {
+        for at in [1, 9] {
+            for (origin, want) in [(printed(), P2), (EffectOrigin::Resolved, P1)] {
+                let mut transfer = anthem(S, origin);
+                transfer.layer = Layer::L2;
+                transfer.affected = Affected::Objects([A1].into());
+                transfer.modification = LayerModification::SetSourceController;
+                let effects = registry(transfer, Some(at));
+                let full = evaluate_all(&effects, &Board).unwrap();
+                assert_eq!(full[&S].controller, Some(P2));
+                assert_eq!(full[&A1].controller, Some(want));
+                assert_eq!(evaluate(&effects, &Board, A1).unwrap(), full[&A1]);
+                assert_eq!(
+                    LayerCache::new().evaluate_all(&effects, &Board).unwrap(),
+                    full
+                );
+            }
+        }
     }
 
     /// Whether each object is a creature, by every evaluator (`evaluate`,

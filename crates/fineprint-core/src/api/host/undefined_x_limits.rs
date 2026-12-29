@@ -37,7 +37,13 @@ fn bodies(i: &Instruction) -> Vec<&[Instruction]> {
         } => std::iter::once(then.as_slice())
             .chain(otherwise.as_deref())
             .collect(),
-        ForEach { body, .. }
+        DealDamageGroup { body }
+        | LibraryUntil { body, .. }
+        | RandomTrial { body, .. }
+        | FollowDamage { body, .. }
+        | FollowMove { body, .. }
+        | ChooseFrom { body, .. }
+        | ForEach { body, .. }
         | Repeat { body, .. }
         | RepeatWhile { body, .. }
         | May { body, .. }
@@ -47,6 +53,7 @@ fn bodies(i: &Instruction) -> Vec<&[Instruction]> {
         ReflexiveTrigger {
             if_action_taken,
             effect,
+            ..
         } => vec![if_action_taken, effect],
         _ => vec![],
     }

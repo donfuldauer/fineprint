@@ -219,6 +219,191 @@ pub(crate) fn put_opt<M: SerializeMap, T: Serialize + ?Sized>(
 // ---------------------------------------------------------------------------------------------
 // TargetSlotAST, ModeSetAST, ModeAST
 
+crate::expr::json::wire_enum! {
+    /// Which announcement makes a spell target active (REQ-DSL-005, CR 601.2b–c).
+    TargetCostCondition {
+        /// At least one kicker was announced.
+        Kicked => "KICKED",
+        /// No kicker was announced.
+        NotKicked => "NOT_KICKED",
+        /// A gift was promised.
+        Gift => "GIFT",
+        /// No gift was promised.
+        NotGift => "NOT_GIFT",
+        /// Bargain was announced.
+        Bargained => "BARGAINED",
+        /// Bargain was not announced.
+        NotBargained => "NOT_BARGAINED",
+        /// Teamwork was announced (CR 702.194c).
+        Teamwork => "TEAMWORK",
+        /// Teamwork was not announced.
+        NotTeamwork => "NOT_TEAMWORK",
+    }
+}
+
+impl TargetCostCondition {
+    /// The keyword owning the relevant optional cost.
+    #[must_use]
+    pub fn keyword(self) -> &'static str {
+        match self {
+            Self::Kicked | Self::NotKicked => "KICKER",
+            Self::Gift | Self::NotGift => "GIFT",
+            Self::Bargained | Self::NotBargained => "BARGAIN",
+            Self::Teamwork | Self::NotTeamwork => "TEAMWORK",
+        }
+    }
+
+    /// Whether selecting this payment activates the target.
+    #[must_use]
+    pub fn requires_payment(self) -> bool {
+        matches!(
+            self,
+            Self::Kicked | Self::Gift | Self::Bargained | Self::Teamwork
+        )
+    }
+}
+
+crate::expr::json::wire_enum! {
+    /// Stack instances permitted for a slot (REQ-DSL-005, CR 113.9).
+    StackTargetKind {
+        /// Only spells, including for copying and changing targets.
+        Spell => "SPELL",
+        /// Only activated abilities.
+        Activated => "ACTIVATED",
+        /// Only triggered abilities.
+        Triggered => "TRIGGERED",
+        /// Either kind of ability.
+        Ability => "ABILITY",
+        /// A spell or either kind of ability.
+        SpellOrAbility => "SPELL_OR_ABILITY",
+    }
+}
+
+crate::expr::json::wire_enum! {
+    /// How the announced X limits a target slot (REQ-DSL-005, CR 601.2b–c).
+    XBound {
+        /// Exactly X distinct targets.
+        Exact => "EXACT",
+        /// From zero through X distinct targets.
+        UpTo => "UP_TO",
+    }
+}
+
+crate::expr::json::wire_enum! {
+    /// Relationship to the immediately preceding, required singleton slot.
+    PreviousTarget {
+        /// Every choice differs from the earlier target.
+        Different => "DIFFERENT",
+        /// The earlier target is the owner of each chosen object.
+        OwnedBy => "OWNED_BY",
+        /// The earlier target controls each chosen object.
+        ControlledBy => "CONTROLLED_BY",
+    }
+}
+
+/// Restrictions on targets (CR 115.9) or ability sources (CR 113.7a).
+/// Counts concern occurrences, while only concerns distinct targets.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StackTargets {
+    /// The source of the ability matches a predicate, using last known
+    /// information if it has left its zone. The target is still the ability.
+    Source(Box<crate::expr::PredicateAST>),
+    /// Count every occurrence, even if no longer legal.
+    Count(u32),
+    /// At least one current target matches the predicate.
+    Matches(Box<crate::expr::PredicateAST>),
+    /// All occurrences name the same matching target.
+    Only(Box<crate::expr::PredicateAST>),
+}
+
+impl FromJson for StackTargets {
+    fn from_json(v: &Value) -> JResult<Self> {
+        use crate::expr::PredicateAST;
+        let mut o = Obj::new(v, "stack targets")?;
+        let out = if let Some(source) = o.opt("source")? {
+            Self::Source(Box::new(PredicateAST::from_json(source)?))
+        } else if let Some(count) = o.opt("count")? {
+            Self::Count(u32_of(count, "count")?)
+        } else if let Some(test) = o.opt("matches")? {
+            Self::Matches(Box::new(PredicateAST::from_json(test)?))
+        } else {
+            Self::Only(Box::new(PredicateAST::from_json(o.req("only")?)?))
+        };
+        o.finish()?;
+        Ok(out)
+    }
+}
+
+impl Serialize for StackTargets {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let mut m = s.serialize_map(Some(1))?;
+        match self {
+            Self::Source(test) => m.serialize_entry("source", test)?,
+            Self::Count(n) => m.serialize_entry("count", n)?,
+            Self::Matches(test) => m.serialize_entry("matches", test)?,
+            Self::Only(test) => m.serialize_entry("only", test)?,
+        }
+        m.end()
+    }
+}
+
+crate::expr::json::wire_enum! {
+    /// Shared or distinct characteristics within one set of targets (CR 601.2c).
+    TargetGroup {
+        /// A common card type, including nonpermanent types.
+        SharedCardType => "SHARED_CARD_TYPE",
+        /// A common permanent card type.
+        SharedPermanentType => "SHARED_PERMANENT_TYPE",
+        /// A common creature type.
+        SharedCreatureType => "SHARED_CREATURE_TYPE",
+        /// A common color. Colorless objects have none.
+        SharedColor => "SHARED_COLOR",
+        /// At least one name in common (CR 201.2a).
+        SharedName => "SHARED_NAME",
+        /// All have the same power.
+        EqualPower => "EQUAL_POWER",
+        /// All have the same toughness.
+        EqualToughness => "EQUAL_TOUGHNESS",
+        /// All have the same mana value.
+        EqualManaValue => "EQUAL_MANA_VALUE",
+        /// No two have the same mana value.
+        DifferentManaValues => "DIFFERENT_MANA_VALUES",
+    }
+}
+
+crate::expr::json::wire_enum! {
+    /// Numeric property to total across all selected targets (CR 601.2c).
+    TargetMetric {
+        /// Mana value (CR 202.3).
+        ManaValue => "MANA_VALUE",
+        /// Power, including negative values.
+        Power => "POWER",
+        /// Toughness, including negative values.
+        Toughness => "TOUGHNESS",
+    }
+}
+
+/// An inclusive cap on a sum of numeric characteristics.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct TargetTotal {
+    /// The property each object contributes.
+    pub metric: TargetMetric,
+    /// A nonnegative literal or X.
+    pub max: crate::expr::ValueExpressionAST,
+}
+
+impl FromJson for TargetTotal {
+    fn from_json(v: &Value) -> JResult<Self> {
+        let mut o = Obj::new(v, "target total")?;
+        let total = Self {
+            metric: TargetMetric::from_json(o.req("metric")?)?,
+            max: crate::expr::ValueExpressionAST::from_json(o.req("max")?)?,
+        };
+        o.finish()?;
+        Ok(total)
+    }
+}
+
 /// One target slot of a spell or ability (REQ-DSL-005): `{"slot","selector","min","max"}`, all
 /// required, `min <= max`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -231,11 +416,145 @@ pub struct TargetSlotAST {
     pub min: u32,
     /// Greatest number of targets.
     pub max: u32,
+    /// Derive the number of targets from X before making the choice.
+    pub x_bound: Option<XBound>,
+    /// Restrict all chosen cards in this slot to the same graveyard.
+    pub single_graveyard: Option<bool>,
+    /// One permanent per opponent (optional when min is zero).
+    pub per_opponent: Option<bool>,
+    /// Shared or distinct characteristics within the selected set.
+    pub group: Option<TargetGroup>,
+    /// Upper limit on the sum of one characteristic.
+    pub total: Option<TargetTotal>,
+    /// A relation to the preceding singleton slot (CR 115.3, 601.2c).
+    pub previous: Option<PreviousTarget>,
+    /// Explicit stack instance kind, including noncard abilities.
+    pub stack_kind: Option<StackTargetKind>,
+    /// Check the targets of the stack object itself (CR 115.9).
+    pub stack_targets: Option<StackTargets>,
+    /// Active only for this announcement of a spell's additional cost.
+    pub if_cost: Option<TargetCostCondition>,
 }
 
 impl TargetSlotAST {
-    /// Checks `min <= max`.
+    /// Does a selection require distinct groups instead of a common group?
+    #[must_use]
+    pub fn distinct_groups(&self) -> bool {
+        self.per_opponent == Some(true) || self.group == Some(TargetGroup::DifferentManaValues)
+    }
+
+    /// Whether a second slot can refer to this one (CR 115.3).
+    #[must_use]
+    pub fn is_anchor(&self) -> bool {
+        self.previous.is_none()
+            && self.min == 1
+            && self.max == 1
+            && self.x_bound.is_none()
+            && self.if_cost.is_none()
+            && self.per_opponent != Some(true)
+    }
+
+    /// Target bounds at announcement, including spells cast without an X
+    /// payment. Callers cap these bounds by candidates and divisions next.
+    #[must_use]
+    pub fn bounds(&self, x: Option<i64>) -> (u32, u32) {
+        let n = u32::try_from(x.unwrap_or_default().max(0)).unwrap_or(u32::MAX);
+        match self.x_bound {
+            Some(XBound::Exact) => (n, n),
+            Some(XBound::UpTo) => (0, n),
+            None => (self.min, self.max),
+        }
+    }
+
+    /// Checks the slot's structural bounds.
     fn check(&self) -> JResult<()> {
+        if self.x_bound.is_some() && (self.min != 0 || self.max != u32::MAX) {
+            return Err("xBound requires the full target range".into());
+        }
+        if self.stack_targets.is_some()
+            && !matches!(&self.selector, ObjectSelectorAST::Filter(f)
+            if f.zones.as_deref() == Some(&[crate::expr::Zone::Stack]) && f.count.is_none() && f.ordering.is_none())
+        {
+            return Err("stackTargets requires a stack-only selector".into());
+        }
+        if matches!(self.stack_targets, Some(StackTargets::Source(_)))
+            && !matches!(
+                self.stack_kind,
+                Some(
+                    StackTargetKind::Activated
+                        | StackTargetKind::Triggered
+                        | StackTargetKind::Ability
+                )
+            )
+        {
+            return Err("stackTargets.source requires an ability target".into());
+        }
+        if self.stack_kind.is_some() {
+            use crate::expr::{PredicateAST, Zone};
+            if !matches!(&self.selector,ObjectSelectorAST::Filter(f)
+                if f.zones.as_deref()==Some(&[Zone::Stack]) && f.count.is_none() && f.ordering.is_none()
+                && matches!(f.predicate.as_deref(),None|Some(PredicateAST::ControlledBy{..})))
+            {
+                return Err(
+                    "stackKind requires a stack-only selector with optional controller".into(),
+                );
+            }
+        }
+        if let Some(total) = &self.total {
+            use crate::expr::ValueExpressionAST as V;
+            if self.min != 0
+                || self.group.is_some()
+                || self.x_bound.is_some()
+                || !matches!(total.max, V::Literal(0..) | V::X)
+            {
+                return Err(
+                    "total needs an optional selection with an inclusive nonnegative or X cap"
+                        .into(),
+                );
+            }
+        }
+        if self.group.is_some() || self.total.is_some() {
+            use crate::expr::Zone;
+            if self.previous.is_some()
+                || self.per_opponent == Some(true)
+                || self.single_graveyard == Some(true)
+                || self.max < 2
+                || !matches!(&self.selector, ObjectSelectorAST::Filter(f)
+                    if matches!(f.zones.as_deref(), Some([Zone::Battlefield] | [Zone::Graveyard]))
+                    && f.count.is_none() && f.ordering.is_none())
+            {
+                return Err(
+                    "group or total needs a battlefield or graveyard set with no other group restriction"
+                        .into(),
+                );
+            }
+        }
+        if self.previous.is_some()
+            && (self.slot == 0
+                || self.x_bound.is_some()
+                || self.single_graveyard == Some(true)
+                || self.per_opponent == Some(true)
+                || self.if_cost.is_some() && self.previous != Some(PreviousTarget::Different))
+        {
+            return Err("previous needs fixed bounds and allows ifCost only for DIFFERENT".into());
+        }
+        if self.per_opponent == Some(true)
+            && (self.min > 1
+                || self.max != u32::MAX
+                || self.x_bound.is_some()
+                || self.single_graveyard == Some(true)
+                || self.stack_kind.is_some()
+                || !matches!(&self.selector,
+                    ObjectSelectorAST::Filter(f) if f.zones.as_deref()==Some(&[crate::expr::Zone::Battlefield])))
+        {
+            return Err("perOpponent requires a battlefield filter and a zero or one minimum with an unbounded maximum".into());
+        }
+        if self.single_graveyard == Some(true)
+            && !matches!(&self.selector,
+            ObjectSelectorAST::Filter(f) if f.zones.as_deref()==Some(&[crate::expr::Zone::Graveyard]))
+        {
+            return Err("singleGraveyard requires a graveyard-only target selector".into());
+        }
         if self.min > self.max {
             Err(format!(
                 "target slot {}: min {} is greater than max {}",
@@ -251,6 +570,27 @@ impl FromJson for TargetSlotAST {
     fn from_json(v: &Value) -> JResult<Self> {
         let mut o = Obj::new(v, "target slot")?;
         let out = TargetSlotAST {
+            x_bound: o.opt("xBound")?.map(XBound::from_json).transpose()?,
+            single_graveyard: opt_bool(&mut o, "singleGraveyard")?,
+            per_opponent: opt_bool(&mut o, "perOpponent")?,
+            group: o.opt("group")?.map(TargetGroup::from_json).transpose()?,
+            total: o.opt("total")?.map(TargetTotal::from_json).transpose()?,
+            previous: o
+                .opt("previous")?
+                .map(PreviousTarget::from_json)
+                .transpose()?,
+            if_cost: o
+                .opt("ifCost")?
+                .map(TargetCostCondition::from_json)
+                .transpose()?,
+            stack_targets: o
+                .opt("stackTargets")?
+                .map(StackTargets::from_json)
+                .transpose()?,
+            stack_kind: o
+                .opt("stackKind")?
+                .map(StackTargetKind::from_json)
+                .transpose()?,
             slot: u32_of(o.req("slot")?, "slot")?,
             selector: ObjectSelectorAST::from_json(o.req("selector")?)?,
             min: u32_of(o.req("min")?, "min")?,
@@ -267,6 +607,15 @@ impl Members for TargetSlotAST {
         ser_check(self.check())?;
         m.serialize_entry("slot", &self.slot)?;
         m.serialize_entry("selector", &self.selector)?;
+        put_opt(m, "xBound", self.x_bound.as_ref())?;
+        put_opt(m, "singleGraveyard", self.single_graveyard.as_ref())?;
+        put_opt(m, "perOpponent", self.per_opponent.as_ref())?;
+        put_opt(m, "group", self.group.as_ref())?;
+        put_opt(m, "total", self.total.as_ref())?;
+        put_opt(m, "previous", self.previous.as_ref())?;
+        put_opt(m, "stackKind", self.stack_kind.as_ref())?;
+        put_opt(m, "stackTargets", self.stack_targets.as_ref())?;
+        put_opt(m, "ifCost", self.if_cost.as_ref())?;
         m.serialize_entry("min", &self.min)?;
         m.serialize_entry("max", &self.max)
     }
@@ -282,8 +631,11 @@ impl Serialize for TargetSlotAST {
 pub(crate) fn check_targets(targets: &[TargetSlotAST]) -> JResult<()> {
     check_non_empty(targets, "targets")?;
     let mut seen = BTreeSet::new();
-    for t in targets {
+    for (i, t) in targets.iter().enumerate() {
         t.check()?;
+        if t.previous.is_some() && (i == 0 || !targets[i - 1].is_anchor()) {
+            return Err("previous requires a preceding unconditional singleton slot".into());
+        }
         if !seen.insert(t.slot) {
             return Err(format!("target slot {} is listed twice", t.slot));
         }
@@ -334,7 +686,12 @@ impl FromJson for ModeAST {
             id: free_str(o.req("id")?, "mode id")?,
             cost: o
                 .opt("cost")?
-                .map(|v| super::cost::costs_from(v, "mode cost"))
+                .map(|v| {
+                    super::cost::costs_from(v, "mode cost").and_then(|costs| {
+                        super::CostAST::ordinary(&costs, "mode cost")?;
+                        Ok(costs)
+                    })
+                })
                 .transpose()?,
             targets: opt_targets(&mut o)?,
             effect: vec_of(o.req("effect")?, "effect", false)?,
@@ -349,7 +706,7 @@ impl Members for ModeAST {
         ser_check(check_free_str(&self.id, "mode id"))?;
         m.serialize_entry("id", &self.id)?;
         if let Some(cost) = &self.cost {
-            ser_check(check_non_empty(cost, "mode cost"))?;
+            ser_check(super::CostAST::ordinary(cost, "mode cost"))?;
             m.serialize_entry("cost", cost)?;
         }
         put_targets(m, self.targets.as_ref())?;
@@ -363,14 +720,66 @@ impl Serialize for ModeAST {
     }
 }
 
+crate::expr::json::wire_enum! {
+    /// How often each mode of a triggered ability can be chosen.
+    ModePeriod {
+        /// Once per turn for this instance of the source.
+        Turn => "TURN",
+        /// Once during this instance of the source's existence.
+        Object => "OBJECT",
+    }
+}
+
+/// Replacement mode bounds checked while a spell is announced, before
+/// targets and costs are chosen (CR 601.2b).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModeBounds {
+    /// Condition evaluated against the caster.
+    pub when: crate::expr::PredicateAST,
+    /// Least number of modes chosen if the condition holds.
+    pub min: u32,
+    /// Greatest number of modes chosen if the condition holds.
+    pub max: u32,
+}
+
+impl FromJson for ModeBounds {
+    fn from_json(v: &Value) -> JResult<Self> {
+        let mut o = Obj::new(v, "conditional mode bounds")?;
+        let out = Self {
+            when: crate::expr::PredicateAST::from_json(o.req("when")?)?,
+            min: u32_of(o.req("min")?, "min")?,
+            max: u32_of(o.req("max")?, "max")?,
+        };
+        o.finish()?;
+        Ok(out)
+    }
+}
+
+impl Serialize for ModeBounds {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let mut m = s.serialize_map(Some(3))?;
+        m.serialize_entry("when", &self.when)?;
+        m.serialize_entry("min", &self.min)?;
+        m.serialize_entry("max", &self.max)?;
+        m.end()
+    }
+}
+
 /// The modes of a modal spell or ability (REQ-DSL-005): `{"min","max","modes"}`, all required;
-/// modes non-empty with distinct ids; `min <= max <= modes.len()`.
+/// modes non-empty with distinct ids. Repetition can allow more
+/// selections than there are distinct printed modes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModeSetAST {
     /// Least number of modes chosen.
     pub min: u32,
     /// Greatest number of modes chosen.
     pub max: u32,
+    /// Once per mode, per source, per period. Only on triggered abilities.
+    pub once_per: Option<ModePeriod>,
+    /// Alternate bounds for a spell if the announcement condition holds.
+    pub conditional: Option<ModeBounds>,
+    /// Each selection is an independent occurrence (CR 700.2d).
+    pub repeats_allowed: Option<bool>,
     /// The modes, in printed order.
     pub modes: Vec<ModeAST>,
 }
@@ -392,7 +801,32 @@ impl ModeSetAST {
                 self.min, self.max
             ));
         }
-        if u64::from(self.max) > self.modes.len() as u64 {
+        if let Some(bounds) = &self.conditional
+            && (bounds.min > bounds.max
+                || u64::from(bounds.max) > self.modes.len() as u64
+                || self.once_per.is_some())
+        {
+            return Err("invalid conditional mode bounds".into());
+        }
+        if self.repeats_allowed == Some(true) {
+            if self.max > 4096 || self.once_per.is_some() || self.conditional.is_some() {
+                return Err("invalid repeated mode bounds".into());
+            }
+            let highest = self
+                .modes
+                .iter()
+                .flat_map(|mode| mode.targets.iter().flatten())
+                .map(|s| s.slot)
+                .max()
+                .unwrap_or(0);
+            if highest
+                .checked_add(1)
+                .and_then(|n| n.checked_mul(self.max))
+                .is_none()
+            {
+                return Err("repeated mode target slot range overflows".into());
+            }
+        } else if u64::from(self.max) > self.modes.len() as u64 {
             return Err(format!(
                 "mode set: max {} exceeds the {} modes",
                 self.max,
@@ -409,6 +843,12 @@ impl FromJson for ModeSetAST {
         let out = ModeSetAST {
             min: u32_of(o.req("min")?, "min")?,
             max: u32_of(o.req("max")?, "max")?,
+            repeats_allowed: opt_bool(&mut o, "repeatsAllowed")?,
+            once_per: o.opt("oncePer")?.map(ModePeriod::from_json).transpose()?,
+            conditional: o
+                .opt("conditional")?
+                .map(ModeBounds::from_json)
+                .transpose()?,
             modes: vec_of(o.req("modes")?, "modes", true)?,
         };
         o.finish()?;
@@ -422,6 +862,9 @@ impl Members for ModeSetAST {
         ser_check(self.check())?;
         m.serialize_entry("min", &self.min)?;
         m.serialize_entry("max", &self.max)?;
+        put_opt(m, "oncePer", self.once_per.as_ref())?;
+        put_opt(m, "conditional", self.conditional.as_ref())?;
+        put_opt(m, "repeatsAllowed", self.repeats_allowed.as_ref())?;
         m.serialize_entry("modes", &self.modes)
     }
 }
@@ -432,4 +875,4 @@ impl Serialize for ModeSetAST {
     }
 }
 
-deserialize_via_from_json!(TargetSlotAST, ModeAST, ModeSetAST);
+deserialize_via_from_json!(StackTargets, TargetSlotAST, ModeAST, ModeSetAST);

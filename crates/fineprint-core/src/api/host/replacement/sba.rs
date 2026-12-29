@@ -254,6 +254,9 @@ impl World {
         i: &Instruction,
     ) -> Option<(bool, Vec<GameEvent>)> {
         let Instruction::Move {
+            attached_to: None,
+            entry_counters: None,
+            attacking: None | Some(false),
             objects,
             to_zone,
             position,

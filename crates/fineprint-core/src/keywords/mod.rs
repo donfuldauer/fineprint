@@ -157,6 +157,8 @@ pub enum ParamKind {
     Flag,
     /// A non-negative JSON integer.
     Count,
+    /// A typed generic activation price adjustment (REQ-DSL-007).
+    ActivationPrice,
     /// A `PlayerSelectorAST` (keyword actions, REQ-DSL-014).
     Player,
     /// A non-empty JSON string naming a form or a kind (keyword actions, REQ-DSL-014).

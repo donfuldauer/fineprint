@@ -346,7 +346,7 @@ fn apply_off_board_cdas(layer: Layer, cdas: &mut OffBoardCdas, slots: &mut Slots
                 if *at == layer
                     && let CdaPart::Fixed(m) = part
                 {
-                    apply_effect(&mut slot.scratch.state, &mut slot.scratch.pt, m);
+                    apply_effect(&mut slot.scratch.state, &mut slot.scratch.pt, m, None);
                     cda.started = true;
                 }
             }

@@ -121,6 +121,16 @@ pub struct TargetSlotSpec {
     pub max: u64,
     /// The candidates matching the target predicate, before targeting prohibitions.
     pub candidates: Vec<ChoiceTarget>,
+    /// Optional partition of legal choices, before targeting prohibitions.
+    pub groups: Vec<Vec<ChoiceTarget>>,
+    /// Require at most one selection from each group instead of one
+    /// common group for all selections.
+    pub distinct_groups: bool,
+    /// Joint property or limit before filtering candidates.
+    pub constraint: Option<crate::choice::TargetConstraint>,
+    /// The required relation to the preceding selection. Ownership
+    /// and control groups start with their player, then the objects.
+    pub previous: Option<fineprint_dsl::ability::PreviousTarget>,
 }
 
 /// The fully specified proposal of steps 2-4 (CR 601.2b-601.2d).
@@ -517,6 +527,10 @@ fn run<S: CastState>(
             .into());
         }
         slots.push(TargetSlot {
+            distinct_groups: false,
+            constraint: None,
+            previous: None,
+            groups: Vec::new(),
             min: slot.min,
             max: slot.max.min(usize_to_u64(legal.len())),
             legal,
@@ -526,6 +540,16 @@ fn run<S: CastState>(
     let targets = if slots.is_empty() {
         Vec::new()
     } else {
+        if slots.iter().any(|slot| slot.previous.is_some())
+            && TargetSlot::minimum_answer(&slots).is_none()
+        {
+            return Ok(Err((
+                CastStep::Targets,
+                StopReason::MissingTarget {
+                    slot: slots.iter().position(|s| s.previous.is_some()).unwrap_or(0),
+                },
+            )));
+        }
         ask_targets(ctx, req, stack_object, slots)?
     };
 
@@ -1212,10 +1236,8 @@ fn ask_targets(
 ) -> Result<Vec<Vec<ChoiceTarget>>, Interrupt> {
     let min = slots.iter().fold(0u64, |acc, s| acc.saturating_add(s.min));
     let max = slots.iter().fold(0u64, |acc, s| acc.saturating_add(s.max));
-    let default: Vec<Vec<ChoiceTarget>> = slots
-        .iter()
-        .map(|s| s.legal.iter().take(u64_to_usize(s.min)).copied().collect())
-        .collect();
+    let default = TargetSlot::minimum_answer(&slots)
+        .ok_or_else(|| DefinitionError::new("no compatible target selection".to_owned()))?;
     let options = if target_answers_capped(&slots) < ENUMERATION_LIMIT {
         let all: BTreeSet<ChoiceTarget> =
             slots.iter().flat_map(|s| s.legal.iter().copied()).collect();
@@ -1360,10 +1382,6 @@ fn txn_error(e: crate::txn::TxnError) -> Interrupt {
 
 fn usize_to_u64(n: usize) -> u64 {
     u64::try_from(n).unwrap_or(u64::MAX)
-}
-
-fn u64_to_usize(n: u64) -> usize {
-    usize::try_from(n).unwrap_or(usize::MAX)
 }
 
 fn u32_to_usize(n: u32) -> usize {

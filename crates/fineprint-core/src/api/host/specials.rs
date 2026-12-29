@@ -19,6 +19,7 @@ pub(super) struct Route {
     route_kind: String,
     costs: Vec<CostAST>,
     pub(super) mega: bool,
+    pub(super) end_group: Option<fineprint_base::ids::Timestamp>,
     pub(super) counters: Option<i64>,
 }
 
@@ -28,6 +29,7 @@ impl Route {
             route_kind: route_kind.into(),
             costs: vec![CostAST::PayMana { mana }],
             mega: false,
+            end_group: None,
             counters: None,
         }
     }
@@ -55,7 +57,43 @@ impl Route {
 }
 
 impl World {
+    // CR 116.2c, 611.2a, 613.7b. The resolving controller, not
+    // necessarily the current controller of the source, may end this
+    // group. Multiple resolutions offer independent choices.
+    pub(super) fn end_routes(&self, p: PlayerId) -> impl Iterator<Item = (ObjectId, Route)> + '_ {
+        use crate::layers::{Affected, EffectOrigin, LayerModification};
+        self.game
+            .effects()
+            .iter()
+            .filter_map(move |(effect, entry)| {
+                let LayerModification::RemoveAbility {
+                    end_cost: Some(cost),
+                    ..
+                } = &entry.modification
+                else {
+                    return None;
+                };
+                let id = entry.source?;
+                if entry.origin != EffectOrigin::Resolved
+                    || entry.controller != p
+                    || !matches!(&entry.affected, Affected::Objects(ids) if ids.contains(&id))
+                    || self.permanents.get(id).is_none()
+                {
+                    return None;
+                }
+                let mut route = Route::mana(&format!("END_EFFECT.{}", effect.get()), cost.clone());
+                route.end_group = Some(entry.timestamp);
+                Some((id, route))
+            })
+    }
+
     fn action_routes(&self, p: PlayerId, id: ObjectId, kind: &str) -> Vec<Route> {
+        if kind == "END_EFFECT" {
+            return self
+                .end_routes(p)
+                .filter_map(|(object, route)| (id == object).then_some(route))
+                .collect();
+        }
         if kind == "COMPANION" && self.can_take_companion(p, id) {
             return ManaCostDSL::parse("{3}")
                 .ok()
@@ -169,6 +207,7 @@ impl World {
             routes.push(Route {
                 route_kind: k.keyword.clone(),
                 costs,
+                end_group: None,
                 mega: k.keyword == "MORPH" && params.get("megamorph").is_some_and(|v| v == true),
                 counters,
             });
@@ -226,7 +265,12 @@ impl World {
                 chooser: p,
                 choice_type: ChoiceType::ChooseModes,
                 reason: ChoiceReason {
-                    cr: "CR 116.2b".into(),
+                    cr: if kind == "END_EFFECT" {
+                        "CR 116.2c"
+                    } else {
+                        "CR 116.2b"
+                    }
+                    .into(),
                     source: Some(id),
                 },
                 min: 1,

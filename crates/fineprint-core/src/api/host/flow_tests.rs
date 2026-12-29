@@ -24,8 +24,10 @@ fn gain() -> Instruction {
 fn req_api_002_nested_may_replays_once_per_iteration() {
     let (w, id) = world(3, 0);
     let repeat = Instruction::Repeat {
+        with_x: None,
         times: ValueExpressionAST::Literal(2),
         body: vec![Instruction::May {
+            bind: None,
             player: PlayerSelectorAST::Ref(ReferenceAST::Controller),
             body: vec![gain()],
         }],
@@ -91,6 +93,7 @@ fn req_event_002_delayed_and_reflexive_snapshots_outlive_source() {
     with_choices(w, |w, c| {
         let ctx = environment::context(P1, id);
         let delayed = Instruction::CreateDelayedTrigger {
+            targets: None,
             trigger: serde_json::from_value(
                 json!({"mode":"PHASE_STEP","step":"UPKEEP","whose":{"ref":"CONTROLLER"}}),
             )
@@ -98,9 +101,13 @@ fn req_event_002_delayed_and_reflexive_snapshots_outlive_source() {
             effect: vec![gain()],
             captures: None,
             one_shot: true,
+            this_turn: None,
+            duration: None,
         };
         w.instruction(c, &ctx, &delayed).expect("delayed");
         let reflexive = Instruction::ReflexiveTrigger {
+            payment: None,
+            targets: None,
             if_action_taken: vec![gain()],
             effect: vec![gain()],
         };
@@ -148,6 +155,7 @@ fn req_loop_001_nested_budget_leaves_out_the_rest_without_a_pause() {
             crate::loops::LoopConfig::new(2).expect("budget"),
         ));
         let repeat = Instruction::Repeat {
+            with_x: None,
             times: ValueExpressionAST::Literal(2),
             body: vec![gain()],
         };
@@ -197,9 +205,13 @@ fn req_event_002_reflexive_counts_performed_optional_actions() {
     for (answer, count) in [(ChoiceResponse::No, 0), (ChoiceResponse::Yes, 2)] {
         let (w, id) = world(3, 0);
         let action = Instruction::ReflexiveTrigger {
+            payment: None,
+            targets: None,
             if_action_taken: vec![Instruction::May {
+                bind: None,
                 player: PlayerSelectorAST::Ref(ReferenceAST::Controller),
                 body: vec![Instruction::Repeat {
+                    with_x: None,
                     times: ValueExpressionAST::Literal(2),
                     body: vec![gain()],
                 }],
@@ -278,8 +290,10 @@ fn req_loop_001_replayed_may_counts_each_instruction_once() {
     for n in [2, 3] {
         let (w, id) = world(3, 0);
         let repeat = Instruction::Repeat {
+            with_x: None,
             times: ValueExpressionAST::Literal(n),
             body: vec![Instruction::May {
+                bind: None,
                 player: PlayerSelectorAST::Ref(ReferenceAST::Controller),
                 body: vec![gain()],
             }],

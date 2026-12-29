@@ -1415,6 +1415,10 @@ fn req_net_003_validate_other_types() {
     let legal = vec![ChoiceTarget::Player(p(2)), ChoiceTarget::Object(o(4))];
     t.payload = ChoicePayload::ChooseTargets {
         slots: vec![TargetSlot {
+            distinct_groups: false,
+            constraint: None,
+            previous: None,
+            groups: Vec::new(),
             min: 1,
             max: 1,
             legal: legal.clone(),
@@ -1433,6 +1437,10 @@ fn req_net_003_validate_other_types() {
     let mut keep = t.clone();
     keep.payload = ChoicePayload::ChooseTargets {
         slots: vec![TargetSlot {
+            distinct_groups: false,
+            constraint: None,
+            previous: None,
+            groups: Vec::new(),
             min: 1,
             max: 2,
             legal,
@@ -2934,4 +2942,162 @@ fn req_fmt_003_departure_substitute_chooser() {
             assert_eq!(pending.chooser, p(3));
         }
     }
+}
+
+/// REQ-NET-003. Grouping is per slot, including retargeted copies.
+/// Neither forbidden candidates nor choices from a different group leak.
+#[test]
+fn req_net_003_grouped_targets() {
+    let [a, b, c, d, e] = [2, 3, 4, 5, 6].map(|n| ChoiceTarget::Object(o(n)));
+    let raw = TargetSlot {
+        min: 2,
+        max: 5,
+        legal: vec![a, b, c, d],
+        current: vec![],
+        distinct_groups: false,
+        constraint: None,
+        previous: None,
+        groups: vec![vec![b, d], vec![c, a], vec![e]],
+    };
+    let mut slot = raw.constrain();
+    assert_eq!(slot.minimum_targets(), vec![a, c]);
+    assert_eq!(slot.max, 2);
+    assert_eq!(slot.groups, vec![vec![a, c], vec![b, d]]);
+    let encoded = encode_to_vec(&slot);
+    let mut plain = slot.clone();
+    plain.groups.clear();
+    let mut bytes = encode_to_vec(&plain.min);
+    bytes.extend(encode_to_vec(&plain.max));
+    bytes.extend(encode_to_vec(&plain.legal));
+    bytes.extend(encode_to_vec(&plain.current));
+    assert_eq!(encode_to_vec(&plain), bytes);
+    assert_ne!(encoded, bytes);
+    slot.legal.retain(|t| *t != b);
+    slot.current = vec![b, d];
+    let mut ask = manual(
+        ChoiceType::ChooseTargets,
+        payload_for(ChoiceType::ChooseTargets),
+        ChoiceResponse::PassPriority,
+    );
+    ask.payload = ChoicePayload::ChooseTargets {
+        slots: vec![slot],
+        may_keep_illegal: true,
+    };
+    let answer = |pair| ChoiceResponse::SelectTargets {
+        targets: vec![pair],
+    };
+    assert_eq!(ask.validate(&answer(vec![b, d])), Ok(()));
+    assert_eq!(ask.validate(&answer(vec![a, c])), Ok(()));
+    reject(&ask, &answer(vec![a, b]));
+    reject(&ask, &answer(vec![d, e]));
+    reject(&ask, &answer(vec![b, b]));
+}
+
+/// REQ-NET-003, REQ-CAST-003. CR 115.7e. Validate the final pair,
+/// preserve legal timeout answers and never publish hidden options.
+#[test]
+fn req_net_003_previous_targets_validate_and_retarget_together() {
+    use fineprint_dsl::ability::PreviousTarget;
+    let [a, b, c] = [1, 2, 3].map(|id| ChoiceTarget::Object(o(id)));
+    let [first, second] = [1, 2].map(|n| ChoiceTarget::Player(p(n)));
+    let anchor = TargetSlot {
+        min: 1,
+        max: 1,
+        legal: vec![first, second],
+        current: vec![],
+        groups: vec![],
+        distinct_groups: false,
+        constraint: None,
+        previous: None,
+    };
+    let mut ask = manual(
+        ChoiceType::ChooseTargets,
+        payload_for(ChoiceType::ChooseTargets),
+        ChoiceResponse::PassPriority,
+    );
+    let answer = |x, y| ChoiceResponse::SelectTargets {
+        targets: vec![vec![x], vec![y]],
+    };
+    for link in [PreviousTarget::OwnedBy, PreviousTarget::ControlledBy] {
+        let follower = TargetSlot {
+            min: 1,
+            max: 1,
+            legal: vec![b],
+            current: vec![],
+            previous: Some(link),
+            groups: vec![vec![first, a, c], vec![second, b]],
+            distinct_groups: false,
+            constraint: None,
+        }
+        .constrain();
+        assert_eq!(follower.groups, vec![vec![second, b]]);
+        let mut slots = vec![anchor.clone(), follower];
+        assert_eq!(
+            TargetSlot::minimum_answer(&slots),
+            Some(vec![vec![second], vec![b]])
+        );
+        slots[0].current = vec![first];
+        slots[1].current = vec![a];
+        ask.payload = ChoicePayload::ChooseTargets {
+            slots,
+            may_keep_illegal: true,
+        };
+        assert!(ask.validate(&answer(first, a)).is_ok());
+        assert!(ask.validate(&answer(second, b)).is_ok());
+        reject(&ask, &answer(second, a));
+        reject(&ask, &answer(first, b));
+        reject(&ask, &answer(second, c));
+    }
+    let mut only = anchor.clone();
+    only.legal = vec![a];
+    let mut different = only.clone();
+    different.previous = Some(PreviousTarget::Different);
+    assert_ne!(encode_to_vec(&only), encode_to_vec(&different));
+    assert!(TargetSlot::minimum_answer(&[only.clone(), different.clone()]).is_none());
+    different.legal.push(b);
+    ask.payload = ChoicePayload::ChooseTargets {
+        slots: vec![only, different],
+        may_keep_illegal: false,
+    };
+    assert!(ask.validate(&answer(a, b)).is_ok());
+    reject(&ask, &answer(a, a));
+}
+
+/// REQ-CAST-001. CR 107.1b, 601.2c. The maximum applies to the
+/// selected set, including negative power. Never expose a filtered value.
+#[test]
+fn req_cast_001_target_totals_check_legal_combinations() {
+    use fineprint_dsl::ability::TargetMetric;
+    let [a, b, c, d] =
+        [1, 2, 3, 4].map(|n| ChoiceTarget::Object(fineprint_base::ids::ObjectId::new(n)));
+    let slot = TargetSlot {
+        min: 0,
+        max: 2,
+        legal: vec![a, b, c],
+        current: vec![],
+        groups: vec![],
+        distinct_groups: false,
+        previous: None,
+        constraint: Some(crate::choice::TargetConstraint::Total {
+            metric: TargetMetric::Power,
+            max: 3,
+            values: [(a, 5), (b, -2), (c, 3), (d, -4)].into_iter().collect(),
+        }),
+    }
+    .constrain();
+    assert!(slot.compatible(&[]));
+    assert!(slot.compatible(&[a, b]));
+    assert!(slot.compatible(&[b, c]));
+    assert!(!slot.compatible(&[a]));
+    assert!(!slot.compatible(&[a, c]));
+    assert!(!slot.compatible(&[d]));
+    let mut single = slot.clone();
+    single.max = 1;
+    assert_eq!(single.constrain().legal, [b, c]);
+    let mut over = slot;
+    if let Some(crate::choice::TargetConstraint::Total { values, max, .. }) = &mut over.constraint {
+        values.insert(a, i64::MAX);
+        *max = i64::MAX;
+    }
+    assert!(!over.compatible(&[a, c]));
 }

@@ -174,6 +174,12 @@ pub(super) enum ModificationWire {
     AddAbility(AbilityAST),
     RemoveAllAbilities,
     RemoveKeyword(String),
+    ForbidKeyword(String),
+    RemoveAbility {
+        ability_id: String,
+        #[serde(deserialize_with = "required")]
+        end_cost: Option<fineprint_dsl::mana::ManaCostDSL>,
+    },
     SetPt {
         #[serde(deserialize_with = "required")]
         power: Option<i64>,
@@ -185,6 +191,9 @@ pub(super) enum ModificationWire {
         toughness: i64,
     },
     SwitchPt,
+    SetSourceController,
+    RemoveCardTypes(BTreeSet<String>),
+    GrantScavengeAtManaCost,
 }
 
 /// [`Characteristics`].
@@ -253,6 +262,7 @@ pub(super) enum CopyExceptionWire {
     SetPower(ValueExpressionAST),
     SetToughness(ValueExpressionAST),
     NotCopied(CopiedWire),
+    RemoveSupertypes(BTreeSet<String>),
 }
 
 /// A [`CopiedCharacteristic`].
@@ -429,6 +439,7 @@ impl From<&CopyException> for CopyExceptionWire {
             CopyException::SetCardTypes(s) => CopyExceptionWire::SetCardTypes(s.clone()),
             CopyException::SetSubtypes(s) => CopyExceptionWire::SetSubtypes(s.clone()),
             CopyException::AddSupertypes(s) => CopyExceptionWire::AddSupertypes(s.clone()),
+            CopyException::RemoveSupertypes(s) => CopyExceptionWire::RemoveSupertypes(s.clone()),
             CopyException::AddCardTypes(s) => CopyExceptionWire::AddCardTypes(s.clone()),
             CopyException::AddSubtypes(s) => CopyExceptionWire::AddSubtypes(s.clone()),
             CopyException::SetPower(v) => CopyExceptionWire::SetPower(v.clone()),
@@ -449,6 +460,7 @@ impl From<CopyExceptionWire> for CopyException {
             CopyExceptionWire::SetCardTypes(s) => CopyException::SetCardTypes(s),
             CopyExceptionWire::SetSubtypes(s) => CopyException::SetSubtypes(s),
             CopyExceptionWire::AddSupertypes(s) => CopyException::AddSupertypes(s),
+            CopyExceptionWire::RemoveSupertypes(s) => CopyException::RemoveSupertypes(s),
             CopyExceptionWire::AddCardTypes(s) => CopyException::AddCardTypes(s),
             CopyExceptionWire::AddSubtypes(s) => CopyException::AddSubtypes(s),
             CopyExceptionWire::SetPower(v) => CopyException::SetPower(v),
@@ -514,11 +526,20 @@ fn modification_to_wire(m: &LayerModification) -> ModificationWire {
             subtypes: subtypes.clone(),
         },
         LayerModification::RemoveSubtypes(s) => ModificationWire::RemoveSubtypes(s.clone()),
+        LayerModification::RemoveCardTypes(s) => ModificationWire::RemoveCardTypes(s.clone()),
         LayerModification::SetColors(c) => ModificationWire::SetColors(*c),
         LayerModification::AddColors(c) => ModificationWire::AddColors(*c),
         LayerModification::AddAbility(a) => ModificationWire::AddAbility(a.clone()),
         LayerModification::RemoveAllAbilities => ModificationWire::RemoveAllAbilities,
+        LayerModification::RemoveAbility {
+            ability_id,
+            end_cost,
+        } => ModificationWire::RemoveAbility {
+            ability_id: ability_id.clone(),
+            end_cost: end_cost.clone(),
+        },
         LayerModification::RemoveKeyword(k) => ModificationWire::RemoveKeyword(k.clone()),
+        LayerModification::ForbidKeyword(k) => ModificationWire::ForbidKeyword(k.clone()),
         LayerModification::SetPt { power, toughness } => ModificationWire::SetPt {
             power: *power,
             toughness: *toughness,
@@ -528,6 +549,8 @@ fn modification_to_wire(m: &LayerModification) -> ModificationWire {
             toughness: *toughness,
         },
         LayerModification::SwitchPt => ModificationWire::SwitchPt,
+        LayerModification::GrantScavengeAtManaCost => ModificationWire::GrantScavengeAtManaCost,
+        LayerModification::SetSourceController => ModificationWire::SetSourceController,
     }
 }
 
@@ -736,11 +759,20 @@ fn modification_from_wire(m: ModificationWire) -> Result<LayerModification, Stat
             subtypes,
         },
         ModificationWire::RemoveSubtypes(s) => LayerModification::RemoveSubtypes(s),
+        ModificationWire::RemoveCardTypes(s) => LayerModification::RemoveCardTypes(s),
         ModificationWire::SetColors(c) => LayerModification::SetColors(c),
         ModificationWire::AddColors(c) => LayerModification::AddColors(c),
         ModificationWire::AddAbility(a) => LayerModification::AddAbility(a),
         ModificationWire::RemoveAllAbilities => LayerModification::RemoveAllAbilities,
+        ModificationWire::RemoveAbility {
+            ability_id,
+            end_cost,
+        } => LayerModification::RemoveAbility {
+            ability_id,
+            end_cost,
+        },
         ModificationWire::RemoveKeyword(k) => LayerModification::RemoveKeyword(k),
+        ModificationWire::ForbidKeyword(k) => LayerModification::ForbidKeyword(k),
         ModificationWire::SetPt { power, toughness } => {
             LayerModification::SetPt { power, toughness }
         }
@@ -748,6 +780,8 @@ fn modification_from_wire(m: ModificationWire) -> Result<LayerModification, Stat
             LayerModification::ModifyPt { power, toughness }
         }
         ModificationWire::SwitchPt => LayerModification::SwitchPt,
+        ModificationWire::GrantScavengeAtManaCost => LayerModification::GrantScavengeAtManaCost,
+        ModificationWire::SetSourceController => LayerModification::SetSourceController,
     })
 }
 

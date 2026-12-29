@@ -352,6 +352,7 @@ fn create(cards: &[CardDefinitionDSL]) -> (RulesEngine, MatchSessionId) {
         count: 5,
     });
     let deck = DeckSubmission {
+        sticker_sheets: Vec::new(),
         command_zone: vec![],
         main: main.collect(),
         sideboard: vec![],
@@ -1235,6 +1236,7 @@ fn values(p: &crate::keywords::ParamSpec) -> Vec<Value> {
         K::Selector => vec![json!({"ref":"SELF"}), creature],
         K::Flag => vec![json!(true)],
         K::Count => vec![json!(1)],
+        K::ActivationPrice => vec![json!({"op":"REDUCE","amount":{"LITERAL":1}})],
         K::Player => vec![json!({"ref":"CONTROLLER"})],
         K::Name => vec![json!("x"), json!("LIFE"), json!("POWER")],
         K::Duration => vec![json!({"kind":"UNTIL_END_OF_TURN"})],
@@ -1965,6 +1967,7 @@ fn cast(abilities: Value, text: Value, alternative: bool, attack: bool) -> (Vec<
         count,
     });
     let deck = DeckSubmission {
+        sticker_sheets: Vec::new(),
         command_zone: vec![],
         main: main.into(),
         sideboard: vec![],

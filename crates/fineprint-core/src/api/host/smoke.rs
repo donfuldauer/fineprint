@@ -298,6 +298,15 @@ impl World {
             has_intervening_if: false,
         });
         let slot = TargetSlotAST {
+            x_bound: None,
+            single_graveyard: None,
+            per_opponent: None,
+            group: None,
+            total: None,
+            previous: None,
+            stack_kind: None,
+            stack_targets: None,
+            if_cost: None,
             slot: 0,
             min: 1,
             max: 1,

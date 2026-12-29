@@ -62,12 +62,70 @@ pub use self::native::{ManaProduction, NativeEffectAST};
 use self::util::{check_opaque_map, opaque_map, put_opt};
 
 wire_enum! {
+    /// CR 123.1. Which printed stickers a placement may use.
+    StickerKind {
+        /// A name sticker.
+        Name => "NAME",
+        /// An art sticker.
+        Art => "ART",
+        /// An ability sticker.
+        Ability => "ABILITY",
+        /// A power and toughness sticker.
+        PowerToughness => "POWER_TOUGHNESS",
+    }
+}
+
+wire_enum! {
+    /// The caster's choices during resolution (CR 608.2g).
+    CastOffer {
+        /// Decline or cast one spell.
+        One => "ONE",
+        /// Choose and cast one at a time in any order, or stop.
+        Any => "ANY",
+    }
+}
+
+wire_enum! {
+    /// CR 118.14, 609.4b. How mana can be spent for one spell.
+    SpendAs {
+        /// Colored requirements may use any mana type.
+        AnyColor => "ANY_COLOR",
+        /// Colored and colorless requirements may use any mana type.
+        AnyType => "ANY_TYPE",
+    }
+}
+
+wire_enum! {
     /// Where in a library an object goes (REQ-DSL-010): `TOP` or `BOTTOM`.
     Position {
         /// `TOP`.
         Top => "TOP",
         /// `BOTTOM`.
         Bottom => "BOTTOM",
+    }
+}
+
+wire_enum! {
+    /// A direct destination for a countered spell instead of its owner's graveyard.
+    CounterDestination {
+        /// Exile.
+        Exile => "EXILE",
+        /// Owner's hand.
+        Hand => "HAND",
+        /// Top of the owner's library.
+        LibraryTop => "LIBRARY_TOP",
+        /// Bottom of the owner's library.
+        LibraryBottom => "LIBRARY_BOTTOM",
+    }
+}
+
+wire_enum! {
+    /// Which random procedure the resolving player performs.
+    TrialAction {
+        /// Roll a numerical die (CR 706).
+        RollDie => "ROLL_DIE",
+        /// Call and flip a coin (CR 705).
+        FlipCoin => "FLIP_COIN",
     }
 }
 
@@ -310,7 +368,7 @@ fn instr_list(v: &Value, what: &str) -> JResult<Vec<Instruction>> {
 // ---------------------------------------------------------------------------------------------
 // Instruction
 
-/// One effect instruction (REQ-DSL-010, SRS §14.4.5): a closed set of 72 operations, one
+/// One effect instruction (REQ-DSL-010, SRS §14.4.5): a closed set of 87 operations, one
 /// variant per `op` (see [`Instruction::NAMES`]). The set grows only by a DSL minor version.
 /// Every instruction that involves a decision carries an optional `choice` ([`ChoiceSpec`],
 /// REQ-DSL-011).
@@ -341,8 +399,14 @@ pub enum Instruction {
         choice: Option<ChoiceSpec>,
     },
     /// `MOVE{objects, toZone, position?, faceDown?, tapped?, underControlOf?, transformed?,
-    /// choice?}`.
+    /// entryCounters?, attacking?, attachedTo?, choice?}`.
     Move {
+        /// One specified permanent for the attachment on entry (JSON `attachedTo`).
+        attached_to: Option<ObjectSelectorAST>,
+        /// Additional counters on entry, by nonempty kind (JSON `entryCounters`).
+        entry_counters: Option<BTreeMap<String, ValueExpressionAST>>,
+        /// Enter attacking without being declared as an attacker (CR 508.4).
+        attacking: Option<bool>,
         /// What moves.
         objects: ObjectSelectorAST,
         /// Destination zone (JSON `toZone`).
@@ -360,8 +424,26 @@ pub enum Instruction {
         /// The decision.
         choice: Option<ChoiceSpec>,
     },
-    /// `SEARCH_LIBRARY{player, selector, count, toZone, position?, choice?}`.
+    /// `SEARCH_LIBRARY{player, selector, count, toZone, position?, choice?, tapped?, reveal?, shuffleFirst?, includeGraveyard?, includeHand?}`.
     SearchLibrary {
+        /// Require pairwise disjoint nonempty names (CR 201.2b).
+        different_names: Option<bool>,
+        /// Move one found card to toZone, the other found cards here.
+        remainder_zone: Option<Zone>,
+        /// Who decides which single card goes to toZone after revealing.
+        split_chooser: Option<PlayerSelectorAST>,
+        /// Shuffle the rest before putting the found cards on top (CR 701.24b).
+        shuffle_first: Option<bool>,
+        /// Include matching cards in that player's graveyard in the same decision.
+        include_graveyard: Option<bool>,
+        /// Also include that player's hand in the same hidden search (CR 701.23b).
+        include_hand: Option<bool>,
+        /// Controller of the objects entering the battlefield (CR 110.2a).
+        under_control_of: Option<PlayerSelectorAST>,
+        /// Whether the found permanents enter tapped.
+        tapped: Option<bool>,
+        /// Whether the chosen cards are revealed to all players.
+        reveal: Option<bool>,
         /// Who searches.
         player: PlayerSelectorAST,
         /// What may be found.
@@ -414,8 +496,10 @@ pub enum Instruction {
         /// Exiled face down (JSON `faceDown`).
         face_down: Option<bool>,
     },
-    /// `PLAY_PERMISSION_GRANT{objects, duration, who, alsoAs?}`.
+    /// `PLAY_PERMISSION_GRANT{objects, duration, who, alsoAs?, exileOnGraveyard?}`.
     PlayPermissionGrant {
+        /// Replace stack-to-graveyard moves only for spells cast using this permission.
+        exile_on_graveyard: Option<bool>,
         /// What may be played.
         objects: ObjectSelectorAST,
         /// For how long.
@@ -435,6 +519,8 @@ pub enum Instruction {
         recipients: EventSubject,
         /// How much.
         amount: ValueExpressionAST,
+        /// Only this assignment cannot be prevented (CR 615.12).
+        unpreventable: Option<bool>,
         /// Divided as the controller chooses.
         divided: Option<bool>,
         /// The decision.
@@ -487,6 +573,17 @@ pub enum Instruction {
         amount: Option<ValueExpressionAST>,
         /// Combat damage only (JSON `combatOnly`).
         combat_only: Option<bool>,
+        /// Choose the damage source at resolution (CR 609.7a).
+        choose_source: Option<bool>,
+        /// Consume the prevention on the next matching damage event.
+        next_time: Option<bool>,
+        /// Recheck source and recipient group filters at damage time (CR 611.2c).
+        live_groups: Option<bool>,
+        /// Also protect the resolving controller alongside a live recipient group.
+        include_controller: Option<bool>,
+        /// CR 615.5. The resolving ability's controller gains the
+        /// amount actually prevented by this shield.
+        gain_prevented_life: Option<bool>,
     },
     /// `DESTROY{objects, noRegeneration?}`.
     Destroy {
@@ -506,13 +603,54 @@ pub enum Instruction {
         /// The decision.
         choice: Option<ChoiceSpec>,
     },
+    /// CR 701.12a,c. Exchange two players' life totals if both can change.
+    ExchangeLife {
+        /// One participant or the shared target slot.
+        first: PlayerSelectorAST,
+        /// The other participant or the same shared target slot.
+        second: PlayerSelectorAST,
+    },
+    /// CR 614.9. Change a damage recipient. No damage is prevented.
+    RedirectDamage {
+        /// Exactly one original recipient.
+        from: EventSubject,
+        /// Exactly one replacement recipient.
+        to: EventSubject,
+        /// Expiry of this redirection.
+        duration: DurationAST,
+        /// Total amount that can be redirected over its lifetime.
+        amount: Option<ValueExpressionAST>,
+    },
+    /// CR 506.4. Remove attackers or blockers without clearing damage.
+    RemoveFromCombat {
+        /// The selected permanents.
+        objects: ObjectSelectorAST,
+    },
+    /// CR 509.3c. Make unblocked attackers blocked without declaring a blocker.
+    BecomeBlocked {
+        /// The selected attackers.
+        objects: ObjectSelectorAST,
+    },
+    /// CR 123.3. The controller places one available sticker on an owned object.
+    PutSticker {
+        /// Eligible recipients from which to choose one.
+        objects: ObjectSelectorAST,
+        /// Restrict to this kind, or allow every kind if absent.
+        kind: Option<StickerKind>,
+    },
     /// `REGENERATE{objects}`.
     Regenerate {
         /// What gets a regeneration shield.
         objects: ObjectSelectorAST,
     },
-    /// `COUNTER_SPELL{objects, unless?}`.
+    /// Counter spells and, when specified, abilities on the stack.
     CounterSpell {
+        /// Also remove targeted activated or triggered abilities.
+        abilities: Option<bool>,
+        /// Countered spells go directly here instead of the graveyard.
+        destination: Option<CounterDestination>,
+        /// Computed generic mana payment, mutually exclusive with `unless`.
+        generic_unless: Option<ValueExpressionAST>,
         /// What is countered.
         objects: ObjectSelectorAST,
         /// "… unless its controller pays …" (non-empty when present).
@@ -520,8 +658,12 @@ pub enum Instruction {
     },
 
     // --- Counters and tokens ---
-    /// `PUT_COUNTERS{objects, kind, count}`.
+    /// `PUT_COUNTERS{objects, kind, count, divided?}`.
     PutCounters {
+        /// Remaining capacity limits this placement even after replacements.
+        maximum_total: Option<u32>,
+        /// Divide the total among recipients instead of giving it to each.
+        divided: Option<bool>,
         /// Where the counters go.
         objects: ObjectSelectorAST,
         /// Counter kind (STR).
@@ -565,6 +707,13 @@ pub enum Instruction {
         /// Created under this player's control.
         controller: Option<PlayerSelectorAST>,
     },
+    /// CR 114. Put a new emblem in the command zone for each recipient.
+    CreateEmblem {
+        /// The owner and controller of each new emblem.
+        player: PlayerSelectorAST,
+        /// The emblem's own abilities, active in the command zone.
+        abilities: Vec<crate::ability::AbilityAST>,
+    },
     /// `CREATE_PREDEFINED_TOKEN{kind, count?}`.
     CreatePredefinedToken {
         /// The predefined token kind (STR).
@@ -572,8 +721,10 @@ pub enum Instruction {
         /// How many (absent: one).
         count: Option<ValueExpressionAST>,
     },
-    /// `CREATE_COPY_TOKEN{of, except?}`.
+    /// `CREATE_COPY_TOKEN{of, count?, except?}`.
     CreateCopyToken {
+        /// Copies of each selected object (one when omitted).
+        count: Option<ValueExpressionAST>,
         /// What is copied.
         of: ObjectSelectorAST,
         /// Copy exceptions (a non-empty opaque object).
@@ -581,10 +732,12 @@ pub enum Instruction {
     },
     /// `POPULATE`.
     Populate,
-    /// `AMASS{n}`.
+    /// `AMASS{n,subtype?}` (CR 701.47a, 701.47d).
     Amass {
         /// The amount.
         n: ValueExpressionAST,
+        /// Canonical creature subtype. Defaults to Zombie when absent.
+        subtype: Option<String>,
     },
     /// `INCUBATE{n}`.
     Incubate {
@@ -593,12 +746,14 @@ pub enum Instruction {
     },
 
     // --- Stack ---
-    /// `COPY_SPELL_OR_ABILITY{objects, newTargets?}`.
+    /// `COPY_SPELL_OR_ABILITY{objects, newTargets?, copier?}`.
     CopySpellOrAbility {
         /// What is copied.
         objects: ObjectSelectorAST,
         /// "You may choose new targets" (JSON `newTargets`).
         new_targets: Option<bool>,
+        /// CR 707.10. Defaults to the controller of the instruction.
+        copier: Option<PlayerSelectorAST>,
     },
     /// `CHANGE_TARGETS{objects, choice?}`.
     ChangeTargets {
@@ -607,8 +762,20 @@ pub enum Instruction {
         /// The decision.
         choice: Option<ChoiceSpec>,
     },
-    /// `CAST_FROM{objects, withoutPaying?, altCost?, transformed?}`.
+    /// `CAST_FROM{objects, withoutPaying?, altCost?, transformed?, exileOnGraveyard?, spendAs?, offer?, spellFilter?, maxSpells?, maxManaValue?}`.
     CastFrom {
+        /// Maximum number of spells cast (JSON `maxSpells`).
+        max_spells: Option<ValueExpressionAST>,
+        /// Aggregate mana value limit (JSON `maxManaValue`).
+        max_mana_value: Option<ValueExpressionAST>,
+        /// Optional ordered casting choices (JSON `offer`).
+        offer: Option<CastOffer>,
+        /// Restrict prospective spell faces (JSON `spellFilter`).
+        spell_filter: Option<PredicateAST>,
+        /// Replace the resulting spell's trip from the stack to a graveyard with exile.
+        exile_on_graveyard: Option<bool>,
+        /// A spending permission limited to this cast (JSON `spendAs`).
+        spend_as: Option<SpendAs>,
         /// What may be cast.
         objects: ObjectSelectorAST,
         /// Without paying its mana cost (JSON `withoutPaying`).
@@ -694,6 +861,8 @@ pub enum Instruction {
         /// Who or what receives it.
         to: Option<EventSubject>,
     },
+    /// `CHAOS_ENSUES` for the current plane (CR 311.7).
+    ChaosEnsues,
     /// `VENTURE`.
     Venture,
     /// `RING_TEMPTS`.
@@ -776,8 +945,10 @@ pub enum Instruction {
     },
 
     // --- Delayed and reflexive triggers ---
-    /// `CREATE_DELAYED_TRIGGER{trigger, effect, captures?, oneShot}` (CR 603.7).
+    /// `CREATE_DELAYED_TRIGGER{trigger, effect, captures?, oneShot, targets?, thisTurn?, duration?}` (CR 603.7).
     CreateDelayedTrigger {
+        /// Targets chosen as this triggered ability goes onto the stack.
+        targets: Option<Vec<TargetSlotAST>>,
         /// When it triggers.
         trigger: Trigger,
         /// What it does (non-empty).
@@ -786,10 +957,19 @@ pub enum Instruction {
         captures: Option<BTreeMap<String, ObjectSelectorAST>>,
         /// Whether it triggers only once (JSON `oneShot`).
         one_shot: bool,
+        /// If true, expire before the next turn starts (JSON `thisTurn`).
+        this_turn: Option<bool>,
+        /// An explicit end of combat, cleanup, or next-turn boundary.
+        duration: Option<DurationAST>,
     },
-    /// `REFLEXIVE_TRIGGER{ifActionTaken, effect}` (CR 603.12).
+    /// `REFLEXIVE_TRIGGER{ifActionTaken|payment, effect, targets?}` (CR 603.12).
     ReflexiveTrigger {
-        /// The action whose performance triggers it (JSON `ifActionTaken`, non-empty).
+        /// Targets chosen as this triggered ability goes onto the stack.
+        targets: Option<Vec<TargetSlotAST>>,
+        /// An optional cost offered once. Non-empty and exclusive with `ifActionTaken`.
+        payment: Option<Vec<CostAST>>,
+        /// The actions whose performance triggers it (JSON `ifActionTaken`).
+        /// Empty internally, absent on the wire, only when `payment` is present.
         if_action_taken: Vec<Instruction>,
         /// What it does (non-empty).
         effect: Vec<Instruction>,
@@ -814,8 +994,10 @@ pub enum Instruction {
         /// Run per element (non-empty).
         body: Vec<Instruction>,
     },
-    /// `REPEAT{times, body}`.
+    /// `REPEAT{times, body, withX?}`.
     Repeat {
+        /// Evaluate once in the caller's context and use as X throughout the body.
+        with_x: Option<ValueExpressionAST>,
         /// How many times.
         times: ValueExpressionAST,
         /// Run each time (non-empty).
@@ -831,21 +1013,33 @@ pub enum Instruction {
         /// Run each time (non-empty).
         body: Vec<Instruction>,
     },
-    /// `MAY{player, body}`.
+    /// `MAY{player, bind?, body}`.
     May {
         /// Who decides.
         player: PlayerSelectorAST,
+        /// Collect independent decisions before running the body for those who agree.
+        bind: Option<String>,
         /// Run if they do (non-empty).
         body: Vec<Instruction>,
     },
-    /// `UNLESS{payer, cost, body}`: "\[A\] unless \[B\]" counts as mandatory for loop
+    /// `UNLESS{payer, cost, body, ifPaid?, mandatory?, unpaidBind?}`: "\[A\] unless \[B\]" counts as mandatory for loop
     /// detection only if no player chooses to pay B (CR 733.6).
     Unless {
-        /// Who may pay.
+        /// Attempt one required nonmana payment during resolution (CR 118.12).
+        mandatory: Option<bool>,
+        /// Ask each selected payer and bind all nonpayers to one shared body.
+        unpaid_bind: Option<String>,
+        /// Offer the cost in APNAP order until one player pays. Bind that player in ifPaid.
+        first_payer: Option<String>,
+        /// X defined by the payment instruction, scoped to this cost and either outcome.
+        cost_x: Option<ValueExpressionAST>,
+        /// Who pays.
         payer: PlayerSelectorAST,
         /// The cost (non-empty).
         cost: Vec<CostAST>,
-        /// Run unless the cost is paid (non-empty).
+        /// Run when the cost is paid (non-empty if present).
+        if_paid: Option<Vec<Instruction>>,
+        /// Run unless the cost is paid (non-empty unless `ifPaid` is present).
         body: Vec<Instruction>,
     },
     /// `CHOOSE_MODE{chooser, min, max, modes}`.
@@ -859,8 +1053,10 @@ pub enum Instruction {
         /// The modes (non-empty, distinct ids).
         modes: Vec<InstructionMode>,
     },
-    /// `VOTE{voters, choice, store}`.
+    /// `VOTE{voters, choice, store, controllerFirst?}`.
     Vote {
+        /// Begin with the controller instead of the active player (CR 701.38a).
+        controller_first: Option<bool>,
         /// Who votes.
         voters: PlayerSelectorAST,
         /// What each voter chooses.
@@ -878,6 +1074,112 @@ pub enum Instruction {
         source: RememberSource,
     },
 
+    /// `CHOOSE_FROM{choice, bind, body, pileChooser?}`. CR 608.2d. A single resolution
+    /// choice binds selected objects, one player or one chosen word.
+    ChooseFrom {
+        /// CR 101.4. Evaluate each player's choices before running the
+        /// body once with their combined selection. Local player binding.
+        each_chooser: Option<String>,
+        /// Additional selections per player, each using the same bounds.
+        also_choose: Option<Vec<ObjectSelectorAST>>,
+        /// Begin in the controller's seat instead of the active player's.
+        start_with_controller: Option<bool>,
+        /// A second player who chooses between the selected pile
+        /// and its complement (CR 700.3). With hidden true only
+        /// the selected subset becomes public before that decision.
+        pile_chooser: Option<PlayerSelectorAST>,
+        /// Bounded OBJECTS with SELECTOR candidates, one PLAYER from PLAYERS,
+        /// a bounded public NUMBER, or a public COLOR, CREATURE_TYPE or CARD_NAME decision.
+        choice: ChoiceSpec,
+        /// The variable bound to the selection for this body only.
+        bind: String,
+        /// Performed once, including when zero objects are chosen.
+        body: Vec<Instruction>,
+    },
+
+    /// `DEAL_DAMAGE_GROUP{body}` (CR 120.2b, 608.2h).
+    DealDamageGroup {
+        /// Two or more simultaneous, nondivided DEAL_DAMAGE assignments.
+        body: Vec<Instruction>,
+    },
+
+    /// `REMOVE_SELECTED_COUNTERS{objects, kind?, count?, upTo?}`.
+    RemoveSelectedCounters {
+        /// Which objects or players to remove counters from.
+        objects: ObjectSelectorAST,
+        /// Restrict the available counters to a particular kind.
+        kind: Option<String>,
+        /// Number per recipient. Omit to remove all matching counters.
+        count: Option<ValueExpressionAST>,
+        /// The controller may choose fewer counters, including none.
+        up_to: Option<bool>,
+    },
+    /// `COPY_COUNTERS{from?, objects, kind?}` (CR 122.8, 608.2h).
+    CopyCounters {
+        /// One object, using its last known information if it departed.
+        /// When omitted, use each recipient's own counters.
+        from: Option<ObjectSelectorAST>,
+        /// The recipient objects or players.
+        objects: ObjectSelectorAST,
+        /// A counter kind to copy. When omitted, copy every kind.
+        kind: Option<String>,
+    },
+
+    /// `LIBRARY_UNTIL{player,filter,count?,exile?,combined?,body}`. CR 701.13a, 701.20a-b.
+    LibraryUntil {
+        /// Execute the body once on the union of every player's results.
+        combined: Option<bool>,
+        /// The owner of the library.
+        player: PlayerSelectorAST,
+        /// The condition on each processed card.
+        filter: PredicateAST,
+        /// Number of matching cards to find. Absent means one.
+        count: Option<ValueExpressionAST>,
+        /// Exile the cards face up instead of revealing them in place.
+        exile: Option<bool>,
+        /// One scope with $libraryBatch, $libraryMatched, $libraryOther.
+        body: Vec<Instruction>,
+    },
+
+    /// `RANDOM_TRIAL{player,action,sides?,modifier?,body?}` (CR 705–706).
+    RandomTrial {
+        /// Player performing the procedure.
+        player: PlayerSelectorAST,
+        /// Roll a die or call a coin flip.
+        action: TrialAction,
+        /// Die sides, numbered from one. Defaults to six for a die.
+        sides: Option<NonZeroU32>,
+        /// Add this amount to the die result.
+        modifier: Option<ValueExpressionAST>,
+        /// A scoped continuation reading `trial.result` (one for a win,
+        /// zero for a lost flip). Empty means no continuation.
+        body: Vec<Instruction>,
+    },
+
+    /// `FOLLOW_MOVE{bind, body, before?, controllerBind?, previousBind?}`. The first action moves cards. The
+    /// rest of the sequence can use their new public identities.
+    FollowMove {
+        /// Test the permanent immediately before the movement.
+        before: Option<PredicateAST>,
+        /// Group successful departures by former controller, binding this player.
+        controller_bind: Option<String>,
+        /// Original battlefield object identities for last known information.
+        previous_bind: Option<String>,
+        /// Variable bound over the remaining instructions.
+        bind: String,
+        /// A movement followed by one or more instructions.
+        body: Vec<Instruction>,
+    },
+
+    /// `FOLLOW_DAMAGE{bind, body}`. Bind the distinct permanent recipients
+    /// of the first damage action for the remaining instructions (CR 120.8).
+    FollowDamage {
+        /// Object binding in scope only for the remaining instructions.
+        bind: String,
+        /// One damage action followed by one or more instructions.
+        body: Vec<Instruction>,
+    },
+
     // --- Native ---
     /// `NATIVE_EFFECT` (REQ-DSL-015): members flat beside `op`.
     NativeEffect(NativeEffectAST),
@@ -885,7 +1187,7 @@ pub enum Instruction {
 
 impl Instruction {
     /// Every `op` string, in catalogue order (REQ-DSL-010).
-    pub const NAMES: [&'static str; 72] = [
+    pub const NAMES: [&'static str; 87] = [
         "DRAW",
         "MILL",
         "DISCARD",
@@ -958,6 +1260,21 @@ impl Instruction {
         "VOTE",
         "REMEMBER",
         "NATIVE_EFFECT",
+        "CHOOSE_FROM",
+        "DEAL_DAMAGE_GROUP",
+        "COPY_COUNTERS",
+        "LIBRARY_UNTIL",
+        "RANDOM_TRIAL",
+        "CHAOS_ENSUES",
+        "REMOVE_SELECTED_COUNTERS",
+        "FOLLOW_MOVE",
+        "REMOVE_FROM_COMBAT",
+        "EXCHANGE_LIFE",
+        "REDIRECT_DAMAGE",
+        "CREATE_EMBLEM",
+        "FOLLOW_DAMAGE",
+        "BECOME_BLOCKED",
+        "PUT_STICKER",
     ];
 
     /// The `op` string of this instruction, e.g. `"DEAL_DAMAGE"` (REQ-DSL-010).
@@ -981,10 +1298,15 @@ impl Instruction {
             Instruction::GainLife { .. } => "GAIN_LIFE",
             Instruction::LoseLife { .. } => "LOSE_LIFE",
             Instruction::SetLife { .. } => "SET_LIFE",
+            Instruction::RedirectDamage { .. } => "REDIRECT_DAMAGE",
+            Instruction::ExchangeLife { .. } => "EXCHANGE_LIFE",
             Instruction::Prevent { .. } => "PREVENT",
             Instruction::Destroy { .. } => "DESTROY",
             Instruction::Sacrifice { .. } => "SACRIFICE",
+            Instruction::BecomeBlocked { .. } => "BECOME_BLOCKED",
             Instruction::Regenerate { .. } => "REGENERATE",
+            Instruction::PutSticker { .. } => "PUT_STICKER",
+            Instruction::RemoveFromCombat { .. } => "REMOVE_FROM_COMBAT",
             Instruction::CounterSpell { .. } => "COUNTER_SPELL",
             Instruction::PutCounters { .. } => "PUT_COUNTERS",
             Instruction::RemoveCounters { .. } => "REMOVE_COUNTERS",
@@ -993,6 +1315,7 @@ impl Instruction {
             Instruction::CreateToken { .. } => "CREATE_TOKEN",
             Instruction::CreatePredefinedToken { .. } => "CREATE_PREDEFINED_TOKEN",
             Instruction::CreateCopyToken { .. } => "CREATE_COPY_TOKEN",
+            Instruction::CreateEmblem { .. } => "CREATE_EMBLEM",
             Instruction::Populate => "POPULATE",
             Instruction::Amass { .. } => "AMASS",
             Instruction::Incubate { .. } => "INCUBATE",
@@ -1010,6 +1333,8 @@ impl Instruction {
             Instruction::ExchangeControl { .. } => "EXCHANGE_CONTROL",
             Instruction::Goad { .. } => "GOAD",
             Instruction::SetDesignation { .. } => "SET_DESIGNATION",
+            Instruction::ChaosEnsues => "CHAOS_ENSUES",
+            Instruction::RemoveSelectedCounters { .. } => "REMOVE_SELECTED_COUNTERS",
             Instruction::Venture => "VENTURE",
             Instruction::RingTempts => "RING_TEMPTS",
             Instruction::IncreaseSpeed { .. } => "INCREASE_SPEED",
@@ -1036,6 +1361,13 @@ impl Instruction {
             Instruction::Vote { .. } => "VOTE",
             Instruction::Remember { .. } => "REMEMBER",
             Instruction::NativeEffect(_) => "NATIVE_EFFECT",
+            Instruction::ChooseFrom { .. } => "CHOOSE_FROM",
+            Instruction::FollowMove { .. } => "FOLLOW_MOVE",
+            Instruction::FollowDamage { .. } => "FOLLOW_DAMAGE",
+            Instruction::DealDamageGroup { .. } => "DEAL_DAMAGE_GROUP",
+            Instruction::CopyCounters { .. } => "COPY_COUNTERS",
+            Instruction::LibraryUntil { .. } => "LIBRARY_UNTIL",
+            Instruction::RandomTrial { .. } => "RANDOM_TRIAL",
         }
     }
 

@@ -47,6 +47,7 @@ fn dmg(source: ObjectId, controller: u64, target: DamageTarget, amount: i64) -> 
 
 fn deal(recipients: EventSubject, amount: i64, divided: Option<bool>) -> Instruction {
     Instruction::DealDamage {
+        unpreventable: None,
         source: self_ref(),
         recipients,
         amount: lit(amount),
@@ -202,6 +203,7 @@ fn deal_divided_damage_random() {
     let c = h.creature(2, 9, 9);
     let ctx = sourced(1, src, &[a, b, c], &[]);
     let ins = Instruction::DealDamage {
+        unpreventable: None,
         source: self_ref(),
         recipients: to_objs(),
         amount: lit(7),
@@ -467,6 +469,41 @@ fn gain_life_replaced() {
     assert_eq!(out.life(1), 26);
 }
 
+/// REQ-DSL-010, REQ-EVENT-001. CR 119.7–8, 701.12a,c. Both changes
+/// are checked before either is made. Replacements see one batch.
+#[test]
+fn req_dsl_010_exchange_life_is_atomic() {
+    let mut h = Host::new();
+    let one = Instruction::ExchangeLife {
+        first: controller(),
+        second: opponents(),
+    };
+    assert!(drun(&h, &ctx1(), &one, &[]).done().submitted.is_empty());
+    h.setup(GameEvent::LifeChange {
+        player: p(1),
+        delta: -7,
+    });
+    let ctx = ctx1();
+    let out = drun(&h, &ctx, &one, &[]).done();
+    assert_eq!(out.submitted.len(), 1);
+    assert_eq!((out.life(1), out.life(2)), (20, 13));
+    for rule in [Prohibited::GainLife(p(1)), Prohibited::LoseLife(p(2))] {
+        let mut guard = h.clone();
+        guard.prohibited.insert(rule);
+        let stopped = drun(&guard, &ctx, &one, &[]).done();
+        assert_eq!((stopped.life(1), stopped.life(2)), (13, 20));
+        assert!(stopped.submitted.is_empty());
+    }
+    let mut replaced = h.clone();
+    replaced.add(ReplacementEffect::new(
+        e(1),
+        EventMatcher::new(BusEventKind::LifeChange),
+        Action::Modify(Modification::Amount(AmountOp::Mul(2))),
+    ));
+    let changed = drun(&replaced, &ctx, &one, &[]).done();
+    assert_eq!((changed.life(1), changed.life(2)), (27, 6));
+}
+
 /// REQ-DSL-010, CR 119.5: SET_LIFE 10 at 15 is a LifeChange of -5; the same total emits nothing.
 #[test]
 fn set_life_difference_and_same_total() {
@@ -545,6 +582,11 @@ fn prevent(
         recipients,
         amount: amount.map(lit),
         combat_only,
+        choose_source: None,
+        next_time: None,
+        live_groups: None,
+        include_controller: None,
+        gain_prevented_life: None,
     }
 }
 
@@ -634,6 +676,11 @@ fn prevent_source_is_unsupported() {
         recipients: None,
         amount: None,
         combat_only: None,
+        choose_source: None,
+        next_time: None,
+        live_groups: None,
+        include_controller: None,
+        gain_prevented_life: None,
     };
     assert_eq!(
         err_text(direct(damage_exec, &h, &ctx1(), &ins).1),
@@ -853,6 +900,9 @@ fn sacrifice_other_chooser() {
 
 fn counter(unless: Option<Vec<CostAST>>) -> Instruction {
     Instruction::CounterSpell {
+        abilities: None,
+        destination: None,
+        generic_unless: None,
         objects: objs(),
         unless,
     }
@@ -982,6 +1032,7 @@ fn damage_runs_are_deterministic() {
 fn deal_damage_without_source_does_nothing() {
     let h = Host::new();
     let ins = Instruction::DealDamage {
+        unpreventable: None,
         source: objs(),
         recipients: to_opponents(),
         amount: lit(2),
@@ -1037,4 +1088,69 @@ fn prevent_to_object() {
     assert_eq!(out.registry.len(), 2);
     let after = drun(&out, &ctx, &deal(to_objs(), 2, None), &[]).done();
     assert_eq!(damage_marked(&after, bear), 0);
+}
+
+/// REQ-DSL-010, REQ-EVENT-001. CR 120.2b, 608.2h, 700.1. A damage
+/// assignment to the same recipient is combined before replacement.
+#[test]
+fn deal_damage_group_simultaneous_and_overlapping() {
+    let mut h = Host::new();
+    let src = h.creature(1, 3, 5);
+    let target = h.creature(2, 5, 6);
+    let ctx = sourced(1, src, &[target], &[]);
+    let ins = Instruction::DealDamageGroup {
+        body: vec![
+            deal(to_objs(), 2, None),
+            deal(to_opponents(), 4, Some(false)),
+            deal(to_objs(), 1, None),
+            deal(to_opponents(), 0, None),
+        ],
+    };
+    let out = drun(&h, &ctx, &ins, &[]).done();
+    assert_eq!(out.submitted.len(), 1);
+    assert_eq!(
+        out.submitted_events(),
+        [
+            dmg(src, 1, DamageTarget::Object(target), 3),
+            dmg(src, 1, DamageTarget::Player(p(2)), 4),
+        ]
+    );
+    assert_eq!(damage_marked(&out, target), 3);
+    assert_eq!(out.life(2), 16);
+    h.setup(GameEvent::ZoneChange {
+        object: src,
+        request: crate::zones::MoveRequest::new(ZoneKind::Graveyard),
+        cause: ZoneChangeCause::Other,
+    });
+    let departed = drun(&h, &ctx, &ins, &[]).done();
+    assert_eq!(departed.submitted_events(), out.submitted_events());
+}
+
+/// REQ-DSL-010, REQ-EVENT-001. CR 614.9. A finite redirection expires on
+/// exhaustion, with any excess remaining with its original recipient.
+#[test]
+fn req_dsl_010_redirect_resolves_the_finite_amount_once() {
+    let mut h = Host::new();
+    let src = h.creature(1, 1, 1);
+    let op = |n| Instruction::RedirectDamage {
+        from: to_opponents(),
+        to: EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::Controller)),
+        duration: DurationAST::UntilEndOfTurn,
+        amount: Some(lit(n)),
+    };
+    assert_eq!(drun(&h, &ctx1(), &op(0), &[]).done().registry.len(), 0);
+    let out = drun(&h, &ctx1(), &op(2), &[]).done();
+    let id = out.registry.ids()[0];
+    assert_eq!(out.registry.get(id).unwrap().shield, Some(Shield::Pool(2)));
+    assert_eq!(out.expiries, vec![(id, DurationAST::UntilEndOfTurn)]);
+    let after = drun(
+        &out,
+        &sourced(1, src, &[], &[]),
+        &deal(to_opponents(), 3, None),
+        &[],
+    )
+    .done();
+    assert_eq!(after.life(1), 18);
+    assert_eq!(after.life(2), 19);
+    assert!(after.registry.get(id).is_none());
 }

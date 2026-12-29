@@ -653,6 +653,8 @@ impl World {
                 timing: Some(ActivationTiming::Sorcery),
                 limits: None,
                 activate_only_if: None,
+                activation_price: None,
+                activators: None,
                 is_loyalty: Some(true),
                 targets: None,
                 modes: None,

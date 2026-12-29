@@ -109,6 +109,7 @@ enum Procedure {
     Zone,
     StateBased,
     Station,
+    Triggers,
 }
 
 fn procedure(kind: RuleKind) -> Procedure {
@@ -145,6 +146,7 @@ fn procedure(kind: RuleKind) -> Procedure {
         RuleKind::ZoneRule => Procedure::Zone,
         RuleKind::WinLoseRule | RuleKind::SbaRule => Procedure::StateBased,
         RuleKind::StationSubstitute => Procedure::Station,
+        RuleKind::TriggerRule => Procedure::Triggers,
     }
 }
 
@@ -395,6 +397,7 @@ fn req_dsl_013_unique_procedure_for_every_rule_kind() {
         (Zone, "ZONE_RULE"),
         (StateBased, "WIN_LOSE_RULE SBA_RULE"),
         (Station, "STATION_SUBSTITUTE"),
+        (Triggers, "TRIGGER_RULE"),
     ] {
         for name in names.split_whitespace() {
             assert!(

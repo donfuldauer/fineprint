@@ -209,7 +209,8 @@ fn pred_has_token(p: &PredicateAST) -> bool {
         PredicateAST::HasCounter { compare, .. } => {
             compare.as_ref().is_some_and(|(_, v)| value_has_token(v))
         }
-        PredicateAST::ManaValue { value, .. }
+        PredicateAST::ZonePosition { value, .. }
+        | PredicateAST::ManaValue { value, .. }
         | PredicateAST::Power { value, .. }
         | PredicateAST::Toughness { value, .. } => value_has_token(value),
         PredicateAST::Controls { selector, .. } => sel_has_token(selector),
@@ -246,7 +247,8 @@ fn value_has_token(v: &ValueExpressionAST) -> bool {
             ..
         } => ws.iter().any(word_is_token),
         ValueExpressionAST::Count(s) => sel_has_token(s),
-        ValueExpressionAST::Distinct { selector, .. } => sel_has_token(selector),
+        ValueExpressionAST::Aggregate { selector, .. }
+        | ValueExpressionAST::Distinct { selector, .. } => sel_has_token(selector),
         ValueExpressionAST::Math { lhs, rhs, .. } => value_has_token(lhs) || value_has_token(rhs),
         ValueExpressionAST::History(h) => history_has_token(h),
         _ => false,

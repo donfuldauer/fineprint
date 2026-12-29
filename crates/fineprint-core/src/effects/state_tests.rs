@@ -249,7 +249,7 @@ impl InterpEnv for SHost {
     }
     fn attached_to(&self, object: ObjectId) -> Option<Referent> {
         match self.t.h.permanents.attached_to(object)? {
-            AttachTarget::Permanent(x) => Some(Referent::Object(x)),
+            AttachTarget::Permanent(x) | AttachTarget::Card(x) => Some(Referent::Object(x)),
             AttachTarget::Player(pl) => Some(Referent::Player(pl)),
         }
     }

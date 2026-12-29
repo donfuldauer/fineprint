@@ -124,6 +124,8 @@ wire_enum! {
         SbaRule => "SBA_RULE",
         /// `STATION_SUBSTITUTE` (702.184c).
         StationSubstitute => "STATION_SUBSTITUTE",
+        /// `TRIGGER_RULE` (603.2d).
+        TriggerRule => "TRIGGER_RULE",
     }
 }
 
@@ -515,15 +517,17 @@ pub struct PlayerEffect {
 }
 
 /// A rule modification applied in pass B (REQ-DSL-008, 613.11): `{"type":"RULE","kind",
-/// "cost"?, …flat params}`. A `cost` member is a non-empty [`CostAST`] array; other members
-/// are opaque (no per-kind checks yet).
+/// "cost"?, "fallbackCost"?, …flat params}`. Both costs are typed, nonempty lists.
+/// A mandatory alternative additional payment uses both lists (CR-120).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RuleModification {
     /// The kind; it selects the one engine procedure that consults this effect.
     pub kind: RuleKind,
     /// The `cost` member (non-empty when present).
     pub cost: Option<Vec<CostAST>>,
-    /// Every other member (non-empty names, not `type`/`kind`/`cost`, opaque values).
+    /// Pay this cost if the caster does not choose `cost` (CR-120).
+    pub fallback_cost: Option<Vec<CostAST>>,
+    /// Every other member (non-empty names outside RULE_KNOWN, opaque values).
     pub params: BTreeMap<String, Value>,
 }
 
@@ -534,21 +538,51 @@ impl RuleModification {
         RuleModification {
             kind,
             cost: None,
+            fallback_cost: None,
             params: BTreeMap::new(),
         }
     }
 
     /// Checks the parameter model.
     fn check(&self) -> JResult<()> {
-        if self.cost.as_ref().is_some_and(Vec::is_empty) {
-            return Err("RULE cost must not be empty".to_owned());
+        if let Some(cost) = &self.cost {
+            CostAST::ordinary(cost, "RULE cost")?;
+        }
+        if let Some(cost) = &self.fallback_cost {
+            CostAST::ordinary(cost, "RULE fallbackCost")?;
+        }
+        if let Some(limit) = self.params.get("coloredOnly")
+            && (limit != true
+                || self.kind != RuleKind::CostReduction
+                || !self.cost.as_ref().is_some_and(|items| {
+                    !items.is_empty() && items.iter().all(|item| {
+                        matches!(item, CostAST::PayMana { mana } if mana.symbols().iter().all(|s| matches!(s, crate::mana::ManaSymbol::Colored(_))))
+                    })
+                }))
+        {
+            return Err("coloredOnly needs true and a fixed colored mana reduction".to_owned());
+        }
+        if let Some(other) = &self.fallback_cost
+            && (self.kind != RuleKind::AdditionalCostRequire
+                || self.cost.is_none()
+                || other.is_empty()
+                || self.params.len() != 2
+                || !self.params.get("optional").is_some_and(|v| v == false)
+                || !self
+                    .params
+                    .get("keyword")
+                    .and_then(Value::as_str)
+                    .and_then(|k| k.strip_prefix("ADDITIONAL."))
+                    .is_some_and(|s| !s.is_empty()))
+        {
+            return Err("fallbackCost needs a mandatory printed additional cost and two nonempty payment lists".to_owned());
         }
         check_params(&self.params, RULE_KNOWN, "rule modification")
     }
 }
 
 /// Members of a `RULE` object that are not flat params.
-const RULE_KNOWN: &[&str] = &["type", "kind", "cost"];
+const RULE_KNOWN: &[&str] = &["type", "kind", "cost", "fallbackCost"];
 
 /// One effect of a static ability (REQ-DSL-004, REQ-DSL-008): chosen by the `type` member
 /// (`"CHAR"`, `"PLAYER"` or `"RULE"`).
@@ -614,9 +648,14 @@ impl FromJson for StaticEffect {
                     }
                     Some(c) => Some(costs_from(c, "RULE cost")?),
                 };
+                let fallback_cost = map
+                    .get("fallbackCost")
+                    .map(|c| costs_from(c, "RULE fallbackCost"))
+                    .transpose()?;
                 StaticEffect::Rule(RuleModification {
                     kind,
                     cost,
+                    fallback_cost,
                     params: rest_params(map, RULE_KNOWN, "rule modification")?,
                 })
             }
@@ -653,6 +692,7 @@ impl Members for RuleModification {
         m.serialize_entry("type", "RULE")?;
         m.serialize_entry("kind", &self.kind)?;
         put_opt(m, "cost", self.cost.as_ref())?;
+        put_opt(m, "fallbackCost", self.fallback_cost.as_ref())?;
         write_params(&self.params, m)
     }
 }

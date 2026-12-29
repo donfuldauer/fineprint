@@ -37,11 +37,61 @@ pub struct Plan {
     pub target: Option<CardDefinitionDSL>,
     /// Whether the player who casts the spell has to control that permanent.
     controls_target: bool,
+    helpers: Vec<TrialPermanent>,
     /// Whether the player who casts the spell has to own that permanent.
     owns_target: bool,
 }
 
+/// A materialized permanent shared by registration and the standalone trial.
+#[non_exhaustive]
+pub struct TrialPermanent {
+    /// Stable scenario name.
+    pub label: String,
+    /// Sealed definition, local to this trial.
+    pub definition: CardDefinitionDSL,
+    /// Printed owner.
+    pub owner: PlayerId,
+    /// Initial controller.
+    pub controller: PlayerId,
+    /// Initial tapped status.
+    pub tapped: bool,
+    /// Whether this object is a token in the starting state.
+    pub token: bool,
+    /// Entry on the first turn instead of during initial setup.
+    pub entered_this_turn: bool,
+    /// Positive counters required by the target's selector.
+    pub counters: BTreeMap<String, i64>,
+    /// Initial face-down status.
+    pub face_down: bool,
+    /// Initial attachment to a named helper.
+    pub attached_to: Option<String>,
+}
+
 impl Plan {
+    /// All the permanent helpers, including those needed for attachments and combat.
+    #[must_use]
+    pub fn helpers(&self) -> &[TrialPermanent] {
+        &self.helpers
+    }
+
+    /// Whether the generated play needs a combat step.
+    #[must_use]
+    pub fn in_combat(&self) -> bool {
+        false
+    }
+
+    /// A blocking target needs another creature to attack.
+    #[must_use]
+    pub fn needs_attacker(&self) -> bool {
+        false
+    }
+
+    /// Whether the helper must start tapped to be a legal target.
+    #[must_use]
+    pub fn target_tapped(&self) -> bool {
+        false
+    }
+
     /// The owner and the controller of [`Plan::target`], for a spell that player 1 casts. The
     /// helper of an instant or sorcery is the opponent's as far as the target allows, which keeps
     /// the caster's graveyard independent of what the spell does to it.
@@ -161,6 +211,68 @@ pub(crate) fn target_of(
     t.seal().map_err(|e| e.to_string())
 }
 
+/// Collect the named input definitions required by a digital effect,
+/// including instructions inside modes and conditional branches. References
+/// to the subject itself need no additional fixture.
+///
+/// # Errors
+/// A dependency is absent from an action or is not a definition id.
+pub fn digital_dependencies(
+    d: &CardDefinitionDSL,
+) -> Result<std::collections::BTreeSet<String>, String> {
+    use serde_json::Value;
+    let mut ids = std::collections::BTreeSet::new();
+    if !d.digital_only {
+        return Ok(ids);
+    }
+    let mut add = |v: &Value| -> Result<(), String> {
+        let id = v
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .ok_or("invalid digital dependency")?;
+        if id != d.card_def_id {
+            ids.insert(id.to_owned());
+        }
+        Ok(())
+    };
+    for a in d.faces.iter().flat_map(|f| &f.abilities) {
+        let v = serde_json::to_value(a).map_err(|e| e.to_string())?;
+        let mut stack = vec![&v];
+        while let Some(item) = stack.pop() {
+            match item {
+                Value::Array(v) => stack.extend(v),
+                Value::Object(fields) if fields.get("op").is_some_and(|v| v == "NATIVE_EFFECT") => {
+                    if item["id"] != "native.digital" || item["version"] != 1 {
+                        continue;
+                    }
+                    let params = &item["params"];
+                    match params["kind"].as_str() {
+                        Some("CONJURE") => add(&params["definition"])?,
+                        Some("DRAFT" | "CONJURE_FROM_BOOK") => {
+                            for id in params["pool"].as_array().ok_or("missing draft pool")? {
+                                add(id)?;
+                            }
+                        }
+                        Some("SPECIALIZE") => {
+                            for id in params["variants"]
+                                .as_object()
+                                .ok_or("missing variants")?
+                                .values()
+                            {
+                                add(id)?;
+                            }
+                        }
+                        _ => (),
+                    }
+                }
+                Value::Object(fields) => stack.extend(fields.values()),
+                _ => (),
+            }
+        }
+    }
+    Ok(ids)
+}
+
 pub(super) fn run(d: &CardDefinitionDSL) -> Result<(), String> {
     check(d).map_err(|e| format!("smoke test: {e}"))
 }
@@ -260,6 +372,7 @@ fn plan_face(d: &CardDefinitionDSL, index: u32) -> Result<Plan, String> {
             destination,
             result,
             target: None,
+            helpers: Vec::new(),
             controls_target: false,
             owns_target: false,
         });
@@ -323,7 +436,8 @@ fn plan_face(d: &CardDefinitionDSL, index: u32) -> Result<Plan, String> {
     if destination == ZoneKind::Battlefield {
         crate::layers::intrinsic_siege(&mut result);
     }
-    Ok(Plan {
+    let mut plan = Plan {
+        helpers: Vec::new(),
         placement: false,
         land,
         destination,
@@ -331,7 +445,23 @@ fn plan_face(d: &CardDefinitionDSL, index: u32) -> Result<Plan, String> {
         target,
         controls_target,
         owns_target,
-    })
+    };
+    if let Some(definition) = &plan.target {
+        let (owner, controller) = plan.target_seats();
+        plan.helpers.push(TrialPermanent {
+            label: "target".into(),
+            definition: definition.clone(),
+            owner,
+            controller,
+            tapped: false,
+            token: false,
+            entered_this_turn: false,
+            counters: BTreeMap::new(),
+            face_down: false,
+            attached_to: None,
+        });
+    }
+    Ok(plan)
 }
 
 /// What a target slot asks of an object: its card types and whose it is.

@@ -53,6 +53,18 @@ pub struct Characteristics {
 }
 
 impl Characteristics {
+    /// CR 114.3–5. An unnamed emblem has just its command-zone abilities.
+    /// Callers must also check that this object is in the command zone.
+    pub(crate) fn emblem_profile(&self) -> bool {
+        self.names.is_empty()
+            && self.card_types.is_empty()
+            && self.mana_cost.is_none()
+            && !self.abilities.is_empty()
+            && self.abilities.iter().all(|a| {
+                a.base().functions_in.as_deref() == Some(&[fineprint_dsl::expr::Zone::Command])
+            })
+    }
+
     /// The characteristics printed on `face` (CR 109.3), after checking its type line
     /// ([`validate_types`], CR 205).
     ///

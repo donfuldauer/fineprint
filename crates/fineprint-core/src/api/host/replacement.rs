@@ -92,7 +92,23 @@ impl Rule {
     /// Whether an event affecting player `p` is in this rule's scope.
     fn matches_player(&self, w: &World, p: PlayerId) -> bool {
         let affected = match self.ability.matcher.affected {
-            EventSubject::Players(PlayerGroup::AllPlayers) => true,
+            EventSubject::Players(group) => match group {
+                PlayerGroup::AllPlayers => true,
+                PlayerGroup::OtherPlayers => self.controller != p,
+                PlayerGroup::PlayerOnLeft | PlayerGroup::PlayerOnRight => {
+                    crate::interp::resolve_players(
+                        w,
+                        &w.linked_context(self.controller, self.source),
+                        &fineprint_dsl::expr::PlayerSelectorAST::Players(group),
+                    )
+                    .is_ok_and(|resolved| resolved.items.contains(&p))
+                }
+                PlayerGroup::YourTeam => crate::format::paired::allied(&w.game, self.controller, p),
+                PlayerGroup::Teammates => {
+                    self.controller != p
+                        && crate::format::paired::allied(&w.game, self.controller, p)
+                }
+            },
             EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::Controller)) => {
                 self.controller == p
             }
@@ -2385,6 +2401,9 @@ mod entry_tests {
                 targets: vec![],
                 has_intervening_if: false,
                 instructions: vec![fineprint_dsl::effect::Instruction::CounterSpell {
+                    abilities: None,
+                    destination: None,
+                    generic_unless: None,
                     objects: ObjectSelectorAST::Ref(ReferenceAST::Bound {
                         var: "spell".into(),
                     }),

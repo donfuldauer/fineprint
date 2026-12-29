@@ -102,6 +102,34 @@ wire_enum! {
 }
 
 wire_enum! {
+    /// Reduction over the defined values of one characteristic (REQ-DSL-003).
+    AggregateOp {
+        /// Sum the values.
+        Sum => "SUM",
+        /// Greatest value.
+        Max => "MAX",
+        /// Least value.
+        Min => "MIN",
+    }
+}
+
+wire_enum! {
+    /// Numeric characteristic read by `AGGREGATE` (REQ-DSL-003).
+    AggregateAttr {
+        /// Symbols of one color in the mana cost, before devotion modifiers.
+        ManaSymbols => "MANA_SYMBOLS",
+        /// Per-object counter total, optionally restricted by counterKind.
+        Counters => "COUNTERS",
+        /// Object power.
+        Power => "POWER",
+        /// Object toughness.
+        Toughness => "TOUGHNESS",
+        /// Object mana value.
+        ManaValue => "MANA_VALUE",
+    }
+}
+
+wire_enum! {
     /// A characteristic counted by `DISTINCT` (REQ-DSL-003).
     DistinctAttr {
         /// `CARD_TYPE`.
@@ -154,19 +182,29 @@ wire_enum! {
     PlayerGroup {
         /// `ALL_PLAYERS`.
         AllPlayers => "ALL_PLAYERS",
-        /// `TEAMMATES`.
+        /// Every player other than the controller, including teammates.
+        OtherPlayers => "OTHER_PLAYERS",
+        /// The controller and the controller's teammates.
+        YourTeam => "YOUR_TEAM",
+        /// The controller's teammates, excluding the controller.
         Teammates => "TEAMMATES",
+        /// Next seated player clockwise from the controller (CR 103.1).
+        PlayerOnLeft => "PLAYER_ON_LEFT",
+        /// Previous seated player clockwise from the controller.
+        PlayerOnRight => "PLAYER_ON_RIGHT",
     }
 }
 
 /// A word an AST node depends on (REQ-DSL-003, REQ-DSL-012, SRS §14.5): either a rewritable text
-/// token of the face, by id (`{"textToken":"t14"}`), or a fixed name (`{"name":"..."}`). Names
+/// token of the face, by id (`{"textToken":"t14"}`), a scoped choice, or a fixed name (`{"name":"..."}`). Names
 /// are not checked against any vocabulary here.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WordRef {
     /// `{"textToken": id}`: reads the current value of a text token (rewritable by
     /// text-changing effects, CR 612).
     TextToken(String),
+    /// `{"chosen": var}`: the word chosen by an enclosing CHOOSE_FROM.
+    Chosen(String),
     /// `{"name": word}`: a fixed word.
     Name(String),
 }
@@ -177,6 +215,11 @@ pub enum WordRef {
 pub enum ReferenceAST {
     /// `SELF`: the object the ability belongs to.
     SelfRef,
+    /// `GRANT_SOURCE`: the specific object that granted this ability (CR 201.5).
+    GrantSource {
+        /// Set only by the engine. Printed templates omit this member.
+        object: Option<u64>,
+    },
     /// `SOURCE_LKI`: the source as it last existed.
     SourceLki,
     /// `CONTROLLER`.
@@ -221,6 +264,21 @@ pub enum ReferenceAST {
     Remembered {
         /// Memory key (non-empty).
         key: String,
+    },
+    /// `CONTROLLER_OF` an object, including a prior target.
+    ControllerOf {
+        /// The object whose controller is requested.
+        of: Box<ReferenceAST>,
+    },
+    /// `ATTACK_TARGET_OF` a current attacker (CR 508.7a).
+    AttackTargetOf {
+        /// The attacking object.
+        of: Box<ReferenceAST>,
+    },
+    /// `OWNER_OF` an object, including a prior target.
+    OwnerOf {
+        /// The object whose owner is requested.
+        of: Box<ReferenceAST>,
     },
 }
 
@@ -267,6 +325,44 @@ pub enum ObjectSelectorAST {
     Filter(SelectorFilter),
 }
 
+wire_enum! {
+    /// Characteristic compared by `SHARES` (REQ-DSL-003).
+    SharedAttr {
+        /// A common name.
+        Name => "NAME",
+        /// At least one common color.
+        Color => "COLOR",
+        /// Any card type.
+        CardType => "CARD_TYPE",
+        /// Any permanent type.
+        PermanentType => "PERMANENT_TYPE",
+        /// A subtype in the creature vocabulary.
+        CreatureType => "CREATURE_TYPE",
+        /// A subtype in the land vocabulary.
+        LandType => "LAND_TYPE",
+    }
+}
+
+wire_enum! {
+    /// The candidate's relationship to an executed damage event (REQ-DSL-003).
+    DamageRole {
+        /// The candidate dealt damage.
+        Dealt => "DEALT",
+        /// The candidate was dealt damage.
+        Received => "RECEIVED",
+        /// The candidate dealt damage to the controller of this effect.
+        DealtToController => "DEALT_TO_CONTROLLER",
+        /// The candidate dealt damage to an opponent of this effect's controller.
+        DealtToOpponent => "DEALT_TO_OPPONENT",
+        /// The candidate dealt damage to a player.
+        DealtToPlayer => "DEALT_TO_PLAYER",
+        /// The candidate dealt damage to the source of this effect.
+        DealtToSource => "DEALT_TO_SOURCE",
+        /// The candidate was dealt damage by the source of this effect.
+        ReceivedFromSource => "RECEIVED_FROM_SOURCE",
+    }
+}
+
 /// A test on an object or player (REQ-DSL-003, SRS §14.4.0): a boolean `op` node or a `pred`
 /// node with the members its name requires.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -305,10 +401,41 @@ pub enum PredicateAST {
     Attacking,
     /// `BLOCKING`.
     Blocking,
+    /// `BLOCKED` (CR 509.1h).
+    Blocked,
+    /// `UNBLOCKED` (CR 509.1h).
+    Unblocked,
+    /// `BLOCKS` (CR 509.1g).
+    Blocks {
+        /// The attacker this creature is blocking.
+        reference: ReferenceAST,
+    },
+    /// `BLOCKED_BY` (CR 509.1g).
+    BlockedBy {
+        /// The blocker assigned to this attacker.
+        reference: ReferenceAST,
+    },
     /// `ENTERED_THIS_TURN`.
     EnteredThisTurn,
+    /// `DAMAGE_THIS_TURN`, using the identity of this incarnation.
+    DamageThisTurn {
+        /// The candidate's role in the damage event.
+        role: DamageRole,
+        /// Restrict to combat (true) or noncombat (false) damage when supplied.
+        combat: Option<bool>,
+    },
     /// `WAS_CAST`.
     WasCast,
+    /// Exact mana symbol, independent of mana value and color.
+    HasManaSymbol {
+        /// A single canonical symbol.
+        symbol: crate::mana::ManaSymbol,
+    },
+    /// `HAS_NAME` with `value` (CR 201.2a).
+    HasName {
+        /// One of the object's names.
+        value: WordRef,
+    },
     /// `HAS_CARD_TYPE` with `value`.
     HasCardType {
         /// The card type.
@@ -347,6 +474,16 @@ pub enum PredicateAST {
         /// Optional `(cmp, value)` comparison of the counter count.
         compare: Option<(Cmp, Box<ValueExpressionAST>)>,
     },
+    /// The attack is directed at a player in this selection.
+    AttackingPlayer {
+        /// The player being attacked directly.
+        player: PlayerSelectorAST,
+    },
+    /// The attack is directed at a Luminary controlled by a selected player.
+    AttackingLuminary {
+        /// The controller of the attacked Luminary.
+        player: PlayerSelectorAST,
+    },
     /// `CONTROLLED_BY` with `player`.
     ControlledBy {
         /// The controller.
@@ -356,6 +493,13 @@ pub enum PredicateAST {
     OwnedBy {
         /// The owner.
         player: PlayerSelectorAST,
+    },
+    /// `ZONE_POSITION` in a library or graveyard, from the top (zero-based).
+    ZonePosition {
+        /// Comparison.
+        cmp: Cmp,
+        /// Right-hand side.
+        value: Box<ValueExpressionAST>,
     },
     /// `MANA_VALUE` with `cmp` and `value`.
     ManaValue {
@@ -382,6 +526,13 @@ pub enum PredicateAST {
     SameAs {
         /// The reference.
         reference: ReferenceAST,
+    },
+    /// `SHARES`: the subject has a characteristic in common with another object.
+    Shares {
+        /// The property to compare.
+        attr: SharedAttr,
+        /// Reference to the comparison object.
+        with: ReferenceAST,
     },
     /// `CONTROLS` with `selector` and optionally `player`.
     Controls {
@@ -429,6 +580,8 @@ pub enum ObjectAttr {
     Defense,
     /// `"COLOR_COUNT"`.
     ColorCount,
+    /// `"BLOCKER_COUNT"`: creatures currently blocking this object.
+    BlockerCount,
     /// `{"COUNTERS": kind}`: the number of counters of that kind.
     Counters(String),
 }
@@ -477,6 +630,16 @@ pub enum HistoryQuery {
         /// The player.
         player: PlayerSelectorAST,
     },
+    /// `PERMANENTS_SACRIFICED_THIS_TURN` with optional `where`.
+    PermanentsSacrificedThisTurn {
+        /// Predicate on each permanent just before sacrifice (JSON member `where`).
+        condition: Option<PredicateAST>,
+    },
+    /// `PERMANENTS_ENTERED_THIS_TURN` with optional `where`.
+    PermanentsEnteredThisTurn {
+        /// Predicate on each permanent as it entered (JSON member `where`).
+        condition: Option<PredicateAST>,
+    },
     /// `CREATURES_DIED_THIS_TURN` with optional `where`.
     CreaturesDiedThisTurn {
         /// Which creatures (JSON member `where`).
@@ -524,6 +687,19 @@ pub enum ValueExpressionAST {
         /// Right operand.
         rhs: Box<ValueExpressionAST>,
     },
+    /// `{"AGGREGATE": {"op": operation, "attr": characteristic, "selector": selector}}`.
+    Aggregate {
+        /// How to combine the defined values.
+        op: AggregateOp,
+        /// Characteristic to read.
+        attr: AggregateAttr,
+        /// Required for MANA_SYMBOLS, omitted otherwise.
+        color: Option<WordRef>,
+        /// For COUNTERS only. Omission sums every kind on each object.
+        counter_kind: Option<String>,
+        /// Objects to examine.
+        selector: Box<ObjectSelectorAST>,
+    },
     /// `{"DISTINCT": {"attr": DistinctAttr, "selector": selector}}`.
     Distinct {
         /// What is counted.
@@ -545,6 +721,10 @@ impl FromJson for WordRef {
         let mut o = Obj::new(v, "word reference")?;
         let out = if o.has("textToken") {
             WordRef::TextToken(free_str(o.req("textToken")?, "textToken")?)
+        } else if o.has("chosen") {
+            let var = str_of(o.req("chosen")?, "chosen")?;
+            check_bound_var(var)?;
+            WordRef::Chosen(var.to_owned())
         } else {
             WordRef::Name(free_str(o.req("name")?, "name")?)
         };
@@ -557,6 +737,10 @@ impl Members for WordRef {
     fn members<M: SerializeMap>(&self, m: &mut M) -> Result<(), M::Error> {
         let (key, s) = match self {
             WordRef::TextToken(s) => ("textToken", s),
+            WordRef::Chosen(s) => {
+                ser_check(check_bound_var(s))?;
+                ("chosen", s)
+            }
             WordRef::Name(s) => ("name", s),
         };
         ser_check(check_free_str(s, key))?;
@@ -579,6 +763,7 @@ impl ReferenceAST {
     pub const fn name(&self) -> &'static str {
         match self {
             ReferenceAST::SelfRef => "SELF",
+            ReferenceAST::GrantSource { .. } => "GRANT_SOURCE",
             ReferenceAST::SourceLki => "SOURCE_LKI",
             ReferenceAST::Controller => "CONTROLLER",
             ReferenceAST::Owner => "OWNER",
@@ -589,6 +774,9 @@ impl ReferenceAST {
             ReferenceAST::AttachedTo => "ATTACHED_TO",
             ReferenceAST::ThatPlayer => "THAT_PLAYER",
             ReferenceAST::EachOpponent => "EACH_OPPONENT",
+            ReferenceAST::ControllerOf { .. } => "CONTROLLER_OF",
+            ReferenceAST::AttackTargetOf { .. } => "ATTACK_TARGET_OF",
+            ReferenceAST::OwnerOf { .. } => "OWNER_OF",
             ReferenceAST::Target { .. } => "TARGET",
             ReferenceAST::Chosen { .. } => "CHOSEN",
             ReferenceAST::Bound { .. } => "BOUND",
@@ -597,11 +785,28 @@ impl ReferenceAST {
         }
     }
 
+    fn object_name(name: &str) -> JResult<()> {
+        match name {
+            "TARGET" | "BOUND" | "CHOSEN" | "SELF" | "SOURCE_LKI" | "ENCHANTED" | "EQUIPPED"
+            | "ATTACHED_TO" | "LINKED" | "REMEMBERED" | "GRANT_SOURCE" => Ok(()),
+            _ => Err("of requires an object reference".to_owned()),
+        }
+    }
+
     /// Consumes `ref` and the variant's parameter member from `o` (the flat style).
     fn take_from(o: &mut Obj<'_>) -> JResult<Self> {
         let name = str_of(o.req("ref")?, "ref")?;
         Ok(match name {
             "SELF" => ReferenceAST::SelfRef,
+            "GRANT_SOURCE" => ReferenceAST::GrantSource {
+                object: o
+                    .opt("grantObject")?
+                    .map(|v| {
+                        v.as_u64()
+                            .ok_or_else(|| "expected unsigned grantObject".to_owned())
+                    })
+                    .transpose()?,
+            },
             "SOURCE_LKI" => ReferenceAST::SourceLki,
             "CONTROLLER" => ReferenceAST::Controller,
             "OWNER" => ReferenceAST::Owner,
@@ -612,6 +817,17 @@ impl ReferenceAST {
             "ATTACHED_TO" => ReferenceAST::AttachedTo,
             "THAT_PLAYER" => ReferenceAST::ThatPlayer,
             "EACH_OPPONENT" => ReferenceAST::EachOpponent,
+            "CONTROLLER_OF" | "OWNER_OF" | "ATTACK_TARGET_OF" => {
+                let value = o.req("of")?;
+                // Reject nested relations before descending.
+                Self::object_name(str_of(&value["ref"], "ref")?)?;
+                let of = Box::new(Self::from_json(value)?);
+                match name {
+                    "CONTROLLER_OF" => Self::ControllerOf { of },
+                    "ATTACK_TARGET_OF" => Self::AttackTargetOf { of },
+                    _ => Self::OwnerOf { of },
+                }
+            }
             "TARGET" => ReferenceAST::Target {
                 slot: u32_of(o.req("slot")?, "slot")?,
             },
@@ -650,6 +866,13 @@ impl Members for ReferenceAST {
         m.serialize_entry("ref", self.name())?;
         match self {
             ReferenceAST::Target { slot } => m.serialize_entry("slot", slot),
+            ReferenceAST::GrantSource { object: Some(id) } => m.serialize_entry("grantObject", id),
+            ReferenceAST::ControllerOf { of }
+            | ReferenceAST::OwnerOf { of }
+            | ReferenceAST::AttackTargetOf { of } => {
+                ser_check(Self::object_name(of.name()))?;
+                m.serialize_entry("of", of)
+            }
             ReferenceAST::Chosen { key } | ReferenceAST::Remembered { key } => {
                 ser_check(check_free_str(key, "key"))?;
                 m.serialize_entry("key", key)
@@ -869,8 +1092,15 @@ impl PredicateAST {
             PredicateAST::Untapped => "UNTAPPED",
             PredicateAST::Attacking => "ATTACKING",
             PredicateAST::Blocking => "BLOCKING",
+            PredicateAST::Blocked => "BLOCKED",
+            PredicateAST::Unblocked => "UNBLOCKED",
+            PredicateAST::Blocks { .. } => "BLOCKS",
+            PredicateAST::BlockedBy { .. } => "BLOCKED_BY",
             PredicateAST::EnteredThisTurn => "ENTERED_THIS_TURN",
+            PredicateAST::DamageThisTurn { .. } => "DAMAGE_THIS_TURN",
             PredicateAST::WasCast => "WAS_CAST",
+            PredicateAST::HasManaSymbol { .. } => "HAS_MANA_SYMBOL",
+            PredicateAST::HasName { .. } => "HAS_NAME",
             PredicateAST::HasCardType { .. } => "HAS_CARD_TYPE",
             PredicateAST::HasSubtype { .. } => "HAS_SUBTYPE",
             PredicateAST::HasSupertype { .. } => "HAS_SUPERTYPE",
@@ -878,12 +1108,16 @@ impl PredicateAST {
             PredicateAST::HasKeyword { .. } => "HAS_KEYWORD",
             PredicateAST::HasDesignation { .. } => "HAS_DESIGNATION",
             PredicateAST::HasCounter { .. } => "HAS_COUNTER",
+            PredicateAST::AttackingPlayer { .. } => "ATTACKING_PLAYER",
+            PredicateAST::AttackingLuminary { .. } => "ATTACKING_LUMINARY",
             PredicateAST::ControlledBy { .. } => "CONTROLLED_BY",
             PredicateAST::OwnedBy { .. } => "OWNED_BY",
+            PredicateAST::ZonePosition { .. } => "ZONE_POSITION",
             PredicateAST::ManaValue { .. } => "MANA_VALUE",
             PredicateAST::Power { .. } => "POWER",
             PredicateAST::Toughness { .. } => "TOUGHNESS",
             PredicateAST::SameAs { .. } => "SAME_AS",
+            PredicateAST::Shares { .. } => "SHARES",
             PredicateAST::Controls { .. } => "CONTROLS",
             PredicateAST::PlayerHasMaxSpeed { .. } => "PLAYER_HAS_MAX_SPEED",
             PredicateAST::Compare { .. } => "COMPARE",
@@ -927,8 +1161,35 @@ impl PredicateAST {
             "UNTAPPED" => PredicateAST::Untapped,
             "ATTACKING" => PredicateAST::Attacking,
             "BLOCKING" => PredicateAST::Blocking,
+            "BLOCKED" => PredicateAST::Blocked,
+            "UNBLOCKED" => PredicateAST::Unblocked,
+            name @ ("BLOCKS" | "BLOCKED_BY") => {
+                let reference = ReferenceAST::take_from(o)?;
+                ReferenceAST::object_name(reference.name())?;
+                if name == "BLOCKS" {
+                    PredicateAST::Blocks { reference }
+                } else {
+                    PredicateAST::BlockedBy { reference }
+                }
+            }
             "ENTERED_THIS_TURN" => PredicateAST::EnteredThisTurn,
+            "DAMAGE_THIS_TURN" => PredicateAST::DamageThisTurn {
+                role: DamageRole::from_json(o.req("role")?)?,
+                combat: o
+                    .opt("combat")?
+                    .map(|v| json::bool_of(v, "combat"))
+                    .transpose()?,
+            },
             "WAS_CAST" => PredicateAST::WasCast,
+            "HAS_MANA_SYMBOL" => {
+                let raw = free_str(o.req("symbol")?, "symbol")?;
+                let symbol = crate::mana::ManaSymbol::parse(&raw).map_err(|e| e.to_string())?;
+                if raw != symbol.to_string() {
+                    return Err("noncanonical mana symbol".into());
+                }
+                PredicateAST::HasManaSymbol { symbol }
+            }
+            "HAS_NAME" => PredicateAST::HasName { value: word(o)? },
             "HAS_CARD_TYPE" => PredicateAST::HasCardType { value: word(o)? },
             "HAS_SUBTYPE" => PredicateAST::HasSubtype { value: word(o)? },
             "HAS_SUPERTYPE" => PredicateAST::HasSupertype { value: word(o)? },
@@ -955,8 +1216,14 @@ impl PredicateAST {
                 };
                 PredicateAST::HasCounter { kind, compare }
             }
+            "ATTACKING_PLAYER" => PredicateAST::AttackingPlayer { player: player(o)? },
+            "ATTACKING_LUMINARY" => PredicateAST::AttackingLuminary { player: player(o)? },
             "CONTROLLED_BY" => PredicateAST::ControlledBy { player: player(o)? },
             "OWNED_BY" => PredicateAST::OwnedBy { player: player(o)? },
+            "ZONE_POSITION" => PredicateAST::ZonePosition {
+                cmp: cmp(o)?,
+                value: value(o)?,
+            },
             "MANA_VALUE" => PredicateAST::ManaValue {
                 cmp: cmp(o)?,
                 value: value(o)?,
@@ -968,6 +1235,10 @@ impl PredicateAST {
             "TOUGHNESS" => PredicateAST::Toughness {
                 cmp: cmp(o)?,
                 value: value(o)?,
+            },
+            "SHARES" => PredicateAST::Shares {
+                attr: SharedAttr::from_json(o.req("attr")?)?,
+                with: ReferenceAST::from_json(o.req("with")?)?,
             },
             "SAME_AS" => PredicateAST::SameAs {
                 reference: ReferenceAST::take_from(o)?,
@@ -1032,7 +1303,14 @@ impl Members for PredicateAST {
         }
         m.serialize_entry("pred", self.name())?;
         match self {
-            PredicateAST::HasCardType { value }
+            PredicateAST::HasManaSymbol { symbol } => {
+                if !symbol.is_valid() {
+                    return Err(ser::Error::custom("invalid mana symbol"));
+                }
+                m.serialize_entry("symbol", &symbol.to_string())
+            }
+            PredicateAST::HasName { value }
+            | PredicateAST::HasCardType { value }
             | PredicateAST::HasSubtype { value }
             | PredicateAST::HasSupertype { value }
             | PredicateAST::HasColor { value } => m.serialize_entry("value", value),
@@ -1053,16 +1331,34 @@ impl Members for PredicateAST {
                 }
                 Ok(())
             }
-            PredicateAST::ControlledBy { player }
+            PredicateAST::AttackingPlayer { player }
+            | PredicateAST::AttackingLuminary { player }
+            | PredicateAST::ControlledBy { player }
             | PredicateAST::OwnedBy { player }
             | PredicateAST::PlayerHasMaxSpeed { player } => m.serialize_entry("player", player),
-            PredicateAST::ManaValue { cmp, value }
+            PredicateAST::ZonePosition { cmp, value }
+            | PredicateAST::ManaValue { cmp, value }
             | PredicateAST::Power { cmp, value }
             | PredicateAST::Toughness { cmp, value } => {
                 m.serialize_entry("cmp", cmp)?;
                 m.serialize_entry("value", value)
             }
+            PredicateAST::Blocks { reference } | PredicateAST::BlockedBy { reference } => {
+                ser_check(ReferenceAST::object_name(reference.name()))?;
+                reference.members(m)
+            }
             PredicateAST::SameAs { reference } => reference.members(m),
+            PredicateAST::DamageThisTurn { role, combat } => {
+                m.serialize_entry("role", role)?;
+                if let Some(value) = combat {
+                    m.serialize_entry("combat", value)?;
+                }
+                Ok(())
+            }
+            PredicateAST::Shares { attr, with } => {
+                m.serialize_entry("attr", attr)?;
+                m.serialize_entry("with", with)
+            }
             PredicateAST::Controls { selector, player } => {
                 m.serialize_entry("selector", selector)?;
                 if let Some(p) = player {
@@ -1105,6 +1401,7 @@ impl FromJson for ObjectAttr {
                 "LOYALTY" => Ok(ObjectAttr::Loyalty),
                 "DEFENSE" => Ok(ObjectAttr::Defense),
                 "COLOR_COUNT" => Ok(ObjectAttr::ColorCount),
+                "BLOCKER_COUNT" => Ok(ObjectAttr::BlockerCount),
                 other => Err(format!("unknown object attr {other:?}")),
             };
         }
@@ -1124,6 +1421,7 @@ impl Serialize for ObjectAttr {
             ObjectAttr::Loyalty => "LOYALTY",
             ObjectAttr::Defense => "DEFENSE",
             ObjectAttr::ColorCount => "COLOR_COUNT",
+            ObjectAttr::BlockerCount => "BLOCKER_COUNT",
             ObjectAttr::Counters(kind) => {
                 ser_check(check_free_str(kind, "COUNTERS"))?;
                 return tagged(s, "COUNTERS", kind);
@@ -1197,6 +1495,8 @@ impl HistoryQuery {
             HistoryQuery::LifeLostThisTurn { .. } => "LIFE_LOST_THIS_TURN",
             HistoryQuery::LifeGainedThisTurn { .. } => "LIFE_GAINED_THIS_TURN",
             HistoryQuery::CardsDrawnThisTurn { .. } => "CARDS_DRAWN_THIS_TURN",
+            HistoryQuery::PermanentsSacrificedThisTurn { .. } => "PERMANENTS_SACRIFICED_THIS_TURN",
+            HistoryQuery::PermanentsEnteredThisTurn { .. } => "PERMANENTS_ENTERED_THIS_TURN",
             HistoryQuery::CreaturesDiedThisTurn { .. } => "CREATURES_DIED_THIS_TURN",
             HistoryQuery::ManaSpentToCast { .. } => "MANA_SPENT_TO_CAST",
         }
@@ -1227,6 +1527,12 @@ impl FromJson for HistoryQuery {
             },
             "CARDS_DRAWN_THIS_TURN" => HistoryQuery::CardsDrawnThisTurn {
                 player: player(&mut o)?,
+            },
+            "PERMANENTS_SACRIFICED_THIS_TURN" => HistoryQuery::PermanentsSacrificedThisTurn {
+                condition: condition(&mut o)?,
+            },
+            "PERMANENTS_ENTERED_THIS_TURN" => HistoryQuery::PermanentsEnteredThisTurn {
+                condition: condition(&mut o)?,
             },
             "CREATURES_DIED_THIS_TURN" => HistoryQuery::CreaturesDiedThisTurn {
                 condition: condition(&mut o)?,
@@ -1260,7 +1566,9 @@ impl Members for HistoryBody<'_> {
             HistoryQuery::LifeLostThisTurn { player }
             | HistoryQuery::LifeGainedThisTurn { player }
             | HistoryQuery::CardsDrawnThisTurn { player } => m.serialize_entry("player", player),
-            HistoryQuery::CreaturesDiedThisTurn { condition } => match condition {
+            HistoryQuery::PermanentsSacrificedThisTurn { condition }
+            | HistoryQuery::PermanentsEnteredThisTurn { condition }
+            | HistoryQuery::CreaturesDiedThisTurn { condition } => match condition {
                 Some(c) => m.serialize_entry("where", c),
                 None => Ok(()),
             },
@@ -1295,6 +1603,7 @@ impl ValueExpressionAST {
             ValueExpressionAST::Attr { .. } => "ATTR",
             ValueExpressionAST::PlayerAttr { .. } => "PLAYER_ATTR",
             ValueExpressionAST::Math { .. } => "MATH",
+            ValueExpressionAST::Aggregate { .. } => "AGGREGATE",
             ValueExpressionAST::Distinct { .. } => "DISTINCT",
             ValueExpressionAST::History(_) => "HISTORY",
             ValueExpressionAST::Memory(_) => "MEMORY",
@@ -1339,6 +1648,32 @@ impl FromJson for ValueExpressionAST {
                 o.finish()?;
                 ValueExpressionAST::Math { op, lhs, rhs }
             }
+            "AGGREGATE" => {
+                let mut o = Obj::new(body, "AGGREGATE")?;
+                let op = AggregateOp::from_json(o.req("op")?)?;
+                let attr = AggregateAttr::from_json(o.req("attr")?)?;
+                let color = if attr == AggregateAttr::ManaSymbols {
+                    Some(WordRef::from_json(o.req("color")?)?)
+                } else {
+                    None
+                };
+                let counter_kind = if attr == AggregateAttr::Counters {
+                    o.opt("counterKind")?
+                        .map(|v| free_str(v, "counterKind"))
+                        .transpose()?
+                } else {
+                    None
+                };
+                let selector = Box::new(ObjectSelectorAST::from_json(o.req("selector")?)?);
+                o.finish()?;
+                ValueExpressionAST::Aggregate {
+                    op,
+                    attr,
+                    color,
+                    counter_kind,
+                    selector,
+                }
+            }
             "DISTINCT" => {
                 let mut o = Obj::new(body, "DISTINCT")?;
                 let attr = DistinctAttr::from_json(o.req("attr")?)?;
@@ -1372,6 +1707,30 @@ impl Members for ValueBody<'_> {
                 m.serialize_entry("lhs", lhs)?;
                 m.serialize_entry("rhs", rhs)
             }
+            ValueExpressionAST::Aggregate {
+                op,
+                attr,
+                color,
+                counter_kind,
+                selector,
+            } => {
+                m.serialize_entry("op", op)?;
+                m.serialize_entry("attr", attr)?;
+                if color.is_some() != (*attr == AggregateAttr::ManaSymbols) {
+                    return Err(ser::Error::custom("color required only for MANA_SYMBOLS"));
+                }
+                if let Some(word) = color {
+                    m.serialize_entry("color", word)?;
+                }
+                if let Some(kind) = counter_kind {
+                    if *attr != AggregateAttr::Counters {
+                        return Err(serde::ser::Error::custom("counterKind requires COUNTERS"));
+                    }
+                    ser_check(check_free_str(kind, "counterKind"))?;
+                    m.serialize_entry("counterKind", kind)?;
+                }
+                m.serialize_entry("selector", selector)
+            }
             ValueExpressionAST::Distinct { attr, selector } => {
                 m.serialize_entry("attr", attr)?;
                 m.serialize_entry("selector", selector)
@@ -1398,6 +1757,7 @@ impl Serialize for ValueExpressionAST {
             ValueExpressionAST::Attr { .. }
             | ValueExpressionAST::PlayerAttr { .. }
             | ValueExpressionAST::Math { .. }
+            | ValueExpressionAST::Aggregate { .. }
             | ValueExpressionAST::Distinct { .. } => {
                 tagged(s, self.name(), &AsMap(&ValueBody(self)))
             }

@@ -277,6 +277,8 @@ fn count_n(a: &KeywordArgs<'_>) -> Result<i64, KeywordError> {
 /// `PUT_COUNTERS{objects, kind, count}`.
 fn put_counters(objects: ObjectSelectorAST, kind: &str, count: ValueExpressionAST) -> Instruction {
     Instruction::PutCounters {
+        maximum_total: None,
+        divided: None,
         objects,
         kind: kind.to_owned(),
         count,
@@ -383,10 +385,12 @@ fn pump_until_end_of_turn(affected: ObjectSelectorAST, power: i64, toughness: i6
 /// reusable by gravestorm).
 pub(super) fn copy_self_times(times: ValueExpressionAST) -> Instruction {
     Instruction::Repeat {
+        with_x: None,
         times,
         body: vec![Instruction::CopySpellOrAbility {
             objects: self_ref(),
             new_targets: Some(true),
+            copier: None,
         }],
     }
 }
@@ -404,6 +408,9 @@ fn dies() -> Trigger {
 fn return_with_counter(kind: &str) -> Vec<Instruction> {
     vec![
         Instruction::Move {
+            attached_to: None,
+            entry_counters: None,
+            attacking: None,
             objects: self_ref(),
             to_zone: Zone::Battlefield,
             position: None,
@@ -539,6 +546,12 @@ fn expand_cascade(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     // CR 702.85a, 608.2g: "You may cast that card without paying its mana cost if the resulting
     // spell's mana value is less than this spell's mana value."
     let cast = Instruction::CastFrom {
+        max_spells: None,
+        max_mana_value: None,
+        offer: None,
+        spell_filter: None,
+        exile_on_graveyard: None,
+        spend_as: None,
         objects: filter_in(
             Some(vec![Zone::Exile]),
             PredicateAST::And(vec![exiled(), nonland(), lt_this()]),
@@ -550,6 +563,9 @@ fn expand_cascade(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     // CR 702.85a: "Then put all cards exiled this way that weren't cast on the bottom of your
     // library in a random order."
     let rest = Instruction::Move {
+        attached_to: None,
+        entry_counters: None,
+        attacking: None,
         objects: filter_in(Some(vec![Zone::Exile]), exiled()),
         to_zone: Zone::Library,
         position: Some(Position::Bottom),
@@ -808,6 +824,15 @@ fn expand_modular(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     );
     moves.optional = Some(true);
     moves.targets = Some(vec![TargetSlotAST {
+        x_bound: None,
+        single_graveyard: None,
+        per_opponent: None,
+        group: None,
+        total: None,
+        previous: None,
+        stack_kind: None,
+        stack_targets: None,
+        if_cost: None,
         slot: 0,
         selector: on_battlefield(PredicateAST::And(vec![
             PredicateAST::IsCreature,

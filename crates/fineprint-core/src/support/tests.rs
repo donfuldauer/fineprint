@@ -95,6 +95,7 @@ fn passing_tests_control_tournament_admission() {
     f.deck.min_main = 1;
     f.card_policy = CardPolicy::tournament();
     let deck = DeckSubmission {
+        sticker_sheets: Vec::new(),
         command_zone: Vec::new(),
         main: vec![DeckEntry {
             card_def_id: d.card_def_id.clone(),
@@ -327,6 +328,7 @@ fn restored_session_needs_evidence() {
     format.starting_hand_size = 2;
     format.card_policy = CardPolicy::tournament();
     let deck = DeckSubmission {
+        sticker_sheets: Vec::new(),
         command_zone: Vec::new(),
         main: vec![DeckEntry {
             card_def_id: d.card_def_id,
@@ -373,6 +375,9 @@ fn only_an_effect_specific_spell_scenario_promotes() {
         panic!("expected a spell")
     };
     ability.modes = Some(fineprint_dsl::ability::ModeSetAST {
+        once_per: None,
+        conditional: None,
+        repeats_allowed: None,
         min: 1,
         max: 1,
         modes: vec![fineprint_dsl::ability::ModeAST {

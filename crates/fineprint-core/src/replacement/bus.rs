@@ -19,8 +19,8 @@ use crate::choice::{
     ChoiceResponse, ChoiceTarget, ChoiceType, PendingChoiceRequest, WorkLimit,
 };
 use crate::events::{
-    AppliedEffects, EventBatch, EventContext, EventError, EventInstance, EventState, ExecutedBatch,
-    GameEvent,
+    AppliedEffects, DamageTarget, EventBatch, EventContext, EventError, EventInstance, EventState,
+    ExecutedBatch, GameEvent,
 };
 use crate::memory::{CharacteristicsProvider, LkiStore, MemoryTable};
 use crate::permanent::Permanents;
@@ -1093,6 +1093,21 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
             .filter(|e| !self.skipped.contains(&e.id))
             .filter(|e| !member.refused.contains_key(&e.id))
             .filter(|e| e.overrides_614_5 || !member.applied.contains(e.id))
+            .filter(|e| {
+                // CR 614.9: discard invalid redirections before asking for
+                // replacement order. Recheck both ends on every rewrite.
+                if let Action::Modify(Modification::SetDamageTarget(to)) = e.action {
+                    let valid = |target| match target {
+                        DamageTarget::Player(p) => self.ctx.game.player(p)
+                            .is_some_and(|player| player.designation(crate::sba::LOST_THE_GAME).is_none()),
+                        DamageTarget::Object(o) => self.ctx.permanents.get(o).is_some_and(|p| !p.status().phased_out)
+                            && self.ctx.provider.characteristics(o).is_some_and(|c|
+                                ["Creature", "Luminary", "Battle"].iter().any(|ty| c.card_types.contains(*ty))),
+                    };
+                    return matches!(event, GameEvent::Damage{target,..} if *target != to && valid(*target) && valid(to));
+                }
+                true
+            })
             .filter(|e| match e.shield {
                 Some(Shield::Uses(n)) => n > 0,
                 Some(Shield::Pool(n)) => {
@@ -1347,7 +1362,12 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
         if caps.len() < 2 || total <= remaining {
             return Ok(());
         }
-        let shares = self.ask_division(chooser, remaining, &caps)?;
+        let cr = if matches!(effect.action, Action::Prevent { .. }) {
+            "CR 615.7"
+        } else {
+            "CR 614.9"
+        };
+        let shares = self.ask_division(chooser, remaining, &caps, cr)?;
         for (source, share) in shares {
             self.allotments.insert((pool, chooser, source), share);
         }
@@ -1392,6 +1412,7 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
         chooser: PlayerId,
         pool: i64,
         sources: &BTreeMap<ObjectId, i64>,
+        cr: &str,
     ) -> Result<Vec<(ObjectId, i64)>, BusInterrupt> {
         let total = u64::try_from(pool).unwrap_or(0);
         let recipients: Vec<(ChoiceTarget, u64)> = sources
@@ -1415,7 +1436,7 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
             chooser,
             choice_type: ChoiceType::DivideValue,
             reason: ChoiceReason {
-                cr: "CR 615.7".to_owned(),
+                cr: cr.to_owned(),
                 source: None,
             },
             min: count,
@@ -1704,6 +1725,49 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
             // CR 614.1c, CR 616.1c, CR 707.5: the copy is part of the entry (see `execute`).
             Action::Modify(Modification::EntersAsCopyOf(copied)) => {
                 queue.copies.push((index, *copied));
+            }
+            Action::Modify(Modification::SetDamageTarget(to)) if pool.is_some() => {
+                // CR 614.5, 614.9, 616.1f. Split inside the same simultaneous
+                // batch. Each part retains the original source, combat status
+                // and applied set but gets its own affected player.
+                let GameEvent::Damage { source, amount, .. } = event else {
+                    return Ok(());
+                };
+                let Some(remaining) = pool else {
+                    return Ok(());
+                };
+                let mut n = (*amount).min(*remaining);
+                if let Some(share) =
+                    source.and_then(|id| self.allotments.get_mut(&(effect.id, member.chooser, id)))
+                {
+                    n = n.min(*share);
+                    *share -= n;
+                }
+                if n <= 0 {
+                    return Ok(());
+                }
+                *remaining -= n;
+                *amount -= n;
+                let rest = *amount;
+                let mut redirected = event.clone();
+                if let GameEvent::Damage { target, amount, .. } = &mut redirected {
+                    *target = *to;
+                    *amount = n;
+                }
+                let mut events = vec![redirected];
+                if rest > 0 {
+                    events.push(event.clone());
+                }
+                member.event = None;
+                self.charge(effect.id, &events)?;
+                for (position, event) in events.into_iter().enumerate() {
+                    queue.instead.push((
+                        index,
+                        position,
+                        EventInstance::new(event).with_applied(member.applied.clone()),
+                        effect.id,
+                    ));
+                }
             }
             Action::Modify(m) => {
                 if let (Modification::SetDestination(to), GameEvent::ZoneChange { request, .. }) =
@@ -2026,6 +2090,9 @@ fn pool_of(effect: &ReplacementEffect) -> Option<i64> {
 /// Rewrites `event` by `m` (CR 614.6); `false` if the result is a no-op (amount 0).
 fn modify(event: &mut GameEvent, m: Modification) -> bool {
     match (event, m) {
+        (GameEvent::Damage { target, .. }, Modification::SetDamageTarget(to)) => {
+            *target = to;
+        }
         (GameEvent::ZoneChange { request, .. }, Modification::SetDestination(z)) => {
             request.to = z;
             // Only the battlefield and the stack take a controller (CR 109.4).

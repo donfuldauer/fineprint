@@ -273,6 +273,8 @@ impl World {
             command,
             digital,
             lessons,
+            sticker_sheets,
+            chosen_sheets,
             companion_options,
             companions,
             seats_at_turn_start,
@@ -295,6 +297,7 @@ impl World {
             suspend_haste,
             phased_under,
             previous_casts,
+            track_previous_casts,
             face_down_effects,
             day_night,
             speed_turn,
@@ -321,6 +324,11 @@ impl World {
             used_game,
             loyalty,
             attacked,
+            cleanup_spells,
+            attack_history,
+            combat_power,
+            attacking_players,
+            crimes,
             awaken,
             cycling,
             stack,
@@ -341,6 +349,9 @@ impl World {
         // matter (CR 704.5s, 704.5v), but not how many.
         let waiting: BTreeSet<String> = waiting.iter().map(|t| format!("{t:?}")).collect();
         let inherent: BTreeSet<String> = inherent.iter().map(|t| format!("{t:?}")).collect();
+        if !sticker_sheets.is_empty() {
+            put("stickerSheets", &(sticker_sheets, chosen_sheets));
+        }
         put("waiting", &(waiting, inherent));
         put("stack", &(stack, proposals, slots, cost_layers));
         put(
@@ -356,7 +367,7 @@ impl World {
             &(
                 (companion_options, companions, seats_at_turn_start, drawn),
                 (last_players, departed, turns, lands, pools, control),
-                (day_night, previous_casts, speed_turn),
+                (day_night, previous_casts, track_previous_casts, speed_turn),
             ),
         );
         put(
@@ -366,7 +377,21 @@ impl World {
                 (discarded, upkeep_control, suspend_haste, phased_under),
                 (face_down_effects, sourceless, flips, flip_snapshot, entry),
                 (equip_luminaries, back_faces, play_back, combat, exiled),
-                (cast, died, attacked, awaken, cycling, knowledge, links),
+                (
+                    cast,
+                    died,
+                    (
+                        attacked,
+                        cleanup_spells,
+                        attack_history,
+                        combat_power,
+                        (attacking_players, crimes),
+                    ),
+                    awaken,
+                    cycling,
+                    knowledge,
+                    links,
+                ),
             ),
         );
         put(

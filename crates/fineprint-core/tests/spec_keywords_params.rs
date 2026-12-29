@@ -196,6 +196,18 @@ fn bad_values(k: &str, p: &str) -> Vec<Value> {
         (_, "luminary" | "overLuminaries") => {
             common.extend([json!(0), json!("true"), json!([]), json!({}), json!([true])]);
         }
+        ("EQUIP", "perTurn" | "perGame") => {
+            common.retain(|v| v.as_u64() != Some(1));
+            common.extend([json!(0), json!(true), json!(u64::MAX), json!("1")]);
+        }
+        ("EQUIP", "activationPrice") => {
+            common.extend([
+                json!(true),
+                json!({}),
+                json!({"op":"REDUCE","amount":{"LITERAL":1},"extra":true}),
+                json!({"op":"OTHER","amount":{"LITERAL":1}}),
+            ]);
+        }
         (_, "restriction") => {
             common.extend([
                 json!(true),
@@ -260,6 +272,9 @@ fn req_dsl_014_bad_values_are_bad_param() {
         ("EQUIP", "cost"),
         ("EQUIP", "luminary"),
         ("EQUIP", "restriction"),
+        ("EQUIP", "perTurn"),
+        ("EQUIP", "perGame"),
+        ("EQUIP", "activationPrice"),
         ("ENCHANT", "object"),
         ("HEXPROOF", "from"),
         ("PROTECTION", "from"),

@@ -66,6 +66,9 @@ pub struct DeckRules {
     pub max_sideboard: u32,
     /// Maximum copies of one card (main plus sideboard).
     pub max_copies: u32,
+    /// CR 123.2b. Players submit up to three chosen sheets in limited games.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub limited: bool,
     /// Whether basic lands are exempt from the copy limit.
     pub basic_land_exempt: bool,
     /// Enforce deck color identity when leaders are enabled.

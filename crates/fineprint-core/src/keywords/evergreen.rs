@@ -647,11 +647,18 @@ const HEXPROOF: KeywordMacro = KeywordMacro {
     cr_rules: &[
         "702.11a", "702.11b", "702.11c", "702.11d", "702.11e", "702.11f", "702.11g", "702.11h",
     ],
-    params: &[ParamSpec {
-        name: FROM,
-        kind: ParamKind::QualityList,
-        required: false,
-    }],
+    params: &[
+        ParamSpec {
+            name: FROM,
+            kind: ParamKind::QualityList,
+            required: false,
+        },
+        ParamSpec {
+            name: "abilitiesOnly",
+            kind: ParamKind::Flag,
+            required: false,
+        },
+    ],
     multiplicity: Multiplicity::Redundant,
     expand: expand_hexproof,
 };
@@ -670,6 +677,16 @@ fn hexproof_rule(quality: Option<String>) -> RuleModification {
 
 /// CR 702.11b-d, 702.11f, 702.11h.
 fn expand_hexproof(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
+    // CR 702.11d. Restrict the targeting stack instance, independently
+    // of the characteristics of its source permanent or card.
+    if let Some(only) = a.flag("abilitiesOnly")? {
+        if !only || a.raw(FROM).is_some() {
+            return Err(a.bad("abilitiesOnly", "expected true without a quality list"));
+        }
+        let mut effect = hexproof_rule(None);
+        effect.params.insert("sourceKind".into(), "ABILITY".into());
+        return Ok(one_rule(a, effect));
+    }
     let Some(qualities) = a.quality_list(FROM)? else {
         return Ok(one_rule(a, hexproof_rule(None)));
     };
@@ -970,6 +987,9 @@ fn expand_ward(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         targets: None,
         modes: None,
         effect: vec![Instruction::CounterSpell {
+            abilities: None,
+            destination: None,
+            generic_unless: None,
             objects: ObjectSelectorAST::Ref(ReferenceAST::Bound {
                 var: WARD_VAR.to_owned(),
             }),
@@ -1069,6 +1089,21 @@ const EQUIP: KeywordMacro = KeywordMacro {
             kind: ParamKind::Selector,
             required: false,
         },
+        ParamSpec {
+            name: "perTurn",
+            kind: ParamKind::Count,
+            required: false,
+        },
+        ParamSpec {
+            name: "perGame",
+            kind: ParamKind::Count,
+            required: false,
+        },
+        ParamSpec {
+            name: "activationPrice",
+            kind: ParamKind::ActivationPrice,
+            required: false,
+        },
     ],
     multiplicity: Multiplicity::Independent,
     expand: expand_equip,
@@ -1125,14 +1160,47 @@ fn expand_equip(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         ordering: None,
         predicate: Some(Box::new(PredicateAST::And(conditions))),
     });
+    // CR 602.5b, 702.6d. Limits track this particular instance of equip.
+    let limit = |name| {
+        a.count(name)?
+            .map(|n| {
+                u32::try_from(n)
+                    .ok()
+                    .filter(|&v| v > 0)
+                    .ok_or_else(|| a.bad(name, "expected a positive 32-bit integer"))
+            })
+            .transpose()
+    };
+    let per_turn = limit("perTurn")?;
+    let per_game = limit("perGame")?;
+    let limits = (per_turn.is_some() || per_game.is_some())
+        .then(|| vec![fineprint_dsl::ability::ActivationLimit { per_turn, per_game }]);
+    let activation_price = a
+        .raw("activationPrice")
+        .map(|price| {
+            serde_json::from_value(price.clone())
+                .map_err(|e| a.bad("activationPrice", e.to_string()))
+        })
+        .transpose()?;
     let equip = ActivatedAbilityAST {
         base: a.base(0),
         cost,
         timing: Some(ActivationTiming::Sorcery),
-        limits: None,
+        limits,
         activate_only_if: None,
+        activation_price,
+        activators: None,
         is_loyalty: None,
         targets: Some(vec![TargetSlotAST {
+            x_bound: None,
+            single_graveyard: None,
+            per_opponent: None,
+            group: None,
+            total: None,
+            previous: None,
+            stack_kind: None,
+            stack_targets: None,
+            if_cost: None,
             slot: 0,
             selector,
             min: 1,

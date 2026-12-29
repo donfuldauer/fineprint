@@ -385,6 +385,8 @@ fn activated(
         timing,
         limits: None,
         activate_only_if: None,
+        activation_price: None,
+        activators: None,
         is_loyalty: None,
         targets: None,
         modes: None,
@@ -403,6 +405,8 @@ fn expansion(abilities: Vec<AbilityAST>) -> Expansion {
 /// `PUT_COUNTERS{objects, kind:"+1/+1", count}`.
 fn plus_counters(objects: ObjectSelectorAST, count: ValueExpressionAST) -> Instruction {
     Instruction::PutCounters {
+        maximum_total: None,
+        divided: None,
         objects,
         kind: PLUS_ONE.to_owned(),
         count,
@@ -525,6 +529,9 @@ fn remember_value(key: &str, value: ValueExpressionAST) -> Instruction {
 /// `MOVE{objects, toZone}` with no other member.
 const fn move_to(objects: ObjectSelectorAST, to_zone: Zone) -> Instruction {
     Instruction::Move {
+        attached_to: None,
+        entry_counters: None,
+        attacking: None,
         objects,
         to_zone,
         position: None,
@@ -597,6 +604,11 @@ fn expand_extort(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     let effect = vec![
         remember_value(EXTORT_DECLINED_KEY, literal(0)),
         Instruction::Unless {
+            mandatory: None,
+            first_payer: None,
+            cost_x: None,
+            unpaid_bind: None,
+            if_paid: None,
             payer: controller(),
             cost: vec![CostAST::PayMana { mana: hybrid }],
             body: vec![remember_value(EXTORT_DECLINED_KEY, literal(1))],
@@ -693,6 +705,7 @@ fn expand_exploit(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         choice: None,
     };
     let effect = vec![Instruction::May {
+        bind: None,
         player: controller(),
         body: vec![sacrifice],
     }];
@@ -830,6 +843,7 @@ const MYRIAD: KeywordMacro = KeywordMacro {
 /// CR 702.116a, 603.7.
 fn expand_myriad(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     let token = Instruction::CreateCopyToken {
+        count: None,
         of: self_ref(),
         except: Some(BTreeMap::from([
             ("tapped".to_owned(), Value::Bool(true)),
@@ -846,6 +860,7 @@ fn expand_myriad(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         iterator: EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::EachOpponent)),
         bind: Some(MYRIAD_VAR.to_owned()),
         body: vec![Instruction::May {
+            bind: None,
             player: controller(),
             body: vec![token],
         }],
@@ -859,6 +874,7 @@ fn expand_myriad(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     // CR 702.116a: "If one or more tokens are created this way, exile the tokens at end of
     // combat." A one-shot delayed trigger (CR 603.7) capturing the tokens now.
     let exile_later = Instruction::CreateDelayedTrigger {
+        targets: None,
         trigger: Trigger::PhaseStep {
             step: StepId::EndOfCombat,
             whose: PlayerSelectorAST::Players(PlayerGroup::AllPlayers),
@@ -872,6 +888,8 @@ fn expand_myriad(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             ObjectSelectorAST::Ref(remembered(MYRIAD_TOKENS_KEY)),
         )])),
         one_shot: true,
+        this_turn: None,
+        duration: None,
     };
     let if_any = Instruction::If {
         cond: compare(
@@ -1120,6 +1138,7 @@ fn graveyard_token_copy(
         min_total_mv: None,
     });
     let token = Instruction::CreateCopyToken {
+        count: None,
         of: ObjectSelectorAST::Ref(ReferenceAST::SourceLki),
         except: Some(except),
     };
@@ -1240,6 +1259,15 @@ fn expand_awaken(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     let spell = AbilityAST::Spell(SpellAbilityAST {
         base: with_condition(a.base(1), paid(a.keyword())),
         targets: Some(vec![TargetSlotAST {
+            x_bound: None,
+            single_graveyard: None,
+            per_opponent: None,
+            group: None,
+            total: None,
+            previous: None,
+            stack_kind: None,
+            stack_targets: None,
+            if_cost: None,
             slot: 0,
             selector: on_battlefield(PredicateAST::And(vec![PredicateAST::IsLand, yours()])),
             min: 1,

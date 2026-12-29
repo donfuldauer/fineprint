@@ -2337,3 +2337,74 @@ fn phased_out_permanent_is_hidden_but_lki_remains() {
     assert_eq!(r.ignored, vec![Ignored::Gone(Referent::Object(o(10)))]);
     assert!(env.lki(o(10)).is_some());
 }
+
+#[test]
+fn req_dsl_003_aggregate_defined_signed_values_and_lki() {
+    use fineprint_dsl::expr::{AggregateAttr as A, AggregateOp as Op};
+    let mut env = TestEnv::with_players(2);
+    let mut first = creature(1, 1, -3, 5);
+    first.counters.insert("charge".into(), 2);
+    first.counters.insert("oil".into(), 3);
+    env.add(first);
+    env.add(creature(2, 2, -2, 8));
+    env.add(card(3, Zone::Battlefield, 2, &["Land"]));
+    env.lki.insert(o(1), creature(1, 1, 12, 1));
+    let c = ctx_src(1, 1);
+    let eval = |attr, op, selector| {
+        val(
+            &env,
+            &c,
+            &ValueExpressionAST::Aggregate {
+                op,
+                attr,
+                color: None,
+                counter_kind: None,
+                selector: Box::new(selector),
+            },
+        )
+    };
+    let all = || sel(filter(Some(vec![Zone::Battlefield]), None));
+    assert_eq!(eval(A::Counters, Op::Sum, all()), 5);
+    assert_eq!(eval(A::Counters, Op::Min, all()), 0);
+    assert_eq!(
+        val(
+            &env,
+            &c,
+            &ValueExpressionAST::Aggregate {
+                op: Op::Sum,
+                attr: A::Counters,
+                color: None,
+                counter_kind: Some("oil".into()),
+                selector: Box::new(all()),
+            }
+        ),
+        3
+    );
+    assert_eq!(
+        eval(
+            A::Counters,
+            Op::Max,
+            ObjectSelectorAST::Ref(ReferenceAST::SourceLki)
+        ),
+        0
+    );
+    assert_eq!(eval(A::Power, Op::Max, all()), -2);
+    assert_eq!(eval(A::Toughness, Op::Min, all()), 5);
+    assert_eq!(eval(A::Power, Op::Sum, all()), -5);
+    assert_eq!(
+        eval(
+            A::Power,
+            Op::Max,
+            ObjectSelectorAST::Ref(ReferenceAST::SourceLki)
+        ),
+        12
+    );
+    assert_eq!(
+        eval(
+            A::Toughness,
+            Op::Min,
+            sel(filter(Some(vec![Zone::Hand]), None))
+        ),
+        0
+    );
+}

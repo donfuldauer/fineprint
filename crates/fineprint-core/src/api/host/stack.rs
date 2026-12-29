@@ -129,6 +129,10 @@ impl CopyState for World {
         self.copy_slots(id)
             .iter()
             .map(|s| TargetSlotSpec {
+                distinct_groups: false,
+                constraint: None,
+                previous: None,
+                groups: Vec::new(),
                 min: s.min.into(),
                 max: s.max.into(),
                 candidates: self
@@ -608,11 +612,23 @@ impl World {
                 .map_err(broken)?
                 .items
         };
-        if matches!(i, Instruction::CopySpellOrAbility { .. }) {
+        // CR 101.4, 707.10. The original effect selects the objects.
+        // The copying players choose new targets in APNAP order.
+        let copiers = if let Instruction::CopySpellOrAbility { copier, .. } = i {
+            let players = match copier {
+                Some(selector) => crate::effects::players_of(self, ctx, selector)?,
+                None => vec![ctx.controller],
+            };
             let copied = ids.iter().filter(|&&id| self.copy_entry(id).is_some());
-            self.reserve_objects(copied.count())?;
-        }
-        for id in ids {
+            self.reserve_objects(copied.count().saturating_mul(players.len()))?;
+            players
+        } else {
+            vec![ctx.controller]
+        };
+        for (copier, id) in copiers
+            .into_iter()
+            .flat_map(|p| ids.iter().copied().map(move |id| (p, id)))
+        {
             match i {
                 Instruction::CopySpellOrAbility { new_targets, .. } => {
                     let epic = self.epic_original(ctx, objects);
@@ -623,7 +639,7 @@ impl World {
                         choices,
                         &CopyRequest {
                             original: id,
-                            copier: ctx.controller,
+                            copier,
                             new_targets: if *new_targets == Some(true) {
                                 NewTargets::MayChoose
                             } else {
@@ -782,6 +798,15 @@ impl World {
                 serde_json::from_value(v.clone()).ok()?
             };
             slots.push(TargetSlotAST {
+                x_bound: None,
+                single_graveyard: None,
+                per_opponent: None,
+                group: None,
+                total: None,
+                previous: None,
+                stack_kind: None,
+                stack_targets: None,
+                if_cost: None,
                 slot: 0,
                 min: 1,
                 max: 1,
@@ -924,6 +949,10 @@ impl World {
                         }),
                         payload: ChoicePayload::ChooseTargets {
                             slots: vec![TargetSlot {
+                                distinct_groups: false,
+                                constraint: None,
+                                previous: None,
+                                groups: Vec::new(),
                                 min: 1,
                                 max: 1,
                                 legal,

@@ -656,25 +656,8 @@ fn check_activate(ctx: &Ctx<'_>, c: &AbilityCandidate) -> Legality {
     } else {
         Some(c.timing.unwrap_or(ActivationTiming::Instant))
     };
-    if let Some(timing) = timing {
-        let failed = match timing {
-            // CR 117.1b, 602.5e: any time with priority.
-            ActivationTiming::Instant => None,
-            // CR 602.5d, 307.5: the timing rules for casting a sorcery.
-            ActivationTiming::Sorcery => {
-                (!t.sorcery_timing()).then_some(TimingRequirement::SorceryTiming)
-            }
-            ActivationTiming::YourTurn => (!t.is_own_turn()).then_some(TimingRequirement::OwnTurn),
-            // An opponent's turn needs an active player other than the acting player: with no
-            // active player (the active player left the game, CR 800.4j) it is not an
-            // opponent's turn.
-            ActivationTiming::OpponentTurn => (t.active_player.is_none() || t.is_own_turn())
-                .then_some(TimingRequirement::OpponentTurn),
-            ActivationTiming::CombatOnly => (!t.in_combat()).then_some(TimingRequirement::Combat),
-        };
-        if let Some(req) = failed {
-            reasons.push(Reason::Timing(req));
-        }
+    if let Some(req) = timing.and_then(|window| t.activation_requirement(window)) {
+        reasons.push(Reason::Timing(req));
     }
     // CR 602.5b: a use restriction ("only once each turn") stays with the object.
     if let Some(limit) = c.limits {
