@@ -1734,7 +1734,7 @@ impl Targets {
     }
 }
 
-const RETURN_LINK: &str = "action.linked.exiled.";
+pub(super) const RETURN_LINK: &str = "action.linked.exiled.";
 
 /// CR 607.2a. Only complete departure abilities are linked. An orphaned
 /// return is rejected by bind_linked_returns once all producers are known.
@@ -1811,7 +1811,11 @@ pub(super) fn linked_return(
     })).ok()
 }
 
-fn link_producer(producer: &mut super::ParsedAbility, link: &str) -> Option<()> {
+pub(super) fn link_producer(
+    producer: &mut super::ParsedAbility,
+    link: &str,
+    chosen: bool,
+) -> Option<()> {
     // Multiple events on a single line share the same exile source.
     // Only mutate the line after every producer has been verified.
     if producer.ast.is_empty() {
@@ -1819,13 +1823,18 @@ fn link_producer(producer: &mut super::ParsedAbility, link: &str) -> Option<()> 
     }
     let mut linked = producer.ast.clone();
     for ability in &mut linked {
-        link_one(ability, link)?;
+        link_one(ability, link, chosen)?;
     }
     producer.ast = linked;
     Some(())
 }
 
-fn link_one(producer: &mut fineprint_dsl::ability::AbilityAST, link: &str) -> Option<()> {
+/// `chosen` also accepts an exile action that picks its cards while it resolves.
+fn link_one(
+    producer: &mut fineprint_dsl::ability::AbilityAST,
+    link: &str,
+    chosen: bool,
+) -> Option<()> {
     use fineprint_dsl::ability::AbilityAST;
     use fineprint_dsl::effect::{Instruction, MemoryStore, RememberSource};
     use fineprint_dsl::expr::{ObjectSelectorAST, ReferenceAST, Zone};
@@ -1841,11 +1850,20 @@ fn link_one(producer: &mut fineprint_dsl::ability::AbilityAST, link: &str) -> Op
         [Instruction::May { body, .. }] => body,
         _ => effect,
     };
+    let decided = matches!(
+        sequence.first(),
+        Some(Instruction::Move {
+            choice: Some(_),
+            ..
+        })
+    );
+    if decided && !chosen {
+        return None;
+    }
     let [
         Instruction::Move {
             objects,
             to_zone: Zone::Exile,
-            choice: None,
             ..
         }
         | Instruction::ExileUntil {
@@ -1900,7 +1918,8 @@ pub(super) fn bind_linked_returns(
             let [link] = ability.base().link_ids.as_deref()? else {
                 return None;
             };
-            link.starts_with(RETURN_LINK).then(|| (index, link.clone()))
+            (link.starts_with(RETURN_LINK) && !link.starts_with(super::compound::SHARED))
+                .then(|| (index, link.clone()))
         })
         .collect();
     if returns.is_empty() {
@@ -1917,7 +1936,7 @@ pub(super) fn bind_linked_returns(
         .collect();
     if let ([(reader, link)], [provider]) = (returns.as_slice(), producers.as_slice())
         && reader != provider
-        && link_producer(&mut lines[*provider], link).is_some()
+        && link_producer(&mut lines[*provider], link, false).is_some()
     {
         return;
     }
@@ -1946,7 +1965,7 @@ pub(super) fn bind_linked_returns(
             {
                 continue;
             }
-            if link_producer(&mut lines[*provider], link).is_some() {
+            if link_producer(&mut lines[*provider], link, false).is_some() {
                 ability.base.link_ids = Some(vec![link.clone()]);
                 rule.params.insert("ofLinkedName".into(), json!(link));
                 lines[*i].ast[0] = AbilityAST::Static(ability);

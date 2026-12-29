@@ -27,6 +27,7 @@ pub(crate) use activated::{equipment_terms, keyword_payments};
 mod actors;
 mod amounts;
 mod clauses;
+mod compound;
 mod counters;
 mod digital;
 mod flow;
@@ -389,7 +390,7 @@ impl<'a> Grammar<'a> {
                 });
             }
             if let Some(printed) = record.faces.get(f) {
-                clauses::bind_face(&printed.name, &face.abilities, &mut lines);
+                clauses::bind_face(&printed.name, face, &mut lines);
             }
             // A malformed payment in a structured section invalidates
             // that section before it is lowered into granted abilities.

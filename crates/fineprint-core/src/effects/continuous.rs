@@ -787,9 +787,19 @@ fn reflexive<H: FlowHost>(
     // A payment does not introduce a new object antecedent. Preserve
     // the outer event's identities under their lexical names, without
     // reusing target slots or leaking unrelated choices into this trigger.
+    // After a described action they are captured only if the new trigger names them, so that a
+    // trigger that doesn't keeps its recorded form.
+    let named = |key: &str| {
+        payment.is_some()
+            || serde_json::to_string(&ability)
+                .is_ok_and(|text| text.contains(&format!("\"{key}\"")))
+    };
     let mut captured = BTreeMap::new();
-    if n > 0 && payment.is_some() {
+    if n > 0 {
         for key in ["$triggerSubject", "$eventPlayer", "$eventDefender"] {
+            if !named(key) {
+                continue;
+            }
             if let Some([item]) = ctx.bindings.get(key).map(Vec::as_slice) {
                 let field = match item {
                     Referent::Object(o) => EventField::Object(*o),

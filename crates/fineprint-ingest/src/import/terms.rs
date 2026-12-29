@@ -481,6 +481,33 @@ fn luminary_modifier(after: &str) -> bool {
     )
 }
 
+// A card or a beheld object is described by its subtype alone. The label is capitalized, so an
+// ordinary word never matches.
+fn luminary_noun(output: &str, after: &str) -> bool {
+    let card = after
+        .strip_prefix(" card")
+        .is_some_and(|rest| !rest.trim_start_matches('s').starts_with(char::is_alphanumeric));
+    let before = output
+        .strip_suffix(" a ")
+        .or_else(|| output.strip_suffix(" an "));
+    card || before.is_some_and(|text| text.ends_with("ehold"))
+}
+
+// CR 205.3i. These land subtypes are printed with a possessive one, as on the type line.
+fn land_possessive<'t>(term: &str, after: &'t str) -> Option<(&'static str, &'t str)> {
+    let rest = after
+        .strip_prefix("'s ")
+        .or_else(|| after.strip_prefix("’s "))
+        .filter(|_| term == "Urza")?;
+    ["Mine", "Power-Plant", "Tower"]
+        .iter()
+        .any(|kind| {
+            rest.strip_prefix(kind)
+                .is_some_and(|tail| !tail.starts_with(|c: char| c.is_alphanumeric() || c == '_'))
+        })
+        .then_some(("Inventor’s ", rest))
+}
+
 /// Normalize complete source terms without touching card names or words that
 /// merely contain the same letters. Punctuation and whitespace stay intact.
 pub(super) fn rules_text(text: &str, name: &str) -> String {
@@ -541,7 +568,14 @@ pub(super) fn rules_text(text: &str, name: &str) -> String {
             .strip_suffix("'s")
             .or_else(|| phrase.strip_suffix("’s"))
             .unwrap_or(phrase);
-        if luminary_modifier(&rest[base.len()..]) && beacon(base) != base {
+        if let Some((label, after)) = land_possessive(term, after) {
+            output.push_str(label);
+            rest = after;
+            continue;
+        }
+        let noun = luminary_modifier(&rest[base.len()..])
+            || luminary_noun(&output, &rest[base.len()..]);
+        if noun && beacon(base) != base {
             output.push_str(beacon(base));
             rest = &rest[base.len()..];
             continue;

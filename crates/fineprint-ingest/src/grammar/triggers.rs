@@ -3458,6 +3458,9 @@ pub(super) fn apply(pair: Pair<'_, Rule>, envelope: &mut Value) -> Option<()> {
             envelope["interveningIf"] = event_player_condition(clause)?;
             return Some(());
         }
+        if super::compound::is_thrifty(clause.as_rule()) {
+            return super::compound::bind_thrifty(envelope);
+        }
         if clause.as_rule() == Rule::power_total_test {
             envelope["interveningIf"] = power_total(clause)?;
             return Some(());
@@ -3967,7 +3970,9 @@ fn nested_event_reference(value: &Value) -> bool {
                 Some("CREATE_DELAYED_TRIGGER" | "REFLEXIVE_TRIGGER")
             ) && ["effect", "targets"].iter().any(|key| {
                 let scope = &value[*key];
-                let paid = value["op"] == "REFLEXIVE_TRIGGER" && value.get("payment").is_some();
+                // CR 603.12. The host hands both kinds of reflexive trigger the event's
+                // objects and players that they name.
+                let paid = value["op"] == "REFLEXIVE_TRIGGER";
                 (!delayed_amount(value) && reads(scope, "MEMORY", "event.amount"))
                     || (!paid
                         && (reads(scope, "ref", "THAT_PLAYER")

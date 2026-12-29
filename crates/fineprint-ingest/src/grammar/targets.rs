@@ -980,6 +980,7 @@ impl Targets {
             | Rule::switch_pt
             | Rule::tap_object
             | Rule::stack_action
+            | Rule::paired_counters
             | Rule::control_change => self.recent_object = Some(start),
             Rule::destroy
             | Rule::yard_move

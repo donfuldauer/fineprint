@@ -26,6 +26,7 @@ use serde_json::{Value, json};
 #[grammar = "grammar/replacement.pest"]
 #[grammar = "grammar/modal.pest"]
 #[grammar = "grammar/clauses.pest"]
+#[grammar = "grammar/compound.pest"]
 pub(super) struct Core;
 
 pub(super) fn quantity(s: &str) -> Option<u32> {
@@ -422,7 +423,11 @@ impl Targets {
                             AbilityAST::Static(s)
                                 if s.base.condition.is_none()
                                     && s.effects.iter().all(|e| {
+                                        // CR 114.4, 402.2. The hand size rule reads statics of
+                                        // every zone in which they function.
                                         matches!(e, fineprint_dsl::ability::StaticEffect::Char(_))
+                                            || matches!(e, fineprint_dsl::ability::StaticEffect::Rule(r)
+                                                if r.kind == fineprint_dsl::ability::RuleKind::MaxHandSize)
                                     }) =>
                             {
                                 &mut s.base
