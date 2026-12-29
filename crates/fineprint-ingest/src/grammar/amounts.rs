@@ -1144,6 +1144,9 @@ pub(super) fn check_paid_references(
 /// building target slots. Keep all source token IDs and byte spans.
 fn spell_sequel(first: &str, second: &str) -> bool {
     use pest::Parser;
+    if super::clauses::is_continuation(first, second) {
+        return true;
+    }
     if !second.contains("instead") || second.contains(" would ") {
         return false;
     }
@@ -1165,6 +1168,11 @@ fn spell_sequel(first: &str, second: &str) -> bool {
         .is_some_and(|pair| pair.as_str() == text)
 }
 
+/// Whether a paragraph can refer to a creature that the one before it targeted.
+fn continues(text: &str) -> bool {
+    text.contains(", that creature ")
+}
+
 // Only combine a complete spell action and its conditional alternative.
 // Ability words can prefix the second paragraph. Retain both source
 // lines and the spans of every token for diagnostics and text changes.
@@ -1174,7 +1182,7 @@ pub(super) fn group_alternatives(face: &mut super::TokenizedFace) {
     if !face
         .abilities
         .iter()
-        .any(|line| line.body.text.contains("instead"))
+        .any(|line| line.body.text.contains("instead") || continues(&line.body.text))
     {
         return;
     }
@@ -1186,7 +1194,7 @@ pub(super) fn group_alternatives(face: &mut super::TokenizedFace) {
             && matches!(sequel.kind, AbilityKind::Plain | AbilityKind::Anchored)
             && sequel.section == line.section
             && !line.body.spans.is_empty()
-            && sequel.body.text.contains("instead")
+            && (sequel.body.text.contains("instead") || continues(&sequel.body.text))
         {
             let first = render_tokens(&line.body.tokens, "~").to_ascii_lowercase();
             let other = render_tokens(&sequel.body.tokens, "~").to_ascii_lowercase();

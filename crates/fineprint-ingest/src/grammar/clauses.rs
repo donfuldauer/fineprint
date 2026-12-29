@@ -147,6 +147,15 @@ pub(super) fn is_sequel(text: &str) -> bool {
         .is_some_and(|pair| pair.as_str() == text)
 }
 
+/// A paragraph that goes on about the one creature the paragraph before it targeted
+/// (CR 608.2c). Both are one spell ability with one target.
+pub(super) fn is_continuation(first: &str, second: &str) -> bool {
+    first.matches("target ").count() == 1
+        && first.contains("target creature ")
+        && !first.contains(['"', '\n'])
+        && Core::parse(Rule::same_creature_sequel, second).is_ok()
+}
+
 impl Targets {
     /// Compiles a complete instruction list written with the general rules.
     fn piece(&mut self, vocab: &RulesVocabulary, text: &str) -> Option<Vec<Value>> {

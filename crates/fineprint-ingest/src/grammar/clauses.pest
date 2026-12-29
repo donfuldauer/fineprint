@@ -64,6 +64,9 @@ target_yards = { "exile any number of target players' graveyards" ~ clause_end }
 colored_sacrifice = { "each player sacrifices all permanents they control that are one or more colors" ~ clause_end }
 burn_opposition = { "~ deals " ~ number ~ " damage to each opponent and each " ~ permanent ~ (" and " ~ permanent)? ~ " they control" ~ clause_end }
 
+// A second paragraph about the one creature that the first paragraph targeted.
+same_creature_sequel = { SOI ~ "if " ~ condition ~ ", that creature " ~ grants ~ " " ~ duration ~ "."? ~ EOI }
+
 // Conditions that read one public fact.
 extra_condition = _{ printed_cost_test | yard_pair_test | opponent_color_test | other_origin_test }
 printed_cost_test = { "~'s additional cost was paid" }
