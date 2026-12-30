@@ -776,7 +776,7 @@ pub enum Instruction {
     },
     /// `CAST_FROM{objects, withoutPaying?, altCost?, transformed?, exileOnGraveyard?, spendAs?, offer?, spellFilter?, maxSpells?, maxManaValue?, lands?}`.
     CastFrom {
-        /// "Play" instead of "cast": a land card among the objects may be played too (CR 701.18).
+        /// "Play" instead of "cast": a land card among the objects may be played too (CR 701.18b).
         lands: Option<bool>,
         /// Maximum number of spells cast (JSON `maxSpells`).
         max_spells: Option<ValueExpressionAST>,

@@ -160,7 +160,7 @@ fn req_ing_005_an_opponent_loses_another_amount_of_life() {
     }
 }
 
-/// REQ-ING-005. CR 505.1, 603.7. The next main phase is whichever comes first.
+/// REQ-ING-005. CR 505.1a, 603.7. The next main phase is whichever comes first.
 #[test]
 fn req_ing_005_the_next_main_phase_is_not_only_the_first_one() {
     let lines = read(

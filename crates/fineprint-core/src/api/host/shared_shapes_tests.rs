@@ -126,7 +126,7 @@ fn req_event_001_changed_loss_of_life() {
     assert_eq!((life(&w, P1), life(&w, P2)), (17, 10));
 }
 
-/// REQ-ACT-001. CR 305.2, 305.3, 608.2g, 701.18. "Play" offers a land too, as a land play of the
+/// REQ-ACT-001. CR 305.2, 305.3, 608.2g, 701.18b. "Play" offers a land too, as a land play of the
 /// turn, and only while one is left.
 #[test]
 fn req_act_001_land_played_while_an_ability_resolves() {
@@ -224,7 +224,7 @@ fn req_layer_003_player_with_protection_from_everything() {
     assert_eq!(w.game.player(P2).unwrap().life(), 18);
 }
 
-/// REQ-EVENT-002. CR 505.1, 603.7. "Your next main phase" is whichever main phase of that player
+/// REQ-EVENT-002. CR 505.1a, 603.7. "Your next main phase" is whichever main phase of that player
 /// begins first, once.
 #[test]
 fn req_event_002_next_main_phase_is_either_one() {
