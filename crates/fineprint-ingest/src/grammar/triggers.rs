@@ -5597,7 +5597,7 @@ mod tests {
         assert!(trigger.get("targets").is_none());
         let reflexive = &trigger["effect"][0];
         assert_eq!(reflexive["op"], "REFLEXIVE_TRIGGER");
-        assert_eq!(reflexive["ifActionTaken"][0]["body"][0]["op"], "DISCARD");
+        assert_eq!(reflexive["payment"][0]["cost"], "DISCARD");
         let trigger=compile("whenever ~ attacks, draw a card. at the beginning of your next upkeep, tap target creature.").unwrap();
         assert!(trigger.get("targets").is_none());
         let delayed = &trigger["effect"][1];
@@ -5611,9 +5611,12 @@ mod tests {
                 json!({"ref":"TARGET","slot":0})
             );
         }
-        assert!(
+        let two =
             compile("when ~ enters, you may discard two cards. when you do, tap target creature.")
-                .is_none()
+                .unwrap();
+        assert_eq!(
+            two["effect"][0]["payment"][0]["count"],
+            json!({"LITERAL": 2})
         );
         assert!(compile("when ~ enters, you may discard a card. when you do, unknown.").is_none());
     }

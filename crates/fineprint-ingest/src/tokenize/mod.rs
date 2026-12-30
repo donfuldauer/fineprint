@@ -505,8 +505,13 @@ fn inferred_names(
                 }
                 let other = normalize::normalize(other);
                 // CR 201.5c. The cards of a pair and their combined face can share a short name.
-                // It is the object itself in a text that names none of the others.
-                if record.layout == "meld" && !rules.contains(&other) {
+                // It is the object itself in a text that names the others only as what the pair
+                // melds into.
+                if record.layout == "meld"
+                    && rules
+                        .match_indices(other.as_str())
+                        .all(|(at, _)| rules[..at].ends_with("meld them into "))
+                {
                     return false;
                 }
                 if part.component.as_deref() == Some("combo_piece")

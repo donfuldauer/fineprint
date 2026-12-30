@@ -125,7 +125,16 @@ fn destroy_rider(text: &str, checks: &mut Checks) -> Option<String> {
     // "It" and "they" name what the sentence just before destroys.
     if noun.is_empty() || !subject.ends_with(" destroyed this way") {
         let last = before.rfind(". ").map_or(before, |at| &before[at + 2..]);
-        if !last.contains("destroy") || before.matches("destroy").count() != 1 {
+        let (_, phrase) = last.split_once("destroy ")?;
+        if before.matches("destroy").count() != 1 {
+            return None;
+        }
+        // "Target artifact" isn't "that creature".
+        let named = |noun: &str| {
+            let is = |word: &str| word.strip_suffix('s').unwrap_or(word) == noun;
+            phrase.split(' ').any(is)
+        };
+        if !matches!(noun, "" | "permanent") && !named(noun) && NOUNS.into_iter().any(named) {
             return None;
         }
     }
@@ -330,6 +339,14 @@ fn named_target(text: &str, checks: &mut Checks) -> Option<String> {
     let noun = NOUNS
         .into_iter()
         .rfind(|noun| phrase.split(' ').any(|word| word == *noun))?;
+    // "Target land or creature" need not be "that land".
+    if phrase.contains(" or ")
+        && NOUNS
+            .into_iter()
+            .any(|other| other != noun && phrase.split(' ').any(|word| word == other))
+    {
+        return None;
+    }
     let mut line = text.to_owned();
     for name in [format!("that {noun}'s "), format!("the {noun}'s ")] {
         for (word, attribute) in [

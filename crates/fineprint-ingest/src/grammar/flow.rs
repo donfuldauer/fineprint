@@ -1201,7 +1201,12 @@ impl Targets {
                     let amount = super::semantic::literal(p.into_inner().next()?)?;
                     return Some(json!({"cost":"PAY_LIFE","amount":amount}));
                 }
-                activated::cost(p)
+                // CR 701.21a. A source that left the battlefield can't be sacrificed any more.
+                activated::cost(p).filter(|cost| {
+                    !(self.departure
+                        && cost["cost"] == "SACRIFICE"
+                        && cost["selector"]["ref"] == "SELF")
+                })
             })
             .collect()
     }
@@ -1443,10 +1448,25 @@ impl Targets {
                 ) {
                     let price = announced_branch(first.as_str()).filter(|_| self.spell);
                     let spell_antecedent = self.spell && first.as_str().starts_with("~ was ");
+                    let at = first.as_span().start();
                     let cond = if first.as_rule() == Rule::former_test {
-                        self.former_condition(first)?
+                        let written = first.as_str();
+                        match self.former_condition(first) {
+                            Some(cond) => cond,
+                            // CR 608.2h. What a spell was is noted before it leaves the stack.
+                            None => {
+                                use pest::Parser;
+                                // The rule looks ahead for the comma.
+                                let with_comma = format!("{written}, ");
+                                let mut past =
+                                    super::semantic::Core::parse(Rule::past_condition, &with_comma)
+                                        .ok()?;
+                                let past = past.next().filter(|p| p.as_str() == written)?;
+                                self.past_condition(&past, at)?
+                            }
+                        }
                     } else if first.as_rule() == Rule::past_condition {
-                        self.past_condition(&first)?
+                        self.past_condition(&first, at)?
                     } else if first.as_rule() == Rule::scaled_condition {
                         self.scaled_condition(first)?
                     } else {
@@ -1575,6 +1595,8 @@ impl Targets {
                             && guard.as_rule() == Rule::condition
                             && !guard.as_str().starts_with("it ")
                             && !guard.as_str().starts_with("that "));
+                    let former =
+                        guard.as_str().starts_with("that ") && guard.as_str().contains(" was a");
                     let price =
                         announced_branch(guard.as_str())
                             .filter(|_| self.spell)
@@ -1689,6 +1711,19 @@ impl Targets {
                             }
                             let alternate = self.sequence(vocab, alternative)?;
                             self.prior_set = prior;
+                            // "If that creature was a Bird" looks back at an object that the
+                            // original action removed. An action of another kind can't be known to
+                            // stand for that one.
+                            if former
+                                && primary.iter().any(|step| {
+                                    matches!(
+                                        step["op"].as_str(),
+                                        Some("DESTROY" | "SACRIFICE" | "MOVE")
+                                    ) && !alternate.iter().any(|other| other["op"] == step["op"])
+                                })
+                            {
+                                return None;
+                            }
                             alternate
                         };
                         if let Some((selected, declined)) = price {
