@@ -39,6 +39,7 @@ mod extras;
 mod flow;
 mod forms;
 mod library;
+mod library_forms;
 mod modal;
 mod postponed;
 mod relative;
@@ -63,6 +64,8 @@ mod tests_event_a;
 mod tests_event_b;
 #[cfg(test)]
 mod tests_event_c;
+#[cfg(test)]
+mod tests_library_forms;
 #[cfg(test)]
 mod tests_regained;
 mod tokens;

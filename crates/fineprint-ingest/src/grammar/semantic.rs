@@ -31,6 +31,7 @@ use serde_json::{Value, json};
 #[grammar = "grammar/wider.pest"]
 #[grammar = "grammar/chance.pest"]
 #[grammar = "grammar/copies.pest"]
+#[grammar = "grammar/library_forms.pest"]
 pub(super) struct Core;
 
 pub(super) fn quantity(s: &str) -> Option<u32> {
@@ -1327,6 +1328,7 @@ impl Targets {
                 return None;
             }
             match pair.as_rule() {
+                Rule::untaken => self.untaken(vocab, &pair, &mut effect)?,
                 rule if super::clauses::is_effect(rule) => {
                     effect.extend(self.extra_effect(vocab, pair)?);
                 }

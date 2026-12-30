@@ -23,7 +23,8 @@ private_exile = { " face down" ~ (library_join ~ (
     | ("you may look at " | "look at ") ~ exiled_cards ~ (" for as long as " ~ remains_exiled)? ~ play_exiled?
 ))? }
 remains_exiled = _{ "it remains exiled" | "that card remains exiled" | "the card remains exiled" | "they remain exiled" | "those cards remain exiled" }
-top_cards = { "the top " ~ (number ~ (" plus " ~ number)? ~ " ")? ~ "card" ~ "s"? ~ " of " ~ library_owner }
+top_cards = { (that_many_cards | "the top " ~ (number ~ (" plus " ~ number)? ~ " ")? ~ "card" ~ "s"? ~ " of ") ~ library_owner }
+that_many_cards = { "that many cards from the top of " }
 top_value = { ", where x is " ~ value_of }
 library_owner = { "your library" | "each player's library" | "each opponent's library" | "that player's library" | "that opponent's library" | "defending player's library" | "target player's library" | "target opponent's library" }
 library_join = _{ ". " | ", then " | ", " | " and " }
@@ -93,7 +94,7 @@ cast_remainder = { (". then " | ". " | ", then " | " and ") ~ until_subject? ~ (
 cast_rest_set = { "the rest" | "all revealed cards not cast this way" | "the exiled cards that weren't cast this way" | "all cards exiled this way that weren't cast" | "all cards revealed this way that weren't cast" | "the exiled cards" }
 prefix_move = { until_subject? ~ ("put " | "puts ") ~ prefix_set ~ prefix_dest ~ prefix_remaining? }
 until_subject = _{ "the player " | "that player " | "that opponent " | "they " }
-prefix_set = { "that card" | "those cards" | "those " ~ library_filter ~ " cards" | "all cards revealed this way" | "all cards exiled this way" }
+prefix_set = { "that card" | "those cards" | "those " ~ library_filter ~ " cards" | "all cards revealed this way" | "all cards exiled this way" | "it" ~ &" " }
 prefix_dest = { " into " ~ ("your" | "their") ~ (" graveyard" | " hand") | " onto the battlefield" ~ (" tapped and attacking" | " tapped" ~ (" under your control" | " under their control")? | " under your control" | " under their control" | " or into your hand")? }
 prefix_rest = _{ "the rest" ~ (" of the revealed cards" | " of the exiled cards")? | "all other cards revealed this way" | "all other cards exiled this way" | "the remaining cards" }
 prefix_remaining = { ((" and " | ", " | ", then " | ". " | ". then ") ~ until_subject? ~ (("shuffle " | "shuffles ") ~ prefix_rest ~ " into " ~ ("your" | "their") ~ " library" | ("put " | "puts ")? ~ prefix_rest ~ (" into " ~ ("your" | "their") ~ (" graveyard" | " hand") | " on the bottom of " ~ ("your" | "their" | "that") ~ " library" ~ (" in any order" | " in a random order" | " in random order")?))) | " and exile all other cards revealed this way" }
@@ -118,5 +119,7 @@ departed = { ("if " ~ ("a " | "an ") ~ departure_kind ~ (" was " | " is ") ~ mov
 departure_kind = { ("nontoken " | "nonland ")? ~ permanent ~ (" you controlled" | " an opponent controlled")? }
 former_action = { &"its controller " ~ (search | token | draw | life) }
 moved_verb = { "milled" | "discarded" | "exiled" | "destroyed" | "sacrificed" }
-moved_pick = { "you may "? ~ "put " ~ ("any number of" | "up to "? ~ quantity) ~ " " ~ (library_filter ~ " ")? ~ "card" ~ "s"? ~ quality? ~ library_alternative? ~ (" from among them" | " from among those cards" | " from among the " ~ (moved_verb ~ " cards" | "cards " ~ moved_verb ~ " this way") | " " ~ moved_verb ~ " this way") ~ library_destination ~ (". if you don't, " ~ consequence)? }
+moved_pick = { "you may "? ~ ("put " | "return ") ~ ("any number of" | "up to "? ~ quantity) ~ " " ~ (library_filter ~ " ")? ~ "card" ~ "s"? ~ quality? ~ library_alternative? ~ (" from among them" | " from among those cards" | " from among the " ~ (moved_verb ~ " cards" | "cards " ~ moved_verb ~ " this way") | " " ~ moved_verb ~ " this way") ~ (library_destination | moved_return | moved_top) ~ (". if you don't, " ~ consequence)? }
+moved_return = { " to your hand" }
+moved_top = { " on top of your library" }
 moved_check = { "if " ~ ("a " | "an " | number ~ " or more ") ~ (library_filter ~ " ")? ~ "card" ~ (" was " | "s were " | " is " | "s are ") ~ moved_verb ~ " this way, " ~ consequence ~ (". otherwise, " ~ consequence)? }

@@ -107,6 +107,7 @@ pub(super) fn is_effect(rule: Rule) -> bool {
     super::compound::is_effect(rule)
         || super::extras::is_effect(rule)
         || super::wider::is_effect(rule)
+        || super::library_forms::is_effect(rule)
         || matches!(
             rule,
             Rule::counter_mixed
@@ -211,6 +212,9 @@ impl Targets {
     ) -> Option<Vec<Value>> {
         if super::compound::is_effect(pair.as_rule()) {
             return self.compound(vocab, &pair);
+        }
+        if super::library_forms::is_effect(pair.as_rule()) {
+            return self.library_form(vocab, &pair);
         }
         if super::extras::is_effect(pair.as_rule()) {
             return self.further(vocab, &pair);
@@ -820,7 +824,8 @@ pub(super) fn condition(test: &Pair<'_, Rule>) -> Option<Value> {
 
 /// Whether `rule` is one of the static abilities of clauses.pest.
 pub(super) fn is_static(rule: Rule) -> bool {
-    super::extras::is_static(rule)
+    super::library_forms::is_static(rule)
+        || super::extras::is_static(rule)
         || super::wider::is_static(rule)
         || matches!(
             rule,
@@ -849,6 +854,9 @@ pub(super) fn static_ability(
     let integer = || amount(texts(pair, Rule::integer).first()?);
     let effects = match pair.as_rule() {
         // CR 305.7, 607.2d. Linked to the entry choice by `bind_face`.
+        rule if super::library_forms::is_static(rule) => {
+            super::library_forms::static_effects(pair, id, envelope, vocab)?
+        }
         rule if super::extras::is_static(rule) => super::extras::static_effects(pair, envelope)?,
         rule if super::wider::is_static(rule) => super::wider::static_effects(pair, envelope)?,
         Rule::land_of_choice => vec![json!({"type":"CHAR","layer":"4","affected":{"ref":"SELF"},
