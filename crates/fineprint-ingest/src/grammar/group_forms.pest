@@ -61,3 +61,10 @@ attached_pair = { "target " ~ (types | qualified) ~ effect_controller? ~ quality
 attached_set = { ("all " | "each ") ~ attached_kinds ~ (" you control" | " you own")? ~ " attached to " ~ attached_host ~ &(EOI | "." | "," | " and " | " to ") }
 attached_kinds = { qualified ~ ((" and " | " and/or " | " or ") ~ qualified)? }
 attached_host = { "that creature" | "that permanent" | "it" | "~" | "enchanted creature" | "equipped creature" | "target " ~ permanent ~ controller? }
+
+// CR 608.2h. A quality of one object compared with an amount that is worked out on resolution.
+scaled_condition = { ("its" | named_subject ~ "'s") ~ " " ~ scaled_quality ~ " is " ~ (scaled_word ~ (scaled_x | scaled_own | value_of) | scaled_x) ~ &(EOI | "." | ",") }
+scaled_quality = { "power" | "toughness" | "mana value" }
+scaled_word = { "less than or equal to " | "greater than or equal to " | "equal to " | "less than " | "greater than " }
+scaled_own = { "~'s" ~ !" " }
+scaled_x = { "x" ~ (" or less" | " or greater")? ~ !ASCII_ALPHA }

@@ -406,7 +406,9 @@ pub(super) fn reorder(text: &str) -> String {
 
 /// Other words for a condition that the grammar already reads.
 pub(super) fn plain_conditions(text: &str) -> String {
-    const WORDS: [(&str, &str); 6] = [
+    const WORDS: [(&str, &str); 7] = [
+        // An instruction without a subject is for "you" as well.
+        (" and you sacrifice ~", " and sacrifice ~"),
         (" cards total in all graveyards", " cards in all graveyards"),
         (
             "an opponent has been dealt damage this turn",
@@ -747,5 +749,49 @@ impl Targets {
         let mut same = first.clone();
         same["pred"] = json!("SAME_AS");
         Some(json!({"zones":["BATTLEFIELD"],"op":"OR","conditions":[same,on(&first)]}))
+    }
+}
+
+/// CR 608.2h, 202.3. Qualities of one object against an amount.
+impl Targets {
+    /// "Its power is less than or equal to the number of Swamps you control".
+    pub(super) fn scaled_condition(&mut self, pair: Pair<'_, Rule>) -> Option<Value> {
+        let mut parts = pair.into_inner().peekable();
+        let name = parts
+            .next_if(|p| p.as_rule() == Rule::named_subject)
+            .map_or("it", |p| p.as_str());
+        let slots = self.slots.len();
+        let mut subject = self.singular_source(name)?;
+        let quality = attribute(parts.next()?.as_str());
+        subject["attr"] = json!(quality);
+        let word = parts.next_if(|p| p.as_rule() == Rule::scaled_word);
+        let amount = parts.next()?;
+        let mut cmp = match word.as_ref().map(|p| p.as_str()) {
+            Some("less than or equal to ") => "LE",
+            Some("greater than or equal to ") => "GE",
+            Some("less than ") => "LT",
+            Some("greater than ") => "GT",
+            _ => "EQ",
+        };
+        let value = if amount.as_rule() == Rule::scaled_x {
+            match amount.as_str() {
+                "x" => {}
+                _ if word.is_some() => return None,
+                "x or less" => cmp = "LE",
+                _ => cmp = "GE",
+            }
+            json!("X")
+        } else if amount.as_rule() == Rule::scaled_own {
+            json!({"ATTR":{"ref":"SELF","attr":quality}})
+        } else {
+            // "Its" twice in one comparison could name two objects.
+            if amount.as_str().starts_with("its ") || amount.as_str().contains(" it") {
+                return None;
+            }
+            self.expression(amount, None)?
+        };
+        // Nothing in a condition is a target.
+        (self.slots.len() == slots).then_some(())?;
+        Some(json!({"pred":"COMPARE","cmp":cmp,"lhs":{"ATTR":subject},"rhs":value}))
     }
 }
