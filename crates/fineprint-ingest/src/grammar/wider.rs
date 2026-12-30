@@ -295,6 +295,41 @@ pub(super) fn lift_meld_test(body: &Pair<'_, Rule>, envelope: &mut Value) -> Opt
     Some(())
 }
 
+/// CR 103.6a. The parameters of a complete text about beginning the game on the battlefield.
+pub(super) fn opening_entry(text: &str) -> Option<std::collections::BTreeMap<String, Value>> {
+    let mut params = std::collections::BTreeMap::new();
+    let mut rest = text.strip_prefix("if ~ is in your opening hand")?;
+    if let Some(tail) = rest.strip_prefix(" and you're not the starting player") {
+        params.insert("notStarting".into(), json!(true));
+        rest = tail;
+    }
+    rest = rest.strip_prefix(", you may begin the game with ")?;
+    let (this, tail) = rest.split_once(" on the battlefield")?;
+    if !matches!(this, "it" | "him" | "her" | "them" | "~") {
+        return None;
+    }
+    rest = tail;
+    if let Some(tail) = rest.strip_suffix(". if you do, exile a card from your hand") {
+        params.insert("exileFromHand".into(), json!(true));
+        rest = tail;
+    }
+    if let Some(tail) = rest
+        .strip_prefix(" with a ")
+        .or_else(|| rest.strip_prefix(" with an "))
+    {
+        let (kind, on) = tail.split_once(" counter on ")?;
+        if !matches!(on, "it" | "him" | "her" | "them" | "~")
+            || kind.is_empty()
+            || !kind.chars().all(|c| c.is_ascii_lowercase())
+        {
+            return None;
+        }
+        params.insert("counter".into(), json!(kind));
+        rest = "";
+    }
+    rest.is_empty().then_some(params)
+}
+
 /// Whether `rule` is one of the static abilities of wider.pest.
 pub(super) fn is_static(rule: Rule) -> bool {
     matches!(

@@ -640,9 +640,11 @@ fn plan_face(d: &CardDefinitionDSL, index: u32) -> Result<Plan, String> {
                 }
             } else if k.keyword == "REVEAL_FROM_OPENING_HAND" {
                 crate::support::opening_reveal(k)?;
+            } else if k.keyword == "BEGIN_ON_BATTLEFIELD" {
+                crate::support::opening_entry(k)?;
             } else if matches!(
                 k.keyword.as_str(),
-                "BEGIN_ON_BATTLEFIELD" | "ANTE_ONLY" | "CHOOSE_A_BACKGROUND" | "DOCTORS_COMPANION"
+                "ANTE_ONLY" | "CHOOSE_A_BACKGROUND" | "DOCTORS_COMPANION"
             ) || (d.layout == LayoutBehavior::Intrigue
                 && matches!(k.keyword.as_str(), "HIDDEN_AGENDA" | "DOUBLE_AGENDA"))
             {

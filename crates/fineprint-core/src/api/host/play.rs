@@ -4476,11 +4476,7 @@ impl World {
         self.zones
             .contents(ZoneId::Hand(p))
             .into_iter()
-            .filter(|id| {
-                self.face(*id).is_some_and(|f| {
-                    keyword(f, "BEGIN_ON_BATTLEFIELD") || keyword(f, "REVEAL_FROM_OPENING_HAND")
-                })
-            })
+            .filter(|&id| self.opening_eligible(p, id))
             .collect()
     }
     pub(super) fn pregame_action(
@@ -4491,9 +4487,10 @@ impl World {
     ) -> Result<(), Interrupt> {
         let first = choices.next_request_id();
         let mut revealed = std::collections::BTreeSet::new();
+        let mut exiled = false;
         for &object in cards {
             if !self.pregame(p).contains(&object) {
-                if choices.next_request_id() == first {
+                if !exiled && choices.next_request_id() == first {
                     return Err(refused(
                         choices,
                         &format!("{UNSUPPORTED}ineligible pregame action"),
@@ -4506,7 +4503,7 @@ impl World {
                 .face(object)
                 .is_some_and(|f| keyword(f, "BEGIN_ON_BATTLEFIELD"))
             {
-                self.put_onto_battlefield(choices, p, object)?;
+                exiled |= self.begin_on_battlefield(choices, p, object)?;
             } else {
                 // CR 103.6b. The card stays in the hand and may be
                 // selected only once. The delayed trigger keeps the
@@ -4517,30 +4514,12 @@ impl World {
                         "an opening card can be revealed only once",
                     ));
                 }
-                let pending = self
-                    .face(object)
-                    .into_iter()
-                    .flat_map(|f| &f.abilities)
-                    .filter_map(|a| match a {
-                        AbilityAST::Keyword(k) if k.keyword == "REVEAL_FROM_OPENING_HAND" => {
-                            Some(crate::support::opening_reveal(k))
-                        }
-                        _ => None,
-                    })
-                    .collect::<Result<Vec<_>, _>>()
-                    .map_err(failure)?;
                 self.play
                     .knowledge
                     .reveal_to_all(&self.zones, object)
                     .map_err(|e| failure(format!("{e:?}")))?;
                 self.publish(Domain::CardRevealed { object });
-                for action in pending.into_iter().flatten() {
-                    self.play
-                        .hooks
-                        .flow
-                        .delayed
-                        .register(object, p, action, BTreeMap::new(), true);
-                }
+                self.opening_triggers(p, object).map_err(failure)?;
             }
         }
         Ok(())

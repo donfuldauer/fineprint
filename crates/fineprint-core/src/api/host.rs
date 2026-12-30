@@ -59,6 +59,7 @@ mod loop_state;
 mod loyalty_window;
 mod melding;
 mod multiplayer;
+mod opening;
 mod outside;
 pub(crate) use layouts::room_base;
 pub(crate) use undefined_x_limits::check_chosen_x;

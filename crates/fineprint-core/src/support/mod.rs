@@ -466,11 +466,12 @@ pub(crate) fn opening_reveal(
     let Some(parameters) = marker.params.as_ref().filter(|p| !p.is_empty()) else {
         return Ok(None);
     };
-    if parameters.len() != 1 {
+    let per_opponent = opening_per_opponent(marker);
+    if parameters.len() != 1 + usize::from(per_opponent) {
         return Err("unsupported opening reveal parameters".into());
     }
     let value = parameters.get("delayed").ok_or("missing opening action")?;
-    let AbilityAST::Triggered(t) =
+    let AbilityAST::Triggered(mut t) =
         AbilityAST::deserialize(value).map_err(|error| format!("opening reveal: {error}"))?
     else {
         return Err("expected delayed opening trigger".into());
@@ -482,18 +483,71 @@ pub(crate) fn opening_reveal(
         || t.base.condition.is_some()
         || t.base.link_ids.is_some()
         || t.effect.is_empty()
-        || !matches!(
-            &t.trigger,
-            Trigger::PhaseStep {
-                step: StepId::Upkeep | StepId::PrecombatMain,
-                whose: Player::Ref(ReferenceAST::Controller)
-            } | Trigger::PhaseStep {
-                step: StepId::Upkeep,
-                whose: Player::Players(PlayerGroup::AllPlayers)
-            }
-        )
+        || !per_opponent
+            && !matches!(
+                &t.trigger,
+                Trigger::PhaseStep {
+                    step: StepId::Upkeep | StepId::PrecombatMain,
+                    whose: Player::Ref(ReferenceAST::Controller)
+                } | Trigger::PhaseStep {
+                    step: StepId::Upkeep,
+                    whose: Player::Players(PlayerGroup::AllPlayers)
+                }
+            )
     {
         return Err("unsupported opening trigger".into());
     }
+    if per_opponent {
+        // The subject is every opponent on the card, and the one opponent of each trigger here.
+        let mut trigger = serde_json::to_value(&t.trigger).map_err(|e| e.to_string())?;
+        let event = &mut trigger["event"];
+        if event["kind"] != "CAST"
+            || event["subject"] != serde_json::json!({"ref":"EACH_OPPONENT"})
+            || event.get("filters").is_some_and(|f| !f.is_null())
+        {
+            return Err("unsupported opening trigger".into());
+        }
+        event["subject"] = serde_json::json!({"ref":"BOUND","var":OPENING_PLAYER});
+        t.trigger = serde_json::from_value(trigger).map_err(|e| e.to_string())?;
+    }
     Ok(Some(t))
+}
+
+/// The binding that holds the opponent of a trigger with `perOpponent`.
+pub(crate) const OPENING_PLAYER: &str = "$openingPlayer";
+
+/// Whether a revealed card creates one delayed trigger for each opponent.
+pub(crate) fn opening_per_opponent(marker: &fineprint_dsl::ability::KeywordInstanceAST) -> bool {
+    marker
+        .params
+        .as_ref()
+        .and_then(|p| p.get("perOpponent"))
+        .is_some_and(|v| *v == true)
+}
+
+/// CR 103.6a. The terms on which a card begins the game on the battlefield.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct OpeningEntry {
+    /// The kind of the counter it enters with.
+    pub counter: Option<String>,
+    /// Whether its owner then exiles a card from their hand.
+    pub exile: bool,
+    /// Whether the starting player may not do it.
+    pub not_starting: bool,
+}
+
+/// The parameters of `BEGIN_ON_BATTLEFIELD`: `counter`, `exileFromHand` and `notStarting`.
+pub(crate) fn opening_entry(
+    marker: &fineprint_dsl::ability::KeywordInstanceAST,
+) -> Result<OpeningEntry, String> {
+    let mut terms = OpeningEntry::default();
+    for (key, value) in marker.params.iter().flatten() {
+        match (key.as_str(), value.as_str(), value.as_bool()) {
+            ("counter", Some(kind), _) if !kind.is_empty() => terms.counter = Some(kind.into()),
+            ("exileFromHand", _, Some(yes)) => terms.exile = yes,
+            ("notStarting", _, Some(yes)) => terms.not_starting = yes,
+            _ => return Err(format!("unsupported opening action parameter {key}")),
+        }
+    }
+    Ok(terms)
 }
