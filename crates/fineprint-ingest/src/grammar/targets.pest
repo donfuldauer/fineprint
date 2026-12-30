@@ -11,7 +11,7 @@ controller = { " your team controls" | " you neither own nor control" | " defend
 permanent = { "creature" | "artifact" | "enchantment" | "land" | "permanent" | "luminary" | "battle" }
 targeted_group = { ("all " | "each ") ~ (types | qualified) ~ (" target player controls" | " target opponent controls") ~ quality? }
 target_range = { number ~ (" or more" | (", " ~ number){1,7} ~ ", or " ~ number | " or " ~ number) }
-target_prefix = { ("any number of " ~ "other "? | "another " | "a different " | "different " | ("up to " ~ number | target_range) ~ " " ~ "other "? | number ~ " ")? ~ "target " }
+target_prefix = { ("any number of " ~ "other "? | "another " | "a different " | "different " | ("up to " ~ number | target_range) ~ " " ~ "other "? | number ~ " " ~ "other "?)? ~ "target " }
 all_types = { "all " ~ qualified ~ (", " ~ !"and " ~ qualified){0,5} ~ (", and " | " and ") ~ qualified ~ controller? }
 effect_controller = _{ ownership | controller | " that player controls" | " that opponent controls" }
 ownership = { " you control but don't own" | " you own but don't control" | " you own or control" | " you control or own" | " you don't own" | " you own" }
@@ -19,7 +19,7 @@ ownership = { " you control but don't own" | " you own but don't control" | " yo
 joined_targets = { &target_prefix ~ object ~ " and " ~ &target_prefix ~ object ~ &(EOI | "." | "," | " and " | " until " | " to ") }
 // CR 601.2c. A shared property among chosen objects is distinct from
 // sharing a property with a separate reference.
-joint_quality = _{ (" with total " ~ ("mana value" | "power" | "toughness") ~ " " ~ number ~ " or less") | (" that share a card type" | " that share a permanent type" | " that share a creature type" | " that share a color" | " with the same name" | " that share a name" | " with equal power" | " with the same power" | " with equal toughness" | " with the same toughness" | " with equal mana value" | " with the same mana value" | " with different mana values") ~ !(" with " | " as " | ASCII_ALPHA) }
+joint_quality = _{ (" with total " ~ ("mana value" | "power" | "toughness") ~ " " ~ number ~ " or less") | (" that share a card type" | " that share a permanent type" | " that share a creature type" | " that share a color" | " with the same name" | " that share a name" | " with equal power" | " with the same power" | " with equal toughness" | " with the same toughness" | " with equal mana value" | " with the same mana value" | " with different mana values" | " controlled by different players") ~ !(" with " | " as " | ASCII_ALPHA) }
 object = { shared_group | event_object | targeted_group | all_types | (target_prefix | "each " | "all ") ~ ("other ")? ~ !("card" | "spell") ~ (types | qualified) ~ effect_controller? ~ (joint_quality | quality)? }
 suspended_selection = { ("target " ~ (("nonland "? ~ "permanent" ~ (" with a time counter on it" | " you control")? ~ " or ")? ~ "suspended card" ~ " you own"?)) | ("each " ~ ("permanent" ~ (" with a time counter on it" | " you control")? ~ " and each ")? ~ "suspended card" ~ " you own"?) }
 subject = { shared_group | "~" | "^" | "enchanted " ~ permanent | "equipped creature" | object }

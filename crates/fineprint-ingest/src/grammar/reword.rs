@@ -27,10 +27,22 @@ const NOUNS: [&str; 6] = [
 struct Checks {
     /// CR 701.19c. The objects that a DESTROY names and that can't be regenerated.
     no_regeneration: Option<String>,
+    /// The damaged creature that the line now exiles is one that can't be regenerated.
+    unregenerated: Option<Rider>,
     /// "Its" now stands for the only target.
     its_target: bool,
     /// "Its controller" now stands for the controller of the only target.
     its_player: bool,
+}
+
+/// Which objects a rider of damage names, and whether it also exiles them.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Rider {
+    /// "A creature dealt damage this way can't be regenerated this turn."
+    Damaged,
+    /// "If it's a creature, it can't be regenerated this turn, and if it would die this turn, exile
+    /// it instead."
+    Target,
 }
 
 /// The reading of `text` with other words, if there is one. `compile` reads a line once.
@@ -48,12 +60,18 @@ pub(super) fn second_reading(
     line = named_target(&line, &mut checks).unwrap_or(line);
     line = chosen_last(&line);
     line = others(&line);
+    line = unenchanted(&line);
+    line = either_card(&line);
+    line = damage_rider(&line, &mut checks).unwrap_or(line);
     if line == text {
         return None;
     }
     let mut ability = serde_json::to_value(compile(&line)?).ok()?;
     if let Some(noun) = &checks.no_regeneration {
         (forbid_regeneration(&mut ability, noun) > 0).then_some(())?;
+    }
+    if let Some(rider) = checks.unregenerated {
+        (swap_rider(&mut ability, rider)? == 1).then_some(())?;
     }
     if checks.its_target {
         attributes_to_target(&mut ability);
@@ -153,6 +171,118 @@ fn chosen_last(text: &str) -> String {
         line = line.replace(&format!("{TYPE}{whose}"), &format!("{whose}{TYPE}"));
     }
     line
+}
+
+/// "Unenchanted creatures" for "creatures that aren't enchanted".
+fn unenchanted(text: &str) -> String {
+    let mut line = text.to_owned();
+    for noun in NOUNS {
+        line = line
+            .replace(
+                &format!("{noun}s that aren't enchanted"),
+                &format!("unenchanted {noun}s"),
+            )
+            .replace(
+                &format!("{noun} that isn't enchanted"),
+                &format!("unenchanted {noun}"),
+            );
+    }
+    line
+}
+
+/// "Instant or sorcery cards" for several target "instant and/or sorcery cards".
+fn either_card(text: &str) -> String {
+    let mut line = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(" target ") {
+        let (before, tail) = rest.split_at(at + " target ".len());
+        line.push_str(before);
+        let end = tail.find(" cards").unwrap_or(0);
+        let (group, tail) = tail.split_at(end);
+        if group.contains(['.', '~']) {
+            line.push_str(group);
+        } else {
+            line.push_str(&group.replace(" and/or ", " or "));
+        }
+        rest = tail;
+    }
+    line.push_str(rest);
+    line
+}
+
+/// CR 701.19c. A rider of damage about regeneration has the form of the one that exiles.
+fn damage_rider(text: &str, checks: &mut Checks) -> Option<String> {
+    const EXILES: &str =
+        ". if a creature dealt damage this way would die this turn, exile it instead";
+    if text.contains(EXILES) {
+        return None;
+    }
+    let riders = [
+        (
+            ". creatures dealt damage this way can't be regenerated this turn",
+            Rider::Damaged,
+        ),
+        (
+            ". a creature dealt damage this way can't be regenerated this turn",
+            Rider::Damaged,
+        ),
+        (
+            ". if it's a creature, it can't be regenerated this turn, and if it would die this turn, exile it instead",
+            Rider::Target,
+        ),
+    ];
+    let (words, rider) = riders
+        .into_iter()
+        .find(|(words, _)| text.matches(words).count() == 1)?;
+    checks.unregenerated = Some(rider);
+    Some(text.replace(words, EXILES))
+}
+
+/// Puts the rider about regeneration in the place of the one that exiles, and counts them.
+fn swap_rider(v: &mut Value, rider: Rider) -> Option<usize> {
+    let mut found = 0;
+    match v {
+        Value::Array(items) => {
+            for v in items {
+                found += swap_rider(v, rider)?;
+            }
+        }
+        Value::Object(map) => {
+            if map.get("op").is_some_and(|op| op == "FOLLOW_DAMAGE") {
+                let body = map.get_mut("body")?.as_array_mut()?;
+                let [damage, follow] = body.as_mut_slice() else {
+                    return None;
+                };
+                let effects = follow.get_mut("effects")?.as_array_mut()?;
+                let [exile] = effects.as_mut_slice() else {
+                    return None;
+                };
+                if exile["action"] != "EXILE_IF_CREATURE_DIES" {
+                    return None;
+                }
+                let mut objects = exile["objects"].clone();
+                if rider == Rider::Target {
+                    // It is the one target, whether the damage was dealt or not.
+                    objects = damage["recipients"].clone();
+                    (objects["ref"] == "TARGET").then_some(())?;
+                    exile["objects"] = objects.clone();
+                }
+                let forbid = json!({"type":"RULE","kind":"PROHIBITION","action":"REGENERATE",
+                    "objects":objects});
+                if rider == Rider::Target {
+                    effects.push(forbid);
+                } else {
+                    *exile = forbid;
+                }
+                return Some(1);
+            }
+            for v in map.values_mut() {
+                found += swap_rider(v, rider)?;
+            }
+        }
+        _ => {}
+    }
+    Some(found)
 }
 
 /// "All other creatures" for "all creatures other than ~".

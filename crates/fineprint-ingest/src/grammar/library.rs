@@ -1815,7 +1815,11 @@ impl Targets {
         let mut parts = pair.into_inner();
         let primary = parts.next()?;
         let source = primary.as_str();
-        let first = self.instruction(vocab, primary)?;
+        let first = if primary.as_rule() == Rule::typed_exile {
+            self.typed_exile(vocab, primary)?
+        } else {
+            self.instruction(vocab, primary)?
+        };
         let verb = match first["op"].as_str()? {
             "MILL" => "milled",
             "DISCARD" => "discarded",
@@ -1830,6 +1834,12 @@ impl Targets {
                 return None;
             }
             return self.former_card(vocab, first, source, outcome);
+        }
+        if outcome.as_rule() == Rule::copied_batch {
+            let offer = outcome.into_inner().next()?;
+            let copies = super::copies::offer(&group("$movedCards"), offer)?;
+            return (verb == "exiled")
+                .then(|| json!({"op":"FOLLOW_MOVE","bind":"$movedCards","body":[first,copies]}));
         }
         if outcome.as_rule() == Rule::departed {
             return self.departed(vocab, first, verb, outcome);

@@ -111,7 +111,7 @@ cast_event_yard = { (" from " | " in ") ~ ("that player's graveyard" | "that opp
 
 // CR 400.7j, 701.17c. Refer to the cards an immediately preceding
 // instruction actually moved. Distinguish singular and grouped choices.
-movement_sequence = { (mill | discard_cards | yard_exile | exile | destroy | sacrifice_effect) ~ (((". then " | ". " | ", then " | " and ") ~ (moved_pick | moved_check | moved_copy | departed | former_card)) | play_exiled) }
+movement_sequence = { (mill | discard_cards | typed_exile | yard_exile | exile | destroy | sacrifice_effect) ~ (((". then " | ". " | ", then " | " and ") ~ (moved_pick | moved_check | moved_copy | copied_batch | departed | former_card)) | play_exiled) }
 former_card = { "if " ~ ("it" | "that card") ~ (" was " | " wasn't ") ~ ("a " | "an ") ~ library_filter ~ " card" ~ quality? ~ ", " ~ consequence ~ (". otherwise, " ~ consequence)? }
 moved_copy = { "copy " ~ ("that card" | "the exiled card" | "it") ~ (". " | ", then " | " and ") ~ "you may cast " ~ ("the copy" | "that copy") ~ cast_free? }
 departed = { ("if " ~ ("a " | "an ") ~ departure_kind ~ (" was " | " is ") ~ moved_verb ~ " this way, " ~ (former_action | consequence)) | ("for each " ~ departure_kind ~ " " ~ moved_verb ~ " this way, " ~ former_action) }

@@ -116,7 +116,23 @@ pub(super) fn compile(
         }
         return Some(nodes);
     }
-    compile_header(vocab, line, id, span, costs, header)
+    let again = header.clone();
+    compile_header(vocab, line, id, span, costs, header).or_else(|| {
+        // What a mode says about damage can have its own reading.
+        let AbilityKind::Modal { modes } = &line.kind else {
+            return None;
+        };
+        let marked: Vec<_> = modes
+            .iter()
+            .map(|mode| {
+                let text = render_tokens(&mode.tokens, "~").to_ascii_lowercase();
+                super::damage_forms::mark(&text)
+            })
+            .collect();
+        marked.iter().any(Option::is_some).then_some(())?;
+        costs.clear();
+        compile_modes(vocab, line, id, span, costs, again, &marked)
+    })
 }
 
 // CR 601.2b. Conditions on which modes can be selected use the game
@@ -126,6 +142,11 @@ fn choice_bounds(header: &str, modes: usize, triggered: bool) -> Option<Value> {
     let pass = header.strip_prefix("choose one. if ")?;
     let (test, action) = pass.split_once(", ")?;
     let test = test.strip_suffix(" as you cast ~").unwrap_or(test);
+    // CR 603.3c. The spell has been cast, so its costs are known.
+    if triggered && matches!(test, "it was kicked" | "~ was kicked") {
+        let when = trigger::compare(json!({"MEMORY":"costPaid.kicker"}), "1 or more")?;
+        return bounds(when, action, modes);
+    }
     let condition = Core::parse(Rule::condition, test).ok()?.next()?;
     if condition.as_str() != test
         || !condition.clone().into_inner().all(|item| {
@@ -160,6 +181,11 @@ fn choice_bounds(header: &str, modes: usize, triggered: bool) -> Option<Value> {
         return None;
     }
     let when = trigger::condition(condition)?;
+    bounds(when, action, modes)
+}
+
+/// The number of modes that "choose both instead" and the like allow.
+fn bounds(when: Value, action: &str, modes: usize) -> Option<Value> {
     let (min, max) = match action {
         "you may choose both instead." if modes == 2 => (1, 2),
         "choose both instead." if modes == 2 => (2, 2),
@@ -168,7 +194,9 @@ fn choice_bounds(header: &str, modes: usize, triggered: bool) -> Option<Value> {
         "choose one or more instead." => (1, modes),
         _ => return None,
     };
-    Some(json!({"when":when,"min":min,"max":max}))
+    let mut bounds = json!({"min":min,"max":max});
+    bounds["when"] = when;
+    Some(bounds)
 }
 
 /// CR 700.2d, 700.2i. Each affordable multiset is one legal option.
@@ -269,9 +297,22 @@ fn compile_header(
     vocab: &RulesVocabulary,
     line: &TokenizedAbility,
     id: &str,
+    span: (u32, u32),
+    costs: &mut BTreeMap<String, CostAST>,
+    header: String,
+) -> Option<Vec<AbilityAST>> {
+    compile_modes(vocab, line, id, span, costs, header, &[])
+}
+
+/// `other` has another text for some of the modes.
+fn compile_modes(
+    vocab: &RulesVocabulary,
+    line: &TokenizedAbility,
+    id: &str,
     mut span: (u32, u32),
     costs: &mut BTreeMap<String, CostAST>,
     header: String,
+    other: &[Option<String>],
 ) -> Option<Vec<AbilityAST>> {
     let AbilityKind::Modal { modes } = &line.kind else {
         return None;
@@ -376,7 +417,10 @@ fn compile_header(
     let mut full_text = header;
     let mut mode_costs = BTreeMap::new();
     for (i, mode) in modes.iter().enumerate() {
-        let text = render_tokens(&mode.tokens, "~").to_ascii_lowercase();
+        let text = match other.get(i) {
+            Some(Some(text)) => text.clone(),
+            _ => render_tokens(&mode.tokens, "~").to_ascii_lowercase(),
+        };
         full_text.push(' ');
         full_text.push_str(&text);
         let mut parts = Core::parse(Rule::mode_body, &text)

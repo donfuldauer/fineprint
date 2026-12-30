@@ -3989,6 +3989,7 @@ fn object_field(event: &Value, kind: &str, head: &str, body: &str) -> Option<&'s
         | "ENTERS"
         | "TAPPED"
         | "UNTAPPED"
+        | "PHASED_IN"
         | "TURNED_FACE_UP"
         | "TRANSFORMED"
         | "SPECIALIZED"

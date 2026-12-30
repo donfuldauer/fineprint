@@ -58,7 +58,7 @@ library_end = { "top" | "bottom" }
 transform_object = { ("transform " | "convert " | "turn " ) ~ subject ~ (" face up" | " face down")? }
 attach = { "attach " ~ subject ~ " to " ~ (attach_selection | subject) }
 attach_selection = { ("a " | "an ") ~ (types | qualified) ~ controller? ~ quality? }
-phase_out = { subject ~ (" phases out" | " phase out") }
+phase_out = { (self_and_other | subject) ~ (" phases out" | " phase out") }
 // CR 611.2c. The later actions refer to the group before control changed.
 control_series = { "gain control of " ~ subject ~ " until end of turn" ~ (take_group | take_single) ~ grants ~ " until end of turn" }
 take_group = { ". untap " ~ ("them" | "those creatures" | "those permanents" | "those artifacts") ~ ". they " }

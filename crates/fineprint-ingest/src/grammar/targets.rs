@@ -1116,6 +1116,7 @@ impl Targets {
                 (" with equal mana value", "EQUAL_MANA_VALUE"),
                 (" with the same mana value", "EQUAL_MANA_VALUE"),
                 (" with different mana values", "DIFFERENT_MANA_VALUES"),
+                (" controlled by different players", "DIFFERENT_CONTROLLERS"),
             ]
             .into_iter()
             .find_map(|(suffix, kind)| target.strip_suffix(suffix).map(|s| (s, kind)))
@@ -1475,7 +1476,7 @@ impl Targets {
                         (false, rest)
                     }
                 } else if let Some((number, rest)) = target.split_once(' ')
-                    && rest.starts_with("target ")
+                    && (rest.starts_with("target ") || rest.starts_with("other target "))
                 {
                     if number == "x" {
                         x_bound = Some("EXACT");
@@ -1488,7 +1489,11 @@ impl Targets {
                         }
                         min = max;
                     }
-                    (false, rest)
+                    if let Some(other) = rest.strip_prefix("other ") {
+                        (true, other)
+                    } else {
+                        (false, rest)
+                    }
                 } else {
                     (false, target)
                 };

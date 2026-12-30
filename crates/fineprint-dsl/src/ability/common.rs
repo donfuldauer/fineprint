@@ -368,6 +368,8 @@ crate::expr::json::wire_enum! {
         EqualManaValue => "EQUAL_MANA_VALUE",
         /// No two have the same mana value.
         DifferentManaValues => "DIFFERENT_MANA_VALUES",
+        /// No two have the same controller.
+        DifferentControllers => "DIFFERENT_CONTROLLERS",
     }
 }
 
@@ -440,7 +442,11 @@ impl TargetSlotAST {
     /// Does a selection require distinct groups instead of a common group?
     #[must_use]
     pub fn distinct_groups(&self) -> bool {
-        self.per_opponent == Some(true) || self.group == Some(TargetGroup::DifferentManaValues)
+        self.per_opponent == Some(true)
+            || matches!(
+                self.group,
+                Some(TargetGroup::DifferentManaValues | TargetGroup::DifferentControllers)
+            )
     }
 
     /// Whether a second slot can refer to this one (CR 115.3).

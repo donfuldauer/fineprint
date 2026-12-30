@@ -31,6 +31,7 @@ mod chance;
 mod chosen;
 mod clauses;
 mod compound;
+mod copies;
 mod counters;
 mod damage_forms;
 mod digital;

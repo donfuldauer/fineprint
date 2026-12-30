@@ -1130,6 +1130,23 @@ impl World {
                 .as_bool()
                 .ok_or_else(|| broken("expected optional boolean"))?,
         };
+        // CR 608.2h. "Any number of the copies" is one offer over all of them.
+        let offer: Option<fineprint_dsl::effect::CastOffer> = call
+            .params
+            .get("offer")
+            .map(|v| serde_json::from_value(v.clone()))
+            .transpose()
+            .map_err(broken)?;
+        let max_mana_value: Option<fineprint_dsl::expr::ValueExpressionAST> = call
+            .params
+            .get("maxManaValue")
+            .map(|v| serde_json::from_value(v.clone()))
+            .transpose()
+            .map_err(broken)?;
+        if max_mana_value.is_some() && offer.is_none() {
+            return Err(broken("a total mana value without an offer"));
+        }
+        let mut copies = Vec::new();
         let originals = match self.encoded_card(call) {
             Some(card) => vec![card],
             None => {
@@ -1159,6 +1176,10 @@ impl World {
                 .with_context(|ec| ec.create_card_copy(card, call.controller, zone, None))
                 .map_err(|e| failure(e.to_string()))?;
             self.note_double_faced_copy(card);
+            if offer.is_some() {
+                copies.push(copy);
+                continue;
+            }
             if optional {
                 // CR 707.12, 608.2d, 704.5e. The copy exists before the
                 // decision. If not cast, it lasts until the next SBA.
@@ -1182,6 +1203,23 @@ impl World {
                 }
             }
             self.cast_nested(choices, call.controller, copy, free.then(Vec::new))?;
+        }
+        if offer.is_some() {
+            // CR 707.12, 704.5e. Every copy exists before the first cast. One that is not cast
+            // lasts until the next SBA.
+            let cast = Instruction::CastFrom {
+                max_spells: None,
+                max_mana_value,
+                offer,
+                spell_filter: None,
+                objects: ObjectSelectorAST::Ref(fineprint_dsl::expr::ReferenceAST::SelfRef),
+                without_paying: Some(free),
+                alt_cost: None,
+                transformed: None,
+                exile_on_graveyard: None,
+                spend_as: None,
+            };
+            self.offer_casts(choices, &ctx, &cast, copies)?;
         }
         Ok(crate::native::NativeOutput::default())
     }

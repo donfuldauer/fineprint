@@ -13,7 +13,7 @@ use fineprint_dsl::vocab::RulesVocabulary;
 use serde_json::{Value, json};
 
 /// The card types that a player can choose (CR 205.2a).
-const CARD_TYPES: [&str; 9] = [
+pub(super) const CARD_TYPES: [&str; 9] = [
     "Artifact",
     "Battle",
     "Creature",

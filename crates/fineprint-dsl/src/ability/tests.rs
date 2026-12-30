@@ -2745,10 +2745,11 @@ fn req_dsl_005_target_groups_have_an_object_domain() {
         "EQUAL_TOUGHNESS",
         "EQUAL_MANA_VALUE",
         "DIFFERENT_MANA_VALUES",
+        "DIFFERENT_CONTROLLERS",
     ] {
         slot["group"] = json!(relation);
         let ast = serde_json::from_value::<TargetSlotAST>(slot.clone()).unwrap();
-        assert_eq!(ast.distinct_groups(), relation == "DIFFERENT_MANA_VALUES");
+        assert_eq!(ast.distinct_groups(), relation.starts_with("DIFFERENT_"));
         assert_eq!(serde_json::to_value(ast).unwrap(), slot);
     }
     for (key, value) in [
