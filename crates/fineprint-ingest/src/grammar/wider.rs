@@ -246,7 +246,7 @@ impl Targets {
         }
         tests.push(trigger::compare(
             json!({"COUNT":both(vec![this.clone()])}),
-            "1",
+            "at least 1",
         )?);
         tests.push(trigger::compare(json!({"COUNT":partner}), "at least 1")?);
         let melding = json!({"ref":"BOUND","var":MELDING});
