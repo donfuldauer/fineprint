@@ -174,7 +174,15 @@ impl CopyState for World {
                 } else {
                     vec![]
                 };
-                let (min, max) = s.bounds(ctx.x);
+                let (min, mut max) = self.slot_bounds(&ctx, s);
+                if matches!(
+                    &s.x_bound,
+                    Some(fineprint_dsl::ability::XBound::UpToValue(_))
+                ) {
+                    // CR 707.2. The number of targets was settled with the original.
+                    let chosen = entry.targets.iter().filter(|t| t.slot == s.slot).count();
+                    max = max.max(u32::try_from(chosen).unwrap_or(u32::MAX));
+                }
                 TargetSlotSpec {
                     distinct_groups: s.distinct_groups(),
                     constraint: self.slot_constraint(

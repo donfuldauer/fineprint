@@ -18,6 +18,11 @@ use serde_json::{Value, json};
 const MARK: &str = " § ";
 /// The words that define X.
 const WHERE: &str = ", where x is ";
+/// The variable of the cards that a player reveals to count them.
+const SHOWN: &str = "$revealed";
+/// The size of an artifact that becomes a creature.
+const SIZED: &str =
+    " becomes an artifact creature with power and toughness each equal to its mana value ";
 /// Words of objects whose attribute can also be printed after it ("the power of that creature").
 const OWNERS: [&str; 10] = [
     "that creature",
@@ -55,6 +60,15 @@ fn reworded(text: &str) -> String {
             &format!("you've cast a {word} from the command zone"),
             &format!("you've cast your {word} from the command zone"),
         );
+    }
+    // CR 611.2a. The duration can stand before or after its effect.
+    if let Some((before, rest)) = line.split_once(SIZED)
+        && let Some((duration, after)) = rest.split_once('.')
+        && ["until end of turn", "until your next upkeep"].contains(&duration)
+    {
+        let start = before.rfind(": ").map_or(0, |at| at + 2);
+        let (cost, subject) = before.split_at(start);
+        line = format!("{cost}{duration}, {subject}{}.{after}", SIZED.trim_end());
     }
     difference(&line).unwrap_or(line)
 }
@@ -138,6 +152,133 @@ pub(super) fn other_reading(
         .then(|| again(&line))
         .flatten()
         .or_else(|| again(&mark(&line)?))
+        .or_else(|| whole_line(&line, read))
+        .filter(|ability| !unmarked_mana(ability))
+}
+
+/// CR 605.1a. An activated ability that adds mana has to say whether it uses the stack.
+fn unmarked_mana(ability: &AbilityAST) -> bool {
+    matches!(ability, AbilityAST::Activated(a) if a.base.is_mana_ability.is_none())
+        && serde_json::to_string(ability).is_ok_and(|s| s.contains("\"native.mana.add\""))
+}
+
+/// CR 107.3i, 608.2h. The line without its definition, read exactly as with an announced X, with
+/// the definition in the place of the announced number. Only a definition that no other word of
+/// the line can change is read this way.
+fn whole_line(line: &str, read: impl Fn(&str) -> Option<AbilityAST>) -> Option<AbilityAST> {
+    let (before, after) = line.split_once(WHERE)?;
+    let end = [".", ", then "]
+        .iter()
+        .filter_map(|stop| after.find(stop))
+        .min()
+        .unwrap_or(after.len());
+    let (definition, later) = after.split_at(end);
+    let quoted = |s: &str| s.split('"').skip(1).step_by(2).any(names_x);
+    if after.contains(WHERE)
+        || line.contains(['§', '\n'])
+        || before.matches('"').count() % 2 == 1
+        || quoted(before)
+        || quoted(later)
+        || line.contains("{x}")
+        || refers_back(definition)
+        || definition.contains(" this way")
+    {
+        return None;
+    }
+    // CR 608.2h. A source that has left can have another incarnation.
+    let cost = before.split_once(": ").map(|(cost, _)| cost);
+    if definition.contains('~')
+        && (cost.is_some_and(|cost| names_x(cost) || cost.contains('~'))
+            || ["when ~ dies", "when ~ leaves", "whenever ~ dies"]
+                .iter()
+                .any(|event| before.starts_with(event)))
+        || cost.is_some_and(names_x)
+    {
+        return None;
+    }
+    let mut parts = Core::parse(Rule::quantity_alone, definition)
+        .ok()?
+        .next()?
+        .into_inner();
+    let mut targets = Targets::default();
+    let x = targets.expression(parts.next()?, None)?;
+    if !targets.slots.is_empty() || reads_choice(&x) {
+        return None;
+    }
+    let announced = parts.any(|p| p.as_rule() == Rule::quantity_announced);
+    let mut ability = serde_json::to_value(read(&format!("{before}{later}"))?).ok()?;
+    let mut found = 0;
+    if let Some(slots) = ability.get_mut("targets") {
+        found = bind_slots(slots.as_array_mut()?, &x)?;
+    }
+    if ability.get("effect").is_some_and(reads_x) {
+        let steps = ability.get_mut("effect")?.as_array_mut()?;
+        if announced && !divides(steps) {
+            return None;
+        }
+        define(steps, &x)?;
+        found += 1;
+    }
+    if found == 0 || reads_x(&ability) {
+        return None;
+    }
+    serde_json::from_value(ability).ok()
+}
+
+/// Whether the words of a definition can name an object or a player of the rest of the line.
+fn refers_back(definition: &str) -> bool {
+    const WORDS: [&str; 15] = [
+        "its",
+        "it",
+        "that",
+        "those",
+        "these",
+        "their",
+        "they",
+        "them",
+        "he",
+        "his",
+        "she",
+        "her",
+        "sacrificed",
+        "exiled",
+        "discarded",
+    ];
+    definition.split([' ', '\'']).any(|word| {
+        WORDS.contains(&word)
+            || matches!(
+                word,
+                "chosen" | "revealed" | "milled" | "result" | "difference"
+            )
+    })
+}
+
+/// Whether every instruction that uses X divides it, which happens at the announcement.
+fn divides(steps: &[Value]) -> bool {
+    steps
+        .iter()
+        .filter(|step| reads_x(step))
+        .all(|step| step["divided"] == true)
+}
+
+/// Puts `x` in the place of X in target slots, and counts the places.
+fn bind_slots(slots: &mut [Value], x: &Value) -> Option<usize> {
+    let mut found = 0;
+    for slot in slots {
+        if let Some(bound) = slot.get_mut("xBound") {
+            // The definition has to be known before the targets are chosen.
+            if bound != "UP_TO" || reads_choice(x) {
+                return None;
+            }
+            *bound = json!({"upTo":x});
+            found += 1;
+        }
+        found += bind_filter(slot, x);
+        if reads_x(slot) {
+            return None;
+        }
+    }
+    Some(found)
 }
 
 /// The same for one mode of a modal ability.
@@ -155,6 +296,28 @@ pub(super) fn permits(text: &str) -> bool {
             .is_some_and(|(_, later)| names_x(later) && !later.contains(WHERE))
             && !text.contains('"')
     }) {
+        return false;
+    }
+    // Only quantity_reveal keeps the revealed cards.
+    if (text.contains("card revealed this way") || text.contains("cards revealed this way"))
+        && !text
+            .split_once("reveal any number of ")
+            .is_some_and(|(before, _)| before.is_empty() || before.ends_with(": "))
+    {
+        return false;
+    }
+    // "That much" mana after another action could be the amount of that action.
+    if text
+        .split_once("add that much ")
+        .is_some_and(|(before, _)| {
+            let event = before
+                .rsplit(['"', '—'])
+                .next()
+                .unwrap_or(before)
+                .trim_start();
+            !before.ends_with(", ") || !event.starts_with("when") || event.contains(". ")
+        })
+    {
         return false;
     }
     [
@@ -199,7 +362,18 @@ pub(super) fn counted(text: &str) -> Option<Value> {
             "1 life your opponents have lost this turn" => {
                 Some(json!({"HISTORY":{"LIFE_LOST_THIS_TURN":{"player":{"ref":"EACH_OPPONENT"}}}}))
             }
-            "opponents you attacked this turn" => memory("controller.attackedOpponents"),
+            "opponents you attacked this turn" | "opponent you attacked this turn" => {
+                memory("controller.attackedOpponents")
+            }
+            "noncreature, nonland cards in your graveyard" => Some(
+                json!({"COUNT":{"zones":["GRAVEYARD"],"op":"AND","conditions":[
+                    {"pred":"OWNED_BY","player":{"ref":"CONTROLLER"}},
+                    {"op":"NOT","condition":{"pred":"IS_CREATURE"}},
+                    {"op":"NOT","condition":{"pred":"HAS_CARD_TYPE","value":{"name":"Land"}}}]}}),
+            ),
+            "card revealed this way" | "cards revealed this way" => {
+                Some(json!({"COUNT":{"zones":["HAND"],"pred":"SAME_AS","ref":"BOUND","var":SHOWN}}))
+            }
             "attacking creatures" => Some(json!({"COUNT":selection::live_filter(text, false)?})),
             "counters on ~" => memory("source.counters"),
             "cards in your library" | "card in your library" => {
@@ -277,6 +451,7 @@ pub(super) fn is_value(rule: Rule) -> bool {
         rule,
         Rule::quantity_minus
             | Rule::quantity_plus
+            | Rule::quantity_half
             | Rule::quantity_times
             | Rule::quantity_target
             | Rule::quantity_lost
@@ -290,7 +465,24 @@ fn reads_x(v: &Value) -> bool {
     match v {
         Value::String(s) => s == "X" || s.contains("{X}"),
         Value::Array(items) => items.iter().any(reads_x),
-        Value::Object(map) => map.contains_key("xBound") || map.values().any(reads_x),
+        Value::Object(map) => {
+            map.get("xBound").is_some_and(Value::is_string) || map.values().any(reads_x)
+        }
+        _ => false,
+    }
+}
+
+/// Whether `v` names something that is chosen or found only later: a target or a stored object.
+fn reads_choice(v: &Value) -> bool {
+    match v {
+        Value::Array(items) => items.iter().any(reads_choice),
+        Value::Object(map) => {
+            matches!(
+                map.get("ref").and_then(Value::as_str),
+                Some("TARGET" | "VAR" | "BOUND")
+            ) || map.contains_key("VAR")
+                || map.values().any(reads_choice)
+        }
         _ => false,
     }
 }
@@ -432,25 +624,123 @@ impl Targets {
             return None;
         }
         let x = self.expression(value, None)?;
-        // CR 601.2c. A number of targets is announced, so it can't wait for the resolution.
-        if self.slots.len() != end
-            || self.slots[start..]
-                .iter()
-                .any(|s| s.get("xBound").is_some())
-        {
+        if self.slots.len() != end {
             return None;
         }
-        let mut found = 0;
-        for slot in &mut self.slots[start..] {
-            found += bind_filter(slot, &x);
-        }
-        if self.slots[start..].iter().any(reads_x) {
+        // CR 601.2c. A number of targets is announced, so its value is read as they are chosen.
+        let found = bind_slots(&mut self.slots[start..], &x)?;
+        if parts.next().is_some() && !divides(&steps) {
             return None;
         }
         if found == 0 || steps.iter().any(reads_x) {
             define(&mut steps, &x)?;
         }
         Some(steps)
+    }
+
+    /// An action or a price that grows with what it counts (CR 608.2h).
+    pub(super) fn scaled_action(
+        &mut self,
+        vocab: &RulesVocabulary,
+        pair: Pair<'_, Rule>,
+    ) -> Option<Vec<Value>> {
+        let text = pair.as_str();
+        let rule = pair.as_rule();
+        let mut parts = pair.into_inner();
+        match rule {
+            Rule::quantity_energy => {
+                let count = self.expression(parts.next()?, None)?;
+                Some(vec![
+                    json!({"op":"PUT_COUNTERS","objects":{"ref":"CONTROLLER"},
+                    "kind":"energy","count":count}),
+                ])
+            }
+            Rule::quantity_repeat => {
+                let times = self.recipient_scale(json!({"LITERAL":1}), parts.next(), None)?;
+                let body = self.piece(vocab, text.split(' ').next()?)?;
+                Some(vec![json!({"op":"REPEAT","times":times,"body":body})])
+            }
+            _ => {
+                let action = parts.next()?.as_str();
+                let payer = parts.next()?.as_str();
+                let unit: u32 = parts.next()?.as_str().parse().ok()?;
+                let price = self.recipient_scale(json!({"LITERAL":unit}), parts.next(), None)?;
+                let mut steps = self.piece(vocab, &format!("{action} unless {payer} {{x}}"))?;
+                define(&mut steps, &price)?;
+                Some(steps)
+            }
+        }
+    }
+
+    /// CR 106.4. An announced, defined or event amount of mana. `tail` has its spending rules.
+    pub(super) fn counted_mana(
+        &mut self,
+        vocab: &RulesVocabulary,
+        pair: Pair<'_, Rule>,
+        tail: &str,
+    ) -> Option<Value> {
+        let text = pair.as_str();
+        let mut parts = pair.into_inner();
+        let amount = parts.next()?;
+        let times = if amount.as_rule() == Rule::quantity_x {
+            json!("X")
+        } else {
+            self.expression(amount, None)?
+        };
+        let units: Vec<_> = parts.map(|unit| unit.as_str()).collect();
+        let unit = if units.is_empty() {
+            "one mana of any color".to_owned()
+        } else {
+            units.join(" or ")
+        };
+        let mut output = super::activated::mana_instruction(vocab, &format!("add {unit}{tail}"))?;
+        if !text.ends_with(" mana of any one color") {
+            return Some(json!({"op":"REPEAT","times":times,"body":[output]}));
+        }
+        // One color is chosen for the whole amount.
+        for mode in output["modes"].as_array_mut()? {
+            let given = mode["effect"].take();
+            given.as_array()?;
+            mode["effect"] = json!([{"op":"REPEAT","times":times,"body":given}]);
+        }
+        Some(output)
+    }
+
+    /// CR 608.2d, 701.20a. The player reveals cards of their hand, which the rest counts.
+    pub(super) fn counted_reveal(
+        &mut self,
+        vocab: &RulesVocabulary,
+        pair: Pair<'_, Rule>,
+    ) -> Option<Value> {
+        let mut parts = pair.into_inner();
+        let cards = parts.next()?.as_str();
+        let rest = parts.next()?.as_str();
+        if !rest.contains("revealed this way") || !self.slots.is_empty() {
+            return None;
+        }
+        // The same cards and choice as for an action that moves them.
+        let mut chosen = self.single(
+            vocab,
+            &format!("exile any number of {cards} from your hand"),
+        )?;
+        let mut choice = chosen["choice"].take();
+        if choice["upTo"] != true || !self.slots.is_empty() {
+            return None;
+        }
+        choice["candidates"] = json!({"SELECTOR":chosen["objects"]});
+        let mut body = vec![json!({"op":"REVEAL","objects":{"ref":"BOUND","var":SHOWN}})];
+        body.extend(self.piece(vocab, rest)?);
+        // CR 605.1a. A mana ability of this shape would have to say so.
+        if body
+            .iter()
+            .any(|step| step.to_string().contains("native.mana.add"))
+        {
+            return None;
+        }
+        let counted = body[1..]
+            .iter()
+            .any(|step| step.to_string().contains(SHOWN));
+        counted.then(|| json!({"op":"CHOOSE_FROM","choice":choice,"bind":SHOWN,"body":body}))
     }
 
     /// A value of quantity_forms.pest. `source` is what "it" means, if the clause says so.
@@ -478,6 +768,15 @@ impl Targets {
                 } else {
                     json!({"MATH":{"op":"ADD","lhs":lhs,"rhs":rhs}})
                 })
+            }
+            Rule::quantity_half => {
+                let value = self.expression(terms.next()?, source)?;
+                let op = if text.ends_with(" up") {
+                    "DIV_CEIL"
+                } else {
+                    "DIV_FLOOR"
+                };
+                Some(json!({"MATH":{"op":op,"lhs":value,"rhs":{"LITERAL":2}}}))
             }
             Rule::quantity_times => {
                 let n = match terms.next()?.as_str() {

@@ -1381,6 +1381,10 @@ impl Targets {
                 return None;
             }
             match pair.as_rule() {
+                Rule::quantity_reveal => effect.push(self.counted_reveal(vocab, pair)?),
+                Rule::quantity_energy | Rule::quantity_repeat | Rule::quantity_price => {
+                    effect.extend(self.scaled_action(vocab, pair)?);
+                }
                 Rule::quantity_effect => effect.extend(self.defined_quantity(vocab, pair)?),
                 Rule::untaken => self.untaken(vocab, &pair, &mut effect)?,
                 rule if super::clauses::is_effect(rule) => {
