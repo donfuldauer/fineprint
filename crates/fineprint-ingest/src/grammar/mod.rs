@@ -724,7 +724,7 @@ impl<'a> Grammar<'a> {
             more.targets = None;
             more.effect = rest.to_vec();
             more.base.ability_word.clone_from(&own.anchor);
-            more.base.text_span = None;
+            more.base.text_span = text_span(own);
             let ast = vec![AbilityAST::Spell(more)];
             lines[at] = ParsedAbility {
                 required_native: activated::native_dependencies(&ast),
@@ -753,17 +753,7 @@ impl<'a> Grammar<'a> {
         {
             return None;
         }
-        // Stage 3 gives tokens contiguous face-wide IDs t1, t2, ... .
-        // textSpan uses inclusive zero-based indices into the same stream.
-        let index = |t: &TextToken| {
-            t.id()
-                .strip_prefix('t')?
-                .parse::<u32>()
-                .ok()?
-                .checked_sub(1)
-        };
-        let tokens = line.body.tokens.tokens();
-        let span = (index(tokens.first()?)?, index(tokens.last()?)?);
+        let span = text_span(line)?;
         if let Some(grant) = grant {
             let ability = semantic::compile(
                 self.vocab,
@@ -1164,4 +1154,19 @@ impl<'a> Grammar<'a> {
             })
             .map(|a| vec![a])
     }
+}
+
+/// Where the body of `line` stands in the text of its face.
+fn text_span(line: &TokenizedAbility) -> Option<(u32, u32)> {
+    // Stage 3 gives tokens contiguous face-wide IDs t1, t2, ... .
+    // textSpan uses inclusive zero-based indices into the same stream.
+    let index = |t: &TextToken| {
+        t.id()
+            .strip_prefix('t')?
+            .parse::<u32>()
+            .ok()?
+            .checked_sub(1)
+    };
+    let tokens = line.body.tokens.tokens();
+    Some((index(tokens.first()?)?, index(tokens.last()?)?))
 }

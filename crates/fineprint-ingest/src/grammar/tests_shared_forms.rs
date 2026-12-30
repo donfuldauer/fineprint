@@ -201,6 +201,8 @@ fn req_ing_005_a_later_line_goes_on_from_the_line_before() {
     let more = &lines[1][0];
     assert!(more.get("targets").is_none());
     assert_eq!(more["abilityWord"], "Ferocious");
+    let start = |ability: &Value| ability["textSpan"][0].as_u64().unwrap();
+    assert!(start(&lines[0][0]) < start(more));
     assert_eq!(more["effect"].as_array().unwrap().len(), 1);
     assert!(
         more.to_string()
