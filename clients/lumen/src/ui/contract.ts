@@ -11,7 +11,7 @@
  * and imports its own CSS and fonts.
  */
 import type { Answer, Deck, PendingChoice } from "@fineprint/wasm";
-import type { DeckCheck, PaymentPreview, Verdict } from "../host/protocol";
+import type { CardGaps, DeckCheck, PaymentPreview, Verdict } from "../host/protocol";
 import type {
   BattlefieldId, BattlefieldInfo, CardFace, CardStyle, CompanionId, CompanionInfo, Halo, ManaColor,
   QualityTier, SleeveId, Sound, Volumes,
@@ -90,8 +90,27 @@ export interface DeckEditor {
   save(format: string, listing: DeckListing, previous?: string): number;
   remove(format: string, id: string): void;
 }
+/** Where the import of a card collection stands. */
+export interface ImportProgress {
+  /** All steps in order, in words. */
+  steps: string[];
+  /** Place of the running step in `steps`. */
+  current: number;
+  done: number;
+  /** 0 while unknown. */
+  total: number;
+  unit: "bytes" | "cards" | "formats";
+  /** Everything is done. The new cards wait until the match on screen or the deck builder is left. */
+  held?: "match" | "builder";
+}
 export interface MenuState {
   editor?: DeckEditor;
+  /** What the engine cannot do yet for the loaded cards, by card id. Cards that it can play in full are left out. */
+  gaps?: {
+    /** For the decks that the seats would play with. */
+    decks(format: string, choices: number[]): Promise<Record<string, CardGaps>>;
+    cards(ids: string[]): Promise<Record<string, CardGaps>>;
+  };
   decks: DeckListing[];
   /** Deck choices for a format, already de-duplicated; `defaults` has one entry per seat. */
   decksFor(format: string): { decks: DeckListing[]; defaults: number[] };
@@ -113,9 +132,13 @@ export interface MenuHandlers {
   settings(next: Settings): void;
   /** The scene behind the menu follows what is highlighted. */
   preview(what: { battlefield?: BattlefieldId; companion?: CompanionId | null; card?: CardFace | null; sleeve?: SleeveId; screen: MenuScreen }): void;
-  /** User-supplied unsigned database and deck list. Rejects with a readable Error. */
-  importCollection(db: File, decks: File): Promise<void>;
-  restoreCollection(): Promise<void>;
+  /** User-supplied unsigned database and deck list. Menus.importing() tells how it goes. */
+  importCollection(db: File, decks: File): void;
+  cancelImport(): void;
+  /** The deck builder was closed, with or without saving. */
+  leaveBuilder?(): void;
+  /** Goes back to the showcase set and forgets the imported cards. */
+  restoreCollection(): void;
 }
 export interface Menus {
   show(screen: MenuScreen, state: MenuState): void;
@@ -123,6 +146,12 @@ export interface Menus {
   update(state: MenuState): void;
   hide(): void;
   readonly visible: boolean;
+  /** The screen on display. */
+  readonly screen: MenuScreen | null;
+  /** The deck builder is open and may hold unsaved work. */
+  readonly building: boolean;
+  /** Progress of an import, or null when none runs, and what the player should know about the last one. Never rebuilds the page. */
+  importing(progress: ImportProgress | null, notice: string): void;
   error(message: string): void;
   /** Says that the engine is still at work on a new match. */
   busy(on: boolean): void;
@@ -163,6 +192,8 @@ export interface StackItem {
   face: CardFace | null;
   /** The ability's own words. Empty for a spell, or when they are not known. */
   text?: string;
+  /** What the engine cannot do yet for this card. */
+  unread?: string[];
   /** Readable names. */
   targets: string[];
 }
@@ -214,12 +245,16 @@ export interface Hud {
   banner(title: string, subtitle: string, tone: "mine" | "theirs" | "neutral"): void;
   /** Transient message. */
   toast(text: string, tone?: "info" | "error"): void;
-  /** Large readable card beside the pointer, or null to hide it. `anchor` is in CSS pixels. */
-  inspect(face: CardFace | null, anchor?: { x: number; y: number }, notes?: string[]): void;
+  /**
+   * Large readable card beside the pointer, or null to hide it. `anchor` is in CSS pixels.
+   * `unread` says what the engine cannot do yet for the card, here and below. It is empty for a
+   * face-down card (REQ-CORE-004).
+   */
+  inspect(face: CardFace | null, anchor?: { x: number; y: number }, notes?: string[], unread?: string[]): void;
   /** Full-screen card with rules help for its keywords. */
-  detail(face: CardFace, notes: string[]): void;
-  /** `captions` say where each card lies, one per face. */
-  zone(title: string, faces: CardFace[], captions?: string[]): void;
+  detail(face: CardFace, notes: string[], unread?: string[]): void;
+  /** `captions` say where each card lies, and `unread` is as above, both with one entry per face. */
+  zone(title: string, faces: CardFace[], captions?: string[], unread?: string[][]): void;
   /** Covers everything private until the player confirms. */
   handoff(name: string | null): void;
   /** A call to the engine failed. The player tries again, if that can help, or goes back to the menu. Null closes it. */

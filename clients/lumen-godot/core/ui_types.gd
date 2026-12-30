@@ -71,6 +71,19 @@ class MatchSetup:
 	var seats: Array[SeatSetup] = []
 	var battlefield := "auto"
 
+## How far opening a card database is.
+class ImportProgress:
+	## In plain words and in order. Behind the last one when the cards are ready.
+	var steps := PackedStringArray()
+	var current := 0
+	var done := 0
+	## 0 while nobody knows.
+	var total := 0
+	## "cards", "bytes", or "" when nothing is counted.
+	var unit := ""
+	## All is read, but the cards before stay in use until the player does this, for example "leave the match".
+	var waiting := ""
+
 class MenuState:
 	var decks: Array[DeckListing] = []
 	## func(format: String) -> { decks: Array[DeckListing], defaults: PackedInt32Array }
@@ -78,6 +91,11 @@ class MenuState:
 	var inspect_deck: Callable
 	var import_list: Callable
 	var store_deck: Callable
+	## func(ids: PackedStringArray) -> Dictionary. await it. By card id what the engine can't do yet, only
+	## for cards that it doesn't fully know.
+	var card_gaps: Callable
+	## func(format: String, choices: PackedInt32Array) -> Dictionary. The same for the decks of a match.
+	var deck_gaps: Callable
 	var formats: Array[FormatInfo] = []
 	var cards: Array[CardFace] = []
 	var collection := ""
@@ -118,6 +136,8 @@ class StackItem:
 	## The words of the ability. Empty for a spell, or when they are not known.
 	var text := ""
 	var targets := PackedStringArray()
+	## What the engine did not read of the card.
+	var unread := PackedStringArray()
 
 class HudState:
 	var seats: Array[SeatState] = []

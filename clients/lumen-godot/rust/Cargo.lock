@@ -248,6 +248,7 @@ name = "lumen-godot"
 version = "0.0.0"
 dependencies = [
  "fineprint-bindings",
+ "fineprint-dsl",
  "godot",
  "lumen-decklist",
  "serde_json",

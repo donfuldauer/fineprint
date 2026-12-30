@@ -99,6 +99,7 @@ static func _entry(state: MatchState, i: int) -> UiTypes.StackItem:
 	out.controller = state.name_of(entry.controller)
 	out.mine = state.is_mine(entry.controller)
 	out.face = state.pack.face_of(card)
+	out.unread = state.unread(card)
 	var announced: Dictionary = shown.announcement if shown.get("announcement") is Dictionary else {}
 	var id_of_ability := TableView.text(announced, "abilityId")
 	if id_of_ability == "": id_of_ability = state.sources.ability(out.key)

@@ -106,7 +106,7 @@ func open(id: String) -> void:
 	var at := _shown.find_custom(func(f: CardFace) -> bool: return f.id == id)
 	if at == -1: return
 	menus.preview({"card": _shown[at]})
-	var sheet := DetailSheet.show_card(menus, _shown[at], [], _shown, maxi(at, 0), true)
+	var sheet := DetailSheet.show_card(menus, _shown[at], [], _shown, maxi(at, 0), true, _unread)
 	sheet.browsed.connect(func(face: CardFace) -> void: menus.preview({"card": face}))
 	sheet.customized.connect(func(face: CardFace, style: String, foil: bool) -> void:
 		if face.id in _cells: _cells[face.id].show_card(face)
@@ -119,6 +119,11 @@ func open(id: String) -> void:
 		menus.save_loadout({"styles": styles, "foils": foils})
 		menus.preview({"card": face}))
 	sheet.closed.connect(func() -> void: menus.preview({"card": null}))
+
+func _unread(face: CardFace) -> PackedStringArray:
+	if not state.card_gaps.is_valid(): return []
+	var gaps: Dictionary = await state.card_gaps.call(PackedStringArray([face.id]))
+	return UiWords.gap_lines(gaps[face.id]) if face.id in gaps else PackedStringArray()
 
 func sync() -> void:
 	for f in state.cards: if f.id in _cells: _cells[f.id].show_card(f)

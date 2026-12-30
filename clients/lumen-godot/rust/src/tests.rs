@@ -8,15 +8,18 @@
 use crate::{
     ahead::{Ahead, Durable, Host},
     bot::Difficulty,
-    host::{Frame, MatchHost, MatchRequest, Mode, Preferences, Reply, Request, Seat, list, mana},
+    host::{
+        Frame, MatchHost, MatchRequest, Mode, Preferences, Reply, Request, Seat, list, mana, pace,
+    },
 };
+use fineprint_dsl::card::CardDefinitionDSL;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
     fs,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -764,6 +767,192 @@ fn deck_checks_tell_every_issue_and_gap() {
     for key in ["knownGaps", "residue", "faults"] {
         assert!(gap[key].is_array(), "{key}");
     }
+}
+
+/// An import in the smallest pieces: every answer, the first and the last included.
+fn in_pieces(host: &mut MatchHost, receipt: &str) -> Vec<Value> {
+    let mut told = vec![host.begin(&read("fpdb"), receipt).unwrap()];
+    while told.last().unwrap()["step"] != "DONE" {
+        told.push(host.work(Duration::ZERO).unwrap());
+    }
+    told
+}
+/// The steps in the order in which they came up.
+fn came_up(told: &[Value]) -> Vec<&Value> {
+    let mut steps: Vec<_> = told.iter().map(|now| &now["step"]).collect();
+    steps.dedup();
+    steps
+}
+
+/// REQ-API-002: an import tells its steps in order, and never goes back.
+#[test]
+fn an_import_goes_through_its_steps_in_pieces() {
+    let mut host = MatchHost::new(Arc::default());
+    let told = in_pieces(&mut host, "");
+    let (last, before) = told.split_last().unwrap();
+    assert_eq!(json!(came_up(&told)), last["steps"]);
+    assert_eq!(
+        last["steps"],
+        json!(["VERIFY", "READ", "CHECK", "TRY", "FINISH", "DONE"])
+    );
+    assert!(told.len() > 7, "{} pieces", told.len());
+    for now in before {
+        assert_eq!(now.as_object().unwrap().len(), 4, "{now}");
+    }
+    for pair in told.windows(2) {
+        assert!(
+            pair[0]["step"] != pair[1]["step"]
+                || pair[0]["done"].as_u64() < pair[1]["done"].as_u64(),
+            "{pair:?}"
+        );
+    }
+    assert!(!list(&last["formats"]).is_empty() && last["receipt"].is_string());
+    assert!(host.work(Duration::ZERO).is_err());
+    assert!(host.create(duel([true, false])).is_ok());
+}
+
+/// REQ-API-002: with its receipt a database isn't checked and tried again.
+#[test]
+fn a_receipt_skips_the_checks() {
+    let mut host = MatchHost::new(Arc::default());
+    let first = in_pieces(&mut host, "").pop().unwrap();
+    let again = in_pieces(&mut host, first["receipt"].as_str().unwrap());
+    assert_eq!(
+        json!(came_up(&again)),
+        json!(["VERIFY", "READ", "FINISH", "DONE"])
+    );
+    let last = again.last().unwrap();
+    assert_eq!(last["receipt"], first["receipt"]);
+    assert_eq!(last["formats"], first["formats"]);
+    assert!(host.create(duel([true, false])).is_ok());
+}
+
+/// REQ-API-002: an unusable receipt is no error, only slower.
+#[test]
+fn a_bad_receipt_is_ignored() {
+    for receipt in ["nonsense", "{}", r#"{"engine":"","file":"","faults":{}}"#] {
+        let mut host = MatchHost::new(Arc::default());
+        let told = in_pieces(&mut host, receipt);
+        assert_eq!(told.last().unwrap()["steps"][2], "CHECK", "{receipt}");
+    }
+}
+
+/// REQ-API-002: the cards before stay in use until the new ones are complete.
+#[test]
+fn an_unfinished_or_failed_import_keeps_the_cards() {
+    let (mut host, _) = start(duel([true, false]));
+    host.begin(&read("fpdb"), "").unwrap();
+    host.work(Duration::ZERO).unwrap();
+    assert_eq!(host.legal(keep()).unwrap()["legal"], true);
+    let mut damaged = read("fpdb");
+    *damaged.last_mut().unwrap() ^= 1;
+    assert!(host.load(&damaged).is_err());
+    assert!(host.work(Duration::ZERO).is_err());
+    assert!(host.begin(b"no database", "").is_err());
+    assert_eq!(host.legal(keep()).unwrap()["legal"], true);
+}
+
+/// REQ-API-002: after a crash the finished database is there again, not one that was being read.
+#[test]
+fn a_crash_during_an_import_keeps_the_cards_before() {
+    let mut host = Durable::new(Arc::default());
+    let begin = |database, receipt: &str| Request::Begin {
+        database,
+        receipt: receipt.into(),
+    };
+    host.run(begin(read("fpdb"), "")).unwrap();
+    // Nothing is complete yet.
+    host.recover();
+    assert!(host.run(Request::Create(duel([true, false]))).is_err());
+    host.run(begin(read("fpdb"), "")).unwrap();
+    let Reply::Data(done) = host.run(Request::Work(Duration::MAX)).unwrap() else {
+        panic!("no answer");
+    };
+    assert_eq!(done["step"], "DONE");
+    let mut damaged = read("fpdb");
+    *damaged.last_mut().unwrap() ^= 1;
+    host.run(begin(damaged, "")).unwrap();
+    host.recover();
+    assert!(host.run(Request::Create(duel([true, false]))).is_ok());
+}
+
+/// REQ-API-002: the thread stops between two pieces when nobody waits any more.
+#[test]
+fn an_import_stops_when_told() {
+    let stop = Arc::new(AtomicBool::new(true));
+    let mut host = MatchHost::new(stop);
+    host.begin(&read("fpdb"), "").unwrap();
+    let now = host.work(Duration::MAX).unwrap();
+    assert_ne!(now["step"], "DONE");
+    assert!(now.get("formats").is_none());
+}
+
+/// REQ-API-002: the pieces of an import grow and shrink with the time that they take.
+#[test]
+fn pieces_aim_at_the_same_time() {
+    let ms = Duration::from_millis;
+    assert_eq!(pace(100, ms(50)), 100);
+    assert_eq!(pace(100, ms(100)), 50);
+    assert_eq!(pace(100, ms(1)), 400);
+    assert_eq!(pace(100, Duration::ZERO), 400);
+    assert_eq!(pace(1, ms(5000)), 1);
+    assert_eq!(pace(u64::MAX, Duration::ZERO), u64::MAX);
+}
+
+/// REQ-ING-008: a card that isn't fully read tells the lines that do nothing.
+#[test]
+fn gaps_name_the_unread_lines() {
+    let mut host = host();
+    let mut card = host
+        .call("getCardDefinition", json!([host_card()]))
+        .unwrap();
+    card["cardDefId"] = json!("test.unread");
+    card["supportStatus"] = json!("PARTIAL");
+    card["faces"][0]["abilities"] = json!([]);
+    card["faces"][0]["text"][0]["text"] = json!("Unread test words");
+    let card: CardDefinitionDSL = serde_json::from_value(card).unwrap();
+    let card = card.seal().unwrap();
+    let report = host
+        .call("registerCardDefinitions", json!([[card]]))
+        .unwrap();
+    assert_eq!(report["accepted"], json!(["test.unread"]), "{report}");
+    let ids = ["test.unread", "test.nobody", &host_card()].map(String::from);
+    let Reply::Data(gaps) = host.run(Request::Gaps(ids.to_vec())).unwrap() else {
+        panic!("no answer");
+    };
+    assert_eq!(gaps.as_object().unwrap().len(), 1, "{gaps}");
+    let gap = &gaps["test.unread"];
+    assert_eq!(gap["status"], "PARTIAL");
+    assert_eq!(gap["residue"][0]["text"], "Unread test words");
+    assert_eq!(gap["residue"][0]["line"], 0);
+    assert!(gap["knownGaps"].is_array() && gap["faults"].is_array());
+}
+
+/// REQ-ING-008, REQ-API-002: neither a look at the gaps nor an unfinished import loses a moment.
+#[test]
+fn gaps_and_imports_keep_the_planned_moment() {
+    let mut ahead = Ahead::new(Durable::new(Arc::default()));
+    ahead.handle(Request::Load(read("fpdb"))).unwrap();
+    ahead.handle(Request::Create(duel([false, false]))).unwrap();
+    ahead.handle(Request::Gaps(vec![host_card()])).unwrap();
+    assert!(ahead.planned());
+    ahead.play();
+    ahead.handle(Request::Gaps(vec![host_card()])).unwrap();
+    ahead
+        .handle(Request::Begin {
+            database: read("fpdb"),
+            receipt: String::new(),
+        })
+        .unwrap();
+    ahead.handle(Request::Work(Duration::ZERO)).unwrap();
+    let Reply::Frame(next) = ahead.handle(Request::Next).unwrap() else {
+        panic!("no frame");
+    };
+    assert_eq!(next.seq, 2);
+    // The match ends with its cards.
+    ahead.handle(Request::Work(Duration::MAX)).unwrap();
+    assert!(!ahead.planned());
+    assert!(ahead.handle(Request::Next).is_err());
 }
 
 /// Saving a replay changes nothing in the match.

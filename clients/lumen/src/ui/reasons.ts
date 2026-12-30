@@ -67,7 +67,15 @@ const span = (r: Record<string, unknown>) => (Array.isArray(r.tokens) ? r.tokens
 export function gapLines(gap: { status: string; knownGaps: string[]; residue: Record<string, unknown>[]; faults: string[] }): string[] {
   const lines = [gap.status === "PARTIAL" ? "Some of this card does not work yet." : "This card does not work yet."];
   for (const g of gap.knownGaps) lines.push("Known gap: " + g);
-  for (const r of gap.residue) { const text = span(r); if (text) lines.push("Not understood: “" + text + "”"); }
+  for (const r of gap.residue) {
+    const text = span(r);
+    if (typeof r.text === "string" && r.text) lines.push("Not read: “" + r.text + "”");
+    else if (text) lines.push("Not understood: “" + text + "”");
+  }
   for (const f of gap.faults) lines.push("Fault: " + f);
-  return lines;
+  return [...new Set(lines)];
 }
+/** Warns before a match about cards that are not fully read. */
+export const unreadNote = (cards: number) =>
+  cards === 1 ? "1 card in these decks is not fully read. Those lines do nothing."
+    : cards + " cards in these decks are not fully read. Those lines do nothing.";

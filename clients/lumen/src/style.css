@@ -14,8 +14,13 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #07060d; col
 #loading.done { opacity: 0; pointer-events: none; }
 #loading h1 { margin: 0; font-size: clamp(2.2rem, 8vw, 4.6rem); letter-spacing: 0.34em; text-indent: 0.34em; font-weight: 500; color: #ffe9bd; text-shadow: 0 0 44px #ffb75a88; }
 #loading p { margin: 0; font: 500 1rem/1.5 "Manrope Variable", system-ui, sans-serif; color: #cfc3da; max-width: 34rem; }
-#loading i { width: 72px; height: 72px; border-radius: 50%; border: 2px solid #ffd28a22; border-top-color: #ffd28a; animation: orbit 1.1s linear infinite; }
-#loading.failed i { display: none; }
+#loading > i { width: 72px; height: 72px; border-radius: 50%; border: 2px solid #ffd28a22; border-top-color: #ffd28a; animation: orbit 1.1s linear infinite; }
+#loading.failed > i { display: none; }
 #loading.failed h1 { font-size: clamp(1.5rem, 5vw, 2.6rem); letter-spacing: 0.04em; text-indent: 0; }
 @keyframes orbit { to { rotate: 1turn; } }
-@media (prefers-reduced-motion: reduce) { #loading i { animation-duration: 6s; } }
+@media (prefers-reduced-motion: reduce) { #loading > i { animation-duration: 6s; } }
+:root[data-lx-still="true"] #loading > i { animation-duration: 6s; }
+#loading .opening { display: grid; justify-items: center; gap: .7rem; width: min(22rem, 100%); }
+#loading .opening[hidden] { display: none; }
+#loading .opening .lx-bar { width: 100%; }
+#loading .opening .lx-count { min-height: 1.45em; }

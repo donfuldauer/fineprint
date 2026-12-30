@@ -113,7 +113,7 @@ func _process(delta: float) -> void:
 	if id and not _inspecting and _resting > inspect_after and not table.is_in_hand(id):
 		var face := match_flow.state.face_of(id)
 		_inspecting = face != null
-		if face: hud.inspect(face, table.screen(id), match_flow.state.notes(id))
+		if face: hud.inspect(face, table.screen(id), match_flow.state.notes(id), match_flow.state.unread(match_flow.state.card(id)))
 	var prop := world.prop_at(_pointer) if _inside and id == "" else null
 	mouse_default_cursor_shape = CURSOR_POINTING_HAND if id or prop else CURSOR_ARROW
 	tooltip_text = prop.label if prop else ""

@@ -582,3 +582,138 @@ test("REQ-API-002: options that stand for cards are recognised", async () => {
   expect(cardOption("3. Synthetic Card [test.card] (companion)")).toEqual({ name: "Synthetic Card", id: "test.card", about: "Companion" });
   expect(cardOption("Decline")).toBeNull();
 });
+
+/** Runs an import one engine call at a time. */
+function slices(host, first) {
+  const seen = [first];
+  while (seen.at(-1).step !== "DONE") seen.push(host.work(0));
+  return seen;
+}
+const names = (seen) => [...new Set(seen.map((s) => s.step))];
+
+test("REQ-API-002: an import goes through its steps in slices, and a receipt shortens the next one", () => {
+  const host = new MatchHost();
+  const seen = slices(host, host.begin(database, null)), done = seen.at(-1);
+  expect(names(seen)).toEqual(["VERIFY", "READ", "CHECK", "TRY", "FINISH", "DONE"]);
+  expect(seen.length).toBeGreaterThan(names(seen).length);
+  for (const { step, done: n, total, steps, ...rest } of seen) {
+    expect(steps).toContain(step);
+    expect(n).toBeLessThanOrEqual(total);
+    if (step !== "DONE") expect(rest).toEqual({});
+  }
+  expect(done.formats.some((f) => f.id === "core-duel" && f.min === 2)).toBe(true);
+  expect(typeof done.receipt).toBe("string");
+  expect(() => host.work(0)).toThrow("No import is running.");
+
+  const again = slices(host, host.begin(database, done.receipt));
+  expect(names(again)).toEqual(["VERIFY", "READ", "FINISH", "DONE"]);
+  expect(again.at(-1).formats).toEqual(done.formats);
+
+  const bad = slices(host, host.begin(database, "not a receipt"));
+  expect(names(bad)).toEqual(names(seen));
+  expect(bad.at(-1).formats).toEqual(done.formats);
+});
+
+test("REQ-API-002: the cards in use stay until an import is complete", () => {
+  const { host } = match([true, false]);
+  const { engine } = host;
+  const works = () => host.engine === engine && host.checkDeck("core-duel", pack.decks[0].deck).valid;
+  host.begin(database, null);
+  host.work(0);
+  expect(works()).toBe(true);
+  // A second import takes the place of the first.
+  expect(host.begin(database, null).step).toBe("VERIFY");
+  const damaged = database.slice();
+  damaged[damaged.length >> 1] ^= 1;
+  expect(() => slices(host, host.begin(damaged, null))).toThrow();
+  expect(works()).toBe(true);
+  expect(() => host.begin(new Uint8Array([1, 2, 3]), null)).toThrow();
+  expect(works()).toBe(true);
+  host.begin(database, null);
+  host.filling.engine.continueCardDatabase = () => ({ step: "DONE", done: 1, total: 1, steps: ["DONE"], report: { rejected: [{ cardDefId: "test.card", reason: "test reason" }] }, receipt: null });
+  expect(() => host.work(0)).toThrow("test.card: test reason");
+  expect(works()).toBe(true);
+  slices(host, host.begin(database, null));
+  expect(host.engine).not.toBe(engine);
+});
+
+test("REQ-API-002: an import sizes its engine calls by measured time", () => {
+  const host = new MatchHost(), budgets = [], real = performance.now;
+  let clock = 0, left = 400;
+  host.begin(database, null);
+  host.filling.engine.continueCardDatabase = (n) => {
+    budgets.push(n);
+    clock += n * 5;
+    left -= n;
+    return { step: "TRY", done: 400 - left, total: 400, steps: ["TRY", "DONE"], report: null, receipt: null };
+  };
+  performance.now = () => clock;
+  try {
+    host.work(200);
+  } finally {
+    performance.now = real;
+  }
+  expect(budgets[0]).toBe(1);
+  expect(budgets.at(-1)).toBe(10);
+  expect(Math.max(...budgets)).toBe(10);
+  expect(clock).toBeGreaterThanOrEqual(200);
+  expect(clock).toBeLessThanOrEqual(250);
+});
+
+test("REQ-NFR-003: the steps of an import read as words and numbers", async () => {
+  const { engineProgress, countText, READING } = await server.ssrLoadModule("/src/ui/progress.ts");
+  const all = ["VERIFY", "READ", "CHECK", "TRY", "FINISH", "DONE"];
+  const words = ["Reading the files", "Checking the file", "Reading the cards", "Checking the cards", "Trying out the cards", "Adding the cards", "Checking your decks"];
+  expect(READING.steps).toEqual(words);
+  const at = (step, steps = all, done = 12345, total = 36668) => engineProgress({ step, steps, done, total });
+  expect(all.map((step) => words[at(step).current])).toEqual(words.slice(1));
+  expect(at("FINISH", ["VERIFY", "READ", "FINISH", "DONE"])).toMatchObject({ steps: [words[0], words[1], words[2], words[5], words[6]], current: 3 });
+  expect(countText(at("TRY"))).toBe("12,345 of 36,668 cards");
+  expect(countText(at("VERIFY", all, 1048576, 2621440))).toBe("1.0 of 2.5 MB");
+  expect(countText(at("READ", all, 0, 0))).toBe("");
+});
+
+test("REQ-ING-008: unread lines are looked up and told in the words of the card", async () => {
+  const { gapLines, unreadNote } = await server.ssrLoadModule("/src/ui/reasons.ts");
+  const { host } = match([true, false]);
+  const [part, full] = pack.decks[0].deck.main.map((row) => row.cardDefId);
+  const report = host.engine.getCardSupportReport.bind(host.engine), asked = [];
+  host.engine.getCardSupportReport = (filter) => {
+    asked.push(filter.cardDefId);
+    return filter.cardDefId === part ? [{ cardDefId: part, status: "PARTIAL", knownGaps: [], faults: [], lints: [], stale: false,
+      residue: [{ line: 0, text: "First line.\nSecond {G} line.", tokens: [{ text: "First" }] }, { tokens: [{ text: "old" }, { text: "words" }] }] }] : report(filter);
+  };
+  const gaps = host.gaps([part, full, part, "test.absent"]);
+  expect(Object.keys(gaps)).toEqual([part]);
+  expect(asked).toEqual([part, full, "test.absent"]);
+  expect(gapLines(gaps[part])).toEqual(["Some of this card does not work yet.", "Not read: “First line.\nSecond {G} line.”", "Not understood: “old words”"]);
+  expect(host.checkDeck("core-duel", pack.decks[0].deck).gaps).toEqual(gaps);
+  expect(unreadNote(1)).toBe("1 card in these decks is not fully read. Those lines do nothing.");
+  expect(unreadNote(3)).toBe("3 cards in these decks are not fully read. Those lines do nothing.");
+});
+
+test("REQ-CORE-004, REQ-ING-008: a hidden or face-down card has no unread lines", async () => {
+  const { unreadOf } = await server.ssrLoadModule("/src/game/pack.ts");
+  const unread = new Map([["test.card", ["Not read: “A line.”"]]]);
+  const card = { cardDefId: "test.card", evaluatedCharacteristics: {}, status: { faceDown: false } };
+  expect(unreadOf(card, unread)).toEqual(["Not read: “A line.”"]);
+  expect(unreadOf({ ...card, status: { faceDown: true } }, unread)).toEqual([]);
+  expect(unreadOf({ ...card, cardDefId: undefined }, unread)).toEqual([]);
+  expect(unreadOf({ ...card, evaluatedCharacteristics: undefined }, unread)).toEqual([]);
+  expect(unreadOf({ ...card, cardDefId: "test.other" }, unread)).toEqual([]);
+  expect(unreadOf(undefined, unread)).toEqual([]);
+});
+
+test("REQ-ING-008: asking for unread lines keeps the moment that is already played", () => {
+  let played = 0, planned = null;
+  const replies = [];
+  const ahead = new Ahead({ next: () => ({ mode: "auto", seq: ++played }), gaps: () => ({}) }, (reply) => replies.push(reply), (task) => {
+    planned = task;
+    return () => { planned = null; };
+  });
+  ahead.handle({ id: 1, method: "next", args: [] });
+  planned();
+  ahead.handle({ id: 2, method: "gaps", args: [[]] });
+  ahead.handle({ id: 3, method: "next", args: [] });
+  expect(replies.map((r) => r.value.seq)).toEqual([1, undefined, 2]);
+});

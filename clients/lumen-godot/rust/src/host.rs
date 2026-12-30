@@ -49,6 +49,8 @@ const LIMIT: u64 = 100_000;
 /// Rounds of passes in a proposal. The engine drops those that the turn has no use for.
 const ROUNDS: usize = 16;
 const LONGEST_PROPOSAL: usize = 256;
+/// Time that one call of an import should take, so that it can stop soon.
+const PIECE: Duration = Duration::from_millis(50);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[allow(clippy::struct_excessive_bools)] // one switch each in the settings
@@ -93,8 +95,23 @@ pub struct MatchRequest {
 #[derive(Debug)]
 pub enum Request {
     Load(Vec<u8>),
-    Valid { format: String, decks: Vec<Value> },
-    InspectDeck { format: String, deck: Value },
+    /// Starts to read a database. `receipt` is that of its last import, or empty.
+    Begin {
+        database: Vec<u8>,
+        receipt: String,
+    },
+    /// Goes on reading for about this long.
+    Work(Duration),
+    /// What the engine doesn't know yet about these cards.
+    Gaps(Vec<String>),
+    Valid {
+        format: String,
+        decks: Vec<Value>,
+    },
+    InspectDeck {
+        format: String,
+        deck: Value,
+    },
     Create(MatchRequest),
     Next,
     Answer(Value),
@@ -111,7 +128,7 @@ pub enum Request {
 pub enum Reply {
     Nothing,
     Flag(bool),
-    /// `{ formats: [{ id, min, max }] }`, a deck check or a legality report
+    /// A step of an import, a deck check, the gaps of cards or a legality report
     Data(Value),
     Bytes(Vec<u8>),
     Frame(Box<Frame>),
@@ -284,6 +301,14 @@ impl Footing {
     }
 }
 
+/// A new engine that is being filled, while the current one stays in use.
+struct Import {
+    engine: Engine,
+    step: Value,
+    /// Cards of the next call.
+    budget: u64,
+}
+
 pub struct MatchHost {
     pub(crate) engine: Option<Engine>,
     pub(crate) session: u64,
@@ -305,8 +330,7 @@ pub struct MatchHost {
     public: Vec<Value>,
     /// Longest time that one `next` keeps looking for something to show.
     pub(crate) budget: Duration,
-    /// Cards of the database that the engine doesn't fully know, by definition id.
-    gaps: Option<Map<String, Value>>,
+    import: Option<Import>,
     /// Set when nobody waits for an answer any more.
     stop: Arc<AtomicBool>,
 }
@@ -360,6 +384,17 @@ pub(crate) fn mana(cost: &str) -> Option<Value> {
     out.retain(|_, n| *n > 0);
     (!out.is_empty()).then(|| json!(out))
 }
+/// What a client may know of a step of an import.
+fn progress(now: &Value) -> Value {
+    json!({ "step": now["step"], "done": now["done"], "total": now["total"], "steps": now["steps"] })
+}
+/// How many cards the next call takes, when the last ones took so long.
+pub(crate) fn pace(budget: u64, spent: Duration) -> u64 {
+    let fits = u128::from(budget) * PIECE.as_micros() / spent.as_micros().max(1);
+    u64::try_from(fits)
+        .unwrap_or(u64::MAX)
+        .clamp(1, budget.saturating_mul(4))
+}
 fn chooser(q: &Value) -> Result<u64, String> {
     q["chooser"]
         .as_u64()
@@ -404,7 +439,7 @@ impl MatchHost {
             events: Vec::new(),
             public: Vec::new(),
             budget: Duration::from_millis(400),
-            gaps: None,
+            import: None,
             stop,
         }
     }
@@ -413,6 +448,13 @@ impl MatchHost {
         let frame = |f: Frame| Reply::Frame(Box::new(f));
         match request {
             Request::Load(bytes) => self.load(&bytes).map(Reply::Data),
+            Request::Begin { database, receipt } => {
+                self.begin(&database, &receipt).map(Reply::Data)
+            }
+            Request::Work(time) => self.work(time).map(Reply::Data),
+            Request::Gaps(ids) => self
+                .gaps(ids.iter().map(String::as_str))
+                .map(|gaps| Reply::Data(gaps.into())),
             Request::Valid { format, decks } => self.valid(&format, &decks).map(Reply::Flag),
             Request::InspectDeck { format, deck } => {
                 self.inspect_deck(&format, &deck).map(Reply::Data)
@@ -433,10 +475,65 @@ impl MatchHost {
         }
     }
 
+    /// A whole import at once.
     pub fn load(&mut self, database: &[u8]) -> Result<Value, String> {
+        self.fill(database, "")
+    }
+
+    pub fn fill(&mut self, database: &[u8], receipt: &str) -> Result<Value, String> {
+        self.begin(database, receipt)?;
+        self.work(Duration::MAX)
+    }
+
+    /// Starts to read a database into a new engine. Answers the first `{ step, done, total, steps }`.
+    pub fn begin(&mut self, database: &[u8], receipt: &str) -> Result<Value, String> {
+        self.import = None;
         let mut engine = Engine::new();
-        let report = engine.bytes("registerCardDatabase", database)?;
-        if let Some(first) = list(&report["rejected"]).first() {
+        engine.bytes("beginCardDatabase", database)?;
+        let mut options = json!({ "omitAccepted": true });
+        if !receipt.is_empty() {
+            options["receipt"] = receipt.into();
+        }
+        let now = engine.call("configureCardDatabase", json!([options]))?;
+        self.import = Some(Import {
+            engine,
+            step: now["step"].clone(),
+            budget: 1,
+        });
+        Ok(progress(&now))
+    }
+
+    /// Goes on reading until the time is up. The last answer also has `formats: [{ id, min, max }]`
+    /// and `receipt`, and only then the new cards are in use.
+    pub fn work(&mut self, time: Duration) -> Result<Value, String> {
+        let mut import = self
+            .import
+            .take()
+            .ok_or("No card database is being read.")?;
+        let start = Instant::now();
+        loop {
+            let before = Instant::now();
+            let budget = json!([import.budget]);
+            let now = import.engine.call("continueCardDatabase", budget)?;
+            if now["step"] == "DONE" {
+                return self.adopt(import.engine, &now);
+            }
+            // The cards of another step take another time.
+            import.budget = if import.step == now["step"] {
+                pace(import.budget, before.elapsed())
+            } else {
+                1
+            };
+            import.step = now["step"].clone();
+            if self.stop.load(Ordering::Relaxed) || start.elapsed() >= time {
+                self.import = Some(import);
+                return Ok(progress(&now));
+            }
+        }
+    }
+
+    fn adopt(&mut self, mut engine: Engine, done: &Value) -> Result<Value, String> {
+        if let Some(first) = list(&done["report"]["rejected"]).first() {
             let text = |key: &str| first[key].as_str().unwrap_or_default();
             return Err(format!("{}: {}", text("cardDefId"), text("reason")));
         }
@@ -453,7 +550,10 @@ impl MatchHost {
             budget: self.budget,
             ..Self::new(self.stop.clone())
         };
-        Ok(json!({ "formats": formats }))
+        let mut out = progress(done);
+        out["formats"] = formats.into();
+        out["receipt"] = done["receipt"].clone();
+        Ok(out)
     }
 
     /// Would the engine accept these decks, one per seat?
@@ -477,23 +577,6 @@ impl MatchHost {
             .preset(format)?
             .ok_or_else(|| format!("Unknown format {format}"))?;
         let result = self.call("validateDeck", json!([deck, preset]))?;
-        let known = match self.gaps.take() {
-            Some(known) => known,
-            // The report covers the whole database, so once is enough.
-            None => list(&self.call("getCardSupportReport", json!([]))?)
-                .iter()
-                .filter(|row| matches!(row["status"].as_str(), Some("UNSUPPORTED" | "PARTIAL")))
-                .filter_map(|row| {
-                    let gap = json!({
-                        "status": row["status"],
-                        "knownGaps": row["knownGaps"],
-                        "residue": row["residue"],
-                        "faults": row["faults"],
-                    });
-                    Some((row["cardDefId"].as_str()?.to_owned(), gap))
-                })
-                .collect(),
-        };
         let listed = ["main", "sideboard"]
             .into_iter()
             .flat_map(|part| list(&deck[part]))
@@ -502,21 +585,38 @@ impl MatchHost {
             .into_iter()
             .flat_map(|part| list(&result[part]))
             .map(|issue| &issue["cardDefId"]);
-        let gaps: Map<_, _> = listed
-            .chain(list(&deck["commandZone"]))
-            .chain(issues)
-            .filter_map(|id| {
-                let id = id.as_str()?;
-                Some((id.to_owned(), known.get(id)?.clone()))
-            })
-            .collect();
-        self.gaps = Some(known);
+        let ids = listed.chain(list(&deck["commandZone"])).chain(issues);
+        let gaps = self.gaps(ids.filter_map(Value::as_str))?;
         Ok(json!({
             "valid": result["valid"] == true,
             "errors": result["errors"],
             "warnings": result["warnings"],
             "gaps": gaps,
         }))
+    }
+
+    /// `{ status, knownGaps, residue, faults }` of those cards that the engine doesn't fully know,
+    /// by definition id.
+    pub fn gaps<'a>(
+        &mut self,
+        ids: impl Iterator<Item = &'a str>,
+    ) -> Result<Map<String, Value>, String> {
+        let mut out = Map::new();
+        for id in ids.collect::<BTreeSet<_>>() {
+            let rows = self.call("getCardSupportReport", json!([{ "cardDefId": id }]))?;
+            for row in list(&rows) {
+                if matches!(row["status"].as_str(), Some("UNSUPPORTED" | "PARTIAL")) {
+                    let gap = json!({
+                        "status": row["status"],
+                        "knownGaps": row["knownGaps"],
+                        "residue": row["residue"],
+                        "faults": row["faults"],
+                    });
+                    out.insert(id.to_owned(), gap);
+                }
+            }
+        }
+        Ok(out)
     }
 
     pub fn create(&mut self, request: MatchRequest) -> Result<Frame, String> {

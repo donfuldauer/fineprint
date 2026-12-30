@@ -9,6 +9,7 @@
 [ext_resource type="Script" path="res://ui/parts/segments.gd" id="7_segments"]
 [ext_resource type="PackedScene" path="res://ui/parts/search_field.tscn" id="8_search_field"]
 [ext_resource type="PackedScene" path="res://ui/parts/primary_button.tscn" id="9_primary_button"]
+[ext_resource type="Script" path="res://ui/parts/ui_icon.gd" id="10_ui_icon"]
 
 [sub_resource type="Gradient" id="gs"]
 colors = PackedColorArray(0.055, 0.043, 0.078, 0.58, 0.027, 0.02, 0.043, 0.92)
@@ -288,7 +289,35 @@ theme_override_constants/margin_top = 11
 theme_override_constants/margin_right = 16
 theme_override_constants/margin_bottom = 14
 
-[node name="Start" parent="Frame/FootBox/Foot" instance=ExtResource("9_primary_button")]
+[node name="Actions" type="VBoxContainer" parent="Frame/FootBox/Foot"]
+theme_override_constants/separation = 8
+
+[node name="Unread" type="Button" parent="Frame/FootBox/Foot/Actions"]
+unique_name_in_owner = true
+visible = false
+script = ExtResource("3_ui_button")
+theme_type_variation = &"FileButton"
+size_flags_horizontal = 4
+
+[node name="Row" type="HBoxContainer" parent="Frame/FootBox/Foot/Actions/Unread"]
+theme_override_constants/separation = 11
+
+[node name="Icon" type="TextureRect" parent="Frame/FootBox/Foot/Actions/Unread/Row"]
+script = ExtResource("10_ui_icon")
+symbol = "warning"
+pixels = 16
+modulate = Color(1, 0.812, 0.541, 1)
+size_flags_vertical = 4
+
+[node name="UnreadText" type="Label" parent="Frame/FootBox/Foot/Actions/Unread/Row"]
+unique_name_in_owner = true
+theme_type_variation = &"Warn"
+size_flags_horizontal = 3
+size_flags_vertical = 4
+autowrap_mode = 3
+accessibility_live = 1
+
+[node name="Start" parent="Frame/FootBox/Foot/Actions" instance=ExtResource("9_primary_button")]
 unique_name_in_owner = true
 title = "Start the match"
 custom_minimum_size = Vector2(384, 54.4)

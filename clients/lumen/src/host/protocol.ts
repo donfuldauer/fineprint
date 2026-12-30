@@ -2,7 +2,7 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
-import type { Answer, CardView, ChoiceAdvice, Deck, DemoStackEntry, GameOver, PendingChoice, View } from "@fineprint/wasm";
+import type { Answer, CardView, ChoiceAdvice, Deck, DemoStackEntry, GameOver, ImportStepName, PendingChoice, View } from "@fineprint/wasm";
 import type { Difficulty } from "../ui/contract";
 
 export type DomainEvent = Record<string, unknown> & { type: string };
@@ -56,6 +56,19 @@ export interface Verdict {
   invalidChoice: boolean;
 }
 export interface HostFormat { id: string; min: number; max: number }
+/** Where an import stands. */
+export interface LoadStep {
+  step: ImportStepName;
+  /** Bytes in VERIFY, cards in the other steps. `total` is 0 while unknown. */
+  done: number;
+  total: number;
+  /** The steps of this import in order. They can change after VERIFY. */
+  steps: ImportStepName[];
+  /** Only with DONE. */
+  formats?: HostFormat[];
+  /** Only with DONE. Null when the next import of the same file must check everything. */
+  receipt?: string | null;
+}
 export interface Preferences {
   autoPass: boolean;
   autoTap: boolean;
@@ -86,7 +99,14 @@ export interface DeckCheck {
 }
 export interface HostApi {
   checkDeck(format: string, deck: Deck): DeckCheck;
+  /** Begins an import. The cards in use stay until work() returns DONE. `receipt` comes from an earlier import of the same file on this device. */
+  begin(database: Uint8Array, receipt: string | null): LoadStep;
+  /** Goes on with the import for about this long. */
+  work(milliseconds: number): LoadStep;
+  /** A whole import in one call. */
   load(database: Uint8Array): { formats: HostFormat[] };
+  /** What the engine cannot do yet for these cards. Cards that it can play in full are left out. */
+  gaps(ids: string[]): Record<string, CardGaps>;
   /** Would the engine accept these decks, one per seat? */
   valid(format: string, decks: Deck[]): boolean;
   create(request: MatchRequest): Frame;

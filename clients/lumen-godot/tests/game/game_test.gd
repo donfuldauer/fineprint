@@ -33,9 +33,12 @@ func run() -> int:
 	# Without a screen the window is tiny.
 	get_tree().root.size = Vector2i(1280, 720)
 	SaveFile.path = "user://test_%d.json" % OS.get_process_id()
+	# A crashed test may have had the same number.
+	CardStore.forget()
 	await test()
 	await close_game()
 	DirAccess.remove_absolute(SaveFile.path)
+	CardStore.forget()
 	if DisplayServer.get_name() == "headless": expected.append_array(UNLOCKED)
 	for problem in _watcher.problems:
 		if not expected.any(func(e: String) -> bool: return e in problem): check(false, "nothing in the log, but: " + problem)

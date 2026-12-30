@@ -79,6 +79,8 @@
 .db-finding { padding: .35rem .6rem; margin-top: .4rem; border-left: 3px solid var(--lx-gold); background: #ffffff08; }
 .db-finding.bad { border-left-color: var(--lx-bad); }
 .lx .db-finding .db-label { flex: none; min-height: 0; width: 100%; font-weight: 700; text-align: left; }
-.db-finding .gap { color: var(--lx-dim); font-size: .85rem; }
+.db-finding .gap { color: var(--lx-dim); font-size: .85rem; white-space: pre-line; }
 .db-row .flag { margin-left: .4rem; color: var(--lx-gold); } .db-row[data-state=error] .flag { color: var(--lx-bad); }
 .db-tabs button { min-width: 0; padding-inline: .3rem; font-size: .85rem; }
+.db-held { display: flex; align-items: center; justify-content: space-between; gap: .8rem; padding: .5rem .8rem; border-left: 3px solid var(--lx-gold); background: #ffffff0d; }
+.db-held:empty { padding: 0; border: 0; margin-bottom: -.6rem; }

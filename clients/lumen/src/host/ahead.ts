@@ -7,7 +7,7 @@ import type { Call, Frame, HostApi, Reply } from "./protocol";
 const text = (e: unknown) => String(e instanceof Error ? e.message : e);
 
 /** These calls change nothing in the match. */
-const QUIET = new Set<keyof HostApi>(["legal", "preferences", "checkDeck", "valid", "replay"]);
+const QUIET = new Set<keyof HostApi>(["legal", "preferences", "checkDeck", "gaps", "valid", "replay"]);
 
 /**
  * Answers the page's calls. While the page animates one moment, the next one is already played,

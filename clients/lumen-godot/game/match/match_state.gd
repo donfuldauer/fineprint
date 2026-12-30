@@ -30,6 +30,8 @@ var frame := {}
 var view: TableView
 ## What this viewer has seen in public before.
 var sources := CardSources.new()
+## What the engine can't do yet for cards of the decks, by card id. Only `unread` may tell of it.
+var gaps := {}
 var paused := false
 var over := false
 ## [{ id, text, tone }]
@@ -148,6 +150,12 @@ func notes(id: String) -> PackedStringArray:
 	if c.get("summoningSick") and TableView.is_type(c, "CREATURE") and view.on_table(id): out.append("Just arrived: cannot attack or tap yet")
 	if c.get("controllerId") != c.get("ownerId"): out.append("Owned by " + label(c.ownerId))
 	return out
+
+## What the engine did not read of a card, for the enlarged card. Nothing for a hidden or face-down
+## one, even to those who may look at it (REQ-CORE-004).
+func unread(c: Dictionary) -> PackedStringArray:
+	var id := TableView.text(c, "cardDefId")
+	return UiWords.gap_lines(gaps[id]) if id in gaps and not TableView.is_face_down(c) else PackedStringArray()
 
 ## Special states of a card or a player that are on, in words.
 static func designations(from: Dictionary) -> PackedStringArray:

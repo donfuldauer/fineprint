@@ -45,6 +45,8 @@ func build() -> void:
 		_guard(_load_deck.bind(index)))
 	%Confirm.confirmed.connect(func() -> void: _action.call())
 	%Cancel.pressed.connect(cancel)
+	%Stop.pressed.connect(menus.import_cancelled.emit)
+	show_import()
 	%New.pressed.connect(func() -> void: _guard(_load_deck.bind(_sources.size())))
 	%Delete.pressed.connect(func() -> void: _confirm("Delete this saved deck and discard its draft?", "Delete", _delete))
 	%Save.pressed.connect(_save)
@@ -84,6 +86,16 @@ func build() -> void:
 	_filter()
 
 func first_focus() -> Control: return %Search
+
+func unsaved() -> bool: return _edited or %Importer.visible
+
+## New cards wait until the draft is done.
+func show_import() -> void:
+	var now := menus.importing
+	var focused: bool = UiKit.by_keyboard and %Stop.has_focus()
+	%Incoming.visible = now != null and now.waiting != ""
+	if %Incoming.visible: %Waits.text = UiWords.import_waits(now)
+	elif focused: %Search.grab_focus()
 
 func fit() -> void:
 	var small := size.x < 820

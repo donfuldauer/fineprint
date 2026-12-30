@@ -187,6 +187,20 @@ static func label(text: String, style: StringName = &"Label", wrap := false) -> 
 		out.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	return out
 
+## What the engine did not read of a card. The words come from a file that nobody checked, so nothing in
+## them becomes a symbol or markup.
+static func gap_list(lines: PackedStringArray) -> VBoxContainer:
+	var out := VBoxContainer.new()
+	out.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for line in lines: out.add_child(label(line, &"Warn", true))
+	return out
+
+## Shows how far an import is.
+static func fill_bar(bar: ProgressBar, progress: UiTypes.ImportProgress) -> void:
+	bar.indeterminate = progress.total <= 0 and not still
+	bar.max_value = maxi(progress.total, 1)
+	bar.value = progress.done if progress.total > 0 else 0
+
 ## Sets the size and the height of the line as a part of the size, which a label can't do itself.
 static func tight(node: Label, size: int, line: float, font: Font = null, tracking := 0.0) -> void:
 	var base := font if font else node.get_theme_font(&"font")

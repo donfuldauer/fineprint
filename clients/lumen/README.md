@@ -59,6 +59,16 @@ Every decision is also a panel that works with the keyboard and a screen reader.
 `public/data/lumen.json`. Files stay on the device. Only `decks` is required. Cards without
 presentation data get a generated picture and no invented text.
 
+- **Progress:** the settings list the steps of the import and how far the current one is. The import
+  goes on when you leave the settings, and **Cancel** keeps the cards you had. When it finishes
+  during a match or in the deck builder, the new cards come into use once you leave it.
+- **Next start:** the browser keeps the files, so the cards open by themselves next time. The engine
+  does not check them all again unless it or the file has changed. If the opening takes long, you can
+  start with the showcase set instead. If the browser has no room, the settings say so.
+- **Use the showcase set** goes back to the packaged cards and forgets the imported ones.
+- **Lines that are not read:** the play screen says how many cards of the chosen decks the engine
+  does not fully read, and names the lines that do nothing. The enlarged card shows them too.
+
 ### Deck builder
 
 Open **Deck builder** from the main menu, **Play** or **Gallery**. Choose a format, then start

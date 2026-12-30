@@ -14,18 +14,21 @@ const STYLES: Dictionary[String, String] = {"standard": "Classic", "borderless":
 var _faces: Array[CardFace] = []
 var _at := 0
 var _notes: PackedStringArray
+## func(face: CardFace) -> PackedStringArray. Awaited. What the engine did not read of it.
+var _unread: Callable
 var _customize := false
 var _picture: CardPicture
 var _style := ""
 var _foil := false
 
-static func show_card(host: Control, face: CardFace, notes := PackedStringArray(), browse: Array[CardFace] = [], at := 0, customize := false) -> DetailSheet:
+static func show_card(host: Control, face: CardFace, notes := PackedStringArray(), browse: Array[CardFace] = [], at := 0, customize := false, unread := Callable()) -> DetailSheet:
 	var sheet := (load("res://ui/sheets/detail.tscn") as PackedScene).instantiate() as DetailSheet
 	sheet._notes = notes
 	if browse: sheet._faces = browse
 	else: sheet._faces = [face]
 	sheet._at = at
 	sheet._customize = customize
+	sheet._unread = unread
 	sheet.open(host)
 	return sheet
 
@@ -88,8 +91,23 @@ func _paint() -> void:
 		var list := VBoxContainer.new()
 		for n in _notes: list.add_child(UiKit.rich(n, &"RichBody", 15))
 		_add(list)
+	if _unread.is_valid():
+		var box := VBoxContainer.new()
+		box.hide()
+		_add(box)
+		_tell_unread(face, box)
 	if _customize: _treatments(face)
 	_fit()
+
+## The answer may come when another card is open already.
+func _tell_unread(face: CardFace, box: Variant) -> void:
+	var lines: PackedStringArray = await _unread.call(face)
+	if lines.is_empty() or not is_instance_valid(box) or box.is_queued_for_deletion(): return
+	var title := preload("res://ui/parts/divider.tscn").instantiate() as Divider
+	title.text = "Not fully read"
+	box.add_child(title)
+	box.add_child(UiKit.gap_list(lines))
+	box.show()
 
 func _add(node: Control) -> void: %More.add_child(node)
 func _divide(text: String) -> void:

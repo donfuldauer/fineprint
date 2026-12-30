@@ -3,6 +3,9 @@
 # https://mozilla.org/MPL/2.0/.
 extends MenuPage
 
+## What the list of steps shows.
+var _listed := ""
+
 func build() -> void:
 	var s := state.settings
 	var percent := func(v: float) -> String: return "%d%%" % roundi(v * 100)
@@ -35,13 +38,11 @@ func build() -> void:
 	(%Speed as SlideRow).setup(0.6, 1.6, 0.1, s.speed, func(v: float) -> String: return "%.1f×" % v).changed.connect(func(v: float) -> void: menus.save_settings({"speed": v}))
 	(%InUse as Label).text = "In use: " + state.collection
 	for f: FileRow in [%Database, %DeckList]: f.picked.connect(_ready_to_import.unbind(1))
-	(%Import as UiButton).pressed.connect(func() -> void:
-		(%Import as UiButton).disabled = true
-		(%Import as UiButton).text = "Reading"
-		(%Problem as Label).text = ""
-		menus.import_requested.emit((%Database as FileRow).path, (%DeckList as FileRow).path))
+	(%Import as UiButton).pressed.connect(func() -> void: menus.import_requested.emit((%Database as FileRow).path, (%DeckList as FileRow).path))
+	(%Cancel as UiButton).pressed.connect(menus.import_cancelled.emit)
 	(%Restore as UiButton).pressed.connect(menus.restore_requested.emit)
 	_ready_to_import()
+	show_import()
 
 ## Of the window, or of the 3D picture on a full screen. The interface is always as sharp as the screen.
 func _offer_sizes() -> void:
@@ -61,12 +62,39 @@ func _offer_sizes() -> void:
 
 func _ready_to_import() -> void: (%Import as UiButton).disabled = (%Database as FileRow).path == "" or (%DeckList as FileRow).path == ""
 
-## "" when the import went well.
-func import_finished(problem: String) -> void:
-	(%Import as UiButton).text = "Import"
-	(%Problem as Label).text = problem
-	(%Problem as Control).visible = problem != ""
-	_ready_to_import()
+## The import under way in place of the files, or how the last one ended.
+func show_import() -> void:
+	var now := menus.importing
+	# The keyboard goes on with what takes the place of the control that had the focus.
+	var moved := UiKit.by_keyboard and get_viewport().gui_get_focus_owner() in ([%Import, %Restore] if now else [%Cancel])
+	for part: Control in [%Database, %DeckList, %Import]: part.visible = now == null
+	(%Progress as Control).visible = now != null
+	(%Restore as UiButton).disabled = now != null
+	if moved: (%Cancel if now else %Database as Control).grab_focus()
+	for pair: Array in [[%Problem, menus.import_problem], [%Kept, menus.import_note]]:
+		(pair[0] as Label).text = pair[1]
+		(pair[0] as Control).visible = pair[1] != ""
+	if now == null:
+		_listed = ""
+		return
+	(%Counting as Control).visible = now.waiting == ""
+	(%Count as Label).text = UiWords.import_count(now)
+	UiKit.fill_bar(%ImportBar, now)
+	var listed := str(now.steps, now.current, now.waiting)
+	if listed == _listed: return
+	_listed = listed
+	# Read out loud, so it only changes with the step.
+	(%Step as Label).text = UiWords.import_waits(now) if now.waiting else "Step %d of %d: %s" % [now.current + 1, now.steps.size(), now.steps[now.current]]
+	UiKit.clear(%Steps)
+	for i in now.steps.size():
+		var row := HBoxContainer.new()
+		var done := now.waiting != "" or i < now.current
+		var at := i == now.current and not done
+		row.add_child(UiIcon.new("check" if done else "right" if at else "clock", 14, UiKit.color(&"gold_hi" if at else &"dim")))
+		var text := UiKit.label(now.steps[i], &"Strong" if at else &"Hint")
+		text.accessibility_name = "%s: %s" % [now.steps[i], "done" if done else "now" if at else "to come"]
+		row.add_child(text)
+		%Steps.add_child(row)
 
 func sync() -> void: (%InUse as Label).text = "In use: " + state.collection
 

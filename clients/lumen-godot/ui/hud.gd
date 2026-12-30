@@ -63,7 +63,7 @@ func _ready() -> void:
 		var notes := PackedStringArray([item.controller + " controls this"])
 		if item.text: notes.insert(0, "This ability: " + item.text)
 		if item.targets: notes.append("Targets " + ", ".join(item.targets))
-		if item.face: detail(item.face, notes))
+		if item.face: detail(item.face, notes, item.unread))
 	_fit()
 
 # ------------------------------------------------------------------------ input
@@ -378,17 +378,18 @@ func toast(text: String, tone := "info") -> void:
 	if tone == "error": UiKit.sfx("ui.error")
 
 ## Enlarges a card next to a point of the viewport. Null hides it.
-func inspect(face: CardFace, at := Vector2.INF, notes := PackedStringArray()) -> void:
+func inspect(face: CardFace, at := Vector2.INF, notes := PackedStringArray(), unread := PackedStringArray()) -> void:
 	if face == null: return (%Inspect as CardInspector).close()
-	(%Inspect as CardInspector).open(face, at if at.is_finite() else size * 0.5, notes)
+	(%Inspect as CardInspector).open(face, at if at.is_finite() else size * 0.5, notes, unread)
 
-func detail(face: CardFace, notes := PackedStringArray()) -> void:
+func detail(face: CardFace, notes := PackedStringArray(), unread := PackedStringArray()) -> void:
 	inspect(null)
-	DetailSheet.show_card(self, face, notes)
+	DetailSheet.show_card(self, face, notes, [], 0, false, func(_face: CardFace) -> PackedStringArray: return unread)
 
-func zone(title: String, faces: Array[CardFace]) -> void:
+## `unread` is func(face: CardFace) -> PackedStringArray.
+func zone(title: String, faces: Array[CardFace], unread := Callable()) -> void:
 	inspect(null)
-	ZoneSheet.show_zone(self, title, faces)
+	ZoneSheet.show_zone(self, title, faces, unread)
 
 ## Covers everything until the named player has the device. "" removes the cover.
 func handoff(name_of_player: String) -> void:

@@ -14,6 +14,10 @@ signal settings_changed(settings: UiTypes.Settings)
 signal previewed(what: Dictionary)
 ## User-supplied unsigned database and deck list. Answer with `import_finished`.
 signal import_requested(database: String, decks: String)
+signal import_cancelled
+## The player left the deck builder, with or without saving.
+signal builder_left
+## Back to the showcase set, for the next start too.
 signal restore_requested
 signal exit_requested
 
@@ -43,6 +47,10 @@ var previous := "home"
 var saved_format := ""
 var saved_index := -1
 var filter := Filter.new()
+## The import under way, or null.
+var importing: UiTypes.ImportProgress
+var import_problem := ""
+var import_note := ""
 
 var _page: MenuPage
 var _shape := ""
@@ -62,6 +70,12 @@ func show_screen(next: String, new_state: UiTypes.MenuState) -> void:
 	UiKit.apply_settings(self, state.settings)
 	show()
 	render(next)
+
+## Choices that belong to the cards before.
+func forget_choices() -> void:
+	plan = null
+	saved_format = ""
+	saved_index = -1
 
 ## Shows new state. The screen is only built again when its cards, decks or formats changed.
 func update_state(new_state: UiTypes.MenuState) -> void:
@@ -88,8 +102,21 @@ func error(message: String) -> void:
 ## Says that the engine is still at work on a new match.
 func busy(on: bool) -> void: (%Busy as Control).visible = on
 
-## "" when the import went well.
-func import_finished(problem := "") -> void: if _page and _page.has_method(&"import_finished"): _page.call(&"import_finished", problem)
+## Only touches what shows it, so nothing is built again and the focus stays.
+func show_import(progress: UiTypes.ImportProgress) -> void:
+	importing = progress
+	import_problem = ""
+	import_note = ""
+	_page_import()
+
+## The import is over, or was cancelled. `problem` is why it failed, `note` what else the player should know.
+func import_finished(problem := "", note := "") -> void:
+	importing = null
+	import_problem = problem
+	import_note = note
+	_page_import()
+
+func _page_import() -> void: if _page and _page.has_method(&"show_import"): _page.call(&"show_import")
 
 ## Opens a card in the gallery.
 func open_card(id: String) -> void: if _page and _page.has_method(&"open"): _page.call(&"open", id)
@@ -102,6 +129,7 @@ func render(next: String) -> void:
 	if _page:
 		remove_child(_page)
 		_page.queue_free()
+	var left := screen == "builder" and next != "builder"
 	previous = screen
 	screen = next
 	_shape = _outline()
@@ -114,6 +142,10 @@ func render(next: String) -> void:
 	preview({})
 	var target := _page.first_focus()
 	if target and (UiKit.by_keyboard or next == "home"): target.grab_focus()
+	if left: builder_left.emit()
+
+## Whether another collection would throw away what the player is doing.
+func unsaved() -> bool: return visible and _page != null and _page.unsaved()
 
 func preview(what: Dictionary) -> void: previewed.emit(what.merged({"screen": screen}))
 

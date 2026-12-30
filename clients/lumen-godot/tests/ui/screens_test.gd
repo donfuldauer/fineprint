@@ -123,6 +123,7 @@ func _menus() -> void:
 		_got.clear()
 		(menus.find_child(pair[0], true, false) as BaseButton).button_pressed = true
 		check("toggle " + pair[1], not _got.is_empty() and (_got[-1] as UiTypes.Settings).get(pair[1]) == true, _got)
+	await _import(menus)
 	await key(KEY_ESCAPE)
 	check("escape", menus.screen == "home")
 	menus.exit_requested.connect(func() -> void: _got.append("exit"))
@@ -131,6 +132,7 @@ func _menus() -> void:
 	if exit: (exit[0] as MenuChoice).pressed.emit()
 	check("exit asked", _got[-1] is String, _got)
 	await _gallery(menus)
+	await _unread(menus)
 	menus.go("cosmetics")
 	await settle()
 	_got.clear()
@@ -173,6 +175,106 @@ func _play(menus: Menus) -> void:
 	(menus.find_child("Players", true, false) as Segments).buttons[1].pressed.emit()
 	await settle()
 	check("players", menus.plan.seats.size() == 4 and menus.find_child("Seats", true, false).get_child_count() == 3)
+
+## What the labels of a part say.
+func _words(of: Node) -> String:
+	return "\n".join(of.find_children("*", "Label", true, false).filter(func(l: Label) -> bool: return l.is_visible_in_tree()).map(func(l: Label) -> String: return l.text))
+
+## REQ-NFR-003. Steps, numbers and the way out of an import, without building the page again.
+func _import(menus: Menus) -> void:
+	var page := menus.get_child(0)
+	var now := UiTypes.ImportProgress.new()
+	now.steps = ["Reading the files", "Reading the cards", "Checking your decks"]
+	now.current = 1
+	now.unit = "cards"
+	UiKit.by_keyboard = true
+	(menus.find_child("Import", true, false) as Button).disabled = false
+	(menus.find_child("Import", true, false) as Button).grab_focus()
+	menus.show_import(now)
+	var bar: ProgressBar = menus.find_child("ImportBar", true, false)
+	var cancel: Button = menus.find_child("Cancel", true, false)
+	check("import shows", bar.is_visible_in_tree() and cancel.has_focus() and "Step 2 of 3: Reading the cards" in _words(page), _words(page))
+	check("import bar has a name", bar.accessibility_name != "")
+	# Less motion is on.
+	check("import without motion", not bar.indeterminate and bar.value == 0)
+	UiKit.still = false
+	menus.show_import(now)
+	check("import of unknown length", bar.indeterminate)
+	UiKit.still = true
+	var row: Node = menus.find_child("Steps", true, false).get_child(0)
+	now.done = 12345
+	now.total = 36668
+	menus.show_import(now)
+	check("import counts", "12,345 of 36,668 cards" in _words(page) and bar.value == 12345 and bar.max_value == 36668, _words(page))
+	check("import keeps the page", menus.get_child(0) == page and is_instance_valid(row) and row.is_inside_tree() and cancel.has_focus())
+	for room in ROOMS:
+		root.size = room
+		await settle()
+		inspect("import %s" % room, menus)
+	root.size = ROOMS[0]
+	await settle()
+	menus.import_cancelled.connect(func() -> void: _got.append("cancel"))
+	(menus.find_child("Cancel", true, false) as Button).pressed.emit()
+	check("import cancels", _got[-1] is String and _got[-1] == "cancel", _got)
+	# Another visit shows it again.
+	menus.go("home")
+	menus.go("settings")
+	check("import is still there", (menus.find_child("Progress", true, false) as Control).visible)
+	menus.import_finished("A made-up problem", "A made-up note")
+	check("import ends", not (menus.find_child("Progress", true, false) as Control).visible and "A made-up problem" in _words(menus) and "A made-up note" in _words(menus) and not (menus.find_child("Restore", true, false) as Button).disabled)
+
+## REQ-ING-008. Unread cards of the chosen decks, and the lines on the enlarged card.
+func _unread(menus: Menus) -> void:
+	var one := menus.state.cards[0]
+	var two := menus.state.cards[1]
+	var gap := {"status": "PARTIAL", "residue": [{"line": 0, "text": "[b]Made-up[/b] {G}\nline"}]}
+	var calls: Array[PackedInt32Array] = []
+	menus.state.card_gaps = func(ids: PackedStringArray) -> Dictionary: return {one.id: gap} if one.id in ids else {}
+	# The answer for the first choice is the slowest.
+	menus.state.deck_gaps = func(_format: String, choices: PackedInt32Array) -> Dictionary:
+		calls.append(choices)
+		if calls.size() > 1: return {one.id: gap}
+		await settle(6)
+		return {one.id: gap, two.id: gap}
+	menus.go("play")
+	menus.plan.seats[0].deck = 0 if menus.plan.seats[0].deck else 1
+	menus.get_child(0).call(&"_say")
+	await settle(10)
+	var note: UiButton = menus.find_child("Unread", true, false)
+	check("asked for both choices", calls.size() == 2 and calls[0] != calls[1], calls)
+	check("one unread card", note.is_visible_in_tree() and _words(note).begins_with("1 card in these decks is not fully read."), _words(note))
+	check("unread cards hold nothing up", not (menus.find_child("Start", true, false) as Button).disabled)
+	for room in ROOMS:
+		root.size = room
+		await settle()
+		inspect("unread %s" % room, menus)
+	root.size = ROOMS[0]
+	await settle()
+	(menus.find_child("Unread", true, false) as UiButton).pressed.emit()
+	await settle()
+	var sheet := menus.get_child(-1)
+	check("list of unread cards", sheet is GapSheet and one.name in _words(sheet) and "Not read: “[b]Made-up[/b] {G}\nline”" in _words(sheet), _words(sheet))
+	inspect("list of unread cards", sheet)
+	await key(KEY_ESCAPE)
+	calls.clear()
+	menus.state.deck_gaps = func(_format: String, _choices: PackedInt32Array) -> Dictionary: return {one.id: gap, two.id: gap}
+	menus.render("play")
+	check("two unread cards", _words(menus.find_child("Unread", true, false)) == "2 cards in these decks are not fully read. Those lines do nothing.", _words(menus))
+	# The gallery asks for each card that it opens.
+	var faces: Array[CardFace] = [one, two]
+	menus.filter = Menus.Filter.new()
+	menus.go("gallery")
+	menus.open_card(one.id)
+	var detail := menus.get_child(-1) as DetailSheet
+	check("unread lines in the gallery", "Made-up" in _words(detail) and "Not fully read" in _words(detail) and "Right now" not in _words(detail), _words(detail))
+	detail.dismiss()
+	var browse := DetailSheet.show_card(menus, one, [], faces, 0, false, func(face: CardFace) -> PackedStringArray: return ["Made-up"] if face == one else [])
+	check("a card with unread lines", "Made-up" in _words(browse))
+	browse.step(1)
+	check("the next card has its own", "Made-up" not in _words(browse), _words(browse))
+	browse.dismiss()
+	menus.state.card_gaps = Callable()
+	menus.state.deck_gaps = Callable()
 
 func _gallery(menus: Menus) -> void:
 	menus.go("gallery")
@@ -301,6 +403,13 @@ func _hud() -> void:
 	check("cover stays", hud.get_child(-1) is HandoffSheet)
 	await key(KEY_ENTER)
 	check("reveal", _got == [&"reveal_requested"] and not hud.get_child(-1) is HandoffSheet, _got)
+	# REQ-ING-008. Many notes don't push the unread lines out.
+	hud.inspect(UiSamples.face("kaida_nine"), Vector2(400, 300), ["1", "2", "3", "4", "5", "6"], ["Made-up line"])
+	check("unread lines beside the pointer", "Made-up line" in _words(hud.get_node(^"%Inspect")), _words(hud.get_node(^"%Inspect")))
+	hud.inspect(null)
+	hud.detail(UiSamples.face("kaida_nine"), ["Tapped"], ["Made-up line"])
+	check("unread lines of the enlarged card", "Made-up line" in _words(hud.get_child(-1)))
+	(hud.get_child(-1) as UiSheet).dismiss()
 	# Hostile names stay plain text.
 	state.log.append({"id": 9999, "text": "[url=x]Bob[/url] casts {G}", "tone": "mine"})
 	hud.update_state(state)

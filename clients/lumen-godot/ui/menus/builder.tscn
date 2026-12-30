@@ -60,6 +60,23 @@ theme_type_variation = &"PrimaryButton"
 script = ExtResource("3_ui_button")
 text = "Save deck"
 
+[node name="Incoming" type="HBoxContainer" parent="Gutter/Frame"]
+unique_name_in_owner = true
+visible = false
+
+[node name="Waits" type="Label" parent="Gutter/Frame/Incoming"]
+unique_name_in_owner = true
+theme_type_variation = &"Warn"
+size_flags_horizontal = 3
+size_flags_vertical = 4
+autowrap_mode = 3
+accessibility_live = 1
+
+[node name="Stop" type="Button" parent="Gutter/Frame/Incoming"]
+unique_name_in_owner = true
+script = ExtResource("3_ui_button")
+text = "Cancel import"
+
 [node name="Source" type="HBoxContainer" parent="Gutter/Frame"]
 unique_name_in_owner = true
 

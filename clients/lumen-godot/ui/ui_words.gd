@@ -74,6 +74,9 @@ const ISSUES: Dictionary[String, String] = {
 	"DIGITAL_ONLY_CARD": "Digital-only card", "UNKNOWN_CARD": "Card not in the card database", "UNSUPPORTED_CARD": "Rules support",
 	"PARTIAL_CARD": "Rules support", "BELOW_MIN_SUPPORT": "Rules support",
 }
+## An unread text comes from a file that nobody checked.
+const LONGEST_GAP := 1000
+const MEGABYTE := 1048576.0
 static var _cost_word := RegEx.create_from_string("\\bunpayable\\b|\\b[A-Z]{2,}(_[A-Z]+)*\\b")
 
 ## Why the engine refuses an answer, in one line. Empty when it does not.
@@ -109,6 +112,12 @@ static func gap_lines(gap: Dictionary) -> PackedStringArray:
 	var out := PackedStringArray(["Some of this card does not work yet." if gap.get("status") == "PARTIAL" else "This card does not work yet."])
 	for g: Variant in gap.get("knownGaps", []): out.append("Known gap: " + str(g))
 	for r: Variant in gap.get("residue", []):
+		var said: String = r.text if r is Dictionary and r.get("text") is String else ""
+		if said.strip_edges():
+			var line := "Not read: “%s”" % (said if said.length() <= LONGEST_GAP else said.left(LONGEST_GAP) + "…")
+			# Several parts of one line can be unread.
+			if line not in out: out.append(line)
+			continue
 		var words := PackedStringArray()
 		for t: Variant in r.get("tokens", []) if r is Dictionary else []:
 			if not t is Dictionary: continue
@@ -117,6 +126,21 @@ static func gap_lines(gap: Dictionary) -> PackedStringArray:
 				break
 		if words: out.append("Not understood: “%s”" % " ".join(words))
 	for f: Variant in gap.get("faults", []): out.append("Fault: " + str(f))
+	return out
+
+## The count of an import, "12,345 of 36,668 cards" or "1.5 of 40.0 MB". Empty when nothing is counted.
+static func import_count(progress: UiTypes.ImportProgress) -> String:
+	if progress.unit == "bytes": return "%.1f of %.1f MB" % [progress.done / MEGABYTE, progress.total / MEGABYTE]
+	if progress.unit == "": return ""
+	var most := progress.total if progress.total else progress.done
+	return ("%s of %s" % [grouped(progress.done), grouped(most)] if progress.total else grouped(most)) + (" card" if most == 1 else " cards")
+
+## Why an import that is done isn't in use yet.
+static func import_waits(progress: UiTypes.ImportProgress) -> String: return "The new cards will be used when you %s." % progress.waiting
+
+static func grouped(n: int) -> String:
+	var out := str(n)
+	for at in range(out.length() - 3, 0, -3): out = out.insert(at, ",")
 	return out
 
 ## Keywords that a face prints. Reads whole words at the start of a clause only.

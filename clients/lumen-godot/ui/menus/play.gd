@@ -12,11 +12,15 @@ var _plan: Menus.Plan
 var _decks: Array[UiTypes.DeckListing] = []
 var _defaults: PackedInt32Array
 var _seed_ok := true
+## Decks that the note about unread cards is for, and the note itself by card id.
+var _asked := PackedInt32Array()
+var _gaps := {}
 
 func build() -> void:
 	(%BuildDeck as UiButton).visible = not state.formats.is_empty() and state.store_deck.is_valid()
 	(%BuildDeck as UiButton).pressed.connect(menus.go.bind("builder"))
 	(%Start as PrimaryButton).pressed.connect(_begin)
+	(%Unread as UiButton).pressed.connect(func() -> void: GapSheet.show_gaps(menus, _gaps, state.cards))
 	if state.formats.is_empty():
 		(%Decks as Control).hide()
 		(%Lower as Control).hide()
@@ -159,6 +163,23 @@ func _say() -> void:
 	var people := _plan.seats.filter(func(s: UiTypes.SeatSetup) -> bool: return s.human).size()
 	var mine := _decks[_plan.seats[0].deck].name if _decks else ""
 	(%Start as PrimaryButton).say("Start the match", "Watch the bots play" if people == 0 else "Shared device: hands stay hidden between turns" if people > 1 else mine, _seed_ok and not _decks.is_empty())
+	_look_for_gaps()
+
+## Tells which cards of these decks the engine doesn't fully know. It never holds up the match.
+func _look_for_gaps() -> void:
+	if _decks.is_empty() or not state.deck_gaps.is_valid(): return
+	var choices := PackedInt32Array(_plan.seats.map(func(s: UiTypes.SeatSetup) -> int: return s.deck))
+	if choices == _asked: return
+	_asked = choices
+	(%Unread as Control).hide()
+	var gaps: Dictionary = await state.deck_gaps.call(_plan.format, choices)
+	# Another choice was made meanwhile.
+	if not is_inside_tree() or choices != _asked or gaps.is_empty(): return
+	_gaps = gaps
+	var text := "1 card in these decks is not fully read. Its unread lines do nothing." if gaps.size() == 1 else "%d cards in these decks are not fully read. Those lines do nothing." % gaps.size()
+	(%UnreadText as Label).text = text
+	(%Unread as UiButton).named(text)
+	(%Unread as Control).show()
 
 func _typed(text: String, pin := true) -> void:
 	var v: Variant = Stepper.parse(text)
@@ -190,6 +211,7 @@ func fit() -> void:
 	var narrow := UiKit.narrow(self)
 	(%Lower as BoxContainer).vertical = size.x < 930
 	(%Start as UiButton).least.x = minf(384.0, size.x - 36.0)
+	(%Unread as UiButton).least.x = minf(560.0, size.x - 36.0)
 	(%Lower as Control).add_theme_constant_override(&"separation", 16 if narrow else 35)
 	(%Seed as Control).custom_minimum_size.x = minf(224.0, size.x - 180.0)
 	# A long list needs the whole width.

@@ -347,6 +347,44 @@ title = "Deck list"
 hint = "A .json file"
 filters = PackedStringArray("*.json;Deck list")
 
+[node name="Progress" type="VBoxContainer" parent="Frame/Scroll/Pad/Columns/Collection/Column"]
+unique_name_in_owner = true
+theme_override_constants/separation = 9
+visible = false
+
+[node name="Step" type="Label" parent="Frame/Scroll/Pad/Columns/Collection/Column/Progress"]
+unique_name_in_owner = true
+theme_type_variation = &"Strong"
+autowrap_mode = 3
+accessibility_live = 1
+
+[node name="Steps" type="VBoxContainer" parent="Frame/Scroll/Pad/Columns/Collection/Column/Progress"]
+unique_name_in_owner = true
+theme_override_constants/separation = 4
+
+[node name="Counting" type="VBoxContainer" parent="Frame/Scroll/Pad/Columns/Collection/Column/Progress"]
+unique_name_in_owner = true
+theme_override_constants/separation = 5
+
+[node name="ImportBar" type="ProgressBar" parent="Frame/Scroll/Pad/Columns/Collection/Column/Progress/Counting"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 6)
+show_percentage = false
+accessibility_name = "Progress of the import"
+
+[node name="Count" type="Label" parent="Frame/Scroll/Pad/Columns/Collection/Column/Progress/Counting"]
+unique_name_in_owner = true
+theme_type_variation = &"Hint"
+
+[node name="Cancel" type="Button" parent="Frame/Scroll/Pad/Columns/Collection/Column/Progress"]
+unique_name_in_owner = true
+script = ExtResource("3_ui_button")
+text = "Cancel"
+accessibility_name = "Cancel the import"
+least = Vector2(0, 36)
+size_flags_horizontal = 4
+sfx = "ui.back"
+
 [node name="Row" type="HFlowContainer" parent="Frame/Scroll/Pad/Columns/Collection/Column"]
 alignment = 1
 theme_override_constants/h_separation = 11
@@ -363,6 +401,19 @@ unique_name_in_owner = true
 script = ExtResource("3_ui_button")
 text = "Use the showcase set"
 least = Vector2(0, 36)
+
+[node name="RestoreHint" type="Label" parent="Frame/Scroll/Pad/Columns/Collection/Column"]
+theme_type_variation = &"Hint"
+text = "The cards you imported open again at the next start. The showcase set button also forgets them."
+horizontal_alignment = 1
+autowrap_mode = 3
+
+[node name="Kept" type="Label" parent="Frame/Scroll/Pad/Columns/Collection/Column"]
+unique_name_in_owner = true
+theme_type_variation = &"Warn"
+autowrap_mode = 3
+visible = false
+accessibility_live = 1
 
 [node name="Problem" type="Label" parent="Frame/Scroll/Pad/Columns/Collection/Column"]
 unique_name_in_owner = true

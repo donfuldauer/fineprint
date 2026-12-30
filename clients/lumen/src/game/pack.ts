@@ -41,7 +41,14 @@ export interface Pack {
   /** Supplied decks that the engine accepts, for formats that do not take them all. */
   fit?: Map<string, DeckListing[]>;
 }
-export interface Collection { label: string; database: Uint8Array; pack: Pack; showcase: boolean }
+export interface Collection {
+  label: string;
+  database: Uint8Array;
+  pack: Pack;
+  showcase: boolean;
+  /** The engine's receipt for this database, from this device alone. */
+  receipt?: string | null;
+}
 
 const COLORS: ManaColor[] = ["W", "U", "B", "R", "G"];
 /** Longest name and text that a card shows. Anything longer is cut. */
@@ -149,6 +156,9 @@ export function faceOf(view: CardView, pack: Pack, loadout?: Loadout): CardFace 
     landColors: types.includes("LAND") ? landColors(subtypes, able ? base.text : "") : [],
   };
 }
+/** Lines of an enlarged card that the engine does not carry out. Nothing for a hidden or face-down card (REQ-CORE-004). */
+export const unreadOf = (view: CardView | undefined, unread: ReadonlyMap<string, string[]>): string[] =>
+  (view?.cardDefId && view.evaluatedCharacteristics && !view.status?.faceDown && unread.get(view.cardDefId)) || [];
 export const keywordsOf = (view: CardView) =>
   [...new Set((view.evaluatedCharacteristics?.abilities ?? []).map((a) => a.keyword).filter((k): k is string => typeof k === "string"))];
 

@@ -250,7 +250,7 @@ export function createHud(root: HTMLElement, deps: UiDeps, on: HudHandlers): Hud
         const art = el("span", "art", item.face ? picture(deps.portrait, item.face, 120) : icon(item.kind));
         const b = button("entry", () => {
           const it = waits.get(item.key) ?? item;
-          if (it.face) showDetail(hud, deps, it.face, { notes: [...(it.text ? ["This ability: " + it.text] : []), it.controller + " controls this", ...(it.targets.length ? ["Targets " + it.targets.join(", ")] : [])] });
+          if (it.face) showDetail(hud, deps, it.face, { notes: [...(it.text ? ["This ability: " + it.text] : []), it.controller + " controls this", ...(it.targets.length ? ["Targets " + it.targets.join(", ")] : [])], unread: () => it.unread ?? [] });
         }, art, el("span", "text", el("small", "", icon(item.kind), el("span")), el("b"), el("span", "say"), el("span", "to")));
         node = el("li", item.mine ? "mine" : "theirs", b);
         node.style.setProperty("--hue", hue(item.face?.colors ?? []));
@@ -368,12 +368,12 @@ export function createHud(root: HTMLElement, deps: UiDeps, on: HudHandlers): Hud
       d.element.querySelector<HTMLElement>(d.layout === "wide" ? "h2" : ".lx-primary:not(:disabled), h2")?.focus({ preventScroll: true });
   }
 
-  function inspect(face: CardFace | null, anchor?: { x: number; y: number }, notes: string[] = []) {
+  function inspect(face: CardFace | null, anchor?: { x: number; y: number }, notes: string[] = [], unread: string[] = []) {
     if (!face) { inspected = null; peek.hidden = true; return; }
     if (inspected !== face) {
       inspected = face;
       const known = keywordsOf(face).slice(0, 4).map((id) => el("p", "", el("b", "", KEYWORDS[id][0]), " " + KEYWORDS[id][1]));
-      const side = [...known, ...notes.slice(0, 5).map((n) => el("p", "note", rich(n, deps.manaGlyph, 13)))];
+      const side = [...known, ...notes.slice(0, 5).map((n) => el("p", "note", rich(n, deps.manaGlyph, 13))), ...unread.map((line) => el("p", "note unread", line))];
       peek.replaceChildren(picture(deps.portrait, face, 300), ...(side.length ? [el("div", "side lx-glass", ...side)] : []));
     }
     peek.hidden = false;
@@ -411,8 +411,8 @@ export function createHud(root: HTMLElement, deps: UiDeps, on: HudHandlers): Hud
       setTimeout(() => { node.classList.add("leaving"); setTimeout(() => node.remove(), 300); }, Math.max(2600, text.length * 65));
     },
     inspect,
-    detail(face, notes) { inspect(null); showDetail(hud, deps, face, { notes }); },
-    zone(title, faces, captions) { inspect(null); showZone(hud, deps, title, faces, captions); },
+    detail(face, notes, unread = []) { inspect(null); showDetail(hud, deps, face, { notes, unread: () => unread }); },
+    zone(title, faces, captions, unread) { inspect(null); showZone(hud, deps, title, faces, captions, unread); },
     handoff(name) {
       dismiss(cover);
       cover = null;

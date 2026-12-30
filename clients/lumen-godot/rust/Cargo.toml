@@ -20,6 +20,9 @@ fineprint-bindings = { path = "../../../crates/fineprint-bindings" }
 godot = { version = "=0.5.6", features = ["api-4-7"] }
 serde_json = { version = "=1.0.154", default-features = false, features = ["std", "float_roundtrip"] }
 
+[dev-dependencies]
+fineprint-dsl = { path = "../../../crates/fineprint-dsl" }
+
 # Matches between computer players are too slow without optimization.
 [profile.dev]
 opt-level = 1
