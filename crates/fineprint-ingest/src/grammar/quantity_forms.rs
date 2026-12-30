@@ -308,9 +308,10 @@ pub(super) fn permits(text: &str) -> bool {
     // CR 107.3i. A clause that keeps its definition to itself leaves a later X without a value.
     if text.split_once(WHERE).is_some_and(|(before, after)| {
         // A payment keeps its X for the rest of the ability.
-        !before.ends_with("{x}") && after
-            .split_once('.')
-            .is_some_and(|(_, later)| names_x(later) && !later.contains(WHERE))
+        !before.ends_with("{x}")
+            && after
+                .split_once('.')
+                .is_some_and(|(_, later)| names_x(later) && !later.contains(WHERE))
             && !text.contains('"')
     }) {
         return false;
