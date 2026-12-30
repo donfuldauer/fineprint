@@ -390,6 +390,16 @@ impl Twin {
             bypass_replacements: true,
             bypass_triggers: true,
         };
+        if extra == Extra::Child {
+            self.edit(SandboxCommand::SpawnCard {
+                card_def_id: "test.twin_child".into(),
+                zone: ZoneId::Hand(P1),
+                position: crate::zones::Position::Bottom,
+                owner: P1,
+                controller: P1,
+                face_down: false,
+            });
+        }
         if let Some(object) = lead {
             self.edit(hide(object, ZoneId::Library(P2)));
         }
@@ -705,6 +715,20 @@ fn answers(twins: &[Twin; 2], prng: &mut Pcg64Dxsm) -> Option<[R; 2]> {
             .collect();
         if both.is_empty() || below(prng, 5) == 0 {
             return Some([R::PassPriority, R::PassPriority]);
+        }
+        // The first child game starts as soon as it can.
+        let starts = |x: &R| match x {
+            R::InitiateCast { object, .. } => {
+                a.session().parents.is_empty() && {
+                    let w = a.live();
+                    let card = w.zones.object(*object).map(|o| o.card);
+                    card.is_some_and(|c| w.defs[&c].card_def_id == "test.twin_child")
+                }
+            }
+            _ => false,
+        };
+        if let Some((x, y)) = both.iter().find(|(x, _)| starts(x)) {
+            return Some([(*x).clone(), (*y).clone()]);
         }
         let (x, y) = both[below(prng, both.len())];
         return Some([x.clone(), y.clone()]);
