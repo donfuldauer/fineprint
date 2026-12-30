@@ -200,6 +200,9 @@ and its model tier override. The Orchestrator writes no product code and reviews
 | `issue-investigator` | T2 (`Opus 5.5` / `Pro`) | Reproduces and root-causes failures; judges unclear review findings | Change repository files |
 | `rules-researcher` | T1 (`Sonnet 5.5` / `Flash`) | Answers rules questions with exact CR citations and quoted text; checks SRS/CR consistency | Change repository files |
 
+Two more roles, `card-writer` and `card-checker` (T1), belong to the `define-cards` skill alone. They
+write and check definitions, which are data outside the repository, so they need no classifier.
+
 **Flow.** classify (inline via `triage` for eligible small items) → execute (Implementer and
 Independent Tester in parallel for a unit) → verify → on `fail`, investigate if the cause is
 unclear, then classify and execute the fix → verify again → open the PR (P6) → merge on green CI
