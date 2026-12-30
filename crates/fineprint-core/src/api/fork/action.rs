@@ -23,8 +23,9 @@ type Seen = BTreeMap<CardId, ObjectRecord>;
 pub(super) struct Action {
     /// The game before the action: the real one.
     pub(super) start: World,
-    /// How many answers of the chunk came before the action.
-    pub(super) index: usize,
+    /// The answers of the action: those given before each sandbox edit that interrupted it, in the
+    /// order of the edits, then those given since.
+    pub(super) answers: Vec<ChoiceResponse>,
     pub(super) shown: Shown,
     /// Per answer of the action, what the player knows of it if it was a secret pick or order.
     pub(super) picks: Vec<Option<Pick>>,
@@ -135,28 +136,41 @@ impl Action {
             return Ok(None);
         }
         let (start, index) = before_action(chunk)?;
-        if !start.play.interventions.is_empty() || unfinished_deal(&start) {
+        if unfinished_deal(&start) {
             return Ok(None);
         }
-        let answers = chunk.answers().get(index..).unwrap_or_default();
+        let since = chunk.answers().get(index..).unwrap_or_default();
         let subjects = start.play.control.viewing_players(viewer);
-        let tap: Tap = Arc::new(Mutex::new(None));
-        let mut run =
-            ChoiceSession::start(start.clone(), procedure(Arc::clone(&tap))).map_err(internal)?;
+        let mut source = start.clone();
+        let edits = std::mem::take(&mut source.play.interventions);
         let mut moments = Vec::new();
         let mut asked = Vec::new();
         let mut deals = Hands::default();
-        for answer in answers {
-            let Some((request, world)) = run.pending().cloned().zip(read_tap(&tap)) else {
-                break;
-            };
-            deals.look(&world, &request, viewer, start.play.restarts);
-            let same = restarts(&world, Some(&request)) == start.play.restarts;
-            moments.push(same.then(|| Moment::of(&world, Some(&request), viewer)));
-            let id = request.request_id;
-            asked.push(request);
-            run.submit(id, answer.clone()).map_err(internal)?;
+        let mut all = Vec::new();
+        let last = edits.len();
+        let parts = edits.iter().map(|edit| &edit.answers[..]).chain([since]);
+        for (at, part) in parts.enumerate() {
+            source.play.interventions = edits.get(..at).unwrap_or_default().to_vec();
+            if part.is_empty() && at < last {
+                continue;
+            }
+            let tap: Tap = Arc::new(Mutex::new(None));
+            let mut run = ChoiceSession::start(source.clone(), procedure(Arc::clone(&tap)))
+                .map_err(internal)?;
+            for answer in part {
+                let Some((request, world)) = run.pending().cloned().zip(read_tap(&tap)) else {
+                    break;
+                };
+                deals.look(&world, &request, viewer, start.play.restarts);
+                let same = restarts(&world, Some(&request)) == start.play.restarts;
+                moments.push(same.then(|| Moment::of(&world, Some(&request), viewer)));
+                let id = request.request_id;
+                asked.push(request);
+                all.push(answer.clone());
+                run.submit(id, answer.clone()).map_err(internal)?;
+            }
         }
+        let answers = &all[..];
         let pending = chunk.pending();
         if let Some(request) = pending {
             deals.look(live, request, viewer, start.play.restarts);
@@ -196,7 +210,7 @@ impl Action {
         }
         Ok(Some(Action {
             start,
-            index,
+            answers: all,
             shown,
             picks,
             named,
@@ -229,16 +243,40 @@ impl Action {
         let asked = chunk
             .pending()
             .map(|r| (r.chooser, r.choice_type, ordinary(live, r)));
-        let answers = chunk.answers().get(self.index..).unwrap_or_default();
-        let mut renamed = answers.to_vec();
+        let mut renamed = self.answers.clone();
         renamed.rename(&mut veil);
+        // The edits that interrupted the action were made at the same questions of the sample.
+        let mut source = self.start.clone();
+        source.play.interventions.clear();
+        let mut from = 0;
+        for mut edit in std::mem::take(&mut sampled.play.interventions) {
+            let original = edit.clone();
+            let to = from + edit.answers.len();
+            if !edit.answers.is_empty() {
+                let part = |all: &[ChoiceResponse]| all.get(from..to).unwrap_or_default().to_vec();
+                let run = Rerun {
+                    source: &source,
+                    viewer,
+                    answers: &edit.answers,
+                    renamed: &part(&renamed),
+                    shown,
+                    picks: picks.get(from..to).unwrap_or_default(),
+                };
+                let prefix = sampled_prefix(&mut sampled, &run)?;
+                edit.answers = prefix.chunk.answers().to_vec();
+                edit.given = prefix.decided;
+            }
+            from = to;
+            source.play.interventions.push(original);
+            sampled.play.interventions.push(edit);
+        }
         let run = Rerun {
-            source: &self.start,
+            source: &source,
             viewer,
-            answers,
-            renamed: &renamed,
+            answers: self.answers.get(from..).unwrap_or_default(),
+            renamed: renamed.get(from..).unwrap_or_default(),
             shown,
-            picks: &picks,
+            picks: picks.get(from..).unwrap_or_default(),
         };
         run.until(sampled, chunk.pending(), asked)
     }

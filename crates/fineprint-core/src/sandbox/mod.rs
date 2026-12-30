@@ -207,6 +207,36 @@ pub enum SandboxCommand {
     },
 }
 
+impl crate::rename::Rename for SandboxCommand {
+    fn rename(&mut self, to: &mut dyn crate::rename::Names) {
+        match self {
+            Self::MoveObject { object, .. } | Self::RevealTo { object, .. } => object.rename(to),
+            Self::MutatePermanent { object, mutations } => {
+                object.rename(to);
+                for mutation in mutations {
+                    if let PermanentMutation::Attach(host) = mutation {
+                        host.rename(to);
+                    }
+                }
+            }
+            Self::MutatePlayer { mutations, .. } => {
+                for mutation in mutations {
+                    if let PlayerMutation::SetManaPool(units) = mutation {
+                        units.rename(to);
+                    }
+                }
+            }
+            Self::InjectContinuousEffect { source, .. }
+            | Self::InjectReplacementEffect { source, .. }
+            | Self::InjectTrigger { source, .. } => source.rename(to),
+            Self::SetLibraryOrder { order, .. } => order.rename(to),
+            Self::SpawnCard { .. }
+            | Self::JumpToPhaseStep { .. }
+            | Self::RewindToSnapshot { .. } => {}
+        }
+    }
+}
+
 /// One change to a player (REQ-API-003, SRS 13.3 `MutatePlayer`).
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields, rename_all_fields = "camelCase")]

@@ -85,8 +85,20 @@ const PLAIN: [&str; 6] = [
     "test.twin_plain_f",
 ];
 
+/// What else a pair of matches has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Extra {
+    Nothing,
+    /// A card that starts a child game after a secret pick.
+    Child,
+    /// Leaders. The one of player 2 is in the library or in the hand.
+    Leader,
+}
+
+const LEADER: &str = "test.twin_leader";
+
 /// Cards that hide, show, move and remember cards in every way the engine has.
-fn cards() -> Vec<CardDefinitionDSL> {
+fn cards(extra: Extra) -> Vec<CardDefinitionDSL> {
     let secret = json!({"op": "MOVE", "objects": hand(you()), "toZone": "LIBRARY",
         "position": "TOP"});
     let bottom = json!({"op": "MOVE", "objects": hand(you()), "toZone": "LIBRARY",
@@ -206,6 +218,41 @@ fn cards() -> Vec<CardDefinitionDSL> {
         "abilityId": "end", "effect": [chosen(secret, you(), 1)],
         "trigger": {"mode": "PHASE_STEP", "step": "END", "whose": you()}}]),
     ));
+    let lamp = json!([{"kind": "STATIC", "abilityId": "lamp", "effects": [{"type": "RULE",
+        "kind": "ZONE_RULE", "action": "REVEAL_TOP", "zone": "LIBRARY", "players": you()}]}]);
+    all.push(card("test.twin_lamp", "Artifact", "{0}", lamp));
+    match extra {
+        Extra::Nothing => (),
+        Extra::Child => {
+            let start = json!({"op": "NATIVE_EFFECT", "id": "native.subgame.start",
+                "version": 1, "params": {}});
+            let effect = json!([
+                chosen(json!({"op": "MOVE", "objects": hand(foe()), "toZone": "LIBRARY",
+                    "position": "TOP"}), foe(), 1),
+                start,
+                {"op": "GAIN_LIFE", "player": you(), "amount": lit(1)}
+            ]);
+            all.push(spell("test.twin_child", effect));
+        }
+        Extra::Leader => {
+            let mut leader = card(LEADER, "Creature", "{0}", json!([]));
+            leader.faces[0].supertypes = vec!["Legendary".into()];
+            leader.leader_eligibility = Some(fineprint_dsl::card::LeaderEligibilityDSL {
+                eligible: true,
+                partner_abilities: vec![],
+            });
+            all.push(leader.seal().unwrap());
+            let more = |n| {
+                card(
+                    &format!("test.twin_extra_{n}"),
+                    "Creature",
+                    "{9}",
+                    json!([]),
+                )
+            };
+            all.extend((0..30).map(more));
+        }
+    }
     all.push(card("test.twin_walker", "Creature", "{0}", json!([])));
     all.extend(PLAIN.map(|id| card(id, "Creature", "{9}", json!([]))));
     all
@@ -221,6 +268,7 @@ struct Setup {
     seed: u64,
     /// Whether some sandbox edits are made between and inside actions.
     edits: bool,
+    extra: Extra,
 }
 
 struct Twin {
@@ -234,7 +282,7 @@ type Seen = (ZoneId, Option<usize>, Option<(ObjectId, CardId, String)>);
 impl Twin {
     fn new(setup: Setup, second: bool) -> Twin {
         let mut e = engine();
-        let all = cards();
+        let all = cards(setup.extra);
         let report = e.register_card_definitions(all.clone());
         assert!(report.rejected.is_empty(), "{report:?}");
         let faults: Vec<_> = e.get_card_support_report();
@@ -246,17 +294,26 @@ impl Twin {
         c.format.starting_hand_size = 7;
         c.format.starting_life = 60;
         c.starting_player = Some(P1);
+        if setup.extra == Extra::Child {
+            c.format.format_id = "subgame".into();
+        }
         let playable: Vec<_> = all
             .iter()
-            .filter(|d| !PLAIN.contains(&&*d.card_def_id))
+            .filter(|d| !PLAIN.contains(&&*d.card_def_id) && d.card_def_id != LEADER)
             .collect();
         let deck = |last: [&str; 3]| {
-            let mut deck = deck_of(&playable[0].card_def_id, 2);
+            // Such a deck has one card of each name.
+            let [some, many] = if setup.extra == Extra::Leader {
+                [1, 1]
+            } else {
+                [2, 3]
+            };
+            let mut deck = deck_of(&playable[0].card_def_id, some);
             for d in &playable[1..] {
-                deck.main.extend(deck_of(&d.card_def_id, 2).main);
+                deck.main.extend(deck_of(&d.card_def_id, some).main);
             }
             for name in PLAIN[..3].iter().chain(&last) {
-                deck.main.extend(deck_of(name, 3).main);
+                deck.main.extend(deck_of(name, many).main);
             }
             deck
         };
@@ -268,6 +325,13 @@ impl Twin {
             [d, e1, f]
         };
         c.decks = vec![deck([d, e1, f]), deck(other)];
+        if setup.extra == Extra::Leader {
+            c.format.leader = crate::format::preset("leader").unwrap().leader;
+            for deck in &mut c.decks {
+                deck.command_zone = vec![LEADER.into()];
+                deck.main.extend(deck_of(LEADER, 1).main);
+            }
+        }
         let id = e.create_match(c, setup.seed).unwrap();
         let mut t = Twin { e, id };
         if setup.arranged {
@@ -278,7 +342,7 @@ impl Twin {
                 }
                 t.answer(usual(&q)).unwrap();
             }
-            t.arrange(second);
+            t.arrange(second, setup.extra);
         }
         t
     }
@@ -313,17 +377,42 @@ impl Twin {
 
     /// Two cards of the hand of player 2 change places with library cards, other ones in each
     /// match, and the libraries get another order below the first cards of player 1.
-    fn arrange(&mut self, second: bool) {
+    fn arrange(&mut self, second: bool, extra: Extra) {
+        let all = self.live().zones.contents(ZoneId::Command);
+        let lead = all.into_iter().find(|&id| {
+            let o = self.live().zones.object(id).unwrap();
+            o.owner == P2 && self.live().defs[&o.card].card_def_id == LEADER
+        });
+        let hide = |object, to| SandboxCommand::MoveObject {
+            object,
+            to,
+            position: crate::zones::Position::Bottom,
+            bypass_replacements: true,
+            bypass_triggers: true,
+        };
+        if let Some(object) = lead {
+            self.edit(hide(object, ZoneId::Library(P2)));
+        }
         for _ in 0..2 {
             let w = self.live();
             let plain = |id: &ObjectId| {
                 let name = &w.defs[&w.zones.object(*id).unwrap().card].card_def_id;
                 PLAIN.contains(&&**name)
             };
+            let leads = |id: &ObjectId| {
+                second && w.defs[&w.zones.object(*id).unwrap().card].card_def_id == LEADER
+            };
             let pick = |zone| {
                 let mut ids: Vec<_> = w.zones.contents(zone).into_iter().filter(plain).collect();
                 ids.sort_unstable();
-                if second {
+                let lead = w
+                    .zones
+                    .contents(ZoneId::Library(P2))
+                    .into_iter()
+                    .find(leads);
+                if let Some(lead) = lead.filter(|_| zone == ZoneId::Library(P2)) {
+                    Some(lead)
+                } else if second {
                     ids.pop()
                 } else {
                     ids.first().copied()
@@ -335,18 +424,15 @@ impl Twin {
             ];
             for (object, to) in moves {
                 let Some(object) = object else { continue };
-                self.edit(SandboxCommand::MoveObject {
-                    object,
-                    to,
-                    position: crate::zones::Position::Bottom,
-                    bypass_replacements: true,
-                    bypass_triggers: true,
-                });
+                self.edit(hide(object, to));
             }
         }
-        for (player, kept) in [(P1, 12), (P2, 0)] {
+        // A child game deals the library cards of player 1 again.
+        let kept = if extra == Extra::Child { 60 } else { 12 };
+        for (player, kept) in [(P1, kept), (P2, 0)] {
             let mut order = self.live().zones.contents(ZoneId::Library(player));
             if second {
+                let kept = kept.min(order.len());
                 order[kept..].reverse();
             }
             self.edit(SandboxCommand::SetLibraryOrder { player, order });
@@ -696,14 +782,14 @@ fn answers(twins: &[Twin; 2], prng: &mut Pcg64Dxsm) -> Option<[R; 2]> {
     (by_card(a.live(), &both[0]) == by_card(b.live(), &both[1])).then_some(both)
 }
 
-/// Plays one pair. The number of questions at which the forks were compared, and how many of the
-/// comparisons were refusals.
-fn compare(setup: Setup, steps: usize) -> Result<(usize, usize), String> {
+/// Plays one pair. How often the forks were compared, how many of the comparisons were refusals, and
+/// how many were in a child game.
+fn compare(setup: Setup, steps: usize) -> Result<[usize; 3], String> {
     let mut twins = [false, true].map(|second| Twin::new(setup, second));
     let mut prng = Pcg64Dxsm::from_u64_seed(setup.seed ^ 0x7477_696e);
     let mut shown = [BTreeMap::new(), BTreeMap::new()];
     let mut history = Vec::new();
-    let (mut compared, mut refused) = (0, 0);
+    let (mut compared, mut refused, mut nested) = (0, 0, 0);
     for step in 0..steps {
         if twins.iter().any(Twin::over) {
             break;
@@ -716,6 +802,7 @@ fn compare(setup: Setup, steps: usize) -> Result<(usize, usize), String> {
         if a != b || shown[0] != shown[1] {
             break;
         }
+        nested += usize::from(!twins[0].session().parents.is_empty());
         for salt in [0, 1] {
             let at = || format!("{setup:?} step {step} salt {salt}: {}", history.join("; "));
             let [x, y] = twins.each_mut().map(|t| t.fork(salt));
@@ -744,7 +831,12 @@ fn compare(setup: Setup, steps: usize) -> Result<(usize, usize), String> {
                 }
             }
         }
-        if setup.edits && step % 7 == 6 {
+        // In the middle of a resolution, too.
+        let inside = !matches!(
+            twins[0].question().payload,
+            ChoicePayload::PriorityAction { .. }
+        );
+        if setup.edits && (step % 7 == 6 || inside && step % 2 == 0) {
             let mutations = vec![PlayerMutation::SetLife(40)];
             for t in &mut twins {
                 t.edit(SandboxCommand::MutatePlayer {
@@ -763,16 +855,18 @@ fn compare(setup: Setup, steps: usize) -> Result<(usize, usize), String> {
             t.answer(answer).unwrap();
         }
     }
-    Ok((compared, refused))
+    Ok([compared, refused, nested])
 }
 
 fn run(setup: impl Fn(u64) -> Setup, seeds: std::ops::Range<u64>, steps: usize) {
-    let (mut compared, mut refused, mut wrong) = (0, 0, Vec::new());
+    let (mut compared, mut refused, mut nested, mut wrong) = (0, 0, 0, Vec::new());
+    let child = setup(0).extra == Extra::Child;
     for seed in seeds {
         match compare(setup(seed), steps) {
-            Ok((n, r)) => {
+            Ok([n, r, c]) => {
                 compared += n;
                 refused += r;
+                nested += c;
             }
             Err(why) => wrong.push(why),
         }
@@ -784,6 +878,7 @@ fn run(setup: impl Fn(u64) -> Setup, seeds: std::ops::Range<u64>, steps: usize) 
         wrong.join("\n\n")
     );
     assert!(compared > 0);
+    assert_eq!(nested > 0, child, "child games");
     assert_eq!(refused, 0, "of {compared}");
 }
 
@@ -797,6 +892,7 @@ fn req_api_004_twin_matches_have_equal_forks() {
                 arranged: true,
                 seed,
                 edits: false,
+                extra: Extra::Nothing,
             },
             0..4,
             60,
@@ -813,6 +909,7 @@ fn req_api_004_twin_matches_have_equal_forks_in_the_deal() {
             arranged: false,
             seed,
             edits: false,
+            extra: Extra::Nothing,
         },
         0..4,
         6,
@@ -828,8 +925,42 @@ fn req_api_004_twin_matches_have_equal_forks_after_edits() {
             arranged: true,
             seed,
             edits: true,
+            extra: Extra::Nothing,
         },
         0..4,
         60,
+    );
+}
+
+/// REQ-API-004, REQ-CORE-004, CR 730.1a (#494). In child games and after them.
+#[test]
+fn req_api_004_twin_matches_have_equal_forks_in_child_games() {
+    run(
+        |seed| Setup {
+            open: true,
+            arranged: true,
+            seed,
+            edits: false,
+            extra: Extra::Child,
+        },
+        0..4,
+        36,
+    );
+}
+
+/// REQ-API-004, REQ-CORE-004, CR 903.3 (#494). Everybody knows which card is a leader, and nobody
+/// else whether it is in the library or in the hand.
+#[test]
+fn req_api_004_twin_matches_have_equal_forks_with_leaders() {
+    run(
+        |seed| Setup {
+            open: true,
+            arranged: true,
+            seed,
+            edits: false,
+            extra: Extra::Leader,
+        },
+        0..6,
+        40,
     );
 }

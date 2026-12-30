@@ -220,15 +220,21 @@ impl RulesEngine {
         opts: &ForkOptions,
     ) -> Result<(World, Vec<ChoiceResponse>), ApiError> {
         let Game { live, chunk, .. } = *game;
+        // Nothing depends on the state of the generator, which no player knows.
+        let mut seed = b"fineprint-sample".to_vec();
+        viewer.encode_canonical(&mut seed);
+        game.seed.0.encode_canonical(&mut seed);
+        (game.seed.1 as u64).encode_canonical(&mut seed);
         if game.action.is_none() && !resumes(live, chunk) {
-            // The deal, or an edit in the action: only the recorded world can be sampled.
+            // The deal: only the recorded world can be sampled. The libraries aren't shuffled yet.
+            let mut live = live.clone();
+            *live.game.prng_mut() = sample_prng(&seed);
             let Some((real, sampled)) = game.parent else {
-                return self.sample_world(live, chunk, viewer, opts, game.linked);
+                return self.sample_world(&live, chunk, viewer, opts, game.linked);
             };
-            let shown = Shown::of(live, chunk.and_then(Chunk::pending), viewer);
+            let shown = Shown::of(&live, chunk.and_then(Chunk::pending), viewer);
             let mut known: BTreeSet<CardId> = shown.definitions().into_keys().collect();
             known.extend(game.linked.keys());
-            let mut live = live.clone();
             pair_again(&mut live, real, sampled, viewer, &known);
             let links = inherited_links(&live, sampled)?;
             return self.sample_world(&live, chunk, viewer, opts, &links);
@@ -252,18 +258,13 @@ impl RulesEngine {
         known.extend(game.linked.keys());
         // A secret pick isn't among them: the sample makes another one.
         let answers: Vec<ChoiceResponse> = match (game.action, chunk) {
-            (Some(action), Some(chunk)) => {
-                let all = chunk.answers().iter().skip(action.index);
+            (Some(action), Some(_)) => {
+                let all = action.answers.iter();
                 let open = all.zip(&action.picks).filter(|(_, pick)| pick.is_none());
                 open.map(|(answer, _)| answer.clone()).collect()
             }
             _ => vec![],
         };
-        // Nothing depends on the state of the generator, which no player knows.
-        let mut seed = b"fineprint-sample".to_vec();
-        viewer.encode_canonical(&mut seed);
-        game.seed.0.encode_canonical(&mut seed);
-        (game.seed.1 as u64).encode_canonical(&mut seed);
         *world.game.prng_mut() = sample_prng(&seed);
         opts.fork_salt
             .unwrap_or_default()

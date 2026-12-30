@@ -420,6 +420,11 @@ impl Knowledge {
         for (&card, players) in self.known.iter() {
             let record = zones.object_of_card(card).and_then(|id| zones.object(id));
             let players: BTreeSet<PlayerId> = match record {
+                // CR 708.5. Whoever controls it may look at it; that they knew the card before it
+                // came there is theirs alone.
+                Some(r) if r.face_down && matches!(r.zone, ZoneId::Battlefield | ZoneId::Stack) => {
+                    players.intersection(viewers).copied().collect()
+                }
                 Some(r) if r.zone.kind().is_public() && r.face_down => players.clone(),
                 Some(r) if r.zone.kind().is_public() => continue,
                 _ => players.intersection(viewers).copied().collect(),

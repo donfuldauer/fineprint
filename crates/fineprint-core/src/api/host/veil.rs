@@ -433,6 +433,9 @@ impl World {
             turn_state: _,
             game_over: _,
         } = self;
+        for edit in &mut play.interventions {
+            edit.movement.rename(to);
+        }
         play.rename(to);
         game.rename(to);
         permanents.rename(to);
