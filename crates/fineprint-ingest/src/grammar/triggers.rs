@@ -3872,7 +3872,18 @@ fn object_field(event: &Value, kind: &str, head: &str, body: &str) -> Option<&'s
         }
         return (!creature && event["subject"]["ref"] != "SELF").then_some("object");
     }
+    // CR 120.1. "That luminary" is the one that was dealt the damage, not the event's subject.
+    let struck = kind == "DAMAGE_DEALT"
+        && head.ends_with(" to a luminary")
+        && body.contains("that luminary")
+        && !body
+            .split(|c: char| !c.is_ascii_alphabetic())
+            .any(|w| matches!(w, "it" | "its" | "creature"));
     for noun in ["land", "artifact", "enchantment", "luminary", "battle"] {
+        if struck && noun == "luminary" {
+            permanent = true;
+            continue;
+        }
         let phrase = format!("that {noun}");
         if body.match_indices(phrase.as_str()).any(|(i, _)| {
             let after = &body[i + phrase.len()..];
@@ -3966,6 +3977,7 @@ fn object_field(event: &Value, kind: &str, head: &str, body: &str) -> Option<&'s
         | "ZONE_CHANGE" | "RETURNED_TO_HAND" => "objectAfter",
         "BECOMES_BLOCKED" if head.contains(" blocked by ") => "by",
         "ACTIVATED" if event["filters"]["tappedForMana"] == true => "object",
+        "DAMAGE_DEALT" if struck => "recipient",
         "DAMAGE_DEALT" if event["subject"].is_null() || head.ends_with(" to a creature") => {
             "recipient"
         }

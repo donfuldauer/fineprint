@@ -7,7 +7,7 @@
 
 use super::{
     selection,
-    semantic::{Core, Rule},
+    semantic::{Core, Rule, Targets},
 };
 use fineprint_dsl::vocab::RulesVocabulary;
 use pest::{Parser, iterators::Pair};
@@ -46,6 +46,28 @@ pub(super) fn event(pair: Pair<'_, Rule>) -> Option<Value> {
             Some(json!({"mode":"EVENT","event":{"kind":"CAST","subject":subject}}))
         }
         _ => None,
+    }
+}
+
+/// Whether `rule` is one of the whole-clause instructions of trigger_forms.pest.
+pub(super) fn is_effect(rule: Rule) -> bool {
+    rule == Rule::form_joined_put
+}
+
+impl Targets {
+    /// CR 122.1. Each part is read exactly as the same instruction on its own.
+    pub(super) fn joined_put(
+        &mut self,
+        vocab: &RulesVocabulary,
+        pair: Pair<'_, Rule>,
+    ) -> Option<Vec<Value>> {
+        pair.into_inner()
+            .filter(|part| part.as_rule() == Rule::form_put_part)
+            .map(|part| {
+                let step = self.single(vocab, &format!("put {}", part.as_str()))?;
+                (step["op"] == "PUT_COUNTERS").then_some(step)
+            })
+            .collect()
     }
 }
 

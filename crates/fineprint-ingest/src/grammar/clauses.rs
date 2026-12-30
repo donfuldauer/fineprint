@@ -106,6 +106,7 @@ fn any_of(kinds: &[&str]) -> Option<Value> {
 pub(super) fn is_effect(rule: Rule) -> bool {
     super::compound::is_effect(rule)
         || super::extras::is_effect(rule)
+        || super::trigger_forms::is_effect(rule)
         || matches!(
             rule,
             Rule::counter_mixed
@@ -204,6 +205,9 @@ impl Targets {
     ) -> Option<Vec<Value>> {
         if super::compound::is_effect(pair.as_rule()) {
             return self.compound(vocab, &pair);
+        }
+        if super::trigger_forms::is_effect(pair.as_rule()) {
+            return self.joined_put(vocab, pair);
         }
         if super::extras::is_effect(pair.as_rule()) {
             return self.further(vocab, &pair);
