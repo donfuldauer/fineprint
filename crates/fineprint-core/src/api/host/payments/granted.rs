@@ -23,8 +23,8 @@ fn gives_alternative(a: &AbilityAST) -> bool {
     }
 }
 
-fn alternative_keyword(name: &str) -> bool {
-    name == "MORPH" || keywords::cost_kind(name) == Some(keywords::CostKind::Alternative)
+fn alternative_keyword(keyword: &str) -> bool {
+    keyword == "MORPH" || keywords::cost_kind(keyword) == Some(keywords::CostKind::Alternative)
 }
 
 fn is_cost_of(rule: &RuleModification, mode: &str) -> bool {

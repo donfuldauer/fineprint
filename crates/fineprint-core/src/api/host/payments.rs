@@ -1168,17 +1168,17 @@ impl World {
     // A choice of both modes already announces the payment. Keep the
     // advertised cost slots in sync with the rules used to collect them.
     fn mark_modal_teamwork(&self, req: &CastRequest, rules: &mut [RuleModification]) {
-        let Some(name) = self.both_modes_cost(req) else {
+        let Some(instance) = self.both_modes_cost(req) else {
             return;
         };
         if let Some(rule) = rules.iter_mut().find(|r| {
             r.kind == RuleKind::AdditionalCostRequire
                 && !r.params.contains_key("onlyWithPermission")
                 && own_cost(r)
-                && if name == "teamwork" {
+                && if instance == "teamwork" {
                     r.params.get("keyword").is_some_and(|v| v == "TEAMWORK")
                 } else {
-                    r.params.get("costInstance").is_some_and(|v| v == name)
+                    r.params.get("costInstance").is_some_and(|v| v == instance)
                 }
         }) {
             rule.params.insert("allModes".into(), true.into());

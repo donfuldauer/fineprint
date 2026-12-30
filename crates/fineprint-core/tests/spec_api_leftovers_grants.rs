@@ -90,7 +90,7 @@ fn req_ing_008_static_grants_are_accepted_where_they_are_offered() {
 /// ability names while its source is on the battlefield, for the granted cost.
 #[test]
 fn req_cast_001_static_grants_offer_alternative_costs() {
-    for (name, zone, at) in [
+    for (granted, zone, at) in [
         ("BLITZ", "HAND", ZoneId::Hand(P1)),
         ("DASH", "HAND", ZoneId::Hand(P1)),
         ("EVOKE", "HAND", ZoneId::Hand(P1)),
@@ -98,32 +98,32 @@ fn req_cast_001_static_grants_offer_alternative_costs() {
         ("FLASHBACK", "GRAVEYARD", ZoneId::Graveyard(P1)),
         ("ESCAPE", "GRAVEYARD", ZoneId::Graveyard(P1)),
     ] {
-        let grant = giving(zone, name, json!({"cost": [price("{1}")]}));
+        let grant = giving(zone, granted, json!({"cost": [price("{1}")]}));
         let mut t = game(vec![elf("Creature", json!([])), grant]);
         let id = put(&mut t, CARD, at, P1);
         let other = put(&mut t, FILLER, at, P1);
         pool(&mut t, units(1, &[]));
-        assert!(!offered(&t, id), "{name}: not granted yet");
+        assert!(!offered(&t, id), "{granted}: not granted yet");
         let source = field(&mut t, LAW);
-        assert_eq!(modes(&t, id), [name]);
+        assert_eq!(modes(&t, id), [granted]);
         assert!(
-            !modes(&t, other).contains(&name.to_owned()),
-            "{name}: the ability doesn't name it"
+            !modes(&t, other).contains(&granted.to_owned()),
+            "{granted}: the ability doesn't granted it"
         );
         let saved = t.engine.serialize_state(t.session).unwrap();
-        cast(&mut t, id, name);
+        cast(&mut t, id, granted);
         complete(&mut t);
-        assert_eq!(mana_left(&t), 0, "{name}");
-        let zone = if name == "EVOKE" {
+        assert_eq!(mana_left(&t), 0, "{granted}");
+        let zone = if granted == "EVOKE" {
             "graveyards"
         } else {
             "battlefield"
         };
-        assert!(find(&t, zone, CARD).is_some(), "{name}");
+        assert!(find(&t, zone, CARD).is_some(), "{granted}");
 
         t.session = t.engine.deserialize_state(&saved).unwrap();
         banish(&mut t, source);
-        assert!(!offered(&t, id), "{name}: the source left");
+        assert!(!offered(&t, id), "{granted}: the source left");
     }
 }
 

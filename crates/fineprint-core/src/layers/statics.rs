@@ -2840,9 +2840,9 @@ fn granted_domain(m: &fineprint_dsl::ability::Modification) -> Zone {
             "SCAVENGE" | "UNEARTH" | "FLASHBACK" | "DISTURB" | "ESCAPE" | "HARMONIZE" | "MAYHEM",
         ) => Zone::Graveyard,
         Some("CYCLING" | "MORPH" | "SUSPEND") => Zone::Hand,
-        Some(name)
-            if name != "MADNESS"
-                && crate::keywords::cost_kind(name)
+        Some(keyword)
+            if keyword != "MADNESS"
+                && crate::keywords::cost_kind(keyword)
                     == Some(crate::keywords::CostKind::Alternative) =>
         {
             Zone::Hand

@@ -36,8 +36,8 @@ fn discard(random: bool) -> Value {
         "selector": within("HAND", has_type("Sorcery"))})
 }
 /// Its parameters with `cost`.
-fn with_cost(name: &str, cost: Value) -> Value {
-    match name {
+fn with_cost(keyword: &str, cost: Value) -> Value {
+    match keyword {
         "SUSPEND" => json!({"n": 1, "cost": cost}),
         _ => json!({"cost": cost}),
     }
@@ -156,20 +156,20 @@ fn req_dsl_014_any_foretell_cost_is_paid_for_the_cast() {
 #[test]
 fn req_dsl_014_composite_costs_of_special_actions_are_paid() {
     let cost = || composite(json!([mana("{1}"), composite(json!([pay_life(3)]))]));
-    for name in ["SUSPEND", "PLOT"] {
-        let list = if name == "PLOT" {
+    for action in ["SUSPEND", "PLOT"] {
+        let list = if action == "PLOT" {
             json!([cost()])
         } else {
             cost()
         };
-        let mut t = game(vec![sorcerous(CARD, name, list)]);
+        let mut t = game(vec![sorcerous(CARD, action, list)]);
         let id = in_hand(&mut t, CARD);
-        assert!(!special_offered(&t, id, name), "{name}: without mana");
+        assert!(!special_offered(&t, id, action), "{action}: without mana");
         pool(&mut t, units(1, &[]));
-        take(&mut t, id, name);
+        take(&mut t, id, action);
         finish(&mut t);
-        assert_eq!((mana_left(&t), life(&t)), (0, 17), "{name}");
-        assert!(find(&t, "exile", CARD).is_some(), "{name}");
+        assert_eq!((mana_left(&t), life(&t)), (0, 17), "{action}");
+        assert!(find(&t, "exile", CARD).is_some(), "{action}");
     }
     let morph = keyword("m", "MORPH", json!({"cost": cost()}));
     let mut t = game(vec![card(CARD, "Creature", &[], "{9}", json!([morph]))]);
@@ -230,34 +230,40 @@ fn elf() -> CardDefinitionDSL {
 /// follow the card, so a foretold one has no cost to be cast for and a suspended one no trigger.
 #[test]
 fn req_dsl_014_granted_special_actions_of_hand_cards_work() {
-    for (name, mana_cost) in [("PLOT", 1), ("FORETELL", 2), ("SUSPEND", 1)] {
-        let params = with_cost(name, json!([mana("{1}")]));
+    for (granted, mana_cost) in [("PLOT", 1), ("FORETELL", 2), ("SUSPEND", 1)] {
+        let params = with_cost(granted, json!([mana("{1}")]));
         let mut t = game(vec![
             elf(),
-            console(&[("grant", grant_in("HAND", name, params))]),
+            console(&[("grant", grant_in("HAND", granted, params))]),
         ]);
         let console = field(&mut t, CONSOLE);
         let id = in_hand(&mut t, CARD);
         pool(&mut t, units(mana_cost, &[]));
-        assert!(!special_offered(&t, id, name), "{name}: not granted yet");
+        assert!(
+            !special_offered(&t, id, granted),
+            "{granted}: not granted yet"
+        );
         respond_with(&mut t, console, "grant");
         // The next turn of the same player: the grant is over.
         let later = t.engine.serialize_state(t.session).unwrap();
-        take(&mut t, id, name);
+        take(&mut t, id, granted);
         finish(&mut t);
-        assert_eq!(mana_left(&t), 0, "{name}");
-        assert!(find(&t, "exile", CARD).is_some(), "{name}: exiled");
+        assert_eq!(mana_left(&t), 0, "{granted}");
+        assert!(find(&t, "exile", CARD).is_some(), "{granted}: exiled");
         until(&mut t, 3, "PRECOMBAT_MAIN", None, P1);
         let exiled = found(&t, "exile", CARD);
         pool(&mut t, units(9, &[]));
         // Plotting makes the card plotted; the others need the keyword in exile.
-        let expected: &[&str] = if name == "PLOT" { &["PLOT"] } else { &[] };
-        assert_eq!(modes(&t, exiled), expected, "{name}");
+        let expected: &[&str] = if granted == "PLOT" { &["PLOT"] } else { &[] };
+        assert_eq!(modes(&t, exiled), expected, "{granted}");
 
         t.session = t.engine.deserialize_state(&later).unwrap();
         until(&mut t, 3, "PRECOMBAT_MAIN", None, P1);
         pool(&mut t, units(5, &[]));
-        assert!(!special_offered(&t, id, name), "{name}: the grant ended");
+        assert!(
+            !special_offered(&t, id, granted),
+            "{granted}: the grant ended"
+        );
     }
 }
 

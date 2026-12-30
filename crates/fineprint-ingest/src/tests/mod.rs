@@ -166,15 +166,31 @@ fn stack_to_library(ability: &AbilityAST) -> bool {
 // CR 122.1b, 614.12. The deterministic scenario chooser takes the
 // first legal modes in order. Predict those counters from the printed
 // replacement, independently of the resulting game state.
-fn entry_keywords(ability: &AbilityAST) -> Option<impl Iterator<Item = String> + '_> {
+fn entry_keywords(ability: &AbilityAST) -> Option<Vec<String>> {
     use fineprint_dsl::{
-        ability::{EventKind, FilterValue, ReplacementOp},
+        ability::{EventKind, EventSubject, FilterValue, ReplacementOp},
         choice::ChoiceCandidates,
-        expr::ValueExpressionAST,
+        expr::{ObjectSelectorAST, ReferenceAST, ValueExpressionAST},
     };
     let AbilityAST::Replacement(a) = ability else {
         return None;
     };
+    if a.matcher.event == EventKind::Enters
+        && let [ReplacementOp::ModifyEvent { set }] = a.replace_with.as_slice()
+        && !set.contains_key("counterMultiplier")
+        && a.base.condition.is_none()
+        && matches!(
+            a.matcher.affected,
+            EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::SelfRef))
+        )
+        && a.matcher.filters.as_ref().is_none_or(|f| f.is_empty())
+        && set.len() == 2
+        && let Some(FilterValue::Name(kind)) = set.get("counterKind")
+        && let Some(FilterValue::Int(1..)) = set.get("amount").or_else(|| set.get("counterCount"))
+    {
+        let keyword = fineprint_core::layers::keyword_counter_keyword(kind)?;
+        return Some(vec![fineprint_core::layers::keyword_id(keyword)]);
+    }
     let [
         ReplacementOp::Choose { choice, store },
         ReplacementOp::ModifyEvent { set },
@@ -198,7 +214,8 @@ fn entry_keywords(ability: &AbilityAST) -> Option<impl Iterator<Item = String> +
             .iter()
             .take(usize::try_from(n).ok()?)
             .filter_map(|name| fineprint_core::layers::keyword_counter_keyword(name))
-            .map(fineprint_core::layers::keyword_id),
+            .map(fineprint_core::layers::keyword_id)
+            .collect(),
     )
 }
 

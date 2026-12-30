@@ -1240,7 +1240,7 @@ fn req_loop_001_req_core_004_a_reader_moved_face_down_reads_only_where_it_is_fac
             w.clone()
         });
         let id = w.zones.object_of_card(card).expect("moved");
-        let hidden = name == "BATTLEFIELD";
+        let hidden = ["BATTLEFIELD"].contains(&name);
         assert_eq!(w.is_face_down(id), hidden, "{name}");
         assert_eq!(w.play.face_down_effects.contains_key(&id), hidden, "{name}");
         assert_eq!(end_undetected(w.clone()), undetected, "{name}");

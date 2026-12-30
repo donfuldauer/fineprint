@@ -39,7 +39,7 @@ fn cost(text: &str) -> Value {
 /// zone it works in and for its own cost, and not after the turn in which the grant ends.
 #[test]
 fn req_cast_001_granted_alternative_costs_are_offered() {
-    for (name, zone, at) in [
+    for (granted, zone, at) in [
         ("DASH", "HAND", ZoneId::Hand(P1)),
         ("BLITZ", "HAND", ZoneId::Hand(P1)),
         ("EVOKE", "HAND", ZoneId::Hand(P1)),
@@ -48,34 +48,34 @@ fn req_cast_001_granted_alternative_costs_are_offered() {
     ] {
         let mut t = game(vec![
             elf("Creature", json!([])),
-            grant(zone, name, cost("{1}")),
+            grant(zone, granted, cost("{1}")),
         ]);
         let console = field(&mut t, CONSOLE);
         let id = put(&mut t, CARD, at, P1);
         pool(&mut t, units(1, &[]));
-        assert!(!offered(&t, id), "{name}: not granted yet");
+        assert!(!offered(&t, id), "{granted}: not granted yet");
         respond_with(&mut t, console, "grant");
-        assert_eq!(modes(&t, id), [name]);
+        assert_eq!(modes(&t, id), [granted]);
         let saved = t.engine.serialize_state(t.session).unwrap();
-        cast(&mut t, id, name);
+        cast(&mut t, id, granted);
         complete(&mut t);
-        assert_eq!(mana_left(&t), 0, "{name}");
+        assert_eq!(mana_left(&t), 0, "{granted}");
         // Evoke sacrifices the creature that was cast for it: the ability stayed with the spell.
-        let zone = if name == "EVOKE" {
+        let zone = if granted == "EVOKE" {
             "graveyards"
         } else {
             "battlefield"
         };
         assert!(
             find(&t, zone, CARD).is_some(),
-            "{name}: {}",
+            "{granted}: {}",
             t.view()["zones"]
         );
 
         t.session = t.engine.deserialize_state(&saved).unwrap();
         until(&mut t, 3, "PRECOMBAT_MAIN", None, P1);
         pool(&mut t, units(1, &[]));
-        assert!(!offered(&t, id), "{name}: the grant ended");
+        assert!(!offered(&t, id), "{granted}: the grant ended");
     }
 }
 

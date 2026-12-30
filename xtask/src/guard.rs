@@ -849,7 +849,9 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         | ("api/host/rules.rs", "counter_placement_allowed") => kind == "Prohibition",
         ("api/host/combat.rs", "prepare_assignment") => kind == "DamageAssignment",
         ("api/host/combat.rs", "pair_matches") => kind == "Evasion",
-        ("api/host/flow.rs", "register_rule_effect") => matches!(kind, "AttackCost" | "BlockCost"),
+        ("api/host/flow.rs", "register_rule_effect") => {
+            matches!(kind, "AttackCost" | "BlockCost" | "TargetingRule")
+        }
         // Announcement, payment, resolution and the grant of permissions.
         (
             "api/host/payments.rs",
@@ -878,6 +880,33 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("api/host/triggers.rs", "trigger_modifiers" | "stack_waiting") => kind == "TriggerRule",
         ("layers/statics.rs", "group_parts") => {
             matches!(kind, "PaymentMethod" | "StationSubstitute")
+        }
+        ("api/host/entry_ban.rs", "entry_ban_fault" | "without_banned_entries") => {
+            kind == "Prohibition"
+        }
+        ("api/host/fixed_refs.rs", "fix_generic_amount") => {
+            matches!(kind, "AttackCost" | "BlockCost")
+        }
+        ("api/host/loyalty_window.rs", "loyalty_timing_fault" | "activation_timing") => {
+            kind == "TimingPermission"
+        }
+        (
+            "api/host/payments.rs",
+            "library_price" | "library_price_fault" | "casts_from_library",
+        ) => kind == "CastPermission",
+        ("api/host/payments.rs", "library_prices") => {
+            matches!(kind, "CastPermission" | "AltCostGrant")
+        }
+        ("api/host/payments.rs", "priced")
+        | ("api/host/payments/granted.rs", "gives_alternative" | "is_cost_of" | "stated_grants") => {
+            kind == "AltCostGrant"
+        }
+        ("api/host/payments.rs", "changes") => matches!(
+            kind,
+            "CostReduction" | "CostIncrease" | "CostMinimum" | "CostSet"
+        ),
+        ("api/host/payments/land_output.rs", "output_law_fault" | "output_law") => {
+            kind == "ManaRule"
         }
         ("api/inspect.rs", "rules") => kind == "ALL",
         _ => false,

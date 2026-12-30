@@ -71,8 +71,8 @@ fn victim(to: &str, instead: &str) -> CardDefinitionDSL {
             {"op": "MOVE", "objects": itself(), "toZone": instead}]}]});
     card(VICTIM, "Artifact", &["Food"], "{0}", json!([replaced]))
 }
-fn zone_of(name: &str) -> ZoneId {
-    match name {
+fn zone_of(zone: &str) -> ZoneId {
+    match zone {
         "HAND" => ZoneId::Hand(P1),
         "GRAVEYARD" => ZoneId::Graveyard(P1),
         "EXILE" => ZoneId::Exile,
