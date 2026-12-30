@@ -368,9 +368,10 @@ and an activated mana ability that `World::fixed_production` can't run
 (`docs/DECISIONS.md`, "#446 — An ability with an instruction that the host can't
 run is a fault at registration"). Under `Warn` such a card can still be played,
 and the ability is dropped as described above.
-Registration still does not guarantee that every ability will run: it does not
-try abilities other than those of a spell, and it does not check which events a
-replacement can watch.
+It also tries each activated and triggered ability once
+(`support/ability_trials.rs`), and refuses a replacement that no reader of its
+event takes (`api/host/replacement/unread.rs`). Neither guarantees that every
+ability will run: a trial has no real event, payment or history.
 It also refuses token instructions, characteristic modifications and granted
 keywords that play can never carry out, in every ability, branch and face
 (`api/host/inline_tokens.rs`; `docs/DECISIONS.md`, "#442 — Modifications that
@@ -382,6 +383,19 @@ charge; modes of spells and activated abilities can have one (`docs/DECISIONS.md
 It also refuses a printed replacement ability with a limited number of uses
 (`shield`), which nothing counts (`docs/DECISIONS.md`, "#451 — A printed
 replacement with a limited number of uses is refused").
+
+A cost can have at most 64 items, those inside `COMPOSITE` and `PAY_ONE_OF`
+included (`payments/limits.rs`, `MAX_COST_ITEMS`). Registration refuses a
+definition with a longer one; one item with a large count isn't limited
+(`docs/DECISIONS.md`, "#487 — At most 64 items in one cost").
+
+Registration also refuses a special action that could never be taken
+(`api/host/specials.rs`, `special_fault`). For morph, disguise, suspend, plot and
+foretell, printed or granted, the keyword cost can't have `PAY_ONE_OF` or
+`LOYALTY`; for suspend, plot and foretell it also can't tap, untap or exert the
+source (`docs/DECISIONS.md`, "#508 — Costs of special-action keywords"). The
+other shapes that play would pass over in silence are listed in
+`api/host/silent_shapes.rs`.
 
 Costs that pick objects are paid by the first choice of objects that pays all
 their items (`casting/assign.rs`; `docs/DECISIONS.md`, "#448 — A cost is payable
