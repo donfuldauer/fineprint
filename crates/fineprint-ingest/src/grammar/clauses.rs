@@ -106,6 +106,7 @@ fn any_of(kinds: &[&str]) -> Option<Value> {
 pub(super) fn is_effect(rule: Rule) -> bool {
     super::compound::is_effect(rule)
         || super::extras::is_effect(rule)
+        || super::wider::is_effect(rule)
         || matches!(
             rule,
             Rule::counter_mixed
@@ -152,6 +153,12 @@ pub(super) fn is_sequel(text: &str) -> bool {
 /// A paragraph that goes on about the one creature the paragraph before it targeted
 /// (CR 608.2c). Both are one spell ability with one target.
 pub(super) fn is_continuation(first: &str, second: &str) -> bool {
+    if first.starts_with("tap ")
+        && first.ends_with(" target creatures.")
+        && first.matches("target ").count() == 1
+    {
+        return Core::parse(Rule::same_group_sequel, second).is_ok();
+    }
     first.matches("target ").count() == 1
         && first.contains("target creature ")
         && !first.contains(['"', '\n'])
@@ -207,6 +214,9 @@ impl Targets {
         }
         if super::extras::is_effect(pair.as_rule()) {
             return self.further(vocab, &pair);
+        }
+        if super::wider::is_effect(pair.as_rule()) {
+            return self.wider(vocab, &pair);
         }
         let text = pair.as_str();
         Some(match pair.as_rule() {
@@ -811,6 +821,7 @@ pub(super) fn condition(test: &Pair<'_, Rule>) -> Option<Value> {
 /// Whether `rule` is one of the static abilities of clauses.pest.
 pub(super) fn is_static(rule: Rule) -> bool {
     super::extras::is_static(rule)
+        || super::wider::is_static(rule)
         || matches!(
             rule,
             Rule::land_of_choice
@@ -839,6 +850,7 @@ pub(super) fn static_ability(
     let effects = match pair.as_rule() {
         // CR 305.7, 607.2d. Linked to the entry choice by `bind_face`.
         rule if super::extras::is_static(rule) => super::extras::static_effects(pair, envelope)?,
+        rule if super::wider::is_static(rule) => super::wider::static_effects(pair, envelope)?,
         Rule::land_of_choice => vec![json!({"type":"CHAR","layer":"4","affected":{"ref":"SELF"},
             "modification":{"op":"SET_TYPES","chosenLandType":true}})],
         Rule::named_land_grant => {

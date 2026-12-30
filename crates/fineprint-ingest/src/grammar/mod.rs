@@ -61,6 +61,7 @@ mod tests_regained;
 mod tokens;
 #[path = "triggers.rs"]
 mod trigger;
+mod wider;
 mod zones;
 
 /// Bump when changing accepted syntax or semantic actions. Embedded in parserVersion.
@@ -216,6 +217,11 @@ impl ParsedAbility {
                     | "native.game.result"
                     | "native.permanent.become_copy"
                     | "native.turn.end_combat"
+                    | "native.turn.control_player"
+                    | "native.outside.cast"
+                    | "native.outside.permit"
+                    | "native.outside.take"
+                    | "native.action.meld"
                     | "native.digital"
             )
         }) || (self
@@ -703,7 +709,11 @@ impl<'a> Grammar<'a> {
             if let Some(tail) =
                 source.strip_prefix("you may reveal ~ from your opening hand. if you do, ")
             {
-                let text = if let Some(body) =
+                let first_spell =
+                    tail.strip_prefix("when each opponent casts their first spell of the game, ");
+                let text = if let Some(body) = first_spell {
+                    format!("whenever an opponent casts a spell, {body}")
+                } else if let Some(body) =
                     tail.strip_prefix("at the beginning of the first upkeep, ")
                 {
                     format!("at the beginning of each upkeep, {body}")
@@ -756,6 +766,12 @@ impl<'a> Grammar<'a> {
                     "delayed".into(),
                     serde_json::to_value(action).ok()?,
                 )]));
+                if first_spell.is_some() {
+                    marker
+                        .params
+                        .get_or_insert_default()
+                        .insert("perOpponent".into(), true.into());
+                }
                 return Some(vec![AbilityAST::Keyword(marker)]);
             }
             // CR 614.1d, 502.2. The first clause applies once, the
@@ -790,11 +806,17 @@ impl<'a> Grammar<'a> {
             }
             let marker = match source.strip_suffix('.').unwrap_or(&source) {
                 "~ can be your leader" => Some("LEADER_ELIGIBLE"),
-                "if ~ is in your opening hand, you may begin the game with it on the battlefield" => {
-                    Some("BEGIN_ON_BATTLEFIELD")
-                }
                 _ => None,
             };
+            if let Some(params) = wider::opening_entry(source.strip_suffix('.').unwrap_or(&source))
+            {
+                let mut base = fineprint_dsl::ability::AbilityBase::new(id);
+                base.text_span = Some(span);
+                let mut marker =
+                    fineprint_dsl::ability::KeywordInstanceAST::new(base, "BEGIN_ON_BATTLEFIELD");
+                marker.params = (!params.is_empty()).then_some(params);
+                return Some(vec![AbilityAST::Keyword(marker)]);
+            }
             if let Some(keyword) = marker {
                 let mut base = fineprint_dsl::ability::AbilityBase::new(id);
                 base.text_span = Some(span);

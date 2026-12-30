@@ -941,6 +941,8 @@ pub fn eval_value(
                     | "controller.controlsOwnLeader"
                     | "controller.controlsLeader"
                     | "opponent.maxLands"
+                    | "turn.extra"
+                    | "controller.begunExtraTurn"
                     | "opponent.colorlessLands"
                     | "game.maxCreatures"
                     | "opponent.maxCreatures"

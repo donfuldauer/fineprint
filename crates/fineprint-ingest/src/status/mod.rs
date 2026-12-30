@@ -285,6 +285,7 @@ pub fn build(
                 continue;
             }
         };
+        parse::attach_meld_result(&mut parsed, record, records, &meld_ids, &grammar);
         let old = previous.get(id);
         let hash = &parsed.definition.source.rules_text_hash;
         let explicit = overrides.lookup(id, hash)?;

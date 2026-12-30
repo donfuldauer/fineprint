@@ -1170,7 +1170,7 @@ fn spell_sequel(first: &str, second: &str) -> bool {
 
 /// Whether a paragraph can refer to a creature that the one before it targeted.
 fn continues(text: &str) -> bool {
-    text.contains(", that creature ")
+    text.contains(", that creature ") || text.contains(", those creatures don't untap ")
 }
 
 // Only combine a complete spell action and its conditional alternative.

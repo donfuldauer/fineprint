@@ -191,6 +191,10 @@ impl World {
                     .insert(field.to_owned(), EventField::Value(value));
             }
         }
+        // One roll, however many venues it visits.
+        if let Some(roll) = events.first() {
+            self.publish_chance(roll);
+        }
         self.detect_events(&events)
     }
     // CR 505.5. Only precombat main has the turn-based roll.

@@ -108,6 +108,15 @@ pub trait FlowHost: ContinuousHost {
     ) -> Result<(), Interrupt> {
         Ok(())
     }
+    /// CR 701.38. Tell the players how `voter` voted. `known_to` names the players who may know
+    /// a secret vote, and is `None` for an open one.
+    fn record_vote(
+        &mut self,
+        _voter: PlayerId,
+        _vote: &VoteChoice,
+        _known_to: Option<std::collections::BTreeSet<PlayerId>>,
+    ) {
+    }
     /// CR 120.8. Distinct permanent recipients of positive damage
     /// actually dealt since this action began, after replacements.
     fn damage_recipients(&self, _mark: u64) -> Option<Vec<ObjectId>> {
@@ -1685,7 +1694,19 @@ fn vote<H: FlowHost>(
     let mut votes = Vec::with_capacity(voters.len());
     for voter in voters {
         if let Some(v) = cast_vote(host, choices, ctx, choice, &ballot, voter, &reveal_to)? {
+            if choice.hidden != Some(true) {
+                host.record_vote(voter, &v, None);
+            }
             votes.push((voter, v));
+        }
+    }
+    // Secret votes are told together, after the last one, and only to the voter and to the
+    // players that `revealTo` names (REQ-CORE-004).
+    if choice.hidden == Some(true) {
+        for (voter, v) in &votes {
+            let mut known: std::collections::BTreeSet<_> = reveal_to.iter().copied().collect();
+            known.insert(*voter);
+            host.record_vote(*voter, v, Some(known));
         }
     }
     // Index by printed order and overwrite zeroes on every vote, even

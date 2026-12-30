@@ -459,7 +459,12 @@ pub(super) fn printed_name<'a>(original: &'a str, text: &str, marker: &str) -> O
             }
             let printed = original.get(offset + prefix.len()..end)?;
             if printed.split_whitespace().enumerate().all(|(i, word)| {
+                // An elided particle before the capital, as in "d'Orn".
+                let elided = word.split_once('\'').is_some_and(|(particle, rest)| {
+                    particle.len() == 1 && rest.starts_with(char::is_uppercase)
+                });
                 word.starts_with(char::is_uppercase)
+                    || elided
                     || i > 0
                         && matches!(
                             word,
@@ -477,7 +482,7 @@ pub(super) fn printed_name<'a>(original: &'a str, text: &str, marker: &str) -> O
             }) && printed
                 .split_whitespace()
                 .next_back()?
-                .starts_with(char::is_uppercase)
+                .contains(char::is_uppercase)
             {
                 return Some(printed);
             }

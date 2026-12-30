@@ -51,12 +51,16 @@ mod variants;
 pub(super) use leader::Command;
 mod become_copy;
 mod entry_ban;
+mod extra_turns;
 mod layouts;
 mod loop_growth;
 mod loop_reads;
 mod loop_state;
 mod loyalty_window;
+mod melding;
 mod multiplayer;
+mod opening;
+mod outside;
 pub(crate) use layouts::room_base;
 pub(crate) use undefined_x_limits::check_chosen_x;
 #[path = "../turn/control_host.rs"]
@@ -1542,6 +1546,7 @@ impl TurnHost for World {
         self.play.attacked.clear();
         self.play.combat_declarations.clear();
         self.play.loyalty.clear();
+        self.play.loyalty_again.clear();
         // CR 302.6, 500.1. Advance the shared turn clock once before
         // recording each member's control cutoff and expiring effects.
         self.execute_one(GameEvent::TurnBegins { player: active })?;
@@ -1966,6 +1971,7 @@ fn take_turn(
             false,
             choices,
             &mut dropped,
+            &|p| view.skips_extra_turns(p),
         )?
     };
     for player in dropped {
@@ -1980,6 +1986,7 @@ fn take_turn(
         w.check_game_over();
         return Ok(());
     };
+    w.note_extra_turn(&planned);
     let mut turn_state = std::mem::take(&mut w.turn_state);
     let result = run_planned_turn(
         w,

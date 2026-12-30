@@ -28,6 +28,7 @@ use serde_json::{Value, json};
 #[grammar = "grammar/clauses.pest"]
 #[grammar = "grammar/compound.pest"]
 #[grammar = "grammar/extras.pest"]
+#[grammar = "grammar/wider.pest"]
 pub(super) struct Core;
 
 pub(super) fn quantity(s: &str) -> Option<u32> {
@@ -1234,6 +1235,10 @@ pub(super) fn compile(
                         || item["cost"] == "EXILE_FROM_ZONE" && item["zone"] == "BATTLEFIELD")
             })
         });
+    let whole = body
+        .as_str()
+        .contains(", then meld them into ")
+        .then(|| body.clone());
     let effect = if body.as_rule() == Rule::cast_entry {
         vec![super::trigger::cast_entry(body, &mut envelope)?]
     } else if body.as_rule() == Rule::reversible_form {
@@ -1257,6 +1262,9 @@ pub(super) fn compile(
         envelope["targets"] = Value::Array(targets.slots);
     }
     envelope["effect"] = Value::Array(effect);
+    if let Some(whole) = whole {
+        super::wider::lift_meld_test(&whole, &mut envelope)?;
+    }
     // CR 605.1a. A loyalty ability or one with a target that adds mana uses the stack.
     if envelope["kind"] == "ACTIVATED"
         && envelope["isManaAbility"].is_null()

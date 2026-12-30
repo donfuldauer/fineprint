@@ -105,7 +105,8 @@ fn in_ability(a: &AbilityAST, installed: bool) -> Option<String> {
                 StaticEffect::Rule(rule) => super::payments::library_price_fault(rule)
                     .or_else(|| super::payments::land_output::output_law_fault(rule))
                     .or_else(|| super::loyalty_window::loyalty_timing_fault(rule))
-                    .or_else(|| super::entry_ban::entry_ban_fault(rule)),
+                    .or_else(|| super::entry_ban::entry_ban_fault(rule))
+                    .or_else(|| super::extra_turns::skipped_turn_fault(rule)),
                 StaticEffect::Char(_) | StaticEffect::Player(_) => None,
             })
         }),

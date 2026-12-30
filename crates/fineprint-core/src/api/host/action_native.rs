@@ -24,146 +24,30 @@ impl World {
             .is_some_and(|c| c.enabled && !c.non_cr)
     }
 
-    // CR 701.48a. Local indices distinguish duplicate copies without
-    // revealing global card handles or another player's outside pool.
+    // CR 701.48a. A Lesson card from outside the game, shown to every player.
     fn learn_lesson(
         &mut self,
         choices: &mut ChoiceContext<'_>,
         ctx: &EvalContext,
     ) -> Result<(), Interrupt> {
-        use crate::choice::{
-            AllowedValues, ChoiceOptions, ChoicePayload, ChoiceReason, ChoiceValue,
-            PendingChoiceRequest, ValidatorContract, ValidatorRule,
-        };
-        use crate::zones::OutsidePool;
         let player = ctx.controller;
-        #[derive(Clone, Copy)]
-        enum Candidate {
-            Submitted(usize),
-            Outside(OutsidePool, CardId),
-        }
-        let mut options = vec!["Decline".to_owned()];
-        let mut cards = Vec::new();
-        for (slot, name) in self
-            .play
-            .lessons
-            .get(&player)
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            let def = self.catalog.get(name).ok_or_else(invalid)?;
-            let face = def.faces.first().ok_or_else(invalid)?;
-            options.push(format!("{}. {} [{}]", options.len(), face.name, name));
-            cards.push(Candidate::Submitted(slot));
-        }
-        for pool in [
-            OutsidePool::Lesson,
-            OutsidePool::Sideboard,
-            OutsidePool::Companion,
-        ] {
-            for card in self.zones.outside_cards(player, pool) {
-                let Some(def) = self.defs.get(&card) else {
-                    continue;
-                };
-                let Some(face) = def
-                    .faces
-                    .first()
-                    .filter(|f| f.subtypes.iter().any(|s| s == "Lesson"))
-                else {
-                    continue;
-                };
-                if crate::format::persona_intrigue::supplementary(def) {
-                    continue;
-                }
-                let companion = pool == OutsidePool::Companion;
-                let suffix = if companion { " (companion)" } else { "" };
-                options.push(format!(
-                    "{}. {} [{}]{}",
-                    options.len(),
-                    face.name,
-                    def.card_def_id,
-                    suffix
-                ));
-                cards.push(Candidate::Outside(pool, card));
-            }
-        }
+        let mut cards = self.outside_candidates(player);
+        cards.retain(|c| {
+            self.outside_face(c)
+                .is_some_and(|f| f.subtypes.iter().any(|s| s == "Lesson"))
+        });
         if cards.is_empty() {
             return Ok(());
         }
-        let default = ChoiceResponse::SubmitChoiceValue {
-            value: ChoiceValue::Text(options[0].clone()),
-        };
-        let reply = choices.ask(PendingChoiceRequest {
-            request_id: choices.next_request_id(),
-            chooser: player,
-            choice_type: default.choice_type(),
-            reason: ChoiceReason {
-                cr: "CR 701.48a".into(),
-                source: ctx.source,
-            },
-            min: 1,
-            max: 1,
-            hidden: true,
-            reveal_to: vec![player],
-            default_on_timeout: default,
-            options: ChoiceOptions::Validator(ValidatorContract {
-                min: 1,
-                max: 1,
-                rule: ValidatorRule::Payload,
-            }),
-            payload: ChoicePayload::ChooseOptionOrValue {
-                option_type: "Lesson".into(),
-                allowed: AllowedValues::Texts(options.clone()),
-            },
-        })?;
-        let ChoiceResponse::SubmitChoiceValue {
-            value: ChoiceValue::Text(text),
-        } = reply
-        else {
-            return Err(failure("expected a lesson choice".into()));
-        };
-        let index = options
-            .iter()
-            .position(|o| o == &text)
-            .ok_or_else(invalid)?;
-        if index == 0 {
+        let asked = ("Lesson", "CR 701.48a");
+        let Some(at) = Self::ask_outside(choices, ctx, player, &cards, asked, (true, true))? else {
             return Ok(());
-        }
-        let (pool, card) = match cards[index - 1] {
-            Candidate::Outside(pool, card) => (pool, card),
-            Candidate::Submitted(slot) => {
-                let lessons = self.play.lessons.get_mut(&player).ok_or_else(invalid)?;
-                let name = lessons.remove(slot);
-                if lessons.is_empty() {
-                    self.play.lessons.remove(&player);
-                }
-                let card = self.game.issue_card_id().map_err(|_| invalid())?;
-                Arc::make_mut(&mut self.defs)
-                    .insert(card, self.catalog.get(&name).ok_or_else(invalid)?.clone());
-                self.zones
-                    .add_outside_card(player, OutsidePool::Lesson, card)
-                    .map_err(|_| invalid())?;
-                (OutsidePool::Lesson, card)
-            }
         };
-        let id = self
-            .zones
-            .enter_from_outside(
-                &mut self.ids,
-                player,
-                card,
-                pool,
-                MoveRequest::new(ZoneKind::Hand),
-            )
-            .map_err(|_| invalid())?;
-        self.game
-            .stamp_object(id, crate::layers::StampReason::EntersZone)
-            .map_err(|_| invalid())?;
-        if pool == OutsidePool::Companion {
-            self.play.companions.remove(&player);
+        let request = MoveRequest::new(ZoneKind::Hand);
+        match self.bring_in(choices, player, &cards[at], request)? {
+            Some(id) => self.show_action_object(id),
+            None => Ok(()),
         }
-        self.show_action_object(id)
     }
 
     pub(super) fn show_action_object(&mut self, object: ObjectId) -> Result<(), Interrupt> {
@@ -524,6 +408,20 @@ impl World {
                     self.learn_lesson(choices, &ctx)?;
                 }
             }
+            // CR 701.42a. MELD for a permanent that enters tapped and attacking.
+            "native.action.meld" => {
+                let mut params = call.params.clone();
+                let objects = params
+                    .remove("objects")
+                    .and_then(|v| serde_json::from_value(v).ok())
+                    .filter(|_| params.is_empty())
+                    .ok_or_else(|| broken("invalid meld parameters"))?;
+                self.meld_cards(choices, &ctx, &objects, true)?;
+            }
+            // CR 400.11a. Without a sideboard there is nothing to choose outside the game.
+            "native.outside.take" => self.take_outside(choices, &ctx, call.params)?,
+            "native.outside.cast" => self.cast_outside(choices, &ctx, call.params)?,
+            "native.outside.permit" if call.params.is_empty() => self.permit_outside(&ctx)?,
             // CR 701.56a, 702.62. Only suspended cards may be chosen in exile.
             "native.action.time_travel" if call.params.is_empty() => {
                 let candidates = self

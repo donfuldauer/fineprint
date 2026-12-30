@@ -284,6 +284,13 @@ pub(crate) struct Play {
     pub(crate) command: Command,
     pub(super) digital: super::digital::Digital,
     pub(super) top_reveals: super::top_reveals::TopReveals,
+    /// While a melded permanent enters: the object that is moved and the other card of the pair.
+    /// Empty outside `meld_cards`.
+    pub(super) melding: Option<(ObjectId, CardId)>,
+    /// Whether the current turn is an extra turn, and who began one (CR 500.7).
+    pub(super) extra_turns: super::extra_turns::ExtraTurns,
+    /// The sideboard cards that no effect brought into the game yet, by definition id (CR
+    /// 400.11a). Supplementary cards are not among them, see `outside`.
     pub(in crate::api) lessons: BTreeMap<PlayerId, Vec<String>>,
     pub(crate) sticker_sheets: BTreeMap<PlayerId, Vec<String>>,
     pub(crate) chosen_sheets: BTreeMap<PlayerId, Vec<String>>,
@@ -401,6 +408,8 @@ pub(crate) struct Play {
     pub(super) used_turn: BTreeMap<(ObjectId, String), u32>,
     pub(super) used_game: BTreeMap<(ObjectId, String), u32>,
     pub(super) loyalty: BTreeSet<ObjectId>,
+    /// The permanents of `loyalty` that activated a loyalty ability twice this turn or more.
+    pub(super) loyalty_again: BTreeSet<ObjectId>,
     /// CR 702.142a. The creatures declared as attackers this turn, kept only in a match with a
     /// card that asks for it.
     pub(super) attacked: BTreeSet<ObjectId>,
@@ -666,6 +675,7 @@ impl Play {
             self.upkeep_control.encode_canonical(out);
             self.suspend_haste.encode_canonical(out);
         }
+        self.extra_turns.encode_pending(out);
         if !self.lessons.is_empty() {
             out.extend_from_slice(b"outside-lessons");
             self.lessons.encode_canonical(out);
@@ -707,6 +717,10 @@ impl Play {
         self.used_turn.encode_canonical(out);
         self.used_game.encode_canonical(out);
         self.loyalty.encode_canonical(out);
+        if !self.loyalty_again.is_empty() {
+            out.extend_from_slice(b"loyalty-twice");
+            self.loyalty_again.encode_canonical(out);
+        }
         if !self.delayed_costs.is_empty() {
             out.extend_from_slice(b"delayed-costs");
             for (&id, (p, trigger)) in &self.delayed_costs {
@@ -4300,6 +4314,16 @@ impl World {
                 available: true,
             });
         }
+        out.extend(
+            self.outside_offers(p)
+                .into_iter()
+                .map(|object| SpecialCandidate {
+                    kind: super::outside::PLAY_KIND.into(),
+                    object,
+                    could_begin_to_cast: false,
+                    available: true,
+                }),
+        );
         if let Some(object) = self.play.variants.plane
             && !self.payable_routes(p, object, "ROLL_PLANAR_DIE").is_empty()
         {
@@ -4359,6 +4383,9 @@ impl World {
     ) -> Result<(), Interrupt> {
         if action_kind == "TURN_INTRIGUE_FACE_UP" {
             return self.turn_agenda(id, p);
+        }
+        if action_kind == super::outside::PLAY_KIND {
+            return self.play_outside(p, id, choices);
         }
         let Some(route) = self.pay_special(p, id, action_kind, choices)? else {
             return Ok(());
@@ -4454,11 +4481,7 @@ impl World {
         self.zones
             .contents(ZoneId::Hand(p))
             .into_iter()
-            .filter(|id| {
-                self.face(*id).is_some_and(|f| {
-                    keyword(f, "BEGIN_ON_BATTLEFIELD") || keyword(f, "REVEAL_FROM_OPENING_HAND")
-                })
-            })
+            .filter(|&id| self.opening_eligible(p, id))
             .collect()
     }
     pub(super) fn pregame_action(
@@ -4469,9 +4492,10 @@ impl World {
     ) -> Result<(), Interrupt> {
         let first = choices.next_request_id();
         let mut revealed = std::collections::BTreeSet::new();
+        let mut exiled = false;
         for &object in cards {
             if !self.pregame(p).contains(&object) {
-                if choices.next_request_id() == first {
+                if !exiled && choices.next_request_id() == first {
                     return Err(refused(
                         choices,
                         &format!("{UNSUPPORTED}ineligible pregame action"),
@@ -4484,7 +4508,7 @@ impl World {
                 .face(object)
                 .is_some_and(|f| keyword(f, "BEGIN_ON_BATTLEFIELD"))
             {
-                self.put_onto_battlefield(choices, p, object)?;
+                exiled |= self.begin_on_battlefield(choices, p, object)?;
             } else {
                 // CR 103.6b. The card stays in the hand and may be
                 // selected only once. The delayed trigger keeps the
@@ -4495,30 +4519,12 @@ impl World {
                         "an opening card can be revealed only once",
                     ));
                 }
-                let pending = self
-                    .face(object)
-                    .into_iter()
-                    .flat_map(|f| &f.abilities)
-                    .filter_map(|a| match a {
-                        AbilityAST::Keyword(k) if k.keyword == "REVEAL_FROM_OPENING_HAND" => {
-                            Some(crate::support::opening_reveal(k))
-                        }
-                        _ => None,
-                    })
-                    .collect::<Result<Vec<_>, _>>()
-                    .map_err(failure)?;
                 self.play
                     .knowledge
                     .reveal_to_all(&self.zones, object)
                     .map_err(|e| failure(format!("{e:?}")))?;
                 self.publish(Domain::CardRevealed { object });
-                for action in pending.into_iter().flatten() {
-                    self.play
-                        .hooks
-                        .flow
-                        .delayed
-                        .register(object, p, action, BTreeMap::new(), true);
-                }
+                self.opening_triggers(p, object).map_err(failure)?;
             }
         }
         Ok(())

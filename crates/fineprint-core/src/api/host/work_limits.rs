@@ -308,7 +308,7 @@ impl World {
 
     /// Restores `earlier` except for what must never be undone: the position of the random
     /// generator, the work done, a chosen X and the faults already published.
-    fn go_back(&mut self, earlier: World) {
+    pub(super) fn go_back(&mut self, earlier: World) {
         let prng = self.game.prng().clone();
         let work = self.play.hooks.flow.work;
         let skipped = std::mem::take(&mut self.play.hooks.skipped_statics);

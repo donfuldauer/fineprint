@@ -620,7 +620,7 @@ engine path produces these events; a follow-up unit wires per-viewer events into
 - Input, trusted and omniscient, never sent to a client: `OmniscientEvent` (`TriggerPutOnStack`,
   `TriggerRemoved`, `CostPaid`, `DesignationChanged`, `Transform`, `Merge`, `Meld`,
   `ControlChanged`, `AttachmentChanged`, `PlayerLeftGame`, `ShortcutApplied`, `EngineFault`,
-  `CardsDrawn`, `LookedAtCards`, and `RulesTrace(RulesTraceInput)` in debug builds), with
+  `CardsDrawn`, `LookedAtCards`, `DieRolled`, `CoinFlipped`, `VoteCast`, and `RulesTrace(RulesTraceInput)` in debug builds), with
   `Holder`, `TriggerRemovedReason`, `PlayerLeftReason`, `EventZone`, `TraceEffect`,
   `TraceLayerStep`, `TraceReplacementChoice`.
 - `redact_events(&src, &events, viewer) -> Result<Vec<EngineDomainEvent>, ViewError>`: exactly
@@ -655,6 +655,9 @@ No floats; enum values are UPPER_SNAKE. `HolderView` is `{kind: "OBJECT" | "PLAY
 | `EngineFaultEvent` | `kind`, `details` |
 | `CardsDrawnEvent` | `playerId`, `count`, `objectIds` |
 | `LookedAtCardsEvent` | `playerId`, `count`, `zone` (`LIBRARY`, `HAND`, `BATTLEFIELD`, `GRAVEYARD`, `STACK`, `EXILE`, `COMMAND`), `objectIds` |
+| `DieRolledEvent` | `playerId`, `sides`, `natural`, `result` (integers; `natural` is the face, `result` includes modifiers). Not for a die with symbols |
+| `CoinFlippedEvent` | `playerId`, `heads`, `won` (`null` for a flip that nobody wins or loses) |
+| `VoteCastEvent` | `playerId`, `targetId` (a vote for a player or an object), `label` (a vote for a word; `yes` or `no` for a yes-or-no vote) |
 | `RulesTraceEvent` (debug) | `layerOrder[{layer, effectId}]`, `dependencyLoopsResolved[[effectId]]`, `replacementTierChoices[{tier, effectId}]` |
 
 **Redaction policy.** From the viewer's projection (`Knowledge::project` for a player, the
@@ -677,6 +680,8 @@ the command zone), and *identified* iff visible with its card. Player ids are al
 | EngineFault | `kind` always; `details` always `null` (may contain hidden information) |
 | CardsDrawn | the drawing player: `count` and the visible drawn ids; everyone else: `count` only, `objectIds: []` |
 | LookedAtCards | the looking player: `count`, `zone` and the visible ids; everyone else: `count` and `zone`, `objectIds: []` ("P1 looked at a card") |
+| DieRolled, CoinFlipped | everything always |
+| VoteCast | an open vote: `playerId`, `label`, and `targetId` iff the object is visible. A secret vote (`hidden` choice) is published after the last vote; the voter and the players that `revealTo` names see it, everyone else gets `targetId` and `label` `null` |
 | RulesTrace | structure preserved; `effectId` (`EFF_<n>`) iff the effect's source is identified |
 
 **Debug gate.** `RulesTraceEvent`, `RulesTraceInput`, `TraceLayerStepView` and

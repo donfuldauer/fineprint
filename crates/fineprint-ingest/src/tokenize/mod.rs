@@ -448,6 +448,11 @@ fn inferred_names(
                     return false;
                 }
                 let other = normalize::normalize(other);
+                // CR 201.5c. The cards of a pair and their combined face can share a short name.
+                // It is the object itself in a text that names none of the others.
+                if record.layout == "meld" && !rules.contains(&other) {
+                    return false;
+                }
                 if part.component.as_deref() == Some("combo_piece")
                     && record.faces.iter().any(|f| {
                         f.name != face.name
@@ -487,7 +492,8 @@ fn inferred_names(
                 }
                 true
             })
-            || vocab
+            // CR 201.5c. A luminary's type can equal its short name. Abilities belong to an object.
+            || !rules.contains(&format!("the loyalty abilities of {alias} ")) && vocab
                 .card_types
                 .iter()
                 .chain(&vocab.supertypes)

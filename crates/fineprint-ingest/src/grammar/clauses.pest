@@ -5,7 +5,7 @@
 // Whole-clause shapes whose sentences share one antecedent, amount or choice. Each rule covers
 // its complete text up to a sentence boundary. A longer clause falls back to the general rules.
 clause_end = _{ &("." | ", then " | EOI) }
-extra_effect = _{ compound_effect | counter_mixed | tiered_removal | rescaled_damage | exile_marked | energy_sweep | energy_burn | graded_look | three_ways | hand_exchange | hand_bottom | field_and_yard | name_purge | name_search | total_return | color_priced | strip_destroy | land_exchange | shield_spells | shared_ward | colored_target | small_target | return_either | gain_draw_discard | spare_airbend | hand_only_casting | attacker_exile | power_draw | target_yards | colored_sacrifice | burn_opposition | further_effect }
+extra_effect = _{ compound_effect | counter_mixed | tiered_removal | rescaled_damage | exile_marked | energy_sweep | energy_burn | graded_look | three_ways | hand_exchange | hand_bottom | field_and_yard | name_purge | name_search | total_return | color_priced | strip_destroy | land_exchange | shield_spells | shared_ward | colored_target | small_target | return_either | gain_draw_discard | spare_airbend | hand_only_casting | attacker_exile | power_draw | target_yards | colored_sacrifice | burn_opposition | further_effect | wider_effect }
 
 // CR 113.9, 115.5, 405.4. Spells of given kinds and triggered abilities in one target.
 stack_sort = @{ !(("or" | "and" | "triggered" | "activated") ~ !ASCII_ALPHA) ~ ASCII_ALPHA+ }
@@ -67,6 +67,9 @@ burn_opposition = { "~ deals " ~ number ~ " damage to each opponent and each " ~
 // A second paragraph about the one creature that the first paragraph targeted.
 same_creature_sequel = { SOI ~ "if " ~ condition ~ ", that creature " ~ grants ~ " " ~ duration ~ "."? ~ EOI }
 
+// The same about the creatures that the first paragraph tapped.
+same_group_sequel = { SOI ~ "if " ~ condition ~ ", those creatures don't untap during their controllers' next untap steps" ~ "."? ~ EOI }
+
 // Conditions that read one public fact.
 extra_condition = _{ compound_condition | further_condition | printed_cost_test | yard_pair_test | opponent_color_test | other_origin_test }
 printed_cost_test = { "~'s additional cost was paid" }
@@ -75,7 +78,7 @@ opponent_color_test = { "an opponent has cast " ~ ("a " | "an ") ~ color ~ (" or
 other_origin_test = { "~ wasn't cast from your hand" }
 
 // Static abilities.
-extra_static = _{ land_of_choice | named_land_grant | ordinal_flyer | priced_history | priced_offturn | price_floor | sorcery_only | group_ward | yard_type_discount | further_static }
+extra_static = _{ land_of_choice | named_land_grant | ordinal_flyer | priced_history | priced_offturn | price_floor | sorcery_only | group_ward | yard_type_discount | further_static | wider_static }
 land_of_choice = { "~ is the chosen type" ~ !" in addition" }
 named_land_grant = { "lands with the chosen name have " ~ quoted_grant }
 ordinal_flyer = { "the first " ~ spell_kind ~ " spell with " ~ static_keyword ~ " you cast during each of your turns costs {" ~ integer ~ "} less to cast" }
