@@ -35,7 +35,13 @@ fn inline(vocab: &RulesVocabulary, token: Pair<'_, Rule>) -> Option<Value> {
     }
     if kinds.iter().any(|t| t.as_str() == "Creature") {
         for key in ["power", "toughness"] {
-            let operand = parts.next_if(|p| p.as_rule() == Rule::number)?.as_str();
+            // CR 604.3. Without numbers, an ability of the token has to define them.
+            let Some(operand) = parts.next_if(|p| p.as_rule() == Rule::number) else {
+                inline[key] = json!(0);
+                inline["undefined"] = json!(true);
+                continue;
+            };
+            let operand = operand.as_str();
             inline[key] = if operand == "x" {
                 json!("X")
             } else {
@@ -106,6 +112,15 @@ pub(super) fn predefined(
     Some(json!({"op":"CREATE_TOKEN","inline":source,"count":count}))
 }
 
+/// CR 604.3, 613.4a. Whether an ability defines both the power and the toughness of its object.
+fn defines_body(ability: &Value) -> bool {
+    ability["effects"].as_array().is_some_and(|all| {
+        all.iter().any(|e| {
+            e["isCDA"] == true && e["layer"] == "7a" && e["modification"]["op"] == "SET_BASE_PT"
+        })
+    })
+}
+
 fn abilities(vocab: &RulesVocabulary, source: &mut Value, list: Pair<'_, Rule>) -> Option<()> {
     let copied = list.as_rule() == Rule::token_copy_grant;
     let mut typed = Vec::new();
@@ -120,7 +135,18 @@ fn abilities(vocab: &RulesVocabulary, source: &mut Value, list: Pair<'_, Rule>) 
         } else {
             format!("inline{i}")
         };
-        let nodes = if part.as_rule() == Rule::quoted_token {
+        let body = part.as_str().trim_matches('"');
+        let nodes = if !copied && body.starts_with("~'s power and toughness are each equal to ") {
+            let star = Some("*");
+            vec![super::semantic::compile(
+                vocab,
+                &id,
+                (0, 0),
+                None,
+                body,
+                (star, star),
+            )?]
+        } else if part.as_rule() == Rule::quoted_token {
             super::forms::quoted(vocab, &id, (0, 0), part.as_str())?
         } else {
             let Binding::Ability(instance) = Binder::new(vocab).bind(part.as_str(), &id) else {
@@ -451,6 +477,16 @@ pub(super) fn create(
     }
     if let Some(list) = grants {
         abilities(vocab, &mut op["inline"], list)?;
+        let defines = op["inline"]["compiledAbilities"]
+            .as_array()
+            .is_some_and(|all| all.iter().any(defines_body));
+        if defines != (op["inline"]["undefined"] == true) {
+            return None;
+        }
+        op["inline"].as_object_mut()?.remove("undefined");
+    }
+    if op["inline"]["undefined"] == true {
+        return None;
     }
     if let Some(state) = state {
         let key = if op["op"] == "CREATE_COPY_TOKEN" {

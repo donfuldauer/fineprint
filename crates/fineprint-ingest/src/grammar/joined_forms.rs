@@ -127,6 +127,39 @@ pub(super) fn same_words(text: &str) -> String {
              minus the number of cards in your hand{rest}"
         );
     }
+    // CR 702.33. Whether a spell was kicked is settled when it's cast.
+    for test in ["that spell was kicked", "it was kicked"] {
+        line = line.replace(
+            &format!("whenever you cast a spell, if {test}, "),
+            "whenever you cast a kicked spell, ",
+        );
+    }
+    if let Some(rest) = line.strip_prefix("whenever a player kicks a spell, ") {
+        line = format!("whenever a player casts a kicked spell, {rest}");
+    }
+    line = line.replace(
+        ", if you have a card in hand,",
+        ", if you have one or more cards in hand,",
+    );
+    let alone = |event: &str| event.starts_with("whenever ~ ") && !event.contains(" a");
+    if let Some((event, rest)) = line.split_once(", if it doesn't have ")
+        && (alone(event) || event == "whenever ~ attacks")
+    {
+        line = format!("{event}, if ~ doesn't have {rest}");
+    }
+    if let Some((event, rest)) = line.split_once(", if it's ")
+        && (alone(event) || event == "whenever ~ attacks")
+        && [
+            "renowned,",
+            "suspected,",
+            "monstrous,",
+            "enchanted or equipped,",
+        ]
+        .iter()
+        .any(|state| rest.starts_with(state))
+    {
+        line = format!("{event}, if ~ is {rest}");
+    }
     line = event_people(&line).unwrap_or(line);
     line = attached_again(&line).unwrap_or(line);
     // "Put X +1/+1 counters on it, where X is the number of lands" puts one for each land.
@@ -356,7 +389,10 @@ pub(super) fn event_pronouns(text: &str) -> Option<String> {
 pub(super) fn is_condition(rule: Rule) -> bool {
     matches!(
         rule,
-        Rule::greatest_test
+        Rule::source_state_test
+            | Rule::few_counters_test
+            | Rule::devotion_test
+            | Rule::greatest_test
             | Rule::own_record_test
             | Rule::typed_death_test
             | Rule::cast_value_test
@@ -372,6 +408,48 @@ fn part<'i>(pair: &Pair<'i, Rule>, rule: Rule) -> Option<Pair<'i, Rule>> {
 pub(super) fn condition(test: &Pair<'_, Rule>) -> Option<Value> {
     let text = test.as_str();
     match test.as_rule() {
+        // CR 608.2h. A source that has left is judged as it last was.
+        Rule::source_state_test => {
+            let own = |state: &str| {
+                let mut kind = selection::filter(&format!("{state} permanent"), false)?;
+                kind.as_object_mut()?.remove("zones");
+                Some(
+                    json!({"pred":"COMPARE","cmp":"GE","lhs":{"COUNT":{"zones":["BATTLEFIELD"],
+                    "op":"AND","conditions":[{"pred":"SAME_AS","ref":"SELF"},
+                        {"pred":"HAS_DESIGNATION","kind":LAST_KNOWN},kind]}},"rhs":{"LITERAL":1}}),
+                )
+            };
+            if let Some(word) = text.strip_prefix("~ doesn't have ") {
+                let word = super::statics::keyword(word);
+                return Some(
+                    json!({"pred":"COMPARE","cmp":"GE","lhs":{"COUNT":{"zones":["BATTLEFIELD"],
+                    "op":"AND","conditions":[{"pred":"SAME_AS","ref":"SELF"},
+                        {"pred":"HAS_DESIGNATION","kind":LAST_KNOWN},
+                        {"op":"NOT","condition":{"pred":"HAS_KEYWORD","keyword":word}}]}},
+                    "rhs":{"LITERAL":1}}),
+                );
+            }
+            match text.strip_prefix("~ is ")?.split_once(" or ") {
+                Some((one, other)) => Some(json!({"op":"OR","conditions":[own(one)?,own(other)?]})),
+                None => own(text.strip_prefix("~ is ")?),
+            }
+        }
+        Rule::few_counters_test => {
+            let limit = super::semantic::quantity(part(test, Rule::number)?.as_str())?;
+            Some(json!({"pred":"COMPARE","cmp":"LT",
+                "lhs":{"ATTR":{"ref":"SELF","attr":{"COUNTERS":part(test, Rule::kind)?.as_str()}}},
+                "rhs":{"LITERAL":limit}}))
+        }
+        // CR 700.5.
+        Rule::devotion_test => {
+            let limit = super::semantic::quantity(part(test, Rule::number)?.as_str())?;
+            let value = part(test, Rule::devotion_value)?;
+            let value = Core::parse(Rule::stat_value, value.as_str()).ok()?.next()?;
+            Some(
+                json!({"pred":"COMPARE","cmp":"GE","lhs":super::statics::stat_value(value)?,
+                "rhs":{"LITERAL":limit}}),
+            )
+        }
         // CR 208.1, 202.3. Nothing of the kind has a greater number than one that you control.
         Rule::greatest_test => {
             let noun = part(test, Rule::permanent)?.as_str().to_owned();
@@ -450,6 +528,10 @@ pub(super) fn counted(group: &Pair<'_, Rule>) -> Option<Value> {
     match group.as_rule() {
         // CR 700.4, 608.2h. What died is judged as it last existed.
         Rule::died_group => {
+            // The record holds what died, so an artifact that was no creature isn't in it.
+            if text.contains(" put into ") && !noun.as_str().contains("creature") {
+                return None;
+            }
             let mut dead = selection::filter(noun.as_str(), false)?;
             dead.as_object_mut()?.remove("zones");
             let whose = if text.contains(" your graveyard ") {
@@ -476,7 +558,7 @@ pub(super) fn counted(group: &Pair<'_, Rule>) -> Option<Value> {
 pub(super) fn is_effect(rule: Rule) -> bool {
     matches!(
         rule,
-        Rule::duty_single | Rule::duty_each | Rule::optional_reflexive
+        Rule::duty_single | Rule::duty_each | Rule::optional_reflexive | Rule::chosen_return
     )
 }
 
@@ -536,6 +618,37 @@ fn seated(text: &str) -> String {
 
 impl Targets {
     /// The instructions of joined_forms.pest.
+    /// "That player returns a land they control to its owner's hand."
+    fn chosen_return(&self, pair: &Pair<'_, Rule>) -> Option<Value> {
+        let who = match part(pair, Rule::duty_actor) {
+            None => "CONTROLLER",
+            Some(_) if self.recent_player.is_some() || self.declared_player.is_some() => {
+                return None;
+            }
+            Some(actor) if actor.as_str() == "that player" => {
+                self.event.then_some("THAT_PLAYER")?
+            }
+            Some(_) => "DEFENDING_PLAYER",
+        };
+        let noun = part(pair, Rule::qualified)?;
+        let count = part(pair, Rule::return_count)?;
+        let count = count.as_str();
+        let (least, most) = match count.strip_prefix("up to ") {
+            Some(most) => (0, super::semantic::quantity(most)?),
+            None if matches!(count, "a" | "an") => (1, 1),
+            None => {
+                let n = super::semantic::quantity(count)?;
+                (n, n)
+            }
+        };
+        let mut objects = selection::filter(noun.as_str(), false)?;
+        objects.as_object_mut()?.remove("zones");
+        Some(json!({"op":"MOVE","toZone":"HAND",
+            "objects":{"zones":["BATTLEFIELD"],"op":"AND","conditions":[objects,selection::controlled(who)]},
+            "choice":{"chooser":{"ref":who},"kind":"OBJECTS",
+                "min":{"LITERAL":least},"max":{"LITERAL":most}}}))
+    }
+
     pub(super) fn joined_sentence(
         &mut self,
         vocab: &RulesVocabulary,
@@ -550,6 +663,9 @@ impl Targets {
         };
         if rule == Rule::duty_each && pair.as_str().contains(other) {
             return None;
+        }
+        if rule == Rule::chosen_return {
+            return self.chosen_return(&pair);
         }
         let mut parts = pair.into_inner();
         if rule == Rule::optional_reflexive {

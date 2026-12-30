@@ -400,24 +400,23 @@ fn inferred_names(
                     .split_once(delimiter)
                     .is_some_and(|(short, _)| short == alias)
         };
-        // CR 201.5c. A luminary's type can equal its short name. Abilities belong to an object.
-        let term = !rules.contains(&format!("the loyalty abilities of {alias} "))
+        // CR 201.5c. A subtype can equal the short name of a legendary object, as for a luminary's
+        // own type. Abilities belong to an object.
+        let same = |word: &String| word.eq_ignore_ascii_case(alias);
+        let subtype = !rules.contains(&format!("the loyalty abilities of {alias} "))
             && vocab
-                .card_types
+                .subtype_groups
                 .iter()
-                .chain(&vocab.supertypes)
-                .chain(vocab.subtype_groups.iter().flat_map(|g| &g.subtypes))
+                .flat_map(|g| &g.subtypes)
                 .chain(&face.subtypes)
-                .any(|word| word.eq_ignore_ascii_case(alias))
+                .any(same);
+        let term = vocab.card_types.iter().chain(&vocab.supertypes).any(same)
             || vocab
                 .keyword_actions
                 .iter()
                 .chain(&vocab.keyword_abilities)
-                .any(|k| k.name.eq_ignore_ascii_case(alias))
-            || vocab
-                .predefined_tokens
-                .iter()
-                .any(|tok| tok.name.eq_ignore_ascii_case(alias));
+                .any(|k| same(&k.name))
+            || vocab.predefined_tokens.iter().any(|tok| same(&tok.name));
         if !alias.starts_with(char::is_uppercase)
             || alias.chars().count() < 2
             || !alias
@@ -519,7 +518,8 @@ fn inferred_names(
                 }
                 true
             })
-            || term && delimiter != ", "
+            || term
+            || subtype && delimiter != ", "
         {
             continue;
         }
@@ -527,7 +527,7 @@ fn inferred_names(
             text: alias.into(),
             other: None,
             inferred: true,
-            term,
+            term: subtype,
         });
     }
     out

@@ -19,7 +19,13 @@ otherwise_action = { guarded_action }
 
 // CR 608.2c, 609.3. Another player has to do something, and the next sentence says what happens if
 // that player can't or does.
-joined_effect = _{ duty_single | duty_each | optional_reflexive }
+joined_effect = _{ duty_single | duty_each | optional_reflexive | chosen_return }
+// CR 608.2d. The named player chooses among that player's own permanents.
+chosen_return = { (
+      (duty_actor ~ " returns " ~ return_count ~ " " ~ qualified ~ " they control")
+    | ("return " ~ return_count ~ " " ~ qualified ~ " you control")
+) ~ (" to its owner's hand" | " to their owner's hand" | " to their owners' hands") ~ clause_end }
+return_count = { "up to " ~ number | "a" ~ "n"? ~ &" " | !"x " ~ number }
 duty_actor = { "that player" | "defending player" }
 duty_verb = { "sacrifices " | "discards " }
 duty_price = @{ (!(" of their choice" | " of his or her choice" | "." | " and " | " then ") ~ ANY)+ }
@@ -38,7 +44,10 @@ seat_name = { "that player" | "the player" | "they" }
 seat_fact = @{ ("control " | "controls " | "have " | "has ") ~ (!(", " | "." | " and ") ~ ANY)+ }
 
 // Conditions that read one public fact (joined_forms.rs).
-joined_condition = _{ greatest_test | own_record_test | typed_death_test | cast_value_test }
+joined_condition = _{ source_state_test | few_counters_test | devotion_test | greatest_test | own_record_test | typed_death_test | cast_value_test }
+source_state_test = { ("~ doesn't have " ~ (tested_keyword | static_keyword) ~ &(", " | "." | EOI)) | "~ is " ~ ("monstrous" | "renowned" | "suspected" | "enchanted or equipped" | "equipped or enchanted") ~ &(", " | "." | EOI) }
+few_counters_test = { ("~ has fewer than " ~ number ~ " " ~ kind ~ " counters on it") | ("there are fewer than " ~ number ~ " " ~ kind ~ " counters on ~") }
+devotion_test = { devotion_value ~ " is " ~ number ~ " or greater" }
 greatest_stat = { "power" | "toughness" | "mana value" }
 greatest_test = { "you control " ~ (
       (("a " | "an ") ~ permanent ~ " with the greatest " ~ greatest_stat ~ " among " ~ permanent ~ "s on the battlefield")

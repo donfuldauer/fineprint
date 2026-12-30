@@ -74,3 +74,28 @@ fn req_ing_005_joined_forms_near_misses_stay_residue() {
         );
     }
 }
+
+/// REQ-ING-005. CR 607.2a, 607.4. A card that is chosen while the ability resolves is linked like a
+/// target. With two exiling abilities "the exiled card" has no single meaning.
+#[test]
+fn req_ing_005_chosen_exile_supplies_the_returned_card() {
+    let back = "When this creature leaves the battlefield, return the exiled card to the battlefield under its owner's control.";
+    let all = asts(
+        "Creature",
+        &format!("When this creature enters, exile an artifact you control.\n{back}"),
+    );
+    let body = &all[0][0]["effect"][0]["body"];
+    let link = &all[0][0]["linkIds"][0];
+    assert!(link.is_string());
+    assert_eq!(body[0]["op"], "REMEMBER");
+    assert_eq!(body[1]["objects"]["key"], body[0]["key"]);
+    assert_eq!(body[1]["toZone"], "EXILE");
+    assert_eq!(&all[1][0]["effect"][0]["objects"]["linkId"], link);
+    let two = parse(
+        "Creature",
+        &format!(
+            "When this creature enters, exile an artifact you control.\n{{T}}: Exile target land.\n{back}"
+        ),
+    );
+    assert!(two.abilities[0][2].ast.is_empty());
+}

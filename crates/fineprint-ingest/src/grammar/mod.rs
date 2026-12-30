@@ -968,7 +968,10 @@ impl<'a> Grammar<'a> {
             return None;
         }
         let text = trigger::source_pronouns(joined_forms::one_source(
-            render_tokens(&line.body.tokens, "~").to_ascii_lowercase(),
+            // The comma belongs to the sentence around the quoted ability.
+            render_tokens(&line.body.tokens, "~")
+                .to_ascii_lowercase()
+                .replace(",\" where x is ", "\", where x is "),
         ));
         if line.anchor.is_none()
             && (text.starts_with("equipped creature gets ")
