@@ -296,6 +296,10 @@ impl Targets {
                 }
                 let mut reference = if matches!(name, "that spell" | "the spell") {
                     self.spell_value_subject()?
+                } else if name == "that card"
+                    && let Some(card) = self.moved_card()
+                {
+                    card
                 } else if name == "it" {
                     if let Some(r) = source {
                         r.clone()

@@ -85,7 +85,7 @@
   {"type":"Sorcery","text":"Target opponent sacrifices an artifact or creature of your choice, discards two cards, and loses 4 life."},
   {"type":"Instant","text":"Bears and Widgets you control gain trample until end of turn."},
   {"type":"Creature","text":"At the beginning of your end step, return up to one target artifact card with mana value X or less from your graveyard to the battlefield, where X is the amount of life they gained this turn."},
-  {"type":"Sorcery","text":"Draw cards equal to a third of the number of cards in your library, rounded down."},
+  {"type":"Sorcery","text":"Draw cards equal to a third of the number of cards in your binder, rounded down."},
   {"type":"Creature","text":"When ~ enters, each player exiles all but the bottom five cards of their hand face down."},
   {"type":"Creature","text":"When ~ dies, return it to the battlefield under its owner's control. It's an ooze."},
   {"type":"Creature","text":"At the beginning of your upkeep, exile a card at random from your graveyard. You may play that card next turn."},

@@ -61,6 +61,20 @@ fn reworded(text: &str) -> String {
             &format!("you've cast your {word} from the command zone"),
         );
     }
+    // A player is the only other word that "its" could mean here.
+    if let Some((event, action)) = line
+        .split_once("when ~ dies, ")
+        .filter(|(b, _)| b.is_empty())
+        && let Some((who, rest)) = action.split_once(" life equal to its ")
+        && let Some((who, verb)) = who.rsplit_once(' ')
+        && matches!(verb, "loses" | "lose" | "gains" | "gain")
+        && matches!(
+            who,
+            "you" | "target player" | "target opponent" | "each opponent" | "each player"
+        )
+    {
+        line = format!("{event}when ~ dies, {who} {verb} life equal to ~'s {rest}");
+    }
     // CR 611.2a. The duration can stand before or after its effect.
     if let Some((before, rest)) = line.split_once(SIZED)
         && let Some((duration, after)) = rest.split_once('.')
@@ -123,6 +137,8 @@ pub(super) fn mark(text: &str) -> Option<String> {
         || before
             .split_once(": ")
             .is_some_and(|(cost, _)| names_x(cost))
+        // The payment reads the value later than the choice of the targets does.
+        || before.contains("{x}") && text.contains("up to x target ")
     {
         return None;
     }
@@ -290,8 +306,9 @@ pub(super) fn mode_text(text: &str) -> Option<String> {
 /// CR 109.5. Amounts of an event are read only where the line begins with that event.
 pub(super) fn permits(text: &str) -> bool {
     // CR 107.3i. A clause that keeps its definition to itself leaves a later X without a value.
-    if text.split_once(WHERE).is_some_and(|(_, after)| {
-        after
+    if text.split_once(WHERE).is_some_and(|(before, after)| {
+        // A payment keeps its X for the rest of the ability.
+        !before.ends_with("{x}") && after
             .split_once('.')
             .is_some_and(|(_, later)| names_x(later) && !later.contains(WHERE))
             && !text.contains('"')
@@ -299,7 +316,8 @@ pub(super) fn permits(text: &str) -> bool {
         return false;
     }
     // Only quantity_reveal keeps the revealed cards.
-    if (text.contains("card revealed this way") || text.contains("cards revealed this way"))
+    if (text.contains("for each card revealed this way")
+        || text.contains("the number of cards revealed this way"))
         && !text
             .split_once("reveal any number of ")
             .is_some_and(|(before, _)| before.is_empty() || before.ends_with(": "))
@@ -704,6 +722,16 @@ impl Targets {
             mode["effect"] = json!([{"op":"REPEAT","times":times,"body":given}]);
         }
         Some(output)
+    }
+
+    /// CR 608.2h. "That card" after an action on the only target so far, a card in a graveyard.
+    pub(super) fn moved_card(&self) -> Option<Value> {
+        let slot = self.recent_object?;
+        let [only] = self.slots.as_slice() else {
+            return None;
+        };
+        (only["slot"] == slot && only["selector"]["zones"] == json!(["GRAVEYARD"]))
+            .then(|| json!({"ref":"TARGET","slot":slot}))
     }
 
     /// CR 608.2d, 701.20a. The player reveals cards of their hand, which the rest counts.
